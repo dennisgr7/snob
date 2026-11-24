@@ -492,7 +492,13 @@ fn the_parts_of_the_engine_name_nothing_above_them() {
 /// (the spec's C.8). The list of reels shown is named here through its
 /// constant's name, `crates/snob-core/tests/no_seen.rs` holding its spelling
 /// to one line.
-const FEED_AND_REPORT: [&str; 20] = [
+///
+/// **And a reel's comments as the reels surface reads them**: their four
+/// calls, their builders, their asks and their readers. They go from the
+/// reels tab, from the address of a reel its pages served, so they are no
+/// front's to send otherwise; `snob post` and `snob_post` read a post's
+/// comments, a reel's included, through the REST reads.
+const FEED_AND_REPORT: [&str; 31] = [
     "snob_engine::reels",
     "reels::",
     "Feed",
@@ -513,6 +519,17 @@ const FEED_AND_REPORT: [&str; 20] = [
     "PlayStart",
     "PlayStarted",
     "PlayId",
+    "ReelCommentsHeader",
+    "ReelComments",
+    "ReelCommentsPage",
+    "ReelReplies",
+    "reel_comments_header",
+    "reel_comments",
+    "reel_comments_after",
+    "reel_replies",
+    "CommentsAsk",
+    "CommentsRead",
+    "model::comments",
 ];
 
 /// Where nothing of the feed may be named: the command line, the MCP
@@ -645,6 +662,9 @@ let url = base.join(snob_ig::web::UNIFIED_CVC)?;
 let reports = [snob_ig::graphql::Report::ALL];
 fn sent(play: PlayStarted, id: PlayId) {}
 let report = Report::of(&run);
+let page = client.reel_comments(reel, None, from).await?;
+use snob_ig::model::comments::CommentsPage;
+let thread = posts::comments::replies(post, ReelRepliesShown);
 ";
     assert_eq!(
         feed_named_in(source),
@@ -662,6 +682,8 @@ let report = Report::of(&run);
             (11, "graphql::Report"),
             (12, "PlayStarted"),
             (12, "PlayId"),
+            (14, "reel_comments"),
+            (15, "model::comments"),
         ]
     );
 }

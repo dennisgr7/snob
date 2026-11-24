@@ -3778,6 +3778,111 @@ mod tests {
         headless.release(None).await;
     }
 
+    /// A reel's comments are read from the reels tab, armed past its guard,
+    /// from the address of a reel its own pages served, under the feed's
+    /// route: the popover's count, the first page, the next after the cursor
+    /// it handed out, and a thread. One of a reel never served, or from
+    /// another reel's address, sends nothing.
+    #[tokio::test]
+    async fn a_reels_comments_go_out_from_its_address_and_no_other() {
+        use snob_ig::allowlist::REELS;
+        use snob_ig::model::clips::Connection;
+        use snob_ig::model::comments::CommentsPage;
+
+        if !a_browser_is_installed() {
+            return;
+        }
+        let (world, server) = the_fake().await;
+        let root = tempfile::tempdir().unwrap();
+        let headless = Headless::new(never_signed_out(root.path()));
+        let session = made(
+            &format!("{}%3Areels-comments%3A20", snob_fake_ig::world::ME),
+            1_000,
+        );
+        let told = async |ask: Ask, referrer: &str| {
+            headless
+                .ask_as(&session, intent(&server, ask, referrer))
+                .await
+        };
+        let answered = async |ask: Ask, referrer: &str| match told(ask, referrer).await {
+            Ok(Told::Answer(answer)) if answer.status == 200 => answer.body,
+            other => panic!("{other:?}"),
+        };
+        let home = match told(snob_ig::web::clips_home(), "/").await {
+            Ok(Told::Answer(answer)) => answer,
+            Err(PageError::Browser(e)) => {
+                skip(&format!("the browser found here will not start ({e})"));
+                return;
+            }
+            other => panic!("{other:?}"),
+        };
+        let first = Connection::read(&home.body).expect("the container's page");
+        answered(snob_ig::web::reels_navigation(), REELS).await;
+        let reel = first.items[0].served();
+        let from = format!("{REELS}{}/", first.items[0].media.code.clone().unwrap());
+
+        answered(snob_ig::web::reel_comments_header(reel), &from).await;
+        let page =
+            CommentsPage::read_comments(&answered(snob_ig::web::reel_comments(reel), &from).await)
+                .expect("a first page");
+        let cursor = page.end_cursor.clone().expect("a cursor");
+        answered(snob_ig::web::reel_comments_after(reel, &cursor), &from).await;
+        let threaded = page
+            .comments
+            .iter()
+            .find(|comment| comment.child_comment_count.unwrap_or(0) > 0)
+            .expect("a thread");
+        answered(snob_ig::web::reel_replies(reel, threaded.pk), &from).await;
+
+        let second = &first.items[1];
+        let second_from = format!("{REELS}{}/", second.media.code.clone().unwrap());
+        let never: Ask = serde_json::from_value(serde_json::json!({ "Reels": { "Comments": {
+            "reel": 3_999_999_999_999_999_999u64, "read": "First",
+        }}}))
+        .unwrap();
+        let never_from = format!(
+            "{REELS}{}/",
+            snob_ig::shortcode::code_of(snob_ig::shortcode::MediaPk::new(
+                3_999_999_999_999_999_999
+            ))
+        );
+        for (why, ask, referrer) in [
+            ("a reel never served", never, never_from.as_str()),
+            (
+                "from another reel's address",
+                snob_ig::web::reel_comments(reel),
+                second_from.as_str(),
+            ),
+        ] {
+            let refused = told(ask, referrer).await;
+            assert!(
+                matches!(refused, Err(PageError::NotAllowed(_))),
+                "{why}: {refused:?}"
+            );
+        }
+
+        let calls = world.comment_calls();
+        let operations: Vec<Operation> = calls.iter().map(|call| call.operation).collect();
+        assert_eq!(
+            operations,
+            [
+                Operation::ReelCommentsHeader,
+                Operation::ReelComments,
+                Operation::ReelCommentsPage,
+                Operation::ReelReplies,
+            ]
+        );
+        let origin = server.uri();
+        for call in &calls {
+            assert!(!call.apps);
+            assert_eq!(call.referrer, format!("{origin}{from}"));
+            assert_eq!(call.route.as_deref(), Some(snob_ig::graphql::CLIPS_ROUTE));
+        }
+        let wrong = world.audit(&server, &[]).await;
+        assert!(wrong.is_empty(), "{wrong:?}");
+        headless.release(None).await;
+    }
+
     /// A cold `/reels/` or `/reels/<code>/` document, whose app pages the
     /// feed by itself at once as the web's does and reports the reel it
     /// opens on, gets nothing of the feed's out of either tab: the guard

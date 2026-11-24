@@ -621,6 +621,7 @@ fn ask_name(ask: &Ask) -> &'static str {
         Ask::Reels(ReelsAsk::Page(_)) => Operation::ClipsHomePage.friendly_name(),
         Ask::Reels(ReelsAsk::Navigation) => "reels_navigation",
         Ask::Reels(ReelsAsk::Info(_)) => "media_info",
+        Ask::Reels(ReelsAsk::Comments(comments)) => comments.operation().friendly_name(),
         Ask::Played(_) => "play_report",
     }
 }

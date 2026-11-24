@@ -22,7 +22,7 @@ use snob_ig::allowlist::{Operation, REELS, Rediscovered};
 use snob_ig::client::page::{Method, PageError, PageRequest, PageResponse, Tab};
 use snob_ig::model::clips::{Seed, preloaded};
 use snob_ig::model::web::{RouteAnswer, document_pk, route_answer};
-use snob_ig::web::{Ask, Call, ReelsAsk, Told};
+use snob_ig::web::{Ask, Call, CommentsRead, ReelsAsk, Told};
 
 use super::live::{Entered, Live};
 use super::tab::{self, fetch, navigate_and_read};
@@ -198,15 +198,18 @@ async fn section(
             }
             Ok(Told::Answer(answer))
         }
-        ReelsAsk::Page(_) | ReelsAsk::Info(_) => from_a_reel(live, session, call).await,
+        ReelsAsk::Page(_) | ReelsAsk::Info(_) | ReelsAsk::Comments(_) => {
+            from_a_reel(live, session, call).await
+        }
     }
 }
 
 /// The reels tab's answer to a call made from a reel's address, a page, a
-/// reel's info or a play report: sent on the document the tab's own
-/// navigation moved from, once the tab is at that address, a page or a
-/// report only when it names reels snob's own pages served there
-/// ([`Live::named_unserved`]), or nothing sent.
+/// reel's info, one of its comment calls or a play report: sent on the
+/// document the tab's own navigation moved from, once the tab is at that
+/// address, a page, a comment call or a report only when it names reels
+/// snob's own pages served there ([`Live::named_unserved`]), or nothing
+/// sent.
 async fn from_a_reel(live: &mut Live, session: &Session, call: &Call) -> Result<Told, PageError> {
     tab::isolated_world(live).await?;
     let loader = live.loader();
@@ -241,8 +244,19 @@ async fn from_a_reel(live: &mut Live, session: &Session, call: &Call) -> Result<
         });
     }
     let answer = built_and_sent(live, session, call).await?;
-    if matches!(call.ask, Ask::Reels(ReelsAsk::Page(_))) && (200..300).contains(&answer.status) {
-        live.served(&loader, &answer.body, false);
+    if (200..300).contains(&answer.status) {
+        match &call.ask {
+            Ask::Reels(ReelsAsk::Page(_)) => live.served(&loader, &answer.body, false),
+            Ask::Reels(ReelsAsk::Comments(comments))
+                if matches!(
+                    comments.read(),
+                    CommentsRead::First | CommentsRead::After(_)
+                ) =>
+            {
+                live.served_comments(&loader, comments.reel(), &answer.body);
+            }
+            _ => {}
+        }
     }
     Ok(Told::Answer(answer))
 }
@@ -356,13 +370,16 @@ async fn built_and_sent(
     let from = call.ask.tab();
     refuse_from(from, &request, &live.rediscovered())?;
     let world = tab::isolated_world(live).await?;
-    // The guard refuses every follow, unfollow and like, every call of the feed
-    // and every play report, but the one it expects from this tab's frame,
-    // until the fetch has answered or is given up.
+    // The guard refuses every follow, unfollow and like, every call of the
+    // feed, every comment call of a reel and every play report, but the one
+    // it expects from this tab's frame, until the fetch has answered or is
+    // given up.
     let held = matches!(
         call.ask,
         Ask::Write { .. }
-            | Ask::Reels(ReelsAsk::Home | ReelsAsk::Navigation | ReelsAsk::Page(_))
+            | Ask::Reels(
+                ReelsAsk::Home | ReelsAsk::Navigation | ReelsAsk::Page(_) | ReelsAsk::Comments(_)
+            )
             | Ask::Played(_)
     );
     let expecting = held.then(|| {

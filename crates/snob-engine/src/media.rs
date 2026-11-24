@@ -27,7 +27,7 @@ pub use save::{
     was_canceled,
 };
 pub(crate) use save::{
-    Listed, best_weight, ends_the_run, keep_listed, save_file_saying, save_named,
+    Listed, already_saved, best_weight, ends_the_run, keep_listed, save_file_saying, save_named,
 };
 #[cfg(test)]
 use save::{joinable, joined, without_addresses};

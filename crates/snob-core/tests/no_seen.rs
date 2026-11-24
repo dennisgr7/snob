@@ -123,7 +123,11 @@ use common::{relative, repo_root, source_files};
 /// The last are the like's and the unlike's names, and the unlike's number,
 /// as the recording of 2026-11-22 sent them from the reels feed: the web's
 /// generic media like, a post's as a reel's.
-const SEEN: [&str; 46] = [
+///
+/// And the event the web's event log names as a comment is shown (8 in the
+/// morning's recording of 2026-11-21), which the Reels section's comments
+/// never send.
+const SEEN: [&str; 47] = [
     "media/seen",
     "reels/seen",
     "mark_seen",
@@ -170,6 +174,7 @@ const SEEN: [&str; 46] = [
     "usePolarisLikeMediaXIGLikeMutation",
     "usePolarisLikeMediaXIGUnlikeMutation",
     "27345296031770102",
+    "comment_impression",
 ];
 
 /// This file, which names all of them.
@@ -209,8 +214,8 @@ const OPENINGS: [(&str, &str); 8] = [
 /// The spellings no opening will ever let out: a story, a highlight or a
 /// post marked seen, the activity feed, the suggestions, the threads, the
 /// search history, time spent, the ads pools, the share sheet, a comment's
-/// like and a save.
-const NEVER_OPENED: [&str; 27] = [
+/// like, a save and a comment shown.
+const NEVER_OPENED: [&str; 28] = [
     "media/seen",
     "reels/seen",
     "mark_seen",
@@ -238,6 +243,7 @@ const NEVER_OPENED: [&str; 27] = [
     "xig_media_save",
     "28051398997871885",
     "29100661379564082",
+    "comment_impression",
 ];
 
 #[test]

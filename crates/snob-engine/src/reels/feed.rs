@@ -342,7 +342,7 @@ impl Feed {
 
 /// Whether `error` stops the feed: a push-back, a cooldown, a dead session
 /// or a cancel, after which nothing of the section is sent.
-fn stops(error: &IgError) -> bool {
+pub(super) fn stops(error: &IgError) -> bool {
     snob_ig::error::cooldown_for(error).is_some()
         || matches!(
             error,
@@ -354,7 +354,7 @@ fn stops(error: &IgError) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use serde_json::{Value, json};
     use snob_ig::allowlist::Operation;
 
@@ -815,7 +815,7 @@ mod tests {
     /// what the viewer made current, and a push-back or a cooldown stopping
     /// everything.
     #[cfg(feature = "testing")]
-    mod on_the_fake {
+    pub(in crate::reels) mod on_the_fake {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::{Arc, Mutex};
         use std::time::Duration;
@@ -831,9 +831,9 @@ mod tests {
         /// A budget that keeps a cooldown once one starts, and counts what
         /// anything charges it.
         #[derive(Default)]
-        struct Kept {
+        pub(in crate::reels) struct Kept {
             cooldown: Mutex<Option<EpochMs>>,
-            charged: AtomicUsize,
+            pub(in crate::reels) charged: AtomicUsize,
         }
 
         impl RateBudget for Kept {
@@ -861,7 +861,7 @@ mod tests {
 
         /// A feed entered on `world` from a tab, and the client it sends
         /// with, paid from `budget`.
-        async fn entered_on(
+        pub(in crate::reels) async fn entered_on(
             world: &World,
             budget: Arc<Kept>,
         ) -> (Feed, IgClient, wiremock::MockServer) {
@@ -885,7 +885,11 @@ mod tests {
         }
 
         /// Makes the reel at `at` current, sending the page it wants.
-        async fn go_to(feed: &mut Feed, client: &IgClient, at: usize) -> ShownReel {
+        pub(in crate::reels) async fn go_to(
+            feed: &mut Feed,
+            client: &IgClient,
+            at: usize,
+        ) -> ShownReel {
             let (shown, want) = feed.make_current(at).unwrap();
             if let Some(want) = want {
                 feed.fill(client, want).await.unwrap();

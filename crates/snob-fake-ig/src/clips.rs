@@ -21,6 +21,12 @@
 //! route; each answered is kept ([`Like`]), and the reel stays liked for
 //! every later answer that names it. Their names, numbers and roots come
 //! through `snob_ig` (`crates/snob-core/tests/no_seen.rs`).
+//!
+//! **A reel's comments** answer the reels surface's four calls of
+//! 2026-11-21, judged as they were written out ([`comments_wrong`]): the
+//! popover's count, pages of ten after a cursor the fake handed out, and a
+//! thread's first page; each answered is kept ([`CommentCall`]), and a
+//! switch pushes back on every one.
 
 use serde_json::{Value, json};
 use snob_ig::allowlist::Operation;
@@ -94,7 +100,8 @@ pub struct ClipsCall {
 /// What the fake keeps of its feed: every call answered, and every play
 /// report, in order, and whether it pushes back on a report; every like
 /// and unlike answered, the reels liked, the reels served as posts, how
-/// long a like's answer waits, and whether a like is pushed back on.
+/// long a like's answer waits, and whether a like is pushed back on; and
+/// the reels' comment calls.
 #[derive(Debug, Default)]
 pub(crate) struct Clips {
     pub(crate) calls: Vec<ClipsCall>,
@@ -105,6 +112,7 @@ pub(crate) struct Clips {
     pub(crate) posts: std::collections::HashSet<usize>,
     pub(crate) like_waits: Option<std::time::Duration>,
     pub(crate) push_back_on_likes: bool,
+    pub(crate) comments: Comments,
 }
 
 /// One like or unlike the fake answered.
@@ -430,6 +438,9 @@ pub(crate) fn route_wrong(operation: Operation, route: Option<&str>) -> Option<S
         Operation::LikeReel | Operation::UnlikeReel if route != Some(CLIPS_ROUTE) => {
             Some("a like off the feed's route".into())
         }
+        operation if operation.of_reel_comments() && route != Some(CLIPS_ROUTE) => {
+            Some("a reel's comments off the feed's route".into())
+        }
         Operation::ClipsSeedMedia => {
             Some("the seed media query is read from a document, never sent".into())
         }
@@ -694,6 +705,354 @@ pub(crate) fn document(path: &str, item: impl Fn(usize) -> Value) -> Option<(Str
     Some((preloads, variables))
 }
 
+/// How many comments each reel of the feed has: a first page and a next of
+/// ten, then the five after them.
+pub const COMMENTS_ON_A_REEL: usize = 25;
+
+/// A page of comments, asked for ten as every next page recorded was.
+const COMMENTS_PAGE: usize = 10;
+
+/// How many replies a thread holds, and how many of them its first page
+/// answers: a comment of every four has a thread, and the first comment's
+/// says it has more than it answers, as a short thread of 2026-11-21 did.
+pub const REPLIES_IN_A_THREAD: usize = 3;
+
+/// The `i`th comment of the `n`th reel's pk.
+pub fn comment_pk(n: usize, i: usize) -> u64 {
+    18_000_000_000_000_000 + n as u64 * 1_000 + i as u64
+}
+
+/// The `j`th reply under the `i`th comment of the `n`th reel's pk.
+pub fn reply_pk(n: usize, i: usize, j: usize) -> u64 {
+    18_100_000_000_000_000 + n as u64 * 100_000 + i as u64 * 10 + j as u64
+}
+
+/// Which reel and comment `pk` is, when it is a comment of the feed.
+fn comment_of_pk(pk: u64) -> Option<(usize, usize)> {
+    (0..REELS_IN_THE_FEED).find_map(|n| {
+        (0..COMMENTS_ON_A_REEL)
+            .find(|i| comment_pk(n, *i) == pk)
+            .map(|i| (n, i))
+    })
+}
+
+/// Whether the `i`th comment of a reel has replies.
+fn has_a_thread(i: usize) -> bool {
+    i.is_multiple_of(4)
+}
+
+/// The cursor after `offset` comments of the `n`th reel: JSON in a string,
+/// as every recorded one was, opaque to snob, which hands it back as it
+/// came; a cursor the fake did not hand out is refused.
+pub fn comments_cursor(n: usize, offset: usize) -> String {
+    format!(
+        r#"{{"server_cursor":"QVFIfakecomments-{n:02}-{offset:04}","is_server_cursor_inverse":true}}"#
+    )
+}
+
+fn comments_offset_of(n: usize, cursor: &str) -> Option<usize> {
+    (COMMENTS_PAGE..COMMENTS_ON_A_REEL)
+        .step_by(COMMENTS_PAGE)
+        .find(|offset| comments_cursor(n, *offset) == cursor)
+}
+
+/// One of a reel's comment calls the fake answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentCall {
+    pub operation: Operation,
+    /// The reel it names (`media_id`), a thread's none.
+    pub media_id: Option<String>,
+    /// The cursor a next page came after.
+    pub after: Option<String>,
+    /// The comment a thread is read under.
+    pub parent: Option<String>,
+    /// Sent by the app of a document rather than by snob.
+    pub apps: bool,
+    /// Its `__crn`.
+    pub route: Option<String>,
+    /// Its `Referer`.
+    pub referrer: String,
+}
+
+/// What the fake keeps of a reel's comment calls: each one answered, and
+/// whether it pushes back on them.
+#[derive(Debug, Default)]
+pub(crate) struct Comments {
+    pub(crate) calls: Vec<CommentCall>,
+    pub(crate) push_back: bool,
+}
+
+/// The flags of a first and a next page, of a thread and of the popover,
+/// written out from the recordings of 2026-11-21 apart from `snob_ig`.
+const PAGE_FLAGS: &str = concat!(
+    r#""__relay_internal__pv__PolarisIsMobileWebrelayprovider":false,"#,
+    r#""__relay_internal__pv__PolarisLikedByAuthorBadgeEnabledrelayprovider":false,"#,
+    r#""__relay_internal__pv__PolarisIsLoggedInrelayprovider":true,"#,
+    r#""__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider":false,"#,
+    r#""__relay_internal__pv__PolarisPinnedCommentsEnabledrelayprovider":false"#
+);
+const THREAD_FLAGS: &str = concat!(
+    r#""__relay_internal__pv__PolarisIsLoggedInrelayprovider":true,"#,
+    r#""__relay_internal__pv__PolarisLikedByAuthorBadgeEnabledrelayprovider":false,"#,
+    r#""__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider":false,"#,
+    r#""__relay_internal__pv__PolarisPinnedCommentsEnabledrelayprovider":false"#
+);
+const POPOVER_FLAG: &str =
+    r#""__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider":false"#;
+
+/// Which reel of the feed a comment call is of: the one its `media_id`
+/// names, or a thread's comment's.
+pub(crate) fn reel_of(operation: Operation, variables: &Value) -> Option<usize> {
+    let text = |key: &str| variables.get(key).and_then(Value::as_str);
+    match operation {
+        Operation::ReelReplies => text("parent_comment_id")
+            .and_then(|pk| pk.parse().ok())
+            .and_then(comment_of_pk)
+            .map(|(n, _)| n),
+        _ => text("media_id")
+            .and_then(|pk| (0..REELS_IN_THE_FEED).find(|n| reel_pk(*n).to_string() == pk)),
+    }
+}
+
+/// Why a reel's comment call is not what the reels surface sent
+/// (2026-11-21): its variables exactly, a reel of the feed, a cursor the
+/// fake handed out for that reel, a thread under a comment that has one;
+/// and snob's from that reel's own address. `None` for any other
+/// operation.
+pub(crate) fn comments_wrong(
+    operation: Operation,
+    variables: Option<&str>,
+    referrer: &str,
+    apps: bool,
+) -> Option<String> {
+    if !matches!(
+        operation,
+        Operation::ReelCommentsHeader
+            | Operation::ReelComments
+            | Operation::ReelCommentsPage
+            | Operation::ReelReplies
+    ) {
+        return None;
+    }
+    let variables = variables.unwrap_or_default();
+    let wrong = |what: &str| {
+        Some(format!(
+            "{}'s {what}: {variables}",
+            operation.friendly_name()
+        ))
+    };
+    let parsed: Value = serde_json::from_str(variables).unwrap_or(Value::Null);
+    let Some(n) = reel_of(operation, &parsed) else {
+        return wrong("reel or comment is none of the feed's");
+    };
+    let media = Value::from(reel_pk(n).to_string());
+    let expected = match operation {
+        Operation::ReelCommentsHeader => format!(r#"{{"media_id":{media},{POPOVER_FLAG}}}"#),
+        Operation::ReelComments => format!(r#"{{"media_id":{media},{PAGE_FLAGS}}}"#),
+        Operation::ReelCommentsPage => {
+            let after = parsed
+                .get("after")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if comments_offset_of(n, after).is_none() {
+                return wrong("cursor is not one the reel's comments handed out");
+            }
+            format!(
+                r#"{{"after":{},"first":10,"is_mobile_web":false,"liked_by_author_badge_enabled":false,"media_id":{media},"sort_order":"popular",{PAGE_FLAGS}}}"#,
+                Value::from(after)
+            )
+        }
+        _ => {
+            let parent = parsed
+                .get("parent_comment_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let with_a_thread = parent
+                .parse()
+                .ok()
+                .and_then(comment_of_pk)
+                .is_some_and(|(_, i)| has_a_thread(i));
+            if !with_a_thread {
+                return wrong("comment has no thread");
+            }
+            format!(
+                r#"{{"after":null,"before":null,"parent_comment_id":{},"first":null,"last":null,{THREAD_FLAGS}}}"#,
+                Value::from(parent)
+            )
+        }
+    };
+    if variables != expected {
+        return wrong("variables are not the reels surface's");
+    }
+    if !apps && !referrer.ends_with(&format!("/reels/{}/", reel_code(n))) {
+        return wrong("call made from another address than its reel's");
+    }
+    None
+}
+
+impl Comments {
+    /// Writes a comment call down.
+    pub(crate) fn heard(
+        &mut self,
+        operation: Operation,
+        variables: &Value,
+        apps: bool,
+        route: Option<&str>,
+        referrer: &str,
+    ) {
+        let text = |key: &str| {
+            variables
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        self.calls.push(CommentCall {
+            operation,
+            media_id: text("media_id"),
+            after: text("after"),
+            parent: text("parent_comment_id"),
+            apps,
+            route: route.map(str::to_string),
+            referrer: referrer.to_string(),
+        });
+    }
+}
+
+/// The `i`th comment of the `n`th reel, or the `j`th reply under it, as a
+/// node of the recordings of 2026-11-21 writes one, every value invented.
+/// The second comment's text carries a right-to-left override, which snob
+/// must not print.
+fn comment_node(n: usize, i: usize, reply: Option<usize>, base: &str) -> Value {
+    let (pk, author, text, parent, replies) = match reply {
+        None => (
+            comment_pk(n, i),
+            i,
+            if i == 1 {
+                "an invented \u{202e}comment".to_string()
+            } else {
+                format!("the invented comment {i} of reel {n}")
+            },
+            Value::Null,
+            json!(if has_a_thread(i) {
+                REPLIES_IN_A_THREAD + usize::from(i == 0) * 2
+            } else {
+                0
+            }),
+        ),
+        Some(j) => (
+            reply_pk(n, i, j),
+            100 + j,
+            format!("the invented reply {j} to comment {i}"),
+            Value::from(comment_pk(n, i).to_string()),
+            Value::Null,
+        ),
+    };
+    let user = 7_000_000_000 + author as u64;
+    json!({
+        "user": {
+            "is_verified": author.is_multiple_of(3),
+            "id": user.to_string(),
+            "pk": user.to_string(),
+            "is_unpublished": false,
+            "profile_pic_url": format!("{base}/media/{user}-small.jpg"),
+            "username": format!("commenter{author}"),
+            "fbid_v2": format!("1784140{user}"),
+        },
+        "pk": pk.to_string(),
+        "created_at": 1_790_000_000 + i as i64 * 60,
+        "is_covered": false,
+        "is_pinned": null,
+        "has_liked_comment": false,
+        "child_comment_count": replies,
+        "parent_comment_id": parent,
+        "restricted_status": null,
+        "text": text,
+        "giphy_media_info": null,
+        "has_translation": false,
+        "is_edited": i == 2,
+        "fallback_user_info": null,
+        "comment_like_count": i * 3,
+        "id": pk.to_string(),
+        "__typename": "XDTCommentDict",
+    })
+}
+
+/// The answer to a reel's comment call, once [`comments_wrong`] has taken
+/// it: the popover's count, a page of ten from the start or from the
+/// cursor, or a thread's first page, under the roots the recordings
+/// named. Pictures are on the fake at `base`.
+pub(crate) fn comments_answer(
+    operation: Operation,
+    variables: &Value,
+    base: &str,
+    owner: u64,
+) -> Value {
+    let Some(n) = reel_of(operation, variables) else {
+        return json!({ "data": null });
+    };
+    let pk = reel_pk(n);
+    let connection = |edges: Vec<Value>, end: Option<String>, next: bool| {
+        json!({
+            "edges": edges.into_iter().map(|node| json!({ "node": node, "cursor": null })).collect::<Vec<_>>(),
+            "geoblocked_comment_notices": [],
+            "page_info": {
+                "end_cursor": end,
+                "has_next_page": next,
+                "start_cursor": null,
+                "has_previous_page": false,
+            },
+        })
+    };
+    let data = match operation {
+        Operation::ReelCommentsHeader => json!({ operation.root_field(): {
+            "pk": pk.to_string(),
+            "comment_count": COMMENTS_ON_A_REEL,
+            "commenting_disabled_for_viewer": false,
+            "product_type": "clips",
+            "user": { "pk": owner.to_string(), "id": owner.to_string() },
+            "code": reel_code(n),
+            "comments_disabled": null,
+            "crosspost_metadata": {},
+            "fb_comment_count": null,
+            "id": format!("{pk}_{owner}"),
+        }}),
+        Operation::ReelReplies => {
+            let i = variables
+                .get("parent_comment_id")
+                .and_then(Value::as_str)
+                .and_then(|pk| pk.parse().ok())
+                .and_then(comment_of_pk)
+                .map(|(_, i)| i)
+                .unwrap_or_default();
+            let replies = (0..REPLIES_IN_A_THREAD)
+                .map(|j| comment_node(n, i, Some(j), base))
+                .collect();
+            let more = i == 0;
+            let end = more.then(|| format!("AQHTfakethread{n:02}{i:02}"));
+            json!({ operation.root_field(): {
+                "child_comments_connection": connection(replies, end, more),
+                "id": comment_pk(n, i).to_string(),
+            }})
+        }
+        _ => {
+            let from = variables
+                .get("after")
+                .and_then(Value::as_str)
+                .and_then(|after| comments_offset_of(n, after))
+                .unwrap_or(0);
+            let to = (from + COMMENTS_PAGE).min(COMMENTS_ON_A_REEL);
+            let nodes = (from..to).map(|i| comment_node(n, i, None, base)).collect();
+            let more = to < COMMENTS_ON_A_REEL;
+            json!({ operation.root_field(): {
+                "__typename": "XDTMediaDict",
+                "comments_connection": connection(nodes, more.then(|| comments_cursor(n, to)), more),
+                "id": format!("{pk}_{owner}"),
+            }})
+        }
+    };
+    json!({ "data": data, "extensions": { "is_final": true } })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -891,5 +1250,131 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    /// A reel's comments read through the fake as snob reads them: the
+    /// count, three pages of ten, ten and five, each reel's own cursor
+    /// handed back, every comment once, and a thread under each comment
+    /// that has one, its first saying it has more.
+    #[test]
+    fn a_reels_comments_page_through_to_their_end_and_their_threads_answer() {
+        use snob_ig::model::comments::{CommentsHeader, CommentsPage};
+
+        let n = 4;
+        let media = json!({ "media_id": reel_pk(n).to_string() });
+        let header = CommentsHeader::of(&comments_answer(
+            Operation::ReelCommentsHeader,
+            &media,
+            "b",
+            9,
+        ))
+        .unwrap();
+        assert_eq!(header.comment_count, Some(COMMENTS_ON_A_REEL as u64));
+        assert_eq!(header.pk.map(MediaPk::get), Some(reel_pk(n)));
+
+        let mut page =
+            CommentsPage::comments_of(&comments_answer(Operation::ReelComments, &media, "b", 9))
+                .unwrap();
+        let mut read: Vec<u64> = Vec::new();
+        loop {
+            read.extend(page.comments.iter().map(|comment| comment.pk.get()));
+            if !page.has_next_page {
+                assert!(page.end_cursor.is_none());
+                break;
+            }
+            let after = page.end_cursor.unwrap().as_str().to_string();
+            let asked = json!({ "after": after, "media_id": reel_pk(n).to_string() });
+            page = CommentsPage::comments_of(&comments_answer(
+                Operation::ReelCommentsPage,
+                &asked,
+                "b",
+                9,
+            ))
+            .unwrap();
+        }
+        let every: Vec<u64> = (0..COMMENTS_ON_A_REEL).map(|i| comment_pk(n, i)).collect();
+        assert_eq!(read, every);
+
+        for (i, more) in [(0, true), (4, false)] {
+            let thread = json!({ "parent_comment_id": comment_pk(n, i).to_string() });
+            let replies =
+                CommentsPage::replies_of(&comments_answer(Operation::ReelReplies, &thread, "b", 9))
+                    .unwrap();
+            assert_eq!(replies.comments.len(), REPLIES_IN_A_THREAD);
+            assert!(
+                replies
+                    .comments
+                    .iter()
+                    .all(|reply| reply.parent.map(|p| p.get()) == Some(comment_pk(n, i)))
+            );
+            assert_eq!(replies.has_next_page, more);
+        }
+    }
+
+    /// A comment call is held to what the reels surface sent: its exact
+    /// variables, a reel of the feed, a cursor that reel's comments handed
+    /// out, a thread under a comment with one, from the reel's own address,
+    /// under the feed's route.
+    #[test]
+    fn a_comment_call_is_judged_as_the_reels_surface_sent_it() {
+        let n = 2;
+        let from = format!("http://127.0.0.1:9/reels/{}/", reel_code(n));
+        let media = reel_pk(n);
+        let header = format!(r#"{{"media_id":"{media}",{POPOVER_FLAG}}}"#);
+        let first = format!(r#"{{"media_id":"{media}",{PAGE_FLAGS}}}"#);
+        let next = format!(
+            r#"{{"after":{},"first":10,"is_mobile_web":false,"liked_by_author_badge_enabled":false,"media_id":"{media}","sort_order":"popular",{PAGE_FLAGS}}}"#,
+            Value::from(comments_cursor(n, 10))
+        );
+        let thread = format!(
+            r#"{{"after":null,"before":null,"parent_comment_id":"{}","first":null,"last":null,{THREAD_FLAGS}}}"#,
+            comment_pk(n, 4)
+        );
+        for (operation, variables) in [
+            (Operation::ReelCommentsHeader, &header),
+            (Operation::ReelComments, &first),
+            (Operation::ReelCommentsPage, &next),
+            (Operation::ReelReplies, &thread),
+        ] {
+            assert_eq!(
+                comments_wrong(operation, Some(variables), &from, false),
+                None,
+                "{operation:?}"
+            );
+            let elsewhere = format!("http://127.0.0.1:9/reels/{}/", reel_code(n + 1));
+            assert!(comments_wrong(operation, Some(variables), &elsewhere, false).is_some());
+            assert!(route_wrong(operation, Some("elsewhere")).is_some());
+            assert_eq!(route_wrong(operation, Some(CLIPS_ROUTE)), None);
+        }
+        for (operation, bad) in [
+            (Operation::ReelCommentsPage, next.replace("-0010", "-0011")),
+            (
+                Operation::ReelCommentsPage,
+                next.replace(&format!("-{n:02}-"), "-03-"),
+            ),
+            (
+                Operation::ReelCommentsPage,
+                next.replace(r#""first":10"#, r#""first":20"#),
+            ),
+            (
+                Operation::ReelReplies,
+                thread.replace(&comment_pk(n, 4).to_string(), &comment_pk(n, 5).to_string()),
+            ),
+            (Operation::ReelComments, first.replace("true", "false")),
+            (Operation::ReelCommentsHeader, first.clone()),
+            (
+                Operation::ReelComments,
+                first.replace(&media.to_string(), "3999999999999999999"),
+            ),
+        ] {
+            assert!(
+                comments_wrong(operation, Some(&bad), &from, false).is_some(),
+                "{operation:?} {bad}"
+            );
+        }
+        assert_eq!(
+            comments_wrong(Operation::ClipsHome, Some("{}"), &from, false),
+            None
+        );
     }
 }

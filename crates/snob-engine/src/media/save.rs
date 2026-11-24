@@ -226,7 +226,7 @@ fn sweep_stale_parts(dir: &Path, stem: &str) {
 
 /// The file a story with this stem was saved to earlier, if any extension
 /// `extension_of` can produce is already there.
-fn already_saved(dir: &Path, stem: &str) -> Option<PathBuf> {
+pub(crate) fn already_saved(dir: &Path, stem: &str) -> Option<PathBuf> {
     ["mp4", "webp", "png", "jpg"]
         .into_iter()
         .map(|ext| dir.join(format!("{stem}.{ext}")))

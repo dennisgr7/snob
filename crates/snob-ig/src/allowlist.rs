@@ -100,6 +100,16 @@ pub enum Operation {
     /// The reel a cold `/reels/<code>/` document preloads. **Read from the
     /// document only, never sent** ([`Operation::preloaded_only`]).
     ClipsSeedMedia,
+    /// What the comments popover of a reel of the feed opens with: its count
+    /// of comments, by its pk.
+    ReelCommentsHeader,
+    /// A reel's first page of comments, as the popover opens.
+    ReelComments,
+    /// A reel's next page of comments, after the cursor the page before
+    /// handed out.
+    ReelCommentsPage,
+    /// The replies under one of a reel's comments: the thread's first page.
+    ReelReplies,
     Follow,
     Unfollow,
     /// A reel's like, from the reels tab: snob's own alone, the app's
@@ -109,7 +119,7 @@ pub enum Operation {
 }
 
 impl Operation {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 30] = [
         Self::ProfilePage,
         Self::HoverCard,
         Self::HighlightsTray,
@@ -132,6 +142,10 @@ impl Operation {
         Self::ClipsHome,
         Self::ClipsHomePage,
         Self::ClipsSeedMedia,
+        Self::ReelCommentsHeader,
+        Self::ReelComments,
+        Self::ReelCommentsPage,
+        Self::ReelReplies,
         Self::Follow,
         Self::Unfollow,
         Self::LikeReel,
@@ -168,6 +182,10 @@ impl Operation {
             Self::ClipsHome => "PolarisClipsTabDesktopContainerQuery",
             Self::ClipsHomePage => "PolarisClipsTabDesktopPaginationQuery",
             Self::ClipsSeedMedia => "PolarisClipsTabDesktopContainerSeedMediaQuery",
+            Self::ReelCommentsHeader => "PolarisClipsDesktopCommentsPopoverQuery",
+            Self::ReelComments => "PolarisPostCommentsContainerQuery",
+            Self::ReelCommentsPage => "PolarisPostCommentsPaginationQuery",
+            Self::ReelReplies => "PolarisPostChildCommentsQuery",
             Self::Follow => Mutation::Follow.friendly_name(),
             Self::Unfollow => Mutation::Unfollow.friendly_name(),
             Self::LikeReel => Mutation::LikeReel.friendly_name(),
@@ -183,16 +201,19 @@ impl Operation {
     /// reel, from 2026-11-21 (every call of each), and a post's likers from
     /// the evening of 2026-11-21 (its one call); the reels feed's two, the
     /// same on 2026-11-21 and 2026-11-22 (every call), and the reel a cold
-    /// `/reels/<code>/` document preloads, from the evening of 2026-11-21.
-    /// A write's is the seed its discovery starts from.
+    /// `/reels/<code>/` document preloads, from the evening of 2026-11-21;
+    /// the four of a reel's comments on the feed, the same that morning and
+    /// evening (every call: 2 headers, 3 first pages, 4 next pages, 2
+    /// threads). A write's is the seed its discovery starts from.
     ///
     /// A moved one goes out under the number the app's own call vouches for
     /// ([`vouched`]). **The grid's next page, the six of the reels, tagged
-    /// and reposts tabs, the four of the story and highlight viewers and a
-    /// post's likers never are**: the app sends them only on a person's
-    /// click (a tab, a story ring, a highlight, a like count), never from a
-    /// document the tab loads, so they go out under these numbers alone and
-    /// stop answering when one moves.
+    /// and reposts tabs, the four of the story and highlight viewers, a
+    /// post's likers and the four of a reel's comments never are**: the app
+    /// sends them only on a person's click (a tab, a story ring, a
+    /// highlight, a like count, a reel's comments), never from a document
+    /// the tab loads, so they go out under these numbers alone and stop
+    /// answering when one moves.
     /// Eight of them had moved by the capture of 2026-11-21: the gallery's two
     /// and the four of the tagged and reposts tabs since 2026-11-14, the
     /// grid's next page since 2026-11-13, and the highlights page since
@@ -221,6 +242,10 @@ impl Operation {
             Self::ClipsHome => "29389886087287073",
             Self::ClipsHomePage => "40197976026515010",
             Self::ClipsSeedMedia => "29221387644156782",
+            Self::ReelCommentsHeader => "39609627958651343",
+            Self::ReelComments => "28967752479583802",
+            Self::ReelCommentsPage => "29250323357962155",
+            Self::ReelReplies => "29474154138887404",
             Self::Follow => Mutation::Follow.seed_doc_id(),
             Self::Unfollow => Mutation::Unfollow.seed_doc_id(),
             Self::LikeReel => Mutation::LikeReel.seed_doc_id(),
@@ -277,6 +302,11 @@ impl Operation {
             Self::PostLikers => "fetch__XDTMediaDict",
             Self::ClipsHome | Self::ClipsHomePage => "xdt_api__v1__clips__home__connection_v2",
             Self::ClipsSeedMedia => "xig_fetch_media",
+            // Every call of 2026-11-21: the header, the connection's media
+            // for a page of comments, the comment for a thread.
+            Self::ReelCommentsHeader => "fetch__XDTMediaDict",
+            Self::ReelComments | Self::ReelCommentsPage => "comments_media",
+            Self::ReelReplies => "fetch__XIGComment",
             Self::Follow => "xdt_create_friendship",
             Self::Unfollow => "xdt_destroy_friendship",
             // The openings of `crates/snob-core/tests/no_seen.rs`: every other
@@ -297,12 +327,34 @@ impl Operation {
     }
 
     /// **Sent only as snob's own, armed** (a write is too): the reels feed's
-    /// container and pages. The app's own are refused under any number
-    /// ([`refused_app_from`]), since a cold reels document's app pages the
-    /// feed by itself and would name reels nobody was shown. Never vouched:
-    /// each goes out under its pinned number alone, from the reels tab.
+    /// container and pages, and a reel's comments. The app's own are refused
+    /// under any number ([`refused_app_from`]), since a cold reels
+    /// document's app pages the feed by itself and would name reels nobody
+    /// was shown, and the Reels section reads a reel's comments only as its
+    /// person asks. Never vouched: each goes out under its pinned number
+    /// alone, from the reels tab.
     pub fn armed_only(self) -> bool {
-        matches!(self, Self::ClipsHome | Self::ClipsHomePage)
+        matches!(
+            self,
+            Self::ClipsHome
+                | Self::ClipsHomePage
+                | Self::ReelCommentsHeader
+                | Self::ReelComments
+                | Self::ReelCommentsPage
+                | Self::ReelReplies
+        )
+    }
+
+    /// One of the four calls of a reel's comments, which the Reels section
+    /// sends from the reels tab as the person reads them.
+    pub fn of_reel_comments(self) -> bool {
+        matches!(
+            self,
+            Self::ReelCommentsHeader
+                | Self::ReelComments
+                | Self::ReelCommentsPage
+                | Self::ReelReplies
+        )
     }
 
     /// Read from a document's preloader and never sent, by anybody.
@@ -353,6 +405,16 @@ impl Operation {
             Self::ClipsHome => &["data", "first", "useChannelsPagination"],
             Self::ClipsHomePage => &["after", "before", "data", "first", "last"],
             Self::ClipsSeedMedia => &[],
+            Self::ReelCommentsHeader | Self::ReelComments => &["media_id"],
+            Self::ReelCommentsPage => &[
+                "after",
+                "first",
+                "is_mobile_web",
+                "liked_by_author_badge_enabled",
+                "media_id",
+                "sort_order",
+            ],
+            Self::ReelReplies => &["after", "before", "parent_comment_id", "first", "last"],
             Self::Follow | Self::Unfollow => &["target_user_id"],
             Self::LikeReel | Self::UnlikeReel => &["input"],
         }
@@ -596,7 +658,8 @@ const LONGEST_CURSOR: usize = crate::model::clips::LONGEST_CURSOR;
 /// Whether `variables` are exactly what the feed's `operation` sends: the
 /// keys of every call recorded and no other, the values the app sends, and,
 /// on a next page, a cursor and the list of reels shown in its compact form
-/// (`[{"id":"<pk>"}]`, ids as text, none twice).
+/// (`[{"id":"<pk>"}]`, ids as text, none twice). A reel's comment calls are
+/// judged by [`comments_variables_hold`].
 pub fn clips_variables_hold(operation: Operation, variables: &str) -> bool {
     use serde_json::Value;
 
@@ -643,8 +706,90 @@ pub fn clips_variables_hold(operation: Operation, variables: &str) -> bool {
                             .is_some_and(shown_list_holds)
                 })
         }
+        operation if operation.of_reel_comments() => comments_variables_hold(operation, variables),
         _ => false,
     }
+}
+
+/// The flags that close a reel's first and next pages of comments, in the
+/// order and with the values every call recorded sent (2026-11-21, morning
+/// and evening). Pinned, as the feed's are.
+pub const COMMENTS_FLAGS: [(&str, bool); 5] = [
+    (
+        "__relay_internal__pv__PolarisIsMobileWebrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisLikedByAuthorBadgeEnabledrelayprovider",
+        false,
+    ),
+    ("__relay_internal__pv__PolarisIsLoggedInrelayprovider", true),
+    (
+        "__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisPinnedCommentsEnabledrelayprovider",
+        false,
+    ),
+];
+
+/// A thread's flags: four, in their own order (2 of 2, 2026-11-21).
+pub const REPLIES_FLAGS: [(&str, bool); 4] = [
+    ("__relay_internal__pv__PolarisIsLoggedInrelayprovider", true),
+    (
+        "__relay_internal__pv__PolarisLikedByAuthorBadgeEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisPinnedCommentsEnabledrelayprovider",
+        false,
+    ),
+];
+
+/// The popover's one flag (2 of 2, 2026-11-21).
+pub const COMMENTS_HEADER_FLAGS: [(&str, bool); 1] = [(
+    "__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider",
+    false,
+)];
+
+/// Whether `variables` are exactly what the reels surface sends with
+/// `operation`, one of a reel's comment calls: a reel's pk as text, a next
+/// page's cursor as it was handed out, a thread's comment as text, the
+/// fixed values and the flags, in the recorded order, compact. **Rebuilt
+/// and compared whole** ([`crate::web::comments_variables`]).
+fn comments_variables_hold(operation: Operation, variables: &str) -> bool {
+    use crate::web::CommentsRead;
+    use serde_json::Value;
+
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(variables) else {
+        return false;
+    };
+    let text = |key: &str| fields.get(key).and_then(Value::as_str);
+    let reel = text("media_id")
+        .filter(|id| (1..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|id| id.parse().ok())
+        .map(crate::shortcode::MediaPk::new);
+    let read = match operation {
+        Operation::ReelCommentsHeader => CommentsRead::Header,
+        Operation::ReelComments => CommentsRead::First,
+        Operation::ReelCommentsPage => match text("after").filter(|after| {
+            !after.is_empty() && after.len() <= crate::model::comments::LONGEST_CURSOR
+        }) {
+            Some(after) => CommentsRead::After(after.to_string()),
+            None => return false,
+        },
+        Operation::ReelReplies => match text("parent_comment_id").and_then(CommentPk::parse) {
+            Some(comment) => CommentsRead::Replies(comment),
+            None => return false,
+        },
+        _ => return false,
+    };
+    crate::web::comments_variables(reel, &read).is_some_and(|rebuilt| rebuilt == variables)
 }
 
 /// The keys of a reel like's `input`, in the recorded order (the recording
@@ -1330,7 +1475,7 @@ mod tests {
         let listed: Vec<_> = Operation::ALL
             .map(|op| (op.friendly_name(), op.doc_id(), op.path(), op.root_field()))
             .into();
-        let (listed, likes) = listed.split_at(24);
+        let (listed, likes) = listed.split_at(28);
         // The like's spellings are openings of
         // `crates/snob-core/tests/no_seen.rs`, which lets them stand on
         // their one line alone: written out here from pieces.
@@ -1493,6 +1638,30 @@ mod tests {
                     "xig_fetch_media"
                 ),
                 (
+                    "PolarisClipsDesktopCommentsPopoverQuery",
+                    "39609627958651343",
+                    "/api/graphql",
+                    "fetch__XDTMediaDict"
+                ),
+                (
+                    "PolarisPostCommentsContainerQuery",
+                    "28967752479583802",
+                    "/api/graphql",
+                    "comments_media"
+                ),
+                (
+                    "PolarisPostCommentsPaginationQuery",
+                    "29250323357962155",
+                    "/api/graphql",
+                    "comments_media"
+                ),
+                (
+                    "PolarisPostChildCommentsQuery",
+                    "29474154138887404",
+                    "/api/graphql",
+                    "fetch__XIGComment"
+                ),
+                (
                     "usePolarisFollowMutation",
                     "26508036048874888",
                     "/api/graphql",
@@ -1524,12 +1693,23 @@ mod tests {
                 .collect::<Vec<_>>(),
             Mutation::ALL
         );
-        // The feed's two are held as writes are; the seed is never sent.
+        // The feed's two and a reel's comments are held as writes are; the
+        // seed is never sent.
         let held: Vec<_> = Operation::ALL
             .into_iter()
             .filter(|op| op.armed_only())
             .collect();
-        assert_eq!(held, [Operation::ClipsHome, Operation::ClipsHomePage]);
+        assert_eq!(
+            held,
+            [
+                Operation::ClipsHome,
+                Operation::ClipsHomePage,
+                Operation::ReelCommentsHeader,
+                Operation::ReelComments,
+                Operation::ReelCommentsPage,
+                Operation::ReelReplies,
+            ]
+        );
         let preloaded: Vec<_> = Operation::ALL
             .into_iter()
             .filter(|op| op.preloaded_only())
@@ -2850,6 +3030,128 @@ mod tests {
         assert!(!held(Operation::ClipsHome, &page));
     }
 
+    /// A reel's comment calls as the reels tab sends them: the popover, a
+    /// first page, a next page and a thread.
+    fn comment_calls() -> [(Operation, String); 4] {
+        use crate::shortcode::{CommentPk, MediaPk};
+        use crate::web::{CommentsRead, comments_variables};
+        let reel = Some(MediaPk::new(3_100_000_000_000_000_011));
+        let comment = CommentPk::parse("18000000000000001").expect("a comment's pk");
+        let made = |read: CommentsRead| comments_variables(reel, &read).expect("a reel's");
+        [
+            (Operation::ReelCommentsHeader, made(CommentsRead::Header)),
+            (Operation::ReelComments, made(CommentsRead::First)),
+            (
+                Operation::ReelCommentsPage,
+                made(CommentsRead::After(
+                    r#"{"server_cursor":"QVFIinvented"}"#.into(),
+                )),
+            ),
+            (Operation::ReelReplies, made(CommentsRead::Replies(comment))),
+        ]
+    }
+
+    /// A reel's comment calls are the reels tab's, snob's own under their
+    /// pinned numbers alone; the app's own are held under any number, from
+    /// either tab, and none is ever vouched for. Without this the reels
+    /// document's app would read comments nobody opened.
+    #[test]
+    fn a_reels_comment_calls_go_out_as_snobs_own_from_the_reels_tab_alone() {
+        for (operation, variables) in comment_calls() {
+            let pinned = clips(operation, operation.doc_id(), &variables);
+            assert_eq!(
+                refused_from(Tab::Reels, &pinned, &Rediscovered::default()),
+                None,
+                "snob's own {operation:?}"
+            );
+            assert_eq!(
+                refused(&pinned).as_deref(),
+                Some("POST /api/graphql"),
+                "{operation:?} from the account's tab"
+            );
+            for doc_id in [operation.doc_id(), "1000000000000003"] {
+                let sent = clips(operation, doc_id, &variables);
+                let found = Rediscovered::of(operation, doc_id);
+                for tab in [Tab::Account, Tab::Reels] {
+                    for found in [&Rediscovered::default(), &found] {
+                        assert_eq!(
+                            refused_app_from(tab, &sent, found),
+                            Some("POST /api/graphql".into()),
+                            "the app's {operation:?} under {doc_id} on {tab:?}"
+                        );
+                    }
+                }
+            }
+            assert!(
+                refused_from(
+                    Tab::Reels,
+                    &clips(operation, "1000000000000003", &variables),
+                    &Rediscovered::of(operation, "1000000000000003")
+                )
+                .is_some(),
+                "never under another number, even snob's"
+            );
+            assert!(
+                !vouched(
+                    operation,
+                    operation.path(),
+                    operation.doc_id(),
+                    &variables,
+                    None
+                ),
+                "never vouched"
+            );
+        }
+    }
+
+    /// A comment call that is not exactly what the reels surface sends goes
+    /// nowhere: a reel or a comment not named as digits, a key more or
+    /// less, a count, an order or a flag changed, an empty cursor, a next
+    /// page of a thread, or one call's variables under another's name.
+    #[test]
+    fn a_comment_call_shaped_otherwise_is_refused() {
+        let held = |operation: Operation, variables: &str| {
+            refused_from(
+                Tab::Reels,
+                &clips(operation, operation.doc_id(), variables),
+                &Rediscovered::default(),
+            )
+            .is_none()
+        };
+        let calls = comment_calls();
+        for (operation, variables) in &calls {
+            assert!(held(*operation, variables), "{operation:?}");
+            for (other, _) in &calls {
+                if other != operation {
+                    assert!(!held(*other, variables), "{operation:?} as {other:?}");
+                }
+            }
+            for changed in [
+                variables.replace("3100000000000000011", "31x"),
+                variables.replace(r#""3100000000000000011""#, "3100000000000000011"),
+                variables.replace("3100000000000000011", ""),
+                variables.replace("18000000000000001", "0"),
+                variables.replace(r#""18000000000000001""#, "18000000000000001"),
+                variables.replace(r#""first":10"#, r#""first":50"#),
+                variables.replace(r#""sort_order":"popular""#, r#""sort_order":"recent""#),
+                variables.replace(r#""after":null"#, r#""after":"QVFIinvented""#),
+                variables.replace(
+                    r#""after":"{\"server_cursor\":\"QVFIinvented\"}""#,
+                    r#""after":"""#,
+                ),
+                variables.replace("relayprovider\":false", "relayprovider\":true"),
+                variables.replace("{", r#"{"x":1,"#),
+                variables.replace(",", ", "),
+                format!("{variables} "),
+                "not json".into(),
+            ] {
+                if &changed != variables {
+                    assert!(!held(*operation, &changed), "{changed}");
+                }
+            }
+        }
+    }
+
     mod clips_properties {
         use super::*;
         use proptest::prelude::*;
@@ -2877,6 +3179,34 @@ mod tests {
                     && ids.iter().enumerate().all(|(at, id)| !ids[..at].contains(id));
                 prop_assert_eq!(held, shaped, "{}", list);
                 let _ = clips_variables_hold(Operation::ClipsHomePage, &next_page(&text));
+            }
+
+            /// Any variables are judged as a comment call without a panic,
+            /// and a next page's cursor is let out whatever it holds, up to
+            /// its bound, when the rest is exactly the surface's.
+            #[test]
+            fn a_comment_call_is_judged_without_a_panic_whatever_it_carries(
+                text in ".{0,200}",
+                after in ".{0,64}",
+            ) {
+                for operation in [
+                    Operation::ReelCommentsHeader,
+                    Operation::ReelComments,
+                    Operation::ReelCommentsPage,
+                    Operation::ReelReplies,
+                ] {
+                    let _ = clips_variables_hold(operation, &text);
+                }
+                let reel = Some(crate::shortcode::MediaPk::new(3_100_000_000_000_000_011));
+                let page = crate::web::comments_variables(
+                    reel,
+                    &crate::web::CommentsRead::After(after.clone()),
+                ).expect("a reel's");
+                prop_assert_eq!(
+                    clips_variables_hold(Operation::ReelCommentsPage, &page),
+                    !after.is_empty(),
+                    "{}", page
+                );
             }
         }
     }

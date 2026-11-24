@@ -8,8 +8,10 @@
 //! and a call of the section's is built only from where that tab's own
 //! navigation moved it ([`Entered`]).
 //!
-//! **A page of the feed and a play report name only reels snob's own pages
-//! served on the tab's document** ([`Served`]), a report goes from its own
+//! **A page of the feed, a reel's comments and a play report name only reels
+//! snob's own pages served on the tab's document** ([`Served`]), a thread
+//! and a next page of comments only what snob's own pages of comments
+//! handed out there, a report goes from its own
 //! reel's address, and a play id is reported once: held here, by the
 //! process that sends them, whatever handed the call over. **A reel's like
 //! names only a reel the tab's document served it**: the feed's, from its
@@ -24,8 +26,9 @@ use snob_core::session::Session;
 use snob_ig::allowlist::Rediscovered;
 use snob_ig::client::page::{PageError, PageRequest, Tab};
 use snob_ig::model::clips::Connection;
-use snob_ig::shortcode::{self, MediaPk};
-use snob_ig::web::{Ask, Call, ReelsAsk, Seen, SentToken, Unbuilt};
+use snob_ig::model::comments::CommentsPage;
+use snob_ig::shortcode::{self, CommentPk, MediaPk};
+use snob_ig::web::{Ask, Call, CommentsRead, ReelsAsk, Seen, SentToken, Unbuilt};
 use snob_store::paths::AccountPaths;
 
 use super::profile::ProfileMark;
@@ -136,6 +139,13 @@ struct Served {
     /// The document they were served on, by its loader.
     loader: String,
     reels: HashSet<MediaPk>,
+    /// The comments snob's own pages of a reel's comments served on that
+    /// document, by their reel: **the only ones a thread is read under**, a
+    /// thread's call naming its comment alone.
+    comments: HashSet<(MediaPk, CommentPk)>,
+    /// The cursors those pages handed out, by their reel: the only ones a
+    /// next page of its comments is asked after.
+    cursors: HashSet<(MediaPk, String)>,
     /// Oldest first, at most [`PLAYS_KEPT`]: kept across documents.
     played: VecDeque<String>,
 }
@@ -148,6 +158,8 @@ impl Served {
         if anew || self.loader != loader {
             self.loader = loader.to_string();
             self.reels.clear();
+            self.comments.clear();
+            self.cursors.clear();
         }
         if let Some(page) = Connection::read(body) {
             self.reels
@@ -155,9 +167,28 @@ impl Served {
         }
     }
 
+    /// Takes in `body`, the answer of snob's own first or next page of
+    /// `reel`'s comments, sent on `loader`'s document: the comments a thread
+    /// may be read under, and the cursor a next page may be asked after.
+    fn took_comments(&mut self, loader: &str, reel: MediaPk, body: &str) {
+        if self.loader != loader {
+            return;
+        }
+        if let Some(page) = CommentsPage::read_comments(body) {
+            self.comments
+                .extend(page.comments.iter().map(|comment| (reel, comment.pk)));
+            if let Some(cursor) = page.end_cursor {
+                self.cursors.insert((reel, cursor.as_str().to_string()));
+            }
+        }
+    }
+
     /// Why `call` may not be sent from the reels tab on `loader`'s document:
     /// a page naming a reel, or made from a reel's address, that snob's own
-    /// pages did not serve there; a play report of such a reel, from another
+    /// pages did not serve there; a comment call of such a reel, or from
+    /// another address than its own, a next page of its comments after a
+    /// cursor, or a thread under a comment, its own pages of comments did not
+    /// hand out there; a play report of such a reel, from another
     /// address than its own reel's, or under a play id already reported.
     /// `None` when it may go, a report's play id then spent.
     fn refused(&mut self, loader: &str, call: &Call) -> Option<String> {
@@ -178,6 +209,26 @@ impl Served {
                 named
                     .is_none()
                     .then(|| "a like of a reel the feed's pages did not serve".into())
+            }
+            Ask::Reels(ReelsAsk::Comments(comments)) => {
+                let reel = comments.reel();
+                let named = from == Some(reel) && served(&reel);
+                if !named {
+                    return Some("a comment call of a reel the feed's pages did not serve, or from another address than its own".into());
+                }
+                match comments.read() {
+                    CommentsRead::After(after)
+                        if !self.cursors.contains(&(reel, after.clone())) =>
+                    {
+                        Some("a next page of a reel's comments after a cursor its pages did not hand out".into())
+                    }
+                    CommentsRead::Replies(comment)
+                        if !self.comments.contains(&(reel, *comment)) =>
+                    {
+                        Some("a thread under a comment the reel's pages did not serve".into())
+                    }
+                    _ => None,
+                }
             }
             Ask::Played(played) => {
                 if !served(&played.pk()) {
@@ -359,6 +410,15 @@ impl Live {
         }
     }
 
+    /// Takes in what the answer `body` of snob's own first or next page of
+    /// `reel`'s comments served on the reels tab's `loader` document
+    /// ([`Served`]).
+    pub(super) fn served_comments(&mut self, loader: &str, reel: MediaPk, body: &str) {
+        if let Some(reels) = self.reels.as_mut() {
+            reels.served.took_comments(loader, reel, body);
+        }
+    }
+
     /// Why `call`, sent from the reels tab on `loader`'s document, names a
     /// reel snob's own pages did not serve there, or reports a play from
     /// another address or again ([`Served::refused`]).
@@ -389,7 +449,7 @@ impl Live {
                 homed == loader && call.referrer == snob_ig::allowlist::REELS
             }
             (
-                Some(ReelsAsk::Page(_) | ReelsAsk::Info(_)) | None,
+                Some(ReelsAsk::Page(_) | ReelsAsk::Info(_) | ReelsAsk::Comments(_)) | None,
                 Entered::Moved {
                     loader: moved,
                     address,
@@ -875,5 +935,156 @@ mod tests {
                 "{why}"
             );
         }
+    }
+
+    /// A reel's comments are read only for a reel snob's own pages served
+    /// on the document, from that reel's own address: one made up on its
+    /// way, read from another reel's address or none, or on another
+    /// document is refused, however it crossed.
+    #[test]
+    fn a_reels_comments_are_read_only_for_a_reel_served_there_from_its_address() {
+        use snob_ig::shortcode::CommentPk;
+        use snob_ig::web::{reel_comments, reel_comments_header, reel_replies};
+
+        let mut served = Served::default();
+        served.took("doc1", &page_of(&[FIRST, SECOND]), true);
+        let feed = Connection::read(&page_of(&[FIRST, SECOND])).unwrap();
+        let first = feed.items[0].served();
+        let comment = CommentPk::new(18_000_000_000_000_001);
+        served.took_comments("doc1", first.pk(), &comments_of(&[comment], None));
+        for ask in [
+            reel_comments_header(first),
+            reel_comments(first),
+            reel_replies(first, comment),
+        ] {
+            assert_eq!(
+                served.refused("doc1", &call(ask.clone(), &address_of(FIRST))),
+                None
+            );
+            for (why, from, document) in [
+                ("from another reel's address", address_of(SECOND), "doc1"),
+                ("from no reel", "/reels/".to_string(), "doc1"),
+                ("on another document", address_of(FIRST), "doc2"),
+            ] {
+                assert!(
+                    served
+                        .refused(document, &call(ask.clone(), &from))
+                        .is_some(),
+                    "{why}"
+                );
+            }
+        }
+        let crossed: Ask = serde_json::from_str(&format!(
+            r#"{{"Reels":{{"Comments":{{"reel":{NEVER},"read":"First"}}}}}}"#
+        ))
+        .unwrap();
+        assert!(
+            served
+                .refused("doc1", &call(crossed, &address_of(NEVER)))
+                .is_some(),
+            "a reel never served, made up on its way"
+        );
+    }
+
+    /// A first page of a reel's comments, of `comments`, handing out
+    /// `cursor`.
+    fn comments_of(comments: &[snob_ig::shortcode::CommentPk], cursor: Option<&str>) -> String {
+        let edges: Vec<serde_json::Value> = comments
+            .iter()
+            .map(|pk| serde_json::json!({ "node": { "pk": pk.to_string(), "text": "invented" } }))
+            .collect();
+        serde_json::json!({ "data": { "comments_media": { "comments_connection": {
+            "edges": edges,
+            "page_info": { "end_cursor": cursor, "has_next_page": cursor.is_some() },
+        }}}})
+        .to_string()
+    }
+
+    /// A thread's call names its comment alone, and a next page its cursor:
+    /// each goes only under a comment, or after a cursor, snob's own pages
+    /// of that reel's comments handed out on the document. Without this a
+    /// call crossing here could read any post's thread from a reel's
+    /// address, at the person's pace.
+    #[test]
+    fn a_thread_or_a_next_page_of_comments_goes_only_where_the_reels_comments_led() {
+        use snob_ig::model::comments::CommentsPage;
+        use snob_ig::shortcode::CommentPk;
+        use snob_ig::web::{reel_comments_after, reel_replies};
+
+        let mut served = Served::default();
+        served.took("doc1", &page_of(&[FIRST, SECOND]), true);
+        let feed = Connection::read(&page_of(&[FIRST, SECOND])).unwrap();
+        let (first, second) = (feed.items[0].served(), feed.items[1].served());
+        let (held, elsewhere) = (
+            CommentPk::new(18_000_000_000_000_001),
+            CommentPk::new(18_000_000_000_000_002),
+        );
+        let body = comments_of(&[held], Some(r#"{"server_cursor":"QVFIinvented"}"#));
+        let cursor = CommentsPage::read_comments(&body)
+            .unwrap()
+            .end_cursor
+            .unwrap();
+        let other = comments_of(&[elsewhere], Some(r#"{"server_cursor":"QVFIother"}"#));
+        let made_up = CommentsPage::read_comments(&other)
+            .unwrap()
+            .end_cursor
+            .unwrap();
+        let ask = |ask: Ask, from: u64| call(ask, &address_of(from));
+
+        for refused in [
+            ask(reel_replies(first, held), FIRST),
+            ask(reel_comments_after(first, &cursor), FIRST),
+        ] {
+            assert!(
+                served.refused("doc1", &refused).is_some(),
+                "before any page of comments"
+            );
+        }
+        served.took_comments("doc2", first.pk(), &body);
+        assert!(
+            served
+                .refused("doc1", &ask(reel_replies(first, held), FIRST))
+                .is_some(),
+            "a page of another document's"
+        );
+        served.took_comments("doc1", first.pk(), &body);
+        served.took_comments("doc1", second.pk(), &other);
+        assert_eq!(
+            served.refused("doc1", &ask(reel_replies(first, held), FIRST)),
+            None
+        );
+        assert_eq!(
+            served.refused("doc1", &ask(reel_comments_after(first, &cursor), FIRST)),
+            None
+        );
+        for (why, refused) in [
+            (
+                "a comment of no page",
+                ask(reel_replies(first, CommentPk::new(17)), FIRST),
+            ),
+            (
+                "another reel's comment",
+                ask(reel_replies(first, elsewhere), FIRST),
+            ),
+            (
+                "another reel's cursor",
+                ask(reel_comments_after(first, &made_up), FIRST),
+            ),
+        ] {
+            assert!(served.refused("doc1", &refused).is_some(), "{why}");
+        }
+        let crossed: Ask = serde_json::from_value(serde_json::json!({ "Reels": { "Comments": {
+            "reel": FIRST, "read": { "After": "a cursor made up on its way" },
+        }}}))
+        .unwrap();
+        assert!(served.refused("doc1", &ask(crossed, FIRST)).is_some());
+
+        served.took("doc1", &page_of(&[FIRST]), true);
+        assert!(
+            served
+                .refused("doc1", &ask(reel_replies(first, held), FIRST))
+                .is_some(),
+            "a container asked again starts them over"
+        );
     }
 }

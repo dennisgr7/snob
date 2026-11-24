@@ -6,8 +6,9 @@
 //! a list walk, the monitor or a follow off every budget at once, and compile
 //! and pass every other test while it did. So this reads the source, as the
 //! sibling guards do: the calls stand only where the section's asks are paid
-//! (`client/ask.rs`, in their arms) and before each file of a reel
-//! (`snob-engine`'s `reels/fetch.rs`, once it exists), and a reel's like
+//! (`client/ask.rs`, in their arms) and before each file of a reel, played
+//! or saved (`snob-engine`'s `reels/fetch.rs` and `reels/save.rs`, once each
+//! exists), and a reel's like
 //! never shares an arm or a function with the write bucket's wait.
 
 mod common;
@@ -33,9 +34,13 @@ const ARMS: [&str; 2] = ["Ask::Reels(", "Ask::Played"];
 /// undo, `Ask::Write` of either.
 const LIKE_PAIR: &str = "Mutation::LikeReel | Mutation::UnlikeReel";
 
-/// Where each file of a reel is fetched from the CDN, which has no pacer:
-/// allowed before it exists, and once it does it must call it.
-const FETCH: &str = "crates/snob-engine/src/reels/fetch.rs";
+/// Where a reel's files are fetched from the CDN, which has no pacer: each
+/// file the player plays, and a reel saved into the person's folder. Each
+/// is allowed before it exists, and once it does it must call it.
+const FETCHES: [&str; 2] = [
+    "crates/snob-engine/src/reels/fetch.rs",
+    "crates/snob-engine/src/reels/save.rs",
+];
 
 /// What pays the write bucket, or waits for it before a write.
 const WRITE_PACE: [&str; 3] = [
@@ -64,13 +69,14 @@ fn the_persons_pace_is_the_reels_sections_alone() {
         wrong.extend(likes_on_the_write_pace(&name, &contents));
     }
     assert!(walked > 100, "the walk read {walked} files");
-    let fetch = root.join(FETCH);
-    if let Ok(contents) = std::fs::read_to_string(&fetch) {
-        assert!(
-            contents.contains(CALL),
-            "{FETCH} fetches a reel's files from the CDN, which has no pacer: \
-             each has to be preceded by the person's pace, which stops it in a cooldown"
-        );
+    for fetch in FETCHES {
+        if let Ok(contents) = std::fs::read_to_string(root.join(fetch)) {
+            assert!(
+                contents.contains(CALL),
+                "{fetch} fetches a reel's files from the CDN, which has no pacer: \
+                 each has to be preceded by the person's pace, which stops it in a cooldown"
+            );
+        }
     }
     let ask = std::fs::read_to_string(root.join(ASK)).unwrap_or_default();
     assert!(
@@ -88,7 +94,7 @@ fn the_persons_pace_is_the_reels_sections_alone() {
 /// The calls of `contents` (the file `name`) that are not where the
 /// person's pace may be paid.
 fn misplaced_calls(name: &str, contents: &str) -> Vec<String> {
-    if name == PACE || name == FETCH || name == "crates/snob-core/tests/persons_pace.rs" {
+    if name == PACE || FETCHES.contains(&name) || name == "crates/snob-core/tests/persons_pace.rs" {
         return Vec::new();
     }
     let lines: Vec<&str> = contents.lines().collect();
@@ -320,6 +326,13 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
     assert_eq!(
         misplaced_calls("crates/snob-engine/src/watch/tick.rs", by_path).len(),
         1
+    );
+    let saved = "        client.pacer().clear_for_the_person().await?;\n";
+    assert!(misplaced_calls("crates/snob-engine/src/reels/save.rs", saved).is_empty());
+    assert_eq!(
+        misplaced_calls("crates/snob-engine/src/posts/save.rs", saved).len(),
+        1,
+        "a post's save is no reel's"
     );
     let said = "    /// paid as the person's pace (`Pacer::clear_for_the_person`).\n";
     assert!(misplaced_calls("crates/snob-ig/src/web.rs", said).is_empty());

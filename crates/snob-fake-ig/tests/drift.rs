@@ -739,6 +739,82 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                         _ => home,
                     }
                 }
+                // From the first reel's address, as the Reels section reads
+                // its comments.
+                Operation::ReelCommentsHeader
+                | Operation::ReelComments
+                | Operation::ReelCommentsPage
+                | Operation::ReelReplies => {
+                    let home = ask_json(
+                        tab,
+                        server,
+                        snob_ig::web::clips_home(),
+                        "/",
+                        op.friendly_name(),
+                    )
+                    .await;
+                    let feed = snob_ig::model::clips::Connection::of(&home)
+                        .expect("the feed's first page reads");
+                    let reel = feed.items[0].served();
+                    let from = format!(
+                        "/reels/{}/",
+                        feed.items[0].media.code.clone().unwrap_or_default()
+                    );
+                    let first = || {
+                        ask_json(
+                            tab,
+                            server,
+                            snob_ig::web::reel_comments(reel),
+                            &from,
+                            op.friendly_name(),
+                        )
+                    };
+                    match op {
+                        Operation::ReelCommentsHeader => {
+                            ask_json(
+                                tab,
+                                server,
+                                snob_ig::web::reel_comments_header(reel),
+                                &from,
+                                op.friendly_name(),
+                            )
+                            .await
+                        }
+                        Operation::ReelComments => first().await,
+                        Operation::ReelCommentsPage => {
+                            let page =
+                                snob_ig::model::comments::CommentsPage::comments_of(&first().await)
+                                    .expect("a first page of comments reads");
+                            let cursor = page.end_cursor.expect("a cursor");
+                            ask_json(
+                                tab,
+                                server,
+                                snob_ig::web::reel_comments_after(reel, &cursor),
+                                &from,
+                                op.friendly_name(),
+                            )
+                            .await
+                        }
+                        _ => {
+                            let page =
+                                snob_ig::model::comments::CommentsPage::comments_of(&first().await)
+                                    .expect("a first page of comments reads");
+                            let threaded = page
+                                .comments
+                                .iter()
+                                .find(|comment| comment.child_comment_count.unwrap_or(0) > 0)
+                                .expect("a comment with a thread");
+                            ask_json(
+                                tab,
+                                server,
+                                snob_ig::web::reel_replies(reel, threaded.pk),
+                                &from,
+                                op.friendly_name(),
+                            )
+                            .await
+                        }
+                    }
+                }
                 // From a reel's own document, by its seed, as a like by
                 // link is made.
                 Operation::LikeReel | Operation::UnlikeReel => {

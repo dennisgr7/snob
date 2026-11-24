@@ -1,8 +1,9 @@
 //! The Reels section's engine half, for the desktop app's viewer: the feed it
 //! moves through ([`Feed`]), each reel as it was served ([`Reel`]), the token
 //! of a reel the viewer made current ([`ShownReel`]), each reel's files,
-//! fetched whole from the CDN ([`fetch`]), and the report of each play start
-//! ([`played`]).
+//! fetched whole from the CDN ([`fetch`]), the report of each play start
+//! ([`played`]), a reel's comments as its panel reads them ([`comments`]),
+//! and a reel saved into the folder the front names ([`save`]).
 //!
 //! **The feed goes out as instagram.com's does** (the spec's C.2): entered
 //! from home, paged as the person nears its end, each page naming the reels
@@ -16,10 +17,12 @@
 //! viewer, so nothing of theirs can name a reel as shown. Nothing of the
 //! feed is stored; the views' cache is unchanged.
 
+pub mod comments;
 mod feed;
 pub mod fetch;
 pub mod played;
 mod reel;
+pub mod save;
 mod shown;
 
 pub use feed::{Entry, Feed, NextPage, Want};

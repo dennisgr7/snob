@@ -577,6 +577,17 @@ impl World {
         self.state().clips.push_back_on_likes = push_back;
     }
 
+    /// Every comment call of a reel answered, in order.
+    pub fn comment_calls(&self) -> Vec<crate::clips::CommentCall> {
+        self.state().clips.comments.calls.clone()
+    }
+
+    /// Whether a reel's comment call is answered with a throttle, once
+    /// judged and kept.
+    pub fn push_back_on_comments(&self, push_back: bool) {
+        self.state().clips.comments.push_back = push_back;
+    }
+
     /// The route of each navigation snob sent, in order.
     pub fn navigations(&self) -> Vec<String> {
         self.state().navigations.clone()
@@ -1697,7 +1708,7 @@ fn relay_answered(
             .profile_queries
             .push(field(&form, "variables").unwrap_or_default().into());
     }
-    if operation.armed_only() {
+    if matches!(operation, Operation::ClipsHome | Operation::ClipsHomePage) {
         let referrer = header(request, "referer").unwrap_or_default().to_string();
         state.clips.heard(
             operation,
@@ -1706,6 +1717,22 @@ fn relay_answered(
             field(&form, "__crn"),
             &referrer,
         );
+    }
+    if operation.of_reel_comments() {
+        let referrer = header(request, "referer").unwrap_or_default().to_string();
+        state.clips.comments.heard(
+            operation,
+            &variables,
+            is_the_apps(request),
+            field(&form, "__crn"),
+            &referrer,
+        );
+        if state.clips.comments.push_back {
+            return ResponseTemplate::new(429).set_body_raw(
+                r#"{"message":"Please wait a few minutes before you try again.","status":"fail"}"#,
+                "application/json",
+            );
+        }
     }
     if operation
         .write()
@@ -1883,6 +1910,14 @@ impl State {
         if let Some(why) = crate::clips::route_wrong(operation, field(form, "__crn")) {
             return Err(why);
         }
+        if let Some(why) = crate::clips::comments_wrong(
+            operation,
+            field(form, "variables"),
+            header(request, "referer").unwrap_or_default(),
+            is_the_apps(request),
+        ) {
+            return Err(why);
+        }
         // The likers dialog's, as the one call of the evening of 2026-11-21
         // sent them: the post's pk as text and the rings flag, from the
         // post's page.
@@ -2013,6 +2048,14 @@ impl State {
             }
             // Refused before it is answered (`clips::route_wrong`).
             Operation::ClipsSeedMedia => json!({ "data": null }),
+            Operation::ReelCommentsHeader
+            | Operation::ReelComments
+            | Operation::ReelCommentsPage
+            | Operation::ReelReplies => {
+                let owner = crate::clips::reel_of(operation, variables)
+                    .map_or(FIRST_USER, |n| FIRST_USER + n as u64 % USERS);
+                crate::clips::comments_answer(operation, variables, &self.base, owner)
+            }
             Operation::ProfilePage => {
                 let user = pk_in(variables, "id")
                     .filter(|pk| self.people.contains_key(pk) || *pk == viewer)
