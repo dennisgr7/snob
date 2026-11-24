@@ -23,6 +23,11 @@
 //! browser, the lists and the monitor can each be changed with the rest
 //! closed.
 //!
+//! **And the Reels section's feed is the app's alone** ([`FEED_AND_REPORT`]):
+//! the command line, the MCP server and the engine but the section and its
+//! browser (the monitor and the automations among them) name nothing of
+//! it, so nothing of theirs can name a reel as shown.
+//!
 //! **And the app crosses and filters no list of its own** ([`APP_NEVER_NAMES`]):
 //! a scan's sets and subfilters are the engine's (`Scanned::set`,
 //! `Scanned::tallies`), which it only asks for.
@@ -296,9 +301,13 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 10] = [
 ];
 
 /// The parts only these others may name: the monitor is a front's and the
-/// automations', and an automation is a front's alone.
-const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 2] =
-    [("watch", &["automations"]), ("automations", &[])];
+/// automations', an automation is a front's alone, and so is the Reels
+/// section's feed, the app's alone ([`the_feed_and_the_report_are_the_apps_alone`]).
+const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 3] = [
+    ("watch", &["automations"]),
+    ("automations", &[]),
+    ("reels", &[]),
+];
 
 /// The part of the engine a source file is of, by its path from the
 /// repository's root; `None` for `lib.rs` and for a file of another crate.
@@ -470,6 +479,169 @@ fn the_parts_of_the_engine_name_nothing_above_them() {
         broken.is_empty(),
         "{}\n(the parts and what each may name are in this file)",
         broken.join("\n")
+    );
+}
+
+/// What only the app's Reels section reaches: the engine's part holding the
+/// feed, the feed itself and its token of a reel shown, the builders of a
+/// page of the feed and of a play report, and the token they are built
+/// from (the spec's C.8). The list of reels shown is named here through its
+/// constant's name, `crates/snob-core/tests/no_seen.rs` holding its spelling
+/// to one line.
+const FEED_AND_REPORT: [&str; 14] = [
+    "snob_engine::reels",
+    "reels::",
+    "Feed",
+    "make_current",
+    "clips_page",
+    "ClipsHome",
+    "ClipsHomePage",
+    "web::SEEN_REELS",
+    "ServedReel",
+    "ShownReel",
+    "reels::played",
+    "web::played",
+    "Ask::Played",
+    "ReelsAsk",
+];
+
+/// Where nothing of the feed may be named: the command line, the MCP
+/// server, and the engine but the section itself and the browser that
+/// answers its calls ([`FEED_IN_THE_ENGINE`]), so the monitor, the
+/// automations, the lists and the posts reach it neither through `reels`
+/// nor past it, straight to `snob_ig`. Each is read: a renamed tree is not
+/// passed by being absent.
+const NO_FEED_IN: [&str; 5] = [
+    "crates/snob-cli/",
+    "crates/snob-mcp/",
+    "crates/snob-engine/src/watch/",
+    "crates/snob-engine/src/automations/",
+    ENGINE_SRC,
+];
+
+/// The engine's parts that name the feed: the section, and the browser
+/// that sends its calls from the reels tab.
+const FEED_IN_THE_ENGINE: [&str; 2] = ["reels/", "browser/"];
+
+/// Whether `file`, by its path from the repository's root, must name
+/// nothing of the feed.
+fn kept_from_the_feed(file: &str) -> bool {
+    match file.strip_prefix(ENGINE_SRC) {
+        Some(inside) => !FEED_IN_THE_ENGINE
+            .iter()
+            .any(|part| inside.starts_with(part)),
+        None => NO_FEED_IN.iter().any(|tree| file.starts_with(tree)),
+    }
+}
+
+/// Each name of [`FEED_AND_REPORT`] in `source` outside a comment, with its
+/// line: a whole name, so `FeedbackRequired` and `Reels::` are not one.
+fn feed_named_in(source: &str) -> Vec<(usize, &'static str)> {
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let names = |line: &str, name: &str| {
+        line.match_indices(name).any(|(at, _)| {
+            let before = line[..at].chars().next_back();
+            let after = line[at + name.len()..].chars().next();
+            !before.is_some_and(part) && (name.ends_with(':') || !after.is_some_and(part))
+        })
+    };
+    source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim_start().starts_with("//"))
+        .flat_map(|(at, line)| {
+            FEED_AND_REPORT
+                .into_iter()
+                .filter(move |name| names(line, name))
+                .map(move |name| (at + 1, name))
+        })
+        .collect()
+}
+
+#[test]
+fn the_feed_and_the_report_are_the_apps_alone() {
+    let Some(root) = repo_root() else {
+        return; // packaged build, nothing to read
+    };
+    let mut read = [0; NO_FEED_IN.len()];
+    let mut broken = Vec::new();
+    for file in source_files(&root, &["rs"]) {
+        let name = relative(&root, &file);
+        if !kept_from_the_feed(&name) {
+            continue;
+        }
+        let Ok(source) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        for (tree, read) in NO_FEED_IN.iter().zip(read.iter_mut()) {
+            if name.starts_with(tree) {
+                *read += 1;
+            }
+        }
+        for (line, feed) in feed_named_in(&source) {
+            broken.push(format!("{name}:{line} names {feed}"));
+        }
+    }
+    for (tree, read) in NO_FEED_IN.iter().zip(read) {
+        assert!(read > 0, "no file of {tree} was read");
+    }
+    assert!(
+        broken.is_empty(),
+        "{}\n(the Reels section's feed and its play report are the desktop app's alone)",
+        broken.join("\n")
+    );
+}
+
+/// The lists, the posts, the app's own run and the monitor are read for
+/// the feed's names as the fronts are; the section, the browser that sends
+/// its calls, the desktop app and the crates under the engine are not.
+#[test]
+fn the_feed_is_kept_out_of_the_engine_but_the_section_and_its_browser() {
+    for kept in [
+        "crates/snob-engine/src/posts/mod.rs",
+        "crates/snob-engine/src/engine/walk.rs",
+        "crates/snob-engine/src/app.rs",
+        "crates/snob-engine/src/watch/tick.rs",
+        "crates/snob-engine/src/automations/read.rs",
+        "crates/snob-cli/src/commands/post.rs",
+        "crates/snob-mcp/src/tools.rs",
+    ] {
+        assert!(kept_from_the_feed(kept), "{kept}");
+    }
+    for free in [
+        "crates/snob-engine/src/reels/feed.rs",
+        "crates/snob-engine/src/browser/headless/answer.rs",
+        "apps/desktop/src/main.rs",
+        "crates/snob-ig/src/web.rs",
+        "crates/snob-fake-ig/src/clips.rs",
+    ] {
+        assert!(!kept_from_the_feed(free), "{free}");
+    }
+}
+
+#[test]
+fn a_name_of_the_feed_in_a_front_is_caught_and_a_comment_is_not() {
+    let source = "\
+// snob_engine::reels::Feed in a comment
+use snob_engine::reels::{Feed, ShownReel};
+let error = IgError::FeedbackRequired;
+let tab = ProfileTab::Reels;
+let page = client.clips_page(&after, &shown, from).await?;
+    /// make_current in a doc
+let shown = feed.make_current(at);
+let ask = Ask::Played(report);
+";
+    assert_eq!(
+        feed_named_in(source),
+        [
+            (2, "snob_engine::reels"),
+            (2, "reels::"),
+            (2, "Feed"),
+            (2, "ShownReel"),
+            (5, "clips_page"),
+            (7, "make_current"),
+            (8, "Ask::Played"),
+        ]
     );
 }
 

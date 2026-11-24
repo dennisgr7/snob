@@ -950,18 +950,33 @@ pub fn refused_app_from(tab: Tab, request: &PageRequest, found: &Rediscovered) -
     (!app_read(request)).then_some(what)
 }
 
-/// `POST <path>` when `request` is one of the registry's writes or the reels
-/// feed's calls, under any number, or the navigation to [`REELS`]. **Any one
-/// of its marks holds it**: a held call named in its form or its header, a
-/// feed's call by its pinned number, or variables naming reels shown, so a
+/// What the app's GET is, when it carries a call only snob's armed POST
+/// may send ([`a_held_call`]): **a GET carries the signal as well as a
+/// POST does**, so none goes with one in its query. Every other GET is not
+/// judged here.
+pub fn held_in_a_get(request: &PageRequest) -> Option<String> {
+    if request.method != Method::Get {
+        return None;
+    }
+    a_held_call(request)
+}
+
+/// `POST <path>` (or `GET <path>`) when `request` is one of the registry's
+/// writes or the reels feed's calls, under any number, or the navigation to
+/// [`REELS`], in a POST's form or a GET's query. **Any one of its marks
+/// holds it**: a held call named in its form or its header, a feed's call
+/// by its pinned number, or variables or a field naming reels shown, so a
 /// call that also names one of [`APP_READS`] is held all the same.
 fn a_held_call(request: &PageRequest) -> Option<String> {
-    if request.method != Method::Post || request.navigate {
+    if request.navigate {
         return None;
     }
     let url = Url::parse(&request.url).ok()?;
     let path = url.path();
-    let form = form_of(request);
+    let (method, form) = match request.method {
+        Method::Post => ("POST", form_of(request)),
+        Method::Get => ("GET", url.query_pairs().into_owned().collect()),
+    };
     let all = |name: &'static str| {
         form.iter()
             .filter(move |(n, _)| n == name)
@@ -976,9 +991,10 @@ fn a_held_call(request: &PageRequest) -> Option<String> {
             .into_iter()
             .any(|operation| operation.armed_only() && operation.doc_id() == doc_id)
     });
-    let names_shown = all("variables").any(|variables| variables.contains(SEEN_REELS));
+    let names_shown = all("variables").any(|variables| variables.contains(SEEN_REELS))
+        || form.iter().any(|(name, _)| name == SEEN_REELS);
     let to_reels = path == NAVIGATION && all("route_url").any(|route| route == REELS);
-    (by_name || by_number || names_shown || to_reels).then(|| format!("POST {path}"))
+    (by_name || by_number || names_shown || to_reels).then(|| format!("{method} {path}"))
 }
 
 fn app_read(request: &PageRequest) -> bool {

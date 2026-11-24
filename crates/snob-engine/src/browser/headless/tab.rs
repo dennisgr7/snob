@@ -473,6 +473,7 @@ pub(super) async fn isolated_world(live: &mut Live) -> Result<i64, PageError> {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    live.frame = Some(frame.clone());
     if let Some((made_in, world)) = &live.world
         && *made_in == loader
     {
@@ -571,6 +572,30 @@ pub(super) async fn path_of(live: &mut Live) -> Option<String> {
     .await
     .ok()?;
     path.as_str().map(str::to_string)
+}
+
+/// Moves the tab's address to `path` of its own origin with
+/// `history.pushState`, from the isolated world, as the app's router moves
+/// it between its screens: no document is loaded and nothing is sent.
+/// Hands back the path the tab is then at.
+pub(super) async fn push_state(live: &mut Live, path: &str) -> Result<String, PageError> {
+    let world = isolated_world(live).await?;
+    let expression = format!(
+        "(() => {{ history.pushState(null, '', {}); return location.pathname; }})()",
+        json!(path)
+    );
+    let at = evaluate_in(
+        &live.cdp,
+        &live.tab,
+        Some(world),
+        &expression,
+        COMMAND_TIMEOUT,
+    )
+    .await
+    .map_err(broken)?;
+    at.as_str()
+        .map(str::to_string)
+        .ok_or_else(|| PageError::Browser("the tab said no address".to_string()))
 }
 
 /// The reels the story gallery opens over, of the stories tray the tab's

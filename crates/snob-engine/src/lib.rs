@@ -24,6 +24,8 @@
 //!   the files they are kept in ([`files`], [`ffmpeg`]), and one file from
 //!   the CDN by its address ([`fetch`]);
 //! - the two writes, follow and unfollow: [`follow`];
+//! - the desktop app's Reels section, its feed and each reel's files:
+//!   [`reels`], named by no other part and by no front but the app;
 //! - what runs by itself: the monitor ([`watch`]), [`automations`], [`jobs`];
 //! - the program itself: [`log`], [`update`].
 //!
@@ -54,6 +56,7 @@ pub mod logout;
 pub mod media;
 pub mod posts;
 pub mod profile;
+pub mod reels;
 pub mod relay;
 #[cfg(feature = "testing")]
 pub mod sandbox;

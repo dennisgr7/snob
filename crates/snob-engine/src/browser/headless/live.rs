@@ -1,14 +1,20 @@
 //! One account's browser while it runs: its tab, the document the tab is on,
 //! and the requests built beside that document's values, as the app's own
 //! are.
+//!
+//! **A second tab is the Reels section's** ([`ReelsTab`]), opened the first
+//! time the section asks for something: `Live` sends from it while
+//! [`Live::on_reels`] is held, as it sends from the account's tab otherwise,
+//! and a call of the section's is built only from where that tab's own
+//! navigation moved it ([`Entered`]).
 
 use std::sync::Arc;
 
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::allowlist::Rediscovered;
-use snob_ig::client::page::{PageError, PageRequest};
-use snob_ig::web::{Ask, Call, Seen, SentToken, Unbuilt};
+use snob_ig::client::page::{PageError, PageRequest, Tab};
+use snob_ig::web::{Ask, Call, ReelsAsk, Seen, SentToken, Unbuilt};
 use snob_store::paths::AccountPaths;
 
 use super::profile::ProfileMark;
@@ -54,9 +60,164 @@ pub(super) struct Live {
     /// What it was last moved to (`power::qos`), and when; `None` until it
     /// has been. See [`super::Headless::keep_mode`].
     pub(super) mode: Option<(crate::system::power::qos::Mode, std::time::Instant)>,
+    /// The main frame of the tab's document, as the browser names it, read
+    /// with its world: what a request armed for the guard is paused from.
+    pub(super) frame: Option<String>,
+    /// What every tab of this browser is given as it is attached: its
+    /// identity and the guard's pauses (`launch::dressed`).
+    pub(super) dress: Vec<(&'static str, serde_json::Value)>,
+    /// The Reels section's tab, once the section has asked for something.
+    pub(super) reels: Option<ReelsTab>,
+}
+
+/// The Reels section's tab: a second target of the account's browser, with
+/// the same identity, guard and listener as the first.
+///
+/// **A visit is its life** (the spec's A.8.11): it stays on its document
+/// while the person is elsewhere, and closes with the browser.
+pub(super) struct ReelsTab {
+    /// The other tab's state: the reels tab's own while `Live` sends from
+    /// the account's, and the account's while [`Live::on_reels`] is held.
+    other: TabState,
+    /// How far the section has entered on the document the tab is on.
+    entered: Entered,
+}
+
+impl ReelsTab {
+    /// The tab `session` names, on `about:blank`, entered nowhere.
+    pub(super) fn new(session: String) -> Self {
+        Self {
+            other: TabState {
+                tab: session,
+                origin: "about:blank".to_string(),
+                world: None,
+                page: snob_ig::page_values::PageValues::default(),
+                frame: None,
+                token_named: None,
+                asked_document: None,
+            },
+            entered: Entered::No,
+        }
+    }
+}
+
+/// What `Live` keeps of the tab it sends from.
+struct TabState {
+    tab: String,
+    origin: String,
+    world: Option<(String, i64)>,
+    page: snob_ig::page_values::PageValues,
+    frame: Option<String>,
+    token_named: Option<String>,
+    asked_document: Option<(String, String)>,
+}
+
+/// How far the Reels section has entered on the reels tab's document, by
+/// its loader, as a person clicks into it from home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Entered {
+    /// On a document none of the section's calls was sent from.
+    No,
+    /// The feed's container was asked from the home document.
+    Homed { loader: String },
+    /// **Moved by a navigation**: the recorded navigation to `/reels/` was
+    /// sent from the document, and the tab's own `pushState` put it at
+    /// `address`, under the profiled clips route. The one place a page of
+    /// the feed is built from.
+    Moved { loader: String, address: String },
+}
+
+/// `Live`, sending from the reels tab until dropped, which hands the
+/// account's tab back to it, a call given up included.
+pub(super) struct OnReels<'a>(&'a mut Live);
+
+impl std::ops::Deref for OnReels<'_> {
+    type Target = Live;
+    fn deref(&self) -> &Live {
+        self.0
+    }
+}
+
+impl std::ops::DerefMut for OnReels<'_> {
+    fn deref_mut(&mut self) -> &mut Live {
+        self.0
+    }
+}
+
+impl Drop for OnReels<'_> {
+    fn drop(&mut self) {
+        self.0.exchange();
+    }
 }
 
 impl Live {
+    /// `Live`, sending from the reels tab while the guard handed back is
+    /// held; `None` before that tab is opened.
+    pub(super) fn on_reels(&mut self) -> Option<OnReels<'_>> {
+        self.reels.as_ref()?;
+        self.exchange();
+        Some(OnReels(self))
+    }
+
+    /// Exchanges the state of the tab sent from with the reels tab's
+    /// `other`.
+    fn exchange(&mut self) {
+        let Some(reels) = self.reels.as_mut() else {
+            return;
+        };
+        let other = &mut reels.other;
+        std::mem::swap(&mut self.tab, &mut other.tab);
+        std::mem::swap(&mut self.origin, &mut other.origin);
+        std::mem::swap(&mut self.world, &mut other.world);
+        std::mem::swap(&mut self.page, &mut other.page);
+        std::mem::swap(&mut self.frame, &mut other.frame);
+        std::mem::swap(&mut self.token_named, &mut other.token_named);
+        std::mem::swap(&mut self.asked_document, &mut other.asked_document);
+    }
+
+    /// How far the section has entered on the reels tab; [`Entered::No`]
+    /// before it is opened.
+    pub(super) fn entered(&self) -> Entered {
+        self.reels
+            .as_ref()
+            .map_or(Entered::No, |reels| reels.entered.clone())
+    }
+
+    /// Writes down how far the section has entered on the reels tab.
+    pub(super) fn enter(&mut self, entered: Entered) {
+        if let Some(reels) = self.reels.as_mut() {
+            reels.entered = entered;
+        }
+    }
+
+    /// Whether `call`, one of the section's, is made from where the reels
+    /// tab is: the container from a document none of the section's calls
+    /// left from, at `/`; the navigation from `/reels/`, on the document the
+    /// container left from; every other from the address the tab's own
+    /// navigation moved it to, on that same document.
+    fn reels_made_from(&self, loader: &str, call: &Call) -> bool {
+        let Ask::Reels(asked) = &call.ask else {
+            return true;
+        };
+        if loader.is_empty() {
+            return false;
+        }
+        match (asked, self.entered()) {
+            (ReelsAsk::Home, Entered::No) => call.referrer == "/",
+            (ReelsAsk::Navigation, Entered::Homed { loader: homed }) => {
+                homed == loader && call.referrer == snob_ig::allowlist::REELS
+            }
+            (
+                ReelsAsk::Page(_) | ReelsAsk::Info(_),
+                Entered::Moved {
+                    loader: moved,
+                    address,
+                },
+            ) => moved == loader && address == call.referrer,
+            _ => false,
+        }
+    }
+
     /// The session the browser holds, by its fingerprint, once its cookies have
     /// been checked: the one it was handed, a later login it kept instead
     /// ([`super::profile::sync_cookies`]), or what a write-back stored from it.
@@ -168,6 +329,12 @@ impl Live {
                 tracing::debug!("a write asked on a document it was not made from");
                 return Err(PageError::NotReady(
                     "the profile this write is made from".into(),
+                ));
+            }
+            if call.ask.tab() == Tab::Reels && !self.reels_made_from(&loader, call) {
+                tracing::debug!("a call of the Reels section asked from where its tab is not");
+                return Err(PageError::NotReady(
+                    "the reels tab, where this call is made from".into(),
                 ));
             }
             let call = self.made_from_where_the_tab_is(call).await;

@@ -4,16 +4,22 @@
 //!
 //! **Every answer of snob's own is read for push-back on its way back**
 //! ([`own_answer`]), and nothing the allowlist refuses is sent ([`refuse`]).
+//!
+//! **The Reels section's calls are answered by the reels tab**
+//! ([`section`]), entering as a person clicks in from home: the container
+//! from `/`, the tab's own `pushState` to `/reels/`, the navigation, then
+//! each page from the reel's own address. Each of them, as each write, is
+//! armed for the guard just before it is fetched, the app's own refused.
 
 use serde_json::Value;
 use snob_core::Pk;
 use snob_core::session::Session;
-use snob_ig::allowlist::{Operation, Rediscovered};
-use snob_ig::client::page::{Method, PageError, PageRequest, PageResponse};
+use snob_ig::allowlist::{Operation, REELS, Rediscovered};
+use snob_ig::client::page::{Method, PageError, PageRequest, PageResponse, Tab};
 use snob_ig::model::web::{RouteAnswer, document_pk, route_answer};
-use snob_ig::web::{Ask, Call, Told};
+use snob_ig::web::{Ask, Call, ReelsAsk, Told};
 
-use super::live::Live;
+use super::live::{Entered, Live};
 use super::tab::{self, fetch, navigate_and_read};
 use super::{APP_CALLS_PATIENCE, APP_CALLS_POLL, APP_CALLS_QUIET, listen};
 use crate::system::sync::lock;
@@ -22,7 +28,12 @@ use crate::system::sync::lock;
 /// was seen to send it under (`found`) as well as under the registry's:
 /// then nothing is sent, and it is said as the defect of snob's it is.
 pub(super) fn refuse(request: &PageRequest, found: &Rediscovered) -> Result<(), PageError> {
-    match snob_ig::allowlist::refused_with(request, found) {
+    refuse_from(Tab::Account, request, found)
+}
+
+/// [`refuse`], for a request of `tab`.
+fn refuse_from(tab: Tab, request: &PageRequest, found: &Rediscovered) -> Result<(), PageError> {
+    match snob_ig::allowlist::refused_from(tab, request, found) {
         Some(what) => {
             tracing::error!(request = %what, "refused a call snob may not send");
             Err(PageError::NotAllowed(what))
@@ -97,12 +108,109 @@ pub(super) async fn answer_on(
         | Ask::Navigation { .. }
         | Ask::Statuses { .. }
         | Ask::Write { .. } => built_and_sent(live, session, call).await.map(Told::Answer),
-        // The account's tab sends none of the Reels section's calls; the
-        // reels tab that does is not opened yet.
-        Ask::Reels(_) => Err(PageError::NotAllowed(
-            "a call of the reels tab, which this browser has not opened".into(),
-        )),
+        Ask::Reels(asked) => {
+            let Some(mut reels) = live.on_reels() else {
+                return Err(PageError::NotReady("the reels tab".into()));
+            };
+            section(&mut reels, session, call, asked).await
+        }
     }
+}
+
+/// The reels tab's answer to one of the Reels section's calls, `live`
+/// sending from that tab: sent from where a person's clicks would have
+/// moved it, or nothing sent.
+///
+/// **A visit is the tab's life**: the container asked again starts another,
+/// on a home document loaded again. A page asked of a tab whose visit
+/// ended (another document, a browser started since) is not sent, and says
+/// so, for the feed to start another.
+async fn section(
+    live: &mut Live,
+    session: &Session,
+    call: &Call,
+    asked: &ReelsAsk,
+) -> Result<Told, PageError> {
+    match asked {
+        ReelsAsk::Home => {
+            let home = format!("{}/", call.origin);
+            if live.entered() != Entered::No || tab::path_of(live).await.as_deref() != Some("/") {
+                live.enter(Entered::No);
+                tab::navigate(live, &home).await?;
+                if let Some(cause) = live.listened.latch.get() {
+                    return Err(PageError::PushedBack(cause));
+                }
+            }
+            let answer = built_and_sent(live, session, call).await?;
+            if (200..300).contains(&answer.status) {
+                let loader = live.loader();
+                live.enter(Entered::Homed { loader });
+            }
+            Ok(Told::Answer(answer))
+        }
+        ReelsAsk::Navigation => {
+            tab::isolated_world(live).await?;
+            let loader = live.loader();
+            if live.entered()
+                != (Entered::Homed {
+                    loader: loader.clone(),
+                })
+            {
+                return Err(PageError::NotReady(
+                    "the reels tab, on the document the feed's container left from".into(),
+                ));
+            }
+            if tab::push_state(live, REELS).await? != REELS {
+                return Err(PageError::Browser(
+                    "the reels tab did not move to the feed".into(),
+                ));
+            }
+            let answer = built_and_sent(live, session, call).await?;
+            if (200..300).contains(&answer.status) {
+                live.enter(Entered::Moved {
+                    loader,
+                    address: REELS.to_string(),
+                });
+            }
+            Ok(Told::Answer(answer))
+        }
+        ReelsAsk::Page(_) | ReelsAsk::Info(_) => {
+            tab::isolated_world(live).await?;
+            let loader = live.loader();
+            let Entered::Moved {
+                loader: moved,
+                address,
+            } = live.entered()
+            else {
+                return Err(visit_over());
+            };
+            // The app's calls are kept for the last few documents of both tabs:
+            // once the reels document's are gone, its token is too.
+            if moved != loader || lock(&live.listened.documents).get(&loader).is_none() {
+                live.enter(Entered::No);
+                return Err(visit_over());
+            }
+            if !snob_ig::web::reels_address(&call.referrer) {
+                tracing::error!("refused a call of the feed from an address no reel has");
+                return Err(PageError::NotAllowed(
+                    "a call of the feed from another page than a reel's".into(),
+                ));
+            }
+            if address != call.referrer {
+                let at = tab::push_state(live, &call.referrer).await?;
+                live.enter(Entered::Moved {
+                    loader,
+                    address: at,
+                });
+            }
+            built_and_sent(live, session, call).await.map(Told::Answer)
+        }
+    }
+}
+
+/// What a call of the feed asked of a tab whose visit ended is told.
+fn visit_over() -> PageError {
+    PageError::NotReady("the reels tab's visit, which is over".into())
 }
 
 /// The file at `url`, fetched from the isolated world as the app's own page
@@ -138,11 +246,20 @@ async fn built_and_sent(
     call: &Call,
 ) -> Result<PageResponse, PageError> {
     let request = live.build(session, call).await?;
-    refuse(&request, &live.rediscovered())?;
+    let from = call.ask.tab();
+    refuse_from(from, &request, &live.rediscovered())?;
     let world = tab::isolated_world(live).await?;
-    // The guard refuses every follow and unfollow but the one it expects,
-    // until the fetch has answered or is given up.
-    let expecting = matches!(call.ask, Ask::Write { .. }).then(|| live.armed.expect(&request));
+    // The guard refuses every follow and unfollow, and every call of the
+    // feed, but the one it expects from this tab's frame, until the fetch
+    // has answered or is given up.
+    let held = matches!(
+        call.ask,
+        Ask::Write { .. } | Ask::Reels(ReelsAsk::Home | ReelsAsk::Navigation | ReelsAsk::Page(_))
+    );
+    let expecting = held.then(|| {
+        live.armed
+            .expect_from(&request, from, live.frame.as_deref())
+    });
     let response = fetch(live, world, &request).await;
     drop(expecting);
     own_answer(live, &request, response?).await

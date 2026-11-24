@@ -18,7 +18,7 @@ use snob_ig::pace::CancelToken;
 use snob_store::paths::AppPaths;
 
 use super::identity::{machine_hints, metadata};
-use super::live::Live;
+use super::live::{Live, ReelsTab};
 use super::profile::{self, ProfileMark};
 use super::{Account, COMMAND_TIMEOUT, guard, listen};
 use crate::browser::Browser;
@@ -114,6 +114,7 @@ pub(super) async fn for_requests(
             target: tab_target,
         },
         _,
+        dress,
     ) = match dressed(&cdp, &browser, hints.as_ref(), true).await {
         Ok(dressed) => dressed,
         Err(e) => {
@@ -127,27 +128,7 @@ pub(super) async fn for_requests(
         }
     };
 
-    // So that a tab that crashes says so, and the request waiting on it
-    // fails at once rather than at its timeout: `Inspector.targetCrashed`
-    // is only sent to a session that asked for the domain.
-    cdp.page_call(&tab, "Inspector.enable", json!({}), COMMAND_TIMEOUT)
-        .await?;
-
-    // The calls Instagram's own app makes on this tab are listened to for
-    // push-back (`listen`): their answers, with room for a page's worth and
-    // no more, and the tab's address as it changes, which is where an
-    // in-app route to the challenge shows without a request.
-    cdp.page_call(
-        &tab,
-        "Network.enable",
-        json!({
-            "maxTotalBufferSize": LISTENING_BUFFER,
-            "maxResourceBufferSize": LISTENING_BUFFER / 4,
-            "maxPostDataSize": 65_536,
-        }),
-        COMMAND_TIMEOUT,
-    )
-    .await?;
+    attentive(&cdp, &tab).await?;
     cdp.browser_call(
         "Target.setDiscoverTargets",
         json!({ "discover": true, "filter": [{ "type": "page" }] }),
@@ -192,20 +173,106 @@ pub(super) async fn for_requests(
         token_named: None,
         asked_document: None,
         mode: None,
+        frame: None,
+        dress,
+        reels: None,
     })
 }
 
+/// What a tab requests are sent from is asked for, once it is dressed.
+async fn attentive(cdp: &Cdp, tab: &str) -> Result<()> {
+    // So that a tab that crashes says so, and the request waiting on it
+    // fails at once rather than at its timeout: `Inspector.targetCrashed`
+    // is only sent to a session that asked for the domain.
+    cdp.page_call(tab, "Inspector.enable", json!({}), COMMAND_TIMEOUT)
+        .await?;
+
+    // The calls Instagram's own app makes on this tab are listened to for
+    // push-back (`listen`): their answers, with room for a page's worth and
+    // no more, and the tab's address as it changes, which is where an
+    // in-app route to the challenge shows without a request.
+    cdp.page_call(
+        tab,
+        "Network.enable",
+        json!({
+            "maxTotalBufferSize": LISTENING_BUFFER,
+            "maxResourceBufferSize": LISTENING_BUFFER / 4,
+            "maxPostDataSize": 65_536,
+        }),
+        COMMAND_TIMEOUT,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Opens the Reels section's tab in `live`'s browser, on `about:blank`:
+/// a second target with the first one's identity and guard, given each
+/// before it loads anything, listened to as the first is, and closed with
+/// the browser.
+pub(super) async fn open_reels_tab(live: &mut Live) -> Result<()> {
+    let created = live
+        .cdp
+        .browser_call(
+            "Target.createTarget",
+            json!({ "url": "about:blank", "background": true }),
+        )
+        .await?;
+    let target = created
+        .get("targetId")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| anyhow!("the browser opened no second tab"))?;
+    let attached = live
+        .cdp
+        .browser_call(
+            "Target.attachToTarget",
+            json!({ "targetId": target, "flatten": true }),
+        )
+        .await?;
+    let session = attached
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| anyhow!("the browser would not attach to its second tab"))?;
+    // Given again here and waited for, whether or not the attach already
+    // handed them over (`cdp::OnAttach`): nothing loads before them.
+    for (method, params) in &live.dress {
+        live.cdp
+            .page_call(&session, method, params.clone(), COMMAND_TIMEOUT)
+            .await?;
+    }
+    live.cdp
+        .page_call(
+            &session,
+            "Target.setAutoAttach",
+            json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }),
+            COMMAND_TIMEOUT,
+        )
+        .await?;
+    attentive(&live.cdp, &session).await?;
+    tokio::spawn(listen::listen(
+        live.cdp.connection().clone(),
+        session.clone(),
+        target,
+        Arc::clone(&live.listened),
+        live.account.clone(),
+    ));
+    live.reels = Some(ReelsTab::new(session));
+    Ok(())
+}
+
 /// The tab of the browser behind `cdp`, once the browser is dressed as the
-/// one installed is, and the User-Agent it was given: the running build's
-/// and its client hints on every target, and focus on the tab. With
-/// `guarded`, every target also pauses what it sends for the guard to judge
-/// (`guard::patterns`), by the rule its caller set before this.
+/// one installed is, the User-Agent it was given, and what a tab is given
+/// as it attaches: the running build's User-Agent and its client hints on
+/// every target, and focus on the tab. With `guarded`, every target also
+/// pauses what it sends for the guard to judge (`guard::patterns`), by the
+/// rule its caller set before this.
 async fn dressed(
     cdp: &Cdp,
     browser: &Browser,
     hints: Option<&Value>,
     guarded: bool,
-) -> Result<(Tab, String)> {
+) -> Result<(Tab, String, Vec<(&'static str, Value)>)> {
     let (full_version, user_agent) = running_build(cdp, browser).await?;
 
     // Attached before the plan below is set, so the dispatcher only
@@ -256,7 +323,7 @@ async fn dressed(
     )
     .await?;
 
-    for (method, params) in page_commands {
+    for (method, params) in page_commands.clone() {
         cdp.page_call(&tab.session, method, params, COMMAND_TIMEOUT)
             .await?;
     }
@@ -267,7 +334,7 @@ async fn dressed(
         COMMAND_TIMEOUT,
     )
     .await?;
-    Ok((tab, user_agent))
+    Ok((tab, user_agent, page_commands))
 }
 
 /// Chromium will not run as root with its sandbox on, and snob does not turn
@@ -368,7 +435,7 @@ pub async fn for_a_remote_login(
     let launched = crate::browser::cdp::launch_headless(browser, profile, &flags)
         .with_context(|| format!("could not start {} without a window", browser.name))?;
     let cdp = Cdp::connect(launched, cancel).await?;
-    let (Tab { session: tab, .. }, user_agent) =
+    let (Tab { session: tab, .. }, user_agent, _) =
         dressed(&cdp, browser, hints.as_ref(), false).await?;
     Ok(RemoteLogin {
         cdp,

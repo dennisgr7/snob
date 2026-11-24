@@ -33,7 +33,11 @@
 //! request beside its document; `answer` is what the tab says back;
 //! `tab` moves it and sends from it; `site` holds it to Instagram's own;
 //! `guard` judges what the page sends and `listen` hears what it is
-//! told; `write_back` keeps the cookies it rotated.
+//! told; `write_back` keeps the cookies it rotated. **A second tab is the
+//! Reels section's** (`live::ReelsTab`), opened the first time the section
+//! asks for something, with the first one's identity, guard and listener:
+//! its calls go out from it alone, entering as a person clicks in from home
+//! (`answer`), and the account's tab sends none of them.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +47,7 @@ use std::time::Duration;
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::allowlist::Rediscovered;
-use snob_ig::client::page::{PageError, PageRequest, PageResponse, PushedBack};
+use snob_ig::client::page::{PageError, PageRequest, PageResponse, PushedBack, Tab};
 use snob_ig::web::{Call, Told};
 use snob_store::paths::AppPaths;
 
@@ -481,7 +485,7 @@ impl Headless {
             ));
         }
         let origin = on_the_site(&request.url)?;
-        self.on_ready_tab(session, &origin, async |live, world| {
+        self.on_ready_tab(session, &origin, Tab::Account, async |live, world| {
             self.send_on(live, &request, world).await
         })
         .await
@@ -507,7 +511,7 @@ impl Headless {
             origin: origin.clone(),
             ..call
         };
-        self.on_ready_tab(session, &origin, async |live, _| {
+        self.on_ready_tab(session, &origin, call.ask.tab(), async |live, _| {
             let told = answer_on(live, session, &call).await;
             // Whatever failed once a push-back was heard, the push-back is
             // the answer, as in `send_on`.
@@ -516,9 +520,9 @@ impl Headless {
         .await
     }
 
-    /// Runs `step` on the account's own browser as `session`, once its tab is
-    /// ready on `origin` ([`Self::ready`]), with the world a fetch is sent
-    /// from.
+    /// Runs `step` on the account's own browser as `session`, once its tab
+    /// `tab` is ready on `origin` ([`Self::ready`]), with the world a fetch
+    /// is sent from.
     ///
     /// **A session its account was signed out of is refused here too**
     /// (`owner::signed_out`), once the account's browser is this request's: a
@@ -530,6 +534,7 @@ impl Headless {
         &self,
         session: &Session,
         origin: &str,
+        tab: Tab,
         step: impl AsyncFnOnce(&mut Live, i64) -> Result<T, PageError>,
     ) -> Result<T, PageError> {
         let account = self.account(session.ds_user_id);
@@ -562,7 +567,7 @@ impl Headless {
                 continue;
             }
             let live = slot.as_mut().expect("a browser was started above");
-            let ready = self.ready(live, session, origin).await;
+            let ready = self.ready(live, session, origin, tab).await;
             // Whatever failed once a push-back was heard, the push-back is the
             // answer, as in `send_on`.
             let ready =
@@ -599,12 +604,14 @@ impl Headless {
     }
 
     /// Everything before a request itself is written: the session in the
-    /// browser, the tab on `origin`, and the world a fetch is sent from.
+    /// browser, the tab `tab` on `origin`, and the world a fetch is sent
+    /// from. The reels tab is opened the first time it is asked for.
     async fn ready(
         &self,
         live: &mut Live,
         session: &Session,
         origin: &str,
+        tab: Tab,
     ) -> Result<i64, PageError> {
         // Nothing more is sent from a browser Instagram has pushed back on.
         if let Some(cause) = live.listened.latch.get() {
@@ -628,6 +635,9 @@ impl Headless {
             if carried {
                 // A tab already on the site loaded as whoever was there before.
                 live.origin = String::new();
+                if let Some(mut reels) = live.on_reels() {
+                    reels.origin = String::new();
+                }
             }
             live.checked = true;
         } else if !holds_it && live.holds(session).await {
@@ -635,6 +645,25 @@ impl Headless {
             // session of its own, made when the one it was handed was.
             live.mark.handed(session);
             live.mark.write(&live.profile);
+        }
+        if tab == Tab::Reels {
+            if live.reels.is_none() {
+                launch::open_reels_tab(live).await.map_err(broken)?;
+            }
+            let Some(mut reels) = live.on_reels() else {
+                return Err(PageError::Browser("the reels tab did not open".into()));
+            };
+            if reels.origin != origin {
+                // A visit starts on the home page, as a person's does.
+                *lock(&reels.listened.site) = host_of(&origin);
+                reels.enter(live::Entered::No);
+                navigate(&mut reels, &format!("{origin}/")).await?;
+                reels.origin = origin;
+                if let Some(cause) = reels.listened.latch.get() {
+                    return Err(PageError::PushedBack(cause));
+                }
+            }
+            return tab::isolated_world(&mut reels).await;
         }
         if live.origin != origin {
             // The site the listener counts, when it is not Instagram's own.
@@ -3557,5 +3586,289 @@ mod tests {
         ] {
             assert!(!refused_by_address(own), "{own}");
         }
+    }
+
+    /// The fake Instagram, served to this test alone.
+    async fn the_fake() -> (snob_fake_ig::world::World, wiremock::MockServer) {
+        let world = snob_fake_ig::world::World::new();
+        let server = world.serve_web().await;
+        (world, server)
+    }
+
+    /// The Reels section's calls `server` received, in order, whoever sent
+    /// them: whether the app did, which (the container, a page, the
+    /// navigation to the feed) and from where.
+    async fn section_calls(server: &wiremock::MockServer) -> Vec<(bool, &'static str, String)> {
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r.method.as_str() == "POST")
+            .filter_map(|r| {
+                let form = form_of(r);
+                let name = field(&form, "fb_api_req_friendly_name");
+                let label = if name == Some(Operation::ClipsHome.friendly_name()) {
+                    "container"
+                } else if name == Some(Operation::ClipsHomePage.friendly_name()) {
+                    "page"
+                } else if r.url.path() == "/ajax/navigation/"
+                    && field(&form, "route_url") == Some(snob_ig::allowlist::REELS)
+                {
+                    "navigation"
+                } else {
+                    return None;
+                };
+                let referer = r
+                    .headers
+                    .get("referer")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string();
+                Some((snob_fake_ig::world::is_the_apps(r), label, referer))
+            })
+            .collect()
+    }
+
+    /// The Reels section enters as a person clicks into it from home, from
+    /// a tab of its own: the container from the home page, the tab moved to
+    /// `/reels/`, the navigation from there, then the next page from the
+    /// address of the reel made current, under the feed's route, naming that
+    /// reel. A page asked before the navigation, or from an address no reel
+    /// has, sends nothing. One home document is loaded for it, the reels
+    /// tab's: the account's tab is not moved.
+    #[tokio::test]
+    async fn the_section_enters_as_a_person_clicks_in() {
+        use snob_ig::allowlist::REELS;
+        use snob_ig::model::clips::Connection;
+
+        if !a_browser_is_installed() {
+            return;
+        }
+        let (world, server) = the_fake().await;
+        let root = tempfile::tempdir().unwrap();
+        let headless = Headless::new(never_signed_out(root.path()));
+        let session = made(
+            &format!("{}%3Areels-entry%3A20", snob_fake_ig::world::ME),
+            1_000,
+        );
+        let told = async |ask: Ask, referrer: &str| {
+            headless
+                .ask_as(&session, intent(&server, ask, referrer))
+                .await
+        };
+        let home = match told(snob_ig::web::clips_home(), "/").await {
+            Ok(Told::Answer(answer)) => answer,
+            Err(PageError::Browser(e)) => {
+                skip(&format!("the browser found here will not start ({e})"));
+                return;
+            }
+            other => panic!("{other:?}"),
+        };
+        let first = Connection::read(&home.body).expect("the container's page");
+        assert_eq!(first.items.len(), snob_fake_ig::clips::FIRST_PAGE);
+        let reel = &first.items[0];
+        let from = format!("{REELS}{}/", reel.media.code.clone().unwrap());
+        let after = first.end_cursor.clone().unwrap();
+        let next_page = || snob_ig::web::clips_page(&after, &[reel.served()]);
+        let early = told(next_page(), &from).await;
+        assert!(
+            matches!(early, Err(PageError::NotReady(_))),
+            "a page before the navigation: {early:?}"
+        );
+        match told(snob_ig::web::reels_navigation(), REELS).await {
+            Ok(Told::Answer(answer)) => assert_eq!(answer.status, 200),
+            other => panic!("{other:?}"),
+        }
+        let elsewhere = told(next_page(), "/someone/").await;
+        assert!(
+            matches!(elsewhere, Err(PageError::NotAllowed(_))),
+            "a page from no reel's address: {elsewhere:?}"
+        );
+        let page = match told(next_page(), &from).await {
+            Ok(Told::Answer(answer)) => answer,
+            other => panic!("{other:?}"),
+        };
+        let next = Connection::read(&page.body).expect("the next page");
+        assert_eq!(next.items.len(), snob_fake_ig::clips::NEXT_PAGE);
+
+        let origin = server.uri();
+        assert_eq!(
+            section_calls(&server).await,
+            [
+                (false, "container", format!("{origin}/")),
+                (false, "navigation", format!("{origin}{REELS}")),
+                (false, "page", format!("{origin}{from}")),
+            ]
+        );
+        let heard = world.clips_calls();
+        assert_eq!(heard[1].shown, [reel.served().pk().get().to_string()]);
+        assert_eq!(
+            heard[1].route.as_deref(),
+            Some(snob_ig::graphql::CLIPS_ROUTE)
+        );
+        assert_eq!(world.navigations(), [REELS]);
+        let homes = server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r.method.as_str() == "GET" && r.url.path() == "/")
+            .count();
+        assert_eq!(homes, 1, "the reels tab's home page alone");
+        let wrong = world.audit(&server, &[]).await;
+        assert!(wrong.is_empty(), "{wrong:?}");
+        headless.release(None).await;
+    }
+
+    /// A cold `/reels/` or `/reels/<code>/` document, whose app pages the
+    /// feed by itself at once as the web's does, gets nothing of the feed's
+    /// out of either tab: the guard fails its page on its way out, and the
+    /// rest of its boot goes on.
+    #[tokio::test]
+    async fn a_cold_reels_document_sends_no_clips_call_of_its_own() {
+        if !a_browser_is_installed() {
+            return;
+        }
+        let (world, server) = the_fake().await;
+        let root = tempfile::tempdir().unwrap();
+        let headless = Headless::new(never_signed_out(root.path()));
+        let pk = Pk::new(snob_fake_ig::world::ME);
+        let session = made(&format!("{pk}%3Areels-cold%3A20"), 1_000);
+        match headless
+            .ask_as(&session, intent(&server, Ask::Viewer, "/"))
+            .await
+        {
+            Ok(_) => {}
+            Err(PageError::Browser(e)) => {
+                skip(&format!("the browser found here will not start ({e})"));
+                return;
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+        let origin = server.uri();
+        let cold = [
+            format!("{origin}/reels/"),
+            format!("{origin}/reels/{}/", snob_fake_ig::clips::reel_code(5)),
+        ];
+        {
+            let account = headless.account(pk);
+            let mut slot = account.live.lock().await;
+            let live = slot.as_mut().expect("the browser started above");
+            for document in &cold {
+                tab::navigate(live, document).await.unwrap();
+            }
+            launch::open_reels_tab(live).await.unwrap();
+            let mut reels = live.on_reels().expect("the reels tab opened");
+            for document in &cold {
+                tab::navigate(&mut reels, document).await.unwrap();
+            }
+        }
+        // The app's boot calls leave as each document loads, its page of the
+        // feed in the same script as its hover card: waited for until each
+        // document's has come, then a moment more for the page to arrive,
+        // were it let out.
+        let booted = async || {
+            server
+                .received_requests()
+                .await
+                .unwrap_or_default()
+                .iter()
+                .filter(|r| snob_fake_ig::world::is_the_apps(r))
+                .filter(|r| {
+                    field(&form_of(r), "fb_api_req_friendly_name")
+                        == Some(Operation::HoverCard.friendly_name())
+                })
+                .count()
+        };
+        let waited = std::time::Instant::now();
+        while booted().await < 5 {
+            assert!(
+                waited.elapsed() < Duration::from_secs(30),
+                "the app booted on each document ({})",
+                booted().await
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(section_calls(&server).await, []);
+        assert!(world.clips_calls().is_empty());
+        assert!(world.navigations().is_empty());
+        headless.release(None).await;
+    }
+
+    /// Once the account's tab has loaded enough documents that the reels
+    /// document's app calls are no longer kept, a page of the feed is
+    /// refused at once as a visit that is over, sending nothing, and the
+    /// container asked again starts another.
+    #[tokio::test]
+    async fn a_page_whose_document_was_let_go_of_starts_the_visit_over() {
+        use snob_ig::allowlist::REELS;
+        use snob_ig::model::clips::Connection;
+
+        if !a_browser_is_installed() {
+            return;
+        }
+        let (_world, server) = the_fake().await;
+        let root = tempfile::tempdir().unwrap();
+        let headless = Headless::new(never_signed_out(root.path()));
+        let pk = Pk::new(snob_fake_ig::world::ME);
+        let session = made(&format!("{pk}%3Areels-let-go%3A20"), 1_000);
+        let told = async |ask: Ask, referrer: &str| {
+            headless
+                .ask_as(&session, intent(&server, ask, referrer))
+                .await
+        };
+        let home = match told(snob_ig::web::clips_home(), "/").await {
+            Ok(Told::Answer(answer)) => answer,
+            Err(PageError::Browser(e)) => {
+                skip(&format!("the browser found here will not start ({e})"));
+                return;
+            }
+            other => panic!("{other:?}"),
+        };
+        let first = Connection::read(&home.body).expect("the container's page");
+        let reel = &first.items[0];
+        let from = format!("{REELS}{}/", reel.media.code.clone().unwrap());
+        let after = first.end_cursor.clone().unwrap();
+        match told(snob_ig::web::reels_navigation(), REELS).await {
+            Ok(Told::Answer(answer)) => assert_eq!(answer.status, 200),
+            other => panic!("{other:?}"),
+        }
+        let origin = server.uri();
+        {
+            let account = headless.account(pk);
+            let mut slot = account.live.lock().await;
+            let live = slot.as_mut().expect("the browser started above");
+            let reels = live.on_reels().expect("the reels tab opened").loader();
+            let kept = |live: &Live| lock(&live.listened.documents).get(&reels).is_some();
+            for _ in 0..8 {
+                if !kept(&*live) {
+                    break;
+                }
+                tab::navigate(live, &format!("{origin}/")).await.unwrap();
+            }
+            assert!(!kept(&*live), "the reels document's calls were let go of");
+        }
+        let asked = std::time::Instant::now();
+        let page = told(snob_ig::web::clips_page(&after, &[reel.served()]), &from).await;
+        assert!(
+            matches!(page, Err(PageError::NotReady(_))),
+            "a page on a document let go of: {page:?}"
+        );
+        assert!(asked.elapsed() < APP_CALLS_PATIENCE, "refused at once");
+        match told(snob_ig::web::clips_home(), "/").await {
+            Ok(Told::Answer(answer)) => assert_eq!(answer.status, 200),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            section_calls(&server).await,
+            [
+                (false, "container", format!("{origin}/")),
+                (false, "navigation", format!("{origin}{REELS}")),
+                (false, "container", format!("{origin}/")),
+            ]
+        );
+        headless.release(None).await;
     }
 }

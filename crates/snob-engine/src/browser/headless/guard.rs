@@ -4,12 +4,16 @@
 //!
 //! - **Paused by what sends it, not only by where it goes**
 //!   (`SENT_BY_A_PAGE`): every request a page's scripts make and every
-//!   document, whatever its address. A GET goes on; a POST only when the
-//!   allowlist lets it (`refused_app`); a request whose address cannot be
-//!   read fails whatever its method.
+//!   document, whatever its address. A GET goes on, but one whose query
+//!   carries a call only snob's armed POST may send (`held_in_a_get`); a
+//!   POST only when the allowlist lets it (`refused_app`); a request whose
+//!   address cannot be read fails whatever its method.
 //! - **snob's own write goes on only as the request it armed** ([`Armed`]):
-//!   the first paused POST matching its address and form exactly spends it,
-//!   and any other write fails.
+//!   the first paused POST matching its address and form exactly, sent from
+//!   the frame it was armed on, spends it, and any other write fails. The
+//!   Reels section's container, pages and navigation go out the same way,
+//!   held to the reels tab's rules (`Tab::Reels`); the app's own fail from
+//!   either tab, under any number.
 //! - The app's POST to [`CLAIM_HANDED_OUT`] goes on though the allowlist does
 //!   not name it, and only with the app's form ([`claim_form`]): its answer
 //!   alone hands out `X-IG-WWW-Claim`.
@@ -40,9 +44,9 @@ use std::sync::{Arc, Mutex};
 use base64::Engine as _;
 use serde_json::{Value, json};
 use snob_ig::allowlist::{
-    Operation, Rediscovered, document, refused_app, refused_asset, refused_with,
+    Operation, Rediscovered, document, held_in_a_get, refused_app, refused_asset, refused_from,
 };
-use snob_ig::client::page::{Method, PageRequest};
+use snob_ig::client::page::{Method, PageRequest, Tab};
 use url::Url;
 
 use crate::browser::cdp::Paused;
@@ -170,9 +174,10 @@ pub(super) fn patterns() -> Value {
     json!({ "patterns": patterns })
 }
 
-/// The one write of snob's the guard is told to expect, if any: armed by the
-/// tab just before it sends one ([`Armed::expect`]), spent by the first paused
-/// POST that is it ([`Armed::spend`]).
+/// The one request of snob's the guard is told to expect, if any: a write,
+/// or the Reels section's container, page or navigation, armed by the tab
+/// just before it sends one ([`Armed::expect_from`]), spent by the first
+/// paused POST that is it ([`Armed::spend`]).
 #[derive(Default)]
 pub(super) struct Armed(Mutex<Held>);
 
@@ -185,17 +190,35 @@ struct Held {
     next: u64,
 }
 
-/// A write, by what a paused request must match exactly to be it.
+/// A request of snob's, by what a paused request must match exactly to be
+/// it, and the tab whose rules it is held to.
 struct Expected {
     url: String,
     form: String,
+    tab: Tab,
+    /// The main frame of the tab it is sent from, when known: a request
+    /// paused from another frame, the other tab's above all, is not it.
+    frame: Option<String>,
 }
 
 impl Armed {
-    /// Expects `request`, snob's own write about to be fetched from the tab,
-    /// until the guard handed back is dropped, which is once the fetch has
-    /// answered or was given up. One at a time: arming again replaces it.
+    /// [`Self::expect_from`] for a write of the account's tab, from any
+    /// frame.
+    #[cfg(test)]
     pub(super) fn expect(self: &Arc<Self>, request: &PageRequest) -> Expecting {
+        self.expect_from(request, Tab::Account, None)
+    }
+
+    /// Expects `request`, snob's own about to be fetched from `tab`'s
+    /// `frame`, until the guard handed back is dropped, which is once the
+    /// fetch has answered or was given up. One at a time: arming again
+    /// replaces it.
+    pub(super) fn expect_from(
+        self: &Arc<Self>,
+        request: &PageRequest,
+        tab: Tab,
+        frame: Option<&str>,
+    ) -> Expecting {
         let mut armed = self.lock();
         let number = armed.next;
         armed.next = armed.next.wrapping_add(1);
@@ -204,6 +227,8 @@ impl Armed {
             Expected {
                 url: request.url.clone(),
                 form: request.body.clone().unwrap_or_default(),
+                tab,
+                frame: frame.map(str::to_string),
             },
         ));
         Expecting {
@@ -212,17 +237,23 @@ impl Armed {
         }
     }
 
-    /// Whether the paused POST to `url` with `form` is the write expected,
-    /// which it then spends: a second one like it is not.
-    fn spend(&self, url: &str, form: Option<&str>) -> bool {
+    /// The tab of the request expected, when the POST to `url` with `form`
+    /// paused from `frame` is it, which it then spends: a second one like
+    /// it is not.
+    fn spend(&self, url: &str, form: Option<&str>, frame: Option<&str>) -> Option<Tab> {
         let mut armed = self.lock();
         let is_it = armed.expected.as_ref().is_some_and(|(_, expected)| {
-            same_address(&expected.url, url) && expected.form == form.unwrap_or_default()
+            same_address(&expected.url, url)
+                && expected.form == form.unwrap_or_default()
+                && expected
+                    .frame
+                    .as_deref()
+                    .is_none_or(|armed_on| frame == Some(armed_on))
         });
-        if is_it {
-            armed.expected = None;
+        if !is_it {
+            return None;
         }
-        is_it
+        armed.expected.take().map(|(_, expected)| expected.tab)
     }
 
     /// The state, whether or not a thread panicked holding it: the guard is
@@ -294,21 +325,25 @@ pub(super) fn judge(params: &Value, found: &Rediscovered, armed: &Armed) -> Paus
         return Paused::Fail(format!("{method} {path}"));
     }
     match method {
-        Some("GET") => Paused::Continue,
-        Some("POST") => judge_post(request, url, &parsed, found, armed),
+        Some("GET") => match held_in_a_get(&as_sent(request, Method::Get, None)) {
+            None => Paused::Continue,
+            Some(what) => Paused::Fail(what),
+        },
+        Some("POST") => judge_post(request, params["frameId"].as_str(), &parsed, found, armed),
         Some(other) => Paused::Fail(format!("{other} {path}")),
         None => Paused::Fail(format!("a request with no method to {path}")),
     }
 }
 
-/// A POST, judged on the form it carries.
+/// A POST, judged on the form it carries and the frame it was paused from.
 fn judge_post(
     request: &Value,
-    url: &str,
+    frame: Option<&str>,
     parsed: &Url,
     found: &Rediscovered,
     armed: &Armed,
 ) -> Paused {
+    let url = request["url"].as_str().unwrap_or_default();
     let path = parsed.path();
     let Ok(form) = form_of(request) else {
         return Paused::Fail(format!(
@@ -318,28 +353,11 @@ fn judge_post(
     if the_claim_call(parsed) && form.as_deref().is_some_and(claim_form) {
         return Paused::Continue;
     }
-    let headers: Vec<(String, String)> = request["headers"]
-        .as_object()
-        .map(|headers| {
-            headers
-                .iter()
-                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string())))
-                .collect()
-        })
-        .unwrap_or_default();
-    let sent = PageRequest {
-        method: Method::Post,
-        url: url.to_string(),
-        headers,
-        referrer: String::new(),
-        body: form,
-        navigate: false,
-        cap: 0,
-        timeout_ms: 0,
-    };
-    // snob's own write, held to the allowlist as everything of snob's is.
-    if armed.spend(url, sent.body.as_deref()) {
-        return match refused_with(&sent, found) {
+    let sent = as_sent(request, Method::Post, form);
+    // snob's own, held to the allowlist of the tab it was armed on, as
+    // everything of snob's is.
+    if let Some(tab) = armed.spend(url, sent.body.as_deref(), frame) {
+        return match refused_from(tab, &sent, found) {
             None => Paused::Continue,
             Some(what) => Paused::Fail(what),
         };
@@ -353,6 +371,30 @@ fn judge_post(
                 None => Paused::Fail(what),
             }
         }
+    }
+}
+
+/// The paused `request` as the allowlist reads one: its address, its
+/// headers and its form.
+fn as_sent(request: &Value, method: Method, form: Option<String>) -> PageRequest {
+    let headers: Vec<(String, String)> = request["headers"]
+        .as_object()
+        .map(|headers| {
+            headers
+                .iter()
+                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    PageRequest {
+        method,
+        url: request["url"].as_str().unwrap_or_default().to_string(),
+        headers,
+        referrer: String::new(),
+        body: form,
+        navigate: false,
+        cap: 0,
+        timeout_ms: 0,
     }
 }
 
@@ -1244,6 +1286,216 @@ mod tests {
             get["resourceType"] = json!(kind);
             assert_eq!(judge(&get), Paused::Continue, "{kind} GET {url}");
         }
+    }
+
+    /// The main frames of the two tabs, as the browser names them.
+    const ACCOUNT_FRAME: &str = "A1B2C3D4E5F60718293A4B5C6D7E8F90";
+    const REELS_FRAME: &str = "0F9E8D7C6B5A49382716F5E4D3C2B1A0";
+
+    /// `params` as paused from `frame`.
+    fn from_frame(mut params: Value, frame: &str) -> Value {
+        params["frameId"] = json!(frame);
+        params
+    }
+
+    /// The feed's next page as snob builds it, naming one reel shown (the
+    /// list's key through its one opening, `web::SEEN_REELS`).
+    fn clips_page_form() -> String {
+        let page = Operation::ClipsHomePage;
+        let variables = format!(
+            concat!(
+                r#"{{"after":"QVFIinvented","before":null,"data":{{"container_module":"clips_tab_desktop_page",{}:{}}},"#,
+                r#""first":10,"last":null,"#,
+                r#""__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisShortDramaEnabledrelayprovider":true}}"#
+            ),
+            Value::from(snob_ig::web::SEEN_REELS),
+            Value::from(r#"[{"id":"3100000000000000011"}]"#),
+        );
+        url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("fb_dtsg", "relay:token"),
+                ("__crn", snob_ig::graphql::CLIPS_ROUTE),
+                ("fb_api_req_friendly_name", page.friendly_name()),
+                ("variables", variables.as_str()),
+                ("doc_id", page.doc_id()),
+            ])
+            .finish()
+    }
+
+    /// `form` as a POST to `path` of the site, `name` in its header.
+    fn posted_as(path: &str, name: Option<&str>, form: &str) -> (PageRequest, Value) {
+        let url = format!("{SITE}{path}");
+        let mut headers = json!({ "Content-Type": "application/x-www-form-urlencoded" });
+        if let Some(name) = name {
+            headers["X-FB-Friendly-Name"] = json!(name);
+        }
+        let request = PageRequest {
+            method: Method::Post,
+            url: url.clone(),
+            headers: Vec::new(),
+            referrer: String::new(),
+            body: Some(form.to_string()),
+            navigate: false,
+            cap: 0,
+            timeout_ms: 0,
+        };
+        let params = paused(
+            "POST",
+            &url,
+            json!({ "headers": headers, "hasPostData": true, "postData": form }),
+        );
+        (request, params)
+    }
+
+    /// The navigation to `/reels/`, in the app's form.
+    fn reels_navigation_form() -> String {
+        url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("client_previous_actor_id", "17841400000000001"),
+                ("route_url", snob_ig::allowlist::REELS),
+                ("routing_namespace", "igx_www"),
+            ])
+            .finish()
+    }
+
+    /// snob's next page of reels goes on once, armed for the reels tab and
+    /// paused from that tab's frame: the same page from the account's tab
+    /// or from no frame, a second time, or once the fetch has answered
+    /// fails, and so does the app's own from either tab, under its pinned
+    /// number, armed or not.
+    #[test]
+    fn snobs_armed_clips_page_goes_once_and_the_apps_never() {
+        let page = Operation::ClipsHomePage;
+        let (request, params) =
+            posted_as(page.path(), Some(page.friendly_name()), &clips_page_form());
+        let found = Rediscovered::default();
+        let armed = Arc::new(Armed::default());
+        let judged = |frame: Option<&str>| {
+            let params = match frame {
+                Some(frame) => from_frame(params.clone(), frame),
+                None => params.clone(),
+            };
+            super::judge(&params, &found, &armed)
+        };
+
+        for frame in [Some(ACCOUNT_FRAME), Some(REELS_FRAME), None] {
+            assert!(fails(&judged(frame)), "the app's own, from {frame:?}");
+        }
+        let expecting = armed.expect_from(&request, Tab::Reels, Some(REELS_FRAME));
+        assert!(
+            fails(&judged(Some(ACCOUNT_FRAME))),
+            "from the account's tab"
+        );
+        assert!(fails(&judged(None)), "from no frame");
+        assert_eq!(judged(Some(REELS_FRAME)), Paused::Continue, "snob's, armed");
+        assert!(fails(&judged(Some(REELS_FRAME))), "spent");
+        drop(expecting);
+
+        let expecting = armed.expect_from(&request, Tab::Reels, Some(REELS_FRAME));
+        drop(expecting);
+        assert!(
+            fails(&judged(Some(REELS_FRAME))),
+            "the fetch answered without it"
+        );
+
+        // Armed for the account's tab, it is held to that tab's rules.
+        let _expecting = armed.expect_from(&request, Tab::Account, Some(ACCOUNT_FRAME));
+        assert!(fails(&judged(Some(ACCOUNT_FRAME))));
+    }
+
+    /// The feed's calls go no more as a GET than as a POST: a GET naming one
+    /// by its number, its name or its header, naming reels shown, or moving
+    /// the app to the feed, fails from either tab; one that only looks like
+    /// one goes on.
+    #[test]
+    fn a_get_carrying_the_feeds_calls_fails_as_their_post_does() {
+        let query = |pairs: &[(&str, &str)]| {
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(pairs)
+                .finish()
+        };
+        let shown = format!(
+            r#"{{"data":{{{}:"[]"}}}}"#,
+            Value::from(snob_ig::web::SEEN_REELS)
+        );
+        let carrying = [
+            (
+                "/api/graphql",
+                ("doc_id", Operation::ClipsHomePage.doc_id()),
+            ),
+            (
+                "/graphql/query",
+                (
+                    "fb_api_req_friendly_name",
+                    Operation::ClipsHome.friendly_name(),
+                ),
+            ),
+            ("/api/graphql", ("variables", shown.as_str())),
+            ("/api/v1/clips/home/", (snob_ig::web::SEEN_REELS, "[]")),
+            (
+                "/ajax/navigation/",
+                ("route_url", snob_ig::allowlist::REELS),
+            ),
+        ];
+        for (path, pair) in carrying {
+            let url = format!("{SITE}{path}?{}", query(&[pair]));
+            for frame in [ACCOUNT_FRAME, REELS_FRAME] {
+                let get = from_frame(paused("GET", &url, json!({})), frame);
+                assert!(fails(&judge(&get)), "{url} from {frame}");
+            }
+        }
+        let headed = paused(
+            "GET",
+            &format!("{SITE}/api/graphql"),
+            json!({ "headers": { "X-FB-Friendly-Name": Operation::ClipsHomePage.friendly_name() } }),
+        );
+        assert!(fails(&judge(&headed)), "named in its header");
+
+        for url in [
+            format!(
+                "{SITE}/api/v1/users/web_profile_info/?username={}",
+                snob_ig::web::SEEN_REELS
+            ),
+            format!("{SITE}/api/graphql?doc_id=1000000000000009"),
+            format!("{SITE}/ajax/navigation/?route_url=/someone/"),
+        ] {
+            assert_eq!(
+                judge(&paused("GET", &url, json!({}))),
+                Paused::Continue,
+                "{url}"
+            );
+        }
+    }
+
+    /// The navigation to `/reels/` goes on only as the reels tab's own:
+    /// armed for the account's tab, paused from it, or sent by the app of
+    /// either, it fails.
+    #[test]
+    fn the_account_tab_still_refuses_the_reels_navigation() {
+        let (request, params) = posted_as("/ajax/navigation/", None, &reels_navigation_form());
+        let found = Rediscovered::default();
+        let armed = Arc::new(Armed::default());
+        let judged = |frame: &str| super::judge(&from_frame(params.clone(), frame), &found, &armed);
+
+        assert!(
+            fails(&judged(ACCOUNT_FRAME)),
+            "the app's, on the account's tab"
+        );
+        assert!(fails(&judged(REELS_FRAME)), "the app's, on the reels tab");
+        let expecting = armed.expect_from(&request, Tab::Account, Some(ACCOUNT_FRAME));
+        assert!(
+            fails(&judged(ACCOUNT_FRAME)),
+            "snob's, armed on the account's tab"
+        );
+        drop(expecting);
+        let _expecting = armed.expect_from(&request, Tab::Reels, Some(REELS_FRAME));
+        assert!(
+            fails(&judged(ACCOUNT_FRAME)),
+            "armed for the reels tab, paused from the other"
+        );
+        assert_eq!(judged(REELS_FRAME), Paused::Continue, "the reels tab's own");
     }
 
     /// Every pattern is at the request stage, and only Facebook's and the
