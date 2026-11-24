@@ -4,7 +4,8 @@
 //! One `IgClient`, its `impl` split by concern: [`transport`] (how a request
 //! goes out, redirects, ceilings), [`headers`], [`read`], [`write`] (the only
 //! file that sends a method other than GET), [`cdn`] and [`media`], [`page`]
-//! (the browser tab and its allowlist), [`ask`], [`posts`].
+//! (the browser tab and its allowlist), [`ask`], [`posts`], [`reels`] (the
+//! Reels section's feed, asked of the reels tab).
 
 mod ask;
 mod cdn;
@@ -13,6 +14,7 @@ mod media;
 pub mod page;
 mod posts;
 mod read;
+mod reels;
 mod transport;
 mod write;
 

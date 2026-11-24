@@ -189,6 +189,11 @@ const NAV_CHAIN: &str = "PolarisProfilePostsTabRoot:profilePage:1:via_cold_start
 /// loads cold, which [`NAV_CHAIN`] describes too.
 pub const PROFILE_ROUTE: &str = "comet.igweb.PolarisProfilePostsTabRoute";
 
+/// The `__crn` of the reels feed once it is entered: its navigation, its
+/// pages, and every call made from `/reels/<code>/` (5 of 5 pages and 55 of
+/// 56 play reports of the recording of 2026-11-22).
+pub const CLIPS_ROUTE: &str = "comet.igweb.PolarisClipsTabDesktopProfiledContentRoute";
+
 /// The trailing slash anchors the host: without it
 /// `static.cdninstagram.com.evil.example` would match.
 const BUNDLE_PREFIX: &str = "https://static.cdninstagram.com/";

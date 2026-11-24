@@ -60,7 +60,7 @@ jobs:
       # Bounded (120 s each) without `testing` so only shipped parser code runs.
       - name: Run fuzz targets
         run: |
-          for target in classify page_values shortcode printable watch_config; do
+          for target in classify page_values shortcode printable watch_config clips; do
             cargo +nightly-2026-11-01 fuzz run "$target" -- -max_total_time=120
           done
       - name: Upload crashes

@@ -223,10 +223,13 @@ impl TestTab {
                 let request = self.build(&call)?;
                 self.send_now(request).await.map(Told::Answer)
             }
+            // The reels tab's calls too: this tab stands in for either, and
+            // the allowlist holds each call to the tab it names.
             Ask::Query { .. }
             | Ask::Rest { .. }
             | Ask::Navigation { .. }
-            | Ask::Statuses { .. } => {
+            | Ask::Statuses { .. }
+            | Ask::Reels(_) => {
                 let request = self.build(&call)?;
                 self.send_now(request).await.map(Told::Answer)
             }

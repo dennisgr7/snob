@@ -4,5 +4,6 @@
 //! it (`crates/snob-core/tests/layers.rs`), and no test reaches the real
 //! Instagram because this is what a client is pointed at instead.
 
+pub mod clips;
 pub mod tab;
 pub mod world;

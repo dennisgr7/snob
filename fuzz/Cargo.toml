@@ -56,3 +56,10 @@ path = "fuzz_targets/watch_config.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "clips"
+path = "fuzz_targets/clips.rs"
+test = false
+doc = false
+bench = false

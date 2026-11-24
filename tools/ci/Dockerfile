@@ -11,8 +11,12 @@
 # tested here is what ships. Bump the two together.
 FROM rust:1.100.0-bookworm
 
+# `ffmpeg` for the tests that play a reel through it, as ci.yml installs it
+# on the Linux runners: the distribution's (bookworm's, the 5.1 series,
+# which has the `-fps_mode` they pass), checked by apt against the archive's
+# signed index.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        musl-tools gnome-keyring dbus-x11 libdbus-1-3 file curl ca-certificates \
+        musl-tools gnome-keyring dbus-x11 libdbus-1-3 file curl ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 # Pinned to the version .github/workflows/ci.yml installs, into /usr/local/bin
 # because run.sh mounts the registry volume over /cargo at start.

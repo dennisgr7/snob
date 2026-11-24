@@ -560,6 +560,21 @@ impl Pacer {
         Ok(())
     }
 
+    /// The Reels section's pace, which is the person's: **a cancel and a
+    /// cooldown stop it, and nothing is charged or waited for**. Called only
+    /// where the section's asks are paid (`IgClient::ask_page`) and before
+    /// each file of a reel (`crates/snob-core/tests/persons_pace.rs`); every
+    /// other request pays [`Self::clear_to_send`].
+    pub async fn clear_for_the_person(&self) -> Result<(), IgError> {
+        if self.cancel.is_canceled() {
+            return Err(IgError::Canceled);
+        }
+        if let Some(until_ms) = self.cooldown_off_thread().await? {
+            return Err(IgError::InCooldown { until_ms });
+        }
+        Ok(())
+    }
+
     async fn clear(&self, write: bool, limited: bool) -> Result<(), IgError> {
         if self.cancel.is_canceled() {
             return Err(IgError::Canceled);
@@ -1203,6 +1218,86 @@ mod tests {
     }
 
     use RateBudgetError;
+
+    /// A budget that owes an hour for every request and counts what it is
+    /// asked for, so a test can see that the person's pace asks it nothing.
+    struct Owing {
+        reserved: AtomicU32,
+    }
+
+    impl RateBudget for Owing {
+        fn reserve(&self) -> Result<Duration, RateBudgetError> {
+            self.reserved.fetch_add(1, Ordering::Relaxed);
+            Ok(Duration::from_secs(3_600))
+        }
+
+        fn reserve_write(&self) -> Result<Duration, RateBudgetError> {
+            self.reserved.fetch_add(1, Ordering::Relaxed);
+            Ok(Duration::from_secs(3_600))
+        }
+
+        fn read_wait(&self) -> Result<Duration, RateBudgetError> {
+            Ok(Duration::from_secs(3_600))
+        }
+
+        fn write_wait(&self) -> Result<Duration, RateBudgetError> {
+            Ok(Duration::from_secs(3_600))
+        }
+
+        fn cooldown(&self) -> Result<Option<EpochMs>, RateBudgetError> {
+            Ok(None)
+        }
+
+        fn start_cooldown(&self, _: &str, _: Duration) -> Result<EpochMs, RateBudgetError> {
+            Ok(EpochMs::new(0))
+        }
+    }
+
+    #[tokio::test]
+    async fn the_persons_pace_charges_nothing_and_waits_for_nothing() {
+        let budget = Arc::new(Owing {
+            reserved: AtomicU32::new(0),
+        });
+        let pacer = Pacer::new(Arc::clone(&budget) as Arc<dyn RateBudget>)
+            .waiting_at_most(Some(Duration::from_secs(1)));
+        let cleared = tokio::time::timeout(Duration::from_secs(5), async {
+            for _ in 0..50 {
+                pacer.clear_for_the_person().await?;
+            }
+            Ok::<(), IgError>(())
+        })
+        .await
+        .expect("the person's pace waits for nothing");
+        cleared.expect("an hour owed and a minute's limit refuse none of it");
+        assert_eq!(budget.reserved.load(Ordering::Relaxed), 0);
+        assert_eq!(pacer.spent(), 0);
+        assert!(!pacer.cancel_token().is_canceled());
+    }
+
+    #[tokio::test]
+    async fn the_persons_pace_stops_in_a_cooldown_and_after_a_cancel() {
+        let until_ms = EpochMs::new(1_722_700_000_000);
+        let budget = Arc::new(Cooling {
+            until_ms,
+            reserved: AtomicU32::new(0),
+        });
+        let pacer = Pacer::new(Arc::clone(&budget) as Arc<dyn RateBudget>);
+        let error = pacer.clear_for_the_person().await.unwrap_err();
+        assert!(
+            matches!(error, IgError::InCooldown { until_ms: u } if u == until_ms),
+            "{error:?}"
+        );
+        assert_eq!(budget.reserved.load(Ordering::Relaxed), 0);
+
+        let pacer = Pacer::unlimited();
+        pacer
+            .clear_for_the_person()
+            .await
+            .expect("nothing stops it");
+        pacer.cancel_token().cancel();
+        let error = pacer.clear_for_the_person().await.unwrap_err();
+        assert!(matches!(error, IgError::Canceled), "{error:?}");
+    }
 
     /// A budget that is in cooldown and counts every reservation it is asked
     /// for, so a test can assert that it was asked for none.

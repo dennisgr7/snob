@@ -131,7 +131,7 @@ Rust 2024, resolver 3. Dependencies point one way:
 | `snob-core` | The domain: `Pk`, the models (the JSON contract), set arithmetic, an automation (`automation.rs`), the monitor's diff and schedule, webhook signing and the one constant-time comparison (`watch::sign::same`), `Secret`, `Session`, the `RateBudget` trait and cooldown policy, `clock`. | Do I/O: no file, database, network or directory (`clock` excepted). |
 | `snob-ig` | The Instagram web client: `client/`, `web.rs`, `allowlist.rs`, `pager.rs`, `pace.rs`, `graphql.rs`, `error.rs` (classifying answers), `http.rs` (the only place `reqwest` is configured). | Touch SQLite or the keyring, or drive a browser (it only defines the page's request shapes). |
 | `snob-store` | SQLite (`store/`, migrations in `store/sql/`), paths, the secret store, `accounts.toml`, `watch.toml`, the automations' files (`automations.rs`), the layout's migration, the views' cache (`cache.rs`) and what files weigh (`disk.rs`). | Hold domain logic. |
-| `snob-engine` | What a desktop app links in process: `app.rs` (`App`), the lists (`engine/`: consent, cooldown, freshness, walks, estimates, `estimate::estimate_for`, which the command line's dry run and job start and the app's scan read, retention, and their crossings and the scan, `cross.rs`, with the stored scan `kept`, its sets and tallies, and who of the viewer's following follow an account, `people::followed_by`), what is stored of them, read without sending (`history.rs`, with every account's stored scan, `scans` and `scan_of`, and why a stored scan's latest did not finish, `unfinished_after`), Instagram's data export (`import.rs`, the archive under the feature `dyi-zip`), one file from the CDN (`fetch.rs`), the monitor (`watch/`: a run (`tick.rs`), the comparison of what is stored (`stored.rs`), its posts, its check, its webhook), the browser (`browser/`: the one installed, `cdp/`, `headless/`, `owner/`), what is asked of the operating system (`system/`: `pipe.rs`, `detach.rs`, `interrupt.rs`, `parent.rs`, `local_socket.rs`, `power/`, `exe.rs`, `seat.rs`, `env.rs`, `random.rs`), jobs' state and supervisor (`jobs/`; a stored line read without clap, `line.rs`, and a scan as a front starts, finds and reads one, and how it ended, `scan.rs`'s `End`), signing in (`login.rs`, which hands back a `Stored` and tells a failure apart with `failure_of`) and out (`logout.rs`), the account's card (`viewer.rs`), what a view shows at once (`cache.rs`) and what is kept on disk (`storage.rs`), `relay/`, `update/`, the automations every front reads, keeps and runs (`automations/`), an account's page and its picture as every front reads them (`profile.rs`), the stories it has up and the highlights it kept (`stories.rs`, `highlights.rs`), the two writes (`follow.rs`), reading posts and saving them and stories (`posts/`: a post, `grid.rs`, `comments.rs`, `likers.rs`, `save.rs`, `document.rs`; `media/` (a story, `save.rs`), `files.rs`), `ffmpeg.rs`, `exit.rs`, `log.rs` (the filter every program logs through, and an app's log in files), `sentences.rs` (the plain sentences of its refusals), and `facts.rs` (what a run knows of itself and of a list, as data the words can name: `Viewer`, `Held`, `ConsentInAdvance`, `Provenance`, handed out by `app` and `engine`). `host.rs` is what it is handed: a `Progress` and an `Ask` per run (`host::Front`, given to `App::open`), and a sink for notices. | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, or on `snob-mcp`/`snob-cli`; ask anybody anything itself; decide how anything looks. |
+| `snob-engine` | What a desktop app links in process: `app.rs` (`App`), the lists (`engine/`: consent, cooldown, freshness, walks, estimates, `estimate::estimate_for`, which the command line's dry run and job start and the app's scan read, retention, and their crossings and the scan, `cross.rs`, with the stored scan `kept`, its sets and tallies, and who of the viewer's following follow an account, `people::followed_by`), what is stored of them, read without sending (`history.rs`, with every account's stored scan, `scans` and `scan_of`, and why a stored scan's latest did not finish, `unfinished_after`), Instagram's data export (`import.rs`, the archive under the feature `dyi-zip`), one file from the CDN (`fetch.rs`), the monitor (`watch/`: a run (`tick.rs`), the comparison of what is stored (`stored.rs`), its posts, its check, its webhook), the browser (`browser/`: the one installed, `cdp/`, `headless/`, `owner/`), what is asked of the operating system (`system/`: `pipe.rs`, `child.rs`, `detach.rs`, `interrupt.rs`, `parent.rs`, `local_socket.rs`, `power/`, `exe.rs`, `seat.rs`, `env.rs`, `random.rs`), jobs' state and supervisor (`jobs/`; a stored line read without clap, `line.rs`, and a scan as a front starts, finds and reads one, and how it ended, `scan.rs`'s `End`), signing in (`login.rs`, which hands back a `Stored` and tells a failure apart with `failure_of`) and out (`logout.rs`), the account's card (`viewer.rs`), what a view shows at once (`cache.rs`) and what is kept on disk (`storage.rs`), `relay/`, `update/`, the automations every front reads, keeps and runs (`automations/`), an account's page and its picture as every front reads them (`profile.rs`), the stories it has up and the highlights it kept (`stories.rs`, `highlights.rs`), the two writes (`follow.rs`), reading posts and saving them and stories (`posts/`: a post, `grid.rs`, `comments.rs`, `likers.rs`, `save.rs`, `document.rs`; `media/` (a story, `save.rs`), `files.rs`), `ffmpeg/` (a join, and a reel played for the app, `play.rs`), `exit.rs`, `log.rs` (the filter every program logs through, and an app's log in files), `sentences.rs` (the plain sentences of its refusals), and `facts.rs` (what a run knows of itself and of a list, as data the words can name: `Viewer`, `Held`, `ConsentInAdvance`, `Provenance`, handed out by `app` and `engine`). `host.rs` is what it is handed: a `Progress` and an `Ask` per run (`host::Front`, given to `App::open`), and a sink for notices. | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, or on `snob-mcp`/`snob-cli`; ask anybody anything itself; decide how anything looks. |
 | `snob-mcp` | `snob mcp`: the server over stdio and, with its `http` feature, over HTTP (`http.rs`); its key (`key.rs`), `snob mcp config` (`config.rs`), its arguments (`args.rs`). | Build an Instagram client or open a database; depend on `snob-cli`, its tests included (the lines it builds are parsed in `crates/snob-cli/tests/mcp_lines.rs`). |
 | `snob-cli` | The `snob` binary and its library: `cli.rs`, `main.rs`, `commands/`, `output/`, `report.rs`, `progress.rs` (the bars), `front.rs` (what it hands the engine), `ui/`, and the clap-tied half of jobs (`jobs/argv.rs`, `jobs/start.rs`). It names what it uses of the engine and of the server by their own crates (`snob_engine::`, `snob_mcp::`). | |
 | `snob-fake-ig` | The fake Instagram the tests talk to (`world.rs`) and a tab on it with no browser (`tab.rs`). Never published. | Depend on anything above `snob-ig`; be named outside `[dev-dependencies]` by a crate that ships (`layers.rs`). |
@@ -197,6 +197,7 @@ Toolchain pinned in `rust-toolchain.toml` (`1.100.0`); bump it together with
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warnings
+cargo test --doc -p snob-ig --locked   # its compile-fail tests; nextest runs no doc test
 bash packaging/render.sh <version> SHA256SUMS   # then git diff --exit-code on Formula, bucket, packaging/winget
 
 # test: ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest
@@ -204,8 +205,9 @@ bash packaging/render.sh <version> SHA256SUMS   # then git diff --exit-code on F
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked
 SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --all-features --locked
-# Linux, against musl, in a session bus with gnome-keyring unlocked:
-dbus-run-session -- bash -c '
+# Linux, against musl, in a session bus with gnome-keyring unlocked, and the
+# archive's ffmpeg installed (Windows and macOS install none yet):
+SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   set -euo pipefail
   echo "" | gnome-keyring-daemon --unlock --components=secrets
   cargo nextest run --profile ci --workspace --locked --target "$(uname -m)-unknown-linux-musl"
@@ -272,12 +274,20 @@ dbus-run-session -- bash -c '
   test is a process of its own, so they run in parallel (measured on 16 and 4
   cores) and the `ci` profile retries them; `.config/nextest.toml` serializes
   the `keyring` group. Under `cargo test`, give them `--test-threads=1`.
+- **Real-ffmpeg tests** (`crates/snob-engine/tests/ffmpeg_play.rs`, a reel
+  played from clips made at test time) skip when no ffmpeg is found and fail
+  under `SNOB_TEST_REQUIRE_FFMPEG=1`, which CI sets on the runners it installs
+  one on (Linux, and `tools/ci/`); on Windows and macOS they skip on purpose
+  until a pinned build is installed there. Every other ffmpeg test uses
+  `common::fake_ffmpeg`.
 - **A test listens on loopback only**: Windows Firewall asks about any
   program listening elsewhere, and a test binary is a new program every
   build. The one test that must hold a wildcard (`snob-mcp`'s `http.rs`)
   runs on CI or with `SNOB_TEST_WILDCARD=1`.
 - **Source-reading guards** in `crates/snob-core/tests/`: `no_seen.rs`,
-  `keyring.rs`, `sandbox.rs`, `nextest.rs`, `layers.rs` (which crate may depend
+  `keyring.rs`, `sandbox.rs`, `nextest.rs`, `persons_pace.rs` (the Reels
+  section's pace, `Pacer::clear_for_the_person`, paid in its own arms of
+  `ask_page` alone), `layers.rs` (which crate may depend
   on which, from the manifests, which part of the engine may name which,
   from its sources, and that `apps/desktop/src` names no crossing or filter
   of its own), and `language.rs`, which scans
@@ -1217,6 +1227,7 @@ Platform code compiles only on that OS's CI job. The engine's is under
 | File | Windows (`windows-sys`) | Unix (`libc`) |
 |---|---|---|
 | `system/pipe.rs` | handle list and job object | CDP pipe on fds 3 and 4, own process group |
+| `system/child.rs` | a job each, joined suspended; `CREATE_NO_WINDOW`; a pipe one frame large | own process group; `F_SETPIPE_SZ` (Linux) |
 | `system/detach.rs` | own handle list, out of the job | `setsid` |
 | `system/local_socket.rs` | named pipe, user DACL (`windows_user.rs`) | `0600` socket, `peer_cred` |
 | `browser/owner/end_of_session.rs` | hidden window hearing the session end | |

@@ -68,7 +68,11 @@ base64.workspace = true
 # Launching the browser with the debugging protocol on a pipe. Windows needs the
 # handle-inheritance blob and the job object; Unix needs `dup2`. Neither is
 # reachable through `std::process::Command`, and the reasoning is in
-# `src/system/pipe.rs`.
+# `src/system/pipe.rs`. The two ffmpeg of a reel played need on Windows a
+# job each, joined while they are suspended, whose thread is found and resumed
+# through ToolHelp, and a pipe one frame large (`CreatePipe`): the features
+# `JobObjects`, `Diagnostics_ToolHelp`, `Threading` and `Pipes` the workspace
+# already names; on Unix, `F_SETPIPE_SZ` and `killpg` (`src/system/child.rs`).
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 

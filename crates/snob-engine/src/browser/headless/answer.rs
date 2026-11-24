@@ -97,6 +97,11 @@ pub(super) async fn answer_on(
         | Ask::Navigation { .. }
         | Ask::Statuses { .. }
         | Ask::Write { .. } => built_and_sent(live, session, call).await.map(Told::Answer),
+        // The account's tab sends none of the Reels section's calls; the
+        // reels tab that does is not opened yet.
+        Ask::Reels(_) => Err(PageError::NotAllowed(
+            "a call of the reels tab, which this browser has not opened".into(),
+        )),
     }
 }
 

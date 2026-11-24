@@ -8,6 +8,7 @@
 //! can be changed, or ported to another system, with nothing above it open.
 //! The per-platform halves are in AGENTS.md, "Platforms".
 
+pub mod child;
 pub mod detach;
 pub mod env;
 pub mod exe;

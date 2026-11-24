@@ -1,4 +1,7 @@
-//! ffmpeg, which joins a video's best tracks into one file.
+//! ffmpeg, which joins a video's best tracks into one file, and plays a reel
+//! for the app (`play`).
+
+pub mod play;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -37,7 +40,8 @@ pub struct Ffmpeg {
 }
 
 impl Ffmpeg {
-    /// The ffmpeg to use: `named` (`--ffmpeg`), else [`ENV`], else the first on
+    /// The ffmpeg to use: `named` (`--ffmpeg`), else [`ENV`], else the one
+    /// beside the running binary (the desktop edition's), else the first on
     /// the `PATH`.
     pub fn find(named: Option<&Path>) -> Option<Self> {
         let given = named
@@ -45,6 +49,9 @@ impl Ffmpeg {
             .or_else(|| std::env::var_os(ENV).map(PathBuf::from));
         if let Some(path) = given {
             return (path.is_absolute() && path.is_file()).then_some(Self { path });
+        }
+        if let Some(path) = std::env::current_exe().ok().and_then(|exe| beside(&exe)) {
+            return Some(Self { path });
         }
         on_path(&std::env::var_os("PATH")?).map(|path| Self { path })
     }
@@ -94,6 +101,12 @@ impl Ffmpeg {
             .await
             .map_err(|e| anyhow!("ffmpeg could not be waited for: {e}"))?
     }
+}
+
+/// The `ffmpeg` in the directory of `exe`, the running binary.
+fn beside(exe: &Path) -> Option<PathBuf> {
+    let candidate = exe.parent()?.join(NAME);
+    (candidate.is_absolute() && candidate.is_file()).then_some(candidate)
 }
 
 /// The first `ffmpeg` in the absolute entries of `path`, a `PATH`.
@@ -189,6 +202,21 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         let none = std::env::join_paths([empty.path()]).unwrap();
         assert_eq!(on_path(&none), None);
+    }
+
+    #[test]
+    fn ffmpeg_is_found_beside_the_running_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join(if cfg!(windows) {
+            "snob-desktop.exe"
+        } else {
+            "snob-desktop"
+        });
+        std::fs::write(&exe, b"").unwrap();
+        assert_eq!(beside(&exe), None);
+        let program = dir.path().join(NAME);
+        std::fs::write(&program, b"").unwrap();
+        assert_eq!(beside(&exe), Some(program));
     }
 
     #[test]

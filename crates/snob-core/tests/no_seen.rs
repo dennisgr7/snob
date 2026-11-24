@@ -54,6 +54,14 @@
 //! may stand is a test that such a call is refused (`allowlist.rs`,
 //! `headless/guard.rs`): built from pieces, said so beside it, and **in test
 //! code only**, never in a request snob builds.
+//!
+//! # Openings
+//!
+//! The desktop app's Reels section tells Instagram which reels it showed, as
+//! instagram.com does (AGENTS.md, "Hard lines"). **Each such spelling has one
+//! opening: one line of one file** ([`OPENINGS`]), a constant every other
+//! file names it through. Anywhere else, and twice in its own file, it fails
+//! as any other spelling does.
 
 mod common;
 use common::{relative, repo_root, source_files};
@@ -155,7 +163,49 @@ const SEEN: [&str; 43] = [
 ];
 
 /// This file, which names all of them.
-const EXEMPT: [&str; 1] = ["crates/snob-core/tests/no_seen.rs"];
+const THIS_FILE: &str = "crates/snob-core/tests/no_seen.rs";
+
+/// Where a spelling of [`SEEN`] may stand: the one file, on one line, and
+/// nowhere else.
+///
+/// - The key of the reels feed's next page that names the reels shown since
+///   the page before, `web::SEEN_REELS`: the Reels section's pages tell
+///   Instagram what its viewer showed, as the web's do.
+const OPENINGS: [(&str, &str); 1] = [("crates/snob-ig/src/web.rs", "seen_reels")];
+
+/// The spellings no opening will ever let out: a story, a highlight or a
+/// post marked seen, the activity feed, the suggestions, the threads, the
+/// search history, time spent, the ads pools, the share sheet, a comment's
+/// like and a save.
+const NEVER_OPENED: [&str; 27] = [
+    "media/seen",
+    "reels/seen",
+    "mark_seen",
+    "SeenMutation",
+    "26234228992942885",
+    "mark_story_reel_seen",
+    "viewSeenAt",
+    "feed_view_info",
+    "client_view_state_media_list",
+    "organic_item_ids",
+    "AdsPoolQuery",
+    "igwww_ads_graphql",
+    "useIGDMarkThreadAsReadMutation",
+    "useIGDMarkThreadAsReadValidationMutation",
+    "inbox_seen",
+    "mark_su_seen",
+    "RegisterInRecentSearches",
+    "ScreenTimeLogger",
+    "share_to_app",
+    "ShareSheetV3",
+    "CopyLinkShareIds",
+    "27184292767848867",
+    "xig_comment_like",
+    "27365486596441074",
+    "xig_media_save",
+    "28051398997871885",
+    "29100661379564082",
+];
 
 #[test]
 fn nothing_tells_instagram_what_was_seen() {
@@ -166,7 +216,7 @@ fn nothing_tells_instagram_what_was_seen() {
     let mut violations = Vec::new();
     for file in source_files(&root, &["rs"]) {
         let name = relative(&root, &file);
-        if EXEMPT.contains(&name.as_str()) {
+        if name == THIS_FILE {
             continue;
         }
         let Ok(contents) = std::fs::read_to_string(&file) else {
@@ -194,7 +244,7 @@ fn mentions_in(name: &str, contents: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (index, line) in contents.lines().enumerate() {
         for spelling in SEEN {
-            if line.contains(spelling) {
+            if line.contains(spelling) && !OPENINGS.contains(&(name, spelling)) {
                 found.push(format!("{name}:{}: {}", index + 1, line.trim()));
             }
         }
@@ -283,6 +333,97 @@ fn the_guard_sees_what_the_web_client_sends_on_its_own() {
             mentions_in("crates/snob-ig/src/client/write.rs", planted).len(),
             1,
             "the guard missed a write the web client sends: {planted}"
+        );
+    }
+}
+
+/// Each opening's spelling stands on one line of its one file: a second
+/// line, a helper beside the constant, is a second way out.
+#[test]
+fn each_opening_is_spelled_once_in_its_one_file() {
+    let Some(root) = repo_root() else {
+        return;
+    };
+    for (file, spelling) in OPENINGS {
+        assert!(
+            SEEN.contains(&spelling),
+            "{spelling} is not a spelling of SEEN"
+        );
+        let contents = std::fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file}, the opening of {spelling}: {e}"));
+        let lines: Vec<String> = contents
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains(spelling))
+            .map(|(index, line)| format!("{file}:{}: {}", index + 1, line.trim()))
+            .collect();
+        assert_eq!(
+            lines.len(),
+            1,
+            "{spelling} has to stand on one line of {file}, its one opening: {lines:?}"
+        );
+    }
+}
+
+/// An opening nothing spells is one left open for the next spelling: it goes
+/// with its constant.
+#[test]
+fn no_opening_is_left_unused() {
+    let Some(root) = repo_root() else {
+        return;
+    };
+    for (at, (file, spelling)) in OPENINGS.iter().enumerate() {
+        assert!(
+            !OPENINGS[..at].iter().any(|(_, other)| other == spelling),
+            "{spelling} has two openings"
+        );
+        let contents = std::fs::read_to_string(root.join(file)).unwrap_or_default();
+        assert!(
+            contents.contains(spelling),
+            "{file} no longer spells {spelling}: its opening goes too"
+        );
+    }
+}
+
+/// What a person's viewing tells nobody stays shut, whatever opens.
+#[test]
+fn the_story_seen_and_the_rest_have_no_opening() {
+    for spelling in NEVER_OPENED {
+        assert!(SEEN.contains(&spelling), "{spelling} is not in SEEN");
+        assert!(
+            !OPENINGS
+                .iter()
+                .any(|(_, opened)| opened.contains(spelling) || spelling.contains(opened)),
+            "{spelling} has an opening"
+        );
+    }
+}
+
+/// An opening is one file's: the same spelling anywhere else is caught,
+/// and so is a spelling with no opening at all.
+#[test]
+fn an_opening_spelled_in_another_file_fails() {
+    let (file, spelling) = OPENINGS[0];
+    let constant = format!(r#"pub const SEEN_REELS: &str = "{spelling}";"#);
+    assert!(
+        mentions_in(file, &constant).is_empty(),
+        "the opening itself"
+    );
+    for (elsewhere, planted) in [
+        (
+            "crates/snob-cli/src/commands/reels.rs",
+            r#"    let url = base.join("/video/unified_cvc/")?;"#.to_string(),
+        ),
+        (
+            "crates/snob-fake-ig/src/world.rs",
+            format!(r#"    let list = data.get("{spelling}");"#),
+        ),
+        ("crates/snob-ig/src/allowlist.rs", constant.clone()),
+    ] {
+        assert_eq!(
+            mentions_in(elsewhere, &planted).len(),
+            1,
+            "a spelling outside its opening: {elsewhere}: {planted}"
         );
     }
 }

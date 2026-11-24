@@ -17,18 +17,21 @@
 //!   [`vouched`] checks the app's own call and [`Rediscovered`] holds its
 //!   number, which [`refused_with`] then lets out.
 //! - [`refused_app`] is for the app's own traffic in the tab: the reads of
-//!   `APP_READS` beyond the registry's, and **never a write, under any
-//!   number**.
+//!   `APP_READS` beyond the registry's, and **never a write, nor a call of
+//!   the reels feed, under any number** ([`Operation::armed_only`]).
+//! - **The reels feed is the reels tab's alone** ([`Tab::Reels`]): its
+//!   container, its pages and the navigation to `/reels/` are refused from
+//!   the account's tab ([`refused_from`]), and go out only as snob's own.
 
 use std::collections::HashMap;
 
 use snob_core::Pk;
 use url::Url;
 
-use crate::client::page::{Method, PageRequest};
+use crate::client::page::{Method, PageRequest, Tab};
 use crate::graphql::Mutation;
 use crate::shortcode::{CommentPk, MediaPk};
-use crate::web::{Ask, BULK_ROUTE_DEFINITIONS, NAVIGATION, SHOW_MANY};
+use crate::web::{Ask, BULK_ROUTE_DEFINITIONS, NAVIGATION, SEEN_REELS, SHOW_MANY};
 
 /// Which Relay endpoint an operation is sent to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,12 +82,21 @@ pub enum Operation {
     /// The accounts that liked a post, by its pk, as the dialog the like
     /// count opens reads them.
     PostLikers,
+    /// The reels feed's first page, as the Reels section is entered: two
+    /// reels, from the page being left.
+    ClipsHome,
+    /// The reels feed's next page: ten asked, after the reels shown since
+    /// the last page.
+    ClipsHomePage,
+    /// The reel a cold `/reels/<code>/` document preloads. **Read from the
+    /// document only, never sent** ([`Operation::preloaded_only`]).
+    ClipsSeedMedia,
     Follow,
     Unfollow,
 }
 
 impl Operation {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 24] = [
         Self::ProfilePage,
         Self::HoverCard,
         Self::HighlightsTray,
@@ -104,6 +116,9 @@ impl Operation {
         Self::ProfileReposts,
         Self::ProfileRepostsPage,
         Self::PostLikers,
+        Self::ClipsHome,
+        Self::ClipsHomePage,
+        Self::ClipsSeedMedia,
         Self::Follow,
         Self::Unfollow,
     ];
@@ -135,6 +150,9 @@ impl Operation {
             Self::ProfileReposts => "PolarisProfileRepostsTabContentWWWQuery",
             Self::ProfileRepostsPage => "PolarisProfileRepostsTabContentWWWRefetchQuery",
             Self::PostLikers => "PolarisPostLikedByListDialogQuery",
+            Self::ClipsHome => "PolarisClipsTabDesktopContainerQuery",
+            Self::ClipsHomePage => "PolarisClipsTabDesktopPaginationQuery",
+            Self::ClipsSeedMedia => "PolarisClipsTabDesktopContainerSeedMediaQuery",
             Self::Follow => Mutation::Follow.friendly_name(),
             Self::Unfollow => Mutation::Unfollow.friendly_name(),
         }
@@ -146,7 +164,9 @@ impl Operation {
     /// (unchanged on 2026-11-21); and the grid's two, the tagged and reposts
     /// tabs' four, the highlights page, the gallery's two and the standalone
     /// reel, from 2026-11-21 (every call of each), and a post's likers from
-    /// the evening of 2026-11-21 (its one call).
+    /// the evening of 2026-11-21 (its one call); the reels feed's two, the
+    /// same on 2026-11-21 and 2026-11-22 (every call), and the reel a cold
+    /// `/reels/<code>/` document preloads, from the evening of 2026-11-21.
     /// A write's is the seed its discovery starts from.
     ///
     /// A moved one goes out under the number the app's own call vouches for
@@ -181,6 +201,9 @@ impl Operation {
             Self::ProfileReposts => "29526776690267830",
             Self::ProfileRepostsPage => "29382351751449718",
             Self::PostLikers => "28992206833783970",
+            Self::ClipsHome => "29389886087287073",
+            Self::ClipsHomePage => "40197976026515010",
+            Self::ClipsSeedMedia => "29221387644156782",
             Self::Follow => Mutation::Follow.seed_doc_id(),
             Self::Unfollow => Mutation::Unfollow.seed_doc_id(),
         }
@@ -233,6 +256,8 @@ impl Operation {
                 "xdt_api__v1__usertags__user_id__feed_connection"
             }
             Self::PostLikers => "fetch__XDTMediaDict",
+            Self::ClipsHome | Self::ClipsHomePage => "xdt_api__v1__clips__home__connection_v2",
+            Self::ClipsSeedMedia => "xig_fetch_media",
             Self::Follow => "xdt_create_friendship",
             Self::Unfollow => "xdt_destroy_friendship",
         }
@@ -244,6 +269,20 @@ impl Operation {
             Self::Unfollow => Some(Mutation::Unfollow),
             _ => None,
         }
+    }
+
+    /// **Sent only as snob's own, armed** (a write is too): the reels feed's
+    /// container and pages. The app's own are refused under any number
+    /// ([`refused_app_from`]), since a cold reels document's app pages the
+    /// feed by itself and would name reels nobody was shown. Never vouched:
+    /// each goes out under its pinned number alone, from the reels tab.
+    pub fn armed_only(self) -> bool {
+        matches!(self, Self::ClipsHome | Self::ClipsHomePage)
+    }
+
+    /// Read from a document's preloader and never sent, by anybody.
+    pub fn preloaded_only(self) -> bool {
+        matches!(self, Self::ClipsSeedMedia)
     }
 
     pub fn of_write(mutation: Mutation) -> Self {
@@ -284,6 +323,9 @@ impl Operation {
             Self::ProfileReposts => &["user_id"],
             Self::ProfileRepostsPage => &["max_id", "id"],
             Self::PostLikers => &["media_id", "show_story_rings"],
+            Self::ClipsHome => &["data", "first", "useChannelsPagination"],
+            Self::ClipsHomePage => &["after", "before", "data", "first", "last"],
+            Self::ClipsSeedMedia => &[],
             Self::Follow | Self::Unfollow => &["target_user_id"],
         }
     }
@@ -318,7 +360,13 @@ pub fn vouched(
         Family::RelayQuery => root_field == Some(operation.root_field()),
         Family::Relay => root_field.is_none(),
     };
-    operation.write().is_none() && path == operation.path() && is_doc_id(doc_id) && named && root_ok
+    operation.write().is_none()
+        && !operation.armed_only()
+        && !operation.preloaded_only()
+        && path == operation.path()
+        && is_doc_id(doc_id)
+        && named
+        && root_ok
 }
 
 /// Digits, and as many as Instagram's have ever been.
@@ -341,7 +389,11 @@ impl Rediscovered {
     /// Ignores a write (its number is found in the app's code) and anything
     /// that is not a `doc_id`.
     pub fn insert(&mut self, operation: Operation, doc_id: &str) {
-        if operation.write().is_none() && is_doc_id(doc_id) {
+        if operation.write().is_none()
+            && !operation.armed_only()
+            && !operation.preloaded_only()
+            && is_doc_id(doc_id)
+        {
             self.0.insert(operation, doc_id.to_string());
         }
     }
@@ -424,12 +476,13 @@ impl Rest {
     }
 }
 
-fn posted(request: &PageRequest, path: &str, found: &Rediscovered) -> bool {
+fn posted(tab: Tab, request: &PageRequest, path: &str, found: &Rediscovered) -> bool {
     match path {
         BULK_ROUTE_DEFINITIONS => true,
-        NAVIGATION => navigation(request),
+        NAVIGATION => navigation(tab, request),
         SHOW_MANY => show_many(request),
-        _ => operation_posted(request, path, found).is_some(),
+        _ => operation_posted(request, path, found)
+            .is_some_and(|operation| !operation.armed_only() || tab == Tab::Reels),
     }
 }
 
@@ -456,13 +509,141 @@ fn header<'a>(request: &'a PageRequest, name: &str) -> Option<&'a str> {
 }
 
 /// Whether `request` is the app's navigation to a route snob may be on: one
-/// `route_url`, a [`list_route`]. The app's navigations to its own screens,
-/// the story viewer among them, stay refused.
-fn navigation(request: &PageRequest) -> bool {
+/// `route_url`, a [`list_route`], or [`REELS`] from the reels tab alone. The
+/// app's navigations to its own screens, the story viewer among them, stay
+/// refused.
+fn navigation(tab: Tab, request: &PageRequest) -> bool {
+    match routed_to(request) {
+        Some(route) if route == REELS => tab == Tab::Reels,
+        Some(route) => list_route(&route),
+        None => false,
+    }
+}
+
+/// The one `route_url` of a navigation's form, if it has exactly one.
+fn routed_to(request: &PageRequest) -> Option<String> {
     let form = form_of(request);
     let mut routes = form.iter().filter(|(name, _)| name == "route_url");
-    let route = routes.next();
-    routes.next().is_none() && route.is_some_and(|(_, route)| list_route(route))
+    let route = routes.next()?;
+    routes.next().is_none().then(|| route.1.clone())
+}
+
+/// The Reels section's screen, the one screen a navigation may go to, from
+/// the reels tab alone: `route_url=/reels/` as the app sends it on the way
+/// in (4 of 4 entries recorded).
+pub const REELS: &str = "/reels/";
+
+/// What the reels feed's calls name as their surface (every call recorded).
+pub const CLIPS_MODULE: &str = "clips_tab_desktop_page";
+
+/// The three flags that close both of the feed's calls, with the values
+/// every call recorded sent (2026-11-21 and 2026-11-22). Pinned, since no
+/// document the tab is on sends a call of the feed to copy them from.
+pub const CLIPS_FLAGS: [(&str, bool); 3] = [
+    (
+        "__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisShortDramaEnabledrelayprovider",
+        true,
+    ),
+];
+
+/// The most reels one page may name as shown: a page is asked when two
+/// loaded reels are left of the fifteen a page brings, so a list is about
+/// that long at most.
+pub const MOST_SHOWN: usize = 100;
+
+/// The longest cursor a next page may carry: [`crate::model::clips`]'s.
+const LONGEST_CURSOR: usize = crate::model::clips::LONGEST_CURSOR;
+
+/// Whether `variables` are exactly what the feed's `operation` sends: the
+/// keys of every call recorded and no other, the values the app sends, and,
+/// on a next page, a cursor and the list of reels shown in its compact form
+/// (`[{"id":"<pk>"}]`, ids as text, none twice).
+pub fn clips_variables_hold(operation: Operation, variables: &str) -> bool {
+    use serde_json::Value;
+
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(variables) else {
+        return false;
+    };
+    let flags = CLIPS_FLAGS
+        .iter()
+        .all(|(name, value)| fields.get(*name) == Some(&Value::Bool(*value)));
+    let keys_are = |asked: &[&str]| {
+        fields.len() == asked.len() + CLIPS_FLAGS.len()
+            && asked.iter().all(|key| fields.contains_key(*key))
+    };
+    let module = |data: &serde_json::Map<String, Value>| {
+        data.get("container_module").and_then(Value::as_str) == Some(CLIPS_MODULE)
+    };
+    match operation {
+        Operation::ClipsHome => {
+            let data = fields.get("data").and_then(Value::as_object);
+            flags
+                && keys_are(operation.asked_keys())
+                && data.is_some_and(|data| data.len() == 1 && module(data))
+                && fields.get("first").and_then(Value::as_u64) == Some(2)
+                && fields.get("useChannelsPagination") == Some(&Value::Bool(false))
+        }
+        Operation::ClipsHomePage => {
+            let data = fields.get("data").and_then(Value::as_object);
+            let after = fields
+                .get("after")
+                .and_then(Value::as_str)
+                .is_some_and(|after| !after.is_empty() && after.len() <= LONGEST_CURSOR);
+            flags
+                && keys_are(operation.asked_keys())
+                && after
+                && fields.get("before") == Some(&Value::Null)
+                && fields.get("last") == Some(&Value::Null)
+                && fields.get("first").and_then(Value::as_u64) == Some(10)
+                && data.is_some_and(|data| {
+                    data.len() == 2
+                        && module(data)
+                        && data
+                            .get(SEEN_REELS)
+                            .and_then(Value::as_str)
+                            .is_some_and(shown_list_holds)
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Whether `list` is a list of reels shown as the app writes one: compact
+/// JSON, objects of one `id` each, the id a pk as text, none twice, at most
+/// [`MOST_SHOWN`], and at least one.
+fn shown_list_holds(list: &str) -> bool {
+    use serde_json::Value;
+
+    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(list) else {
+        return false;
+    };
+    let ids: Option<Vec<&str>> = entries
+        .iter()
+        .map(|entry| {
+            let entry = entry.as_object().filter(|entry| entry.len() == 1)?;
+            entry
+                .get("id")?
+                .as_str()
+                .filter(|id| (1..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .collect();
+    let Some(ids) = ids else {
+        return false;
+    };
+    let once = ids
+        .iter()
+        .enumerate()
+        .all(|(at, id)| !ids[..at].contains(id));
+    let compact = serde_json::to_string(&entries).is_ok_and(|written| written == list);
+    (1..=MOST_SHOWN).contains(&ids.len()) && once && compact
 }
 
 /// More than a list page's twelve, and the fifty a list endpoint serves at
@@ -520,15 +701,23 @@ pub const PROFILE_TABS: [&str; 3] = ["reels", "tagged", "reposts"];
 
 fn operation_posted(request: &PageRequest, path: &str, found: &Rediscovered) -> Option<Operation> {
     let form = form_of(request);
-    let name = field(&form, "fb_api_req_friendly_name")?;
-    let operation = Operation::named(name)?;
+    let operation = named_on(request, &form, path)?;
     let doc_id = field(&form, "doc_id")?;
-    let holds = operation.path() == path
-        && header(request, "x-fb-friendly-name") == Some(name)
-        && (operation.write().is_some()
-            || doc_id == operation.doc_id()
-            || found.get(operation) == Some(doc_id));
-    holds.then_some(operation)
+    let number = operation.write().is_some()
+        || doc_id == operation.doc_id()
+        || found.get(operation) == Some(doc_id);
+    let variables = !operation.armed_only()
+        || field(&form, "variables").is_some_and(|v| clips_variables_hold(operation, v));
+    (number && variables && !operation.preloaded_only()).then_some(operation)
+}
+
+/// The registry's operation a Relay form names, in its form and its header
+/// alike, on that operation's endpoint: under any number.
+fn named_on(request: &PageRequest, form: &[(String, String)], path: &str) -> Option<Operation> {
+    let name = field(form, "fb_api_req_friendly_name")?;
+    let operation = Operation::named(name)?;
+    (operation.path() == path && header(request, "x-fb-friendly-name") == Some(name))
+        .then_some(operation)
 }
 
 /// The app's own screens, which a profile's name can never be. Some mark what
@@ -549,10 +738,13 @@ pub fn profile_name(name: &str) -> bool {
 pub fn refused_ask(ask: &Ask) -> Option<String> {
     match ask {
         Ask::Viewer | Ask::Tray => None,
-        Ask::Query { operation, .. } => operation
-            .write()
-            .is_some()
-            .then(|| format!("POST {}", operation.path())),
+        // The feed's calls go out as the reels tab's asks alone.
+        Ask::Query { operation, .. } => {
+            (operation.write().is_some() || operation.armed_only() || operation.preloaded_only())
+                .then(|| format!("POST {}", operation.path()))
+        }
+        // Each is built whole from snob's own values.
+        Ask::Reels(_) => None,
         Ask::Write { .. } => None,
         // The host is [`refused_asset`]'s to judge, where the site is known.
         Ask::Asset { url } => Url::parse(url)
@@ -619,14 +811,20 @@ pub fn refused_asset(origin: &str, url: &str) -> Option<String> {
     if cdn { None } else { refusal(&url) }
 }
 
-/// What `request` is, when the page must not send it. Only the method and the
-/// path: the rest can carry tokens.
+/// What `request` is, when the account's tab must not send it. Only the
+/// method and the path: the rest can carry tokens.
 pub fn refused(request: &PageRequest) -> Option<String> {
     refused_with(request, &Rediscovered::default())
 }
 
 /// [`refused`], also letting a read out under a number in `found`.
 pub fn refused_with(request: &PageRequest, found: &Rediscovered) -> Option<String> {
+    refused_from(Tab::Account, request, found)
+}
+
+/// [`refused_with`] for a request of `tab`: the reels feed's calls and the
+/// navigation to [`REELS`] are the reels tab's alone.
+pub fn refused_from(tab: Tab, request: &PageRequest, found: &Rediscovered) -> Option<String> {
     let method = match request.method {
         Method::Get if request.navigate => "a navigation to",
         Method::Get => "GET",
@@ -637,7 +835,7 @@ pub fn refused_with(request: &PageRequest, found: &Rediscovered) -> Option<Strin
     };
     let path = url.path();
     let allowed = match (request.method, request.navigate) {
-        (Method::Post, false) => posted(request, path, found),
+        (Method::Post, false) => posted(tab, request, path, found),
         (Method::Get, false) => rest_read(path),
         (Method::Get, true) => url.query().is_none() && document(path),
         (Method::Post, true) => false,
@@ -734,26 +932,53 @@ const APP_READS: [AppRead; 8] = [
     },
 ];
 
-/// What a request the app sent on its own is, when the tab must not let it
-/// out: [`refused_with`]'s answer unless it is one of [`APP_READS`], and
-/// **a follow or an unfollow whatever its number**.
+/// What a request the app sent on its own is, when the account's tab must
+/// not let it out: [`refused_with`]'s answer unless it is one of
+/// [`APP_READS`], and **a follow or an unfollow whatever its number**.
 pub fn refused_app(request: &PageRequest, found: &Rediscovered) -> Option<String> {
-    if let Some(write) = a_write(request, found) {
-        return Some(write);
+    refused_app_from(Tab::Account, request, found)
+}
+
+/// [`refused_app`] for the app of `tab`: **a write, the reels feed's
+/// container and pages and the navigation to [`REELS`] are refused whatever
+/// their number**, from either tab ([`Operation::armed_only`]).
+pub fn refused_app_from(tab: Tab, request: &PageRequest, found: &Rediscovered) -> Option<String> {
+    if let Some(held) = a_held_call(request) {
+        return Some(held);
     }
-    let what = refused_with(request, found)?;
+    let what = refused_from(tab, request, found)?;
     (!app_read(request)).then_some(what)
 }
 
-/// `POST <path>` when `request` is one of the registry's two writes.
-fn a_write(request: &PageRequest, found: &Rediscovered) -> Option<String> {
+/// `POST <path>` when `request` is one of the registry's writes or the reels
+/// feed's calls, under any number, or the navigation to [`REELS`]. **Any one
+/// of its marks holds it**: a held call named in its form or its header, a
+/// feed's call by its pinned number, or variables naming reels shown, so a
+/// call that also names one of [`APP_READS`] is held all the same.
+fn a_held_call(request: &PageRequest) -> Option<String> {
     if request.method != Method::Post || request.navigate {
         return None;
     }
     let url = Url::parse(&request.url).ok()?;
     let path = url.path();
-    operation_posted(request, path, found)?.write()?;
-    Some(format!("POST {path}"))
+    let form = form_of(request);
+    let all = |name: &'static str| {
+        form.iter()
+            .filter(move |(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    };
+    let by_name = all("fb_api_req_friendly_name")
+        .chain(header(request, "x-fb-friendly-name"))
+        .filter_map(Operation::named)
+        .any(|operation| operation.write().is_some() || operation.armed_only());
+    let by_number = all("doc_id").any(|doc_id| {
+        Operation::ALL
+            .into_iter()
+            .any(|operation| operation.armed_only() && operation.doc_id() == doc_id)
+    });
+    let names_shown = all("variables").any(|variables| variables.contains(SEEN_REELS));
+    let to_reels = path == NAVIGATION && all("route_url").any(|route| route == REELS);
+    (by_name || by_number || names_shown || to_reels).then(|| format!("POST {path}"))
 }
 
 fn app_read(request: &PageRequest) -> bool {
@@ -868,7 +1093,7 @@ mod tests {
     /// Written out rather than derived, so changing one is a decision made
     /// here.
     #[test]
-    fn the_registry_is_the_calls_the_web_client_reads_with_and_the_two_writes() {
+    fn the_registry_written_out() {
         let listed: Vec<_> = Operation::ALL
             .map(|op| (op.friendly_name(), op.doc_id(), op.path(), op.root_field()))
             .into();
@@ -990,6 +1215,24 @@ mod tests {
                     "fetch__XDTMediaDict"
                 ),
                 (
+                    "PolarisClipsTabDesktopContainerQuery",
+                    "29389886087287073",
+                    "/api/graphql",
+                    "xdt_api__v1__clips__home__connection_v2"
+                ),
+                (
+                    "PolarisClipsTabDesktopPaginationQuery",
+                    "40197976026515010",
+                    "/api/graphql",
+                    "xdt_api__v1__clips__home__connection_v2"
+                ),
+                (
+                    "PolarisClipsTabDesktopContainerSeedMediaQuery",
+                    "29221387644156782",
+                    "/api/graphql",
+                    "xig_fetch_media"
+                ),
+                (
                     "usePolarisFollowMutation",
                     "26508036048874888",
                     "/api/graphql",
@@ -1020,6 +1263,17 @@ mod tests {
                 .collect::<Vec<_>>(),
             Mutation::ALL
         );
+        // The feed's two are held as writes are; the seed is never sent.
+        let held: Vec<_> = Operation::ALL
+            .into_iter()
+            .filter(|op| op.armed_only())
+            .collect();
+        assert_eq!(held, [Operation::ClipsHome, Operation::ClipsHomePage]);
+        let preloaded: Vec<_> = Operation::ALL
+            .into_iter()
+            .filter(|op| op.preloaded_only())
+            .collect();
+        assert_eq!(preloaded, [Operation::ClipsSeedMedia]);
 
         let pk = Pk::new(2_345_678_901);
         let rest = [
@@ -1074,6 +1328,10 @@ mod tests {
     #[test]
     fn every_operation_of_the_registry_goes_out_on_its_own_endpoint() {
         for operation in Operation::ALL {
+            // Held to their tab and their variables, below.
+            if operation.armed_only() || operation.preloaded_only() {
+                continue;
+            }
             let sent = relay(
                 operation.path(),
                 operation.friendly_name(),
@@ -1800,6 +2058,317 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A feed's call as the reels tab sends it, `variables` as given.
+    fn clips(operation: Operation, doc_id: &str, variables: &str) -> PageRequest {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("fb_dtsg", "relay:token"),
+                ("__crn", crate::graphql::CLIPS_ROUTE),
+                ("fb_api_req_friendly_name", operation.friendly_name()),
+                ("variables", variables),
+                ("doc_id", doc_id),
+            ])
+            .finish();
+        request(
+            Method::Post,
+            operation.path(),
+            &[("X-FB-Friendly-Name", operation.friendly_name())],
+            Some(&body),
+        )
+    }
+
+    /// A next page's variables with `list` as the reels shown.
+    fn next_page(list: &str) -> String {
+        format!(
+            concat!(
+                r#"{{"after":"QVFIinvented","before":null,"data":{{"container_module":"clips_tab_desktop_page",{}:{}}},"#,
+                r#""first":10,"last":null,"#,
+                r#""__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisShortDramaEnabledrelayprovider":true}}"#
+            ),
+            serde_json::Value::from(SEEN_REELS),
+            serde_json::Value::from(list),
+        )
+    }
+
+    fn reels_navigation() -> PageRequest {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("client_previous_actor_id", "17841400000000001"),
+                ("route_url", REELS),
+                ("routing_namespace", "igx_www"),
+            ])
+            .finish();
+        request(Method::Post, NAVIGATION, &[], Some(&body))
+    }
+
+    /// The feed's container, its next page and the navigation to `/reels/`:
+    /// the reels tab lets snob's own out, and the app's own never, under the
+    /// pinned number or any other, from either tab. Without this a cold
+    /// reels document's app would page the feed itself and name reels no
+    /// viewer showed.
+    #[test]
+    fn the_apps_own_clips_pagination_is_refused_under_its_pinned_number() {
+        let home = crate::web::clips_home_variables();
+        let page = next_page(r#"[{"id":"3100000000000000011"}]"#);
+        for (operation, variables) in [
+            (Operation::ClipsHome, home.as_str()),
+            (Operation::ClipsHomePage, page.as_str()),
+        ] {
+            let pinned = clips(operation, operation.doc_id(), variables);
+            assert_eq!(
+                refused_from(Tab::Reels, &pinned, &Rediscovered::default()),
+                None,
+                "snob's own {operation:?}"
+            );
+            for doc_id in [operation.doc_id(), "1000000000000003"] {
+                let sent = clips(operation, doc_id, variables);
+                let found = Rediscovered::of(operation, doc_id);
+                for tab in [Tab::Account, Tab::Reels] {
+                    for found in [&Rediscovered::default(), &found] {
+                        assert_eq!(
+                            refused_app_from(tab, &sent, found),
+                            Some("POST /api/graphql".into()),
+                            "the app's {operation:?} under {doc_id} on {tab:?}"
+                        );
+                    }
+                }
+            }
+            assert!(
+                refused_from(
+                    Tab::Reels,
+                    &clips(operation, "1000000000000003", variables),
+                    &Rediscovered::of(operation, "1000000000000003")
+                )
+                .is_some(),
+                "never under another number, even snob's"
+            );
+            assert!(
+                !vouched(
+                    operation,
+                    operation.path(),
+                    operation.doc_id(),
+                    variables,
+                    None
+                ),
+                "never vouched"
+            );
+        }
+        let navigation = reels_navigation();
+        assert_eq!(
+            refused_from(Tab::Reels, &navigation, &Rediscovered::default()),
+            None
+        );
+        for tab in [Tab::Account, Tab::Reels] {
+            assert_eq!(
+                refused_app_from(tab, &navigation, &Rediscovered::default()).as_deref(),
+                Some("POST /ajax/navigation/")
+            );
+        }
+    }
+
+    /// The app's next page is held however it is dressed: named as one of
+    /// the app's own reads in its form, by its header alone, by its number
+    /// alone, or by the reels shown it carries.
+    #[test]
+    fn the_apps_clips_page_is_refused_under_any_name_it_goes_by() {
+        let page = next_page(r#"[{"id":"3100000000000000011"}]"#);
+        let as_posts = |header: &str, doc_id: &str, variables: &str| {
+            let body = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([
+                    ("fb_api_req_friendly_name", "PolarisProfilePostsQuery"),
+                    ("variables", variables),
+                    ("doc_id", doc_id),
+                ])
+                .finish();
+            request(
+                Method::Post,
+                "/api/graphql",
+                &[("X-FB-Friendly-Name", header)],
+                Some(&body),
+            )
+        };
+        let posts = r#"{"username":"invented"}"#;
+        let with_list = page.replace(r#""first":10,"#, r#""first":10,"username":"invented","#);
+        for (dressed, sent) in [
+            (
+                "the header",
+                as_posts(
+                    Operation::ClipsHomePage.friendly_name(),
+                    "1000000000000003",
+                    posts,
+                ),
+            ),
+            (
+                "the number",
+                as_posts(
+                    "PolarisProfilePostsQuery",
+                    Operation::ClipsHomePage.doc_id(),
+                    posts,
+                ),
+            ),
+            (
+                "the list",
+                as_posts("PolarisProfilePostsQuery", "1000000000000003", &with_list),
+            ),
+        ] {
+            assert_eq!(
+                refused_app(&sent, &Rediscovered::default()).as_deref(),
+                Some("POST /api/graphql"),
+                "{dressed}"
+            );
+        }
+        // The app's own posts read, plainly, still goes out.
+        let plain = as_posts("PolarisProfilePostsQuery", "1000000000000003", posts);
+        assert_eq!(refused_app(&plain, &Rediscovered::default()), None);
+    }
+
+    /// The feed's calls and the navigation to `/reels/` are the reels tab's:
+    /// the account's tab refuses snob's own as it refuses the app's.
+    #[test]
+    fn the_reels_navigation_is_the_reels_tabs_alone() {
+        assert_eq!(
+            refused(&reels_navigation()).as_deref(),
+            Some("POST /ajax/navigation/")
+        );
+        let home = crate::web::clips_home_variables();
+        let home = clips(Operation::ClipsHome, Operation::ClipsHome.doc_id(), &home);
+        assert_eq!(refused(&home).as_deref(), Some("POST /api/graphql"));
+        assert_eq!(
+            refused_from(Tab::Reels, &home, &Rediscovered::default()),
+            None
+        );
+        // The reels tab navigates to nothing else of the app's screens.
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([("route_url", "/reels/DAbCdEfGhIj/")])
+            .finish();
+        let elsewhere = request(Method::Post, NAVIGATION, &[], Some(&body));
+        assert!(refused_from(Tab::Reels, &elsewhere, &Rediscovered::default()).is_some());
+        assert!(!list_route(REELS));
+    }
+
+    /// A feed's call that is not exactly what the app sends goes nowhere:
+    /// another surface, another count, a key more or less, a flag changed, a
+    /// list of reels shown that repeats one, names something else, is not
+    /// compact or names none.
+    #[test]
+    fn a_clips_call_shaped_otherwise_is_refused() {
+        let home = crate::web::clips_home_variables();
+        let held = |operation: Operation, variables: &str| {
+            refused_from(
+                Tab::Reels,
+                &clips(operation, operation.doc_id(), variables),
+                &Rediscovered::default(),
+            )
+            .is_none()
+        };
+        assert!(held(Operation::ClipsHome, &home));
+        for changed in [
+            home.replace("clips_tab_desktop_page", "clips_tab_following_page"),
+            home.replace(r#""first":2"#, r#""first":50"#),
+            home.replace(
+                r#""useChannelsPagination":false"#,
+                r#""useChannelsPagination":true"#,
+            ),
+            home.replace(r#""first":2,"#, ""),
+            home.replace(r#""first":2,"#, r#""first":2,"chaining_media_id":"1","#),
+            home.replace(
+                "ShortDramaEnabledrelayprovider\":true",
+                "ShortDramaEnabledrelayprovider\":false",
+            ),
+            home.replace(
+                r#"{"container_module":"clips_tab_desktop_page"}"#,
+                r#"{"container_module":"clips_tab_desktop_page","x":1}"#,
+            ),
+            "not json".into(),
+        ] {
+            assert!(!held(Operation::ClipsHome, &changed), "{changed}");
+        }
+        let one = r#"[{"id":"3100000000000000011"}]"#;
+        let two = r#"[{"id":"3100000000000000011"},{"id":"3100000000000000012"}]"#;
+        assert!(held(Operation::ClipsHomePage, &next_page(one)));
+        assert!(held(Operation::ClipsHomePage, &next_page(two)));
+        for list in [
+            "[]",
+            r#"[{"id":"3100000000000000011"},{"id":"3100000000000000011"}]"#,
+            r#"[{"id":3100000000000000011}]"#,
+            r#"[{"id":"31x"}]"#,
+            r#"[{"id":"3100000000000000011","seen_at":1}]"#,
+            r#"[ {"id":"3100000000000000011"} ]"#,
+            r#"{"id":"3100000000000000011"}"#,
+        ] {
+            assert!(!held(Operation::ClipsHomePage, &next_page(list)), "{list}");
+        }
+        let many: Vec<String> = (0..=MOST_SHOWN)
+            .map(|n| format!(r#"{{"id":"{}"}}"#, 1000 + n))
+            .collect();
+        assert!(!held(
+            Operation::ClipsHomePage,
+            &next_page(&format!("[{}]", many.join(",")))
+        ));
+        let page = next_page(one);
+        for changed in [
+            page.replace(r#""first":10"#, r#""first":12"#),
+            page.replace(r#""before":null"#, r#""before":"x""#),
+            page.replace(r#""after":"QVFIinvented""#, r#""after":"""#),
+            page.replace(r#""after":"QVFIinvented""#, r#""after":null"#),
+            page.replace(r#""last":null,"#, ""),
+        ] {
+            assert!(!held(Operation::ClipsHomePage, &changed), "{changed}");
+        }
+        // The list is the next page's alone.
+        assert!(!held(Operation::ClipsHome, &page));
+    }
+
+    mod clips_properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(256) })]
+
+            /// Any variables, a next page's with any list of reels shown in
+            /// it, are judged without a panic, and a list is let out only in
+            /// the compact form, each id digits and none twice.
+            #[test]
+            fn a_clips_call_is_judged_without_a_panic_whatever_it_carries(
+                text in ".{0,200}",
+                ids in proptest::collection::vec("[0-9a-z]{0,21}", 0..6),
+            ) {
+                let _ = clips_variables_hold(Operation::ClipsHome, &text);
+                let _ = clips_variables_hold(Operation::ClipsHomePage, &text);
+                let list = format!(
+                    "[{}]",
+                    ids.iter().map(|id| format!(r#"{{"id":"{id}"}}"#)).collect::<Vec<_>>().join(",")
+                );
+                let held = clips_variables_hold(Operation::ClipsHomePage, &next_page(&list));
+                let shaped = !ids.is_empty()
+                    && ids.iter().all(|id| (1..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()))
+                    && ids.iter().enumerate().all(|(at, id)| !ids[..at].contains(id));
+                prop_assert_eq!(held, shaped, "{}", list);
+                let _ = clips_variables_hold(Operation::ClipsHomePage, &next_page(&text));
+            }
+        }
+    }
+
+    /// The reel a cold reels document preloads is read from it and never
+    /// sent: not as a query snob asks, not as a call the app makes.
+    #[test]
+    fn the_seed_media_query_is_never_sent() {
+        let seed = Operation::ClipsSeedMedia;
+        let sent = relay(seed.path(), seed.friendly_name(), seed.doc_id());
+        for tab in [Tab::Account, Tab::Reels] {
+            assert!(refused_from(tab, &sent, &Rediscovered::default()).is_some());
+            assert!(refused_app_from(tab, &sent, &Rediscovered::default()).is_some());
+        }
+        let ask = Ask::Query {
+            operation: seed,
+            variables: "{}".into(),
+        };
+        assert!(refused_ask(&ask).is_some());
     }
 
     /// The profile's posts go out under whatever number the app sends them,

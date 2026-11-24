@@ -110,6 +110,10 @@ jobs:
       # `--no-default-features` keeps compiling: a `cfg` that only ever sees
       # one value is a `cfg` that rots on the other.
       - run: cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warnings
+      # nextest runs no doc test, and snob-ig's compile-fail ones are what
+      # holds that no reel shown is built but from a clips answer
+      # (`model/clips.rs`, `a_story_highlight_or_post_video_cannot_be_reported`).
+      - run: cargo test --doc -p snob-ig --locked
 
       # The release regenerates the formula and the manifests in its very last
       # job, which is the most expensive place to learn that the generator is
@@ -179,6 +183,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gnome-keyring dbus-x11
+      # The tests that play a reel through a real ffmpeg
+      # (crates/snob-engine/tests/ffmpeg_play.rs) skip without one, and no
+      # runner image carries one. On Linux it is the runner's Ubuntu 24.04
+      # archive's ffmpeg (the 6.1 series), each package checked by apt
+      # against the archive's signed SHA256 index, and the test step below
+      # requires it. Not pinned to a version number: the archive's moves with
+      # its security updates. **windows-latest, windows-11-arm and
+      # macos-latest install none yet**: no pinned build with a published
+      # hash is named for them, so SNOB_TEST_REQUIRE_FFMPEG is unset there and
+      # those tests skip on purpose.
+      - name: Install ffmpeg
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -hide_banner -version | head -1
       # The lint job runs on Linux, which never compiles the `cfg(windows)`
       # code -- the owner's pipe and who may reach it, the browser's handles
       # and its job -- nor what only macOS builds. The tests do, but a warning
@@ -215,6 +234,8 @@ jobs:
       # script before a test binary is linked.
       - name: Test with a session bus
         if: runner.os == 'Linux'
+        env:
+          SNOB_TEST_REQUIRE_FFMPEG: 1
         run: |
           sudo apt-get install -y musl-tools
           target="$(uname -m)-unknown-linux-musl"

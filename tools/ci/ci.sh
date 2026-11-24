@@ -17,10 +17,15 @@ target="$(uname -m)-unknown-linux-musl"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warnings
+cargo test --doc -p snob-ig --locked
 
 # The keyring daemon needs a session bus, and the suite needs the daemon:
 # without one the secret store falls back to a file and the backend under
 # test is not the one users get. Same as CI.
+#
+# The image installs ffmpeg (Dockerfile), so the tests that play a reel
+# through it must run, as on the Linux runners.
+export SNOB_TEST_REQUIRE_FFMPEG=1
 dbus-run-session -- bash -c '
   set -euo pipefail
   echo "" | gnome-keyring-daemon --unlock --components=secrets

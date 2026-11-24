@@ -709,6 +709,36 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                     )
                     .await
                 }
+                Operation::ClipsHome | Operation::ClipsHomePage | Operation::ClipsSeedMedia => {
+                    let home = ask_json(
+                        tab,
+                        server,
+                        snob_ig::web::clips_home(),
+                        "/",
+                        op.friendly_name(),
+                    )
+                    .await;
+                    match op {
+                        Operation::ClipsHomePage => {
+                            let first = snob_ig::model::clips::Connection::of(&home)
+                                .expect("the feed's first page reads");
+                            let shown: Vec<_> = first.items.iter().map(|i| i.served()).collect();
+                            let cursor = first.end_cursor.as_ref().expect("a cursor");
+                            let code = first.items[0].media.code.clone().unwrap_or_default();
+                            ask_json(
+                                tab,
+                                server,
+                                snob_ig::web::clips_page(cursor, &shown),
+                                &format!("/reels/{code}/"),
+                                op.friendly_name(),
+                            )
+                            .await
+                        }
+                        // The seed is read from a document, never sent: its
+                        // item is the feed's.
+                        _ => home,
+                    }
+                }
                 Operation::Follow | Operation::Unfollow => {
                     let mutation = op.write().expect("write mutation");
                     tab.ask(call_on(

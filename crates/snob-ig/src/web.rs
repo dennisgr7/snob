@@ -27,11 +27,13 @@ use snob_core::secret::Secret;
 
 use crate::IG_APP_ID;
 use crate::allowlist::{self, Family, Operation, Rediscovered, Rest};
-use crate::client::page::{Method, PageRequest, PageResponse};
+use crate::client::page::{Method, PageRequest, PageResponse, Tab};
 use crate::client_hints::ASBD_ID;
-use crate::graphql::{Mutation, PROFILE_ROUTE, jazoest};
+use crate::graphql::{CLIPS_ROUTE, Mutation, PROFILE_ROUTE, jazoest};
+use crate::model::clips::{Cursor, ServedReel};
 use crate::model::web::RouteAnswer;
 use crate::page_values::{PageValues, Viewer};
+use crate::shortcode::MediaPk;
 
 pub const BULK_ROUTE_DEFINITIONS: &str = "/ajax/bulk-route-definitions/";
 
@@ -42,6 +44,11 @@ pub const NAVIGATION: &str = "/ajax/navigation/";
 pub const SHOW_MANY: &str = "/api/v1/friendships/show_many/";
 
 const FORM: &str = "application/x-www-form-urlencoded";
+
+/// The key of the reels feed's next page that names the reels shown since
+/// the page before: **its one spelling**, which every other file names
+/// through this constant (`crates/snob-core/tests/no_seen.rs`, `OPENINGS`).
+pub const SEEN_REELS: &str = "seen_reels";
 
 /// What a command may ask the tab for: a member of [`crate::allowlist`], never
 /// a request. The process holding the browser builds the request from the
@@ -84,6 +91,128 @@ pub enum Ask {
     /// A file from the CDN, fetched by the tab; the answer carries it as
     /// base64 ([`Told::Asset`]). Never a video.
     Asset { url: String },
+    /// A call of the desktop app's Reels section, asked of the reels tab
+    /// alone ([`Tab::Reels`]) and paid as the person's pace
+    /// (`Pacer::clear_for_the_person`).
+    Reels(ReelsAsk),
+}
+
+/// The Reels section's calls (`crate::client::page::Tab::Reels`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReelsAsk {
+    /// The feed's first page, two reels ([`clips_home`]), from the page being
+    /// left as the section is entered.
+    Home,
+    /// A next page ([`clips_page`]).
+    Page(NextPage),
+    /// The app's router moving to `/reels/` on the way in
+    /// ([`reels_navigation`]).
+    Navigation,
+    /// A reel's info again, for addresses that are about to lapse
+    /// ([`reel_info`]).
+    Info(ReelInfo),
+}
+
+/// A served reel's info read again. Made only by [`reel_info`], from a
+/// [`ServedReel`], so the person's pace never reads any other post's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReelInfo {
+    pk: MediaPk,
+}
+
+impl ReelInfo {
+    pub fn pk(&self) -> MediaPk {
+        self.pk
+    }
+}
+
+/// A next page of the feed: after the cursor the last page handed out, with
+/// the reels shown since that page. Made only by [`clips_page`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextPage {
+    after: String,
+    shown: Vec<MediaPk>,
+}
+
+impl NextPage {
+    pub fn after(&self) -> &str {
+        &self.after
+    }
+
+    /// In the order they were made current.
+    pub fn shown(&self) -> &[MediaPk] {
+        &self.shown
+    }
+
+    /// The variables as the app sends them (5 of 5 pages of 2026-11-22):
+    /// `after`, `before`, `data` with the list of reels shown as a compact
+    /// JSON string, `first` 10, `last`, and the three flags.
+    pub fn variables(&self) -> String {
+        let shown: Vec<serde_json::Value> = self
+            .shown
+            .iter()
+            .map(|pk| serde_json::json!({ "id": pk.to_string() }))
+            .collect();
+        let list = serde_json::Value::from(shown).to_string();
+        format!(
+            r#"{{"after":{},"before":null,"data":{{"container_module":{},{}:{}}},"first":10,"last":null,{}}}"#,
+            serde_json::Value::from(self.after.as_str()),
+            serde_json::Value::from(allowlist::CLIPS_MODULE),
+            serde_json::Value::from(SEEN_REELS),
+            serde_json::Value::from(list),
+            clips_flags(),
+        )
+    }
+}
+
+/// The feed's first page: two reels, as every entry recorded asked them.
+pub fn clips_home() -> Ask {
+    Ask::Reels(ReelsAsk::Home)
+}
+
+/// The container's variables, exactly as recorded (2026-11-21, 2026-11-22).
+pub fn clips_home_variables() -> String {
+    format!(
+        r#"{{"data":{{"container_module":{}}},"first":2,"useChannelsPagination":false,{}}}"#,
+        serde_json::Value::from(allowlist::CLIPS_MODULE),
+        clips_flags(),
+    )
+}
+
+fn clips_flags() -> String {
+    allowlist::CLIPS_FLAGS
+        .iter()
+        .map(|(name, value)| format!("{}:{value}", serde_json::Value::from(*name)))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The feed's page after `after`, naming `shown`, the reels made current
+/// since the last page in that order, **a reel named twice kept once, at its
+/// first**. The one builder of that list: `shown` can only be reels a clips
+/// answer served ([`ServedReel`]).
+pub fn clips_page(after: &Cursor, shown: &[&ServedReel]) -> Ask {
+    let mut pks: Vec<MediaPk> = Vec::with_capacity(shown.len());
+    for reel in shown {
+        if !pks.contains(&reel.pk()) {
+            pks.push(reel.pk());
+        }
+    }
+    Ask::Reels(ReelsAsk::Page(NextPage {
+        after: after.as_str().to_string(),
+        shown: pks,
+    }))
+}
+
+/// The app's router moving to `/reels/`, which the web sends between the
+/// container and the first reel's address (4 of 4 entries recorded).
+pub fn reels_navigation() -> Ask {
+    Ask::Reels(ReelsAsk::Navigation)
+}
+
+/// `reel`'s info, the REST read a post's is, from the reels tab.
+pub fn reel_info(reel: &ServedReel) -> Ask {
+    Ask::Reels(ReelsAsk::Info(ReelInfo { pk: reel.pk() }))
 }
 
 impl Ask {
@@ -99,6 +228,19 @@ impl Ask {
             Self::Statuses { .. } => SHOW_MANY.into(),
             Self::Write { mutation, .. } => Operation::of_write(*mutation).path().into(),
             Self::Asset { url } => url.clone(),
+            Self::Reels(ReelsAsk::Home) => Operation::ClipsHome.path().into(),
+            Self::Reels(ReelsAsk::Page(_)) => Operation::ClipsHomePage.path().into(),
+            Self::Reels(ReelsAsk::Navigation) => NAVIGATION.into(),
+            Self::Reels(ReelsAsk::Info(info)) => Rest::MediaInfo(info.pk).path(),
+        }
+    }
+
+    /// Which tab asks it: the Reels section's calls the reels tab, everything
+    /// else the account's.
+    pub fn tab(&self) -> Tab {
+        match self {
+            Self::Reels(_) => Tab::Reels,
+            _ => Tab::Account,
         }
     }
 }
@@ -192,7 +334,7 @@ pub fn build_call(
         (Ask::Query { operation, .. }, Some(doc_id)) => Rediscovered::of(*operation, doc_id),
         _ => Rediscovered::default(),
     };
-    match allowlist::refused_with(&request, &found) {
+    match allowlist::refused_from(call.ask.tab(), &request, &found) {
         Some(what) => Err(Unbuilt::NotAllowed(what)),
         None => Ok(request),
     }
@@ -676,6 +818,21 @@ impl<'a> Context<'a> {
             Ask::Pk { name } => self.bulk_route_definitions(&[&format!("/{name}/")], referrer),
             Ask::Navigation { route } => self.navigation(route),
             Ask::Statuses { pks } => self.show_many(pks, referrer, seen.rest_token),
+            // Pinned whole: nothing the app sent on the document is copied.
+            Ask::Reels(ReelsAsk::Home) => {
+                let route = self.route_on(referrer);
+                let variables = clips_home_variables();
+                self.relay(Operation::ClipsHome, &variables, route, referrer, None)
+            }
+            Ask::Reels(ReelsAsk::Page(page)) => {
+                let route = self.route_on(referrer);
+                let variables = page.variables();
+                self.relay(Operation::ClipsHomePage, &variables, route, referrer, None)
+            }
+            Ask::Reels(ReelsAsk::Navigation) => self.navigation(allowlist::REELS),
+            Ask::Reels(ReelsAsk::Info(info)) => {
+                Ok(self.rest_get(Rest::MediaInfo(info.pk), &[], referrer))
+            }
             Ask::Viewer | Ask::Tray | Ask::Document { .. } | Ask::Asset { .. } => {
                 return Err(Unbuilt::NotAllowed(ANSWERED_BY_THE_TAB.into()));
             }
@@ -978,11 +1135,14 @@ impl<'a> Context<'a> {
 }
 
 /// The route the app names for a page, in `__crn`: the feed's for the home
-/// page, the posts tab's for a profile, and each of the reels, tagged and
-/// reposts tabs its own (captures of 2026-11-13 and 2026-11-14).
+/// page, the posts tab's for a profile, each of the reels, tagged and
+/// reposts tabs its own (captures of 2026-11-13 and 2026-11-14), and the
+/// reels feed's for `/reels/` and `/reels/<code>/` (2026-11-22).
 pub fn route_of(referrer: &str) -> Option<&'static str> {
     if referrer == "/" {
         Some(FEED_ROUTE)
+    } else if referrer == allowlist::REELS || reels_address(referrer) {
+        Some(CLIPS_ROUTE)
     } else if allowlist::document(referrer) {
         Some(PROFILE_ROUTE)
     } else {
@@ -993,6 +1153,18 @@ pub fn route_of(referrer: &str) -> Option<&'static str> {
                 .then_some(*route)
         })
     }
+}
+
+/// Whether `path` is `/reels/<code>/`, the address of a reel made current in
+/// the feed.
+pub fn reels_address(path: &str) -> bool {
+    path.strip_prefix(allowlist::REELS)
+        .and_then(|rest| rest.strip_suffix('/'))
+        .is_some_and(|code| {
+            !code.contains('/')
+                && crate::shortcode::Shortcode::parse(code)
+                    .is_ok_and(|parsed| parsed.code() == code)
+        })
 }
 
 const TAB_ROUTES: [(&str, &str); 3] = [
@@ -1935,7 +2107,12 @@ mod tests {
         let (page, mut app) = (page(), app());
         let mut context = context(&page, &mut app);
         let mut built = Vec::new();
-        for operation in Operation::ALL {
+        // The feed's are the reels tab's, held to their variables
+        // (`the_feeds_calls_are_built_as_the_app_sends_them`).
+        for operation in Operation::ALL
+            .into_iter()
+            .filter(|op| !op.armed_only() && !op.preloaded_only())
+        {
             built.push(
                 context
                     .relay(operation, BY_PK, None, "/someone/", None)
@@ -2468,7 +2645,10 @@ mod tests {
             route_of("/someone/reposts/"),
             Some("comet.igweb.PolarisProfileRepostsTabRoute")
         );
-        assert_eq!(route_of("/reels/"), None);
+        assert_eq!(route_of("/reels/"), Some(CLIPS_ROUTE));
+        assert_eq!(route_of("/reels/DAbCdEfGhIj/"), Some(CLIPS_ROUTE));
+        assert_eq!(route_of("/reels/not-a-code!/"), None);
+        assert_eq!(route_of("/reels/DAbCdEfGhIj/x/"), None);
         assert_eq!(route_of("/someone/saved/"), None);
         // The field sits where the app puts it: after `__spin_t`, before
         // the caller class.
@@ -2936,6 +3116,199 @@ mod tests {
             let back: Told = serde_json::from_str(&json).unwrap();
             assert_eq!(serde_json::to_string(&back).unwrap(), json);
         }
+    }
+
+    /// Two reels a clips answer served, with invented pks.
+    fn served() -> crate::model::clips::Connection {
+        crate::model::clips::Connection::read(concat!(
+            r#"{"data":{"xdt_api__v1__clips__home__connection_v2":{"edges":["#,
+            r#"{"node":{"media":{"pk":"3100000000000000011","code":"DAbCdEfGhIj","product_type":"clips"}}},"#,
+            r#"{"node":{"media":{"pk":"3100000000000000012","code":"DAbCdEfGhIk","product_type":"clips"}}}"#,
+            r#"],"page_info":{"end_cursor":"QVFI\u002binvented==","has_next_page":true}}}}"#
+        ))
+        .unwrap()
+    }
+
+    fn reels_call(ask: Ask, referrer: &str) -> Call {
+        Call {
+            referrer: referrer.into(),
+            ..call(ask)
+        }
+    }
+
+    /// The feed's container goes out from the page being left with the
+    /// recorded variables; a page from the reel current, under the feed's
+    /// route; the navigation to `/reels/` from `/reels/`.
+    #[test]
+    fn the_feeds_calls_are_built_as_the_app_sends_them() {
+        let (page, mut app) = (page(), app());
+        let home = build_call(
+            &reels_call(clips_home(), "/"),
+            &page,
+            &mut app,
+            VIEWER,
+            &Seen::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            field_of(&home, "fb_api_req_friendly_name").as_deref(),
+            Some("PolarisClipsTabDesktopContainerQuery")
+        );
+        assert_eq!(
+            field_of(&home, "doc_id").as_deref(),
+            Some("29389886087287073")
+        );
+        assert_eq!(field_of(&home, "__crn").as_deref(), Some(FEED_ROUTE));
+        assert_eq!(home.referrer, "https://www.instagram.com/");
+        assert_eq!(
+            variables_of(&home),
+            concat!(
+                r#"{"data":{"container_module":"clips_tab_desktop_page"},"first":2,"useChannelsPagination":false,"#,
+                r#""__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisShortDramaEnabledrelayprovider":true}"#
+            )
+        );
+
+        let feed = served();
+        let first = feed.items[0].served();
+        let second = feed.items[1].served();
+        let cursor = feed.end_cursor.as_ref().unwrap();
+        let next = build_call(
+            &reels_call(
+                clips_page(cursor, &[first, second, first]),
+                "/reels/DAbCdEfGhIk/",
+            ),
+            &page,
+            &mut app,
+            VIEWER,
+            &Seen::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            field_of(&next, "doc_id").as_deref(),
+            Some("40197976026515010")
+        );
+        assert_eq!(field_of(&next, "__crn").as_deref(), Some(CLIPS_ROUTE));
+        assert_eq!(
+            next.referrer,
+            "https://www.instagram.com/reels/DAbCdEfGhIk/"
+        );
+        let list = serde_json::Value::from(SEEN_REELS);
+        assert_eq!(
+            variables_of(&next),
+            format!(
+                concat!(
+                    r#"{{"after":"QVFI+invented==","before":null,"data":{{"container_module":"clips_tab_desktop_page","#,
+                    r#"{}:"[{{\"id\":\"3100000000000000011\"}},{{\"id\":\"3100000000000000012\"}}]"}},"#,
+                    r#""first":10,"last":null,"#,
+                    r#""__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider":false,"#,
+                    r#""__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider":false,"#,
+                    r#""__relay_internal__pv__PolarisShortDramaEnabledrelayprovider":true}}"#
+                ),
+                list
+            ),
+            "the cursor as it came, each reel once, at its first"
+        );
+
+        let navigation = build_call(
+            &reels_call(reels_navigation(), "/"),
+            &page,
+            &mut app,
+            VIEWER,
+            &Seen::default(),
+        )
+        .unwrap();
+        assert_eq!(navigation.url, "https://www.instagram.com/ajax/navigation/");
+        assert_eq!(
+            field_of(&navigation, "route_url").as_deref(),
+            Some("/reels/")
+        );
+        assert_eq!(field_of(&navigation, "__crn").as_deref(), Some(CLIPS_ROUTE));
+        assert_eq!(navigation.referrer, "https://www.instagram.com/reels/");
+
+        let info = build_call(
+            &reels_call(reel_info(first), "/reels/DAbCdEfGhIj/"),
+            &page,
+            &mut app,
+            VIEWER,
+            &Seen::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            info.url,
+            "https://www.instagram.com/api/v1/media/3100000000000000011/info/"
+        );
+        assert_eq!(info.method, Method::Get);
+    }
+
+    /// The feed's calls are the reels tab's: what the account's tab would
+    /// send of them is refused, and a query of them is never built.
+    #[test]
+    fn the_feeds_calls_are_the_reels_tabs_alone() {
+        use crate::allowlist::{refused, refused_from};
+
+        let (page, mut app) = (page(), app());
+        let feed = served();
+        let cursor = feed.end_cursor.as_ref().unwrap();
+        for (ask, referrer) in [
+            (clips_home(), "/"),
+            (
+                clips_page(cursor, &[feed.items[0].served()]),
+                "/reels/DAbCdEfGhIj/",
+            ),
+            (reels_navigation(), "/"),
+        ] {
+            assert_eq!(ask.tab(), Tab::Reels);
+            let request = build_call(
+                &reels_call(ask, referrer),
+                &page,
+                &mut app,
+                VIEWER,
+                &Seen::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                refused_from(Tab::Reels, &request, &Rediscovered::default()),
+                None
+            );
+            assert!(refused(&request).is_some(), "{}", request.url);
+        }
+        for operation in [
+            Operation::ClipsHome,
+            Operation::ClipsHomePage,
+            Operation::ClipsSeedMedia,
+        ] {
+            let built = build_call(
+                &call(query(operation, &clips_home_variables())),
+                &page,
+                &mut app,
+                VIEWER,
+                &Seen::default(),
+            );
+            assert!(
+                matches!(built, Err(Unbuilt::NotAllowed(_))),
+                "{operation:?}"
+            );
+        }
+        assert_eq!(query(PROFILE, BY_PK).tab(), Tab::Account);
+    }
+
+    /// A page that names no reel, or one cut past what a page may name, is
+    /// not built: the allowlist holds the list to its recorded form.
+    #[test]
+    fn a_page_naming_no_reel_is_not_built() {
+        let (page, mut app) = (page(), app());
+        let feed = served();
+        let cursor = feed.end_cursor.as_ref().unwrap();
+        let built = build_call(
+            &reels_call(clips_page(cursor, &[]), "/reels/DAbCdEfGhIj/"),
+            &page,
+            &mut app,
+            VIEWER,
+            &Seen::default(),
+        );
+        assert!(matches!(built, Err(Unbuilt::NotAllowed(_))), "{built:?}");
     }
 
     /// The navigation is the route definitions' envelope after the viewer's

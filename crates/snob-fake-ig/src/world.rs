@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Value, json};
 use snob_ig::allowlist::{self, Family, Operation};
-use snob_ig::client::page::{Method, PageRequest};
+use snob_ig::client::page::{Method, PageRequest, Tab};
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
@@ -297,12 +297,16 @@ struct State {
     /// The lists Instagram limits, by account and `followers` or
     /// `following` ([`World::cap_list`]).
     capped: HashSet<(u64, &'static str)>,
+    /// How long each list page takes to answer ([`World::slow_lists`]).
+    slow_lists: Option<std::time::Duration>,
     /// Whether the likers dialog's query is no longer served
     /// ([`World::retire_the_likers_query`]).
     likers_query_retired: bool,
     /// Whether a video item of a Relay viewer carries its tracks
     /// ([`World::give_video_stories_their_tracks`]).
     story_tracks: bool,
+    /// The reels feed's calls answered ([`World::clips_calls`]).
+    clips: crate::clips::Clips,
     base: String,
 }
 
@@ -393,8 +397,10 @@ impl World {
             navigations: Vec::new(),
             statuses: Vec::new(),
             capped: HashSet::new(),
+            slow_lists: None,
             likers_query_retired: false,
             story_tracks: false,
+            clips: crate::clips::Clips::default(),
             base: String::new(),
         })))
     }
@@ -527,6 +533,11 @@ impl World {
         self.state().app_rest_posts = sends;
     }
 
+    /// Every call of the reels feed answered, snob's and the app's, in order.
+    pub fn clips_calls(&self) -> Vec<crate::clips::ClipsCall> {
+        self.state().clips.calls.clone()
+    }
+
     /// The route of each navigation snob sent, in order.
     pub fn navigations(&self) -> Vec<String> {
         self.state().navigations.clone()
@@ -563,6 +574,17 @@ impl World {
     /// `count` asks, its flag `true`, `has_more` false and no cursor.
     pub fn cap_list(&self, pk: u64, kind: &'static str) {
         self.state().capped.insert((pk, kind));
+    }
+
+    /// `pk`'s list of `kind` shown whole again ([`World::cap_list`]).
+    pub fn uncap_list(&self, pk: u64, kind: &'static str) {
+        self.state().capped.remove(&(pk, kind));
+    }
+
+    /// Every list page answers `after` it is asked, or at once with `None`:
+    /// a walk still going when it is looked at, or stopped half-way.
+    pub fn slow_lists(&self, after: Option<std::time::Duration>) {
+        self.state().slow_lists = after;
     }
 
     /// The likers dialog's query answered as a query Instagram no longer
@@ -695,6 +717,11 @@ impl World {
         self.state().base = server.uri();
         Mock::given(method("GET"))
             .and(path_regex(r"^/([A-Za-z0-9._]+/)?$"))
+            .respond_with(self.page(""))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"^/reels/[A-Za-z0-9_-]+/$"))
             .respond_with(self.page(""))
             .mount(&server)
             .await;
@@ -854,7 +881,12 @@ impl World {
                 cap: 0,
                 timeout_ms: 0,
             };
-            if let Some(what) = allowlist::refused(&page) {
+            // The fake cannot tell the two tabs apart: a call the account's
+            // tab may not send passes as the reels tab's when that tab may.
+            if let Some(what) = allowlist::refused(&page)
+                && allowlist::refused_from(Tab::Reels, &page, &allowlist::Rediscovered::default())
+                    .is_some()
+            {
                 found.push(format!("refused: {what}"));
             }
             if retired.iter().any(|r| matches_path(r, &path)) {
@@ -946,7 +978,8 @@ impl State {
         });
         let load = self.loads.last().expect("just pushed").clone();
         let name = path.trim_matches('/');
-        let profile = (!name.is_empty()).then(|| self.named(name).map(|p| p.pk));
+        let reels = crate::clips::document(path, |n| self.clip_item(n));
+        let profile = (!name.is_empty() && reels.is_none()).then(|| self.named(name).map(|p| p.pk));
         let hover = Operation::HoverCard;
         let mut forms = vec![
             (
@@ -974,6 +1007,37 @@ impl State {
         }
         let mut extra_json = String::new();
         let mut status = 200;
+        // A cold reels document: its preloads, and its app paging the feed
+        // at once, naming its first reel, as the web's did (2026-11-22).
+        if let Some((preloads, apps_page)) = reels {
+            let operation = Operation::ClipsHomePage;
+            forms.push((
+                operation.path().to_string(),
+                relay_form(
+                    &load,
+                    operation.friendly_name(),
+                    operation.doc_id(),
+                    &apps_page,
+                    4,
+                ),
+            ));
+            let boot = boot_script(viewer, &load.session, &forms);
+            let html = shaped(
+                Some((
+                    &self.account(viewer),
+                    self.picture(viewer, "small"),
+                    self.picture(viewer, "hd"),
+                )),
+                spin_t,
+                &format!("{preloads}<script>{boot}</script>"),
+                extra_script,
+            );
+            return Rendered {
+                status,
+                html,
+                forms,
+            };
+        }
         match profile {
             None => {
                 // The reels not seen first, as every tray of the captures of
@@ -1542,6 +1606,16 @@ fn relay_answered(
             .profile_queries
             .push(field(&form, "variables").unwrap_or_default().into());
     }
+    if operation.armed_only() {
+        let referrer = header(request, "referer").unwrap_or_default().to_string();
+        state.clips.heard(
+            operation,
+            &variables,
+            is_the_apps(request),
+            field(&form, "__crn"),
+            &referrer,
+        );
+    }
     if operation == Operation::PostLikers && state.likers_query_retired {
         return ResponseTemplate::new(200).set_body_raw(
             json!({ "errors": [{ "message": "a query this build does not serve", "severity": "CRITICAL" }], "data": null })
@@ -1680,6 +1754,12 @@ impl State {
         if let Some(why) = viewer_variables_wrong(operation, field(form, "variables")) {
             return Err(why);
         }
+        if let Some(why) = crate::clips::variables_wrong(operation, field(form, "variables")) {
+            return Err(why);
+        }
+        if let Some(why) = crate::clips::route_wrong(operation, field(form, "__crn")) {
+            return Err(why);
+        }
         // The likers dialog's, as the one call of the evening of 2026-11-21
         // sent them: the post's pk as text and the rings flag, from the
         // post's page.
@@ -1801,6 +1881,11 @@ impl State {
 
     fn relay_answer(&mut self, operation: Operation, variables: &Value, viewer: u64) -> Value {
         match operation {
+            Operation::ClipsHome | Operation::ClipsHomePage => {
+                crate::clips::answer(operation, variables, |n| self.clip_item(n))
+            }
+            // Refused before it is answered (`clips::route_wrong`).
+            Operation::ClipsSeedMedia => json!({ "data": null }),
             Operation::ProfilePage => {
                 let user = pk_in(variables, "id")
                     .filter(|pk| self.people.contains_key(pk) || *pk == viewer)
@@ -2164,6 +2249,13 @@ impl State {
                 json!({ "data": { root: { "friendship_status": status } }, "status": "ok" })
             }
         }
+    }
+
+    /// The `n`th reel of the feed, by one of `user0` to `user29` in turn.
+    fn clip_item(&self, n: usize) -> Value {
+        let owner = FIRST_USER + n as u64 % USERS;
+        let person = self.account(owner);
+        crate::clips::item(n, &self.base, (owner, &person.username))
     }
 
     /// Account `pk` as the profile query describes it to `viewer`, with the
@@ -2756,7 +2848,7 @@ impl Respond for Navigations {
             return wrong("client_previous_actor_id is not the viewer's fbid");
         }
         let route = field(&form, "route_url").unwrap_or_default().to_string();
-        if !allowlist::list_route(&route) {
+        if !allowlist::list_route(&route) && route != allowlist::REELS {
             return wrong("a navigation to a route snob does not read from");
         }
         let referrer = header(request, "referer").unwrap_or_default();
@@ -2839,6 +2931,17 @@ struct Lists(World);
 
 impl Respond for Lists {
     fn respond(&self, request: &Request) -> ResponseTemplate {
+        let after = self.0.state().slow_lists;
+        let answer = self.answer(request);
+        match after {
+            Some(after) => answer.set_delay(after),
+            None => answer,
+        }
+    }
+}
+
+impl Lists {
+    fn answer(&self, request: &Request) -> ResponseTemplate {
         let Some(viewer) = self.0.viewer_of_request(request) else {
             return login_required();
         };

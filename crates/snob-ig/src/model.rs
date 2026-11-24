@@ -5,6 +5,7 @@
 use serde::Deserialize;
 use snob_core::{Epoch, Pk};
 
+pub mod clips;
 pub mod dash;
 pub mod post;
 pub mod web;
