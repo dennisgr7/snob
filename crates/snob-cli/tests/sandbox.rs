@@ -5520,6 +5520,11 @@ async fn a_dry_run_estimates_and_sends_nothing() {
     let said = json(&out);
     assert_eq!(said["dry_run"], true);
     assert_eq!(said["to_find"], 0, "your own account needs no finding");
+    assert_eq!(said["pauses"], false, "{said}");
+    assert_eq!(
+        said["day_waits"], 0,
+        "no wait for the day's accounts: {said}"
+    );
     let lists: Vec<&str> = said["lists"]
         .as_array()
         .unwrap()
@@ -8803,6 +8808,311 @@ async fn a_job_outlives_the_process_that_started_it() {
     );
     let id = told["job_id"].as_str().unwrap().to_string();
     assert_eq!(jobs.finished(&id)["status"], "succeeded");
+}
+
+/// A scan started as the app starts one, through the engine with a test
+/// app's globals (`jobs::scan::start`), is a job like any: `snob jobs` lists
+/// it, the engine finds it going and reads it, and `__job cancel` stops it.
+/// A start that never answers has its input closed, which the test below
+/// holds to stopping the job it made.
+#[tokio::test]
+async fn a_scan_started_through_the_engine_is_a_job_the_command_line_lists_and_cancels() {
+    use snob_engine::jobs::scan::{self, Going, ScanJob};
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram_slow(3, std::time::Duration::from_secs(120), 1).await;
+    log_in(tmp.path(), &instagram);
+    let jobs = Jobs {
+        root: tmp.path(),
+        instagram: &instagram,
+    };
+    snob_engine::system::exe::start_as(std::path::PathBuf::from(env!("CARGO_BIN_EXE_snob")));
+    snob_engine::system::exe::start_with(vec![
+        "--sandbox-root".into(),
+        tmp.path().as_os_str().to_owned(),
+        "--ig-base-url".into(),
+        instagram.uri().into(),
+    ]);
+    let account = snob_store::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    let started = {
+        let account = account.clone();
+        tokio::task::spawn_blocking(move || {
+            scan::start(&account, &ScanJob { target: None }, "snob-desktop 0.0.0")
+        })
+        .await
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{e:?}"))
+    };
+    assert!(!started.reused);
+    let id = started.id.as_str().to_string();
+
+    let listed = jobs.ask(&["list", "--json"]);
+    assert_eq!(listed["jobs"][0]["job_id"], id.as_str(), "{listed}");
+    assert_eq!(listed["jobs"][0]["command"], "scan", "{listed}");
+    let record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(jobs.dirs()[0].join("job.json")).unwrap()).unwrap();
+    let globals = record["globals"].to_string();
+    assert!(
+        globals.contains("--sandbox-root"),
+        "the job runs in the sandbox: {record}"
+    );
+    assert_eq!(
+        scan::going(&account).unwrap(),
+        Some(Going::Scan {
+            id: started.id.clone(),
+            target: None,
+            target_pk: Some(PK),
+        })
+    );
+    let look = scan::look(&account, &started.id).unwrap().unwrap();
+    assert!(!look.status.is_over(), "{look:?}");
+    assert!(look.ended.is_none());
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["__job", "cancel", &id, "--json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let done = jobs.finished(&id);
+    assert_eq!(done["status"], "canceled", "{done}");
+    let look = scan::look(&account, &started.id).unwrap().unwrap();
+    assert!(look.status.is_over());
+    assert!(!scan::stop(&account, &started.id).unwrap(), "it was over");
+    assert_eq!(scan::going(&account).unwrap(), None);
+}
+
+/// `scan --offline` is the stored scan, the newest pair of whole captures of
+/// one moment, not the newest capture of each list: a list read alone a day
+/// later leaves it as it was, with nothing sent.
+#[tokio::test]
+async fn scan_offline_serves_the_newest_pair_of_one_moment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    let out = snob(tmp.path(), Some(&instagram), &["scan", "--format", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    a_day_passes(tmp.path());
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["followers", "--refresh", "--format", "json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let before = instagram.received_requests().await.unwrap().len();
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["scan", "--offline", "--format", "json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let said = json(&out);
+    let day_ago = snob_core::clock::now().get() - 86_400;
+    for list in ["followers", "following"] {
+        assert_eq!(said["lists"][list]["source"], "cached", "{said}");
+        assert!(
+            said["lists"][list]["taken_at"].as_i64().unwrap() < day_ago,
+            "the scan's own {list}, dated: {said}"
+        );
+    }
+    assert_eq!(said["counts"]["followers"], 3, "{said}");
+    assert_eq!(
+        instagram.received_requests().await.unwrap().len(),
+        before,
+        "--offline sent a request"
+    );
+}
+
+/// `scan --offline` in a cooldown refuses what it cannot serve as the
+/// cooldown it is: lists of different moments and a list never stored whole
+/// are exit 5, dated by when the cooldown lifts, never "drop --offline".
+#[tokio::test]
+async fn scan_offline_in_a_cooldown_says_when_it_lifts_for_what_it_cannot_serve() {
+    let last_error = |out: &Output| -> serde_json::Value {
+        let said = stderr(out);
+        let last = said
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .to_string();
+        serde_json::from_str(&last).unwrap_or_else(|_| panic!("no error object: {said}"))
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    let throttled = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(url_path("/api/v1/users/web_profile_info/"))
+        .respond_with(ResponseTemplate::new(429).set_body_string(r#"{"message":"","spam":true}"#))
+        .mount(&throttled)
+        .await;
+    let first = snob(tmp.path(), Some(&throttled), &["profile", "someone"]);
+    assert!(!first.status.success(), "{}", stderr(&first));
+    let spent = posted(&throttled).await.len();
+
+    // Nothing stored whole.
+    let out = snob(
+        tmp.path(),
+        Some(&throttled),
+        &["scan", "--offline", "--format", "json"],
+    );
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    let told = last_error(&out);
+    assert_eq!(told["error"]["code"], "rate_limited", "{told}");
+    assert!(told["error"]["cooldown_until"].as_i64().is_some(), "{told}");
+
+    // Both lists stored, each read alone, an hour apart.
+    let tmp = tempfile::tempdir().unwrap();
+    log_in(tmp.path(), &instagram);
+    for list in ["followers", "following"] {
+        let out = snob(tmp.path(), Some(&instagram), &[list, "--format", "json"]);
+        assert!(out.status.success(), "{}", stderr(&out));
+    }
+    snob_store::store::Store::open_at(&database(tmp.path()))
+        .unwrap()
+        .conn()
+        .execute(
+            "UPDATE snapshots SET started_at = started_at - 3600, taken_at = taken_at - 3600
+             WHERE kind = 'following'",
+            [],
+        )
+        .unwrap();
+    let first = snob(tmp.path(), Some(&throttled), &["profile", "someone"]);
+    assert!(!first.status.success(), "{}", stderr(&first));
+    let out = snob(
+        tmp.path(),
+        Some(&throttled),
+        &["scan", "--offline", "--format", "json"],
+    );
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    let told = last_error(&out);
+    assert_eq!(told["error"]["reason"], "different_moments", "{told}");
+    assert!(told["error"]["cooldown_until"].as_i64().is_some(), "{told}");
+    let hint = told["error"]["hint"].as_str().unwrap_or_default();
+    assert!(hint.contains("cooldown lifts"), "{told}");
+    assert!(!hint.contains("--offline"), "{told}");
+    assert_eq!(
+        posted(&throttled).await.len(),
+        spent + 1,
+        "nothing but the second push-back was sent"
+    );
+}
+
+/// `snob scans` reads the scans stored, the own one first with its counts,
+/// what moved between two scans and never against a list read alone, and
+/// sends nothing.
+#[tokio::test]
+async fn scans_prints_the_stored_scans_and_sends_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    let out = snob(tmp.path(), None, &["scans", "--format", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(json(&out), serde_json::json!([]));
+
+    let out = snob(tmp.path(), Some(&instagram), &["scan", "--format", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    a_day_passes(tmp.path());
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["followers", "--refresh", "--format", "json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let before = instagram.received_requests().await.unwrap().len();
+    let out = snob(tmp.path(), Some(&instagram), &["scans", "--format", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let said = json(&out);
+    let own = &said[0];
+    assert_eq!(own["own"], true, "{said}");
+    assert_eq!(own["one_moment"], true, "{said}");
+    assert_eq!(own["counts"]["followers"], 3, "{said}");
+    assert_eq!(own["changes"], serde_json::Value::Null, "one scan: {said}");
+    let day_ago = snob_core::clock::now().get() - 86_400;
+    assert!(
+        own["followers"]["taken_at"].as_i64().unwrap() < day_ago,
+        "the scan's own followers, not the list read alone: {said}"
+    );
+    assert_eq!(said.as_array().map(Vec::len), Some(1), "{said}");
+    assert_eq!(
+        instagram.received_requests().await.unwrap().len(),
+        before,
+        "scans sent a request"
+    );
+
+    let out = snob(tmp.path(), None, &["scans", "--format", "csv"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).starts_with("username,pk,taken_at"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+/// A scan that finds both lists unchanged since they were read apart, an
+/// hour between them, crosses them and stores them as its scan: `scan
+/// --offline` and `snob scans` then show the scan it showed, dated by when
+/// it ran, with nothing walked again.
+#[tokio::test]
+async fn a_scan_of_lists_read_apart_and_unchanged_since_is_stored_as_the_scan_it_showed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    for list in ["followers", "following"] {
+        let out = snob(tmp.path(), Some(&instagram), &[list, "--format", "json"]);
+        assert!(out.status.success(), "{}", stderr(&out));
+    }
+    let db = || snob_store::store::Store::open_at(&database(tmp.path())).unwrap();
+    db().conn()
+        .execute(
+            "UPDATE snapshots SET started_at = started_at - 3600, taken_at = taken_at - 3600
+             WHERE kind = 'following'",
+            [],
+        )
+        .unwrap();
+    let captures = || -> i64 {
+        db().conn()
+            .query_row("SELECT count(*) FROM snapshots", [], |row| row.get(0))
+            .unwrap()
+    };
+    let before = captures();
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["scan", "--offline", "--format", "json"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "two lists, no scan: {}",
+        stderr(&out)
+    );
+
+    let started = snob_core::clock::now().get();
+    let out = snob(tmp.path(), Some(&instagram), &["scan", "--format", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(captures(), before, "nothing was walked again");
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["scan", "--offline", "--format", "json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = snob(tmp.path(), None, &["scans", "--format", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let said = json(&out);
+    assert_eq!(said[0]["one_moment"], true, "{said}");
+    assert_eq!(said[0]["counts"]["followers"], 3, "{said}");
+    let crossed_at = said[0]["crossed_at"].as_i64().unwrap();
+    assert!(crossed_at >= started, "dated by the scan: {said}");
+    let following_at = said[0]["following"]["taken_at"].as_i64().unwrap();
+    assert!(
+        following_at < started - 3000,
+        "its captures as they were: {said}"
+    );
 }
 
 /// A start whose standard input closes before it has answered, as when the

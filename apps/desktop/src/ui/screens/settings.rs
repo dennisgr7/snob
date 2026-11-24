@@ -1353,6 +1353,11 @@ pub fn render(
                         .children(sections)
                         .children(none),
                 )
+                .children(crate::ui::scroll::edges(
+                    &scroll.handle,
+                    gpui_kit::Edges::default(),
+                    &look,
+                ))
                 // Over the list, its track kept off the window's edge, where
                 // a resize strip may lie.
                 .child(

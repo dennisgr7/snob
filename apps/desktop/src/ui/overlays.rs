@@ -1,5 +1,6 @@
 //! What opens over a profile, the frame included: the press anywhere that
 //! closes a small menu, the question a list of another account asks first,
+//! the question a scan asks before it starts,
 //! "About this account", and the picture large over a dark backdrop, which
 //! grows from where the page draws it and goes back there once closed.
 //! **Each keeps focus inside it while it is open, closes on Escape or a
@@ -12,8 +13,8 @@ use std::time::Instant;
 use gpui_kit::base::{Button, FocusTrapElement as _, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, CursorStyle, Div, FontWeight, ImgResourceLoader, MouseButton, ObjectFit,
-    Resource, Role, ScrollDelta, Window, div, img, px,
+    AnyElement, Context, CursorStyle, Div, FontWeight, ImgResourceLoader, KeyDownEvent,
+    MouseButton, ObjectFit, Resource, Role, ScrollDelta, Window, div, img, point, px,
 };
 
 use super::assets;
@@ -61,6 +62,7 @@ pub fn render(
         );
     }
     over.extend(question(shell, look, cx));
+    over.extend(scan_question(shell, look, cx));
     over.extend(about(shell, look, cx));
     over.extend(viewer(shell, look, window, cx));
     over.extend(leaving(shell, look, window));
@@ -180,6 +182,248 @@ fn question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Option<A
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|shell, _, window, cx| shell.keep_the_list_closed(window, cx)),
+            )
+            .child(dialog)
+            .into_any_element(),
+    )
+}
+
+/// The question a scan asks once its cost is known, before anything of it
+/// is sent: what it reads, about how long, and that it goes on. **Only a
+/// yes starts it**; one that cannot start has no yes, and its one answer
+/// closes it.
+fn scan_question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    use super::screens::scanning;
+    use crate::state::scan::Said;
+
+    let palette = look.palette;
+    let asking = shell.scans.asking.as_ref()?;
+    let question = &asking.question;
+    let now = crate::ui::now::of(cx);
+    let title = scanning::question_title(&question.owner, question.own, look);
+    let body = look.tr(if question.own {
+        "scan-question-own"
+    } else {
+        "scan-question-consent"
+    });
+    // The consent is the body; the yes's going on is said under the list.
+    let listed: Vec<String> = question
+        .lines
+        .iter()
+        .filter(|said| !matches!(said, Said::Consent | Said::GoesOn))
+        .map(|said| scanning::said_words(said, now, look))
+        .collect();
+    let goes_on = (question.can_go && question.lines.contains(&Said::GoesOn))
+        .then(|| scanning::said_words(&Said::GoesOn, now, look));
+    let described = listed
+        .iter()
+        .chain(goes_on.iter())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let trap = asking.focus.clone();
+    let can_go = question.can_go;
+    let scroll = asking.scroll.clone();
+    let keyed = asking.scroll.clone();
+
+    let lines = listed.into_iter().enumerate().map(|(at, said)| {
+        div()
+            .id(("scan-question-line", at))
+            .test_support()
+            .flex()
+            .items_start()
+            .gap(sp(8.))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(color(palette.secondary))
+                    .child("\u{2022}"),
+            )
+            .child(div().flex_1().min_w_0().child(said))
+    });
+
+    let dialog = div()
+        .id("scan-question")
+        .test_support()
+        .role(Role::AlertDialog)
+        .aria_label(title.clone())
+        .aria_description(format!("{body} {described}"))
+        .occlude()
+        .w(sp(500.))
+        .max_w_full()
+        .max_h_full()
+        .flex()
+        .flex_col()
+        .p(sp(24.))
+        .bg(color(palette.panel))
+        .border_1()
+        .border_color(color(palette.control_line))
+        .rounded(px(shape::CARD_RADIUS))
+        .shadow_lg()
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(sp(14.))
+                .child(
+                    div()
+                        .id("scan-question-title")
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .aria_label(title.clone())
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(sp(18.))
+                        .line_height(sp(26.))
+                        .text_color(color(palette.text))
+                        .child(title),
+                )
+                .child(
+                    // What it says scrolls where the room runs short, its bar
+                    // shown while there is more, the keys scrolling it once it
+                    // has focus; that it goes on stays in sight by the answers.
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .id("scan-question-lines")
+                                .test_support()
+                                .role(Role::Group)
+                                .aria_label(look.tr("scan-question-details"))
+                                .track_focus(&asking.lines)
+                                .focus_visible(parts::focus_ring(&palette))
+                                .rounded(px(shape::CONTROL_RADIUS))
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                                    let seen = f32::from(keyed.bounds().size.height);
+                                    let by = match event.keystroke.key.as_str() {
+                                        "down" => -40.0,
+                                        "up" => 40.0,
+                                        "pagedown" => -seen,
+                                        "pageup" => seen,
+                                        "home" => f32::MAX,
+                                        "end" => f32::MIN,
+                                        _ => return,
+                                    };
+                                    let most = f32::from(keyed.max_offset().y);
+                                    let now = f32::from(keyed.offset().y);
+                                    let to = (now + by).clamp(-most, 0.0);
+                                    keyed.set_offset(point(px(0.), px(to)));
+                                    window.refresh();
+                                    cx.stop_propagation();
+                                })
+                                .pr(sp(12.))
+                                .flex()
+                                .flex_col()
+                                .gap(sp(10.))
+                                .text_size(sp(14.))
+                                .line_height(sp(21.))
+                                .text_color(color(palette.secondary))
+                                // Never shrunk to the room: what does not fit scrolls.
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .child(parts::said("scan-question-body", body)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(sp(4.))
+                                        .text_color(color(palette.text))
+                                        .children(lines),
+                                ),
+                        )
+                        .child(parts::scrollbar(
+                            "scan-question-scrollbar",
+                            &scroll,
+                            sp(0.),
+                            look,
+                        )),
+                )
+                .children(goes_on.map(|said| {
+                    div()
+                        .id("scan-question-goes-on-line")
+                        .test_support()
+                        .flex_none()
+                        .text_size(sp(14.))
+                        .line_height(sp(21.))
+                        .text_color(color(palette.secondary))
+                        .child(parts::said("scan-question-goes-on", said))
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap(sp(10.))
+                        .pt(sp(6.))
+                        .child(
+                            parts::button(
+                                "scan-question-cancel",
+                                look.tr(if can_go {
+                                    "cancel"
+                                } else {
+                                    "scan-question-close"
+                                }),
+                                Kind::Secondary,
+                                true,
+                                look,
+                            )
+                            .track_focus(&asking.cancel)
+                            .on_click(cx.listener(
+                                |shell, _, window, cx| {
+                                    shell.keep_from_scanning(window, cx);
+                                },
+                            )),
+                        )
+                        .when(can_go, |answers| {
+                            answers.child(
+                                parts::button(
+                                    "scan-question-confirm",
+                                    look.tr("scan-question-confirm"),
+                                    Kind::Primary,
+                                    true,
+                                    look,
+                                )
+                                .on_click(cx.listener(
+                                    |shell, _, window, cx| {
+                                        shell.start_the_scan(window, cx);
+                                    },
+                                )),
+                            )
+                        }),
+                )
+                .focus_trap("scan-question-answers", &trap),
+        );
+
+    Some(
+        div()
+            .id("scan-question-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(frame::SIDE * 2.))
+            // Below the band, which holds the window's own buttons.
+            .pt(px(frame::BAND + frame::SIDE))
+            .bg(color_at(palette.frame, 0.72))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|shell, _, window, cx| shell.keep_from_scanning(window, cx)),
             )
             .child(dialog)
             .into_any_element(),

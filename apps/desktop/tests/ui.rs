@@ -66,6 +66,25 @@ async fn the_splash_gives_way_to_the_start_screen_when_nobody_is_signed_in(
     assert_eq!(asked, [Asked::Load, Asked::CheckForUpdate]);
 }
 
+/// A test window minimized or maximized panics (GPUI's test platform has
+/// neither), so reaching the end is the proof that nothing reached it.
+#[cfg(windows)]
+#[gpui_kit::test]
+async fn a_hidden_window_is_never_minimized_or_maximized_by_its_buttons_however_pressed(
+    cx: &mut TestAppContext,
+) {
+    use snob_desktop::system::simulated::Simulated;
+    let system = Simulated::new(Settings::default()).hiding_windows();
+    let app = common::open_on(cx, Scripted::with(Vec::new()), system);
+    app.until_screen(cx, start()).await;
+
+    // A press of the pointer over each, which is what a click by id is too.
+    app.click(cx, "window-minimize");
+    app.click(cx, "window-zoom");
+
+    assert_eq!(app.system.kept_hidden(), ["minimize", "zoom"]);
+}
+
 #[gpui_kit::test]
 async fn an_account_signed_in_already_goes_straight_home_with_its_picture_in_the_band(
     cx: &mut TestAppContext,

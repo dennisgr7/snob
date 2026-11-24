@@ -1564,6 +1564,7 @@ impl Shell {
                 | Event::AddAccount
                 | Event::OpenProfile(_)
                 | Event::OpenList { .. }
+                | Event::OpenSet { .. }
         );
         if !leaves || !self.is_editing() {
             return false;

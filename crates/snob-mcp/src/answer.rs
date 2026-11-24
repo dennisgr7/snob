@@ -852,6 +852,7 @@ pub fn next_page(body: &Value, tool: &str) -> Option<String> {
     let what = match tool {
         "snob_posts" => "Posts",
         "snob_snapshots" => "Captures",
+        "snob_scans" => "Scans",
         _ => "Accounts",
     };
     Some(format!(

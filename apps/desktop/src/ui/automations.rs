@@ -205,6 +205,8 @@ pub(crate) struct Opened {
     /// The next read of its runs, while one goes or is awaited: dropped
     /// with the page.
     pub live: Option<Task<()>>,
+    /// What scrolls its history and its flow.
+    pub scroll: gpui_kit::ScrollHandle,
 }
 
 impl Opened {
@@ -217,6 +219,7 @@ impl Opened {
             awaited: None,
             unseen: false,
             live: None,
+            scroll: gpui_kit::ScrollHandle::new(),
         }
     }
 }
@@ -266,6 +269,8 @@ pub(crate) struct Page {
     pub drift: Drift,
     pub born: Instant,
     pub editor: Editor,
+    /// What scrolls the list of automations.
+    pub list_scroll: gpui_kit::ScrollHandle,
     _watching: Subscription,
 }
 
@@ -438,6 +443,7 @@ impl Page {
             drift: Drift::default(),
             born: now,
             editor: Editor::new(true, cx),
+            list_scroll: gpui_kit::ScrollHandle::new(),
             _watching: watching,
         }
     }

@@ -34,6 +34,9 @@ pub struct Start {
     /// date does not change with the calendar; told one, the app reads
     /// nothing again by itself.
     pub fixed_now: Option<i64>,
+    /// Whether its windows stay off the screen (Windows only): the same
+    /// pictures, and nothing taken of the desktop.
+    pub hidden: bool,
 }
 
 /// The app, running.
@@ -68,6 +71,7 @@ fn arguments(root: &Path, start: &Start) -> Vec<String> {
         (start.more_contrast, "--more-contrast"),
         (start.reduce_motion, "--reduce-motion"),
         (start.fixed_storage, "--fixed-storage"),
+        (start.hidden, "--hidden-window"),
     ] {
         if on {
             args.push(name.to_string());

@@ -139,6 +139,7 @@ snob watch                       # keep watching on a schedule, report changes a
 snob status                      # budget left, cooldown, stored lists, agents; sends nothing to Instagram
 snob snapshots                   # the captures of your lists stored here; sends nothing to Instagram
 snob changes --since 7d          # who joined, left or was renamed between two of them
+snob scans                       # every account scanned here, yours first, and what moved since the scan before
 snob followers --background      # walk as a job and get its id at once; any list command
 snob jobs                        # walks left running, and "snob jobs cancel <id>"
 ```
@@ -380,6 +381,7 @@ It prints what to add to that client's configuration.
 | `snob_stories`, `snob_highlights` | the stories an account has up, the highlights it keeps | no |
 | `snob_pfp` | an account's profile picture, to look at, and saved with `--downloads-dir` | no |
 | `snob_snapshots`, `snob_changes` | the captures earlier walks stored, and what changed between two of them | no |
+| `snob_scans` | the scans stored here, yours first: each account's counts and what moved since the scan before | no |
 | `snob_follow`, `snob_unfollow` | follow and unfollow, with `--allow-writes` | yes |
 | `snob_post_download` | save a post's photos and videos, with `--downloads-dir` | no |
 | `snob_stories_download`, `snob_highlights_download` | save the stories an account has up, or what one highlight holds, with `--downloads-dir` | no |

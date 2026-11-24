@@ -29,8 +29,8 @@ The version is in `[workspace.package]` of `Cargo.toml`; the app's is
 The command line walks followers and following and crosses them
 (`unfollowers`, `fans`, `friends`, `scan`); shows profiles, stories, highlights,
 posts and reels and downloads their media; reads Instagram's data export
-(`import dyi`) and its own stored lists (`snapshots`, `changes`) without sending
-anything; monitors accounts (`watch`, with webhooks); serves agents (`snob
+(`import dyi`) and its own stored lists (`snapshots`, `changes`, `scans`)
+without sending anything; monitors accounts (`watch`, with webhooks); serves agents (`snob
 mcp`); and updates itself (`snob update`). The command line, the MCP server and
 the app all sit on `snob-engine`, the one engine (see "One engine, every front").
 
@@ -83,6 +83,20 @@ Chromium-based browser installed on the machine, on a profile of its own.
     profile's page shows only that a story is up and the highlights' covers
     ("What it never does"). `snob stories`, `snob highlights` and their MCP
     tools read and save them.
+  - The app lists no capture and names nobody who came or went: Home says
+    how many moved of each list since the scan before (`history::scans`),
+    and `snob snapshots`, `snob changes` and their MCP tools list the
+    captures and name who.
+  - The app's scan never reads past the day's accounts: it waits for them,
+    and its question says how many days it will. `snob scan --same-day` and
+    `snob_scan`'s `same_day` read past them on purpose.
+  - The app alone offers no yes for a scan of a list longer than one walk
+    reads (the engine's `ListEstimate::truncated`, past
+    `pager::HARD_PAGE_CAP` pages): its scan is read to be crossed, and such
+    a list never ends whole, so the yes would spend the day's accounts on a
+    scan that shows nothing. `snob scan`, a job's `scan` and `snob_scan`
+    walk it, their dry run says so, and what was read is served as cut
+    short.
 
   A new exception goes in this list in the same change. An unlisted gap is a bug.
 - Parity is a review rule, not yet a test: nothing fails when a front falls
@@ -117,7 +131,7 @@ Rust 2024, resolver 3. Dependencies point one way:
 | `snob-core` | The domain: `Pk`, the models (the JSON contract), set arithmetic, an automation (`automation.rs`), the monitor's diff and schedule, webhook signing and the one constant-time comparison (`watch::sign::same`), `Secret`, `Session`, the `RateBudget` trait and cooldown policy, `clock`. | Do I/O: no file, database, network or directory (`clock` excepted). |
 | `snob-ig` | The Instagram web client: `client/`, `web.rs`, `allowlist.rs`, `pager.rs`, `pace.rs`, `graphql.rs`, `error.rs` (classifying answers), `http.rs` (the only place `reqwest` is configured). | Touch SQLite or the keyring, or drive a browser (it only defines the page's request shapes). |
 | `snob-store` | SQLite (`store/`, migrations in `store/sql/`), paths, the secret store, `accounts.toml`, `watch.toml`, the automations' files (`automations.rs`), the layout's migration, the views' cache (`cache.rs`) and what files weigh (`disk.rs`). | Hold domain logic. |
-| `snob-engine` | What a desktop app links in process: `app.rs` (`App`), the lists (`engine/`: consent, cooldown, freshness, walks, estimates, retention, and their crossings and the scan, `cross.rs`), what is stored of them, read without sending (`history.rs`), Instagram's data export (`import.rs`, the archive under the feature `dyi-zip`), one file from the CDN (`fetch.rs`), the monitor (`watch/`: a run (`tick.rs`), the comparison of what is stored (`stored.rs`), its posts, its check, its webhook), the browser (`browser/`: the one installed, `cdp/`, `headless/`, `owner/`), what is asked of the operating system (`system/`: `pipe.rs`, `detach.rs`, `interrupt.rs`, `parent.rs`, `local_socket.rs`, `power/`, `exe.rs`, `seat.rs`, `env.rs`, `random.rs`), jobs' state and supervisor (`jobs/`), signing in (`login.rs`, which hands back a `Stored` and tells a failure apart with `failure_of`) and out (`logout.rs`), the account's card (`viewer.rs`), what a view shows at once (`cache.rs`) and what is kept on disk (`storage.rs`), `relay/`, `update/`, the automations every front reads, keeps and runs (`automations/`), an account's page and its picture as every front reads them (`profile.rs`), the stories it has up and the highlights it kept (`stories.rs`, `highlights.rs`), the two writes (`follow.rs`), reading posts and saving them and stories (`posts/`: a post, `grid.rs`, `comments.rs`, `likers.rs`, `save.rs`, `document.rs`; `media/` (a story, `save.rs`), `files.rs`), `ffmpeg.rs`, `exit.rs`, `log.rs` (the filter every program logs through, and an app's log in files), `sentences.rs` (the plain sentences of its refusals), and `facts.rs` (what a run knows of itself and of a list, as data the words can name: `Viewer`, `Held`, `ConsentInAdvance`, `Provenance`, handed out by `app` and `engine`). `host.rs` is what it is handed: a `Progress` and an `Ask` per run (`host::Front`, given to `App::open`), and a sink for notices. | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, or on `snob-mcp`/`snob-cli`; ask anybody anything itself; decide how anything looks. |
+| `snob-engine` | What a desktop app links in process: `app.rs` (`App`), the lists (`engine/`: consent, cooldown, freshness, walks, estimates, `estimate::estimate_for`, which the command line's dry run and job start and the app's scan read, retention, and their crossings and the scan, `cross.rs`, with the stored scan `kept`, its sets and tallies, and who of the viewer's following follow an account, `people::followed_by`), what is stored of them, read without sending (`history.rs`, with every account's stored scan, `scans` and `scan_of`, and why a stored scan's latest did not finish, `unfinished_after`), Instagram's data export (`import.rs`, the archive under the feature `dyi-zip`), one file from the CDN (`fetch.rs`), the monitor (`watch/`: a run (`tick.rs`), the comparison of what is stored (`stored.rs`), its posts, its check, its webhook), the browser (`browser/`: the one installed, `cdp/`, `headless/`, `owner/`), what is asked of the operating system (`system/`: `pipe.rs`, `detach.rs`, `interrupt.rs`, `parent.rs`, `local_socket.rs`, `power/`, `exe.rs`, `seat.rs`, `env.rs`, `random.rs`), jobs' state and supervisor (`jobs/`; a stored line read without clap, `line.rs`, and a scan as a front starts, finds and reads one, and how it ended, `scan.rs`'s `End`), signing in (`login.rs`, which hands back a `Stored` and tells a failure apart with `failure_of`) and out (`logout.rs`), the account's card (`viewer.rs`), what a view shows at once (`cache.rs`) and what is kept on disk (`storage.rs`), `relay/`, `update/`, the automations every front reads, keeps and runs (`automations/`), an account's page and its picture as every front reads them (`profile.rs`), the stories it has up and the highlights it kept (`stories.rs`, `highlights.rs`), the two writes (`follow.rs`), reading posts and saving them and stories (`posts/`: a post, `grid.rs`, `comments.rs`, `likers.rs`, `save.rs`, `document.rs`; `media/` (a story, `save.rs`), `files.rs`), `ffmpeg.rs`, `exit.rs`, `log.rs` (the filter every program logs through, and an app's log in files), `sentences.rs` (the plain sentences of its refusals), and `facts.rs` (what a run knows of itself and of a list, as data the words can name: `Viewer`, `Held`, `ConsentInAdvance`, `Provenance`, handed out by `app` and `engine`). `host.rs` is what it is handed: a `Progress` and an `Ask` per run (`host::Front`, given to `App::open`), and a sink for notices. | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, or on `snob-mcp`/`snob-cli`; ask anybody anything itself; decide how anything looks. |
 | `snob-mcp` | `snob mcp`: the server over stdio and, with its `http` feature, over HTTP (`http.rs`); its key (`key.rs`), `snob mcp config` (`config.rs`), its arguments (`args.rs`). | Build an Instagram client or open a database; depend on `snob-cli`, its tests included (the lines it builds are parsed in `crates/snob-cli/tests/mcp_lines.rs`). |
 | `snob-cli` | The `snob` binary and its library: `cli.rs`, `main.rs`, `commands/`, `output/`, `report.rs`, `progress.rs` (the bars), `front.rs` (what it hands the engine), `ui/`, and the clap-tied half of jobs (`jobs/argv.rs`, `jobs/start.rs`). It names what it uses of the engine and of the server by their own crates (`snob_engine::`, `snob_mcp::`). | |
 | `snob-fake-ig` | The fake Instagram the tests talk to (`world.rs`) and a tab on it with no browser (`tab.rs`). Never published. | Depend on anything above `snob-ig`; be named outside `[dev-dependencies]` by a crate that ships (`layers.rs`). |
@@ -127,20 +141,31 @@ Inside `snob-cli` and `snob-engine`:
 - **A command reaches Instagram and the account's database through an `App`**
   (`App::open`, with the front `front::front` makes), never by building a
   client or opening a store itself. The exceptions say so in their header:
-  `status`, `--dry-run`, `fetch`, `update`, `whoami`, `snapshots`, `changes`.
+  `status`, `--dry-run`, `fetch`, `update`, `whoami`, `snapshots`, `changes`,
+  `scans`.
 - **`engine` returns data and where it came from, never how it looks**; the
   sentences it returns are `sentences.rs`, plain text, and the commands'
   wording and printing live in `commands` and `report.rs`. Every list comes
   out of `engine::list`, its checks in a fixed order (cooldown, `--offline`,
   consent, cooldown again, counter poll, freshness, walk); it knows nothing of
-  delivery.
+  delivery. **But a stored scan, `cross::kept`**: the newest pair of whole
+  captures of one moment, served as `serve_stored` serves a list, sending
+  nothing (`scan --offline`); its sets and their counts under each narrowing
+  are `cross::set` and `Scanned::tallies`, never a front's.
 - **The engine is handed what it needs from the command line**, never reaches
   for it: who watches a walk and who answers the consent question
   (`host::Front`), where a notice goes (`host::tell_notices_to`), what to undo
   before a forced exit (`interrupt::before_a_forced_exit`), how a job's stored
-  command line reads (`jobs::Check`, the command line's `jobs::argv::walk_of`),
-  and the binary to start for its own processes (`exe::start_as`, this binary
-  unless told).
+  command line reads (`jobs::Check`, the command line's `jobs::argv::walk_of`;
+  **a front that runs no job reads one with `jobs::line::read`**, the
+  clap-free reader `argv::check` shares its flags with, and a test holds the
+  two to one answer), and the binary to start for its own processes
+  (`exe::start_as`, this binary unless told).
+- **Every process the engine starts takes `exe::globals()` first** (the
+  owner, an automation's run, a scan's job): empty but in a test app, where
+  they are its sandbox (`exe::start_with`); the command line passes its own
+  and sets none. A test build logs each process it starts, which the
+  harness's privacy suite holds to the sandbox.
 - **The engine's parts stand on each other one way**, held by
   `crates/snob-core/tests/layers.rs`, which reads its sources: `system/`
   names nothing of snob's but `host`; `browser/` nothing but `system/` and
@@ -253,8 +278,9 @@ dbus-run-session -- bash -c '
   runs on CI or with `SNOB_TEST_WILDCARD=1`.
 - **Source-reading guards** in `crates/snob-core/tests/`: `no_seen.rs`,
   `keyring.rs`, `sandbox.rs`, `nextest.rs`, `layers.rs` (which crate may depend
-  on which, from the manifests, and which part of the engine may name which,
-  from its sources), and `language.rs`, which scans
+  on which, from the manifests, which part of the engine may name which,
+  from its sources, and that `apps/desktop/src` names no crossing or filter
+  of its own), and `language.rs`, which scans
   `rs sql md toml yml yaml sh ps1 rb json` (this file too) for Spanish (escape
   `i18n-allow`), British spelling (`spelling-allow`), runs of spaces in a
   sentence in `.rs` (`layout-allow`), and a `snob ...` command to type back
@@ -269,7 +295,8 @@ dbus-run-session -- bash -c '
   test): one fully populated value of each main JSON shape a person, a
   script, an agent or a webhook reads: an account, a post, its comments,
   replies and likers, a grid, stories, a profile, `status`, the webhook's
-  payload, an MCP list page and the error object. Not pinned yet: `snapshots`,
+  payload, an MCP list page, the error object and the stored scans (`scans`).
+  Not pinned yet: `snapshots`,
   `changes`, `account list`, `watch status`, `watch automations` (its runs'
   `found`, `automations::said`), `highlights`, `update`, the
   monitor's printed report (`PRINTED_SCHEMA`) and `status`'s `update` key. A changed `.snap` is a
@@ -525,6 +552,17 @@ offers neither write ("Desktop app").
   (`filters::no_pfp`, `is_default_avatar`): a list stored before migration
   023, or an answer with no flag; a profile read through the browser, whose
   answer carries no flag, is told by its address (`GraphUser::into_profile`).
+- **A stored scan is a pair, not two lists**: the newest pair of whole
+  captures of one moment (`cross::kept`, `snapshots::pairs`,
+  `cooldown::same_moment`), so a list read alone after a scan leaves it as
+  it was, dated; what moved of it (`history::scans`, `snob scans`, Home) is
+  between two such pairs, captures as they were. **Two lists a scan or a
+  crossing read as one moment are a pair however far apart their captures
+  were taken** (`cross`'s `record`, table `scan_pairs`), when that run
+  walked each or found its counter unchanged, dated by that run
+  (`Pair::at`, `crossed_at` in `snob scans`): a scan that walks nothing is
+  stored as the scan it showed, and a crossing served from storage crosses
+  such a pair.
 - **Old captures are swept by one rule** (`store::snapshots::prune`), after a
   walk that finished whole, the monitor's or not: whole captures older than 30
   days go, except the one each `watch_marks` row points at, each list's two
@@ -688,11 +726,11 @@ compile; the session is an explicit header on the one client meant to carry it.
   (`snob_store::disk::volume`).
 - **Forgetting an account's history** (`snob_engine::storage::forget_history`)
   deletes from its database what it walked and what the monitor made of it
-  (`snapshot_members`, `snapshot_pages`, `snapshots`, `watch_marks`,
-  `watch_runs`, `watch_deliveries`, `watch_renames`, `watch_renames_sent`,
-  `watch_posts`, `own_writes`, `automation_marks`, `username_history`,
-  `accounts`, `users`), its jobs and their
-  results and its cache, then `VACUUM`s. **It keeps everything a rule reads
+  (`snapshot_members`, `snapshot_pages`, `scan_pairs`, `snapshots`,
+  `watch_marks`, `watch_runs`, `watch_deliveries`, `watch_renames`,
+  `watch_renames_sent`, `watch_posts`, `own_writes`, `automation_marks`,
+  `username_history`, `accounts`, `users`), its jobs and their results and
+  its cache, then `VACUUM`s. **It keeps everything a rule reads
   before sending**: `rate_budget`, `sitting`, `cooldowns`, `account_reads`,
   `answers`, `mcp_acts`, `watch_post_marks` (and the account rows it names),
   `watch_state` and `meta` (`snob_store::store::forget`, whose test fails on a
@@ -707,7 +745,7 @@ compile; the session is an explicit header on the one client meant to carry it.
 - **`save_to` is written by the person only**, in `watch.toml`, never a flag;
   snob never writes over a file already there.
 - **Reading for a report writes nothing of the account's**: `status`,
-  `snapshots`, `changes` and `--dry-run` use `Store::read_existing` (no create,
+  `snapshots`, `changes`, `scans` and `--dry-run` use `Store::read_existing` (no create,
   `query_only`, an older schema migrated in memory), which leaves no `-wal` or
   `-shm` file that was not there before; while another process has the
   database open they stay, and nothing is folded in.
@@ -778,7 +816,7 @@ prints a client's snippet and never writes it.
 |---|---|---|---|
 | `snob_status` | `status` | no | always |
 | `snob_list` | a list or crossing, filtered by `--hide`/`--only` (`verified`, `private`, `no-pfp`), with `--max-age` (a minute to a year, only in mode `auto`); a walk runs as a job (all three are the job's allowed flags too) | another account's lists | always |
-| `snob_scan` | `scan`: the five counts of both lists and `followed_by` (cut to one answer, `answer::bounded_scan`); a walk runs as a job, `dry_run` and `stored` inline | another account's lists | always |
+| `snob_scan` | `scan`: the five counts of both lists and `followed_by` (cut to one answer, `answer::bounded_scan`), filtered by `hide`/`only` (`verified`, `private`, `no-pfp`); a walk runs as a job, `dry_run` and `stored` inline (`stored` is the stored scan, `cross::kept`) | another account's lists | always |
 | `snob_whoami` | `whoami --json`, `--offline` sends nothing; a dead session is an answer (exit 3, 4, 5 too), `storage_path` left out | no | always |
 | `snob_job`, `snob_jobs`, `snob_job_cancel` | `__job show`, `list`, `cancel` | no | always |
 | `snob_profile` | `profile`, inline | no | always |
@@ -788,6 +826,7 @@ prints a client's snippet and never writes it.
 | `snob_stories`, `snob_highlights` | `stories`, `highlights` | no | always |
 | `snob_pfp` | `pfp --json --embed`, and `--output=<downloads dir>` with `save` | no | always (`save` with `--downloads-dir`) |
 | `snob_snapshots`, `snob_changes` | stored captures; nothing sent | no | always |
+| `snob_scans` | `scans --format json`: each stored scan, own account first, its counts with own writes standing and what moved since the scan before, paged as the captures are; nothing sent | no | always |
 | `snob_post_download` | `post --download` into `--downloads-dir` | no (the client's prompt) | with `--downloads-dir` |
 | `snob_fetch` | `fetch <url> --into=<downloads dir> --json`: one file from the CDN, never over one there | no | with `--downloads-dir` |
 | `snob_stories_download`, `snob_highlights_download` | `stories -d`, `highlights <n> -d`, with `--json`, into `--downloads-dir`; a story's videos with `quality` (`compat` unless asked) | no | with `--downloads-dir` |
@@ -996,7 +1035,8 @@ runs nothing, takes no permit and is not counted.
   the last line of standard error** (`report::error_json_for`): `code`, `exit`,
   `message`, `hint`, `url`, `cooldown_until` and `retry_at` (epoch seconds), and
   a finer `reason` (`ExitError::with_reason`): `busy`, `mcp_write_cap`,
-  `walked_elsewhere`, `nothing_stored`, `stored_moments`, `budget_wait`,
+  `walked_elsewhere`, `nothing_stored`, `stored_moments`, `different_moments`,
+  `budget_wait`,
   `consent_required`, `declined`, `no_such_account`, `no_such_snapshot`,
   `not_delivered`, `not_this_account`, `too_many_jobs`, `job_stopping`,
   `no_such_job`, `refused_argv`, `list_limited`.
@@ -1467,8 +1507,12 @@ shown. Once somebody is signed in the frame
 opens on a rail of sections (home, search, automations), and the band
 holds a way back over every step taken (`state::flow`'s trail, at most
 `MOST_STEPS_BACK`; also Alt+Left and the pointer's back button), out of
-the editor and an automation's page first. Home and search
-are a title until what a scan shows comes next; automations has an
+the editor and an automation's page first. Home lists the scans stored
+(`history::scans`, as `snob scans`), the account in use's own first with
+its counts and what moved since the scan before, then other accounts'
+newest first, each row opening its profile, a scan going said on its row
+with how far it is and a Stop, and with none how to make the first; search
+is a title until what it shows comes next; automations has an
 introduction shown once an account, a grid of cards with its search (each
 the automation's steps in words and when it runs), an automation's page
 (its runs on the left, each said in the app's language with what it
@@ -1494,7 +1538,19 @@ browser, "About this account", whose three rows are not read yet, and
 copying the username, the profile's link or its ID), the counters that
 open the two lists, the highlights, and three tabs whose posts read on
 as their end nears (a post Instagram labels for AI, made or edited with
-it or detected, marked "AI info"), laid out with the card above the posts or beside them. A list
+it or detected, marked "AI info"), laid out with the card above the posts or beside them.
+The profile's **Scan** reads both lists once, as a job of the `snob`
+beside the app (`jobs::scan::start`; without one it is disabled and says
+so), after the app's question has said what it costs (accounts, time, how
+many days it waits for the day's accounts, what is left of them, and for
+another account the consent), and offers no yes for a list past one
+walk's cap, a list another snob reads or a pause; it goes on when the
+page is left or the app closed, says its list, how far and a rest on the
+page, on Home and in the band, and can be stopped, what was read kept. After it
+the counters add its friends (mutual on another's), fans, those not
+following back and, on another's, who of the account in use's following
+follow it, each opening its set, and say each count of one in the
+singular. A list
 shows what was stored of it at once, with when it was last read, and is
 read again behind it, and says so when Instagram shows only part of it;
 its rows' small pictures come as they
@@ -1502,7 +1558,18 @@ are looked at, each row marks how it stands with the account in use as
 the walk read it and snob's own writes since left it (Friend on its own
 followers, You follow them on another's, Requested on either, nothing on
 its own following; `state::people::row_mark`), the usernames of the rows chosen are copied, and a list
-can move out to a window of its own.
+can move out to a window of its own. Once the two lists of an account are
+stored whole of one moment, a scan whoever made it (`engine::cross::kept`),
+its profile's counters open the scan's **results** instead, read from what
+is stored with nothing sent (`Backend::scan_set`): the list screen on that
+set, whose **Filters** button opens at the list's right the sets with the
+engine's counts, one chosen, and beneath it as a branch its subfilters
+(all, verified, not verified, public, private, no profile picture), one at a
+time (`state::filters`); **a row is never under them**, which are a sheet
+over the rows where the list would keep too little room
+(`state::panel::docks`). A set chosen there takes no step back, whether the
+filters are open is remembered and a subfilter never is, and results moved
+to a window of their own have no filters.
 
 **A workspace of its own**, with its own `Cargo.lock`: GPUI brings some 500
 crates and does not build for musl. Build and test it from that directory;
@@ -1518,7 +1585,10 @@ its version is the release's ("Release and packaging"). GPUI comes through
   calls what a command calls (`snob_engine::login`, `logout`, `app`,
   `viewer`, `account`, `jobs`, `log`, `browser`, `profile`, `posts`,
   `engine::list`, `cache`, `media`, `files`, `storage`, `automations`,
-  `exit`).
+  `history`, `exit`); **a scan is a job of the `snob` beside the app**
+  (`jobs::scan`), its cost the dry run's (`estimate::estimate_for`) and
+  what it stored the engine's pair, crossed and filtered there
+  (`cross::kept_in`, `Scanned::set`, `tallies`, `people::followed_by`).
 - **A view never waits on the engine**, which runs on a tokio runtime of two
   threads of the app's own (`runtime.rs`). A view asks through
   `backend::Backend` and is answered on a channel; the trait is the engine
@@ -1536,8 +1606,16 @@ its version is the release's ("Release and packaging"). GPUI comes through
   schedule as its dialog chooses it (`schedule.rs`), how a profile is laid
   out, zoomed, when its tabs read on and when its lists ask first
   (`profile.rs`), which pictures a list asks for and what it copies
-  (`people.rs`), and how often the window is drawn while something moves
-  (`frames.rs`). No window, clock or network there.
+  (`people.rs`), a scan's button, question, progress and end (`scan.rs`),
+  the filters of its results (`filters.rs`) and its row on Home
+  (`home.rs`), how wide a panel at a view's right is and when a list's is
+  a sheet (`panel.rs`), and how often the window is drawn while something
+  moves (`frames.rs`). No window, clock or network there.
+- **A scan going is the shell's, read from its job's files every 2 s
+  while the app does not rest** (`state::scan::READ_EVERY`), at once when
+  it wakes, and of the account in use alone: another's is let go of and
+  goes on, and is found again when that account is back, as one going at
+  a start is (`Backend::scan_going`).
 - **Every moment a screen says is said against one clock** (`ui::now`),
   read where a view is drawn, in this computer's zone; a test build says
   it in UTC.
@@ -1595,7 +1673,22 @@ its version is the release's ("Release and packaging"). GPUI comes through
   marks nothing as seen. **Another account's list is asked about in the
   app's own question before anything of it is shown or sent**, and only a
   yes opens it and calls `engine::list` (`state::profile::asks_first`);
-  shown again any other way, it shows what is stored and is not read. A
+  shown again any other way, it shows what is stored and is not read. **A
+  stored scan of another account, made after a yes on any front, is shown
+  again without asking** (its counts on its profile and on Home, and its
+  sets), and sends nothing; **Home reads only files** (`Backend::scans`,
+  `scan_going`), when it is shown and when the window is looked at again,
+  and draws a picture only of an account signed in here, as the app keeps
+  it. **Nothing of a scan is sent before its question's yes**
+  (pressing Scan reads its cost, which sends nothing), and a scan short of
+  whole (a list Instagram caps or stops, another walk of it, a push-back,
+  the network, two lists of different moments) shows no crossing of its
+  own. **A list a running job claims is not read by the app** and shows
+  what is stored, its counter disabled and saying so, from the yes on; the
+  app stops its own walks of an account's lists before starting its scan,
+  and **starts none beside one that has not ended** within a few seconds
+  (`shell::scanning`), saying why.
+  A
   post, a highlight and a story are not opened, and nothing is read for
   "About this account". A row of a list on screen shows the small picture
   the cache holds or one downloaded from the CDN at the address its list
@@ -1623,11 +1716,14 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo harness quick     # what a change is judged by
 cargo harness all       # and the two suites that run nightly
 cargo harness demo      # the test build, by hand, on a fake Instagram
+cargo harness quick --window shown   # the window on the screen (Windows)
 ```
 
 `cargo harness` (`examples/harness/`, an example so that it links only
 dev-dependencies) owns the fake Instagram and the app it starts, in a
-directory of its own with no real keyring, and writes
+directory of its own with no real keyring, with the command line's test
+build beside it (built in the repository's workspace, `suites::snob_beside`)
+so a scan's job runs in the same directory, and writes
 `target/harness/report.html`. A scenario that fails leaves its last steps as
 pictures, one of the window when it failed, and the app's log.
 
@@ -1638,7 +1734,7 @@ pictures, one of the window when it failed, and the app's log.
 | `visual` | a picture of every screen in six looks (light, dark, both with more contrast, twice the text, 800 by 600), against `tests/approved/<os>/` |
 | `accessibility` | a name, a role and 24 by 24 on every control; one title a screen; every control reached with Tab |
 | `privacy` | no secret in the log, the report or the files; no test mode in a build without the feature |
-| `performance` (nightly) | start, memory and processor at rest, size, against this machine's `tests/baseline/<os>.json`; fails on 10% worse |
+| `performance` (nightly) | start, memory and processor at rest, size, against this machine's `tests/baseline/<os>.json`, or `<os>.hidden.json` for a hidden window; fails on 10% worse |
 | `endurance` (nightly) | 200 sleeps and 60 changes of account in one run, which must still answer and not have grown |
 
 - **The control channel** is the local socket of the same user under the test
@@ -1661,6 +1757,26 @@ pictures, one of the window when it failed, and the app's log.
   (`--fixed-now`, `ui::now`), so a picture says the same whatever the day
   it is taken; told one, an automation's page does not read its runs
   again by itself.
+- **On Windows the harness hides the app's windows**, whatever the suite:
+  `--window shown` (or `SNOB_HARNESS_WINDOW=shown`) shows them, `demo` is
+  always shown, elsewhere the choice changes nothing, and the report says
+  which ran. A test build started with `--hidden-window` beside
+  `--simulate-system` opens its windows never shown and places them,
+  offers them frames and tells one at a time that it is looked at
+  (`system/hidden.rs`): the same tests and the same pictures. **A
+  simulated system's windows are drawn at 100% whatever the display**,
+  shown or hidden, the scale the approved pictures are taken at. A watch
+  fails the run when anything it started shows a window or takes the
+  foreground, heard as it happens and told by a job the harness joins,
+  and fails it too when it did not hear the window it shows itself for an
+  instant (`examples/harness/watch.rs`). A hidden window is never
+  minimized or maximized however its buttons are pressed
+  (`System::minimize`, `zoom`), and in either mode a resize neither
+  activates the window nor raises it. **What a hidden run cannot see**: a window that
+  never shows, the cost of presenting one (`performance` keeps a baseline
+  per mode), the system's own activation, minimizing and maximizing, Snap
+  Layouts, and the login window of `start-browser`, which no scenario
+  opens. The nightly job runs `quick` shown once on Windows.
 - `.github/workflows/desktop.yml` runs the lines above on the five runners of
   `ci.yml`, the nightly suites on a timer; `bash tools/ci/run-desktop.sh`
   runs the Linux ones in Docker under Xvfb, with a browser in the image
@@ -1672,6 +1788,8 @@ pictures, one of the window when it failed, and the app's log.
 | | |
 |---|---|
 | Windows 11 x86-64 | lints, the five suites of a change, the two nightly ones |
+| The hidden window (Windows) | the visual suite hidden matches every picture approved shown, 233 of 246 to the pixel and the rest but for a caret's blink; the watch, which hears every window shown and every change of the foreground, and the foreground read every millisecond through a whole `quick` saw none of the run's |
+| A display scaled past 100% | **not tested**: every run of the harness draws at 100% |
 | Linux x86-64 (glibc) in Docker under Xvfb, on Mesa's CPU Vulkan | lints, and the suites of a change but for the pictures: GPUI does not draw the window to a picture there, and the visual suite says so |
 | Windows ARM64, Linux ARM64, Wayland, macOS, GitHub's runners | **not yet**: `desktop.yml` has never run |
 | What Windows is set to (contrast theme, animations, transparency, battery saver, text size, network, session end) | read and followed; a change is tested by sending the window its message, not by changing the machine |

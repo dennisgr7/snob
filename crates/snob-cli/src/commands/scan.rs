@@ -4,6 +4,7 @@ use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::filters::Filter;
 use snob_core::model::{ListKind, User, printable};
+use snob_core::sets::ScanSet;
 use snob_engine::app::{App, Viewer};
 use snob_engine::engine::{self, ListOutcome, people};
 use snob_engine::exit::ExitCode;
@@ -90,35 +91,43 @@ pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Re
 
     // Your own account is excluded rather than unsupported: "who you both know"
     // about yourself is the whole of `snob friends`.
-    let is_self = followers_outcome.is_own(&viewer);
-    let found = if is_self {
-        None
-    } else {
-        people::in_common(&app, followers)?
-    };
-
     // Held to the same age bound as every other stored answer in this object.
-    let now = snob_core::clock::now();
-    let stale = found
-        .as_ref()
-        .is_some_and(|f| !f.is_current(args.walk.max_age, now));
-    let followed_by = found.filter(|_| !stale);
-
-    if !is_self && followed_by.is_none() && destination.is_interactive() {
-        ui::info(if stale {
+    let found = people::followed_by(
+        app.db(),
+        viewer.pk,
+        followers,
+        followers_outcome.is_own(&viewer),
+        args.walk.max_age,
+        snob_core::clock::now(),
+    )?;
+    let note = match &found {
+        people::FollowedBy::Stale { .. } => Some(
             "Who you both follow is not shown: the stored list of your own following is older \
-             than --max-age. Run \"snob following\" to bring it up to date."
-        } else {
+             than --max-age. Run \"snob following\" to bring it up to date.",
+        ),
+        people::FollowedBy::NothingStored => Some(
             "Who you both follow is not shown: nothing of your own following is stored yet. \
-             Run \"snob following\" once and it will appear from then on."
-        });
+             Run \"snob following\" once and it will appear from then on.",
+        ),
+        people::FollowedBy::Own | people::FollowedBy::Current(_) => None,
+    };
+    if let Some(note) = note
+        && destination.is_interactive()
+    {
+        ui::info(note);
     }
+    let followed_by = match found {
+        people::FollowedBy::Current(found) => Some(found),
+        _ => None,
+    };
 
     let filtered = !filter.is_empty();
     // Cut by the same filter as the five counts, which the footer promises
     // ("filters active: the counts reflect them"): `--hide verified` still
     // named verified accounts on this one line, in the text and in the JSON.
-    let followed_by_people = followed_by.as_ref().map(|f| filter.apply(f.people.clone()));
+    let followed_by_people = followed_by
+        .as_ref()
+        .map(|f| engine::cross::set(&[], &[], ScanSet::FollowedBy, Some(&f.people), &filter));
     let summary = Summary {
         counts: summarize(followers, following, &filter),
         target,
@@ -160,6 +169,9 @@ async fn scan(app: &mut App, query: engine::ListQuery) -> Result<Scanned> {
     let typed = query.target.clone();
     let target = summary_target(typed.as_deref(), app.viewer());
 
+    if query.cache {
+        return kept(app, typed, target);
+    }
     // Followers first, mirroring the order `unfollowers` consumes the cache
     // in, and so an incomplete list is found out before the second walk is
     // spent.
@@ -174,6 +186,7 @@ async fn scan(app: &mut App, query: engine::ListQuery) -> Result<Scanned> {
         following,
         followers_outcome,
         following_outcome,
+        ..
     } = scanned.map_err(|e| match e.downcast::<engine::cross::Incomplete>() {
         Ok(short) => common::require_complete(short.kind, &short.outcome, NOT_THERE).unwrap_err(),
         Err(other) => other,
@@ -187,6 +200,97 @@ async fn scan(app: &mut App, query: engine::ListQuery) -> Result<Scanned> {
         followers_outcome,
         following_outcome,
     })
+}
+
+/// `--offline`: **the stored scan, the newest pair of whole captures of one
+/// moment** (`engine::cross::kept_in`), as the app and `snob_scan` with mode
+/// `stored` show it; a list read alone since leaves it as it was. Two lists
+/// of different moments, or one never stored whole, are refused as a walk
+/// served from storage refuses them.
+fn kept(app: &mut App, typed: Option<String>, target: String) -> Result<Scanned> {
+    let found = engine::target::from_store(app, typed.as_deref(), ListKind::Followers)?;
+    let held = app.held()?;
+    let viewer = app.viewer().pk;
+    // In a cooldown both lists are served for it, as `engine::list` serves
+    // them, so a refusal says when it lifts rather than to drop the flag.
+    let served_for = if held.is_some() {
+        engine::Provenance::Cooldown
+    } else {
+        engine::Provenance::CacheFlag
+    };
+    let scanned = match engine::cross::kept_in(app.db(), viewer, found.pk)? {
+        engine::cross::Kept::Pair(scanned) => scanned,
+        engine::cross::Kept::Apart {
+            followers,
+            following,
+        } => {
+            let refused = snob_engine::sentences::refuse_different_moments(
+                served_for,
+                served_for,
+                followers.taken_at.unwrap_or_default(),
+                following.taken_at.unwrap_or_default(),
+            );
+            return Err(match &held {
+                Some(held) => dated(refused, held),
+                None => refused,
+            });
+        }
+        engine::cross::Kept::Missing(kind) => {
+            return Err(match &held {
+                Some(held) => snob_engine::sentences::refuse_in_cooldown(
+                    held,
+                    snob_engine::sentences::Blocked::NothingStored(kind),
+                ),
+                None => snob_engine::sentences::refuse_nothing_stored(kind, typed.as_deref()),
+            });
+        }
+    };
+    let engine::cross::Scanned {
+        followers,
+        following,
+        mut followers_outcome,
+        mut following_outcome,
+        own_writes,
+        ..
+    } = scanned;
+    if !own_writes.is_empty() {
+        app.warn(&snob_engine::sentences::own_writes_applied(
+            following_outcome.taken_at,
+            &own_writes,
+        ));
+    }
+    for (kind, outcome) in [
+        (ListKind::Followers, &mut followers_outcome),
+        (ListKind::Following, &mut following_outcome),
+    ] {
+        if let Some(held) = &held {
+            outcome.provenance = engine::Provenance::Cooldown;
+            app.warn(&snob_engine::sentences::serving_stored_in_cooldown(
+                held,
+                kind,
+                outcome.taken_at,
+            ));
+        }
+        common::tell_served(app, kind, outcome);
+    }
+    let name = common::walked_name(app, typed.as_deref(), followers_outcome.account_pk)?;
+    Ok(Scanned {
+        target,
+        name,
+        followers,
+        following,
+        followers_outcome,
+        following_outcome,
+    })
+}
+
+/// A refusal a cooldown is behind, dated by when it lifts, as every such
+/// refusal is (`ExitError::with_cooldown_until`).
+fn dated(refused: anyhow::Error, held: &snob_engine::facts::Held) -> anyhow::Error {
+    match refused.downcast::<snob_engine::exit::ExitError>() {
+        Ok(refused) => refused.with_cooldown_until(held.until_ms).into(),
+        Err(refused) => refused,
+    }
 }
 
 /// The scan in the browser, as the account the command runs as and then as each

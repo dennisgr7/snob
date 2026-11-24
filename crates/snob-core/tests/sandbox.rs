@@ -40,9 +40,9 @@ use common::{relative, repo_root, source_files};
 /// tab in a test, and in a release build a way round the browser. And the
 /// engine's module that does all of it for whichever program runs it. And
 /// the desktop app's start flags, which point it at a fake Instagram, a
-/// simulated system, invented browsers, invented sizes and a moment that
-/// is not now, with the functions they call.
-const SEAM: [&str; 17] = [
+/// simulated system, invented browsers, invented sizes, a moment that is
+/// not now and a window never shown, with the functions they call.
+const SEAM: [&str; 21] = [
     "point_every_client_at",
     "SANDBOX_BASE",
     "sandbox_root",
@@ -60,6 +60,10 @@ const SEAM: [&str; 17] = [
     "fixing_storage",
     "--fixed-now",
     "fix_now",
+    "--hidden-window",
+    "hiding_windows",
+    "at_one_scale",
+    "pub mod hidden",
 ];
 
 #[test]

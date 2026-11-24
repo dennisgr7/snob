@@ -9,6 +9,9 @@ use std::ffi::OsString;
 use clap::Parser;
 use snob_core::Pk;
 use snob_core::model::ListKind;
+// The flags a job's command may carry are the engine's, which reads a stored
+// line without clap (`jobs::line`).
+use snob_engine::jobs::line::{ALLOWED, TAKES_A_VALUE};
 
 use crate::cli::{Cli, Command, WalkArgs};
 
@@ -29,37 +32,6 @@ pub struct Checked {
     /// How the walk is made, as clap read it, for the estimate.
     pub walk: WalkArgs,
 }
-
-/// The flags a job's command may carry, beside the account it names.
-const ALLOWED: &[&str] = &[
-    "--format",
-    "--no-interactive",
-    "--offline",
-    "--refresh",
-    "--limit",
-    "--max-pages",
-    "--max-age",
-    "--hide",
-    "--only",
-    "-y",
-    "--yes",
-    "--confirmed-via",
-    "--confirmed-for",
-    "--no-progress",
-    "--same-day",
-];
-
-/// Of [`ALLOWED`], the flags that take a value.
-const TAKES_A_VALUE: &[&str] = &[
-    "--format",
-    "--limit",
-    "--max-pages",
-    "--max-age",
-    "--hide",
-    "--only",
-    "--confirmed-via",
-    "--confirmed-for",
-];
 
 /// Checks `args`, a command line with no program name, as one a job may run.
 pub fn check(args: &[String]) -> Result<Checked, String> {
@@ -504,5 +476,94 @@ mod tests {
             snob_engine::jobs::show::eta(&seen, Some(&first), &[], now, super::walk_of).unwrap(),
             walking(&[(0, 0)], 1)
         );
+    }
+
+    #[test]
+    fn the_scan_command_the_engine_builds_is_one_a_job_takes() {
+        for target in [None, Some("someone".to_string())] {
+            let scan = snob_engine::jobs::scan::ScanJob { target };
+            let checked = check(&scan.command()).unwrap();
+            assert_eq!(checked.command, "scan");
+            assert_eq!(checked.args, scan.command());
+            assert_eq!(checked.target, scan.target);
+        }
+    }
+
+    #[test]
+    fn the_scan_job_s_query_is_the_one_its_command_line_reads() {
+        for target in [None, Some("someone".to_string())] {
+            let scan = snob_engine::jobs::scan::ScanJob { target };
+            let checked = check(&scan.command()).unwrap();
+            let read = crate::commands::common::query(&checked.typed, &checked.walk);
+            assert_eq!(format!("{:?}", scan.query()), format!("{read:?}"));
+        }
+    }
+
+    /// The same answer from the clap-free reader as from the check, for
+    /// every line the check takes: lines drawn from the allowed flags, their
+    /// values and accounts, by a generator seeded for the same lines each run.
+    #[test]
+    fn the_engine_and_the_command_line_read_every_job_line_alike() {
+        const COMMANDS: [&str; 7] = [
+            "followers",
+            "following",
+            "unfollowers",
+            "fans",
+            "friends",
+            "scan",
+            "mutuals",
+        ];
+        const TOKENS: [&str; 30] = [
+            "--format",
+            "json",
+            "--format=json",
+            "--format=csv",
+            "--no-interactive",
+            "--offline",
+            "--refresh",
+            "--limit",
+            "--limit=3",
+            "--max-pages",
+            "--max-pages=2",
+            "7",
+            "--max-age",
+            "6h",
+            "--max-age=2d",
+            "--hide",
+            "--hide=verified,no-pfp",
+            "--only=private",
+            "-y",
+            "--yes",
+            "--confirmed-via=chat",
+            "--confirmed-for",
+            "client 1",
+            "--no-progress",
+            "--same-day",
+            "someone",
+            "@other",
+            "--dry-run",
+            "--",
+            "-i",
+        ];
+        let mut seed: u64 = 0x005e_ed0f_11e5;
+        let mut next = |below: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below
+        };
+        let mut agreed = 0;
+        for _ in 0..2_000 {
+            let mut line = vec![COMMANDS[next(COMMANDS.len())].to_string()];
+            for _ in 0..next(7) {
+                line.push(TOKENS[next(TOKENS.len())].to_string());
+            }
+            let Ok(walk) = super::walk_of(&line) else {
+                continue;
+            };
+            assert_eq!(snob_engine::jobs::line::read(&line), Ok(walk), "{line:?}");
+            agreed += 1;
+        }
+        assert!(agreed > 200, "too few lines were taken: {agreed}");
     }
 }

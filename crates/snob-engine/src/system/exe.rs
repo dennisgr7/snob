@@ -1,11 +1,53 @@
-//! The path to the running binary that a configuration should name.
+//! The path to the running binary that a configuration should name, and the
+//! flags every process the engine starts takes.
+//!
+//! **Every process the engine starts takes [`globals`] first**: empty but in
+//! a test app, where they are its sandbox, so a `snob` the app starts reads
+//! and writes the test's files and keyring, never the person's.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Set by [`start_as`].
 static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+
+/// Set by [`start_with`].
+static GLOBALS: OnceLock<Vec<OsString>> = OnceLock::new();
+
+/// The flags every process the engine starts takes ahead of its command
+/// (the owner of the browsers, an automation's run, a scan's job). Set
+/// once, before any is started; the command line never sets them, as it
+/// passes its own.
+pub fn start_with(globals: Vec<OsString>) {
+    let _ = GLOBALS.set(globals);
+}
+
+/// What [`start_with`] set; empty unless it was.
+pub fn globals() -> Vec<OsString> {
+    GLOBALS.get().cloned().unwrap_or_default()
+}
+
+/// [`globals`], then `rest`: the command line of a process the engine starts.
+pub fn with_globals(rest: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
+    let mut args = globals();
+    args.extend(rest);
+    args
+}
+
+/// In a test build, logs `program` and `args` as a process this one starts,
+/// so a test can hold every one of them to its sandbox. Globals carry no
+/// secret, and the value after `--account` is a pk.
+pub fn told_of_start(program: &Path, args: &[OsString]) {
+    #[cfg(feature = "testing")]
+    tracing::info!(
+        program = %program.display(),
+        args = ?args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>(),
+        "started a process"
+    );
+    #[cfg(not(feature = "testing"))]
+    let _ = (program, args);
+}
 
 /// Makes `program` the binary the engine starts for its own processes (the
 /// owner of the browsers, a job's supervisor and walk, the updater, a tool
@@ -270,6 +312,21 @@ mod tests {
         // And one that leads nowhere at all, which no rule can judge.
         let gone = at("tmp/snob");
         assert_eq!(stable_exe(&gone, links(&table), Some(&path)), gone);
+    }
+
+    /// Set once and for the whole process: a second setting changes
+    /// nothing, and every command line the engine builds starts with them.
+    #[test]
+    fn the_globals_set_once_are_what_every_started_process_takes_first() {
+        let sandbox: Vec<OsString> = ["--sandbox-root", "/srv/test root"]
+            .map(OsString::from)
+            .to_vec();
+        start_with(sandbox.clone());
+        start_with(vec!["--elsewhere".into()]);
+        assert_eq!(globals(), sandbox);
+        let line = with_globals(["__browser-owner".into()]);
+        assert_eq!(line[..2], sandbox[..]);
+        assert_eq!(line[2], "__browser-owner");
     }
 
     #[test]

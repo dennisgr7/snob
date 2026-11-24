@@ -30,8 +30,10 @@ use tokio::sync::{mpsc, watch};
 
 use super::Shell;
 use crate::backend::{
-    Backend, Cursor, Listed, MOST_PICTURES, Person, Profile, Tiles, Unread, Walked,
+    Backend, Cursor, Listed, MOST_PICTURES, Narrow, Person, Profile, Scan, ScanSet, Tiles, Unread,
+    Walked,
 };
+use crate::state::filters::{self, Panel};
 use crate::state::flow::{Event, Named, Screen};
 use crate::state::people;
 use crate::state::profile::{self, Layout, PictureClick, Rect, Run, Showing, Side, Tab, Way, Zoom};
@@ -145,6 +147,8 @@ pub(crate) struct ProfilePage {
     pub highlights_since: Option<Instant>,
     /// The posts' own scroll in the split layout.
     pub scroll: ScrollHandle,
+    /// The card's own scroll in the split layout.
+    pub card_scroll: ScrollHandle,
     pub highlights: ScrollHandle,
     /// What opens the picture and what opens the options: where focus goes
     /// back when what they opened closes.
@@ -156,6 +160,9 @@ pub(crate) struct ProfilePage {
     /// What the page's scrolling left in sight where the picture was last
     /// drawn.
     pub picture_clip: Rc<Cell<Bounds<Pixels>>>,
+    /// Its scan stored, read again each time the page is shown: **nothing
+    /// is sent for it** (`Backend::scan_kept`).
+    pub scan: Option<Scan>,
 }
 
 impl ProfilePage {
@@ -208,6 +215,12 @@ pub struct PeopleList {
     pub menu: Option<ListMenu>,
     pub options_button: FocusHandle,
     pub options_drawn: Rc<Cell<Bounds<Pixels>>>,
+    /// What it is of a scan's results: its rows are a set of the scan
+    /// stored, **never read**, and its filters choose which.
+    pub results: Option<Results>,
+    /// A job of the account in use reads this list now: **it is not read
+    /// here**, and shows what is stored.
+    pub claimed: bool,
     /// Left, and kept in memory: it reads nothing.
     parked: bool,
     /// The address each row's picture was asked for at, this showing.
@@ -241,6 +254,55 @@ pub struct ListMenu {
     pub since: Instant,
 }
 
+/// A list that is a set of a scan stored: the set and subfilter chosen, the
+/// scan they are of, and its filters' controls. **Every set and count is
+/// the engine's** (`Backend::scan_kept`, `Backend::scan_set`), and nothing
+/// is sent for any of it.
+pub struct Results {
+    pub panel: Panel,
+    /// The scan stored, once it is read.
+    pub kept: Option<Scan>,
+    /// Whether the set chosen was answered with its rows: false when the
+    /// scan stored offers no crossing. None until it answers.
+    pub crossed: Option<bool>,
+    pub filters_button: FocusHandle,
+    pub close: FocusHandle,
+    /// Each set's choice, in [`ScanSet::ALL`]'s order, and each subfilter's,
+    /// in [`filters::narrows`]'s.
+    pub sets: Vec<FocusHandle>,
+    pub narrows: Vec<FocusHandle>,
+    /// What holds focus inside the filters while they are a sheet.
+    pub trap: FocusHandle,
+    /// Since when the subfilters shown are the chosen set's: they come in.
+    pub narrows_since: Instant,
+    /// Whether the filters were drawn beside the rows on the last frame, or
+    /// over them as a sheet.
+    pub docked: Rc<Cell<bool>>,
+    /// Whether a sheet of the filters was drawn on the last frame: **one
+    /// that comes without its button** (remembered open, or the room grown
+    /// short) takes focus to the set chosen, so nothing under it is reached.
+    pub sheet_drawn: Rc<Cell<bool>>,
+    /// The filters' own scroll.
+    pub scroll: ScrollHandle,
+    /// Whether filters were left open, for the next results shown.
+    remembered: Rc<Cell<bool>>,
+    /// Which read of the set is the last asked: an older answer is not shown.
+    asked: u64,
+}
+
+impl Results {
+    /// Whether the filters are open as a sheet over the rows.
+    pub fn is_a_sheet(&self) -> bool {
+        self.panel.open && !self.docked.get()
+    }
+
+    /// The focus of `set`'s choice.
+    pub fn set_focus(&self, set: ScanSet) -> Option<&FocusHandle> {
+        let at = ScanSet::ALL.iter().position(|one| *one == set)?;
+        self.sets.get(at)
+    }
+}
+
 impl PeopleList {
     fn new(
         owner: Named,
@@ -268,6 +330,8 @@ impl PeopleList {
             menu: None,
             options_button: cx.focus_handle(),
             options_drawn: Rc::default(),
+            results: None,
+            claimed: false,
             parked: false,
             tried: HashMap::new(),
             asking: HashSet::new(),
@@ -282,6 +346,249 @@ impl PeopleList {
             backend,
             shell,
         }
+    }
+
+    /// `set` of `owner`'s scan stored as `viewer` sees it, its filters open
+    /// as they were left: **read from what is stored, nothing sent**.
+    fn results(
+        owner: Named,
+        set: ScanSet,
+        viewer: Pk,
+        remembered: Rc<Cell<bool>>,
+        backend: Arc<dyn Backend>,
+        shell: WeakEntity<Shell>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut list = Self::new(owner, side_of(set), viewer, backend, shell, cx);
+        list.results = Some(Results {
+            panel: Panel::new(set, remembered.get()),
+            kept: None,
+            crossed: None,
+            filters_button: cx.focus_handle(),
+            close: cx.focus_handle(),
+            sets: ScanSet::ALL.iter().map(|_| cx.focus_handle()).collect(),
+            narrows: filters::narrows()
+                .iter()
+                .map(|_| cx.focus_handle())
+                .collect(),
+            trap: cx.focus_handle(),
+            narrows_since: Instant::now(),
+            docked: Rc::new(Cell::new(true)),
+            sheet_drawn: Rc::new(Cell::new(false)),
+            scroll: ScrollHandle::new(),
+            remembered,
+            asked: 0,
+        });
+        list
+    }
+
+    /// Shows `set` of the scan, and reads the scan stored and that set
+    /// again, **sending nothing**: what the results do each time they are
+    /// shown, so a scan made meanwhile, here or by the command line, is the
+    /// one shown.
+    fn show_the_scan(&mut self, set: ScanSet, cx: &mut Context<Self>) {
+        let Some(results) = &mut self.results else {
+            return;
+        };
+        let anew = results.panel.chosen.set != set;
+        if anew {
+            results.panel.chosen.set = set;
+            results.narrows_since = Instant::now();
+            self.side = side_of(set);
+        }
+        let kept = self.backend.scan_kept(self.owner.clone());
+        cx.spawn(async move |this, cx| {
+            let Ok(kept) = kept.await else {
+                return;
+            };
+            this.update(cx, |list, cx| {
+                if let Some(results) = &mut list.results {
+                    results.kept = kept;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        self.read_the_set(anew, cx);
+    }
+
+    /// Reads the rows of the set chosen under its subfilter, as the engine
+    /// crosses and filters them; from the top when `anew`, a set or a
+    /// subfilter just chosen.
+    fn read_the_set(&mut self, anew: bool, cx: &mut Context<Self>) {
+        let Some(results) = &mut self.results else {
+            return;
+        };
+        results.asked += 1;
+        let asked = results.asked;
+        let chosen = results.panel.chosen;
+        let rows = self
+            .backend
+            .scan_set(self.owner.clone(), chosen.set, chosen.narrow);
+        cx.spawn(async move |this, cx| {
+            let Ok(rows) = rows.await else {
+                return;
+            };
+            this.update(cx, |list, cx| list.set_came(asked, rows, anew, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// The rows of the read `asked` came: they replace those shown, what
+    /// was chosen staying chosen.
+    fn set_came(&mut self, asked: u64, rows: Option<Listed>, anew: bool, cx: &mut Context<Self>) {
+        let Some(results) = &mut self.results else {
+            return;
+        };
+        if results.asked != asked {
+            return;
+        }
+        results.crossed = Some(rows.is_some());
+        let listed = rows.unwrap_or_else(|| Listed {
+            people: Vec::new(),
+            whole: false,
+            taken_at: Epoch::new(0),
+            limited: None,
+        });
+        if anew {
+            let state = self.scroll.0.borrow();
+            state
+                .base_handle
+                .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)));
+        }
+        let came = listed.people.len();
+        self.selection.keep_among(
+            listed
+                .people
+                .iter()
+                .map(|person| person.named.pk)
+                .collect::<Vec<_>>(),
+        );
+        self.answered = Some(answered_of(&listed));
+        self.people = listed.people;
+        self.arrived = vec![(came, Instant::now())];
+        self.copied = None;
+        self.take_the_pictures();
+        cx.notify();
+        self.look_for_pictures(cx);
+    }
+
+    /// Chooses `set` in the filters, when the scan offers it, its
+    /// subfilter kept: **a sheet closes**, focus back on its button.
+    /// Whether it was chosen.
+    pub fn choose_the_set(
+        &mut self,
+        set: ScanSet,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(results) = &mut self.results else {
+            return false;
+        };
+        let Some(kept) = results.kept.as_ref() else {
+            return false;
+        };
+        let was = results.panel.chosen.set;
+        if !results.panel.choose(set, kept) {
+            return false;
+        }
+        tracing::info!(action = "choose_set", set = set.as_str(), "action");
+        let sheet = results.is_a_sheet();
+        if was != set {
+            results.narrows_since = Instant::now();
+            self.side = side_of(set);
+            self.read_the_set(true, cx);
+        }
+        if sheet {
+            self.put_the_sheet_away(window, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Narrows the set chosen to `narrow`, or with none shows all of it: a
+    /// sheet closes, focus back on its button.
+    pub fn narrow_the_set(
+        &mut self,
+        narrow: Option<Narrow>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(results) = &mut self.results else {
+            return;
+        };
+        tracing::info!(
+            action = "narrow_set",
+            narrow = narrow.map_or("all", Narrow::as_str),
+            "action"
+        );
+        let sheet = results.is_a_sheet();
+        if results.panel.chosen.narrow != narrow {
+            results.panel.narrow(narrow);
+            self.read_the_set(true, cx);
+        }
+        if sheet {
+            self.put_the_sheet_away(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens the filters, focus on the set chosen, or closes them, focus
+    /// back on their button; remembered for the next results shown.
+    pub fn toggle_the_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(results) = &mut self.results else {
+            return;
+        };
+        if results.panel.open {
+            self.close_the_filters(window, cx);
+            return;
+        }
+        tracing::info!(action = "open_filters", "action");
+        results.panel.toggle();
+        // From their top, where the set chosen is in sight.
+        results
+            .scroll
+            .set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)));
+        results.remembered.set(true);
+        self.backend.remember_filters_open(true);
+        if let Some(focus) = results.set_focus(results.panel.chosen.set) {
+            window.focus(focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Closes the filters, focus back on their button: whether they were
+    /// open.
+    pub fn close_the_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(results) = &mut self.results else {
+            return false;
+        };
+        if !results.panel.open {
+            return false;
+        }
+        results.panel.toggle();
+        results.remembered.set(false);
+        self.backend.remember_filters_open(false);
+        window.focus(&results.filters_button, cx);
+        cx.notify();
+        true
+    }
+
+    /// Closes the filters' sheet on a choice, focus back on their button:
+    /// **they are still remembered open**, since the person never closed
+    /// them, as a choice in them docked leaves them.
+    fn put_the_sheet_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(results) = &mut self.results else {
+            return;
+        };
+        if !results.panel.open {
+            return;
+        }
+        results.panel.toggle();
+        window.focus(&results.filters_button, cx);
+        cx.notify();
     }
 
     /// When the row at `at` came.
@@ -537,6 +844,13 @@ impl PeopleList {
         cx.notify();
     }
 
+    /// Stops its read, which ends with what it read so far: a scan of its
+    /// account's lists is about to start.
+    pub(super) fn stop_the_read(&mut self, cx: &mut Context<Self>) {
+        self.stop.cancel();
+        cx.notify();
+    }
+
     /// Left, and kept in memory: its read and its pictures stop, its menu
     /// closes; its rows, scroll and choice stay.
     fn park(&mut self) {
@@ -635,11 +949,13 @@ impl PeopleList {
         cx.notify();
     }
 
-    /// Closes what of it is open, its options first, then the choosing:
-    /// whether anything was.
+    /// Closes what of it is open, its options first, then its filters,
+    /// then the choosing: whether anything was.
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.menu.is_some() {
             self.close_the_menu(window, cx);
+        } else if self.close_the_filters(window, cx) {
+            // Closed, focus back on their button.
         } else if self.selection.choosing() {
             self.stop_choosing(window, cx);
         } else {
@@ -665,6 +981,14 @@ impl Drop for PeopleList {
         if let Some(stop) = &self.picture_stop {
             stop.cancel();
         }
+    }
+}
+
+/// The list a scan's set is of, whose rows it keeps the order of.
+pub(crate) fn side_of(set: ScanSet) -> Side {
+    match set.base() {
+        snob_core::model::ListKind::Followers => Side::Followers,
+        snob_core::model::ListKind::Following => Side::Following,
     }
 }
 
@@ -804,6 +1128,14 @@ pub(crate) struct Pages {
     /// The list another account's yes was just given for: **the one list
     /// of another account that may be read when it is shown next**.
     pub consented: Option<(Pk, Side)>,
+    /// The scans' results the way back holds, by whose scan they are, and
+    /// those left, kept in memory as lists are: **none of them reads**.
+    pub results: HashMap<Pk, Entity<PeopleList>>,
+    pub parked_results: people::Parked<Pk>,
+    pub parked_result_lists: HashMap<Pk, Entity<PeopleList>>,
+    /// Whether a scan's results' filters were left open, which the next
+    /// results shown open as (`Loaded::filters_open`).
+    pub filters_open: Rc<Cell<bool>>,
 }
 
 impl Shell {
@@ -880,10 +1212,24 @@ impl Shell {
             kept
         });
         self.park_the_lists(left, cx);
-        for list in self.pages.lists.values() {
+        let mut left = Vec::new();
+        self.pages.results.retain(|pk, list| {
+            let kept = held
+                .iter()
+                .any(|screen| matches!(screen, Screen::Scan { owner, .. } if owner.pk == *pk));
+            if !kept {
+                left.push((*pk, list.clone()));
+            }
+            kept
+        });
+        self.park_the_results(left, cx);
+        for list in self.pages.lists.values().chain(self.pages.results.values()) {
             list.update(cx, |list, _| list.menu = None);
         }
         let consented = self.pages.consented.take();
+        // A scan's question is the profile's it was asked on.
+        self.scans.asking = None;
+        self.scans.counting = None;
         self.pages.popup = None;
         self.pages.viewer = None;
         self.pages.leaving = None;
@@ -891,20 +1237,37 @@ impl Shell {
         match self.shown.clone() {
             Screen::Profile(who) if !self.pages.profiles.contains_key(&who.pk) => {
                 self.read_the_profile(who, window, cx);
+                self.find_the_scan(window, cx);
             }
+            // Shown again: its scan stored is read again, what a scan made
+            // meanwhile changes, and which job goes, which another front
+            // may have started.
+            Screen::Profile(who) => {
+                self.read_the_scan_kept(who, cx);
+                self.find_the_scan(window, cx);
+            }
+            Screen::Scan { owner, set } => self.show_the_results(owner, set, cx),
+            // Home lists the scans stored, read again each time it is shown.
+            Screen::Home => self.find_the_scan(window, cx),
             Screen::People { owner, side } if !self.pages.lists.contains_key(&(owner.pk, side)) => {
+                // Which job goes is read again, which another front may
+                // have started since: the list asks again before it reads.
+                self.find_the_scan(window, cx);
                 // **Another account's list is read only right after its
                 // yes**: shown again any other way, it shows what is kept.
-                let may_read = consented == Some((owner.pk, side))
-                    || self
-                        .active()
-                        .is_some_and(|viewer| !profile::asks_first(owner.pk, viewer.named.pk));
+                // **Nor a list a job reads now**: it shows what is stored.
+                let claimed = self.claims(owner.pk, side);
+                let may_read = !claimed
+                    && (consented == Some((owner.pk, side))
+                        || self
+                            .active()
+                            .is_some_and(|viewer| !profile::asks_first(owner.pk, viewer.named.pk)));
                 self.pages.detached.retain(|list| list.upgrade().is_some());
                 let going = self.pages.detached.iter().find_map(|list| {
                     let list = list.upgrade()?;
                     let same = {
                         let read = list.read(cx);
-                        read.owner.pk == owner.pk && read.side == side
+                        read.results.is_none() && read.owner.pk == owner.pk && read.side == side
                     };
                     same.then_some(list)
                 });
@@ -922,12 +1285,20 @@ impl Shell {
                     }
                     (None, Some(list)) => {
                         self.pages.lists.insert(key, list.clone());
-                        list.update(cx, |list, cx| list.unpark(cx));
+                        list.update(cx, |list, cx| {
+                            list.claimed = claimed;
+                            list.unpark(cx);
+                        });
                         if may_read {
                             self.read_the_rows(&list, window, cx);
                         }
                     }
-                    (None, None) => self.open_the_list(owner, side, may_read, window, cx),
+                    (None, None) => {
+                        self.open_the_list(owner, side, may_read, window, cx);
+                        if let Some(list) = self.pages.lists.get(&key) {
+                            list.update(cx, |list, _| list.claimed = claimed);
+                        }
+                    }
                 }
             }
             _ => {}
@@ -967,14 +1338,17 @@ impl Shell {
                 shown_since: now,
                 highlights_since: None,
                 scroll: ScrollHandle::new(),
+                card_scroll: ScrollHandle::new(),
                 highlights: ScrollHandle::new(),
                 picture_button: cx.focus_handle(),
                 options_button: cx.focus_handle(),
                 picture_drawn: Rc::default(),
                 options_drawn: Rc::default(),
                 picture_clip: Rc::default(),
+                scan: None,
             },
         );
+        self.read_the_scan_kept(who.clone(), cx);
         let pk = who.pk;
         let kept = self.backend.profile_kept(who.clone());
         let kept_tabs: Vec<_> = Tab::ALL
@@ -1427,7 +1801,7 @@ impl Shell {
 
     /// The profile shown scrolls its posts on its own: in the split layout.
     pub(super) fn a_page_scrolls_itself(&self) -> bool {
-        matches!(self.shown, Screen::People { .. })
+        matches!(self.shown, Screen::People { .. } | Screen::Scan { .. })
             || (matches!(self.shown, Screen::Profile(_)) && self.pages.layout == Layout::Split)
     }
 
@@ -1896,6 +2270,26 @@ impl Shell {
         if profile.visible == Some(false) {
             return;
         }
+        // **After a scan of one moment, its counters open its sets**, read
+        // from what is stored: nothing is sent, nothing is asked.
+        let scanned = self
+            .profile_page()
+            .is_some_and(|page| crate::state::scan::crossings_shown(page.scan.as_ref()));
+        if scanned {
+            let set = match side {
+                Side::Followers => ScanSet::Followers,
+                Side::Following => ScanSet::Following,
+            };
+            self.happened(
+                Event::OpenSet {
+                    owner: profile.named,
+                    set,
+                },
+                window,
+                cx,
+            );
+            return;
+        }
         if profile::asks_first(profile.named.pk, viewer) {
             let from = window.focused(cx);
             let (focus, cancel) = (cx.focus_handle(), cx.focus_handle());
@@ -1963,6 +2357,7 @@ impl Shell {
             return;
         };
         let (backend, shell) = (self.backend.clone(), cx.entity().downgrade());
+        let pk = owner.pk;
         let list = cx.new(|cx| PeopleList::new(owner.clone(), side, viewer, backend, shell, cx));
         self.pages.lists.insert((owner.pk, side), list.clone());
         let kept = self.backend.list_kept(owner, side);
@@ -1981,7 +2376,15 @@ impl Shell {
                     .any(|held| held.entity_id() == list.entity_id());
                 // Shown again meanwhile, it may already be read.
                 let unread = list.read(cx).read_id == 0;
-                if may_read && shown && unread {
+                // A job found reading it since it opened keeps it unread.
+                let claimed = this.claims(pk, side);
+                if claimed {
+                    list.update(cx, |list, cx| {
+                        list.claimed = true;
+                        cx.notify();
+                    });
+                }
+                if may_read && shown && unread && !claimed {
                     this.read_the_rows(&list, window, cx);
                 }
             })
@@ -2118,7 +2521,114 @@ impl Shell {
     pub(crate) fn people_list(&self) -> Option<Entity<PeopleList>> {
         match &self.shown {
             Screen::People { owner, side } => self.pages.lists.get(&(owner.pk, *side)).cloned(),
+            Screen::Scan { owner, .. } => self.pages.results.get(&owner.pk).cloned(),
             _ => None,
+        }
+    }
+
+    /// Reads `who`'s scan stored for its profile page: **nothing is sent**.
+    pub(super) fn read_the_scan_kept(&mut self, who: Named, cx: &mut Context<Self>) {
+        let pk = who.pk;
+        let reading = self.backend.scan_kept(who);
+        cx.spawn(async move |this, cx| {
+            let Ok(kept) = reading.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if let Some(page) = this.pages.profiles.get_mut(&pk)
+                    && page.scan != kept
+                {
+                    page.scan = kept;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The results of `owner`'s scan shown on `set`: those the way back
+    /// holds, or kept in memory, or new; read again from what is stored
+    /// each time, **nothing sent**.
+    pub(super) fn show_the_results(&mut self, owner: Named, set: ScanSet, cx: &mut Context<Self>) {
+        let Some(viewer) = self.active().map(|account| account.named.pk) else {
+            return;
+        };
+        let key = owner.pk;
+        let list = match self.pages.results.get(&key).cloned() {
+            Some(list) => list,
+            None => {
+                let parked = self
+                    .pages
+                    .parked_results
+                    .take(&key)
+                    .then(|| self.pages.parked_result_lists.remove(&key))
+                    .flatten();
+                let list = match parked {
+                    Some(list) => {
+                        list.update(cx, |list, cx| list.unpark(cx));
+                        list
+                    }
+                    None => {
+                        let (backend, shell) = (self.backend.clone(), cx.entity().downgrade());
+                        let open = Rc::clone(&self.pages.filters_open);
+                        cx.new(|cx| {
+                            PeopleList::results(owner, set, viewer, open, backend, shell, cx)
+                        })
+                    }
+                };
+                self.pages.results.insert(key, list.clone());
+                list
+            }
+        };
+        list.update(cx, |list, cx| list.show_the_scan(set, cx));
+    }
+
+    /// Keeps the results `left` in memory, to be shown again at once as
+    /// they were: the newest [`people::PARKED_AT_MOST`] of the account in
+    /// use. Results in a window of their own are that window's.
+    fn park_the_results(&mut self, left: Vec<(Pk, Entity<PeopleList>)>, cx: &mut App) {
+        let viewer = self.active().map(|account| account.named.pk);
+        for (key, list) in left {
+            let (alone, theirs) = {
+                let read = list.read(cx);
+                (read.window.is_some(), Some(read.viewer) == viewer)
+            };
+            if alone || !theirs {
+                continue;
+            }
+            list.update(cx, |list, _| list.park());
+            for gone in self.pages.parked_results.park(key) {
+                self.pages.parked_result_lists.remove(&gone);
+            }
+            self.pages.parked_result_lists.insert(key, list);
+        }
+        let lists = &self.pages.parked_result_lists;
+        let others = self.pages.parked_results.let_go(|key| {
+            lists
+                .get(key)
+                .is_some_and(|list| Some(list.read(cx).viewer) == viewer)
+        });
+        for gone in others {
+            self.pages.parked_result_lists.remove(&gone);
+        }
+    }
+
+    /// Chooses `set` in the filters of the results shown: **in place, with
+    /// no step**, which a step back to them shows again (`Flow::retarget`).
+    pub(crate) fn choose_a_set(
+        &mut self,
+        set: ScanSet,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(list) = self.people_list() else {
+            return;
+        };
+        let chosen = list.update(cx, |list, cx| list.choose_the_set(set, window, cx));
+        if chosen && self.flow.retarget(set) && matches!(self.shown, Screen::Scan { .. }) {
+            self.shown = self.flow.screen().clone();
+            cx.notify();
         }
     }
 
@@ -2131,7 +2641,8 @@ impl Shell {
         list.update(cx, |list, _| list.menu = None);
         let main = window.window_handle();
         let shell = cx.entity().downgrade();
-        let opened = crate::ui::detached::open(list.clone(), shell, main, cx);
+        let system = Rc::clone(&self.system);
+        let opened = crate::ui::detached::open(list.clone(), shell, main, system, cx);
         match opened {
             Ok(handle) => {
                 list.update(cx, |list, _| list.window = Some(handle));
@@ -2160,6 +2671,8 @@ impl Shell {
             self.close_the_picture(window, cx);
         } else if self.pages.about.is_some() {
             self.close_about_the_account(window, cx);
+        } else if self.scans.asking.is_some() {
+            self.keep_from_scanning(window, cx);
         } else if self.pages.asking.is_some() {
             self.keep_the_list_closed(window, cx);
         } else if self.pages.popup.is_some() {
@@ -2177,11 +2690,13 @@ impl Shell {
     pub(super) fn a_page_overlay_is_open(&self, cx: &App) -> bool {
         self.pages.viewer.is_some()
             || self.pages.asking.is_some()
+            || self.scans.asking.is_some()
             || self.pages.popup.is_some()
             || self.pages.about.is_some()
-            || self
-                .people_list()
-                .is_some_and(|list| list.read(cx).menu.is_some())
+            || self.people_list().is_some_and(|list| {
+                let read = list.read(cx);
+                read.menu.is_some() || read.results.as_ref().is_some_and(Results::is_a_sheet)
+            })
     }
 }
 

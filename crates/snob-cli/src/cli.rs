@@ -544,6 +544,20 @@ pub enum Command {
     )]
     Snapshots(SnapshotsArgs),
 
+    /// Every account whose lists are stored here, crossed as a scan
+    #[command(
+        after_help = "Reads only what is stored, and sends nothing to Instagram, so it \
+                      answers in a cooldown too. One row per account with a list read \
+                      whole here, yours first, then the newest: when its lists were read, \
+                      and when the two were read at one moment (a scan), how many \
+                      followers, following, friends, fans and accounts not following back \
+                      it had, with your own follows and unfollows since standing. What \
+                      moved is between that scan and the one before it, never a list read \
+                      alone, and a later walk of a list that stopped short is said beside \
+                      it. \"snob scan\" makes a scan of your account, or of another one."
+    )]
+    Scans(ScansArgs),
+
     /// Accounts you follow that do not follow you back, or another account's
     Unfollowers(ListArgs),
 
@@ -1400,6 +1414,12 @@ pub struct SnapshotsArgs {
     #[arg(long, value_enum)]
     pub list: Option<ListChoice>,
 
+    #[command(flatten)]
+    pub output: OutputArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct ScansArgs {
     #[command(flatten)]
     pub output: OutputArgs,
 }

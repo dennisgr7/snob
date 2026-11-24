@@ -69,7 +69,7 @@ fn signing_one_account_out_is_a_line_the_command_line_takes() {
 }
 
 #[test]
-fn the_stored_captures_and_their_changes_are_lines_the_command_line_takes() {
+fn the_stored_captures_their_changes_and_the_scans_are_lines_the_command_line_takes() {
     for (tool, args) in [
         (
             "snob_snapshots",
@@ -81,6 +81,8 @@ fn the_stored_captures_and_their_changes_are_lines_the_command_line_takes() {
         ),
         ("snob_changes", json!({"since": "7d"})),
         ("snob_changes", json!({"since": "2026-11-01"})),
+        ("snob_scans", json!({})),
+        ("snob_scans", json!({"offset": 40})),
     ] {
         taken(planned(tool, args).args);
     }
@@ -162,6 +164,10 @@ fn a_scan_and_an_aged_list_are_lines_the_command_line_and_a_job_take() {
         ("snob_scan", json!({"account": "x", "max_age": "6h"})),
         ("snob_scan", json!({"account": "x", "mode": "stored"})),
         ("snob_scan", json!({"account": "x", "dry_run": true})),
+        (
+            "snob_scan",
+            json!({"account": "x", "mode": "stored", "hide": ["private"]}),
+        ),
         ("snob_list", json!({"list": "fans", "max_age": "2d"})),
         (
             "snob_list",
@@ -177,6 +183,10 @@ fn a_scan_and_an_aged_list_are_lines_the_command_line_and_a_job_take() {
             json!({"account": "someone", "max_age": "6h", "max_pages": 3}),
         ),
         ("snob_scan", json!({})),
+        (
+            "snob_scan",
+            json!({"hide": ["verified", "no_pfp"], "only": ["private"]}),
+        ),
         ("snob_list", json!({"list": "fans", "max_age": "6h"})),
     ] {
         let walk = planned(tool, args.clone());
@@ -186,6 +196,12 @@ fn a_scan_and_an_aged_list_are_lines_the_command_line_and_a_job_take() {
         let after = line.iter().position(|arg| arg == "--").unwrap();
         let checked = snob_cli::jobs::argv::check(&line[after + 1..]);
         assert!(checked.is_ok(), "{tool} {args}: {:?}", checked.err());
+        // And the engine's clap-free reader reads it as the check does.
+        assert_eq!(
+            snob_engine::jobs::line::read(&line[after + 1..]),
+            snob_cli::jobs::argv::walk_of(&line[after + 1..]),
+            "{tool} {args}"
+        );
         // And the check that runs before the person is asked.
         let ahead = walk.check_line();
         let after = ahead.iter().position(|arg| arg == "--").unwrap();

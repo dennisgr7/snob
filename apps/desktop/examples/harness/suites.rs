@@ -98,7 +98,48 @@ fn test_build() -> anyhow::Result<PathBuf> {
     if !exe.is_file() {
         bail!("no app at {}", exe.display());
     }
+    snob_beside(&exe)?;
     Ok(exe)
+}
+
+/// The command line's test build, built now in the repository's workspace
+/// and put beside the app `exe`: **a scan is its job**, which the engine
+/// starts as the `snob` beside the app (`front::snob_beside_the_app`), in
+/// the app's sandbox (`exe::start_with`).
+fn snob_beside(exe: &Path) -> anyhow::Result<()> {
+    println!("building the test build of the command line...");
+    let repository = app_dir()
+        .parent()
+        .and_then(Path::parent)
+        .context("the app is not in the repository")?
+        .to_path_buf();
+    let built = Command::new(env!("CARGO"))
+        .args(["build", "-p", "snob-cli", "--all-features", "--locked"])
+        .current_dir(&repository)
+        .status()
+        .context("running cargo")?;
+    if !built.success() {
+        bail!("the test build of the command line does not build");
+    }
+    let name = format!("snob{}", std::env::consts::EXE_SUFFIX);
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| repository.join("target"), PathBuf::from);
+    let from = target.join("debug").join(&name);
+    let to = exe.with_file_name(&name);
+    if from == to {
+        return Ok(());
+    }
+    let same = |a: &Path, b: &Path| {
+        let (Ok(a), Ok(b)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+            return false;
+        };
+        a.len() == b.len() && a.modified().ok() <= b.modified().ok()
+    };
+    if !same(&from, &to) {
+        std::fs::copy(&from, &to)
+            .with_context(|| format!("putting {} beside the app", from.display()))?;
+    }
+    Ok(())
 }
 
 /// A scenario's own corner of `out`.
@@ -121,9 +162,8 @@ fn stage<'a>(lab: &'a Lab, out: &Path, name: &str, start: Start) -> anyhow::Resu
 async fn run_scenario(suite: &'static str, lab: &Lab, out: &Path, scenario: &Scenario) -> Outcome {
     let since = Instant::now();
     let start = Start {
-        instagram: Some(lab.instagram.clone()),
         reduce_motion: true,
-        ..Start::default()
+        ..lab.start()
     };
     let mut stage = match stage(lab, out, scenario.name, start) {
         Ok(stage) => stage,
@@ -258,7 +298,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 39] = [
+const SCREENS: [&str; 51] = [
     "start",
     "paste",
     "failed",
@@ -287,15 +327,27 @@ const SCREENS: [&str; 39] = [
     "automation-schedule-advanced",
     "automation-leave",
     "profile",
+    "profile-scrolled",
     "profile-split",
     "profile-options",
     "profile-about",
     "viewer",
     "people",
+    "people-scrolled",
     "people-options",
     "people-selecting",
     "list-question",
     "people-theirs",
+    "people-filters",
+    "people-filters-narrowed",
+    "scan-question",
+    "profile-scanning",
+    "profile-scan-resting",
+    "profile-scan-day",
+    "profile-scanned",
+    "scan-question-theirs",
+    "people-incomplete",
+    "home-scans",
     "automation-suggestions",
     "paste-browsers",
 ];
@@ -542,8 +594,17 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 .await?;
             pictures_settled(stage).await;
         }
+        "profile-scrolled" => {
+            // The page turned under the band where it is taller than the
+            // window (twice the text): its top fades into the band, but
+            // with more contrast.
+            let app = stage.app()?;
+            turned(app, "panel", PROFILE_TURN).await?;
+        }
         "profile-split" => {
-            stage.app()?.click("profile-layout").await?;
+            let app = stage.app()?;
+            turned(app, "panel", 0.0).await?;
+            app.click("profile-layout").await?;
         }
         "profile-options" => {
             // Under its button, in the split layout.
@@ -598,8 +659,15 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             .await?;
             pictures_settled(stage).await;
         }
+        "people-scrolled" => {
+            // Turned to the middle of the list: both its edges fade, but
+            // with more contrast.
+            let app = stage.app()?;
+            turned(app, "people-list", PEOPLE_TURN).await?;
+        }
         "people-options" => {
             let app = stage.app()?;
+            turned(app, "people-list", 0.0).await?;
             app.click("people-options").await?;
             app.until("the list's options", |seen| {
                 node(seen, "people-menu").is_ok()
@@ -666,6 +734,204 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("list-question-confirm").await?;
             app.until("their followers read again", |seen| {
                 scenarios::list_read(seen) && node(seen, "person-standing#0").is_ok()
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
+        "people-filters" => {
+            // The own profile, its following read: with its followers
+            // read a few minutes before, a pair of one moment, so its
+            // counters open the scan's sets, read from what is stored. The
+            // filters open beside the rows, on the fans.
+            let app = stage.app()?;
+            app.click("account").await?;
+            app.click("menu-profile").await?;
+            app.until("the own profile read", scenarios::profile_read)
+                .await?;
+            app.click("profile-following").await?;
+            app.until("the own following read", scenarios::list_read)
+                .await?;
+            app.click("band-back").await?;
+            app.until("the own profile read", scenarios::profile_read)
+                .await?;
+            app.click("profile-followers").await?;
+            app.until("the scan's followers", scenarios::results_shown)
+                .await?;
+            app.click("people-filters").await?;
+            app.click("people-set#3").await?;
+            app.until("the fans", |seen| {
+                scenarios::results_shown(seen)
+                    && label(seen, "title").is_ok_and(|title| title == "Your fans")
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
+        "people-filters-narrowed" => {
+            // Narrowed to the public accounts among them.
+            let app = stage.app()?;
+            app.click("people-narrow#3").await?;
+            app.until("the fans narrowed", |seen| {
+                label(seen, "people-progress").is_ok_and(|said| said.contains("shown: Public"))
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
+        "scan-question" => {
+            // Back on the own profile, its lists a pair of one moment: the
+            // scan's question, its cost read and nothing sent.
+            let app = stage.app()?;
+            app.click("band-back").await?;
+            app.until("the own profile read", |seen| {
+                scenarios::profile_read(seen) && node(seen, "profile-friends").is_ok()
+            })
+            .await?;
+            app.click("profile-scan").await?;
+            app.until("the scan's question", |seen| {
+                node(seen, "scan-question-confirm").is_ok()
+            })
+            .await?;
+        }
+        "profile-scanning" => {
+            // No to the question; a scan of the own lists going, as its
+            // job's files say, found when the profile is shown again.
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the question gone", |seen| {
+                node(seen, "scan-question").is_err()
+            })
+            .await?;
+            seed_a_scan(&stage.root)?;
+            let app = stage.app()?;
+            app.click("rail-home").await?;
+            app.until_screen("home").await?;
+            app.click("account").await?;
+            app.click("menu-profile").await?;
+            app.until("the scan going", |seen| {
+                scenarios::profile_read(seen)
+                    && node(seen, "profile-scan-stop").is_ok()
+                    && label(seen, "profile-scan-said")
+                        .is_ok_and(|said| said.starts_with("Reading the followers"))
+            })
+            .await?;
+        }
+        "profile-scan-resting" => {
+            // The seeded scan rests between two sittings, ten minutes.
+            let now = scan_clock(stage);
+            say_in_the_seeded_scan(serde_json::json!({
+                "at": now * 1_000, "event": "page", "page": 1,
+                "accounts": 12, "of": 25, "list": "followers",
+                "rest_until": (now + 600) * 1_000,
+            }))?;
+            let app = stage.app()?;
+            app.until("the scan resting", |seen| {
+                label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Resting"))
+            })
+            .await?;
+        }
+        "profile-scan-day" => {
+            // Then waits for the day's accounts, until the next morning.
+            say_in_the_seeded_scan(serde_json::json!({
+                "at": scan_clock(stage) * 1_000, "event": "waiting", "kind": "day",
+                "seconds": 20 * 3_600, "list": "followers", "accounts": 12, "of": 25,
+                "page": 1,
+            }))?;
+            let app = stage.app()?;
+            app.until("the scan waiting for the day", |seen| {
+                label(seen, "profile-scan-said")
+                    .is_ok_and(|said| said.starts_with("Waiting for the day"))
+            })
+            .await?;
+        }
+        "profile-scanned" => {
+            // Its job ended whole: the line says when the lists were read,
+            // and every count opens the scan's sets.
+            end_the_seeded_scan()?;
+            let app = stage.app()?;
+            app.until("the scan ended", |seen| {
+                node(seen, "profile-scan-stop").is_err()
+                    && label(seen, "profile-scan-said")
+                        .is_ok_and(|said| said.starts_with("Last scan"))
+            })
+            .await?;
+        }
+        "scan-question-theirs" => {
+            // Another account's profile, opened from the own scan's
+            // following: its scan's question, which asks its consent first,
+            // its cost read and nothing sent.
+            let app = stage.app()?;
+            app.click("profile-following").await?;
+            app.until("the scan's following", scenarios::results_shown)
+                .await?;
+            app.click("person#0").await?;
+            app.until_screen("profile").await?;
+            app.until("their profile read", scenarios::profile_read)
+                .await?;
+            app.click("profile-scan").await?;
+            app.until("their scan's question", |seen| {
+                node(seen, "scan-question-confirm").is_ok()
+                    && label(seen, "scan-question").is_ok_and(|title| title.starts_with("Scan @"))
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
+        "people-incomplete" => {
+            // No to the question; the own scan made again, its following
+            // shown only in part by Instagram: the fans of the whole scan
+            // before, dated, beside why the later read did not finish.
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the question gone", |seen| {
+                node(seen, "scan-question").is_err()
+            })
+            .await?;
+            // One more followed moves the counter, so the scan walks the
+            // following, which Instagram then shows only in part.
+            stage.lab.world.person(world::SOMEONE, |someone| {
+                someone.following.push(INCOMPLETE_ONE);
+            });
+            stage.lab.world.cap_list(world::SOMEONE, "following");
+            let app = stage.app()?;
+            app.click("account").await?;
+            app.click("menu-profile").await?;
+            // Left the profile it was on, another account's, for the own.
+            app.until("the own profile read", |seen| {
+                scenarios::profile_read(seen)
+                    && label(seen, "title").is_ok_and(|title| title.contains("@someone"))
+            })
+            .await?;
+            app.click("profile-scan").await?;
+            app.until("the scan's question", |seen| {
+                node(seen, "scan-question-confirm").is_ok()
+            })
+            .await?;
+            app.click("scan-question-confirm").await?;
+            app.until("the scan cut short", |seen| {
+                node(seen, "profile-scan-stop").is_err()
+                    && label(seen, "profile-scan-said")
+                        .is_ok_and(|said| said.contains("only part of the following"))
+            })
+            .await?;
+            app.click("profile-fans").await?;
+            app.until("the fans, a later read short", |seen| {
+                seen.screen == "scan"
+                    && label(seen, "people-progress")
+                        .is_ok_and(|said| said.contains("did not finish"))
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
+        "home-scans" => {
+            // Home: the own scan first, with its counts, then the other
+            // accounts whose lists were read here, from what is stored.
+            stage.lab.world.uncap_list(world::SOMEONE, "following");
+            stage.lab.world.person(world::SOMEONE, |someone| {
+                someone.following.retain(|pk| *pk != INCOMPLETE_ONE);
+            });
+            let app = stage.app()?;
+            app.click("rail-home").await?;
+            app.until("the scans on Home", |seen| {
+                label(seen, "home-scan#0").is_ok_and(|said| said.contains("Last scan"))
+                    && node(seen, "home-others").is_ok()
             })
             .await?;
             pictures_settled(stage).await;
@@ -743,6 +1009,109 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
     }
     // Whatever moves has come to rest.
     tokio::time::sleep(Duration::from_millis(350)).await;
+    Ok(())
+}
+
+/// The scan the pictures show going: its job's directory, written as its
+/// supervisor writes one, and its lock, held here until it is ended.
+static SEEDED: std::sync::Mutex<Option<(PathBuf, std::fs::File)>> = std::sync::Mutex::new(None);
+
+/// A scan of the own lists of the account in use going: a page of its
+/// followers read, said in its log. **No job runs**: what goes on is
+/// written down here, so a picture is the same on every run.
+fn seed_a_scan(root: &Path) -> anyhow::Result<()> {
+    use snob_engine::jobs;
+    let paths = snob_store::paths::AppPaths::rooted_at(root);
+    let account = paths.account(snob_core::Pk::new(world::SOMEONE));
+    let now = snob_core::clock::now_ms().get();
+    let id = jobs::id::new(u64::try_from(now)?)?;
+    let dir = account.job_dir(&id);
+    snob_store::paths::create_private_dir(&dir)?;
+    let job = jobs::Job {
+        schema: jobs::SCHEMA,
+        id: id.to_string(),
+        created_at: now,
+        viewer_pk: account.pk(),
+        tool: None,
+        arguments: serde_json::Value::Null,
+        argv: ["scan", "--format", "json"].map(String::from).to_vec(),
+        globals: Vec::new(),
+        estimate: None,
+        detached: Some(jobs::Detached::LeftJob),
+        started_by: Some("the harness".into()),
+        max_wait_seconds: None,
+    };
+    jobs::write(&dir, "job.json", &job)?;
+    let page = serde_json::json!({ "progress": {
+        "at": now, "event": "page", "page": 1, "accounts": 12, "of": 25, "list": "followers",
+    }});
+    std::fs::write(jobs::file(&dir, "err.log"), format!("{page}\n"))?;
+    let lock = snob_store::paths::try_lock_file(&jobs::file(&dir, "lock"))?
+        .context("the seeded scan's lock is held")?;
+    *SEEDED
+        .lock()
+        .map_err(|_| anyhow::anyhow!("the seeded scan poisoned"))? = Some((dir, lock));
+    Ok(())
+}
+
+/// The account `someone` follows for the picture of a later read cut
+/// short, and no longer after it.
+const INCOMPLETE_ONE: u64 = world::FIRST_USER + 20;
+
+/// The moment the app reads a scan's progress against: the one a test build
+/// told `--fixed-storage` says every list was read at, else now.
+fn scan_clock(stage: &Stage<'_>) -> i64 {
+    if stage.start.fixed_storage {
+        1_790_000_000
+    } else {
+        snob_core::clock::now().get()
+    }
+}
+
+/// Writes `progress` as the newest line of the scan [`seed_a_scan`] wrote
+/// down, as its walk would.
+fn say_in_the_seeded_scan(progress: serde_json::Value) -> anyhow::Result<()> {
+    use snob_engine::jobs;
+    let seeded = SEEDED
+        .lock()
+        .map_err(|_| anyhow::anyhow!("the seeded scan poisoned"))?;
+    let Some((dir, _)) = seeded.as_ref() else {
+        bail!("no scan was seeded");
+    };
+    let log = jobs::file(dir, "err.log");
+    let mut said = std::fs::read_to_string(&log)?;
+    said.push_str(&format!(
+        "{}\n",
+        serde_json::json!({ "progress": progress })
+    ));
+    std::fs::write(&log, said)?;
+    Ok(())
+}
+
+/// Ends the scan [`seed_a_scan`] wrote down, whole.
+fn end_the_seeded_scan() -> anyhow::Result<()> {
+    use snob_engine::jobs;
+    let Some((dir, lock)) = SEEDED
+        .lock()
+        .map_err(|_| anyhow::anyhow!("the seeded scan poisoned"))?
+        .take()
+    else {
+        bail!("no scan was seeded");
+    };
+    let now = snob_core::clock::now_ms().get();
+    let state = jobs::State {
+        status: jobs::Status::Succeeded,
+        started_at: now,
+        updated_at: now,
+        finished_at: Some(now),
+        exit_number: Some(0),
+        cancel: false,
+        failure: None,
+        supervisor_pid: None,
+        child_pid: None,
+    };
+    jobs::write(&dir, "state.json", &state)?;
+    drop(lock);
     Ok(())
 }
 
@@ -868,23 +1237,40 @@ async fn look_like(app: &mut Driven, looks: Looks) -> anyhow::Result<Answer> {
     app.look().await
 }
 
+/// How far the profile is turned under the band, and a list of people in
+/// its own box, at the usual text.
+const PROFILE_TURN: f32 = 240.0;
+const PEOPLE_TURN: f32 = 300.0;
+
 /// A list turned to a part of it, turned again in each look: its scroll is
 /// kept in pixels, which the larger text or the smaller window would leave
 /// on another part. Nothing for any other screen.
 async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Result<()> {
-    let by = match screen {
-        "settings-storage" => 330.0 * looks.text_scale,
-        "settings-accounts" => 100_000.0,
+    let (over, by) = match screen {
+        "settings-storage" => ("settings-list", 330.0 * looks.text_scale),
+        "settings-accounts" => ("settings-list", 100_000.0),
+        "profile-scrolled" => ("panel", PROFILE_TURN * looks.text_scale),
+        "people-scrolled" => ("people-list", PEOPLE_TURN * looks.text_scale),
         _ => return Ok(()),
     };
+    turned(app, over, by).await
+}
+
+/// What `over` holds, turned from its top down by `by`, once the scrollbar
+/// the turn showed has gone again. The wheel is over its middle, or low in
+/// the window where it reaches further down than the window.
+async fn turned(app: &mut Driven, over: &str, by: f32) -> anyhow::Result<()> {
     let seen = app.look().await?;
-    let (left, top, width, height) = crate::scenarios::bounds(&seen, "settings-list")?;
-    let (x, y) = (left + width / 2.0, top + height / 2.0);
+    let (left, top, width, height) = crate::scenarios::bounds(&seen, over)?;
+    let low = crate::scenarios::bounds(&seen, "rail")
+        .map_or(f32::MAX, |(_, top, _, height)| top + height - 120.0);
+    let (x, y) = (left + width / 2.0, (top + height / 2.0).min(low));
     app.point(x, y, snob_desktop::control::Pointing::Wheel(-100_000.0))
         .await?;
-    app.point(x, y, snob_desktop::control::Pointing::Wheel(by))
-        .await?;
-    // The scrollbar shown by the turn has gone again.
+    if by > 0.0 {
+        app.point(x, y, snob_desktop::control::Pointing::Wheel(by))
+            .await?;
+    }
     tokio::time::sleep(Duration::from_millis(2300)).await;
     Ok(())
 }
@@ -901,11 +1287,10 @@ fn approved_dir() -> PathBuf {
 async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
     let mut outcomes = Vec::new();
     let start = Start {
-        instagram: Some(lab.instagram.clone()),
         reduce_motion: true,
         fixed_storage: true,
         fixed_now: Some(scenarios::FIXED_NOW),
-        ..Start::default()
+        ..lab.start()
     };
     let mut stage = match stage(lab, &asked.out, "visual", start) {
         Ok(stage) => stage,
@@ -971,7 +1356,7 @@ fn acted_on(role: Option<&str>) -> bool {
 /// while it is open, and nothing under it. A list of suggestions or a
 /// select's options is no such thing: **the arrows walk them, not Tab**,
 /// and Tab leaves the field they hang from, which closes them.
-const OVER: [&str; 11] = [
+const OVER: [&str; 13] = [
     "account-menu",
     "sign-out",
     "palette",
@@ -980,7 +1365,9 @@ const OVER: [&str; 11] = [
     "profile-menu",
     "profile-about",
     "people-menu",
+    "people-filters-panel",
     "list-question",
+    "scan-question",
     "step-dialog",
     "node-menu",
 ];
@@ -1043,6 +1430,30 @@ fn audit(seen: &Answer, whole_window: bool) -> Vec<String> {
             wrong.push(format!("{} is cut by the window's edge", control.id));
         }
     }
+    // **No control is drawn under a scan's filters docked beside the
+    // rows**: where there is no room for both they are a sheet.
+    if let Some(panel) = visible.iter().find(|node| {
+        node.id == "people-filters-panel" && node.role.as_deref() == Some("Complementary")
+    }) {
+        let [left, top, width, height] = panel.bounds;
+        for control in &controls {
+            if control
+                .inside
+                .iter()
+                .any(|above| above == "people-filters-panel")
+            {
+                continue;
+            }
+            let [x, y, w, h] = control.bounds;
+            if x < left + width - 0.5
+                && x + w > left + 0.5
+                && y < top + height - 0.5
+                && y + h > top + 0.5
+            {
+                wrong.push(format!("{} lies under the filters", control.id));
+            }
+        }
+    }
     // A row's marks (verified, private, how the viewer stands with it) are
     // named and drawn whole inside their row, the larger text included.
     for mark in visible.iter().filter(|node| {
@@ -1088,9 +1499,8 @@ fn audit(seen: &Answer, whole_window: bool) -> Vec<String> {
 async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
     let mut outcomes = Vec::new();
     let start = Start {
-        instagram: Some(lab.instagram.clone()),
         reduce_motion: true,
-        ..Start::default()
+        ..lab.start()
     };
     let mut stage = match stage(lab, &asked.out, "accessibility", start) {
         Ok(stage) => stage,
@@ -1250,7 +1660,10 @@ fn no_test_mode_in_a_release() -> Outcome {
         "--browsers",
         "--fixed-storage",
         "--fixed-now",
+        "--hidden-window",
         "desktop-control",
+        "--sandbox-root",
+        "--ig-base-url",
     ] {
         if bytes
             .windows(seam.len())
@@ -1262,9 +1675,22 @@ fn no_test_mode_in_a_release() -> Outcome {
     outcome.noted("not among its dependencies, and none of its words in the binary")
 }
 
+/// How the run showed the app's windows, as the report and the terminal
+/// say it.
+fn window_mode(hidden: bool) -> &'static str {
+    if hidden {
+        "hidden (--window shown shows them)"
+    } else if cfg!(windows) {
+        "shown (--window shown)"
+    } else {
+        "shown: only Windows hides a window, so --window changes nothing here"
+    }
+}
+
 /// Runs what was asked, prints what was found, writes the report, and
 /// answers whether everything passed.
 pub async fn run(asked: Asked) -> anyhow::Result<bool> {
+    let since = Instant::now();
     std::fs::create_dir_all(&asked.out)?;
     let exe = test_build()?;
     let world = if asked.demo {
@@ -1274,15 +1700,20 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
     };
     let server = world.serve_rest().await;
     scenarios::Pictures::serve(&server).await;
+    // The demo is for a person to use: always shown.
     let lab = Lab {
         exe,
         world,
         instagram: server.uri(),
+        hidden: asked.hidden && !asked.demo,
     };
 
     if asked.demo {
         return demo(&lab, &asked).await.map(|()| true);
     }
+    let watch = crate::watch::Watch::start(lab.hidden);
+    let window = window_mode(lab.hidden);
+    println!("The app's windows are {window}.");
 
     let matches = |scenario: &Scenario| {
         asked.filters.is_empty()
@@ -1327,8 +1758,23 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
         }
         outcomes.extend(found);
     }
+    if watch.watches() {
+        let outcome = Outcome::of(
+            "window",
+            "nothing of the run was shown or took the foreground",
+            since,
+        );
+        let seen = watch.stop();
+        let outcome = if seen.is_empty() {
+            outcome.noted("every window stayed hidden")
+        } else {
+            outcome.failed(seen.join("\n"))
+        };
+        report::line(&outcome);
+        outcomes.push(outcome);
+    }
 
-    let page = report::write(&asked.out, &outcomes)?;
+    let page = report::write(&asked.out, &outcomes, window)?;
     let failed = outcomes.iter().filter(|outcome| !outcome.passed).count();
     println!(
         "\n{} checked, {} failed. The report: {}",
@@ -1366,9 +1812,8 @@ async fn endurance(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
     const SWITCHES: usize = 60;
     let since = Instant::now();
     let start = Start {
-        instagram: Some(lab.instagram.clone()),
         reduce_motion: true,
-        ..Start::default()
+        ..lab.start()
     };
     let outcome = Outcome::of(
         "endurance",

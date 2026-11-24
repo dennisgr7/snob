@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use snob_engine::login::Failure;
 
+use snob_core::sets::ScanSet;
+
 use super::profile::Side;
 
 /// How a person chose to sign in.
@@ -98,6 +100,12 @@ pub enum Screen {
         owner: Named,
         side: Side,
     },
+    /// A set of an account's stored scan: **read from what was stored,
+    /// nothing sent**.
+    Scan {
+        owner: Named,
+        set: ScanSet,
+    },
 }
 
 impl Screen {
@@ -112,13 +120,17 @@ impl Screen {
                 | Self::Settings
                 | Self::Profile(_)
                 | Self::People { .. }
+                | Self::Scan { .. }
         )
     }
 
     /// Whether this is a page opened from another screen, which "back"
-    /// returns to: a profile or a list.
+    /// returns to: a profile, a list or a scan's set.
     pub fn is_a_page(&self) -> bool {
-        matches!(self, Self::Profile(_) | Self::People { .. })
+        matches!(
+            self,
+            Self::Profile(_) | Self::People { .. } | Self::Scan { .. }
+        )
     }
 }
 
@@ -198,6 +210,11 @@ pub enum Event {
     OpenList {
         owner: Named,
         side: Side,
+    },
+    /// To a set of an account's stored scan, which sends nothing.
+    OpenSet {
+        owner: Named,
+        set: ScanSet,
     },
 }
 
@@ -289,6 +306,19 @@ impl Flow {
     /// The screens gone through to the one shown, the newest last.
     pub fn trail(&self) -> &[Screen] {
         &self.trail
+    }
+
+    /// Shows `set` of the scan's results shown in its place, **with no
+    /// step**: the filters' choice, which a step back to the results shows
+    /// again. Whether the screen shown was a scan's set to change.
+    pub fn retarget(&mut self, set: ScanSet) -> bool {
+        match &mut self.screen {
+            Screen::Scan { set: shown, .. } if *shown != set => {
+                *shown = set;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// `next` shown in place of the screen shown, which back returns to;
@@ -474,6 +504,12 @@ impl Flow {
             }
             (screen, Event::OpenList { owner, side }) if screen.signed_in() => {
                 match self.stepped(Screen::People { owner, side }) {
+                    Some(stepped) => stepped,
+                    None => return Vec::new(),
+                }
+            }
+            (screen, Event::OpenSet { owner, set }) if screen.signed_in() => {
+                match self.stepped(Screen::Scan { owner, set }) {
                     Some(stepped) => stepped,
                     None => return Vec::new(),
                 }
@@ -916,6 +952,97 @@ mod tests {
         flow.on(Event::Back);
         assert_eq!(flow.screen(), &Screen::Home);
         assert!(!flow.can_go_back() && flow.trail().is_empty());
+    }
+
+    #[test]
+    fn opening_a_set_of_a_scan_is_one_step_to_the_account_s_results() {
+        let (mut flow, _) = after([loaded(Found::SignedIn(me())), Event::OpenProfile(someone())]);
+        let effects = flow.on(Event::OpenSet {
+            owner: someone(),
+            set: ScanSet::Fans,
+        });
+        assert!(effects.is_empty(), "nothing to do but show it: {effects:?}");
+        assert_eq!(
+            flow.screen(),
+            &Screen::Scan {
+                owner: someone(),
+                set: ScanSet::Fans
+            }
+        );
+        assert!(flow.screen().is_a_page() && flow.screen().signed_in());
+        assert_eq!(flow.trail(), [Screen::Home, Screen::Profile(someone())]);
+        flow.on(Event::Back);
+        assert_eq!(flow.screen(), &Screen::Profile(someone()));
+    }
+
+    #[test]
+    fn choosing_a_set_in_the_panel_adds_no_step_and_a_step_back_shows_it() {
+        let (mut flow, _) = after([
+            loaded(Found::SignedIn(me())),
+            Event::OpenProfile(someone()),
+            Event::OpenSet {
+                owner: someone(),
+                set: ScanSet::Fans,
+            },
+        ]);
+        let trail = flow.trail().to_vec();
+        assert!(flow.retarget(ScanSet::FollowedBy));
+        assert!(!flow.retarget(ScanSet::FollowedBy), "the one shown already");
+        assert_eq!(flow.trail(), trail, "no step");
+        let shown = Screen::Scan {
+            owner: someone(),
+            set: ScanSet::FollowedBy,
+        };
+        assert_eq!(flow.screen(), &shown);
+
+        flow.on(Event::OpenProfile(me()));
+        flow.on(Event::Back);
+        assert_eq!(flow.screen(), &shown, "the set last chosen");
+
+        flow.on(Event::Back);
+        assert!(
+            !flow.retarget(ScanSet::Friends),
+            "only a scan's results are retargeted"
+        );
+        assert_eq!(flow.screen(), &Screen::Profile(someone()));
+    }
+
+    #[test]
+    fn opening_the_followers_counter_after_fans_shows_the_followers() {
+        let (mut flow, _) = after([
+            loaded(Found::SignedIn(me())),
+            Event::OpenProfile(me()),
+            Event::OpenSet {
+                owner: me(),
+                set: ScanSet::Fans,
+            },
+            Event::Back,
+        ]);
+        flow.on(Event::OpenList {
+            owner: me(),
+            side: Side::Followers,
+        });
+        assert_eq!(
+            flow.screen(),
+            &Screen::People {
+                owner: me(),
+                side: Side::Followers
+            },
+            "the list itself, never the fans shown before"
+        );
+        flow.on(Event::Back);
+        flow.on(Event::OpenSet {
+            owner: me(),
+            set: ScanSet::Followers,
+        });
+        assert_eq!(
+            flow.screen(),
+            &Screen::Scan {
+                owner: me(),
+                set: ScanSet::Followers
+            },
+            "the scan's followers are a screen of their own"
+        );
     }
 
     #[test]

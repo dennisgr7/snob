@@ -193,10 +193,22 @@ pub mod frame {
     pub const RAIL: f32 = 64.0;
     /// A section's button on the rail.
     pub const RAIL_BUTTON: f32 = 40.0;
-    /// How much of the band's color stays once content scrolls under it:
-    /// translucent, with no blur (GPUI has none per element). Opaque when
-    /// the system asks for less transparency.
-    pub const BAND_ALPHA_OVER_CONTENT: f32 = 0.86;
+    /// Above the rail's first button, and between two.
+    pub const RAIL_GAP: f32 = 8.0;
+    /// What the line that sets a group of the rail's sections apart adds to
+    /// the gap it is drawn in, the line included.
+    pub const RAIL_APART: f32 = 9.0;
+    /// That line's width, centered in the rail.
+    pub const RAIL_LINE: f32 = 24.0;
+    /// How tall the fade is at an edge content is scrolled past. **No
+    /// blur**: GPUI draws nothing through a filter, so the edge fades into
+    /// the frame's color instead.
+    pub const FADE: f32 = 20.0;
+    /// How much of the frame's color a fade starts from.
+    pub const FADE_ALPHA: f32 = 0.9;
+    /// The shadow inside the panel's sides, in the frame's color.
+    pub const SIDE_SHADOW_BLUR: f32 = 14.0;
+    pub const SIDE_SHADOW_ALPHA: f32 = 0.7;
 }
 
 /// The shapes of controls, in logical pixels.

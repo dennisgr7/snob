@@ -56,6 +56,7 @@ fn grid(listed: &[Listed]) -> Grid {
             ("declared", "Declared"),
             ("complete", "Whole"),
             ("stopped", "Stopped"),
+            ("limited", "Limited"),
         ],
         rows: listed
             .iter()
@@ -71,6 +72,7 @@ fn grid(listed: &[Listed]) -> Grid {
                     snapshot.declared_count.map_or(Value::Empty, Value::Number),
                     Value::Flag(listed.complete),
                     Value::text(listed.stopped_by.as_deref()),
+                    Value::Flag(listed.limited),
                 ]
             })
             .collect(),

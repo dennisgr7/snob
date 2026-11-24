@@ -985,13 +985,35 @@ mod tests {
     const SID: &str = "71234567890%3AAbCdEfGhIjKl%3A20";
     /// The account `SID` belongs to.
     const ME: snob_core::Pk = snob_core::Pk::new(71_234_567_890);
+    /// A second account, whose session one test keeps beside `ME`'s.
+    const OTHER: snob_core::Pk = snob_core::Pk::new(81_234_567_890);
 
     /// A keyring service name of its own for each test, for the reason
-    /// `SecretStore::service` gives.
+    /// `SecretStore::service` gives. **The moment is in it** because Windows
+    /// hands a process id out again: under nextest every test is a process,
+    /// and a name of the id alone found what an earlier one left.
     fn test_service() -> String {
         static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        format!("snob-ig-test-{}-{n}", std::process::id())
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        format!("snob-ig-test-{}-{at}-{n}", std::process::id())
+    }
+
+    /// The keyring held for one test, and **everything it wrote there under
+    /// its service taken back when it ends**, a panic included: a credential
+    /// left behind stays in this machine's store, and a thousand of them
+    /// filled Windows' until it refused every write.
+    struct Held {
+        store: SecretStore,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            let _ = self.store.delete_all(&[ME, OTHER]);
+        }
     }
 
     /// Serializes the tests that reach the keyring.
@@ -1019,19 +1041,16 @@ mod tests {
         LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn file_store() -> (
-        tempfile::TempDir,
-        SecretStore,
-        std::sync::MutexGuard<'static, ()>,
-    ) {
-        let held = keyring_lock();
+    fn file_store() -> (tempfile::TempDir, SecretStore, Held) {
+        let lock = keyring_lock();
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(tmp.path());
-        (
-            tmp,
-            SecretStore::new(paths, true).with_service(&test_service()),
-            held,
-        )
+        let store = SecretStore::new(paths, true).with_service(&test_service());
+        let held = Held {
+            store: store.clone(),
+            _lock: lock,
+        };
+        (tmp, store, held)
     }
 
     /// The session of the account `SID` belongs to.
@@ -1293,10 +1312,14 @@ mod tests {
     fn the_session_lands_where_the_probe_said_it_would() {
         // The lock, taken by hand because this test builds a keyring-backed
         // store rather than going through `file_store`.
-        let _keyring = keyring_lock();
+        let lock = keyring_lock();
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(tmp.path());
         let store = SecretStore::new(paths, false).with_service(&test_service());
+        let _held = Held {
+            store: store.clone(),
+            _lock: lock,
+        };
 
         let landed = store.probe_writable().unwrap();
         let account = store.paths.account(ME);
@@ -1334,10 +1357,14 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_windows_credential_is_local_to_this_machine() {
-        let _keyring = keyring_lock();
+        let lock = keyring_lock();
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(tmp.path());
         let store = SecretStore::new(paths, false).with_service(&test_service());
+        let _held = Held {
+            store: store.clone(),
+            _lock: lock,
+        };
 
         let entry = store
             .entry_for("persistence-check")
@@ -1653,14 +1680,18 @@ mod tests {
     /// would not see it.
     #[test]
     fn two_accounts_keep_two_sessions() {
-        let _keyring = keyring_lock();
+        let lock = keyring_lock();
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(tmp.path());
         let store = SecretStore::new(paths.clone(), false).with_service(&test_service());
+        let _held = Held {
+            store: store.clone(),
+            _lock: lock,
+        };
         let landed = store.probe_writable().unwrap();
         let store = store.using(landed);
 
-        let other = snob_core::Pk::new(81_234_567_890);
+        let other = OTHER;
         let a = store.session_of(&paths.account(ME));
         let b = store.session_of(&paths.account(other));
         a.save(&Session::from_sessionid(SID, UA, SessionOrigin::Paste).unwrap())

@@ -95,6 +95,11 @@ jobs:
           else
             "${run[@]}"
           fi
+      # On Windows the harness hides the app's windows; once a night it shows
+      # them, for what only a shown window breaks (one that never shows).
+      - name: The harness with the window shown
+        if: (success() || failure()) && runner.os == 'Windows' && github.event_name == 'schedule'
+        run: cargo run --quiet --locked --features testing --example harness -- quick --window shown --out target/harness-shown
       # The report, its pictures and the log of whatever failed. The pictures
       # of this system are approved from here: nobody has a machine of each.
       - name: Keep the report
@@ -106,4 +111,6 @@ jobs:
             apps/desktop/target/harness/report.html
             apps/desktop/target/harness/shots
             apps/desktop/target/harness/failures
+            apps/desktop/target/harness-shown/report.html
+            apps/desktop/target/harness-shown/failures
           if-no-files-found: ignore

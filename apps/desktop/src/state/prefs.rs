@@ -1,7 +1,8 @@
 //! What the app remembers between runs that is the app's alone: where its
 //! window was, the method chosen before a restart for an update, the theme
-//! and language chosen in its settings, and which accounts were shown
-//! the automations' introduction (`state::automations::Introduced`).
+//! and language chosen in its settings, which accounts were shown the
+//! automations' introduction (`state::automations::Introduced`), and
+//! whether a scan's filters were open (`state::filters`).
 //! `desktop.json` in the data directory. **Nothing of an account's own is
 //! kept here**, only what the app showed it: sessions, lists and budgets are
 //! the engine's, in its own files.
@@ -128,6 +129,10 @@ pub struct Prefs {
     /// shown once an account.
     #[serde(default)]
     pub introduced: Vec<snob_core::Pk>,
+    /// Whether a scan's results were shown with their filters open. **Not
+    /// which subfilter**, which is never remembered.
+    #[serde(default)]
+    pub filters_open: bool,
 }
 
 /// An account's session, found to work at a moment.
@@ -276,6 +281,7 @@ mod tests {
             theme: ThemeChoice::Dark,
             language: Some("es".to_string()),
             introduced: vec![42.into()],
+            filters_open: true,
         };
         prefs.save(&paths);
         assert_eq!(Prefs::load(&paths), prefs);

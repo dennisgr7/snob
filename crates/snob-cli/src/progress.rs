@@ -72,6 +72,9 @@ pub struct Progress {
     /// Under `--progress-json`, where the walk is, for the lines
     /// ([`progress_json`]); `None` otherwise.
     told: Option<Arc<Mutex<Told>>>,
+    /// The lines said, kept instead of written, for a test to read back.
+    #[cfg(test)]
+    heard: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 /// How often a bar redraws itself while pages are arriving: what the spinner
@@ -112,6 +115,8 @@ impl Progress {
             since: Arc::new(Mutex::new(None)),
             rich,
             told: json.then(|| Arc::new(Mutex::new(Told::default()))),
+            #[cfg(test)]
+            heard: None,
         };
         *progress.lock() = progress.fresh();
         progress
@@ -121,6 +126,11 @@ impl Progress {
     /// {...}}`, with the moment, the event, where the walk is and `more`.
     fn tell(&self, event: &str, update: impl FnOnce(&mut Told), more: serde_json::Value) {
         if let Some(line) = self.line(event, update, more) {
+            #[cfg(test)]
+            if let Some(heard) = &self.heard {
+                heard.lock().unwrap_or_else(|e| e.into_inner()).push(line);
+                return;
+            }
             eprintln!("{line}");
         }
     }
@@ -671,6 +681,79 @@ mod tests {
         // And the events themselves keep them coming: a drawing flag of
         // `true` changes nothing under the JSON.
         assert!(Progress::built(true, true).stack.is_hidden());
+    }
+
+    /// What a job's walk writes is what the engine reads a scan's progress
+    /// by (`snob_engine::jobs::scan`): a rename here fails here.
+    #[test]
+    fn the_progress_lines_written_read_back_through_the_engine() {
+        use snob_engine::jobs::scan::{Line, ServedLine, Wait};
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let p = Progress {
+            heard: Some(Arc::clone(&heard)),
+            ..Progress::built(false, true)
+        };
+        p.walking(snob_core::model::ListKind::Following);
+        p.event(&Event::Started {
+            estimated: Some(380),
+            resumed: false,
+        });
+        p.event(&Event::Page {
+            number: 3,
+            received: 12,
+            added: 12,
+            running_total: 36,
+            sitting: snob_core::budget::Sitting {
+                pages: 3,
+                last_page_at: snob_core::EpochMs::new(0),
+                rest_until: Some(snob_core::EpochMs::new(1_800_000_600_000)),
+            },
+        });
+        p.event(&Event::Waiting {
+            kind: WaitKind::Day,
+            duration: Duration::from_secs(3_600),
+        });
+        p.event(&Event::Waiting {
+            kind: WaitKind::Sitting,
+            duration: Duration::from_secs(600),
+        });
+        p.served(&snob_engine::host::Served {
+            list: snob_core::model::ListKind::Following,
+            from: "walked",
+            taken_at: snob_core::Epoch::new(1_800_000_000),
+            cooldown_until: None,
+            reason: StopReason::Truncated,
+            own_changes: 0,
+            limited: Some(snob_ig::pager::Limited {
+                shown: 36,
+                declared: Some(380),
+            }),
+        });
+        let lines = heard.lock().unwrap().clone();
+        assert_eq!(lines.len(), 5, "{lines:?}");
+
+        let started = Line::parse(&lines[0]).unwrap();
+        assert_eq!(started.list, Some(snob_core::model::ListKind::Following));
+        assert_eq!((started.accounts, started.of), (0, Some(380)));
+        let page = Line::parse(&lines[1]).unwrap();
+        assert_eq!((page.accounts, page.of), (36, Some(380)));
+        assert_eq!(page.rest_until, Some(snob_core::Epoch::new(1_800_000_600)));
+        assert_eq!(page.waiting, None);
+        let day = Line::parse(&lines[2]).unwrap();
+        assert_eq!(day.waiting, Some((Wait::Day, 3_600)));
+        assert_eq!(day.list, Some(snob_core::model::ListKind::Following));
+        let rest = Line::parse(&lines[3]).unwrap();
+        assert_eq!(rest.waiting, Some((Wait::Sitting, 600)));
+        assert!(
+            Line::parse(&lines[4]).is_none(),
+            "a served line is no progress"
+        );
+        let served = ServedLine::parse(&lines[4]).unwrap();
+        assert_eq!(served.list, snob_core::model::ListKind::Following);
+        assert_eq!(served.from, "walked");
+        assert_eq!(served.taken_at, Some(snob_core::Epoch::new(1_800_000_000)));
+        assert_eq!(served.reason.as_deref(), Some("truncated"));
+        assert!(served.limited);
     }
 
     const EVERY_TEMPLATE: [&str; 5] = [

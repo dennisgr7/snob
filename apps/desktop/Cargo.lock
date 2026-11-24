@@ -7252,6 +7252,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "proptest",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "snob-core",

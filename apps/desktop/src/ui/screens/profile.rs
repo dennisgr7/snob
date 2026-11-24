@@ -26,7 +26,7 @@ use gpui_kit::{
 };
 
 use super::handle;
-use crate::backend::{Account, Profile, Tile, TileKind, Tiles, Unread};
+use crate::backend::{Account, Profile, Scan, Tile, TileKind, Tiles, Unread};
 use crate::state::flow::Named;
 use crate::state::profile::{self, Ending, Layout, Mark, Showing, Side, Tab};
 use crate::theme::motion;
@@ -163,6 +163,8 @@ struct Shown {
     read: Option<TabRead>,
     /// The tab's first page the cache kept, shown until it is read.
     kept: Option<Tiles>,
+    /// The scan stored of the account, read from the database alone.
+    scan: Option<Scan>,
     /// How the tab reads on past its first page, and whether the band
     /// holds it back (a pause, no network).
     further: Further,
@@ -171,6 +173,7 @@ struct Shown {
     read_at: Option<Instant>,
     highlights_since: Option<Instant>,
     scroll: ScrollHandle,
+    card_scroll: ScrollHandle,
     highlights: ScrollHandle,
     picture_button: gpui_kit::FocusHandle,
     options_button: gpui_kit::FocusHandle,
@@ -198,12 +201,14 @@ pub fn render(
         tab_from: page.tab_from,
         read: page.tabs.get(&page.tab).cloned(),
         kept: page.kept_tabs.get(&page.tab).cloned(),
+        scan: page.scan.clone(),
         further: page.further.get(&page.tab).cloned().unwrap_or_default(),
         held_back: shell.reads_held_back(),
         shown_since: page.shown_since,
         read_at: page.read_at,
         highlights_since: page.highlights_since,
         scroll: page.scroll.clone(),
+        card_scroll: page.card_scroll.clone(),
         highlights: page.highlights.clone(),
         picture_button: page.picture_button.clone(),
         options_button: page.options_button.clone(),
@@ -343,6 +348,7 @@ pub fn render(
                                         .flex_1()
                                         .min_h_0()
                                         .overflow_y_scroll()
+                                        .track_scroll(&shown.card_scroll)
                                         .pt(px(shape::FOCUS_ROOM))
                                         .mt(px(-shape::FOCUS_ROOM))
                                         .pl(sp(32.))
@@ -351,7 +357,12 @@ pub fn render(
                                         .child(card(
                                             shell, &shown, layout, popup, None, &look, window, cx,
                                         )),
-                                ),
+                                )
+                                .children(crate::ui::scroll::edges(
+                                    &shown.card_scroll,
+                                    gpui_kit::Edges::default(),
+                                    &look,
+                                )),
                         )
                         .child(
                             div()
@@ -389,6 +400,11 @@ pub fn render(
                                                 .pb(sp(40.))
                                                 .child(posts),
                                         )
+                                        .children(crate::ui::scroll::edges(
+                                            &shown.scroll,
+                                            gpui_kit::Edges::default(),
+                                            &look,
+                                        ))
                                         .child(
                                             // Over the posts' box as it is
                                             // drawn, its room above included.
@@ -696,7 +712,7 @@ fn card(
     ));
     let names = names(shell, shown, &named, look, cx);
     let about = about(shown, look);
-    let counters = counters(shown, came, look, cx);
+    let counters = counters(shell, shown, &named, came, look, window, cx);
     // The highlights come in when a read changes them, not when it says
     // again what the cache kept.
     let highlights_came = shown.highlights_since.map_or(1.0, |since| {
@@ -1145,13 +1161,81 @@ fn about(shown: &Shown, look: &Look) -> Div {
         }))
 }
 
-/// The two lists' counters, each a button that opens its list.
-fn counters(shown: &Shown, came: f32, look: &Look, cx: &mut Context<Shell>) -> Div {
+/// One count of the row: its number large and its word beside it, a
+/// button named `label`, its tooltip while it is disabled.
+fn count_button(
+    id: &'static str,
+    number: Option<String>,
+    word: String,
+    label: String,
+    enabled: bool,
+    came: f32,
+    look: &Look,
+) -> Button {
+    let palette = look.palette;
+    Button::new(id)
+        .accessibility_label(label.clone())
+        .when(!enabled, |button| button.tooltip(parts::tip(label)))
+        .disabled(!enabled)
+        .flex()
+        .items_baseline()
+        .gap(sp(6.))
+        .min_h(px(shape::MIN_TARGET))
+        .px(sp(10.))
+        .py(sp(6.))
+        .rounded(px(shape::CONTROL_RADIUS))
+        .focus_visible(parts::focus_ring(&palette))
+        .when(enabled, |button| {
+            button
+                .cursor_pointer()
+                .hover(move |style| style.bg(color(palette.frame)))
+        })
+        .children(number.map(|number| {
+            div()
+                .font_weight(FontWeight::BOLD)
+                .text_size(sp(17.))
+                .text_color(color(palette.text))
+                .opacity(0.4 + 0.6 * came)
+                .child(number)
+        }))
+        .child(
+            div()
+                .text_size(sp(14.))
+                .text_color(color(palette.secondary))
+                .child(word),
+        )
+}
+
+/// The counters: the two lists', each a button that opens its list, and
+/// after a scan of one moment its crossings, each opening its set from
+/// what is stored; then the scan's button, or where the scan is and its
+/// Stop. **A list a scan's job reads is not opened here** while it does.
+/// Under them, the line that says the scan, and a bar while it reads.
+fn counters(
+    shell: &Shell,
+    shown: &Shown,
+    named: &Named,
+    came: f32,
+    look: &Look,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Div {
+    use crate::backend::{Mutuals, ScanSet};
+    use crate::state::scan::{Button as ScanButton, Line, Told};
+
     let palette = look.palette;
     let language = look.texts.language();
     let profile = shown.profile.as_ref();
     let open = profile.is_some_and(|profile| profile.visible == Some(true));
-    let counter = |side: Side| {
+    let kept = shown.scan.as_ref();
+    let row = shell.scan_row(named, profile, kept);
+    let own = shell
+        .active()
+        .is_none_or(|account| account.named.pk == named.pk);
+    let now = crate::ui::now::of(cx);
+
+    let mut counts: Vec<AnyElement> = Vec::new();
+    for side in [Side::Followers, Side::Following] {
         let (id, count, word, label) = match side {
             Side::Followers => (
                 "profile-followers",
@@ -1166,48 +1250,260 @@ fn counters(shown: &Shown, came: f32, look: &Look, cx: &mut Context<Shell>) -> D
                 "profile-following-open",
             ),
         };
+        let claimed = row.claimed.contains(&side);
         let number = count.map_or_else(|| "\u{2014}".to_string(), |n| grouped(n, language));
-        Button::new(id)
-            .accessibility_label(look.tr_with(label, &[("count", &number)]))
-            .disabled(!open)
-            .flex()
-            .items_baseline()
-            .gap(sp(6.))
-            .min_h(px(shape::MIN_TARGET))
-            .px(sp(10.))
-            .py(sp(6.))
-            .rounded(px(shape::CONTROL_RADIUS))
-            .focus_visible(parts::focus_ring(&palette))
-            .when(open, |button| {
-                button
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(color(palette.frame)))
-            })
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(sp(17.))
-                    .text_color(color(palette.text))
-                    .opacity(0.4 + 0.6 * came)
-                    .child(number),
+        // A count not known is said as many.
+        let n = count.unwrap_or(0);
+        let word = look.tr_count(word, n, &[]);
+        let label = if claimed {
+            format!("{number} {word}: {}", look.tr("profile-list-scanning"))
+        } else {
+            look.tr_count(label, n, &[("count", &number)])
+        };
+        counts.push(
+            count_button(id, Some(number), word, label, open && !claimed, came, look)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.open_a_list(side, window, cx);
+                }))
+                .into_any_element(),
+        );
+    }
+
+    // The crossings of a scan of one moment, its counts with no subfilter.
+    if open
+        && crate::state::scan::crossings_shown(kept)
+        && let Some(tally) = kept.and_then(|kept| kept.tally(None))
+    {
+        let (friends, unfollowers) = if own {
+            (
+                ("profile-friends", "profile-friends-open"),
+                ("profile-unfollowers", "profile-unfollowers-open"),
             )
+        } else {
+            (
+                ("profile-mutual", "profile-mutual-open"),
+                (
+                    "profile-unfollowers-theirs",
+                    "profile-unfollowers-theirs-open",
+                ),
+            )
+        };
+        for (id, set, count, (word, label)) in [
+            ("profile-friends", ScanSet::Friends, tally.friends, friends),
+            (
+                "profile-fans",
+                ScanSet::Fans,
+                tally.fans,
+                ("profile-fans", "profile-fans-open"),
+            ),
+            (
+                "profile-unfollowers",
+                ScanSet::Unfollowers,
+                tally.unfollowers,
+                unfollowers,
+            ),
+        ] {
+            let number = grouped(count, language);
+            let label = look.tr_count(label, count, &[("count", &number)]);
+            counts.push(
+                count_button(
+                    id,
+                    Some(number),
+                    look.tr_count(word, count, &[]),
+                    label,
+                    true,
+                    came,
+                    look,
+                )
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.open_a_set(set, window, cx);
+                }))
+                .into_any_element(),
+            );
+        }
+        if !own
+            && kept.is_some_and(|kept| kept.followed_by == Mutuals::Shown)
+            && let Some(count) = tally.followed_by
+        {
+            let number = grouped(count, language);
+            let said = look.tr_count("profile-followed-by", count, &[("count", &number)]);
+            let label = look.tr_count("profile-followed-by-open", count, &[("count", &number)]);
+            counts.push(
+                count_button("profile-followed-by", None, said, label, true, came, look)
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.open_a_set(ScanSet::FollowedBy, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+    }
+
+    // The scan's button, or where it is.
+    let reason = super::scanning::button_reason(&row.button, now, look);
+    let scan: AnyElement = match &row.button {
+        ScanButton::Going(phase) => div()
+            .flex()
+            .items_center()
+            .gap(sp(10.))
+            .px(sp(4.))
+            .child(if phase.turns() {
+                parts::ring(16., look, window)
+            } else {
+                div()
+                    .flex_none()
+                    .child(icon(assets::PAUSED, 16.).text_color(color(palette.secondary)))
+                    .into_any_element()
+            })
             .child(
                 div()
                     .text_size(sp(14.))
                     .text_color(color(palette.secondary))
-                    .child(look.tr(word)),
+                    .child(look.tr("profile-scanning")),
             )
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.open_a_list(side, window, cx);
-            }))
+            .when(row.stoppable, |going| {
+                let stop = look.tr("profile-scan-stop-open");
+                going.child(
+                    parts::small_button(
+                        "profile-scan-stop",
+                        look.tr("profile-scan-stop"),
+                        true,
+                        look,
+                    )
+                    .accessibility_label(stop.clone())
+                    .tooltip(parts::tip(stop))
+                    .track_focus(&shell.scan_focus.stop)
+                    .h(bar_button_side(look))
+                    .min_h(px(shape::MIN_TARGET))
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.stop_the_scan(window, cx);
+                    })),
+                )
+            })
+            .into_any_element(),
+        button => {
+            let words = look.tr(match button {
+                ScanButton::ScanAgain { .. } => "profile-scan-again",
+                _ => "profile-scan",
+            });
+            let label = reason.clone().unwrap_or_else(|| {
+                if own {
+                    look.tr("profile-scan-own-open")
+                } else {
+                    look.tr_with("profile-scan-open", &[("account", &handle(named))])
+                }
+            });
+            parts::small_button("profile-scan", words, button.starts(), look)
+                .track_focus(&shell.scan_focus.button)
+                .accessibility_label(label.clone())
+                .tooltip(parts::tip(label))
+                .h(bar_button_side(look))
+                .min_h(px(shape::MIN_TARGET))
+                .ml(sp(4.))
+                .on_click(cx.listener(|shell, _, window, cx| shell.press_scan(window, cx)))
+                .into_any_element()
+        }
     };
+    counts.push(div().flex().items_center().child(scan).into_any_element());
+
+    // The line: where the scan going is, or why none starts, then what is
+    // stored of the last one.
+    let mut said = Vec::new();
+    let mut warned = false;
+    if let ScanButton::Going(_) = row.button {
+        said.push(super::scanning::going_words(
+            row.progress.as_ref(),
+            row.ends_with_the_app,
+            now,
+            look,
+        ));
+    } else {
+        if let Some(why) = &row.refused {
+            said.push(crate::ui::shell::not_started_words(why, now, look));
+            warned = true;
+        }
+        if matches!(
+            row.button,
+            ScanButton::Busy(_) | ScanButton::NoSnob | ScanButton::Unnamed
+        ) {
+            said.extend(reason);
+        }
+        warned = warned
+            || matches!(
+                crate::state::scan::line(kept),
+                Line::WholeBefore { .. } | Line::Apart
+            )
+            || matches!(
+                row.told,
+                Some(Told::Short(..) | Told::Failed(_) | Told::Apart)
+            );
+        let stored = super::scanning::stored_words(kept, row.told.as_ref(), now, look);
+        if !stored.is_empty() {
+            said.push(stored);
+        }
+    }
+    let said = said.join(" ");
+    let line = (!said.is_empty()).then(|| {
+        div()
+            .id("profile-scan-said")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(said.clone())
+            .flex()
+            .items_start()
+            .gap(sp(8.))
+            .text_size(sp(13.))
+            .line_height(sp(19.))
+            .text_color(color(palette.secondary))
+            .when(warned, |line| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .pt(sp(1.))
+                        .child(icon(assets::ERROR, 15.).text_color(color(palette.error))),
+                )
+            })
+            .child(div().flex_1().min_w_0().child(said))
+    });
+    let bar = matches!(row.button, ScanButton::Going(_)).then(|| {
+        let share = row
+            .progress
+            .as_ref()
+            .and_then(crate::state::scan::share)
+            .map_or(0.0, |share| f32::from(share) / 100.0);
+        div()
+            .id("profile-scan-bar")
+            .test_support()
+            .role(Role::ProgressIndicator)
+            .aria_label(look.tr("profile-scanning"))
+            .w_full()
+            .h(px(3.))
+            .rounded_full()
+            .bg(color_at(palette.text, 0.08))
+            .overflow_hidden()
+            .child(
+                div()
+                    .h_full()
+                    .w(relative(share.max(0.02)))
+                    .rounded_full()
+                    .bg(color(palette.accent)),
+            )
+    });
+
     div()
         .flex()
-        .flex_wrap()
-        .gap(sp(6.))
-        .ml(sp(-10.))
-        .child(counter(Side::Followers))
-        .child(counter(Side::Following))
+        .flex_col()
+        .gap(sp(8.))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(sp(6.))
+                .ml(sp(-10.))
+                .children(counts),
+        )
+        .children(line)
+        .children(bar)
 }
 
 /// The highlights in a row that scrolls sideways: their covers, rounded

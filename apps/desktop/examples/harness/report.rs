@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-use crate::drive::{Driven, Start};
+use crate::drive::Driven;
 use crate::scenarios::Lab;
 use crate::suites::Outcome;
 use crate::{Asked, app_dir};
@@ -135,11 +135,14 @@ fn median(mut values: Vec<f64>) -> f64 {
 /// The measures of a run, by name: milliseconds, percent, mebibytes.
 type Measures = BTreeMap<String, f64>;
 
-fn baseline_file() -> PathBuf {
+/// This machine's baseline: one for each way the window is run, since a
+/// hidden window is never presented and costs another processor's share.
+fn baseline_file(hidden: bool) -> PathBuf {
+    let mode = if hidden { ".hidden" } else { "" };
     app_dir()
         .join("tests")
         .join("baseline")
-        .join(format!("{}.json", std::env::consts::OS))
+        .join(format!("{}{mode}.json", std::env::consts::OS))
 }
 
 /// How much worse than its baseline a measure may be: a tenth, and never
@@ -154,10 +157,7 @@ fn allowed(name: &str, baseline: f64) -> f64 {
 }
 
 async fn measure(lab: &Lab, asked: &Asked) -> anyhow::Result<Measures> {
-    let start = Start {
-        instagram: Some(lab.instagram.clone()),
-        ..Start::default()
-    };
+    let start = lab.start();
     let (mut answers, mut usable, mut changes) = (Vec::new(), Vec::new(), Vec::new());
     let mut measures = Measures::new();
     for run in 0..5 {
@@ -215,6 +215,12 @@ pub async fn measured(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             return vec![Outcome::of("performance", "measuring", since).failed(format!("{e:#}"))];
         }
     };
+    let baseline_file = || baseline_file(lab.hidden);
+    let window = if lab.hidden {
+        "a hidden window"
+    } else {
+        "a shown window"
+    };
     let baseline: Measures = std::fs::read_to_string(baseline_file())
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -249,14 +255,17 @@ pub async fn measured(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
         .iter()
         .map(|(name, value)| {
             let (passed, detail) = match baseline.get(name) {
-                _ if asked.approve => (true, format!("{value:.1}: taken as the baseline")),
+                _ if asked.approve => (
+                    true,
+                    format!("{value:.1}: taken as the baseline of {window}"),
+                ),
                 Some(before) => (
                     *value <= allowed(name, *before),
-                    format!("{value:.1} now, {before:.1} the baseline"),
+                    format!("{value:.1} now, {before:.1} the baseline of {window}"),
                 ),
                 None => (
                     true,
-                    format!("{value:.1}: no baseline yet (--approve takes this one)"),
+                    format!("{value:.1}: no baseline of {window} yet (--approve takes this one)"),
                 ),
             };
             // A number read off one run of the app: it took no time of its
@@ -330,15 +339,16 @@ rect.now{fill:var(--pink)}rect.before{fill:var(--dim)}
 ";
 
 /// Writes the page of a run, and answers where it is.
-pub fn write(out: &Path, outcomes: &[Outcome]) -> anyhow::Result<PathBuf> {
+pub fn write(out: &Path, outcomes: &[Outcome], window: &str) -> anyhow::Result<PathBuf> {
     let failed = outcomes.iter().filter(|outcome| !outcome.passed).count();
     let mut page = format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>snob desktop: test report</title><style>{STYLE}</style><h1><i>snob.</i> desktop: test report</h1><p>{} checked on {} {}, <span class=\"{}\">{} failed</span>.</p>",
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>snob desktop: test report</title><style>{STYLE}</style><h1><i>snob.</i> desktop: test report</h1><p>{} checked on {} {}, <span class=\"{}\">{} failed</span>.</p><p class=\"dim\">The app's windows are {}.</p>",
         outcomes.len(),
         std::env::consts::OS,
         std::env::consts::ARCH,
         if failed == 0 { "ok" } else { "bad" },
         failed,
+        escaped(window),
     );
     let mut suites: Vec<&'static str> = Vec::new();
     for outcome in outcomes {

@@ -22,6 +22,7 @@ mod home;
 mod paste;
 pub mod people;
 pub mod profile;
+pub mod scanning;
 pub mod settings;
 mod splash;
 mod start;
@@ -114,7 +115,8 @@ pub fn render(
         Screen::Automations => automations::render(shell, phase, window, cx),
         Screen::Settings => settings::render(shell, phase, window, cx),
         Screen::Profile(_) => profile::render(shell, phase, window, cx),
-        Screen::People { .. } => people::render(shell, phase, window, cx),
+        // A scan's set is drawn by the list screen, with its filters.
+        Screen::People { .. } | Screen::Scan { .. } => people::render(shell, phase, window, cx),
     }
 }
 

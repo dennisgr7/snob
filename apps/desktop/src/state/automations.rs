@@ -210,18 +210,12 @@ const WHEEL_ZOOMS: f32 = 0.002;
 pub const NODE_W: f32 = 210.0;
 pub const NODE_H: f32 = 72.0;
 
-/// How wide the editor's panel of steps is at the default text size, the
-/// most of the editor's width it takes, and the room kept on each side of
-/// it.
-pub const PANEL_WIDTH: f32 = 288.0;
-pub const PANEL_SHARE: f32 = 0.4;
-pub const PANEL_INSET: f32 = 16.0;
+/// How wide the editor's panel of steps is: a panel at the right of a view
+/// ([`super::panel`]).
+pub use super::panel::{PANEL_SHARE, PANEL_WIDTH, panel_width};
 
-/// How wide the panel is drawn in an editor `width` wide, its words
-/// `scale` times their default size.
-pub fn panel_width(width: f32, scale: f32) -> f32 {
-    (PANEL_WIDTH * scale).min(width * PANEL_SHARE)
-}
+/// The room kept on each side of the editor's panel.
+pub const PANEL_INSET: f32 = 16.0;
 
 /// How much of a view's width the editor's panel hides at the right, with
 /// its margins.

@@ -22,6 +22,10 @@
 //! but a comment and its tests. So the operating system's plumbing, the
 //! browser, the lists and the monitor can each be changed with the rest
 //! closed.
+//!
+//! **And the app crosses and filters no list of its own** ([`APP_NEVER_NAMES`]):
+//! a scan's sets and subfilters are the engine's (`Scanned::set`,
+//! `Scanned::tallies`), which it only asks for.
 
 mod common;
 use common::{relative, repo_root, source_files};
@@ -466,6 +470,80 @@ fn the_parts_of_the_engine_name_nothing_above_them() {
         broken.is_empty(),
         "{}\n(the parts and what each may name are in this file)",
         broken.join("\n")
+    );
+}
+
+/// What crosses or filters a list, which only the engine names.
+const APP_NEVER_NAMES: [&str; 6] = [
+    "Crossing::of",
+    "sets::difference",
+    "sets::intersection",
+    "cross::counts",
+    "Filter::",
+    "filters::Filter",
+];
+
+/// Each name of [`APP_NEVER_NAMES`] in `source` outside a comment, with its
+/// line.
+fn crossed_in_the_app(source: &str) -> Vec<(usize, &'static str)> {
+    source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim_start().starts_with("//"))
+        .flat_map(|(at, line)| {
+            APP_NEVER_NAMES
+                .into_iter()
+                .filter(move |name| line.contains(name))
+                .map(move |name| (at + 1, name))
+        })
+        .collect()
+}
+
+#[test]
+fn the_app_crosses_and_filters_no_list_of_its_own() {
+    let Some(root) = repo_root() else {
+        return; // packaged build, nothing to read
+    };
+    let mut read = 0;
+    let mut broken = Vec::new();
+    for file in source_files(&root, &["rs"]) {
+        let name = relative(&root, &file);
+        if !name.starts_with("apps/desktop/src/") {
+            continue;
+        }
+        let Ok(source) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        read += 1;
+        for (line, crossing) in crossed_in_the_app(&source) {
+            broken.push(format!("{name}:{line} names {crossing}"));
+        }
+    }
+    assert!(read > 0, "no file of the app was read");
+    assert!(
+        broken.is_empty(),
+        "{}\n(the app asks the engine for a scan's sets: Backend::scan_set)",
+        broken.join("\n")
+    );
+}
+
+#[test]
+fn a_crossing_or_a_filter_named_in_the_app_is_caught_and_a_comment_is_not() {
+    let source = "\
+// Crossing::of in a comment
+let fans = Crossing::of(&followers, &following);
+let kept = snob_core::filters::Filter::default();
+    /// cross::counts in a doc
+let n = cross::counts(a, b);
+";
+    assert_eq!(
+        crossed_in_the_app(source),
+        [
+            (2, "Crossing::of"),
+            (3, "Filter::"),
+            (3, "filters::Filter"),
+            (5, "cross::counts")
+        ]
     );
 }
 

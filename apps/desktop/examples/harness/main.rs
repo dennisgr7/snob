@@ -6,6 +6,10 @@
 //! scenarios by name. `cargo harness demo` opens the test build by hand on
 //! the fake Instagram of readable names.
 //!
+//! **On Windows the app runs with its windows hidden** (`--window`): it is
+//! drawn and pictured the same, and a watch on the desktop fails the run
+//! when anything it started is shown or takes the foreground (`watch.rs`).
+//!
 //! **Nothing here reaches Instagram or the real keyring**: the app under
 //! test is the `testing` build, in a directory of the run's own, pointed at
 //! the fake Instagram this process serves.
@@ -14,6 +18,7 @@ mod drive;
 mod report;
 mod scenarios;
 mod suites;
+mod watch;
 
 use std::io::{BufRead as _, Write as _};
 use std::path::PathBuf;
@@ -65,6 +70,33 @@ pub struct Asked {
     pub demo: bool,
     /// Where the run writes: its report, its screenshots, its logs.
     pub out: PathBuf,
+    /// Whether the app's windows stay off the screen: on Windows, unless
+    /// `--window shown` or `SNOB_HARNESS_WINDOW=shown` says otherwise.
+    pub hidden: bool,
+}
+
+/// What `--window`, else `SNOB_HARNESS_WINDOW`, asked for: hidden unless
+/// shown is. Only Windows can hide the window; elsewhere it is shown,
+/// said so, and Xvfb is already a display nobody sees.
+fn hidden(flag: Option<&str>) -> Result<bool, String> {
+    let from_the_environment = std::env::var("SNOB_HARNESS_WINDOW").ok();
+    let hidden = match flag.or(from_the_environment.as_deref()) {
+        None | Some("hidden") => true,
+        Some("shown") => false,
+        Some(other) => {
+            return Err(format!(
+                "--window is hidden or shown, not {other:?}\n\n{}",
+                usage()
+            ));
+        }
+    };
+    if cfg!(not(windows)) {
+        if flag.is_some() || from_the_environment.is_some() {
+            println!("--window changes nothing on this system: Windows alone hides a window");
+        }
+        return Ok(false);
+    }
+    Ok(hidden)
 }
 
 /// Where the app's own files are: the directory of its manifest.
@@ -80,7 +112,11 @@ pub fn target_dir() -> PathBuf {
 
 fn usage() -> String {
     let mut text = String::from(
-        "cargo harness [SUITE ...] [FILTER ...] [--approve] [--out DIR]\ncargo harness demo\n\n\
+        "cargo harness [SUITE ...] [FILTER ...] [--approve] [--out DIR] [--window hidden|shown]\n\
+         cargo harness demo\n\n\
+         On Windows the app's windows are hidden unless --window shown (or\n\
+         SNOB_HARNESS_WINDOW=shown) asks for them: the same tests and pictures,\n\
+         nothing on the screen. The demo is always shown.\n\n\
          With no suite, asks which to run. Suites:\n",
     );
     for (name, what, quick) in SUITES {
@@ -133,7 +169,9 @@ fn asked(args: &[String]) -> Result<Asked, String> {
         approve: false,
         demo: false,
         out: target_dir().join("harness"),
+        hidden: false,
     };
+    let mut window = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -142,6 +180,7 @@ fn asked(args: &[String]) -> Result<Asked, String> {
             "--out" => {
                 asked.out = args.next().map(PathBuf::from).ok_or_else(usage)?;
             }
+            "--window" => window = Some(args.next().ok_or_else(usage)?.as_str()),
             "demo" => asked.demo = true,
             "all" => asked.suites = SUITES.iter().map(|suite| suite.0).collect(),
             "quick" => {
@@ -158,6 +197,7 @@ fn asked(args: &[String]) -> Result<Asked, String> {
             },
         }
     }
+    asked.hidden = hidden(window)?;
     if asked.suites.is_empty() && !asked.demo {
         asked.suites = if asked.filters.is_empty() {
             choose()

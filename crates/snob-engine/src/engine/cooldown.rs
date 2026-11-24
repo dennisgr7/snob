@@ -72,7 +72,7 @@ pub fn check_same_moment(a: &ListOutcome, b: &ListOutcome) -> Result<()> {
     if a.provenance.describes_now() && b.provenance.describes_now() {
         return Ok(());
     }
-    if gap_between(a, b) <= SAME_MOMENT_GAP_SECS {
+    if gap((a.started_at, a.taken_at), (b.started_at, b.taken_at)) <= SAME_MOMENT_GAP_SECS {
         return Ok(());
     }
 
@@ -111,14 +111,20 @@ pub fn check_same_moment_dated(
 /// instant.
 const SAME_MOMENT_GAP_SECS: i64 = 15 * 60;
 
+/// Whether two whole captures are one moment by the rule [`check_same_moment`]
+/// holds stored lists to: at most [`SAME_MOMENT_GAP_SECS`] between their walks.
+/// What a stored scan is paired by (`cross::kept`).
+pub fn same_moment(a: &Snapshot, b: &Snapshot) -> bool {
+    let interval = |s: &Snapshot| (s.started_at, s.taken_at.unwrap_or(s.started_at));
+    gap(interval(a), interval(b)) <= SAME_MOMENT_GAP_SECS
+}
+
 /// The seconds during which neither walk was looking.
 ///
 /// So this is the distance **between** the intervals: zero when they overlap or
 /// touch, however long either of them took.
-fn gap_between(a: &ListOutcome, b: &ListOutcome) -> i64 {
-    (b.started_at - a.taken_at)
-        .max(a.started_at - b.taken_at)
-        .max(0)
+fn gap(a: (snob_core::Epoch, snob_core::Epoch), b: (snob_core::Epoch, snob_core::Epoch)) -> i64 {
+    (b.0 - a.1).max(a.0 - b.1).max(0)
 }
 
 #[cfg(test)]
@@ -126,6 +132,26 @@ mod tests {
     use super::*;
     use crate::exit::ExitCode;
     use snob_core::Epoch;
+
+    fn gap_between(a: &ListOutcome, b: &ListOutcome) -> i64 {
+        gap((a.started_at, a.taken_at), (b.started_at, b.taken_at))
+    }
+
+    /// The rule a stored scan is paired by is the one two stored lists are
+    /// crossed by.
+    #[test]
+    fn two_captures_are_one_moment_as_two_stored_lists_are() {
+        for (a, b) in [((0, 1_200), (1_260, 3_600)), ((0, 3_600), (10_000, 10_000))] {
+            let (sa, sb) = (stored(a.0, a.1), stored(b.0, b.1));
+            let crossed = check_same_moment(
+                &ListOutcome::cached(&sa, Provenance::CacheFlag),
+                &ListOutcome::cached(&sb, Provenance::CacheFlag),
+            )
+            .is_ok();
+            assert_eq!(same_moment(&sa, &sb), crossed, "{a:?} {b:?}");
+            assert_eq!(same_moment(&sb, &sa), crossed);
+        }
+    }
 
     /// The drift two stored lists may have between them, written out.
     ///

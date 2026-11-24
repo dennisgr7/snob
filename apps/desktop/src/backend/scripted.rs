@@ -13,9 +13,11 @@ use snob_ig::pace::CancelToken;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::{
-    Account, AccountStorage, Answer, Automation, Backend, Browsers, Cleared, Cursor, Forgotten,
-    Highlight, Listed, Loaded, MOST_PICTURES, Next, Person, Problem, Profile, Run, SignIn, Storage,
-    Tile, TileKind, Tiles, Unread, Walked, answered,
+    Account, AccountStorage, Answer, Automation, Backend, Browsers, Cleared, Cost, Crossable,
+    Cursor, Fate, Forgotten, Going, Highlight, ListCost, Listed, Loaded, MOST_PICTURES, Mutuals,
+    Narrow, Next, NotStarted, Person, Problem, Profile, Run, Scan, ScanEnd, ScanProgress, ScanRow,
+    ScanSet, Scanning, Short, SignIn, Storage, Tally, Tile, TileKind, Tiles, Unread, Walked,
+    answered,
 };
 use crate::state::flow::{Found, Method, Named, Update};
 use crate::state::prefs::{Appearance, Placement};
@@ -47,6 +49,7 @@ pub enum Asked {
     ClearCache(Option<Pk>),
     ForgetHistory(Option<Pk>),
     RememberIntroduced(Pk),
+    RememberFiltersOpen(bool),
     Profile(Pk),
     Tiles(Pk, Tab),
     /// A page past the first, by its number: the second is 2.
@@ -65,6 +68,25 @@ pub enum Asked {
     NewAutomationId,
     AutomationRuns(String),
     RunAutomation(String),
+    ScanCost(Pk),
+    StartScan(Pk),
+    ScanGoing,
+    /// Where the scan of this job id is.
+    ScanProgress(String),
+    StopScan(String),
+    ScanKept(Pk),
+    ScanSet(Pk, ScanSet, Option<Narrow>),
+    Scans,
+}
+
+/// A stored scan a script says there is: its crossings' sizes, from which
+/// its rows are invented so they hold ([`scripted_sets`]).
+#[derive(Debug, Clone)]
+struct KeptScan {
+    tally: Tally,
+    mutuals: Mutuals,
+    crossable: Crossable,
+    unfinished: Option<(Side, Epoch, Short)>,
 }
 
 type Held = Box<dyn FnOnce() + Send>;
@@ -100,6 +122,8 @@ struct State {
     holding_work: bool,
     /// Whether what was stored of a list does.
     holding_kept: bool,
+    /// Whether a list's walk does, alone.
+    holding_lists: bool,
     held: Vec<Held>,
     /// The token of the window login in flight, to see it stopped.
     window: Option<CancelToken>,
@@ -108,6 +132,8 @@ struct State {
     busy: bool,
     /// The accounts remembered as past the automations' introduction.
     introduced: Vec<Pk>,
+    /// Whether a scan's results' filters were left open.
+    filters_open: bool,
     /// How many accounts each list holds; the people are invented.
     list_size: usize,
     /// The account whose profile answers as kept from the viewer.
@@ -128,6 +154,8 @@ struct State {
     cursors_made: u64,
     /// The token of the last page past the first asked for.
     more_stop: Option<CancelToken>,
+    /// The token of the last list's walk asked for.
+    list_stop: Option<CancelToken>,
     /// The accounts a name typed is suggested from.
     known: Vec<Account>,
     /// The lists answered, and those a test said were stored before.
@@ -148,6 +176,38 @@ struct State {
     ids_made: u32,
     /// Why every save of an automation fails, when it does.
     save_fails: Option<String>,
+    /// What a scan of each account costs, when not the default.
+    scan_costs: HashMap<Pk, Cost>,
+    /// The scans stored, by whose they are.
+    kept_scans: HashMap<Pk, KeptScan>,
+    /// Where a scan of each account is said to be, a step per
+    /// [`Scripted::release`]; the last one stays.
+    scan_steps: HashMap<Pk, Vec<ScanProgress>>,
+    /// Why the next scans are not started, when they are not.
+    start_fails: Option<NotStarted>,
+    /// The job the account in use has going.
+    going: Going,
+    /// Whether a scan started stops if the app is closed.
+    scan_ends_with_the_app: bool,
+    scans_made: u64,
+    /// The scans asked to stop, by their job ids: each ends stopped where
+    /// it was, and the steps scripted stay for the next.
+    stopped_scans: Vec<String>,
+    /// What Home is answered, when a test says; else the scans stored.
+    scan_rows: Option<Vec<ScanRow>>,
+    /// How many of the next reads of a scan's job fail.
+    scan_reads_failing: u32,
+}
+
+impl State {
+    /// The account in use: the active one, else the first.
+    fn viewer(&self) -> Pk {
+        self.accounts
+            .iter()
+            .find(|account| account.active)
+            .or_else(|| self.accounts.first())
+            .map_or(Pk::new(0), |account| account.named.pk)
+    }
 }
 
 /// The scripted backend. Clones are the same backend.
@@ -196,11 +256,13 @@ impl Scripted {
             holding: false,
             holding_work: false,
             holding_kept: false,
+            holding_lists: false,
             held: Vec::new(),
             window: None,
             storage: Storage::default(),
             busy: false,
             introduced: Vec::new(),
+            filters_open: false,
             list_size: 30,
             private: None,
             kept_trays: HashMap::new(),
@@ -211,6 +273,7 @@ impl Scripted {
             cursors: HashMap::new(),
             cursors_made: 0,
             more_stop: None,
+            list_stop: None,
             known: Vec::new(),
             kept_lists: HashMap::new(),
             pictures: HashMap::new(),
@@ -222,6 +285,16 @@ impl Scripted {
             next_run: Next::Never,
             ids_made: 0,
             save_fails: None,
+            scan_costs: HashMap::new(),
+            kept_scans: HashMap::new(),
+            scan_steps: HashMap::new(),
+            start_fails: None,
+            going: Going::Nothing,
+            scan_ends_with_the_app: false,
+            scans_made: 0,
+            stopped_scans: Vec::new(),
+            scan_rows: None,
+            scan_reads_failing: 0,
         })))
     }
 
@@ -257,8 +330,9 @@ impl Scripted {
     }
 
     /// From now on clearing the cache, forgetting history, the end of a
-    /// list's walk, a page past a tab's first and a list's pictures wait
-    /// until [`Self::release`]; everything else is answered.
+    /// list's walk, a page past a tab's first, a list's pictures, a scan's
+    /// cost and its start wait until [`Self::release`]; everything else is
+    /// answered.
     pub fn hold_the_work(&self) {
         self.state().holding_work = true;
     }
@@ -268,13 +342,34 @@ impl Scripted {
         self.state().holding_kept = true;
     }
 
-    /// Lets every answer held go, and stops holding.
+    /// From now on a list's walk alone waits until [`Self::release`]: the
+    /// app's own read of a list goes on while everything else answers.
+    pub fn hold_the_lists(&self) {
+        self.state().holding_lists = true;
+    }
+
+    /// Whether the last list's walk asked for was told to stop.
+    pub fn list_stopped(&self) -> bool {
+        self.state()
+            .list_stop
+            .as_ref()
+            .is_some_and(CancelToken::is_canceled)
+    }
+
+    /// Lets every answer held go, and stops holding; a scan scripted to go
+    /// ([`Script::scan_goes`]) goes one step on.
     pub fn release(&self) {
         let held = {
             let mut state = self.state();
             state.holding = false;
             state.holding_work = false;
             state.holding_kept = false;
+            state.holding_lists = false;
+            for steps in state.scan_steps.values_mut() {
+                if steps.len() > 1 {
+                    steps.remove(0);
+                }
+            }
             std::mem::take(&mut state.held)
         };
         for answer in held {
@@ -328,9 +423,12 @@ impl Scripted {
                     | Asked::List(..)
                     | Asked::MoreTiles(..)
                     | Asked::Pictures(_)
+                    | Asked::ScanCost(_)
+                    | Asked::StartScan(_)
             );
+            let list = matches!(asked, Asked::List(..));
             state.asked.push(asked);
-            if state.holding || (state.holding_work && work) {
+            if state.holding || (state.holding_work && work) || (state.holding_lists && list) {
                 state.held.push(Box::new(send));
                 None
             } else {
@@ -469,6 +567,12 @@ impl Script<'_> {
         self.0.introduced.push(pk.into());
         self
     }
+
+    /// A scan's results' filters remembered as open.
+    pub fn filters_open(&mut self, open: bool) -> &mut Self {
+        self.0.filters_open = open;
+        self
+    }
     /// How many accounts every list holds.
     pub fn list_size(&mut self, size: usize) -> &mut Self {
         self.0.list_size = size;
@@ -587,6 +691,275 @@ impl Script<'_> {
     pub fn thumbnail(&mut self, thumbnail: PathBuf) -> &mut Self {
         self.0.thumbnail = Some(thumbnail);
         self
+    }
+
+    /// What a scan of `pk`'s lists costs.
+    pub fn scan_cost(&mut self, pk: u64, cost: Cost) -> &mut Self {
+        self.0.scan_costs.insert(pk.into(), cost);
+        self
+    }
+
+    /// `pk`'s lists were scanned whole: its friends, fans and those not
+    /// following back as `tally` counts them, its rows invented so the
+    /// crossings hold, and with `tally.followed_by` who of the account in
+    /// use's following follow it.
+    pub fn scanned(&mut self, pk: u64, tally: Tally) -> &mut Self {
+        let pk = Pk::new(pk);
+        let own = self.0.viewer() == pk;
+        let mutuals = match (own, tally.followed_by) {
+            (true, _) => Mutuals::Own,
+            (false, Some(_)) => Mutuals::Shown,
+            (false, None) => Mutuals::Nothing,
+        };
+        self.0.kept_scans.insert(
+            pk,
+            KeptScan {
+                tally,
+                mutuals,
+                crossable: Crossable::Yes,
+                unfinished: None,
+            },
+        );
+        self
+    }
+
+    /// Who of the account in use's following follow `pk`, as its stored
+    /// scan says: `n` of them when they are shown.
+    pub fn followed_by(&mut self, pk: u64, mutuals: Mutuals, n: u64) -> &mut Self {
+        let kept = self.kept_scan(pk);
+        kept.mutuals = mutuals;
+        kept.tally.followed_by = (mutuals == Mutuals::Shown).then_some(n);
+        self
+    }
+
+    /// `pk`'s lists were both read whole, at different moments.
+    pub fn apart(&mut self, pk: u64) -> &mut Self {
+        self.kept_scan(pk).crossable = Crossable::Apart;
+        self
+    }
+
+    /// A scan of `pk`'s after the one stored did not finish.
+    pub fn unfinished(&mut self, pk: u64, side: Side, why: Short) -> &mut Self {
+        self.kept_scan(pk).unfinished =
+            Some((side, SCANNED_AT + std::time::Duration::from_secs(3600), why));
+        self
+    }
+
+    fn kept_scan(&mut self, pk: u64) -> &mut KeptScan {
+        let size = self.0.list_size as u64;
+        self.0
+            .kept_scans
+            .entry(Pk::new(pk))
+            .or_insert_with(|| KeptScan {
+                tally: tally_of_size(size),
+                mutuals: Mutuals::Nothing,
+                crossable: Crossable::Yes,
+                unfinished: None,
+            })
+    }
+
+    /// A scan of `pk`'s goes through `steps`, one each [`Scripted::release`]:
+    /// the last one stays.
+    pub fn scan_goes(&mut self, pk: u64, steps: Vec<ScanProgress>) -> &mut Self {
+        self.0.scan_steps.insert(pk.into(), steps);
+        self
+    }
+
+    /// The next `reads` reads of a scan's job fail, as a file being
+    /// written can, and say nothing of it.
+    pub fn scan_reads_fail(&mut self, reads: u32) -> &mut Self {
+        self.0.scan_reads_failing = reads;
+        self
+    }
+
+    /// A scan of `pk`'s ends with `end`, after the steps it goes through.
+    pub fn scan_ends(&mut self, pk: u64, end: ScanEnd) -> &mut Self {
+        let steps = self.0.scan_steps.entry(pk.into()).or_default();
+        let last = steps.last().cloned().unwrap_or_default();
+        steps.push(ScanProgress {
+            reading: None,
+            ended: Some(end),
+            ..last
+        });
+        self
+    }
+
+    /// The next scans are not started: another job of the account is going,
+    /// a scan of `of` when it is one.
+    pub fn scan_busy(&mut self, of: Option<Named>) -> &mut Self {
+        self.0.start_fails = Some(NotStarted::Busy(of));
+        self
+    }
+
+    /// The next scans are not started, for this reason.
+    pub fn start_fails(&mut self, why: NotStarted) -> &mut Self {
+        self.0.start_fails = Some(why);
+        self
+    }
+
+    /// No `snob` is beside the app: no scan is started.
+    pub fn no_snob(&mut self) -> &mut Self {
+        self.start_fails(NotStarted::NoSnob)
+    }
+
+    /// Another walk of the account in use reads `pk`'s `sides`.
+    pub fn walk_going(&mut self, pk: u64, sides: Vec<Side>) -> &mut Self {
+        self.0.going = Going::Walk {
+            owner_pk: Some(pk.into()),
+            sides,
+        };
+        self
+    }
+
+    /// A scan of `owner`'s is going already, as a job of the account in use.
+    pub fn scan_going(&mut self, owner: Named) -> &mut Self {
+        let viewer = self.0.viewer();
+        self.0.scans_made += 1;
+        self.0.going = Going::Scan(Scanning {
+            id: job_id(self.0.scans_made),
+            viewer,
+            owner,
+            ends_with_the_app: self.0.scan_ends_with_the_app,
+        });
+        self
+    }
+
+    /// Home lists `rows`, whatever scans are stored.
+    pub fn scans(&mut self, rows: Vec<ScanRow>) -> &mut Self {
+        self.0.scan_rows = Some(rows);
+        self
+    }
+
+    /// A scan started stops if the app is closed.
+    pub fn ends_with_the_app(&mut self) -> &mut Self {
+        self.0.scan_ends_with_the_app = true;
+        self
+    }
+}
+
+/// The job id of the `n`th scan a script starts, in the engine's shape.
+fn job_id(n: u64) -> String {
+    format!("j{n:026}")
+}
+
+/// What a scan costs unless a test says otherwise: both lists read, 1,592
+/// accounts in a quarter of an hour to half an hour, with the day's
+/// accounts to spare.
+fn default_cost() -> Cost {
+    Cost {
+        accounts: 1_592,
+        seconds: (900, 1_800),
+        accounts_left: 2_000,
+        pauses: false,
+        day_waits: 0,
+        unknown: false,
+        lists: vec![
+            ListCost {
+                side: Side::Followers,
+                fate: Fate::Read,
+                size: Some(1_025),
+                too_long: false,
+            },
+            ListCost {
+                side: Side::Following,
+                fate: Fate::Read,
+                size: Some(567),
+                too_long: false,
+            },
+        ],
+        held_until: None,
+        rest_owed: 0,
+    }
+}
+
+/// The crossings of a scan whose lists come out of `size` invented accounts.
+fn tally_of_size(size: u64) -> Tally {
+    let third = size / 3;
+    Tally {
+        followers: 2 * third,
+        following: size - third,
+        friends: third,
+        fans: third,
+        unfollowers: size - 2 * third,
+        followed_by: None,
+    }
+}
+
+/// The rows of each set of a scan, in [`ScanSet::ALL`]'s order: invented
+/// accounts, its friends first, then its fans, then those it follows that
+/// do not follow back, so every crossing holds.
+fn scripted_sets(tally: &Tally) -> HashMap<ScanSet, Vec<Person>> {
+    let (friends, fans, unfollowers) = (
+        tally.friends as usize,
+        tally.fans as usize,
+        tally.unfollowers as usize,
+    );
+    let all = people(friends + fans + unfollowers);
+    let (friend_rows, rest) = all.split_at(friends);
+    let (fan_rows, unfollower_rows) = rest.split_at(fans);
+    let followers: Vec<Person> = friend_rows.iter().chain(fan_rows).cloned().collect();
+    let following: Vec<Person> = friend_rows.iter().chain(unfollower_rows).cloned().collect();
+    let followed_by = followers
+        .iter()
+        .take(tally.followed_by.unwrap_or(0) as usize)
+        .cloned()
+        .collect();
+    HashMap::from([
+        (ScanSet::Followers, followers),
+        (ScanSet::Following, following),
+        (ScanSet::Friends, friend_rows.to_vec()),
+        (ScanSet::Fans, fan_rows.to_vec()),
+        (ScanSet::Unfollowers, unfollower_rows.to_vec()),
+        (ScanSet::FollowedBy, followed_by),
+    ])
+}
+
+/// Whether `person` is kept under `narrow`, as the engine's filter reads an
+/// account.
+fn keeps(narrow: Option<Narrow>, person: &Person) -> bool {
+    match narrow {
+        None => true,
+        Some(Narrow::Verified) => person.is_verified,
+        Some(Narrow::NotVerified) => !person.is_verified,
+        Some(Narrow::Public) => !person.is_private,
+        Some(Narrow::Private) => person.is_private,
+        Some(Narrow::NoPfp) => person.picture_from.is_none(),
+    }
+}
+
+/// The stored scan a script says there is, as the engine answers one.
+fn scan_of(kept: &KeptScan) -> Scan {
+    let sets = scripted_sets(&kept.tally);
+    let size = |set: ScanSet, narrow| sets[&set].iter().filter(|p| keeps(narrow, p)).count() as u64;
+    let tallies = if kept.crossable == Crossable::Yes {
+        std::iter::once(None)
+            .chain(Narrow::ALL.map(Some))
+            .map(|narrow| {
+                let tally = Tally {
+                    followers: size(ScanSet::Followers, narrow),
+                    following: size(ScanSet::Following, narrow),
+                    friends: size(ScanSet::Friends, narrow),
+                    fans: size(ScanSet::Fans, narrow),
+                    unfollowers: size(ScanSet::Unfollowers, narrow),
+                    followed_by: (kept.mutuals == Mutuals::Shown)
+                        .then(|| size(ScanSet::FollowedBy, narrow)),
+                };
+                (narrow, tally)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Scan {
+        taken_at: SCANNED_AT,
+        read: (
+            size(ScanSet::Followers, None),
+            size(ScanSet::Following, None),
+        ),
+        tallies,
+        crossable: kept.crossable,
+        followed_by: kept.mutuals,
+        unfinished: kept.unfinished,
     }
 }
 
@@ -742,6 +1115,7 @@ impl Backend for Scripted {
             crash: state.crash.clone(),
             resume: state.resume,
             introduced: state.introduced.clone(),
+            filters_open: state.filters_open,
         })
     }
 
@@ -838,6 +1212,12 @@ impl Backend for Scripted {
         if !state.introduced.contains(&pk) {
             state.introduced.push(pk);
         }
+    }
+
+    fn remember_filters_open(&self, open: bool) {
+        let mut state = self.state();
+        state.asked.push(Asked::RememberFiltersOpen(open));
+        state.filters_open = open;
     }
 
     fn storage(&self) -> Answer<Storage> {
@@ -1078,7 +1458,11 @@ impl Backend for Scripted {
         walked: watch::Sender<Walked>,
         stop: CancelToken,
     ) -> Answer<Result<Listed, Unread>> {
-        let all = people(self.state().list_size);
+        let all = {
+            let mut state = self.state();
+            state.list_stop = Some(stop.clone());
+            people(state.list_size)
+        };
         let expected = Some(all.len() as u64);
         // The first page at once; the rest, and the end, when the answer is
         // let go.
@@ -1218,6 +1602,183 @@ impl Backend for Scripted {
             Ok(())
         })
     }
+
+    fn scan_cost(&self, owner: Named) -> Answer<Result<Cost, Unread>> {
+        self.answer(Asked::ScanCost(owner.pk), move |state| {
+            Ok(state
+                .scan_costs
+                .get(&owner.pk)
+                .cloned()
+                .unwrap_or_else(default_cost))
+        })
+    }
+
+    fn start_scan(&self, owner: Named) -> Answer<Result<Scanning, NotStarted>> {
+        self.answer(Asked::StartScan(owner.pk), move |state| {
+            if let Some(why) = state.start_fails.clone() {
+                return Err(why);
+            }
+            if state.private == Some(owner.pk) {
+                return Err(NotStarted::Hidden);
+            }
+            let viewer = state.viewer();
+            state.scans_made += 1;
+            let scanning = Scanning {
+                id: job_id(state.scans_made),
+                viewer,
+                owner,
+                ends_with_the_app: state.scan_ends_with_the_app,
+            };
+            state.going = Going::Scan(scanning.clone());
+            Ok(scanning)
+        })
+    }
+
+    fn scan_going(&self) -> Answer<Going> {
+        self.answer(Asked::ScanGoing, |state| state.going.clone())
+    }
+
+    fn scan_progress(&self, scan: Scanning) -> Answer<Result<Option<ScanProgress>, Unread>> {
+        let id = scan.id.clone();
+        self.answer(Asked::ScanProgress(id), move |state| {
+            if state.scan_reads_failing > 0 {
+                state.scan_reads_failing -= 1;
+                return Err(Unread::Failed("scan_unread".into()));
+            }
+            let going = matches!(&state.going, Going::Scan(now) if now.id == scan.id);
+            let mut step = state
+                .scan_steps
+                .get(&scan.owner.pk)
+                .and_then(|steps| steps.first().cloned())
+                .unwrap_or_else(|| ScanProgress {
+                    reading: Some(Side::Followers),
+                    ..ScanProgress::default()
+                });
+            if state.stopped_scans.contains(&scan.id) {
+                step = ScanProgress {
+                    reading: None,
+                    resting_until: None,
+                    day_until: None,
+                    ended: Some(ScanEnd::Stopped),
+                    ..step
+                };
+            }
+            if !going && step.ended.is_none() {
+                // Its job is gone, and nothing says how it ended.
+                return Ok(None);
+            }
+            if let Some(end) = &step.ended {
+                if going {
+                    state.going = Going::Nothing;
+                }
+                if *end == ScanEnd::Whole && !state.kept_scans.contains_key(&scan.owner.pk) {
+                    let tally = tally_of_size(state.list_size as u64);
+                    state.kept_scans.insert(
+                        scan.owner.pk,
+                        KeptScan {
+                            tally,
+                            mutuals: Mutuals::Nothing,
+                            crossable: Crossable::Yes,
+                            unfinished: None,
+                        },
+                    );
+                }
+            }
+            Ok(Some(step))
+        })
+    }
+
+    fn stop_scan(&self, scan: Scanning) -> Answer<bool> {
+        let id = scan.id.clone();
+        self.answer(Asked::StopScan(id), move |state| {
+            if !matches!(&state.going, Going::Scan(now) if now.id == scan.id) {
+                return false;
+            }
+            state.stopped_scans.push(scan.id);
+            true
+        })
+    }
+
+    fn scan_kept(&self, owner: Named) -> Answer<Option<Scan>> {
+        self.answer(Asked::ScanKept(owner.pk), move |state| {
+            state.kept_scans.get(&owner.pk).map(scan_of)
+        })
+    }
+
+    fn scan_set(
+        &self,
+        owner: Named,
+        set: ScanSet,
+        narrow: Option<Narrow>,
+    ) -> Answer<Option<Listed>> {
+        self.answer(Asked::ScanSet(owner.pk, set, narrow), move |state| {
+            let stored = state.kept_scans.get(&owner.pk)?;
+            if stored.crossable != Crossable::Yes {
+                return None;
+            }
+            let people = scripted_sets(&stored.tally)
+                .remove(&set)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|person| keeps(narrow, person))
+                .collect();
+            Some(kept(people))
+        })
+    }
+
+    fn has_snob(&self) -> bool {
+        self.state().start_fails != Some(NotStarted::NoSnob)
+    }
+
+    fn scans(&self) -> Answer<Vec<ScanRow>> {
+        self.answer(Asked::Scans, |state| {
+            if let Some(rows) = &state.scan_rows {
+                return rows.clone();
+            }
+            let viewer = state.viewer();
+            let mut rows: Vec<ScanRow> = state
+                .kept_scans
+                .iter()
+                .map(|(pk, kept)| {
+                    let scan = scan_of(kept);
+                    ScanRow {
+                        owner: Named {
+                            pk: *pk,
+                            username: scripted_name(*pk, &state.accounts),
+                        },
+                        own: *pk == viewer,
+                        taken_at: Some(scan.taken_at),
+                        counts: scan.tally(None).map(|tally| Tally {
+                            followed_by: None,
+                            ..*tally
+                        }),
+                        changes: None,
+                        apart: kept.crossable == Crossable::Apart,
+                        missing: match kept.crossable {
+                            Crossable::Missing(side) => Some(side),
+                            _ => None,
+                        },
+                        unfinished: kept.unfinished.is_some(),
+                    }
+                })
+                .collect();
+            rows.sort_by_key(|row| (!row.own, row.owner.pk));
+            rows
+        })
+    }
+}
+
+/// The name an invented account goes by: one signed in here says its own,
+/// `someone` is 9001, and a list's people are `user<n>` from 1000.
+fn scripted_name(pk: Pk, accounts: &[Account]) -> Option<String> {
+    if let Some(account) = accounts.iter().find(|account| account.named.pk == pk) {
+        return account.named.username.clone();
+    }
+    match pk.get() {
+        9001 => Some("someone".to_string()),
+        n if n >= 1000 => Some(format!("user{}", n - 1000)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1308,6 +1869,117 @@ mod tests {
             )
             .blocking_recv()
             .unwrap()
+    }
+
+    #[test]
+    fn a_scripted_scan_s_sets_hold_its_crossings_and_its_counts() {
+        let backend = Scripted::with(vec![account(42, "me", true)]);
+        backend.script(|script| {
+            script.scanned(
+                9001,
+                Tally {
+                    followers: 0,
+                    following: 0,
+                    friends: 4,
+                    fans: 7,
+                    unfollowers: 3,
+                    followed_by: Some(2),
+                },
+            );
+        });
+        let kept = backend
+            .scan_kept(someone())
+            .blocking_recv()
+            .unwrap()
+            .unwrap();
+        let all = *kept.tally(None).unwrap();
+        assert_eq!((all.followers, all.following), (11, 7));
+        assert_eq!(kept.followed_by, Mutuals::Shown);
+        let set = |set, narrow| {
+            backend
+                .scan_set(someone(), set, narrow)
+                .blocking_recv()
+                .unwrap()
+                .unwrap()
+                .people
+        };
+        let (followers, following) = (set(ScanSet::Followers, None), set(ScanSet::Following, None));
+        for fan in set(ScanSet::Fans, None) {
+            assert!(followers.contains(&fan) && !following.contains(&fan));
+        }
+        assert_eq!(set(ScanSet::Fans, None).len(), 7);
+        assert_eq!(set(ScanSet::FollowedBy, None).len(), 2);
+        let private = set(ScanSet::Followers, Some(Narrow::Private));
+        assert_eq!(
+            private.len() as u64,
+            kept.tally(Some(Narrow::Private)).unwrap().followers,
+            "a subfilter's rows are as many as its count"
+        );
+        assert!(private.iter().all(|person| person.is_private));
+        assert!(backend.has_snob());
+        backend.script(|script| {
+            script.no_snob();
+        });
+        assert!(!backend.has_snob());
+        assert_eq!(
+            backend.start_scan(someone()).blocking_recv().unwrap(),
+            Err(NotStarted::NoSnob)
+        );
+    }
+
+    #[test]
+    fn a_scripted_scan_goes_a_step_a_release_and_a_stop_ends_it_where_it_was() {
+        let backend = Scripted::with(vec![account(42, "me", true)]);
+        let step = |read| ScanProgress {
+            reading: Some(Side::Followers),
+            read,
+            of: Some(30),
+            ..ScanProgress::default()
+        };
+        backend.script(|script| {
+            script.scan_goes(9001, vec![step(0), step(12)]);
+        });
+        let started = backend
+            .start_scan(someone())
+            .blocking_recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(started.viewer, Pk::new(42));
+        assert_eq!(
+            backend.scan_going().blocking_recv().unwrap(),
+            Going::Scan(started.clone())
+        );
+        let progress = || {
+            backend
+                .scan_progress(started.clone())
+                .blocking_recv()
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(progress(), Some(step(0)));
+        backend.release();
+        assert_eq!(progress(), Some(step(12)));
+
+        assert!(backend.stop_scan(started.clone()).blocking_recv().unwrap());
+        let stopped = progress().expect("its end is said");
+        assert_eq!(stopped.ended, Some(ScanEnd::Stopped));
+        assert_eq!((stopped.reading, stopped.read), (None, 12), "where it was");
+        assert_eq!(
+            backend.scan_going().blocking_recv().unwrap(),
+            Going::Nothing
+        );
+        assert!(!backend.stop_scan(started).blocking_recv().unwrap(), "over");
+
+        let next = backend
+            .start_scan(someone())
+            .blocking_recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            backend.scan_progress(next).blocking_recv().unwrap(),
+            Ok(Some(step(12))),
+            "the next goes on as scripted"
+        );
     }
 
     #[test]

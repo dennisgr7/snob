@@ -8,20 +8,24 @@
 //! opens (`state::frame`): the panel meets the window's right and bottom and
 //! the frame left of it is the rail.
 //!
-//! **The band stays and the panel scrolls under it.** It is opaque while
-//! nothing is under it and lets a little through once something is, with no
-//! blur (GPUI has none per element), and never when the system asks for less
-//! transparency.
+//! **The band stays and the panel scrolls under it.** The band is opaque:
+//! GPUI blurs nothing behind an element, so what scrolls under it fades
+//! into the frame's color at the band's edge instead (`scroll::edges`), and
+//! the panel's sides are shaded inside with the same color. Neither where
+//! the system asks for more contrast or less transparency, where the lines
+//! that outline the panel are what set it apart.
 //!
 //! **The brand never leaves the middle**: the status and what is right of
 //! the brand each get half of what the brand leaves. The status sits at the
 //! band's left edge, and is cut short with an ellipsis before it pushes
 //! anything.
 
+use std::rc::Rc;
+
 use gpui_kit::base::{Button, ObservedElement, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, CursorStyle, Decorations, Div, FontWeight, MouseButton,
+    AnyElement, BoxShadow, Context, CursorStyle, Decorations, Div, Edges, FontWeight, MouseButton,
     NavigationDirection, ResizeEdge, Role, Stateful, Window, WindowControlArea, accesskit, div, px,
 };
 
@@ -31,6 +35,7 @@ use super::parts::{self, icon};
 use super::shell::Shell;
 use crate::state::frame as frame_shape;
 use crate::state::status::Status;
+use crate::system::System;
 use crate::theme::fonts::{MONO, SANS};
 use crate::theme::tokens::{Rgb, frame, shape};
 
@@ -55,8 +60,10 @@ pub fn clock(at: snob_core::Epoch) -> String {
     super::now::on_the_clock(at).format("%H:%M").to_string()
 }
 
-/// The icon and the words of a status.
-pub fn status_line(status: &Status, look: &Look) -> (&'static str, String) {
+/// The icon and the words of a status, a moment in it said against `now`.
+pub fn status_line(status: &Status, now: snob_core::Epoch, look: &Look) -> (&'static str, String) {
+    use crate::state::profile::Side;
+    use crate::ui::screens::words::moment_words;
     match status {
         Status::Offline => (assets::OFFLINE, look.tr("status-offline")),
         Status::Paused { until } => (
@@ -75,6 +82,44 @@ pub fn status_line(status: &Status, look: &Look) -> (&'static str, String) {
         Status::Downloading { percent: None } => {
             (assets::DOWNLOADING, look.tr("status-downloading-unknown"))
         }
+        Status::Scanning {
+            for_the_day: Some(until),
+            ..
+        } => (
+            assets::PAUSED,
+            look.tr_with(
+                "status-scanning-day",
+                &[("when", &moment_words(*until, now, look))],
+            ),
+        ),
+        Status::Scanning {
+            resting_until: Some(until),
+            ..
+        } => (
+            assets::PAUSED,
+            look.tr_with(
+                "status-scanning-resting",
+                &[(
+                    "until",
+                    &crate::ui::screens::words::until_words(*until, now, look),
+                )],
+            ),
+        ),
+        Status::Scanning {
+            side: Some(side),
+            percent: Some(percent),
+            ..
+        } => {
+            let id = match side {
+                Side::Followers => "status-scanning-followers",
+                Side::Following => "status-scanning-following",
+            };
+            (
+                assets::RESUMING,
+                look.tr_with(id, &[("percent", &percent.to_string())]),
+            )
+        }
+        Status::Scanning { .. } => (assets::RESUMING, look.tr("status-scanning")),
         Status::UpdateAvailable => (assets::UPDATE, look.tr("status-update-available")),
     }
 }
@@ -179,6 +224,21 @@ pub fn render(
                         ),
                 ),
         )
+        .children(sides(&geometry, &look))
+        // A screen that scrolls on its own fades its own edges.
+        .children(
+            super::scroll::edges(
+                &shell.scroll,
+                Edges {
+                    top: px(frame::BAND),
+                    right: px(geometry.right),
+                    bottom: px(geometry.bottom),
+                    left: px(geometry.left),
+                },
+                &look,
+            )
+            .filter(|_| !itself),
+        )
         .child(band(shell, &look, window, cx))
         .children(super::menu::render(shell, &look, window, cx))
         .children(super::menu::sign_out_question(shell, &look, cx))
@@ -203,6 +263,34 @@ pub fn render(
         .children(resize_edges(window))
 }
 
+/// The shadow inside the panel's left and right sides, over what it shows,
+/// so content dissolves toward the frame. Its box reaches past the panel's
+/// top and bottom, where the band covers it, the window ends or it lies on
+/// the frame's own color, so the shadow is the sides' alone. No room, no press, no accessibility node.
+fn sides(geometry: &frame_shape::Geometry, look: &Look) -> Option<Div> {
+    if !look.translucent() {
+        return None;
+    }
+    let past = 3.0 * frame::SIDE_SHADOW_BLUR;
+    Some(
+        div()
+            .absolute()
+            .top(px(frame::BAND - past))
+            .bottom(px(geometry.bottom - past))
+            .left(px(geometry.left))
+            .right(px(geometry.right))
+            .shadow(vec![
+                BoxShadow::new(
+                    px(0.),
+                    px(0.),
+                    color_at(look.palette.frame, frame::SIDE_SHADOW_ALPHA),
+                )
+                .blur_radius(px(frame::SIDE_SHADOW_BLUR))
+                .inset(),
+            ]),
+    )
+}
+
 fn band(
     shell: &mut Shell,
     look: &Look,
@@ -210,14 +298,11 @@ fn band(
     cx: &mut Context<Shell>,
 ) -> ObservedElement<Stateful<Div>> {
     let palette = look.palette;
-    let over_content = shell.scrolled() > px(0.5);
-    let alpha = if over_content && look.translucent() {
-        frame::BAND_ALPHA_OVER_CONTENT
-    } else {
-        1.0
-    };
 
-    let status = shell.status().map(|status| status_line(status, look));
+    let said_at = super::now::of(cx);
+    let status = shell
+        .status()
+        .map(|status| status_line(status, said_at, look));
     let status = div()
         .id("status")
         .test_support()
@@ -309,7 +394,7 @@ fn band(
             )
         })
         .children(account(shell, look, cx))
-        .children(caption_buttons(look, window));
+        .children(caption_buttons(look, &shell.system, window));
 
     div()
         .id("band")
@@ -320,7 +405,7 @@ fn band(
         .left_0()
         .right_0()
         .h(px(frame::BAND))
-        .bg(color_at(palette.frame, alpha))
+        .bg(color(palette.frame))
         .when(look.settings.more_contrast, |band| {
             band.border_b_1().border_color(color(palette.line))
         })
@@ -450,7 +535,8 @@ fn caption(
     label: String,
     area: WindowControlArea,
     look: &Look,
-    act: fn(&mut Window),
+    system: &Rc<dyn System>,
+    act: fn(&dyn System, &mut Window),
 ) -> ObservedElement<Stateful<Div>> {
     let palette = look.palette;
     let close = area == WindowControlArea::Close;
@@ -478,12 +564,21 @@ fn caption(
         // Windows acts on a press over one of these areas itself; the click
         // is how a screen reader, and every other system, presses it.
         .window_control_area(area)
-        .on_click(move |_, window, _| act(window))
+        .on_click({
+            let system = Rc::clone(system);
+            move |_, window, _| act(&*system, window)
+        })
 }
 
 /// The window's own buttons, on the systems where the app draws them: on
-/// macOS they are the system's, at the band's left.
-fn caption_buttons(look: &Look, window: &mut Window) -> Vec<ObservedElement<Stateful<Div>>> {
+/// macOS they are the system's, at the band's left. **Minimizing and
+/// maximizing are asked of the system**, however the button is pressed, so
+/// a test build's hidden window stays off the screen.
+fn caption_buttons(
+    look: &Look,
+    system: &Rc<dyn System>,
+    window: &mut Window,
+) -> Vec<ObservedElement<Stateful<Div>>> {
     if cfg!(target_os = "macos") {
         return Vec::new();
     }
@@ -493,19 +588,20 @@ fn caption_buttons(look: &Look, window: &mut Window) -> Vec<ObservedElement<Stat
     } else {
         ("window-maximize", assets::WINDOW_MAXIMIZE, "\u{e922}")
     };
-    let button = |id, label: &str, area, drawing, glyph: &str, act: fn(&mut Window)| {
-        let button = caption(id, look.tr(label), area, look, act);
-        if cfg!(target_os = "windows") {
-            // The system's own glyphs, from the font Windows 11 draws its
-            // caption buttons with.
-            button
-                .font_family("Segoe Fluent Icons")
-                .text_size(px(10.))
-                .child(glyph.to_string())
-        } else {
-            button.child(icon(drawing, 16.))
-        }
-    };
+    let button =
+        |id, label: &str, area, drawing, glyph: &str, act: fn(&dyn System, &mut Window)| {
+            let button = caption(id, look.tr(label), area, look, system, act);
+            if cfg!(target_os = "windows") {
+                // The system's own glyphs, from the font Windows 11 draws its
+                // caption buttons with.
+                button
+                    .font_family("Segoe Fluent Icons")
+                    .text_size(px(10.))
+                    .child(glyph.to_string())
+            } else {
+                button.child(icon(drawing, 16.))
+            }
+        };
     vec![
         button(
             "window-minimize",
@@ -513,7 +609,7 @@ fn caption_buttons(look: &Look, window: &mut Window) -> Vec<ObservedElement<Stat
             WindowControlArea::Min,
             assets::WINDOW_MINIMIZE,
             "\u{e921}",
-            |window| window.minimize_window(),
+            |system, window| system.minimize(window),
         ),
         button(
             "window-zoom",
@@ -521,7 +617,7 @@ fn caption_buttons(look: &Look, window: &mut Window) -> Vec<ObservedElement<Stat
             WindowControlArea::Max,
             zoom_drawing,
             zoom_glyph,
-            |window| window.zoom_window(),
+            |system, window| system.zoom(window),
         ),
         button(
             "window-close",
@@ -529,7 +625,7 @@ fn caption_buttons(look: &Look, window: &mut Window) -> Vec<ObservedElement<Stat
             WindowControlArea::Close,
             assets::WINDOW_CLOSE,
             "\u{e8bb}",
-            |window| window.remove_window(),
+            |_, window| window.remove_window(),
         ),
     ]
 }
@@ -634,23 +730,63 @@ mod tests {
             },
             false,
         );
+        let now = snob_core::Epoch::new(1_800_000_000);
         assert_eq!(
-            status_line(&Status::Offline, &look).1,
+            status_line(&Status::Offline, now, &look).1,
             "Sin conexión a Internet" // i18n-allow
         );
         assert_eq!(
-            status_line(&Status::Downloading { percent: Some(63) }, &look).1,
+            status_line(&Status::Downloading { percent: Some(63) }, now, &look).1,
             "Descargando actualización · 63 %" // i18n-allow
         );
-        let paused = status_line(
-            &Status::Paused {
-                until: snob_core::Epoch::new(1_800_000_000),
-            },
-            &look,
-        )
-        .1;
-        let time = clock(snob_core::Epoch::new(1_800_000_000));
+        let paused = status_line(&Status::Paused { until: now }, now, &look).1;
+        let time = clock(now);
         assert_eq!(time.len(), 5, "{time}");
         assert!(paused.ends_with(&time), "{paused}");
+        let scanning = Status::Scanning {
+            side: Some(crate::state::profile::Side::Following),
+            percent: Some(37),
+            resting_until: None,
+            for_the_day: None,
+        };
+        assert_eq!(
+            status_line(&scanning, now, &look).1,
+            "Leyendo seguidos, 37 %" // i18n-allow
+        );
+    }
+
+    /// A test build's clock is in UTC.
+    #[cfg(feature = "testing")]
+    #[test]
+    fn a_scan_s_rest_ending_at_one_o_clock_is_said_in_the_singular_hour() {
+        let at = |moment: &str| {
+            let at = chrono::NaiveDateTime::parse_from_str(moment, "%Y-%m-%d %H:%M").unwrap();
+            snob_core::Epoch::new(at.and_utc().timestamp())
+        };
+        let resting = Status::Scanning {
+            side: Some(crate::state::profile::Side::Followers),
+            percent: Some(40),
+            resting_until: Some(at("2026-09-22 01:05")),
+            for_the_day: None,
+        };
+        let now = at("2026-09-22 00:55");
+        for (locale, said) in [
+            ("en", "Scan resting as a person would, until 01:05"),
+            (
+                "es",
+                "Escaneo en descanso, como haría una persona, hasta la 01:05", // i18n-allow
+            ),
+        ] {
+            let look = Look::of(
+                Settings {
+                    locale: locale.into(),
+                    ..Settings::default()
+                },
+                false,
+            );
+            let (icon, words) = status_line(&resting, now, &look);
+            assert_eq!(words, said);
+            assert_eq!(icon, assets::PAUSED);
+        }
     }
 }

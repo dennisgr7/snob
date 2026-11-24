@@ -45,6 +45,7 @@ pub fn page(shell: &mut Shell, phase: Phase, look: &Look, cx: &mut Context<Shell
     let next = open.next;
     let started = open.started.clone();
     let unseen = open.unseen;
+    let scroll = open.scroll.clone();
     let now = crate::ui::now::of(cx);
 
     let run_now = parts::small_button("automation-run", look.tr("automation-run"), true, look)
@@ -119,6 +120,7 @@ pub fn page(shell: &mut Shell, phase: Phase, look: &Look, cx: &mut Context<Shell
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .track_scroll(&scroll)
         .flex()
         .flex_wrap()
         .items_start()
@@ -140,6 +142,11 @@ pub fn page(shell: &mut Shell, phase: Phase, look: &Look, cx: &mut Context<Shell
         .child(header)
         .children(said)
         .child(body)
+        .children(crate::ui::scroll::edges(
+            &scroll,
+            gpui_kit::Edges::default(),
+            look,
+        ))
         .into_any_element()
 }
 

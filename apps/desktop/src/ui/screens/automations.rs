@@ -290,6 +290,7 @@ fn list(
         .collect();
     let loaded = page.loaded;
     let none_at_all = page.automations.is_empty();
+    let scroll = page.list_scroll.clone();
     let rem = window.rem_size();
     let columns = state::card_columns(
         panel_width - 2.0 * f32::from(sp(LIST_SIDE).to_pixels(rem)),
@@ -345,6 +346,8 @@ fn list(
         )
         .child(div().flex_1().flex().justify_end().child(create));
 
+    // Only while the list is drawn: its scroll says nothing otherwise.
+    let mut edges = None;
     let body = if !loaded {
         div().flex_1().into_any_element()
     } else if found.is_empty() {
@@ -428,6 +431,7 @@ fn list(
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&scroll)
             .px(sp(LIST_SIDE))
             .child(
                 div()
@@ -436,6 +440,7 @@ fn list(
                     .gap(sp(CARD_GAP))
                     .children(cards),
             );
+        edges = crate::ui::scroll::edges(&scroll, gpui_kit::Edges::default(), look);
         // Room below the last row, so its focus ring is whole.
         parts::room_above_and_below_for_focus(list)
             .pb(sp(32.))
@@ -453,6 +458,7 @@ fn list(
         .opacity(phase.presence)
         .child(header)
         .child(body)
+        .children(edges)
         .into_any_element()
 }
 

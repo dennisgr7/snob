@@ -1,13 +1,14 @@
 //! A system a test drives: its settings are whatever the test says, and a
 //! sleep, a shutdown or a lost network is an event handed over, with nothing
 //! done to the machine. What the app asked of it is kept to be read back.
-//! **Only a `testing` build has it.**
+//! Started hiding windows, it keeps every one it is asked to show off the
+//! screen (`hidden`). **Only a `testing` build has it.**
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use gpui_kit::App;
+use gpui_kit::{App, Window, WindowBounds};
 use tokio::sync::mpsc;
 
 use super::{Event, Notification, Settings, System};
@@ -28,6 +29,9 @@ struct State {
     copied_image: Option<Vec<u8>>,
     holds: Vec<String>,
     restarts: usize,
+    /// What a hidden window was asked that would have shown it, kept
+    /// instead of done: "minimize", "zoom".
+    kept_hidden: Vec<&'static str>,
 }
 
 /// The simulated system. Clones are the same system.
@@ -38,6 +42,8 @@ pub struct Simulated {
     held: Arc<AtomicUsize>,
     attended: Arc<AtomicBool>,
     resting: Arc<AtomicBool>,
+    /// The windows it is asked to show stay off the screen (`hidden`).
+    hidden: bool,
 }
 
 impl Simulated {
@@ -46,6 +52,31 @@ impl Simulated {
         system.state().settings = settings;
         system.attended.store(true, Ordering::SeqCst);
         system
+    }
+
+    /// The same system, keeping every window it is asked to show off the
+    /// screen: on Windows only, which can draw a window nobody sees.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn hiding_windows(mut self) -> Self {
+        self.hidden = cfg!(windows);
+        self
+    }
+
+    /// What a hidden window was asked that would have put it on the
+    /// screen, oldest first: kept here, never done.
+    pub fn kept_hidden(&self) -> Vec<&'static str> {
+        self.state().kept_hidden.clone()
+    }
+
+    /// Whether `what` is kept rather than done: by a system hiding its
+    /// windows, which a minimized or maximized window would show.
+    fn keeps_hidden(&self, what: &'static str) -> bool {
+        if self.hidden {
+            tracing::info!(what, "a hidden window is neither minimized nor maximized");
+            self.state().kept_hidden.push(what);
+        }
+        self.hidden
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -221,6 +252,39 @@ impl System for Simulated {
 
     fn open_url(&self, url: &str, _: &mut App) {
         self.link(url);
+    }
+
+    fn put(&self, window: &mut Window, bounds: WindowBounds, cx: &mut App) {
+        #[cfg(windows)]
+        if self.hidden {
+            return super::hidden::put(window, bounds, cx);
+        }
+        let _ = (bounds, cx);
+        window.activate_window();
+    }
+
+    fn bring_forward(&self, window: &mut Window, _: &mut App) {
+        #[cfg(windows)]
+        if self.hidden {
+            return super::hidden::bring_forward(window);
+        }
+        window.activate_window();
+    }
+
+    fn shows_windows(&self) -> bool {
+        !self.hidden
+    }
+
+    fn minimize(&self, window: &mut Window) {
+        if !self.keeps_hidden("minimize") {
+            window.minimize_window();
+        }
+    }
+
+    fn zoom(&self, window: &mut Window) {
+        if !self.keeps_hidden("zoom") {
+            window.zoom_window();
+        }
     }
 }
 

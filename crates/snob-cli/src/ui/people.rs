@@ -17,7 +17,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, TableState};
 use snob_core::filters::Filter;
 use snob_core::model::User;
-use snob_core::sets;
+use snob_core::sets::ScanSet;
 use snob_engine::app::{App, Viewer};
 use snob_engine::exit::{ExitCode, ExitError};
 use snob_engine::files::ABANDONED_AFTER;
@@ -88,18 +88,18 @@ pub fn scan_sets(
     filter: &Filter,
 ) -> [(&'static str, Vec<User>); 5] {
     [
-        (
-            "unfollowers",
-            filter.apply(sets::difference(following, followers)),
-        ),
-        ("fans", filter.apply(sets::difference(followers, following))),
-        (
-            "friends",
-            filter.apply(sets::intersection(followers, following)),
-        ),
-        ("followers", filter.apply(followers.to_vec())),
-        ("following", filter.apply(following.to_vec())),
+        ScanSet::Unfollowers,
+        ScanSet::Fans,
+        ScanSet::Friends,
+        ScanSet::Followers,
+        ScanSet::Following,
     ]
+    .map(|set| {
+        (
+            set.as_str(),
+            snob_engine::engine::cross::set(followers, following, set, None, filter),
+        )
+    })
 }
 
 /// What changing accounts from a list walks again, and where the picker

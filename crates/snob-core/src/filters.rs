@@ -100,6 +100,54 @@ impl Filter {
     }
 }
 
+/// One narrowing of a list by one attribute, as a scan's sets are narrowed:
+/// the five the command line spells with `--hide` and `--only`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Narrow {
+    Verified,
+    NotVerified,
+    Public,
+    Private,
+    NoPfp,
+}
+
+impl Narrow {
+    pub const ALL: [Self; 5] = [
+        Self::Verified,
+        Self::NotVerified,
+        Self::Public,
+        Self::Private,
+        Self::NoPfp,
+    ];
+
+    /// The filter it is. **An account whose privacy is not known counts as
+    /// public, never as private** ([`Attribute::matches`]).
+    pub fn filter(self) -> Filter {
+        let (hide, only) = match self {
+            Self::Verified => (vec![], vec![Attribute::Verified]),
+            Self::NotVerified => (vec![Attribute::Verified], vec![]),
+            Self::Public => (vec![Attribute::Private], vec![]),
+            Self::Private => (vec![], vec![Attribute::Private]),
+            Self::NoPfp => (vec![], vec![Attribute::NoPfp]),
+        };
+        Filter {
+            hide,
+            only,
+            excluded: HashSet::new(),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::NotVerified => "not-verified",
+            Self::Public => "public",
+            Self::Private => "private",
+            Self::NoPfp => "no-pfp",
+        }
+    }
+}
+
 /// Reads a list of usernames, one per line, tolerating a leading at sign,
 /// surrounding space, blank lines and `#` comments.
 ///
@@ -304,6 +352,53 @@ mod tests {
             !f.allows(&user("alice")),
             "the name the file exists to hide"
         );
+    }
+
+    #[test]
+    fn each_narrowing_is_the_filter_the_command_line_spells() {
+        let spelled = |narrow: Narrow| {
+            let filter = narrow.filter();
+            (filter.hide, filter.only)
+        };
+        assert_eq!(
+            spelled(Narrow::Verified),
+            (vec![], vec![Attribute::Verified])
+        );
+        assert_eq!(
+            spelled(Narrow::NotVerified),
+            (vec![Attribute::Verified], vec![])
+        );
+        assert_eq!(spelled(Narrow::Public), (vec![Attribute::Private], vec![]));
+        assert_eq!(spelled(Narrow::Private), (vec![], vec![Attribute::Private]));
+        assert_eq!(spelled(Narrow::NoPfp), (vec![], vec![Attribute::NoPfp]));
+        let names: Vec<&str> = Narrow::ALL.iter().map(|narrow| narrow.as_str()).collect();
+        assert_eq!(
+            names,
+            ["verified", "not-verified", "public", "private", "no-pfp"]
+        );
+        for narrow in Narrow::ALL {
+            assert!(narrow.filter().excluded.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_account_whose_privacy_is_not_known_is_public_and_never_private() {
+        let unknown = user("mystery");
+        assert!(Narrow::Public.filter().allows(&unknown));
+        assert!(!Narrow::Private.filter().allows(&unknown));
+        assert!(Narrow::Private.filter().allows(&private()));
+        assert!(!Narrow::Public.filter().allows(&private()));
+        // Every account is in exactly one of the two.
+        for u in [unknown, private(), verified(), user("plain")] {
+            assert_ne!(
+                Narrow::Public.filter().allows(&u),
+                Narrow::Private.filter().allows(&u)
+            );
+            assert_ne!(
+                Narrow::Verified.filter().allows(&u),
+                Narrow::NotVerified.filter().allows(&u)
+            );
+        }
     }
 
     #[test]

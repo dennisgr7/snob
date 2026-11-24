@@ -119,8 +119,14 @@ pub fn ensure(paths: &AppPaths) {
         return;
     }
     let start = (crate::system::exe::was_named() && !crate::system::env::flag("SNOB_NO_OWNER"))
-        .then(|| vec![OsString::from(COMMAND)]);
+        .then(start_line);
     install(paths, start);
+}
+
+/// What the owner the engine starts for a front is started with: the
+/// engine's globals (`exe::globals`), then its hidden command.
+pub(crate) fn start_line() -> Vec<OsString> {
+    crate::system::exe::with_globals([OsString::from(COMMAND)])
 }
 
 /// Ends a run: leaves the owner's browsers to it and closes this process's

@@ -86,7 +86,8 @@ impl Look {
         motion::moved(self.settings.reduce_motion, lasts, travels, scales)
     }
 
-    /// The band may let content show through it.
+    /// The frame may soften the panel: a shadow inside its sides, and fades
+    /// where content scrolls past an edge.
     pub fn translucent(&self) -> bool {
         !self.settings.reduce_transparency && !self.settings.more_contrast
     }

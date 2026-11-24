@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use snob_core::model::ListKind;
 use snob_engine::app::Viewer;
-use snob_engine::engine::estimate::{self, Estimate, Fate, Standing};
+use snob_engine::engine::estimate::{self, Estimate, Fate};
 use snob_engine::exit::ExitCode;
 use snob_store::paths::AccountPaths;
 use snob_store::secrets::SessionStore;
@@ -62,9 +62,9 @@ pub fn run(
     })
 }
 
-/// The estimate of the walks of `kinds` of `target`, or of the viewer, out of
-/// what is stored here, **writing nothing and sending nothing**: what
-/// `--dry-run` prints, and what a job is started with (`jobs::start`).
+/// The estimate of the walks of `kinds` of `target`, or of the viewer
+/// (`snob_engine::engine::estimate::estimate_for`), and the run said to act
+/// as its viewer.
 pub fn estimate_for(
     walk: &WalkArgs,
     target: &Option<String>,
@@ -72,38 +72,15 @@ pub fn estimate_for(
     paths: &AccountPaths,
     kinds: &[ListKind],
 ) -> Result<(Viewer, Estimate)> {
-    let Some(session) = secrets.load()? else {
-        return Err(snob_engine::sentences::no_session());
-    };
-    if session.ds_user_id != paths.pk() {
-        anyhow::bail!(
-            "the session stored for account {} is account {}'s; log in again with \
-             \"snob login\"",
-            paths.pk(),
-            session.ds_user_id
-        );
-    }
-    let viewer = Viewer {
-        pk: session.ds_user_id,
-        username: session.username.clone(),
-    };
-    snob_engine::sentences::act_as(viewer.clone());
-
-    // An account that has never sent anything has no database, and its
-    // budget is at rest: read over an empty one rather than making its file.
-    let now = snob_core::clock::now_ms();
-    let (store, budget) = snob_engine::app::standing(paths, now)?;
-    let standing = Standing {
-        viewer: &viewer,
-        store: &store,
-        browser: snob_ig::client::page::a_client_would_use_a_page(),
-        budget: &budget,
-        held: budget.held_until(now),
-        now,
-    };
-    let query = common::query(target, walk);
-    let estimate = estimate::compute(&estimate::gather(&standing, &query, kinds)?);
-    Ok((viewer, estimate))
+    let found = estimate::estimate_for(
+        secrets,
+        paths,
+        &common::query(target, walk),
+        kinds,
+        snob_ig::client::page::a_client_would_use_a_page(),
+    )?;
+    snob_engine::sentences::act_as(found.0.clone());
+    Ok(found)
 }
 
 fn fate_token(fate: Fate) -> &'static str {
@@ -155,6 +132,9 @@ pub fn as_json(estimate: &Estimate) -> Value {
         "requests_left": estimate.requests_left,
         "accounts_left": estimate.accounts_left,
         "pauses": estimate.pauses,
+        // About how many times it waits for the day's accounts, when it
+        // pauses: the day's accounts are a rolling 24 hours.
+        "day_waits": estimate.day_waits,
         // A run now sends nothing while this stands; the cost above is what
         // the walks take once it has ended.
         "sends_now": estimate.held.is_none(),

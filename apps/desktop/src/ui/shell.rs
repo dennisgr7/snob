@@ -41,11 +41,13 @@ use crate::system::{self, System};
 use crate::theme::motion;
 
 mod pages;
+mod scanning;
 
 pub(crate) use pages::{
     Further, Measured, Pages, PictureDrawn, PopupKind, TabRead, eased, viewer_fit,
 };
-pub use pages::{PeopleList, moving};
+pub use pages::{PeopleList, Results, moving};
+pub(crate) use scanning::not_started_words;
 
 /// How long the window rests before where it is gets remembered: a drag
 /// says it moved many times a second.
@@ -205,6 +207,7 @@ fn name(screen: &Screen) -> &'static str {
         Screen::Settings => "settings",
         Screen::Profile(_) => "profile",
         Screen::People { .. } => "people",
+        Screen::Scan { .. } => "scan",
     }
 }
 
@@ -231,6 +234,7 @@ fn event_name(event: &Event) -> &'static str {
         Event::Expired(_) => "session_expired",
         Event::OpenProfile(_) => "open_profile",
         Event::OpenList { .. } => "open_list",
+        Event::OpenSet { .. } => "open_set",
     }
 }
 
@@ -319,6 +323,12 @@ pub struct Shell {
     /// The profiles and lists the way back holds, and what is open over
     /// them (`pages`).
     pub(crate) pages: Pages,
+    /// The scans of the account in use (`scanning`): **the shell's**, as
+    /// their jobs go on whatever screen is shown.
+    pub(crate) scans: scanning::Scans,
+    /// The scan's own button and its Stop, on the profile or Home's row:
+    /// focus goes from one to the other as a scan starts and ends.
+    pub(crate) scan_focus: scanning::ScanFocus,
 }
 
 impl Shell {
@@ -485,6 +495,11 @@ impl Shell {
             automation_saves: crate::state::editing::Saves::default(),
             introduced: Introduced::default(),
             pages: Pages::default(),
+            scans: scanning::Scans::default(),
+            scan_focus: scanning::ScanFocus {
+                button: cx.focus_handle(),
+                stop: cx.focus_handle(),
+            },
         }
     }
 
@@ -670,11 +685,14 @@ impl Shell {
             match self.rest.judge(seen) {
                 rest::Next::Rest => {
                     self.stop_reading_the_runs();
+                    self.stop_reading_the_scan();
                     self.system.rest(true);
                 }
                 rest::Next::Wake => {
                     self.system.rest(false);
                     self.look_for_the_lists_pictures(cx);
+                    // A scan going is read at once: what it did at rest.
+                    self.read_the_scan(window, cx);
                     // Woken by a frame as well as by a look: a run that
                     // went on at rest is read again either way.
                     self.keep_reading_while_live(window, cx);
@@ -1016,6 +1034,7 @@ impl Shell {
                 this.quiet(Band::clear_pause, cx);
                 this.read_the_pause(window, cx);
                 this.check_the_session(window, cx);
+                this.find_the_scan(window, cx);
                 if let Some(active) = this.active() {
                     let said = Look::now(cx).tr_with(
                         "account-switched",
@@ -1095,9 +1114,12 @@ impl Shell {
             this.update_in(cx, |this, window, cx| {
                 this.accounts = accounts;
                 this.quiet(Band::clear_pause, cx);
+                // Signing out stopped the account's jobs in the engine.
+                this.drop_the_scans(cx);
                 let next = this.active().map(|account| account.named.clone());
                 if next.is_some() {
                     this.read_the_pause(window, cx);
+                    this.find_the_scan(window, cx);
                 }
                 this.happened(Event::SignedOut { next }, window, cx);
                 window.focus(&this.title, cx);
@@ -1464,6 +1486,7 @@ impl Shell {
 
     fn loaded(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
         self.introduced.merge(&loaded.introduced);
+        self.pages.filters_open.set(loaded.filters_open);
         self.accounts = loaded.accounts;
         // Under the splash's way out, so home's first frame has them.
         self.decode_the_pictures(cx);
@@ -1482,6 +1505,7 @@ impl Shell {
         );
         if signed_in {
             self.check_the_session(window, cx);
+            self.find_the_scan(window, cx);
         }
     }
 
@@ -1519,9 +1543,13 @@ impl Shell {
                     tracing::info!("the account in use was changed from outside the app");
                     self.quiet(Band::clear_pause, cx);
                     self.read_the_pause(window, cx);
+                    self.find_the_scan(window, cx);
                     let said = Look::now(cx)
                         .tr_with("account-switched", &[("account", &screens::handle(&now))]);
                     self.announce(said, cx);
+                } else if self.shown == Screen::Home {
+                    // What the command line scanned meanwhile.
+                    self.find_the_scan(window, cx);
                 }
                 cx.notify();
             }
@@ -1530,6 +1558,7 @@ impl Shell {
                 self.accounts = loaded.accounts;
                 (self.menu, self.signing_out, self.palette) = (None, None, None);
                 self.quiet(Band::clear_pause, cx);
+                self.drop_the_scans(cx);
                 self.happened(Event::SignedOut { next: None }, window, cx);
             }
             (true, Found::Expired(account)) => self.session_expired(account, window, cx),
@@ -1920,6 +1949,7 @@ impl Shell {
                 self.accounts.insert(0, account);
                 self.decode_the_pictures(cx);
                 self.read_the_pause(window, cx);
+                self.find_the_scan(window, cx);
                 self.happened(Event::SignedIn(named), window, cx);
             }
             Some(SignIn::GaveUp) => self.happened(Event::GaveUp, window, cx),
@@ -2114,7 +2144,7 @@ impl Shell {
         if status::announced(before.as_ref(), now.as_ref())
             && let Some(now) = &now
         {
-            let said = frame::status_line(now, Look::now(cx)).1;
+            let said = frame::status_line(now, crate::ui::now::of(cx), Look::now(cx)).1;
             self.announce(said, cx);
         }
         cx.notify();
@@ -2191,6 +2221,7 @@ impl Shell {
                     self.read_the_pause(window, cx);
                 }
                 self.check_the_session(window, cx);
+                self.read_the_scan_anew(window, cx);
             }
             system::Event::ShuttingDown => tracing::info!("the session is ending"),
             system::Event::Online(online) => {
@@ -2204,21 +2235,16 @@ impl Shell {
             }
             system::Event::Activate => {
                 tracing::info!("brought to the front by a second start");
-                window.activate_window();
+                Rc::clone(&self.system).bring_forward(window, cx);
                 cx.activate(true);
             }
             system::Event::Opened(notice) => {
                 tracing::info!(?notice, "a notification was opened");
-                window.activate_window();
+                Rc::clone(&self.system).bring_forward(window, cx);
                 cx.activate(true);
             }
         }
         cx.notify();
-    }
-
-    /// How far the content is scrolled under the band.
-    pub(crate) fn scrolled(&self) -> Pixels {
-        -self.scroll.offset().y
     }
 }
 

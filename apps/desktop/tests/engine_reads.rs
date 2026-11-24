@@ -19,7 +19,10 @@ use snob_core::Pk;
 use snob_core::secret::Secret;
 use snob_core::session::Session;
 use snob_desktop::backend::engine::Engine;
-use snob_desktop::backend::{Backend, Listed, Person, SignIn, Tiles, Unread, Walked};
+use snob_desktop::backend::{
+    Backend, Crossable, Fate, Going, Listed, Mutuals, Narrow, Person, Scan, ScanEnd, ScanSet,
+    SignIn, Tiles, Unread, Walked,
+};
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::Named;
 use snob_desktop::state::profile::{Side, Tab};
@@ -590,4 +593,545 @@ fn a_rows_picture_comes_from_the_cdn_into_the_cache_once() {
     assert_eq!(again.len(), 4);
     assert!(again.iter().all(|(_, _, downloaded)| !downloaded));
     assert_eq!(requests(), before, "a picture kept is not downloaded again");
+}
+
+/// `pk`, named `name`, followed by `userN` for each N of `followers` and
+/// following those of `following`: an account of the test's own, so what the
+/// world says of every other stays as it was.
+fn lists_of(pk: u64, name: &str, followers: &[u64], following: &[u64]) -> Named {
+    let world = &fake().world;
+    let follows: Vec<u64> = following.iter().map(|n| world::FIRST_USER + n).collect();
+    world.person(pk, |person| {
+        person.username = name.into();
+        person.following = follows;
+    });
+    for n in followers {
+        world.person(world::FIRST_USER + n, |person| {
+            if !person.following.contains(&pk) {
+                person.following.push(pk);
+            }
+        });
+    }
+    named(pk, name)
+}
+
+/// Both lists of `owner`, walked one after the other: a scan's pair.
+fn scanned(engine: &Engine, owner: &Named) -> (Listed, Listed) {
+    (
+        walked(engine, owner, Side::Followers),
+        walked(engine, owner, Side::Following),
+    )
+}
+
+/// Moves the captures of `of`'s lists stored for `me`, of `kind` or of both,
+/// `seconds` into the past, as if they were walked then.
+fn read_earlier(sandbox: &Sandbox, of: u64, kind: Option<&str>, seconds: i64) {
+    let store = snob_store::store::Store::open(&sandbox.paths.account(Pk::new(world::ME))).unwrap();
+    store
+        .conn()
+        .execute(
+            "UPDATE snapshots SET started_at = started_at - ?2, taken_at = taken_at - ?2
+             WHERE account_pk = ?1 AND (?3 IS NULL OR kind = ?3)",
+            (i64::try_from(of).unwrap(), seconds, kind),
+        )
+        .unwrap();
+}
+
+fn kept_scan(engine: &Engine, owner: &Named) -> Option<Scan> {
+    engine
+        .scan_kept(owner.clone())
+        .blocking_recv()
+        .expect("the engine answers")
+}
+
+fn names(listed: &Listed) -> Vec<String> {
+    listed
+        .people
+        .iter()
+        .map(|person| person.named.username.clone().unwrap_or_default())
+        .collect()
+}
+
+fn set_of(
+    engine: &Engine,
+    owner: &Named,
+    set: ScanSet,
+    narrow: Option<Narrow>,
+) -> Option<Vec<String>> {
+    let listed = engine
+        .scan_set(owner.clone(), set, narrow)
+        .blocking_recv()
+        .expect("the engine answers")?;
+    assert!(listed.whole && listed.limited.is_none());
+    Some(names(&listed))
+}
+
+#[test]
+fn a_scan_s_cost_is_read_from_what_is_stored_with_nothing_sent() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("cost") else {
+        return;
+    };
+    let owner = lists_of(4_030, "costed", &[0, 1, 2], &[2]);
+    let cost = || {
+        let before = requests();
+        let cost = engine
+            .scan_cost(owner.clone())
+            .blocking_recv()
+            .expect("the engine answers")
+            .expect("a cost");
+        assert_eq!(requests(), before, "nothing was sent");
+        cost
+    };
+    let first = cost();
+    let sides: Vec<Side> = first.lists.iter().map(|list| list.side).collect();
+    assert_eq!(sides, [Side::Followers, Side::Following]);
+    assert!(first.accounts_left > 0 && first.held_until.is_none());
+    assert!(first.lists.iter().all(|list| !list.too_long));
+
+    scanned(&engine, &owner);
+    let again = cost();
+    assert!(
+        again
+            .lists
+            .iter()
+            .all(|list| list.fate == Fate::ReadIfMoved),
+        "read just now: {again:?}"
+    );
+}
+
+#[test]
+fn a_scan_kept_crosses_the_newest_pair_of_one_moment_with_nothing_sent() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("pair") else {
+        return;
+    };
+    let owner = lists_of(4_031, "paired", &[0, 1, 2, 3], &[2, 3, 4]);
+    assert_eq!(kept_scan(&engine, &owner), None, "never read");
+    scanned(&engine, &owner);
+
+    let before = requests();
+    let scan = kept_scan(&engine, &owner).expect("a scan is stored");
+    assert_eq!(requests(), before, "nothing was sent");
+    assert_eq!(scan.crossable, Crossable::Yes);
+    assert_eq!(scan.read, (4, 3));
+    assert_eq!(scan.unfinished, None);
+    assert_eq!(scan.tallies.len(), 6, "all, then each subfilter");
+    let all = scan.tally(None).expect("its counts");
+    assert_eq!(
+        (
+            all.followers,
+            all.following,
+            all.friends,
+            all.fans,
+            all.unfollowers
+        ),
+        (4, 3, 2, 2, 1)
+    );
+    assert_eq!(
+        scan.followed_by,
+        Mutuals::Nothing,
+        "no following of mine stored"
+    );
+}
+
+/// The names and sizes of the files under `dir`, at any depth.
+fn files_under(dir: &std::path::Path) -> Vec<(String, u64)> {
+    let mut found = Vec::new();
+    let mut left = vec![dir.to_path_buf()];
+    while let Some(at) = left.pop() {
+        for entry in std::fs::read_dir(&at).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                left.push(path);
+            } else {
+                let len = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+                found.push((path.display().to_string(), len));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn the_scans_on_home_are_read_with_nothing_sent_and_write_no_file() {
+    let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("home") else {
+        return;
+    };
+    let owner = lists_of(4_040, "listed", &[0, 1, 2], &[2]);
+    let alone = lists_of(4_041, "alone", &[0], &[]);
+    scanned(&engine, &owner);
+    walked(&engine, &alone, Side::Followers);
+    // The scan read ten minutes before the list alone.
+    read_earlier(&sandbox, 4_040, None, 600);
+    let account = sandbox.paths.account(Pk::new(world::ME));
+    let dir = account.db_file().parent().unwrap().to_path_buf();
+    let (before, sent) = (files_under(&dir), requests());
+
+    let scans = engine.scans().blocking_recv().expect("the engine answers");
+    assert_eq!(requests(), sent, "nothing was sent");
+    assert_eq!(files_under(&dir), before, "no file written");
+    let order: Vec<Pk> = scans.iter().map(|row| row.owner.pk).collect();
+    assert_eq!(order, [Pk::new(4_041), Pk::new(4_040)], "the newest first");
+    let listed = &scans[1];
+    assert_eq!(listed.owner.username.as_deref(), Some("listed"));
+    assert!(!listed.own && !listed.apart && listed.missing.is_none());
+    assert_eq!(listed.changes, None, "one scan, none before it");
+    let lone = &scans[0];
+    assert_eq!(lone.counts, None, "a list alone is never crossed");
+    assert_eq!(lone.missing, Some(Side::Following));
+}
+
+#[test]
+fn home_and_the_profile_show_the_same_counts_of_a_scan() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("same") else {
+        return;
+    };
+    let owner = lists_of(4_042, "counted", &[0, 1, 2, 3], &[2, 3, 4]);
+    scanned(&engine, &owner);
+    let scans = engine.scans().blocking_recv().expect("the engine answers");
+    let home = scans
+        .iter()
+        .find(|row| row.owner.pk == owner.pk)
+        .and_then(|row| row.counts)
+        .expect("its counts on Home");
+    let profile = *kept_scan(&engine, &owner)
+        .expect("a scan is stored")
+        .tally(None)
+        .expect("its counts on the profile");
+    assert_eq!(
+        (
+            home.followers,
+            home.following,
+            home.friends,
+            home.fans,
+            home.unfollowers
+        ),
+        (
+            profile.followers,
+            profile.following,
+            profile.friends,
+            profile.fans,
+            profile.unfollowers
+        )
+    );
+    assert_eq!(
+        (home.friends, home.fans, home.unfollowers),
+        (2, 2, 1),
+        "{home:?}"
+    );
+}
+
+#[test]
+fn a_scan_kept_of_two_lists_read_apart_shows_no_crossing() {
+    let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("apart") else {
+        return;
+    };
+    let owner = lists_of(4_032, "apart", &[0, 1], &[1]);
+    walked(&engine, &owner, Side::Followers);
+    let missing = kept_scan(&engine, &owner).expect("the followers are stored");
+    assert_eq!(missing.crossable, Crossable::Missing(Side::Following));
+    assert!(missing.tallies.is_empty());
+
+    walked(&engine, &owner, Side::Following);
+    read_earlier(&sandbox, 4_032, Some("followers"), 7_200);
+    let apart = kept_scan(&engine, &owner).expect("both are stored");
+    assert_eq!(apart.crossable, Crossable::Apart);
+    assert!(apart.tallies.is_empty(), "never crossed");
+    assert_eq!(set_of(&engine, &owner, ScanSet::Fans, None), None);
+    assert_eq!(set_of(&engine, &owner, ScanSet::Followers, None), None);
+}
+
+#[test]
+fn a_list_read_alone_after_a_scan_leaves_its_crossings_shown_and_dated() {
+    let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("alone") else {
+        return;
+    };
+    let owner = lists_of(4_033, "dated", &[0, 1, 2], &[2]);
+    scanned(&engine, &owner);
+    read_earlier(&sandbox, 4_033, None, 7_200);
+    let before = kept_scan(&engine, &owner).expect("a scan");
+
+    // A new follower, and the followers read alone.
+    lists_of(4_033, "dated", &[0, 1, 2, 5], &[2]);
+    assert_eq!(walked(&engine, &owner, Side::Followers).people.len(), 4);
+
+    let after = kept_scan(&engine, &owner).expect("still a scan");
+    assert_eq!(after.crossable, Crossable::Yes);
+    assert_eq!(after.taken_at, before.taken_at, "dated as it was");
+    assert_eq!(after.read, (3, 1), "the pair's, not the newer list's");
+    assert_eq!(
+        set_of(&engine, &owner, ScanSet::Fans, None).unwrap(),
+        ["user0", "user1"]
+    );
+}
+
+#[test]
+fn a_set_of_a_scan_is_its_base_list_s_rows_as_they_stand() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("sets") else {
+        return;
+    };
+    let owner = lists_of(4_034, "crossed", &[0, 1, 2, 3], &[2, 3, 4]);
+    let (followers, following) = scanned(&engine, &owner);
+    let before = requests();
+    let (followers, following) = (names(&followers), names(&following));
+    let not_in = |of: &[String], against: &[String]| -> Vec<String> {
+        of.iter()
+            .filter(|n| !against.contains(n))
+            .cloned()
+            .collect()
+    };
+    let fans = not_in(&followers, &following);
+    let unfollowers = not_in(&following, &followers);
+    let friends: Vec<String> = followers
+        .iter()
+        .filter(|n| following.contains(n))
+        .cloned()
+        .collect();
+    for (set, rows) in [
+        (ScanSet::Followers, &followers),
+        (ScanSet::Following, &following),
+        (ScanSet::Friends, &friends),
+        (ScanSet::Fans, &fans),
+        (ScanSet::Unfollowers, &unfollowers),
+    ] {
+        assert_eq!(
+            set_of(&engine, &owner, set, None).as_ref(),
+            Some(rows),
+            "{set:?}, in its base list's order"
+        );
+    }
+    assert_eq!(fans, ["user0", "user1"]);
+    assert_eq!(unfollowers, ["user4"]);
+    assert_eq!(requests(), before, "nothing was sent");
+}
+
+#[test]
+fn a_subfilter_narrows_a_set_as_the_engine_s_filter_does() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("narrow") else {
+        return;
+    };
+    // `user29` keeps the default picture.
+    let owner = lists_of(4_035, "narrowed", &[0, 29], &[0]);
+    scanned(&engine, &owner);
+    let scan = kept_scan(&engine, &owner).expect("a scan");
+    let faceless = set_of(&engine, &owner, ScanSet::Followers, Some(Narrow::NoPfp)).unwrap();
+    assert_eq!(faceless, ["user29"]);
+    assert_eq!(scan.tally(Some(Narrow::NoPfp)).unwrap().followers, 1);
+    assert_eq!(
+        set_of(&engine, &owner, ScanSet::Fans, Some(Narrow::NoPfp)).unwrap(),
+        ["user29"]
+    );
+    let verified = set_of(&engine, &owner, ScanSet::Followers, Some(Narrow::Verified)).unwrap();
+    assert!(verified.is_empty(), "the fake verifies nobody");
+    assert_eq!(scan.tally(Some(Narrow::Verified)).unwrap().followers, 0);
+    assert_eq!(
+        set_of(
+            &engine,
+            &owner,
+            ScanSet::Followers,
+            Some(Narrow::NotVerified)
+        )
+        .unwrap()
+        .len(),
+        2
+    );
+}
+
+#[test]
+fn a_scan_kept_under_another_account_s_name_is_not_shown_for_this_owner() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("owner") else {
+        return;
+    };
+    let owner = lists_of(4_036, "owned", &[0, 1], &[1]);
+    scanned(&engine, &owner);
+    assert!(kept_scan(&engine, &owner).is_some());
+    let other = named(4_037, "owned");
+    assert_eq!(kept_scan(&engine, &other), None, "by its pk, not its name");
+    assert_eq!(set_of(&engine, &other, ScanSet::Fans, None), None);
+}
+
+#[test]
+fn followed_by_comes_from_the_own_following_stored_and_sends_nothing() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("followed_by") else {
+        return;
+    };
+    // `me` follows `user0` to `user9`.
+    let owner = lists_of(4_038, "followed", &[0, 5, 12], &[]);
+    scanned(&engine, &owner);
+    let unknown = kept_scan(&engine, &owner).expect("a scan");
+    assert_eq!(unknown.followed_by, Mutuals::Nothing);
+    assert_eq!(
+        set_of(&engine, &owner, ScanSet::FollowedBy, None).unwrap(),
+        Vec::<String>::new()
+    );
+
+    walked(&engine, &named(world::ME, "me"), Side::Following);
+    let before = requests();
+    let scan = kept_scan(&engine, &owner).expect("a scan");
+    assert_eq!(scan.followed_by, Mutuals::Shown);
+    assert_eq!(scan.tally(None).unwrap().followed_by, Some(2));
+    assert_eq!(
+        set_of(&engine, &owner, ScanSet::FollowedBy, None).unwrap(),
+        ["user0", "user5"]
+    );
+    assert_eq!(requests(), before, "nothing was sent");
+}
+
+/// A scan of `me`'s own lists going, as a job its supervisor runs: its
+/// record, `lines` in its log, and its lock held while the file lives.
+fn a_scan_going(
+    sandbox: &Sandbox,
+    lines: &[serde_json::Value],
+) -> (snob_store::paths::JobId, std::fs::File) {
+    a_job_going(sandbox, &["scan", "--format", "json"], lines)
+}
+
+/// A job of `me`'s running `argv`, as [`a_scan_going`] makes one.
+fn a_job_going(
+    sandbox: &Sandbox,
+    argv: &[&str],
+    lines: &[serde_json::Value],
+) -> (snob_store::paths::JobId, std::fs::File) {
+    use snob_engine::jobs;
+    let account = sandbox.paths.account(Pk::new(world::ME));
+    let now = snob_core::clock::now_ms().get();
+    let id = jobs::id::new(u64::try_from(now).unwrap()).unwrap();
+    let dir = account.job_dir(&id);
+    snob_store::paths::create_private_dir(&dir).unwrap();
+    let job = jobs::Job {
+        schema: jobs::SCHEMA,
+        id: id.to_string(),
+        created_at: now,
+        viewer_pk: account.pk(),
+        tool: None,
+        arguments: serde_json::Value::Null,
+        argv: argv.iter().map(|arg| (*arg).to_string()).collect(),
+        globals: Vec::new(),
+        estimate: None,
+        detached: Some(jobs::Detached::LeftJob),
+        started_by: Some("a test".into()),
+        max_wait_seconds: None,
+    };
+    jobs::write(&dir, "job.json", &job).unwrap();
+    let log: String = lines
+        .iter()
+        .map(|line| format!("{}\n", serde_json::json!({ "progress": line })))
+        .collect();
+    std::fs::write(jobs::file(&dir, "err.log"), log).unwrap();
+    let lock = snob_store::paths::try_lock_file(&jobs::file(&dir, "lock"))
+        .unwrap()
+        .expect("the lock taken");
+    (id, lock)
+}
+
+#[test]
+fn a_scan_job_s_progress_and_end_are_read_from_its_files() {
+    use snob_engine::jobs;
+    let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("job") else {
+        return;
+    };
+    let now = snob_core::clock::now_ms().get();
+    let (id, lock) = a_scan_going(
+        &sandbox,
+        &[serde_json::json!({
+            "at": now, "event": "page", "page": 12, "accounts": 140, "of": 300,
+            "list": "followers",
+        })],
+    );
+    let before = requests();
+    let Going::Scan(scanning) = engine.scan_going().blocking_recv().unwrap() else {
+        panic!("the scan is found going");
+    };
+    assert_eq!(scanning.id, id.to_string());
+    assert_eq!(scanning.owner.pk, Pk::new(world::ME));
+    assert!(!scanning.ends_with_the_app, "it left the app's job");
+    let progress = engine
+        .scan_progress(scanning.clone())
+        .blocking_recv()
+        .unwrap()
+        .unwrap()
+        .expect("read from its files");
+    assert_eq!(progress.reading, Some(Side::Followers));
+    assert_eq!((progress.read, progress.of), (140, Some(300)));
+    assert_eq!(progress.ended, None);
+
+    // It waits for the day's accounts, an hour.
+    let dir = sandbox.paths.account(Pk::new(world::ME)).job_dir(&id);
+    let waiting = serde_json::json!({ "progress": {
+        "at": now, "event": "waiting", "kind": "day", "seconds": 3_600, "list": "following",
+        "accounts": 0, "page": 0,
+    }});
+    let mut log = std::fs::read_to_string(jobs::file(&dir, "err.log")).unwrap();
+    log.push_str(&format!("{waiting}\n"));
+    std::fs::write(jobs::file(&dir, "err.log"), log).unwrap();
+    let progress = engine
+        .scan_progress(scanning.clone())
+        .blocking_recv()
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let until = progress.day_until.expect("the day's wait");
+    assert!(until.get() >= now / 1_000 + 3_590, "an hour from its line");
+
+    // It ends whole.
+    let state = jobs::State {
+        status: jobs::Status::Succeeded,
+        started_at: now,
+        updated_at: now,
+        finished_at: Some(now),
+        exit_number: Some(0),
+        cancel: false,
+        failure: None,
+        supervisor_pid: None,
+        child_pid: None,
+    };
+    jobs::write(&dir, "state.json", &state).unwrap();
+    drop(lock);
+    let ended = engine
+        .scan_progress(scanning)
+        .blocking_recv()
+        .unwrap()
+        .unwrap()
+        .expect("its end is read");
+    assert_eq!(ended.ended, Some(ScanEnd::Whole));
+    assert_eq!(engine.scan_going().blocking_recv().unwrap(), Going::Nothing);
+    assert_eq!(requests(), before, "nothing was sent");
+}
+
+#[test]
+fn a_scan_of_an_account_seen_only_on_a_list_s_row_is_found_going_as_that_account() {
+    let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("row") else {
+        return;
+    };
+    walked(&engine, &named(world::ME, "me"), Side::Following);
+    let (_id, lock) = a_job_going(&sandbox, &["scan", "user0", "-y", "--format", "json"], &[]);
+    let Going::Scan(scanning) = engine.scan_going().blocking_recv().unwrap() else {
+        panic!("the scan is found going");
+    };
+    assert_eq!(scanning.owner, named(world::FIRST_USER, "user0"));
+    drop(lock);
+}
+
+#[test]
+fn a_history_deletion_is_refused_as_busy_while_a_scan_job_runs() {
+    let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("busy") else {
+        return;
+    };
+    let me = named(world::ME, "me");
+    walked(&engine, &me, Side::Followers);
+    let (_id, lock) = a_scan_going(&sandbox, &[]);
+    let forgotten = engine
+        .forget_history(Some(Pk::new(world::ME)))
+        .blocking_recv()
+        .unwrap();
+    assert_eq!(forgotten.busy, 1, "{forgotten:?}");
+    assert!(
+        engine
+            .list_kept(me, Side::Followers)
+            .blocking_recv()
+            .unwrap()
+            .is_some(),
+        "nothing of it was forgotten"
+    );
+    drop(lock);
 }

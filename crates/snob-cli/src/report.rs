@@ -938,7 +938,9 @@ mod tests {
                 .and_then(ExitError::reason)
         };
         assert_eq!(reason(&asked_for), Some("stored_moments"));
-        assert_eq!(reason(&throttled), None);
+        // The other two have one too, so a scan's job that ends on this
+        // refusal is told apart from any other failure (`jobs::scan::End`).
+        assert_eq!(reason(&throttled), Some("different_moments"));
 
         // A failed poll is neither of the two. Nobody asked for storage — the
         // request to check went out and did not come back — so it is not told
@@ -949,6 +951,7 @@ mod tests {
             Epoch::new(0),
             Epoch::new(1),
         );
+        assert_eq!(reason(&nobody_could_check), Some("different_moments"));
         let hint = hint_of(&nobody_could_check).unwrap();
         assert!(!hint.contains("--offline"), "{hint}");
         assert!(!hint.contains("cooldown"), "{hint}");

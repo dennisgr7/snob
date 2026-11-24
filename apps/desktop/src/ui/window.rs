@@ -3,7 +3,8 @@
 //!
 //! **It opens hidden and is shown once its first frame is drawn**, so
 //! it is never a white rectangle on a dark desktop, and it opens where it
-//! was last, when that place is still on a display.
+//! was last, when that place is still on a display. The system shows it
+//! (`System::put`): a test build's hidden run keeps it off the screen.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -97,8 +98,9 @@ pub fn open(
     cx: &mut App,
 ) -> Result<(AnyWindowHandle, Entity<Shell>)> {
     let title = Look::now(cx).tr("window-title");
+    let at = bounds(placement, cx);
     let options = WindowOptions {
-        window_bounds: Some(bounds(placement, cx)),
+        window_bounds: Some(at),
         titlebar: Some(TitlebarOptions {
             title: Some(title.into()),
             // The band is the title bar: the system draws none over it.
@@ -113,10 +115,11 @@ pub fn open(
         app_id: Some(APP_ID.to_string()),
         ..Default::default()
     };
+    let shows = Rc::clone(&system);
     let (handle, shell) = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| Shell::new(backend, system, window, cx))
     })?;
     // Its first frame is drawn by now: showing it is what activating does.
-    handle.update(cx, |_, window, _| window.activate_window())?;
+    handle.update(cx, |_, window, cx| shows.put(window, at, cx))?;
     Ok((handle, shell))
 }

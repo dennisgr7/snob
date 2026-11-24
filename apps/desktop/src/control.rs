@@ -5,6 +5,8 @@
 //! binary opens no such socket whatever it is started with.
 //!
 //! One JSON object a line each way: a [`Request`], then its [`Answer`].
+//! **Nothing it does brings the window forward**: it is resized without
+//! being activated, and a hidden one is never minimized or maximized.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -223,13 +225,43 @@ pub struct Driven {
     pub system: Option<Simulated>,
 }
 
+/// The window's controls a click on which would put a hidden window on the
+/// screen: refused by name, so the test is told. A press any other way is
+/// kept by the simulated system and not done (`System::minimize`, `zoom`).
+const SHOWS_THE_WINDOW: [&str; 2] = ["window-minimize", "window-zoom"];
+
+/// Makes the window this large without bringing it forward: on Windows
+/// GPUI's own resize activates the window and raises it over the person's.
+#[cfg(windows)]
+fn resize(window: &mut gpui_kit::Window, to: gpui_kit::Size<gpui_kit::Pixels>, cx: &mut App) {
+    crate::system::hidden::resize(window, to, cx);
+}
+
+#[cfg(not(windows))]
+fn resize(window: &mut gpui_kit::Window, to: gpui_kit::Size<gpui_kit::Pixels>, _: &mut App) {
+    window.resize(to);
+}
+
 impl Driven {
+    /// Whether the app keeps its windows off the screen.
+    fn hidden(&self) -> bool {
+        use crate::system::System as _;
+        self.system
+            .as_ref()
+            .is_some_and(|system| !system.shows_windows())
+    }
+
     fn look(&self, cx: &mut App) -> Answer {
         let shell = self.shell.read(cx);
         let mut answer = Answer {
             screen: shell.screen_name().to_string(),
             status: shell.status().map(|status| {
-                crate::ui::frame::status_line(status, crate::ui::look::Look::now(cx)).1
+                crate::ui::frame::status_line(
+                    status,
+                    crate::ui::now::of(cx),
+                    crate::ui::look::Look::now(cx),
+                )
+                .1
             }),
             announced: shell.announced.to_string(),
             dark: crate::ui::look::Look::now(cx).scheme == crate::theme::tokens::Scheme::Dark,
@@ -294,6 +326,10 @@ impl Driven {
         tracing::debug!(?request, "a test asked");
         let done: Result<(), String> = match request {
             Request::Look => Ok(()),
+            // Minimized or maximized, a hidden window would be on the screen.
+            Request::Click { id } if self.hidden() && SHOWS_THE_WINDOW.contains(&id.as_str()) => {
+                Err(format!("{id} would show the hidden window"))
+            }
             Request::Click { id } => self
                 .window
                 .update(cx, |_, window, cx| {
@@ -419,8 +455,8 @@ impl Driven {
                 .unwrap_or_else(|e| Err(e.to_string())),
             Request::Resize { width, height } => self
                 .window
-                .update(cx, |_, window, _| {
-                    window.resize(size(px(width), px(height)))
+                .update(cx, |_, window, cx| {
+                    resize(window, size(px(width), px(height)), cx)
                 })
                 .map_err(|e| e.to_string()),
             Request::Quit => {

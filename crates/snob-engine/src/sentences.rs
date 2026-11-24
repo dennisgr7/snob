@@ -148,27 +148,29 @@ pub fn refuse_different_moments(
     // `stored_moments` names the one an agent cannot act on as written: its
     // server passed the `--offline` (a stored list, a later page no longer
     // held), so it is told in its own tools' words (`mcp::answer`).
+    // `different_moments` is every other, so a front that reads a scan's end
+    // from its job is told this refusal apart from any other failure.
     let (code, hint, reason) = if either(Provenance::Cooldown) {
         (
             ExitCode::RateLimited,
             "Run it again once the cooldown lifts.",
-            None,
+            DIFFERENT_MOMENTS,
         )
     } else if either(Provenance::CacheFlag) {
         (
             ExitCode::Error,
             "Run it again without --offline, so both lists are checked against the account.",
-            Some("stored_moments"),
+            STORED_MOMENTS,
         )
     } else {
         (
             ExitCode::Error,
             "Instagram could not be reached to check either list. Run it again in a while.",
-            None,
+            DIFFERENT_MOMENTS,
         )
     };
 
-    let refusal = ExitError::new(
+    ExitError::new(
         code,
         format!(
             "the two stored lists are from different moments ({} and {}), so crossing \
@@ -177,12 +179,17 @@ pub fn refuse_different_moments(
             stored_on(b_at)
         ),
     )
-    .with_hint(hint);
-    match reason {
-        Some(reason) => refusal.with_reason(reason).into(),
-        None => refusal.into(),
-    }
+    .with_hint(hint)
+    .with_reason(reason)
+    .into()
 }
+
+/// The reason of [`refuse_different_moments`] when `--offline` served both lists.
+pub const STORED_MOMENTS: &str = "stored_moments";
+
+/// The reason of [`refuse_different_moments`] otherwise: a cooldown served
+/// them, or nobody could check either.
+pub const DIFFERENT_MOMENTS: &str = "different_moments";
 
 /// Why a cooldown could not be served around.
 #[derive(Debug, Clone, Copy)]

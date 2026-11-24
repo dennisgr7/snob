@@ -432,10 +432,10 @@ fn stray_spaces_in(line: &str) -> Option<String> {
         // spaces inside the value. `concat!` of separate literals is the form
         // that survives it.
         //
-        // The second clause catches a run between a comma or a dash and the
-        // next word or quote, which is where a sentence continues and where a
-        // column never begins: SQL alignment runs into an uppercase keyword,
-        // and a fixture's run sits inside its own quotes.
+        // The second clause catches a run between a comma, a dash or a word
+        // and the next word or quote, which is where a sentence continues and
+        // where a column never begins: SQL alignment runs into an uppercase
+        // keyword, and a fixture's run sits inside its own quotes.
         let mid_sentence =
             before.is_ascii_lowercase() && (after.is_ascii_lowercase() || after == '{');
         // The length is what separates the two. Deliberate alignment inside a
@@ -443,7 +443,7 @@ fn stray_spaces_in(line: &str) -> Option<String> {
         // continuation is thirteen to thirty-three, because it is the source
         // file's indentation. Eight is comfortably between them.
         let after_a_break = i - start >= 8
-            && matches!(before, ',' | '-')
+            && (matches!(before, ',' | '-') || before.is_ascii_lowercase())
             // The backslash is not decoration: when the run runs into an
             // escaped quote, what follows it in the source is `\` and not `"`.
             && (after.is_ascii_lowercase() || after == '"' || after == '\\');
@@ -454,7 +454,7 @@ fn stray_spaces_in(line: &str) -> Option<String> {
     None
 }
 
-/// Four shapes a rejoined continuation leaves, and three kinds of deliberate
+/// Five shapes a rejoined continuation leaves, and three kinds of deliberate
 /// alignment that must be left alone.
 #[test]
 fn a_rejoined_continuation_is_caught_and_deliberate_alignment_is_not() {
@@ -463,6 +463,7 @@ fn a_rejoined_continuation_is_caught_and_deliberate_alignment_is_not() {
         r#"    "at least 32 characters. Generate one --              \"openssl rand -hex 32\"""#,
         r#"    "id, account_pk, kind,                                 declared_count""#,
         r#"    "a secret has to be at least {FLOOR} and this one is              {length}.""#,
+        r#"    "the session stored for account {} is account {}'s; log in again with              \"snob login\"","#,
     ] {
         assert!(
             stray_spaces_in(caught).is_some(),

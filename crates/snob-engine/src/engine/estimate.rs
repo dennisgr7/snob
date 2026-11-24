@@ -10,6 +10,8 @@ use snob_core::model::ListKind;
 use snob_core::{Epoch, EpochMs};
 use snob_ig::pace::{ACCOUNTS_PER_PAGE, DWELL_MS, PAGES_PER_SITTING, SITTING_PAUSE_MS, STEP_MS};
 use snob_ig::pager::HARD_PAGE_CAP;
+use snob_store::paths::AccountPaths;
+use snob_store::secrets::SessionStore;
 use snob_store::store::rate_budget::{
     BucketState, BudgetState, DAILY_BURST_MS, DAILY_EMISSION_MS, PACE_BURST_MS, PACE_EMISSION_MS,
 };
@@ -82,6 +84,9 @@ pub struct Inputs {
     pub pace: Bucket,
     pub daily: Bucket,
     pub accounts_left: u64,
+    /// The day's ceiling on accounts in force now
+    /// (`snob_core::budget::accounts_per_day`).
+    pub accounts_ceiling: u64,
     pub held: Option<EpochMs>,
     /// Pages already in the account's sitting, which fill it sooner.
     pub into_sitting: u64,
@@ -148,6 +153,10 @@ pub struct Estimate {
     /// Whether it would pause for the day's accounts, which `--same-day`
     /// overrides.
     pub pauses: bool,
+    /// About how many times it waits for the day's accounts, when it
+    /// pauses: what is past today's left, in days' ceilings. **About**: the
+    /// day's accounts are a rolling 24 hours. 0 when it does not pause.
+    pub day_waits: u64,
     pub same_day: bool,
     pub held: Option<EpochMs>,
     /// Seconds left of a rest the sitting already owes, which the time
@@ -217,6 +226,12 @@ pub fn compute(inputs: &Inputs) -> Estimate {
             limited: plan.stored.limited,
         })
         .collect();
+    let pauses = !inputs.same_day && most.accounts > inputs.accounts_left;
+    let day_waits = if pauses {
+        (most.accounts - inputs.accounts_left).div_ceil(inputs.accounts_ceiling.max(1))
+    } else {
+        0
+    };
     Estimate {
         to_find,
         lists,
@@ -225,7 +240,8 @@ pub fn compute(inputs: &Inputs) -> Estimate {
         seconds: (least.ms / 1000, most.ms.div_ceil(1000)),
         requests_left: u64::from(inputs.daily.left),
         accounts_left: inputs.accounts_left,
-        pauses: !inputs.same_day && most.accounts > inputs.accounts_left,
+        pauses,
+        day_waits,
         same_day: inputs.same_day,
         held: inputs.held,
         rest_owed: inputs.rest_owed_ms.div_ceil(1000),
@@ -613,10 +629,55 @@ pub fn gather(standing: &Standing<'_>, query: &ListQuery, kinds: &[ListKind]) ->
         pace: Bucket::of(&budget.pace, standing.now),
         daily: Bucket::of(&budget.daily, standing.now),
         accounts_left: budget.accounts_left(),
+        accounts_ceiling: budget.accounts_ceiling,
         held: standing.held,
         into_sitting,
         rest_owed_ms,
     })
+}
+
+/// What walking `kinds` for `query` would cost, out of what is stored here
+/// and the session, **sending nothing and writing nothing**: what `--dry-run`
+/// prints, what a job is started with, and what the app's scan says before
+/// its question. `browser` is whether the run would send through a page
+/// (`snob_ig::client::page::a_client_would_use_a_page`), passed in because a
+/// process that has not opened an `App` has no page factory installed.
+pub fn estimate_for(
+    secrets: &SessionStore,
+    paths: &AccountPaths,
+    query: &ListQuery,
+    kinds: &[ListKind],
+    browser: bool,
+) -> Result<(Viewer, Estimate)> {
+    let Some(session) = secrets.load()? else {
+        return Err(crate::sentences::no_session());
+    };
+    if session.ds_user_id != paths.pk() {
+        anyhow::bail!(
+            "the session stored for account {} is account {}'s; log in again with \
+             \"snob login\"",
+            paths.pk(),
+            session.ds_user_id
+        );
+    }
+    let viewer = Viewer {
+        pk: session.ds_user_id,
+        username: session.username.clone(),
+    };
+    // An account that has never sent anything has no database, and its
+    // budget is at rest: read over an empty one rather than making its file.
+    let now = snob_core::clock::now_ms();
+    let (store, budget) = crate::app::standing(paths, now)?;
+    let standing = Standing {
+        viewer: &viewer,
+        store: &store,
+        browser,
+        budget: &budget,
+        held: budget.held_until(now),
+        now,
+    };
+    let estimate = compute(&gather(&standing, query, kinds)?);
+    Ok((viewer, estimate))
 }
 
 #[cfg(test)]
@@ -666,6 +727,7 @@ mod tests {
             pace,
             daily,
             accounts_left: 2_000,
+            accounts_ceiling: 2_000,
             held: None,
             into_sitting: 0,
             rest_owed_ms: 0,
@@ -841,6 +903,89 @@ mod tests {
         let mut same_day = inputs(false, true, big());
         same_day.same_day = true;
         assert!(!compute(&same_day).pauses);
+    }
+
+    /// What is past today's accounts is waited for in days' ceilings, of
+    /// the ceiling in force: half of it for a week after a push-back.
+    #[test]
+    fn a_scan_past_the_day_s_accounts_says_how_many_waits_it_takes() {
+        let lists = |followers, following| {
+            vec![
+                stored(ListKind::Followers, Some(followers), None),
+                stored(ListKind::Following, Some(following), None),
+            ]
+        };
+        let within = compute(&inputs(false, true, lists(900, 900)));
+        assert!(!within.pauses);
+        assert_eq!(within.day_waits, 0);
+
+        let past = compute(&inputs(false, true, lists(4_500, 1_000)));
+        assert!(past.pauses);
+        assert_eq!(past.accounts, 5_500);
+        assert_eq!(
+            past.day_waits, 2,
+            "3,500 past today's 2,000, in days of 2,000"
+        );
+
+        let mut pushed_back = inputs(false, true, lists(4_500, 1_000));
+        pushed_back.accounts_left = 1_000;
+        pushed_back.accounts_ceiling = 1_000;
+        assert_eq!(compute(&pushed_back).day_waits, 5);
+
+        let mut same_day = inputs(false, true, lists(4_500, 1_000));
+        same_day.same_day = true;
+        assert_eq!(compute(&same_day).day_waits, 0);
+    }
+
+    #[test]
+    fn the_estimate_for_a_front_reads_the_session_and_sends_nothing() {
+        use snob_core::Pk;
+        use snob_core::session::{Session, SessionOrigin};
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+        let secrets = snob_store::secrets::SecretStore::new(paths.clone(), true)
+            .with_service(&format!("snob-ig-test-estimate-for-{}", std::process::id()));
+        let account = paths.account(Pk::new(42));
+        let query = ListQuery {
+            target: None,
+            yes: false,
+            refresh: false,
+            cache: false,
+            max_age: 24 * HOUR,
+            no_resume: false,
+            max_pages: None,
+            over_budget: None,
+            walk_at_most_every: None,
+        };
+        let kinds = [ListKind::Followers, ListKind::Following];
+        let store = secrets.session_of(&account);
+        let refused = estimate_for(&store, &account, &query, &kinds, true).unwrap_err();
+        assert_eq!(
+            crate::exit::from_chain(&refused),
+            Some(crate::exit::ExitCode::NoSession)
+        );
+
+        let session =
+            Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
+        store.save(&session).unwrap();
+        let (viewer, estimate) = estimate_for(&store, &account, &query, &kinds, true).unwrap();
+        assert_eq!(viewer.pk, Pk::new(42));
+        assert_eq!(estimate.lists.len(), 2);
+        assert!(estimate.unknown(), "nothing is stored, so nothing is known");
+        let (_, without) = estimate_for(&store, &account, &query, &kinds, false).unwrap();
+        assert!(
+            without.requests.1 < estimate.requests.1,
+            "a page adds requests"
+        );
+        assert!(!account.db_file().exists(), "no database was made");
+
+        // A session stored under another account's directory is refused.
+        let other = paths.account(Pk::new(43));
+        let elsewhere = secrets.session_of(&other);
+        elsewhere.save(&session).unwrap();
+        assert!(estimate_for(&elsewhere, &other, &query, &kinds, true).is_err());
+        store.delete().unwrap();
+        elsewhere.delete().unwrap();
     }
 
     /// Another process walking the list: a run spends its poll and stops,

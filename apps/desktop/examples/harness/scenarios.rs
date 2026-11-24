@@ -21,6 +21,20 @@ pub struct Lab {
     pub world: World,
     /// Where the fake Instagram is served.
     pub instagram: String,
+    /// Whether the app's windows stay off the screen.
+    pub hidden: bool,
+}
+
+impl Lab {
+    /// How every app of the run starts unless a suite says more: on the
+    /// fake Instagram, its windows shown or not as the run was asked.
+    pub fn start(&self) -> Start {
+        Start {
+            instagram: Some(self.instagram.clone()),
+            hidden: self.hidden,
+            ..Start::default()
+        }
+    }
 }
 
 /// One scenario's own corner: a data directory nobody else uses, and the
@@ -205,6 +219,11 @@ pub fn all() -> Vec<Scenario> {
             every_account_copied
         ),
         scenario!(
+            "a scan stored opens from the counters and its filters choose and narrow a set",
+            "3 8",
+            results_of_a_pair
+        ),
+        scenario!(
             "an automation's page says a run is going",
             "2 3",
             a_run_going
@@ -213,6 +232,31 @@ pub fn all() -> Vec<Scenario> {
             "a schedule chosen every month is saved",
             "2 3",
             monthly_schedule_saved
+        ),
+        scenario!(
+            "a scan asks first; a no sends nothing; a yes scans in a job that outlives the page; Home lists it first",
+            "D.1 D.2",
+            a_scan_in_a_job
+        ),
+        scenario!(
+            "a scan started goes on when the app is closed, and its end is found at the next start",
+            "D.1",
+            a_scan_outlives_the_app
+        ),
+        scenario!(
+            "a scan of another account asks its consent, then shows who you follow among its followers",
+            "D.1 D.2",
+            another_account_scanned
+        ),
+        scenario!(
+            "a scan cut short by Instagram says which list and shows no crossing",
+            "D.1",
+            a_scan_cut_short
+        ),
+        scenario!(
+            "a scan stopped keeps what it read and the next goes on from there",
+            "D.1 D.4",
+            a_scan_stopped_and_resumed
         ),
     ]
 }
@@ -491,6 +535,86 @@ pub fn list_read(seen: &Answer) -> bool {
         })
 }
 
+/// Whether a scan's results are shown, read from what is stored: they say
+/// when the scan was made.
+pub fn results_shown(seen: &Answer) -> bool {
+    seen.screen == "scan"
+        && seen.nodes.iter().any(|node| {
+            node.id == "people-progress"
+                && node
+                    .label
+                    .as_deref()
+                    .is_some_and(|said| said.contains("Last scan"))
+        })
+}
+
+/// Both of the own lists read here, a few minutes apart: a pair of one
+/// moment, whatever read it, so **the counters open the scan's sets, read
+/// from what is stored with no list page asked**, and the filters beside
+/// the rows choose a set with the keyboard and narrow it.
+async fn results_of_a_pair(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let world = stage.lab.world.clone();
+    let app = on_the_own_profile(stage, "results").await?;
+    for side in ["profile-followers", "profile-following"] {
+        app.click(side).await?;
+        app.until("the own list read", list_read).await?;
+        app.click("band-back").await?;
+        app.until("the own profile read", profile_read).await?;
+    }
+    let before = world.search_surfaces().len();
+    app.click("profile-followers").await?;
+    let seen = app.until("the scan's followers", results_shown).await?;
+    expect_eq(
+        label(&seen, "title")?.as_str(),
+        "Followers of @someone",
+        "the title",
+    )?;
+    app.click("people-filters").await?;
+    let seen = app
+        .until("the filters", |seen| {
+            node(seen, "people-filters-panel").is_ok()
+        })
+        .await?;
+    expect_eq(
+        node(&seen, "people-filters-panel")?.role.as_deref(),
+        Some("Complementary"),
+        "the filters beside the rows",
+    )?;
+    expect_eq(
+        node(&seen, "people-set#0")?.focused,
+        Some(true),
+        "focus on the set chosen",
+    )?;
+    tab_to(app, "people-set#3").await?;
+    app.press("enter").await?;
+    app.until("the fans", |seen| {
+        label(seen, "title").is_ok_and(|title| title == "Your fans")
+    })
+    .await?;
+    tab_to(app, "people-narrow#3").await?;
+    app.press("enter").await?;
+    app.until("the fans narrowed", |seen| {
+        label(seen, "people-progress").is_ok_and(|said| said.contains("shown: Public"))
+    })
+    .await?;
+    app.press("escape").await?;
+    let seen = app
+        .until("the filters closed", |seen| {
+            node(seen, "people-filters-panel").is_err()
+        })
+        .await?;
+    expect_eq(
+        node(&seen, "people-filters")?.focused,
+        Some(true),
+        "focus back on Filters",
+    )?;
+    expect_eq(
+        world.search_surfaces().len(),
+        before,
+        "list pages asked for the results",
+    )
+}
+
 /// The account's own profile from its menu, its story's way in reading
 /// nothing, its own list read without a question, and another account's
 /// list asked about first: **a no sends nothing**, a yes reads it.
@@ -562,6 +686,299 @@ async fn profile_and_lists(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     app.until("their followers read", list_read).await?;
     expect(world.search_surfaces().len() > before, || {
         "a yes read nothing".to_string()
+    })
+}
+
+/// The own profile's Scan: **its question opens once its cost is read,
+/// sending nothing**; a no sends nothing; a yes starts the command line's
+/// job beside the app, which goes on when the page is left, and once both
+/// lists are read every count opens the scan's sets.
+async fn a_scan_in_a_job(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let world = stage.lab.world.clone();
+    let app = on_the_own_profile(stage, "scan").await?;
+    let before = world.search_surfaces().len();
+    app.click("profile-scan").await?;
+    let seen = app
+        .until("the scan's question", |seen| {
+            node(seen, "scan-question-confirm").is_ok()
+        })
+        .await?;
+    let asked = node(&seen, "scan-question")?;
+    expect_eq(asked.role.as_deref(), Some("AlertDialog"), "the question")?;
+    expect_eq(
+        node(&seen, "scan-question-cancel")?.focused,
+        Some(true),
+        "focus on no",
+    )?;
+    app.press("escape").await?;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let seen = app.look().await?;
+    expect(node(&seen, "scan-question").is_err(), || {
+        "the question stayed open".to_string()
+    })?;
+    expect_eq(
+        world.search_surfaces().len(),
+        before,
+        "list pages asked after a no",
+    )?;
+
+    app.click("profile-scan").await?;
+    app.until("the scan's question", |seen| {
+        node(seen, "scan-question-confirm").is_ok()
+    })
+    .await?;
+    app.click("scan-question-confirm").await?;
+    // Left at once: the job goes on without the page.
+    app.click("rail-home").await?;
+    app.until_screen("home").await?;
+    app.click("account").await?;
+    app.click("menu-profile").await?;
+    let seen = app
+        .until("the scan done", |seen| {
+            profile_read(seen)
+                && node(seen, "profile-friends").is_ok()
+                && label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Last scan"))
+        })
+        .await?;
+    expect(world.search_surfaces().len() > before, || {
+        "the scan read no list".to_string()
+    })?;
+    expect(node(&seen, "profile-scan-stop").is_err(), || {
+        "a scan ended offers its stop".to_string()
+    })?;
+    let read = world.search_surfaces().len();
+    app.click("profile-fans").await?;
+    app.until("the scan's fans", |seen| {
+        results_shown(seen) && label(seen, "title").is_ok_and(|title| title == "Your fans")
+    })
+    .await?;
+    expect_eq(
+        world.search_surfaces().len(),
+        read,
+        "list pages asked for a set",
+    )?;
+    // Home lists it first, under the own account, from what is stored.
+    app.click("rail-home").await?;
+    let seen = app
+        .until("the scan on Home", |seen| {
+            label(seen, "home-scan#0").is_ok_and(|said| said.contains("Last scan"))
+        })
+        .await?;
+    expect(node(&seen, "home-yours").is_ok(), || {
+        "the own scan is not under the own account".to_string()
+    })?;
+    expect(
+        label(&seen, "home-scan#0").is_ok_and(|said| said.contains("fans")),
+        || "the own scan's row says no counts".to_string(),
+    )?;
+    expect_eq(
+        world.search_surfaces().len(),
+        read,
+        "list pages asked for Home",
+    )?;
+    let log = app.log();
+    // No secret in the scan's job, the app's log or anything else written.
+    expect(!log.contains("scanAbCdEfGh"), || {
+        "the app's log holds the session ID".to_string()
+    })?;
+    let leaked = files_holding(
+        &stage.root,
+        "scanAbCdEfGh",
+        &session_id(world::SOMEONE, "scan"),
+    );
+    expect(leaked.is_empty(), || {
+        format!("the session ID is in plain files: {leaked:?}")
+    })?;
+    // The scan's start and its job, held to the sandbox.
+    started_in_the_sandbox(&log, &stage.root, 1, 1)
+}
+
+/// A scan's job is the command line's, not the window's: **the app closed
+/// once its job has started leaves it going**, and the next start finds
+/// what it read. (The harness's own job object, which every process of
+/// the run is in so the watch hears its windows, never kills on close: a
+/// client job that does is what `ends_with_the_app` tells.)
+async fn a_scan_outlives_the_app(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let world = stage.lab.world.clone();
+    let app = on_the_own_profile(stage, "outlives").await?;
+    let before = world.search_surfaces().len();
+    app.click("profile-scan").await?;
+    app.until("the scan's question", |seen| {
+        node(seen, "scan-question-confirm").is_ok()
+    })
+    .await?;
+    app.click("scan-question-confirm").await?;
+    // Its job answered: going, or already done.
+    app.until("the scan's job started", |seen| {
+        node(seen, "profile-scan-stop").is_ok()
+            || label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Last scan"))
+    })
+    .await?;
+    stage.close().await?;
+
+    let app = stage.open().await?;
+    app.until_screen("home").await?;
+    app.click("account").await?;
+    app.click("menu-profile").await?;
+    let seen = app
+        .until("the scan found done at the next start", |seen| {
+            profile_read(seen)
+                && node(seen, "profile-friends").is_ok()
+                && label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Last scan"))
+        })
+        .await?;
+    expect(world.search_surfaces().len() > before, || {
+        "the scan read no list".to_string()
+    })?;
+    expect(node(&seen, "profile-scan-stop").is_err(), || {
+        "a scan ended offers its stop".to_string()
+    })?;
+    started_in_the_sandbox(&app.log(), &stage.root, 0, 1)
+}
+
+/// Another account's Scan: **its question asks the consent another's lists
+/// need before anything of it is sent**, a no sends nothing, and a yes scans
+/// it in a job; with the own following stored, its counts then say who of
+/// it the account in use follows, which opens from what is stored.
+async fn another_account_scanned(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let world = stage.lab.world.clone();
+    let app = on_the_own_profile(stage, "theirs").await?;
+    app.click("profile-following").await?;
+    app.until("the own following read", list_read).await?;
+    app.click("person#0").await?;
+    app.until("their profile read", profile_read).await?;
+    let before = world.search_surfaces().len();
+    app.click("profile-scan").await?;
+    let seen = app
+        .until("their scan's question", |seen| {
+            node(seen, "scan-question-confirm").is_ok()
+        })
+        .await?;
+    let asked = node(&seen, "scan-question")?;
+    expect(
+        asked
+            .description
+            .as_deref()
+            .is_some_and(|said| said.contains("other people's lists")),
+        || format!("the question asks no consent: {:?}", asked.description),
+    )?;
+    app.press("escape").await?;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    expect_eq(
+        world.search_surfaces().len(),
+        before,
+        "list pages asked after a no",
+    )?;
+
+    app.click("profile-scan").await?;
+    app.until("their scan's question", |seen| {
+        node(seen, "scan-question-confirm").is_ok()
+    })
+    .await?;
+    app.click("scan-question-confirm").await?;
+    app.until("their scan done", |seen| {
+        node(seen, "profile-followed-by").is_ok()
+            && label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Last scan"))
+    })
+    .await?;
+    expect(world.search_surfaces().len() > before, || {
+        "their scan read no list".to_string()
+    })?;
+    let read = world.search_surfaces().len();
+    app.click("profile-followed-by").await?;
+    app.until("who of yours follow them", results_shown).await?;
+    expect_eq(
+        world.search_surfaces().len(),
+        read,
+        "list pages asked for a set",
+    )?;
+    started_in_the_sandbox(&app.log(), &stage.root, 1, 1)
+}
+
+/// A scan whose following Instagram shows only part of: **the profile says
+/// which list and why, and offers no crossing**. The world shows it whole
+/// again after, whatever the scenario came to.
+async fn a_scan_cut_short(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let world = stage.lab.world.clone();
+    world.cap_list(world::SOMEONE, "following");
+    let came_to = cut_short(stage).await;
+    world.uncap_list(world::SOMEONE, "following");
+    came_to
+}
+
+async fn cut_short(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let app = on_the_own_profile(stage, "capped").await?;
+    app.click("profile-scan").await?;
+    app.until("the scan's question", |seen| {
+        node(seen, "scan-question-confirm").is_ok()
+    })
+    .await?;
+    app.click("scan-question-confirm").await?;
+    let seen = app
+        .until("the scan cut short", |seen| {
+            node(seen, "profile-scan-stop").is_err()
+                && label(seen, "profile-scan-said")
+                    .is_ok_and(|said| said.contains("only part of the following"))
+        })
+        .await?;
+    expect(node(&seen, "profile-friends").is_err(), || {
+        "a list cut short was crossed".to_string()
+    })?;
+    started_in_the_sandbox(&app.log(), &stage.root, 1, 1)
+}
+
+/// A scan stopped half-way: **what it read is kept and the next scan goes
+/// on from there**, asking fewer pages than a whole walk. Each list page
+/// answers after a while here, so the stop comes while it reads.
+async fn a_scan_stopped_and_resumed(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let world = stage.lab.world.clone();
+    let app = on_the_own_profile(stage, "stopped").await?;
+    world.slow_lists(Some(Duration::from_millis(1_500)));
+    let came_to = stopped_and_resumed(&world, app).await;
+    world.slow_lists(None);
+    came_to?;
+    started_in_the_sandbox(&app.log(), &stage.root, 2, 2)
+}
+
+async fn stopped_and_resumed(world: &World, app: &mut Driven) -> anyhow::Result<()> {
+    let before = world.search_surfaces().len();
+    app.click("profile-scan").await?;
+    app.until("the scan's question", |seen| {
+        node(seen, "scan-question-confirm").is_ok()
+    })
+    .await?;
+    app.click("scan-question-confirm").await?;
+    app.until("a page of the followers read", |seen| {
+        label(seen, "profile-scan-said")
+            .is_ok_and(|said| said.starts_with("Reading the followers: 12"))
+    })
+    .await?;
+    app.click("profile-scan-stop").await?;
+    app.until("the scan stopped", |seen| {
+        node(seen, "profile-scan-stop").is_err()
+            && label(seen, "profile-scan-said").is_ok_and(|said| said.contains("Stopped."))
+    })
+    .await?;
+    let first = world.search_surfaces().len() - before;
+
+    world.slow_lists(None);
+    let again = world.search_surfaces().len();
+    app.click("profile-scan").await?;
+    app.until("the scan's question", |seen| {
+        node(seen, "scan-question-confirm").is_ok()
+    })
+    .await?;
+    app.click("scan-question-confirm").await?;
+    app.until("the scan done", |seen| {
+        node(seen, "profile-friends").is_ok()
+            && label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Last scan"))
+    })
+    .await?;
+    let second = world.search_surfaces().len() - again;
+    // The followers are 25 here, three pages of twelve: read whole, the
+    // second scan would ask all three.
+    expect(first >= 1 && second < 3, || {
+        format!("{first} followers page(s) before the stop, then {second}: no resume")
     })
 }
 
@@ -1306,7 +1723,77 @@ async fn no_secret_is_written(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     let leaked = files_holding(&stage.root, "PrivateTokenZq", &secret);
     expect(leaked.is_empty(), || {
         format!("the session ID is in plain files: {leaked:?}")
-    })
+    })?;
+    // Signing in starts no process here: the scan's scenario is where one
+    // is started, and where at least one is required.
+    started_in_the_sandbox(&log, &stage.root, 0, 0)
+}
+
+/// Every process the test app started (the engine logs each in a test
+/// build) and every job it left took `--sandbox-root` and this run's root, so
+/// none reads or writes the person's own files or keyring. **At least
+/// `processes` were started and `jobs` left**, so the check never passes on
+/// nothing to look at.
+fn started_in_the_sandbox(
+    log: &str,
+    root: &std::path::Path,
+    processes: usize,
+    jobs: usize,
+) -> anyhow::Result<()> {
+    let named = root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let started: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("started a process"))
+        .collect();
+    expect(started.len() >= processes, || {
+        format!(
+            "{} process(es) were logged as started, fewer than the {processes} looked for",
+            started.len()
+        )
+    })?;
+    for line in started {
+        expect(
+            line.contains("--sandbox-root") && line.contains(&named),
+            || format!("a process was started outside the sandbox: {line}"),
+        )?;
+    }
+    let records = files_named(root, "job.json");
+    expect(records.len() >= jobs, || {
+        format!(
+            "{} job(s) were left, fewer than the {jobs} looked for",
+            records.len()
+        )
+    })?;
+    for record in records {
+        let text = std::fs::read_to_string(&record).unwrap_or_default();
+        let job: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        let globals = job["globals"].to_string();
+        expect(
+            globals.contains("--sandbox-root") && globals.contains(&named),
+            || format!("{} runs outside the sandbox: {globals}", record.display()),
+        )?;
+    }
+    Ok(())
+}
+
+/// Every file called `name` under `dir`.
+fn files_named(dir: &std::path::Path, name: &str) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(files_named(&path, name));
+        } else if path.file_name().is_some_and(|file| file == name) {
+            found.push(path);
+        }
+    }
+    found
 }
 
 async fn keyboard_alone(stage: &mut Stage<'_>) -> anyhow::Result<()> {

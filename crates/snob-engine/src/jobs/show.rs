@@ -151,7 +151,7 @@ pub fn served_lists(dir: &Path) -> Vec<String> {
 /// line each, which a walk that waits out the day's accounts may write by the
 /// thousand, and a tail would then lose the first list, which the time left
 /// would count again and `finished` would not say was stored.
-fn served_lines(dir: &Path) -> Vec<Value> {
+pub fn served_lines(dir: &Path) -> Vec<Value> {
     let Ok(log) = std::fs::File::open(file(dir, "err.log")) else {
         return Vec::new();
     };

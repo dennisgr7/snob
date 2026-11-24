@@ -36,6 +36,7 @@ pub fn spawn(
     stdout: Option<&Path>,
     stderr: &Path,
 ) -> io::Result<Started> {
+    crate::system::exe::told_of_start(program, args);
     platform::spawn(program, args, &neutral_dir(), stdout, stderr)
 }
 

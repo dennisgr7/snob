@@ -7,10 +7,15 @@
 //! **A function of the screen and of how long a change has gone on**, both
 //! handed in: no clock here. Every move ends in a fixed state, so nothing
 //! asks for a frame once it has.
+//!
+//! Also where the rail's rows are, a line setting Automations apart, and
+//! which edges of an area that scrolls fade into the frame: **a function of
+//! how far it is scrolled**, so a fade comes and goes with the redraw a
+//! scroll makes and never asks for a frame of its own.
 
 use std::time::Duration;
 
-use super::flow::Screen;
+use super::flow::{Place, Screen};
 use crate::theme::motion;
 use crate::theme::tokens::frame;
 
@@ -205,6 +210,61 @@ pub fn geometry(openness: f32) -> Geometry {
         right: frame::SIDE * closed,
         bottom: frame::SIDE * closed,
         radii: [frame::PANEL_RADIUS, round, round, round],
+    }
+}
+
+/// The first section of the rail's second group, which a line sets apart
+/// from those above it.
+pub const SET_APART: Place = Place::Automations;
+
+/// Where the rail's row `row` starts, in logical pixels below the band: a
+/// share of a row is somewhere between two, as the selection slides. **Always
+/// further down as `row` grows**, across the line too, which the selection
+/// passes over.
+pub fn rail_top(row: f32) -> f32 {
+    let apart = Place::ALL
+        .iter()
+        .position(|place| *place == SET_APART)
+        .unwrap_or(SECTIONS) as f32;
+    frame::RAIL_GAP
+        + row * (frame::RAIL_BUTTON + frame::RAIL_GAP)
+        + frame::RAIL_APART * (row - (apart - 1.0)).clamp(0.0, 1.0)
+}
+
+/// Where the line above [`SET_APART`] is: in the middle of the gap above
+/// its row, one pixel tall.
+pub fn rail_line_top() -> f32 {
+    let apart = Place::ALL
+        .iter()
+        .position(|place| *place == SET_APART)
+        .unwrap_or(SECTIONS) as f32;
+    let above = rail_top(apart - 1.0) + frame::RAIL_BUTTON;
+    above + (rail_top(apart) - above - 1.0) / 2.0
+}
+
+/// Which edges of an area that scrolls fade into the frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Fades {
+    /// Content is scrolled past the top.
+    pub top: bool,
+    /// There is more below.
+    pub bottom: bool,
+}
+
+/// How far past an edge content must be for it to fade: less is the
+/// rounding of a scroll that came to rest.
+const PAST: f32 = 0.5;
+
+/// The fades of an area scrolled `scrolled` down of the `most` it can be,
+/// both in logical pixels; **none where the frame may not soften the panel**
+/// (`soft` false: more contrast, or less transparency).
+pub fn fades(scrolled: f32, most: f32, soft: bool) -> Fades {
+    if !soft {
+        return Fades::default();
+    }
+    Fades {
+        top: scrolled > PAST,
+        bottom: most - scrolled > PAST,
     }
 }
 
@@ -404,6 +464,72 @@ mod tests {
         let half = geometry(0.5);
         assert!(half.left > frame::SIDE && half.left < frame::RAIL);
         assert_eq!(open.radii, [frame::PANEL_RADIUS, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_line_sets_automations_apart_and_the_selection_still_moves_one_way() {
+        let tops: Vec<f32> = (0..SECTIONS).map(|at| rail_top(at as f32)).collect();
+        assert_eq!(tops[0], frame::RAIL_GAP);
+        let step = frame::RAIL_BUTTON + frame::RAIL_GAP;
+        assert_eq!(tops[1] - tops[0], step, "home and search sit together");
+        assert_eq!(
+            tops[2] - tops[1],
+            step + frame::RAIL_APART,
+            "automations is set apart"
+        );
+        let line = rail_line_top();
+        assert!(line > tops[1] + frame::RAIL_BUTTON && line + 1.0 < tops[2]);
+        let above = line - (tops[1] + frame::RAIL_BUTTON);
+        let below = tops[2] - (line + 1.0);
+        assert!((above - below).abs() < 1e-3, "{above} above, {below} below");
+        let mut before = rail_top(0.0);
+        for step in 1..=200 {
+            let now = rail_top(step as f32 / 100.0);
+            assert!(now > before, "never back: {now} after {before}");
+            before = now;
+        }
+        assert_eq!(Place::ALL[2], SET_APART);
+    }
+
+    #[test]
+    fn an_area_at_its_top_fades_only_below_while_more_is_there() {
+        assert_eq!(
+            fades(0.0, 400.0, true),
+            Fades {
+                top: false,
+                bottom: true
+            }
+        );
+        assert_eq!(
+            fades(120.0, 400.0, true),
+            Fades {
+                top: true,
+                bottom: true
+            }
+        );
+        assert_eq!(
+            fades(400.0, 400.0, true),
+            Fades {
+                top: true,
+                bottom: false
+            },
+            "at its end only the top fades"
+        );
+        assert_eq!(
+            fades(0.0, 0.0, true),
+            Fades::default(),
+            "what fits fades nowhere"
+        );
+        assert_eq!(
+            fades(0.4, 0.8, true),
+            Fades::default(),
+            "half a pixel is a scroll at rest, not one past an edge"
+        );
+    }
+
+    #[test]
+    fn with_more_contrast_or_less_transparency_no_edge_fades() {
+        assert_eq!(fades(120.0, 400.0, false), Fades::default());
     }
 
     #[test]

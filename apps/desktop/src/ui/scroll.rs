@@ -3,12 +3,77 @@
 //! as the thumb is pressed and let go, and the settings show their outline
 //! for as long as it is. **A press on the track that is no drag shows no
 //! outline**: the toolkit calls neither end for it.
+//!
+//! Also the soft edges of every area that scrolls ([`edges`]): a fade into
+//! the frame's color at an edge content is scrolled past. **Read from the
+//! scroll as it is painted**, so the frame a scroll draws shows it and none
+//! is asked for it.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::base::ScrollbarHandle;
-use gpui_kit::{Bounds, Pixels, Point, ScrollHandle, Size};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Bounds, Canvas, Edges, Pixels, Point, ScrollHandle, Size, canvas, fill, linear_color_stop,
+    linear_gradient, point, px, size,
+};
+
+use super::look::{Look, color_at};
+use crate::state::frame::fades;
+use crate::theme::tokens::frame;
+
+/// The fades over what `handle` scrolls, where it is in sight: its own
+/// bounds less `covered`, what lies over them (the band over the frame's
+/// own scroll). **Drawn after what scrolls and before its scrollbar**, in
+/// the same parent, so it is over the content and under the thumb; it
+/// takes no room, no press and no place in the accessibility tree. None
+/// where the frame may not soften the panel.
+pub fn edges(handle: &ScrollHandle, covered: Edges<Pixels>, look: &Look) -> Option<Canvas<()>> {
+    if !look.translucent() {
+        return None;
+    }
+    let handle = handle.clone();
+    let shade = look.palette.frame;
+    Some(
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                let whole = handle.bounds();
+                let seen = Bounds::from_corners(
+                    whole.origin + point(covered.left, covered.top),
+                    whole.bottom_right() - point(covered.right, covered.bottom),
+                );
+                if seen.size.width <= px(0.) || seen.size.height <= px(0.) {
+                    return;
+                }
+                let shown = fades(
+                    -f32::from(handle.offset().y),
+                    f32::from(handle.max_offset().y),
+                    true,
+                );
+                let tall = px(frame::FADE).min(seen.size.height / 2.);
+                let (from, to) = (
+                    linear_color_stop(color_at(shade, frame::FADE_ALPHA), 0.),
+                    linear_color_stop(color_at(shade, 0.), 1.),
+                );
+                if shown.top {
+                    let band = Bounds::new(seen.origin, size(seen.size.width, tall));
+                    // Toward the bottom: the frame's color at the top.
+                    window.paint_quad(fill(band, linear_gradient(180., from, to)));
+                }
+                if shown.bottom {
+                    let band = Bounds::new(
+                        point(seen.origin.x, seen.bottom() - tall),
+                        size(seen.size.width, tall),
+                    );
+                    window.paint_quad(fill(band, linear_gradient(0., from, to)));
+                }
+            },
+        )
+        .absolute(),
+    )
+}
 
 /// A [`ScrollHandle`], and whether its thumb is held.
 #[derive(Clone, Default)]

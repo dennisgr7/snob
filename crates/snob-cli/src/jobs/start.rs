@@ -124,12 +124,12 @@ pub async fn start(
     }
     // What it would cost, said with the job; nothing is sent to know it, and
     // a job is still started when it cannot be told.
-    let estimate = crate::commands::dry_run::estimate_for(
-        &checked.walk,
-        &checked.typed,
+    let estimate = snob_engine::engine::estimate::estimate_for(
         &secrets,
         account,
+        &crate::commands::common::query(&checked.typed, &checked.walk),
         checked.kinds,
+        snob_ig::client::page::a_client_would_use_a_page(),
     )
     .ok()
     .map(|(_, estimate)| crate::commands::dry_run::as_json(&estimate));

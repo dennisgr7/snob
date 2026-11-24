@@ -555,27 +555,31 @@ pub async fn walk_named(
         // Where it came from, for a program that reads the walk's progress
         // (a job's, `--progress-json`): a person is told the same in the
         // warning a stored list is served with, which a program never reads.
-        Ok((_, outcome)) => {
-            let lifts = match outcome.provenance {
-                engine::Provenance::Cooldown => app
-                    .held()
-                    .ok()
-                    .flatten()
-                    .map(|held| held.until_ms.to_epoch_not_before()),
-                _ => None,
-            };
-            app.progress().served(&snob_engine::host::Served {
-                list: kind,
-                from: outcome.provenance.as_str(),
-                taken_at: outcome.taken_at,
-                cooldown_until: lifts,
-                reason: outcome.reason,
-                own_changes: outcome.own_changes,
-                limited: outcome.limited,
-            });
-        }
+        Ok((_, outcome)) => tell_served(app, kind, outcome),
     }
     result
+}
+
+/// Says where the list of `kind` came from, for a program that reads the
+/// walk's progress (`--progress-json`).
+pub fn tell_served(app: &App, kind: ListKind, outcome: &ListOutcome) {
+    let lifts = match outcome.provenance {
+        engine::Provenance::Cooldown => app
+            .held()
+            .ok()
+            .flatten()
+            .map(|held| held.until_ms.to_epoch_not_before()),
+        _ => None,
+    };
+    app.progress().served(&snob_engine::host::Served {
+        list: kind,
+        from: outcome.provenance.as_str(),
+        taken_at: outcome.taken_at,
+        cooldown_until: lifts,
+        reason: outcome.reason,
+        own_changes: outcome.own_changes,
+        limited: outcome.limited,
+    });
 }
 
 #[cfg(test)]

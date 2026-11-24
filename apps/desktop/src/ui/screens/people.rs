@@ -13,6 +13,13 @@
 //! only on that account's own followers** (`state::people::row_mark`). Its
 //! options choose rows to copy their usernames, or move it to a window of
 //! its own: **nothing is sent for either, and no write is offered**.
+//!
+//! A scan's results are drawn here too: a set of the scan stored, **its rows
+//! and counts the engine's, never read again** (`Backend::scan_set`), and a
+//! Filters button that opens the sets at the list's right, the chosen one's
+//! subfilters beneath it (`state::filters`). **A row is never drawn under
+//! them**: where the list would be too narrow they are a sheet over it
+//! (`state::panel::docks`). A list in a window of its own has no filters.
 
 use std::rc::Rc;
 
@@ -22,24 +29,26 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, MouseButton, Role, Stateful,
-    Toggled, Window, anchored, deferred, div, point, px, relative, uniform_list,
+    AnyElement, App, Context, Div, Edges, Entity, FocusHandle, FontWeight, MouseButton, Role,
+    Stateful, Toggled, Window, anchored, deferred, div, point, px, relative, uniform_list,
 };
 use snob_core::Epoch;
 
 use super::handle;
 use super::words::{self, Day};
-use crate::backend::Person;
+use crate::backend::{Crossable, Narrow, Person, Scan, ScanSet};
+use crate::state::filters::{self, Offered};
 use crate::state::flow::Named;
 use crate::state::people::{self, RowMark, Said, Whose};
 use crate::state::profile::{self, Side};
+use crate::state::scan::{self as scan_state, Line};
 use crate::theme::motion;
 use crate::theme::tokens::shape;
 use crate::ui::assets;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Tone};
 use crate::ui::screens::profile::{as_account, grouped, unread_words};
-use crate::ui::shell::{PeopleList, Phase, Shell, eased};
+use crate::ui::shell::{PeopleList, Phase, Results, Shell, eased};
 use crate::ui::{MenuDown, MenuUp};
 
 /// How tall a row is, at the default text size.
@@ -53,12 +62,24 @@ pub type Open = Rc<dyn Fn(Named, &mut Window, &mut App)>;
 pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What a list does that reaches past it: open a row's profile, copy the
-/// usernames chosen, and move it to a window of its own, which a list
-/// already in one does not offer.
+/// usernames chosen, move it to a window of its own, which a list already
+/// in one does not offer, and for a scan's results choose their set, which
+/// a list in a window of its own does not offer either.
 pub struct Acts {
     pub open: Open,
     pub copy: Act,
     pub detach: Option<Act>,
+    pub filters: Option<Filters>,
+}
+
+/// What choosing a set of a scan's results does, through the app's view.
+pub type Choose = Rc<dyn Fn(ScanSet, &mut Window, &mut App)>;
+
+/// A scan's results' filters, as the app's view draws them: how wide the
+/// view is, and what choosing a set does, **in place, with no step**.
+pub struct Filters {
+    pub width: f32,
+    pub choose: Choose,
 }
 
 /// What a list is called: whose, and which.
@@ -70,10 +91,164 @@ pub fn title(owner: &Named, side: Side, look: &Look) -> String {
     }
 }
 
+/// What `list` is called: whose, and which list or set of a scan; with
+/// `narrowed`, a scan's subfilter too, where no filters say it.
+pub fn list_title(list: &PeopleList, narrowed: bool, look: &Look) -> String {
+    let Some(results) = &list.results else {
+        return title(&list.owner, list.side, look);
+    };
+    let chosen = results.panel.chosen;
+    let named = set_title(&list.owner, chosen.set, list.owner.pk == list.viewer, look);
+    match chosen.narrow.filter(|_| narrowed) {
+        Some(narrow) => look.tr_with(
+            "people-title-narrowed",
+            &[
+                ("title", &named),
+                ("narrow", &narrow_name(Some(narrow), look)),
+            ],
+        ),
+        None => named,
+    }
+}
+
+/// What a set of `owner`'s scan is called as a title, `own` when it is the
+/// account in use's.
+pub fn set_title(owner: &Named, set: ScanSet, own: bool, look: &Look) -> String {
+    let account = handle(owner);
+    let with = [("account", account.as_str())];
+    match (set, own) {
+        (ScanSet::Followers, _) => title(owner, Side::Followers, look),
+        (ScanSet::Following, _) => title(owner, Side::Following, look),
+        (ScanSet::Friends, true) => look.tr("people-friends-title"),
+        (ScanSet::Friends, false) => look.tr_with("people-mutual-title", &with),
+        (ScanSet::Fans, true) => look.tr("people-fans-title"),
+        (ScanSet::Fans, false) => look.tr_with("people-fans-theirs-title", &with),
+        (ScanSet::Unfollowers, true) => look.tr("people-unfollowers-title"),
+        (ScanSet::Unfollowers, false) => look.tr_with("people-unfollowers-theirs-title", &with),
+        (ScanSet::FollowedBy, _) => look.tr_with("people-followed-by-title", &with),
+    }
+}
+
+/// What a set is called in the filters, `own` when it is the account in
+/// use's.
+pub fn set_name(set: ScanSet, own: bool, look: &Look) -> String {
+    match (set, own) {
+        (ScanSet::Followers, _) => look.tr("set-followers"),
+        (ScanSet::Following, _) => look.tr("set-following"),
+        (ScanSet::Friends, true) => look.tr("set-friends"),
+        (ScanSet::Friends, false) => look.tr("set-mutual"),
+        (ScanSet::Fans, _) => look.tr("set-fans"),
+        (ScanSet::Unfollowers, true) => look.tr("set-unfollowers"),
+        (ScanSet::Unfollowers, false) => look.tr("set-unfollowers-theirs"),
+        (ScanSet::FollowedBy, _) => look.tr("set-followed-by"),
+    }
+}
+
+/// What a set is, said under its name: none for the two lists themselves.
+fn set_note(set: ScanSet, owner: &Named, own: bool, look: &Look) -> Option<String> {
+    let account = handle(owner);
+    let with = [("account", account.as_str())];
+    Some(match (set, own) {
+        (ScanSet::Followers | ScanSet::Following, _) => return None,
+        (ScanSet::Friends, true) => look.tr("set-friends-note"),
+        (ScanSet::Friends, false) => look.tr_with("set-mutual-note", &with),
+        (ScanSet::Fans, true) => look.tr("set-fans-note"),
+        (ScanSet::Fans, false) => look.tr_with("set-fans-theirs-note", &with),
+        (ScanSet::Unfollowers, true) => look.tr("set-unfollowers-note"),
+        (ScanSet::Unfollowers, false) => look.tr_with("set-unfollowers-theirs-note", &with),
+        (ScanSet::FollowedBy, _) => look.tr_with("set-followed-by-note", &with),
+    })
+}
+
+/// Why a set is not offered, in words.
+fn not_offered_words(offered: Offered, look: &Look) -> Option<String> {
+    Some(match offered {
+        Offered::Count(_) => return None,
+        Offered::Apart => look.tr("set-apart"),
+        Offered::Missing(Side::Followers) => look.tr("set-missing-followers"),
+        Offered::Missing(Side::Following) => look.tr("set-missing-following"),
+        Offered::FollowedByStale => look.tr("set-followed-by-stale"),
+        Offered::FollowedByNothing => look.tr("set-followed-by-nothing"),
+    })
+}
+
+/// What a subfilter is called, none being all of the set.
+pub fn narrow_name(narrow: Option<Narrow>, look: &Look) -> String {
+    match narrow {
+        None => look.tr("narrow-all"),
+        Some(Narrow::Verified) => look.tr("narrow-verified"),
+        Some(Narrow::NotVerified) => look.tr("narrow-not-verified"),
+        Some(Narrow::Public) => look.tr("narrow-public"),
+        Some(Narrow::Private) => look.tr("narrow-private"),
+        Some(Narrow::NoPfp) => look.tr("narrow-no-pfp"),
+    }
+}
+
+/// Where a scan's results stand, in words: how many of the set are shown,
+/// and of how many when a subfilter narrows it; when the scan was made, or
+/// the last whole one beside why the latest did not finish; or why the
+/// scan stored offers no such set.
+fn results_words(list: &PeopleList, results: &Results, now: Epoch, look: &Look) -> String {
+    let language = look.texts.language();
+    let Some(crossed) = results.crossed else {
+        return String::new();
+    };
+    let kept = results.kept.as_ref();
+    if !crossed {
+        return match kept.map(|kept| kept.crossable) {
+            None => look.tr("people-scan-none"),
+            Some(Crossable::Apart | Crossable::Yes) => look.tr("scan-short-apart"),
+            Some(Crossable::Missing(Side::Followers)) => look.tr("people-scan-missing-followers"),
+            Some(Crossable::Missing(Side::Following)) => look.tr("people-scan-missing-following"),
+        };
+    }
+    let chosen = results.panel.chosen;
+    let shown = list.people.len() as u64;
+    let mut said = vec![match (chosen.narrow, kept) {
+        (Some(narrow), Some(kept)) => {
+            let total = match filters::offered(chosen.set, kept) {
+                Offered::Count(total) => total,
+                _ => shown,
+            };
+            look.tr_count(
+                "people-narrowed",
+                shown,
+                &[
+                    ("shown", &grouped(shown, language)),
+                    ("total", &grouped(total, language)),
+                    ("narrow", &narrow_name(Some(narrow), look)),
+                ],
+            )
+        }
+        _ => look.tr_count(
+            "people-accounts",
+            shown,
+            &[("count", &grouped(shown, language))],
+        ),
+    }];
+    match scan_state::line(kept) {
+        Line::Whole { at, .. } => said.push(scan_words(at, now, look)),
+        Line::WholeBefore { at, latest } => {
+            said.push(look.tr_with(
+                "profile-scan-whole-before",
+                &[("when", &words::when_words(at, now, look))],
+            ));
+            let (side, _, why) = latest;
+            said.push(look.tr("scan-latest-unfinished"));
+            said.push(words::short_words(side, why, now, look));
+        }
+        Line::Nothing | Line::Apart | Line::Missing(_) => {}
+    }
+    said.join(" ")
+}
+
 /// Where the list stands, in words: how many accounts and when they were
 /// last scanned against `now` (`ui::now`), and the read behind them; or as
 /// far as a first read is.
 pub fn progress_words(list: &PeopleList, now: Epoch, look: &Look) -> String {
+    if let Some(results) = &list.results {
+        return results_words(list, results, now, look);
+    }
     let language = look.texts.language();
     let reading_words = |going: people::Going, of: &'static str, alone: &'static str| {
         let read = grouped(going.read as u64, language);
@@ -86,7 +261,7 @@ pub fn progress_words(list: &PeopleList, now: Epoch, look: &Look) -> String {
         }
     };
     let why = || list.failed.as_ref().map(|why| unread_words(why, look));
-    match list.said() {
+    let said = match list.said() {
         Said::Nothing => String::new(),
         Said::Reading(going) => reading_words(going, "people-reading-of", "people-reading"),
         Said::Failed => why().unwrap_or_default(),
@@ -116,7 +291,18 @@ pub fn progress_words(list: &PeopleList, now: Epoch, look: &Look) -> String {
             }
             said.join(" ")
         }
+    };
+    // **A list a scan's job reads is not read here**: what is stored is
+    // shown, and said so.
+    if list.claimed {
+        let going = look.tr("people-scan-going");
+        return if said.is_empty() {
+            going
+        } else {
+            format!("{said} {going}")
+        };
     }
+    said
 }
 
 /// Why an answer is not the whole list, when it is not: Instagram's word
@@ -186,15 +372,27 @@ pub fn render(
                 .ok();
         })
     };
-    let detach = Rc::new(move |window: &mut Window, cx: &mut App| {
-        shell_entity
-            .update(cx, |shell, cx| shell.detach_the_list(window, cx))
-            .ok();
+    let detach = {
+        let shell = shell_entity.clone();
+        Rc::new(move |window: &mut Window, cx: &mut App| {
+            shell
+                .update(cx, |shell, cx| shell.detach_the_list(window, cx))
+                .ok();
+        })
+    };
+    let filters = list.read(cx).results.is_some().then(|| Filters {
+        width: shell.panel_width(window, cx),
+        choose: Rc::new(move |set, window: &mut Window, cx: &mut App| {
+            shell_entity
+                .update(cx, |shell, cx| shell.choose_a_set(set, window, cx))
+                .ok();
+        }),
     });
     let acts = Acts {
         open,
         copy,
         detach: Some(detach),
+        filters,
     };
     body(&list, acts, &shell.title, &look, window, cx)
         .relative()
@@ -216,7 +414,7 @@ pub fn body(
 ) -> Stateful<Div> {
     let palette = look.palette;
     let read = list.read(cx);
-    let named = title(&read.owner, read.side, look);
+    let named = list_title(read, acts.filters.is_none(), look);
     let said = progress_words(read, crate::ui::now::of(cx), look);
     let going = read.reading.as_ref();
     let failed = read.failed.is_some() && going.is_none();
@@ -269,6 +467,12 @@ pub fn body(
                     .child(named),
             ),
         )
+        .children(
+            acts.filters
+                .as_ref()
+                .and(read.results.as_ref())
+                .map(|results| filters_button(list, results, look)),
+        )
         .child(options(list, &acts, look, window, cx));
 
     let header = div()
@@ -292,6 +496,10 @@ pub fn body(
                         .test_support()
                         .role(Role::Status)
                         .aria_label(said.clone())
+                        // Wrapped in the room the rows have, never under
+                        // the filters beside them.
+                        .flex_1()
+                        .min_w_0()
                         .text_size(sp(14.))
                         .line_height(sp(20.))
                         .text_color(color(if failed {
@@ -374,9 +582,46 @@ pub fn body(
                 .thumb_active(move |thumb| thumb.bg(color(palette.secondary)))
         });
 
-    div()
-        .id("people")
-        .size_full()
+    let edges = crate::ui::scroll::edges(&handle.0.borrow().base_handle, Edges::default(), look);
+
+    // The filters, when open: beside the rows while they keep room enough,
+    // else a sheet over them.
+    let scale = look.settings.text_scale();
+    let panel = acts.filters.as_ref().and_then(|filters| {
+        let results = read.results.as_ref().filter(|results| results.panel.open)?;
+        let docked = crate::state::panel::docks(filters.width, scale);
+        results.docked.set(docked);
+        let was_a_sheet = results.sheet_drawn.replace(!docked);
+        if !docked
+            && !was_a_sheet
+            && let Some(focus) = results.set_focus(results.panel.chosen.set).cloned()
+        {
+            window
+                .spawn(cx, async move |cx| {
+                    cx.update(|window, cx| window.focus(&focus, cx)).ok();
+                })
+                .detach();
+        }
+        let width = crate::state::panel::panel_width(filters.width, scale);
+        Some((
+            docked,
+            filters_panel(list, results, filters, docked, width, look, window, cx),
+        ))
+    });
+    if let Some(results) = read.results.as_ref().filter(|_| panel.is_none()) {
+        results.docked.set(true);
+        results.sheet_drawn.set(false);
+    }
+    let (docked, sheet) = match panel {
+        Some((true, panel)) => (Some(panel), None),
+        Some((false, panel)) => (None, Some(panel)),
+        None => (None, None),
+    };
+
+    let column = div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
         .min_h_0()
         .flex()
         .flex_col()
@@ -393,6 +638,7 @@ pub fn body(
                 .flex_col()
                 .relative()
                 .child(rows)
+                .children(edges)
                 .child(
                     div()
                         .absolute()
@@ -402,7 +648,404 @@ pub fn body(
                         .right(px(6.))
                         .child(bar),
                 ),
+        );
+
+    div()
+        .id("people")
+        .size_full()
+        .min_h_0()
+        .flex()
+        .relative()
+        .child(column)
+        .children(docked)
+        .children(sheet)
+}
+
+/// The button that opens a scan's results' filters, or closes them.
+fn filters_button(list: &Entity<PeopleList>, results: &Results, look: &Look) -> Button {
+    let open = results.panel.open;
+    let palette = look.palette;
+    parts::small_button("people-filters", look.tr("people-filters"), true, look)
+        .track_focus(&results.filters_button)
+        .aria_expanded(open)
+        .when(open, |button| {
+            button
+                .bg(color_at(palette.accent, 0.1))
+                .border_color(color(palette.accent))
+        })
+        .on_click({
+            let list = list.clone();
+            move |_, window, cx| list.update(cx, |list, cx| list.toggle_the_filters(window, cx))
+        })
+}
+
+/// The filters of a scan's results: the sets, one chosen, and beneath the
+/// chosen one its subfilters, each with what the engine counts of it.
+/// Docked, a column at the list's right; else a sheet over the rows, which
+/// keeps focus inside it and closes on a choice.
+#[allow(clippy::too_many_arguments)]
+fn filters_panel(
+    list: &Entity<PeopleList>,
+    results: &Results,
+    acts: &Filters,
+    docked: bool,
+    width: f32,
+    look: &Look,
+    window: &mut Window,
+    cx: &App,
+) -> AnyElement {
+    let palette = look.palette;
+    let read = list.read(cx);
+    let own = read.owner.pk == read.viewer;
+    let named = look.tr("people-filters");
+    let sets = filters::sets(own);
+    let kept = results.kept.as_ref();
+
+    let mut choices: Vec<AnyElement> = Vec::new();
+    let shown = ScanSet::ALL.iter().filter(|set| sets.contains(set)).count();
+    let mut position = 0;
+    for (at, set) in ScanSet::ALL.into_iter().enumerate() {
+        if !sets.contains(&set) {
+            continue;
+        }
+        position += 1;
+        let offered = kept.map_or(Offered::Apart, |kept| filters::offered(set, kept));
+        let chosen = results.panel.chosen.set == set;
+        let name = set_name(set, own, look);
+        let why = not_offered_words(offered, look);
+        let label = match (offered, &why) {
+            (Offered::Count(count), _) => look.tr_with(
+                "set-label",
+                &[
+                    ("set", &name),
+                    ("count", &grouped(count, look.texts.language())),
+                ],
+            ),
+            (_, Some(why)) => look.tr_with("set-label-why", &[("set", &name), ("why", why)]),
+            (_, None) => name.clone(),
+        };
+        let count = match offered {
+            Offered::Count(count) => Some(grouped(count, look.texts.language())),
+            _ => None,
+        };
+        let note = why.or_else(|| set_note(set, &read.owner, own, look));
+        let choose = Rc::clone(&acts.choose);
+        // Their group is a plain one, which the chosen set's subfilters sit
+        // in beside them: each says where it is among the sets.
+        let mut choice = choice_row(("people-set", at), label, name, note, count, chosen, look)
+            .aria_position_in_set(position)
+            .aria_size_of_set(shown)
+            .disabled(!offered.can_be_chosen())
+            .on_click(move |_, window, cx| choose(set, window, cx));
+        if let Some(focus) = results.sets.get(at) {
+            choice = choice.track_focus(focus);
+        }
+        choices.push(choice.into_any_element());
+        if let (true, Some(kept)) = (chosen, kept) {
+            choices.push(narrows(list, results, set, own, kept, look, window).into_any_element());
+        }
+    }
+
+    let close = parts::icon_button(
+        "people-filters-close",
+        look.tr("people-filters-close"),
+        assets::CLOSE,
+        true,
+        look,
+    )
+    .w(sp(30.))
+    .h(sp(30.))
+    .track_focus(&results.close)
+    .on_click({
+        let list = list.clone();
+        move |_, window, cx| {
+            list.update(cx, |list, cx| list.close_the_filters(window, cx));
+        }
+    });
+    let heading = div()
+        .flex()
+        .items_center()
+        .gap(sp(10.))
+        .px(sp(16.))
+        .pt(sp(22.))
+        .pb(sp(10.))
+        .child(
+            div()
+                .id("people-filters-title")
+                .test_support()
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(named.clone())
+                .flex_1()
+                .min_w_0()
+                .font_weight(FontWeight::BOLD)
+                .text_size(sp(17.))
+                .line_height(sp(24.))
+                .text_color(color(palette.text))
+                .child(named.clone()),
         )
+        .child(close);
+    let group = div()
+        .id("people-sets")
+        .test_support()
+        .role(Role::Group)
+        .aria_label(look.tr("people-sets"))
+        .flex()
+        .flex_col()
+        .gap(sp(2.))
+        .children(choices);
+    let scroll = results.scroll.clone();
+    let inside = div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(heading)
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("people-filters-scroll")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .overflow_x_hidden()
+                        .track_scroll(&scroll)
+                        .px(sp(10.))
+                        .pb(sp(18.))
+                        .child(parts::room_for_focus(div().child(group))),
+                )
+                .child(parts::scrollbar(
+                    "people-filters-scrollbar",
+                    &scroll,
+                    sp(0.),
+                    look,
+                )),
+        );
+    let panel = div()
+        .id("people-filters-panel")
+        .test_support()
+        .role(if docked {
+            Role::Complementary
+        } else {
+            Role::Dialog
+        })
+        .aria_label(named)
+        .flex_none()
+        .w(px(width))
+        .h_full()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .bg(color(palette.panel))
+        .border_l_1()
+        .border_color(color(palette.line));
+    if docked {
+        return panel.child(inside).into_any_element();
+    }
+    // A sheet: over the rows, everything under it out of reach until it
+    // closes; a press beside it closes it.
+    let trap = results.trap.clone();
+    let close_beside = {
+        let list = list.clone();
+        move |_: &gpui_kit::MouseDownEvent, window: &mut Window, cx: &mut App| {
+            list.update(cx, |list, cx| list.close_the_filters(window, cx));
+        }
+    };
+    div()
+        .id("people-filters-backdrop")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .justify_end()
+        .bg(color_at(palette.frame, 0.6))
+        .on_mouse_down(MouseButton::Left, close_beside)
+        .child(
+            panel
+                .occlude()
+                .shadow_lg()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(inside.focus_trap("people-filters-items", &trap)),
+        )
+        .into_any_element()
+}
+
+/// The subfilters of the set chosen, beneath it as a branch of a tree, one
+/// on: all of it first, each with how many of the set the engine left
+/// under it. They come in when the set chosen changes.
+fn narrows(
+    list: &Entity<PeopleList>,
+    results: &Results,
+    set: ScanSet,
+    own: bool,
+    kept: &Scan,
+    look: &Look,
+    window: &mut Window,
+) -> impl IntoElement + use<> {
+    let palette = look.palette;
+    let language = look.texts.language();
+    let moved = look.moved(motion::ENTER, 6.0, 1.0);
+    let came = eased(results.narrows_since, moved.lasts, window);
+    let all = match filters::offered(set, kept) {
+        Offered::Count(count) => count,
+        _ => 0,
+    };
+    let offered = filters::narrows();
+    let last = offered.len().saturating_sub(1);
+    let rows = offered.into_iter().enumerate().map(|(at, narrow)| {
+        let count = narrow.map_or(all, |narrow| filters::narrowed(set, kept, narrow));
+        let name = narrow_name(narrow, look);
+        let label = look.tr_with(
+            "set-label",
+            &[("set", &name), ("count", &grouped(count, language))],
+        );
+        let on = results.panel.chosen.narrow == narrow;
+        let list = list.clone();
+        let mut choice = choice_row(
+            ("people-narrow", at),
+            label,
+            name,
+            None,
+            Some(grouped(count, language)),
+            on,
+            look,
+        )
+        .aria_position_in_set(at + 1)
+        .aria_size_of_set(last + 1)
+        .flex_1()
+        .min_w_0()
+        .on_click(move |_, window, cx| {
+            list.update(cx, |list, cx| list.narrow_the_set(narrow, window, cx));
+        });
+        if let Some(focus) = results.narrows.get(at) {
+            choice = choice.track_focus(focus);
+        }
+        // The tree's line down to this row and across to it: down past it
+        // but for the last.
+        let line = color(palette.line);
+        let branch = div()
+            .flex_none()
+            .w(sp(16.))
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+                    .w(px(1.))
+                    .when(at == last, |down| down.h(relative(0.5)))
+                    .when(at != last, |down| down.bottom(px(0.)))
+                    .bg(line),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(relative(0.5))
+                    .w(sp(12.))
+                    .h(px(1.))
+                    .bg(line),
+            );
+        div().flex().items_stretch().child(branch).child(choice)
+    });
+    let set_named = set_name(set, own, look);
+    div()
+        .id("people-narrows")
+        .test_support()
+        .role(Role::RadioGroup)
+        .aria_label(look.tr_with("narrows-label", &[("set", &set_named)]))
+        .ml(sp(19.))
+        .mb(sp(4.))
+        .flex()
+        .flex_col()
+        .relative()
+        .top(px(-moved.travels * (1.0 - came)))
+        .opacity(came)
+        .children(rows)
+}
+
+/// One choice of the filters, a set or a subfilter: its mark, its name and
+/// what is said of it under, and its count at the right. **The one on is
+/// told apart by more than its color**: its mark is filled and its words
+/// are heavier.
+fn choice_row(
+    id: impl Into<gpui_kit::ElementId>,
+    label: String,
+    name: String,
+    note: Option<String>,
+    count: Option<String>,
+    on: bool,
+    look: &Look,
+) -> Button {
+    let palette = look.palette;
+    let mark = div()
+        .flex_none()
+        .size(sp(16.))
+        .rounded_full()
+        .border_1()
+        .border_color(color(if on {
+            palette.accent
+        } else {
+            palette.control_line
+        }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(on, |mark| {
+            mark.child(div().size(sp(8.)).rounded_full().bg(color(palette.accent)))
+        });
+    Button::new(id)
+        .role(Role::RadioButton)
+        .accessibility_label(label)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .w_full()
+        .min_h(sp(36.))
+        .px(sp(8.))
+        .py(sp(6.))
+        .flex()
+        .items_center()
+        .justify_start()
+        .gap(sp(10.))
+        .rounded(px(shape::CONTROL_RADIUS))
+        .focus_visible(parts::focus_ring(&palette))
+        .cursor_pointer()
+        .hover(move |style| style.bg(color(palette.frame)))
+        .child(mark)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(sp(1.))
+                .child(
+                    div()
+                        .text_size(sp(14.))
+                        .line_height(sp(20.))
+                        .text_color(color(palette.text))
+                        .when(on, |name| name.font_weight(FontWeight::MEDIUM))
+                        .child(name),
+                )
+                .children(note.map(|note| {
+                    div()
+                        .text_size(sp(12.))
+                        .line_height(sp(17.))
+                        .text_color(color(palette.secondary))
+                        .child(note)
+                })),
+        )
+        .children(count.map(|count| {
+            div()
+                .flex_none()
+                .text_size(sp(13.))
+                .line_height(sp(20.))
+                .text_color(color(palette.secondary))
+                .when(on, |count| count.text_color(color(palette.text)))
+                .child(count)
+        }))
 }
 
 /// The options' button, kept where it was drawn, with its menu under it

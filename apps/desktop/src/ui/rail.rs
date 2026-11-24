@@ -5,6 +5,10 @@
 //! its button, a bar of the accent at its left and its drawing in the text's
 //! color, and with more contrast an outline. Its measures are the frame's,
 //! in logical pixels: twice the text does not widen it.
+//!
+//! A thin line sets Automations apart from the sections above it
+//! (`state::frame::SET_APART`): a drawing alone, with no node a screen
+//! reader or Tab reaches.
 
 use gpui_kit::base::{Button, TestSupportExt as _};
 use gpui_kit::prelude::*;
@@ -15,10 +19,8 @@ use super::look::{Look, color, color_at};
 use super::parts;
 use super::shell::{FrameNow, Shell};
 use crate::state::flow::Place;
+use crate::state::frame as frame_shape;
 use crate::theme::tokens::{frame, shape};
-
-/// Above the first button, and between two.
-const GAP: f32 = 8.0;
 
 /// The drawing of a section.
 fn drawing(place: Place) -> &'static str {
@@ -47,7 +49,7 @@ pub(crate) fn render(now: &FrameNow, look: &Look, cx: &mut Context<Shell>) -> Op
     let palette = look.palette;
     let contrast = look.settings.more_contrast;
     let inset = (frame::RAIL - frame::RAIL_BUTTON) / 2.0;
-    let row = |at: f32| GAP + at * (frame::RAIL_BUTTON + GAP);
+    let row = frame_shape::rail_top;
 
     // Behind the buttons, so a press reaches the button over it.
     let pill = now.pill.map(|pill| {
@@ -114,6 +116,23 @@ pub(crate) fn render(now: &FrameNow, look: &Look, cx: &mut Context<Shell>) -> Op
             )
     });
 
+    // In the line's own color, the contrast's included, and there as the
+    // section under it is.
+    let apart = Place::ALL
+        .iter()
+        .position(|place| *place == frame_shape::SET_APART)
+        .and_then(|at| now.icons.get(at))
+        .map(|icon| {
+            div()
+                .absolute()
+                .top(px(frame_shape::rail_line_top()))
+                .left(px((frame::RAIL - frame::RAIL_LINE) / 2.0))
+                .w(px(frame::RAIL_LINE))
+                .h(px(1.))
+                .bg(color(palette.line))
+                .opacity(icon.presence)
+        });
+
     Some(
         div()
             .id("rail")
@@ -126,6 +145,7 @@ pub(crate) fn render(now: &FrameNow, look: &Look, cx: &mut Context<Shell>) -> Op
             .bottom_0()
             .w(px(frame::RAIL))
             .children(pill)
+            .children(apart)
             .children(buttons)
             .into_any_element(),
     )

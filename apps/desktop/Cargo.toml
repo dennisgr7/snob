@@ -60,10 +60,15 @@ directories = "6"
 # text size and transparency (`System_Registry`), the battery saver
 # (`System_Power`), the network (`NetworkManagement_IpHelper`, whose hint is
 # a `Networking_WinSock` type) and the session ending (`System_Shutdown`),
-# heard in a window of its own (`System_LibraryLoader`). The version the
-# engine already links.
+# heard in a window of its own (`System_LibraryLoader`). A test build's
+# hidden window is drawn at one scale whatever the display (`UI_HiDpi`,
+# `system/hidden.rs`). The version the engine already links.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Shutdown", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Shutdown", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+# The test build's window that is never shown (`system/hidden.rs`) is
+# placed and drawn by its handle, which GPUI hands out only through this
+# trait and does not re-export: the version it already locks, no features.
+raw-window-handle = { version = "0.6", optional = true, default-features = false }
 
 [dev-dependencies]
 tempfile = "3"
@@ -83,6 +88,14 @@ sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 # `fork`, `timeout` or `bit-set`. The version GPUI already locks here.
 proptest = { version = "1", default-features = false, features = ["std"] }
 
+# The harness's watch on a hidden run (`examples/harness/watch.rs`): every
+# window shown and every change of the foreground heard as it happens
+# (`UI_Accessibility`), and each told as the run's by a job the harness puts
+# itself in (`System_JobObjects`, whose creation takes a `Security` type,
+# and `System_Threading`). Features the engine already turns on.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+
 # `cargo harness`: every test of the app from one place. An example, so it
 # links the dev-dependencies and nothing of it is in the app.
 [[example]]
@@ -93,7 +106,7 @@ required-features = ["testing"]
 [features]
 # The test build: never part of a release. GPUI's own test support renders a
 # window to a picture and drives it without a display.
-testing = ["gpui-kit/test-support", "snob-engine/testing"]
+testing = ["gpui-kit/test-support", "snob-engine/testing", "dep:raw-window-handle"]
 
 [lints.clippy]
 # The root workspace's rule, kept here by hand: this crate is outside it.

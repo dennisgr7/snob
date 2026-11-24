@@ -456,7 +456,9 @@ impl ServerHandler for Server {
                  snob_jobs lists the jobs and snob_job_cancel stops one, keeping what it \
                  read. One job runs at a time for the account. Every walk that completes \
                  is kept as a capture: to follow a list over days, walk it each day and \
-                 ask snob_changes what moved between two captures, which sends nothing. A client that supports MCP \
+                 ask snob_changes what moved between two captures, which sends nothing; snob_scans \
+                 lists the scans stored, each account's counts and what moved since the \
+                 scan before, sending nothing. A client that supports MCP \
                  Tasks is answered with a task for such a walk instead, whose id is the \
                  job's: poll it with tasks/get at the interval it gives. \
                  Signing in is the person's: they run \"snob login\" in their own terminal. \

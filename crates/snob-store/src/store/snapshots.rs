@@ -592,6 +592,9 @@ pub struct Listed {
     pub complete: bool,
     /// How the walk ended (`StopReason::as_str`); `None` while it is open.
     pub stopped_by: Option<String>,
+    /// Its walk was told Instagram shows only part of the list
+    /// ([`mark_limited`]).
+    pub limited: bool,
 }
 
 /// Every capture of `account_pk`'s lists, of `kind` or of both, newest first.
@@ -603,7 +606,7 @@ pub fn listed(
     kind: Option<ListKind>,
 ) -> Result<Vec<Listed>, StoreError> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {SNAPSHOT_COLUMNS}, source, complete, stopped_by
+        "SELECT {SNAPSHOT_COLUMNS}, source, complete, stopped_by, limited
          FROM snapshots
          WHERE account_pk = ?1 AND (?2 IS NULL OR kind = ?2)
          ORDER BY coalesce(taken_at, started_at) DESC, id DESC"
@@ -616,6 +619,7 @@ pub fn listed(
                 source: row.get(8)?,
                 complete: row.get::<_, i64>(9)? == 1,
                 stopped_by: row.get(10)?,
+                limited: row.get::<_, i64>(11)? == 1,
             })
         },
     )?;
@@ -640,6 +644,141 @@ pub fn usable(
         params![pk_to_sql(account_pk), kind.as_str()],
         row_to_snapshot,
     )?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Two whole captures of one account's followers and following that are
+/// one moment: a scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pair {
+    pub followers: Snapshot,
+    pub following: Snapshot,
+    /// The moment both describe: when a scan or a crossing last read them as
+    /// one ([`record_pair`]), else the later of the two captures.
+    pub at: Epoch,
+}
+
+/// Records that a scan or a crossing read the whole captures `followers_id`
+/// and `following_id` as one moment at `at`, which [`pairs`] then lists
+/// whatever their own times. A pair recorded again keeps its latest moment.
+pub fn record_pair(
+    conn: &Connection,
+    followers_id: i64,
+    following_id: i64,
+    at: Epoch,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO scan_pairs (followers_id, following_id, crossed_at)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT (followers_id, following_id)
+         DO UPDATE SET crossed_at = max(crossed_at, excluded.crossed_at)",
+        params![followers_id, following_id, at.get()],
+    )?;
+    Ok(())
+}
+
+/// Whether a scan or a crossing recorded the captures `followers_id` and
+/// `following_id` as one moment ([`record_pair`]).
+pub fn is_recorded_pair(
+    conn: &Connection,
+    followers_id: i64,
+    following_id: i64,
+) -> Result<bool, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM scan_pairs WHERE followers_id = ?1 AND following_id = ?2",
+            params![followers_id, following_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// Every pair of whole captures of `account_pk`'s followers and following
+/// that is one moment: those `one_moment` takes as one (the engine's rule)
+/// and those a scan or a crossing recorded ([`record_pair`]), each once,
+/// **newest first by [`Pair::at`]**, then by the later capture and the
+/// earlier, then by the order they were begun in: what a scan is when a
+/// list was read alone since, or twice in one second.
+pub fn pairs(
+    conn: &Connection,
+    account_pk: Pk,
+    one_moment: impl Fn(&Snapshot, &Snapshot) -> bool,
+) -> Result<Vec<Pair>, StoreError> {
+    let followers = usable(conn, account_pk, ListKind::Followers)?;
+    let following = usable(conn, account_pk, ListKind::Following)?;
+    let later = |a: &Snapshot, b: &Snapshot| {
+        a.taken_at
+            .unwrap_or(a.started_at)
+            .max(b.taken_at.unwrap_or(b.started_at))
+    };
+    let mut found: std::collections::BTreeMap<(i64, i64), Pair> = followers
+        .iter()
+        .flat_map(|a| following.iter().map(move |b| (a, b)))
+        .filter(|(a, b)| one_moment(a, b))
+        .map(|(a, b)| {
+            let pair = Pair {
+                followers: a.clone(),
+                following: b.clone(),
+                at: later(a, b),
+            };
+            ((a.id, b.id), pair)
+        })
+        .collect();
+    let mut stmt = conn.prepare(
+        "SELECT p.followers_id, p.following_id, p.crossed_at
+         FROM scan_pairs p
+         JOIN usable_snapshots f ON f.id = p.followers_id
+         JOIN usable_snapshots g ON g.id = p.following_id
+         WHERE f.account_pk = ?1 AND g.account_pk = ?1
+           AND f.kind = 'followers' AND g.kind = 'following'",
+    )?;
+    let recorded = stmt.query_map(params![pk_to_sql(account_pk)], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get(2)?))
+    })?;
+    for row in recorded {
+        let (followers_id, following_id, crossed_at) = row?;
+        let crossed_at = Epoch::new(crossed_at);
+        let (Some(a), Some(b)) = (
+            followers.iter().find(|s| s.id == followers_id),
+            following.iter().find(|s| s.id == following_id),
+        ) else {
+            continue;
+        };
+        found
+            .entry((a.id, b.id))
+            .and_modify(|pair| pair.at = pair.at.max(crossed_at))
+            .or_insert_with(|| Pair {
+                followers: a.clone(),
+                following: b.clone(),
+                at: crossed_at.max(later(a, b)),
+            });
+    }
+    let mut pairs: Vec<Pair> = found.into_values().collect();
+    let key = |pair: &Pair| {
+        let (a, b) = (&pair.followers, &pair.following);
+        let (a_at, b_at) = (
+            a.taken_at.unwrap_or_default(),
+            b.taken_at.unwrap_or_default(),
+        );
+        (
+            pair.at,
+            a_at.max(b_at),
+            a_at.min(b_at),
+            a.id.max(b.id),
+            a.id.min(b.id),
+        )
+    };
+    pairs.sort_by_key(|pair| std::cmp::Reverse(key(pair)));
+    Ok(pairs)
+}
+
+/// Every account a whole capture of either list is stored of: what Home
+/// lists as scans. **Reads only**, from `usable_snapshots`.
+pub fn accounts_with_whole(conn: &Connection) -> Result<Vec<Pk>, StoreError> {
+    let mut stmt =
+        conn.prepare("SELECT DISTINCT account_pk FROM usable_snapshots ORDER BY account_pk")?;
+    let rows = stmt.query_map([], |row| Ok(pk_from_sql(row.get(0)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -1589,6 +1728,137 @@ mod tests {
             resumable(db.conn(), Pk::new(1), ListKind::Followers)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    /// A whole capture of account 1's `kind` holding `pks`, walked from
+    /// `started_at` to `taken_at`.
+    fn whole(db: &mut Store, kind: ListKind, pks: &[u64], started_at: i64, taken_at: i64) -> i64 {
+        let id = begin(db.conn(), Pk::new(1), kind, None).unwrap().id;
+        let members: Vec<User> = pks.iter().map(|&pk| user(pk)).collect();
+        save_page(db, id, &members, None).unwrap();
+        close(db.conn(), id, StopReason::Completed).unwrap();
+        db.conn()
+            .execute(
+                "UPDATE snapshots SET started_at = ?2, taken_at = ?3 WHERE id = ?1",
+                params![id, started_at, taken_at],
+            )
+            .unwrap();
+        id
+    }
+
+    #[test]
+    fn the_pairs_of_one_moment_are_listed_newest_first() {
+        let mut db = base();
+        let old_followers = whole(&mut db, ListKind::Followers, &[10], 1_000, 1_100);
+        let old_following = whole(&mut db, ListKind::Following, &[11], 1_100, 1_200);
+        let followers = whole(&mut db, ListKind::Followers, &[10, 12], 9_000, 9_100);
+        let following = whole(&mut db, ListKind::Following, &[11], 9_100, 9_200);
+        // A list read alone a day later: no pair of its own.
+        whole(&mut db, ListKind::Followers, &[10], 90_000, 90_100);
+        let near = |a: &Snapshot, b: &Snapshot| {
+            let gap = (b.started_at - a.taken_at.unwrap())
+                .max(a.started_at - b.taken_at.unwrap())
+                .max(0);
+            gap <= 900
+        };
+        let found: Vec<(i64, i64)> = pairs(db.conn(), Pk::new(1), near)
+            .unwrap()
+            .iter()
+            .map(|pair| (pair.followers.id, pair.following.id))
+            .collect();
+        assert_eq!(
+            found,
+            [(followers, following), (old_followers, old_following)]
+        );
+        for pair in pairs(db.conn(), Pk::new(1), near).unwrap() {
+            assert_eq!(
+                (pair.followers.kind, pair.following.kind),
+                (ListKind::Followers, ListKind::Following)
+            );
+            assert_eq!(pair.at, pair.following.taken_at.unwrap(), "the later one");
+        }
+        assert!(pairs(db.conn(), Pk::new(2), near).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_recorded_pair_is_a_scan_whatever_its_captures_times() {
+        let mut db = base();
+        let followers = whole(&mut db, ListKind::Followers, &[10], 1_000, 1_100);
+        let following = whole(&mut db, ListKind::Following, &[11], 50_000, 50_100);
+        let never = |_: &Snapshot, _: &Snapshot| false;
+        assert!(pairs(db.conn(), Pk::new(1), never).unwrap().is_empty());
+
+        record_pair(db.conn(), followers, following, Epoch::new(60_000)).unwrap();
+        record_pair(db.conn(), followers, following, Epoch::new(55_000)).unwrap();
+        let found = pairs(db.conn(), Pk::new(1), never).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].followers.id, found[0].following.id),
+            (followers, following)
+        );
+        assert_eq!(found[0].at, Epoch::new(60_000), "the latest moment holds");
+
+        // A newer pair of one moment comes first; the recorded one stays.
+        let newer_followers = whole(&mut db, ListKind::Followers, &[10], 70_000, 70_100);
+        let newer_following = whole(&mut db, ListKind::Following, &[11], 70_100, 70_200);
+        record_pair(
+            db.conn(),
+            newer_followers,
+            newer_following,
+            Epoch::new(70_200),
+        )
+        .unwrap();
+        let found: Vec<(i64, i64)> = pairs(db.conn(), Pk::new(1), never)
+            .unwrap()
+            .iter()
+            .map(|pair| (pair.followers.id, pair.following.id))
+            .collect();
+        assert_eq!(
+            found,
+            [(newer_followers, newer_following), (followers, following)]
+        );
+        assert!(pairs(db.conn(), Pk::new(2), never).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_recorded_pair_goes_with_either_capture() {
+        let mut db = base();
+        let followers = whole(&mut db, ListKind::Followers, &[10], 1_000, 1_100);
+        let following = whole(&mut db, ListKind::Following, &[11], 50_000, 50_100);
+        record_pair(db.conn(), followers, following, Epoch::new(60_000)).unwrap();
+        db.conn()
+            .execute("DELETE FROM snapshots WHERE id = ?1", [followers])
+            .unwrap();
+        let left: i64 = db
+            .conn()
+            .query_row("SELECT count(*) FROM scan_pairs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn the_accounts_with_a_whole_capture_are_those_a_walk_ended_whole_of() {
+        let mut db = base();
+        assert!(accounts_with_whole(db.conn()).unwrap().is_empty());
+        whole(&mut db, ListKind::Following, &[10], 1_000, 1_100);
+        users::upsert(db.conn(), &user(2)).unwrap();
+        accounts::upsert(db.conn(), Pk::new(2), false).unwrap();
+        // A walk of another account that stopped short is no scan of it.
+        let short = begin(db.conn(), Pk::new(2), ListKind::Followers, None)
+            .unwrap()
+            .id;
+        save_page(&mut db, short, &[user(10)], Some("more")).unwrap();
+        close(db.conn(), short, StopReason::Network).unwrap();
+        assert_eq!(accounts_with_whole(db.conn()).unwrap(), [Pk::new(1)]);
+        let whole_of_two = begin(db.conn(), Pk::new(2), ListKind::Followers, None)
+            .unwrap()
+            .id;
+        save_page(&mut db, whole_of_two, &[user(10)], None).unwrap();
+        close(db.conn(), whole_of_two, StopReason::Completed).unwrap();
+        assert_eq!(
+            accounts_with_whole(db.conn()).unwrap(),
+            [Pk::new(1), Pk::new(2)]
         );
     }
 

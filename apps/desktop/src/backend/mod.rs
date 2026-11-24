@@ -9,6 +9,12 @@
 //! person pasted, on its way to the engine. The one address a view hands
 //! back is a row's small picture as its list answered it
 //! ([`Person::picture_from`]), which the engine fetches from the CDN alone.
+//!
+//! **A scan is a job of the command line's beside the app**
+//! (`snob_engine::jobs::scan`): asked about from what is stored before its
+//! question ([`Backend::scan_cost`]), started only after its yes, and read
+//! from its files while it goes. What it kept is crossed and filtered by the
+//! engine ([`Backend::scan_kept`], [`Backend::scan_set`]), never here.
 
 use std::path::PathBuf;
 
@@ -25,6 +31,8 @@ use crate::state::prefs::{Appearance, Placement};
 use crate::state::profile::{Side, Tab};
 
 pub use snob_core::automation::{Automation, Problem};
+pub use snob_core::filters::Narrow;
+pub use snob_core::sets::ScanSet;
 pub use snob_engine::automations::Next;
 pub use snob_store::store::shared::AutomationRun as Run;
 
@@ -65,6 +73,9 @@ pub struct Loaded {
     pub resume: Option<Method>,
     /// The accounts that went past the automations' introduction.
     pub introduced: Vec<Pk>,
+    /// Whether a scan's results were last shown with their filters open:
+    /// never which subfilter (`state::filters`).
+    pub filters_open: bool,
 }
 
 /// The browsers a pasted session can be said to come from.
@@ -223,6 +234,10 @@ pub trait Backend: Send + Sync + 'static {
     /// is not shown to it again.
     fn remember_introduced(&self, pk: Pk);
 
+    /// Remembers whether a scan's results' filters are open, for the next
+    /// results shown: **never which subfilter**.
+    fn remember_filters_open(&self, open: bool);
+
     /// Forgets the history of `only`, or with `None` of every account with
     /// a directory here (`snob_engine::storage::forget_history`): its lists,
     /// captures, the monitor's work, its jobs and its cache. **Never its
@@ -348,6 +363,295 @@ pub trait Backend: Send + Sync + 'static {
     /// Starts a run of the automation `id` at once, as `snob watch once
     /// --automation <id>`: the answer is whether it started.
     fn run_automation(&self, id: String) -> Answer<Result<(), String>>;
+
+    /// What scanning `owner`'s two lists would cost, as the account in use:
+    /// `snob scan --dry-run`'s estimate, **from what is stored and the
+    /// session, nothing sent**, so it is answered in a pause too.
+    fn scan_cost(&self, owner: Named) -> Answer<Result<Cost, Unread>>;
+
+    /// Starts a scan of `owner`'s two lists as a job of the account in use,
+    /// through the `snob` beside the app. **Only after the app's question was
+    /// answered yes**: another account's is started with that yes given.
+    fn start_scan(&self, owner: Named) -> Answer<Result<Scanning, NotStarted>>;
+
+    /// The job of the account in use that is going, if one is: a scan, or
+    /// another walk and the lists it reads. **From the job's files alone.**
+    fn scan_going(&self) -> Answer<Going>;
+
+    /// Where `scan` is, read from its job's files; None once its job is
+    /// gone. **An error is a read that failed this time**, which says
+    /// nothing of how the scan goes: never that it ended.
+    fn scan_progress(&self, scan: Scanning) -> Answer<Result<Option<ScanProgress>, Unread>>;
+
+    /// Asks `scan`'s job to stop, by its file: what it read is kept. False
+    /// when it was over already.
+    fn stop_scan(&self, scan: Scanning) -> Answer<bool>;
+
+    /// The scan of `owner` stored, as the account in use: **the newest pair
+    /// of whole captures of one moment** (`engine::cross::kept`), its counts
+    /// under each subfilter, who of the account in use's following follow
+    /// it, and why a later scan did not finish. Nothing sent. None when
+    /// neither list was ever read whole.
+    fn scan_kept(&self, owner: Named) -> Answer<Option<Scan>>;
+
+    /// The rows of `set` of `owner`'s stored scan under `narrow`, crossed and
+    /// filtered by the engine (`Scanned::set`). Nothing sent. None without a
+    /// pair of one moment, or when it is another account's.
+    fn scan_set(
+        &self,
+        owner: Named,
+        set: ScanSet,
+        narrow: Option<Narrow>,
+    ) -> Answer<Option<Listed>>;
+
+    /// Whether a `snob` is beside the app to run a scan's job, as the app
+    /// found one when it started (`front::snob_beside_the_app`).
+    fn has_snob(&self) -> bool;
+
+    /// Every account whose lists are stored, as a scan, as the account in
+    /// use: **its own first**, then the newest (`history::scans`), with the
+    /// same counts its profile shows. Nothing sent.
+    fn scans(&self) -> Answer<Vec<ScanRow>>;
+}
+
+/// What a scan would cost, as the engine's estimate says it
+/// (`engine::estimate::Estimate`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cost {
+    /// The most accounts it reads.
+    pub accounts: u64,
+    /// The fewest and the most seconds of reading, the day's waits left out.
+    pub seconds: (u64, u64),
+    /// What is left of the day's accounts now.
+    pub accounts_left: u64,
+    /// It would wait for the day's accounts.
+    pub pauses: bool,
+    /// About how many times it waits for them: the day's accounts are a
+    /// rolling 24 hours.
+    pub day_waits: u64,
+    /// A list of unknown size is in it, whose first page alone is counted.
+    pub unknown: bool,
+    /// Each list it would read, as it reads them.
+    pub lists: Vec<ListCost>,
+    /// Until when Instagram asked the account to wait, when it did.
+    pub held_until: Option<Epoch>,
+    /// Seconds left of a rest the sitting owes already.
+    pub rest_owed: u64,
+}
+
+/// What a scan would do of one list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListCost {
+    pub side: Side,
+    pub fate: Fate,
+    pub size: Option<u64>,
+    /// Longer than one walk reads ([`most_in_one_walk`]): it would end short,
+    /// and a scan of it could not be crossed.
+    pub too_long: bool,
+}
+
+/// What a scan does of one list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fate {
+    /// Read recently: read again only if its counter moved.
+    ReadIfMoved,
+    Read,
+    /// Never read here, so how long it is is not known.
+    SizeUnknown,
+    /// Another snob is reading it.
+    Elsewhere,
+}
+
+/// The most accounts one walk of a list reads: snob's own cap on pages
+/// (`pager::HARD_PAGE_CAP`), not Instagram's.
+pub fn most_in_one_walk() -> u64 {
+    u64::from(snob_ig::pager::HARD_PAGE_CAP) * u64::from(snob_ig::pace::ACCOUNTS_PER_PAGE)
+}
+
+/// A scan going, as a job of `viewer`'s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scanning {
+    /// Its job, by the id the backend handed out: a view hands it back.
+    pub id: String,
+    /// The account the job is of.
+    pub viewer: Pk,
+    /// Whose lists it reads.
+    pub owner: Named,
+    /// It stops if the app is closed (Windows kept it in the app's job).
+    pub ends_with_the_app: bool,
+}
+
+/// The job of the account in use that is going.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Going {
+    Scan(Scanning),
+    /// Another walk: whose lists, when known, and which.
+    Walk {
+        owner_pk: Option<Pk>,
+        sides: Vec<Side>,
+    },
+    Nothing,
+}
+
+/// Where a scan is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScanProgress {
+    /// The list being read.
+    pub reading: Option<Side>,
+    /// How many of its accounts were read, and of how many it holds.
+    pub read: u64,
+    pub of: Option<u64>,
+    /// Until when it rests as a person would.
+    pub resting_until: Option<Epoch>,
+    /// Until when it waits for the day's accounts.
+    pub day_until: Option<Epoch>,
+    /// About how long it has left, the fewest and the most seconds.
+    pub left: Option<(u64, u64)>,
+    /// The lists it is done with.
+    pub done: Vec<Side>,
+    /// How it ended, once it has.
+    pub ended: Option<ScanEnd>,
+}
+
+/// How a scan ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScanEnd {
+    /// Both lists whole, of one moment.
+    Whole,
+    /// Asked to stop: what was read is kept.
+    Stopped,
+    /// A list ended short, and why.
+    Short { side: Side, why: Short },
+    /// The two lists were read at different moments.
+    Apart,
+    /// Anything else, under its exit number.
+    Failed(i32),
+}
+
+/// Why a list of a scan ended short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Short {
+    /// Instagram shows only part of it.
+    Limited,
+    /// It ended short of what Instagram counts.
+    Truncated,
+    /// Instagram pushed back: nothing is read until then.
+    PushBack {
+        until: Option<Epoch>,
+    },
+    /// Another snob was reading it, until then at the latest.
+    Elsewhere {
+        until: Option<Epoch>,
+    },
+    Network,
+    /// The session no longer works.
+    Session,
+    /// It was asked to stop.
+    Stopped,
+}
+
+/// Why no scan was started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotStarted {
+    /// Another job of the account is going: a scan of this account, when it
+    /// is one.
+    Busy(Option<Named>),
+    /// Another snob reads one of the lists, until then at the latest.
+    Elsewhere(Option<Epoch>),
+    /// Instagram asked the account to wait, until then.
+    Held(Option<Epoch>),
+    /// No `snob` is beside the app to run it.
+    NoSnob,
+    /// Private, and the account in use does not follow it.
+    Hidden,
+    NoSession,
+    /// This app's own read of one of the lists did not end when told to
+    /// stop: **a scan never starts beside it**.
+    ReadingHere,
+    /// Anything else, under its exit number.
+    Failed(i32),
+}
+
+/// A scan's counts under one subfilter, or none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub followers: u64,
+    pub following: u64,
+    pub friends: u64,
+    pub fans: u64,
+    pub unfollowers: u64,
+    /// Who of the account in use's following follow the account; None when
+    /// that is not shown ([`Mutuals`]).
+    pub followed_by: Option<u64>,
+}
+
+/// Whether a stored scan's lists can be crossed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Crossable {
+    /// A pair of one moment.
+    Yes,
+    /// Both read whole, but at different moments.
+    Apart,
+    /// This list was never read whole.
+    Missing(Side),
+}
+
+/// Who of the account in use's following follow the account scanned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mutuals {
+    /// It is the account in use: that is its friends.
+    Own,
+    Shown,
+    /// Its following stored is older than a day.
+    Stale,
+    /// Its following was never read whole.
+    Nothing,
+}
+
+/// An account's scan as it is stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scan {
+    /// When its newer list was read.
+    pub taken_at: Epoch,
+    /// How many followers and following were read.
+    pub read: (u64, u64),
+    /// Its counts with no subfilter, then under each, in `Narrow::ALL`'s
+    /// order; none unless it can be crossed.
+    pub tallies: Vec<(Option<Narrow>, Tally)>,
+    pub crossable: Crossable,
+    pub followed_by: Mutuals,
+    /// A scan after it that did not finish: which list, when, and why.
+    pub unfinished: Option<(Side, Epoch, Short)>,
+}
+
+impl Scan {
+    /// Its counts under `narrow`, or with none.
+    pub fn tally(&self, narrow: Option<Narrow>) -> Option<&Tally> {
+        self.tallies
+            .iter()
+            .find(|(of, _)| *of == narrow)
+            .map(|(_, tally)| tally)
+    }
+}
+
+/// One account's scan, as Home lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanRow {
+    pub owner: Named,
+    /// It is the account in use.
+    pub own: bool,
+    pub taken_at: Option<Epoch>,
+    /// Its counts, when its lists can be crossed.
+    pub counts: Option<Tally>,
+    /// Who came and went of each list since the scan before, gained then
+    /// lost; None with no scan before.
+    pub changes: Option<Vec<(Side, u64, u64)>>,
+    /// Its lists were read at different moments.
+    pub apart: bool,
+    /// This list of it was never read whole.
+    pub missing: Option<Side>,
+    /// A scan after it did not finish.
+    pub unfinished: bool,
 }
 
 /// An account's profile, as its page shows it. Every string was made

@@ -75,9 +75,100 @@ impl Crossing {
     }
 }
 
+/// One of the sets a scan of an account's two lists shows: either list, a
+/// crossing of them, or who of the viewer's following follow the account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScanSet {
+    Followers,
+    Following,
+    Friends,
+    Fans,
+    Unfollowers,
+    /// The accounts the viewer follows among the account's followers: only
+    /// of another account.
+    FollowedBy,
+}
+
+impl ScanSet {
+    pub const ALL: [Self; 6] = [
+        Self::Followers,
+        Self::Following,
+        Self::Friends,
+        Self::Fans,
+        Self::Unfollowers,
+        Self::FollowedBy,
+    ];
+
+    /// The command that prints it, and its key in `scan`'s JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Followers => "followers",
+            Self::Following => "following",
+            Self::Friends => "friends",
+            Self::Fans => "fans",
+            Self::Unfollowers => "unfollowers",
+            Self::FollowedBy => "followed_by",
+        }
+    }
+
+    /// The crossing it is, for the three that are one.
+    pub fn crossing(self) -> Option<Crossing> {
+        match self {
+            Self::Friends => Some(Crossing::Friends),
+            Self::Fans => Some(Crossing::Fans),
+            Self::Unfollowers => Some(Crossing::Unfollowers),
+            Self::Followers | Self::Following | Self::FollowedBy => None,
+        }
+    }
+
+    /// The list its accounts come out of, in whose order they are.
+    pub fn base(self) -> ListKind {
+        match self {
+            Self::Followers | Self::FollowedBy | Self::Friends | Self::Fans => ListKind::Followers,
+            Self::Following | Self::Unfollowers => ListKind::Following,
+        }
+    }
+
+    /// Whether it is shown only for an account other than the viewer's.
+    pub fn of_another_only(self) -> bool {
+        self == Self::FollowedBy
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_scan_set_is_spelled_as_its_command() {
+        let spelled: Vec<&str> = ScanSet::ALL.iter().map(|set| set.as_str()).collect();
+        assert_eq!(
+            spelled,
+            [
+                "followers",
+                "following",
+                "friends",
+                "fans",
+                "unfollowers",
+                "followed_by"
+            ]
+        );
+        for crossing in Crossing::ALL {
+            let set = ScanSet::ALL
+                .into_iter()
+                .find(|set| set.crossing() == Some(crossing))
+                .unwrap();
+            assert_eq!(set.as_str(), crossing.as_str());
+            assert_eq!(set.base(), crossing.base());
+        }
+        assert_eq!(ScanSet::FollowedBy.base(), ListKind::Followers);
+        assert_eq!(ScanSet::Unfollowers.base(), ListKind::Following);
+        let another_only: Vec<ScanSet> = ScanSet::ALL
+            .into_iter()
+            .filter(|set| set.of_another_only())
+            .collect();
+        assert_eq!(another_only, [ScanSet::FollowedBy]);
+    }
 
     /// Plain numbers in, ids out: the arithmetic under test is about which
     /// accounts are in which list, and spelling `Pk::new` sixteen times says

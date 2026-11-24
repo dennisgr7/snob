@@ -266,26 +266,41 @@ pub(super) fn serve_stored(
     snapshot: &snapshots::Snapshot,
     provenance: Provenance,
 ) -> Result<(Vec<User>, ListOutcome)> {
-    let mut members = snapshots::members(app.db().conn(), snapshot.id)?;
-    let mut outcome = ListOutcome::cached(snapshot, provenance);
-    if snapshot.kind == ListKind::Following && snapshot.account_pk == app.viewer().pk {
-        let applied =
-            snob_store::store::own_writes::apply(app.db().conn(), &mut members, outcome.taken_at)?;
-        if !applied.is_empty() {
-            app.warn(&crate::sentences::own_writes_applied(
-                outcome.taken_at,
-                &applied,
-            ));
-            outcome.own_changes = applied.len();
-        }
+    let (members, outcome, applied) =
+        stored_members(app.db(), app.viewer().pk, snapshot, provenance)?;
+    if !applied.is_empty() {
+        app.warn(&crate::sentences::own_writes_applied(
+            outcome.taken_at,
+            &applied,
+        ));
     }
-    snob_store::store::own_writes::stand(
-        app.db().conn(),
-        &mut members,
-        snapshot.id,
-        outcome.taken_at,
-    )?;
     Ok((members, outcome))
+}
+
+/// [`serve_stored`] on a database, as `viewer`, saying nothing: the members,
+/// the outcome and the own writes applied to the viewer's own following,
+/// which the caller says. **The one way own writes stand on a stored list**,
+/// a stored scan's too (`cross::kept`).
+pub(crate) fn stored_members(
+    store: &snob_store::store::Store,
+    viewer: Pk,
+    snapshot: &snapshots::Snapshot,
+    provenance: Provenance,
+) -> Result<(
+    Vec<User>,
+    ListOutcome,
+    Vec<snob_store::store::own_writes::Applied>,
+)> {
+    let conn = store.conn();
+    let mut members = snapshots::members(conn, snapshot.id)?;
+    let mut outcome = ListOutcome::cached(snapshot, provenance);
+    let mut applied = Vec::new();
+    if snapshot.kind == ListKind::Following && snapshot.account_pk == viewer {
+        applied = snob_store::store::own_writes::apply(conn, &mut members, outcome.taken_at)?;
+        outcome.own_changes = applied.len();
+    }
+    snob_store::store::own_writes::stand(conn, &mut members, snapshot.id, outcome.taken_at)?;
+    Ok((members, outcome, applied))
 }
 
 /// Asks before enumerating somebody else's account, at most once per run.

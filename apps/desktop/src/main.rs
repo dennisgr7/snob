@@ -63,7 +63,16 @@ fn wiring(args: &[String]) -> anyhow::Result<Wiring> {
         None => std::env::temp_dir().join(format!("snob-desktop-test-{}", std::process::id())),
     };
     std::fs::create_dir_all(&root)?;
-    let instagram = value_of(args, "--instagram").map(str::parse).transpose()?;
+    // One absolute root for the app and every snob the engine starts for
+    // it, whose keyring service is a hash of the root's bytes.
+    let root = std::path::absolute(&root)?;
+    let address = value_of(args, "--instagram");
+    let instagram = address.map(str::parse).transpose()?;
+    let mut globals = vec!["--sandbox-root".into(), root.clone().into_os_string()];
+    if let Some(address) = address {
+        globals.extend(["--ig-base-url".into(), address.into()]);
+    }
+    snob_engine::system::exe::start_with(globals);
     let sandbox = snob_engine::sandbox::Sandbox::under(&root, instagram, false)?;
     Ok(Wiring {
         secrets: sandbox.secrets(),
@@ -74,25 +83,35 @@ fn wiring(args: &[String]) -> anyhow::Result<Wiring> {
 
 /// The system a test speaks for, when the run was started with
 /// `--simulate-system`: set up as the arguments say, and following nothing
-/// of the real one.
+/// of the real one. With `--hidden-window` too, its windows stay off the
+/// screen; that flag alone is refused, so a window is hidden only from a
+/// test that speaks for everything a hidden window cannot be told.
 #[cfg(feature = "testing")]
-fn simulated(args: &[String]) -> Option<Settings> {
+fn simulated(args: &[String]) -> anyhow::Result<Option<(Settings, bool)>> {
     let has = |name: &str| args.iter().any(|arg| arg == name);
-    has("--simulate-system").then(|| Settings {
-        dark: has("--dark"),
-        more_contrast: has("--more-contrast"),
-        reduce_motion: has("--reduce-motion"),
-        reduce_transparency: has("--reduce-transparency"),
-        text_scale: value_of(args, "--text-scale")
-            .and_then(|scale| scale.parse().ok())
-            .unwrap_or(1.0),
-        locale: value_of(args, "--locale").unwrap_or("en").to_string(),
-    })
+    let hidden = has("--hidden-window");
+    anyhow::ensure!(
+        !hidden || has("--simulate-system"),
+        "--hidden-window is only for a run started with --simulate-system"
+    );
+    Ok(has("--simulate-system").then(|| {
+        let settings = Settings {
+            dark: has("--dark"),
+            more_contrast: has("--more-contrast"),
+            reduce_motion: has("--reduce-motion"),
+            reduce_transparency: has("--reduce-transparency"),
+            text_scale: value_of(args, "--text-scale")
+                .and_then(|scale| scale.parse().ok())
+                .unwrap_or(1.0),
+            locale: value_of(args, "--locale").unwrap_or("en").to_string(),
+        };
+        (settings, hidden)
+    }))
 }
 
 #[cfg(not(feature = "testing"))]
-fn simulated(_: &[String]) -> Option<Settings> {
-    None
+fn simulated(_: &[String]) -> anyhow::Result<Option<(Settings, bool)>> {
+    Ok(None)
 }
 
 /// The system the app asks, and what brings its window to the front when it
@@ -115,13 +134,21 @@ fn native(cx: &mut gpui_kit::App) -> (Wired, Rc<Native>) {
 
 #[cfg(feature = "testing")]
 fn system(
-    simulated: Option<Settings>,
+    simulated: Option<(Settings, bool)>,
     cx: &mut gpui_kit::App,
 ) -> (Wired, Option<Rc<Native>>, Spoken) {
     use snob_desktop::system::simulated::Simulated;
     match simulated {
-        Some(settings) => {
+        Some((settings, hidden)) => {
             let system = Simulated::new(settings);
+            let system = if hidden {
+                if cfg!(not(windows)) {
+                    tracing::info!("a hidden window is Windows' alone: this one is shown");
+                }
+                system.hiding_windows()
+            } else {
+                system
+            };
             let says = system.clone();
             let activate = Box::new(move || says.say(Event::Activate));
             ((Rc::new(system.clone()), activate), None, Some(system))
@@ -134,7 +161,10 @@ fn system(
 }
 
 #[cfg(not(feature = "testing"))]
-fn system(_: Option<Settings>, cx: &mut gpui_kit::App) -> (Wired, Option<Rc<Native>>, Spoken) {
+fn system(
+    _: Option<(Settings, bool)>,
+    cx: &mut gpui_kit::App,
+) -> (Wired, Option<Rc<Native>>, Spoken) {
     let (wired, native) = native(cx);
     (wired, Some(native), ())
 }
@@ -237,7 +267,13 @@ fn main() -> anyhow::Result<()> {
     // Read once, before the window opens: it is drawn in the theme chosen
     // from its first frame.
     let prefs = Prefs::load(&paths);
-    let simulated = simulated(&args);
+    let simulated = simulated(&args)?;
+    // Shown or hidden, a test's window is drawn at the approved pictures'
+    // scale, so the two runs test the same thing.
+    #[cfg(all(feature = "testing", windows))]
+    if simulated.is_some() {
+        snob_desktop::system::hidden::at_one_scale();
+    }
     let reopen: Rc<RefCell<Option<Opens>>> = Rc::default();
     let app = gpui_kit::application().with_assets(Assets);
     {

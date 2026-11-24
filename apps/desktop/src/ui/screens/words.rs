@@ -16,7 +16,8 @@ use snob_core::watch::schedule::{
 };
 use snob_engine::automations::said::Said;
 
-use crate::backend::Next;
+use crate::backend::{Next, Short};
+use crate::state::profile::Side;
 use crate::state::schedule::{DayPick, Shape, Time, Unit, Wrong, months_of};
 use crate::ui::automations::Item;
 use crate::ui::look::Look;
@@ -542,6 +543,67 @@ fn moment_between(at: NaiveDateTime, now: NaiveDateTime, look: &Look) -> String 
             hour,
             &[("time", &time), ("date", &day_words(&day, look))],
         ),
+    }
+}
+
+/// When something happened, as a sentence says it after a word: "today at
+/// 15:05", "yesterday at 09:30", "on Monday at 09:30". **The fragment holds
+/// its own time**, so a language that says the hour one in the singular
+/// chooses it inside.
+pub fn when_words(at: Epoch, now: Epoch, look: &Look) -> String {
+    let (day, time, hour) = said_day(at, now, look);
+    match day {
+        Day::Today => look.tr_count("when-today", hour, &[("time", &time)]),
+        Day::Yesterday => look.tr_count("when-yesterday", hour, &[("time", &time)]),
+        day => look.tr_count(
+            "when-on",
+            hour,
+            &[("time", &time), ("date", &day_words(&day, look))],
+        ),
+    }
+}
+
+/// Until when something lasts, as a sentence says it after a word: "until
+/// 15:05", "until tomorrow at 09:30", "until Monday at 09:30".
+pub fn until_words(at: Epoch, now: Epoch, look: &Look) -> String {
+    let (day, time, hour) = said_day(at, now, look);
+    match day {
+        Day::Today => look.tr_count("until-today", hour, &[("time", &time)]),
+        Day::Tomorrow => look.tr_count("until-tomorrow", hour, &[("time", &time)]),
+        day => look.tr_count(
+            "until-on",
+            hour,
+            &[("time", &time), ("date", &day_words(&day, look))],
+        ),
+    }
+}
+
+/// The day `at` is against `now`, its time of day, and the hour that time
+/// is said with.
+fn said_day(at: Epoch, now: Epoch, look: &Look) -> (Day, String, u64) {
+    let (at, now) = (on_the_clock(at), on_the_clock(now));
+    let (time, hour) = clock(at.hour(), at.minute(), look);
+    (day_between(at.date(), now.date()), time, u64::from(hour))
+}
+
+/// Why a scan's list ended short, as its end or a later scan's note says
+/// it, against `now`.
+pub fn short_words(side: Side, why: Short, now: Epoch, look: &Look) -> String {
+    match (why, side) {
+        (Short::Limited, Side::Followers) => look.tr("scan-short-limited-followers"),
+        (Short::Limited, Side::Following) => look.tr("scan-short-limited-following"),
+        (Short::Truncated, Side::Followers) => look.tr("scan-short-truncated-followers"),
+        (Short::Truncated, Side::Following) => look.tr("scan-short-truncated-following"),
+        (Short::PushBack { until: Some(until) }, _) => look.tr_with(
+            "scan-short-push-back",
+            &[("until", &until_words(until, now, look))],
+        ),
+        (Short::PushBack { until: None }, _) => look.tr("scan-short-push-back-unknown"),
+        (Short::Elsewhere { .. }, Side::Followers) => look.tr("scan-short-elsewhere-followers"),
+        (Short::Elsewhere { .. }, Side::Following) => look.tr("scan-short-elsewhere-following"),
+        (Short::Network, _) => look.tr("scan-short-network"),
+        (Short::Session, _) => look.tr("scan-short-session"),
+        (Short::Stopped, _) => look.tr("scan-stopped"),
     }
 }
 

@@ -11,21 +11,27 @@
 //! schedule as its dialog chooses it ([`schedule`]),
 //! how a profile page is laid out and what it reads without asking
 //! ([`profile`]), what a list of followers asks for and copies
-//! ([`people`]), and how often the window is drawn while something moves
-//! ([`frames`]).
+//! ([`people`]), a scan's button, question, progress and end ([`scan`]),
+//! the filters of its results ([`filters`]) and its row on Home
+//! ([`home`]), how wide a panel at a view's right is ([`panel`]), and how
+//! often the window is drawn while something moves ([`frames`]).
 //! No window, no clock and no network in any of it.
 
 pub mod automations;
 pub mod commands;
 pub mod editing;
+pub mod filters;
 pub mod flow;
 pub mod frame;
 pub mod frames;
+pub mod home;
+pub mod panel;
 pub mod paste;
 pub mod people;
 pub mod prefs;
 pub mod profile;
 pub mod rest;
+pub mod scan;
 pub mod schedule;
 pub mod settings;
 pub mod shelf;

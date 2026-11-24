@@ -14,6 +14,8 @@
 //! feature's).
 
 pub mod id;
+pub mod line;
+pub mod scan;
 pub mod show;
 pub mod supervise;
 

@@ -4,10 +4,10 @@
 //! the account's own writes since applied.
 
 use anyhow::Result;
-use snob_core::Epoch;
 use snob_core::model::{ListKind, User};
 use snob_core::sets;
-use snob_store::store::{own_writes, snapshots};
+use snob_core::{Epoch, Pk};
+use snob_store::store::{Store, own_writes, snapshots};
 
 use crate::app::App;
 
@@ -28,15 +28,53 @@ impl InCommon {
 
 /// The accounts you follow that are among `followers`.
 pub fn in_common(app: &App, followers: &[User]) -> Result<Option<InCommon>> {
-    let viewer = app.viewer();
-    let Some(snapshot) =
-        snapshots::latest_complete(app.db().conn(), viewer.pk, ListKind::Following)?
-    else {
+    in_common_in(app.db(), app.viewer().pk, followers)
+}
+
+/// Who of the viewer's following follow an account, as a scan shows it.
+#[derive(Debug)]
+pub enum FollowedBy {
+    /// The account is the viewer's own: that is its friends.
+    Own,
+    /// Nothing of the viewer's following is stored whole.
+    NothingStored,
+    /// The viewer's following stored is older than the age allowed.
+    Stale {
+        taken_at: Epoch,
+    },
+    Current(InCommon),
+}
+
+/// [`in_common`] of `target_followers` as `viewer` in `store`, held to
+/// `max_age` at `now` as every stored answer beside a walked list is. **Sends
+/// nothing and writes nothing.**
+pub fn followed_by(
+    store: &Store,
+    viewer: Pk,
+    target_followers: &[User],
+    is_own: bool,
+    max_age: std::time::Duration,
+    now: Epoch,
+) -> Result<FollowedBy> {
+    if is_own {
+        return Ok(FollowedBy::Own);
+    }
+    Ok(match in_common_in(store, viewer, target_followers)? {
+        None => FollowedBy::NothingStored,
+        Some(found) if !found.is_current(max_age, now) => FollowedBy::Stale {
+            taken_at: found.taken_at,
+        },
+        Some(found) => FollowedBy::Current(found),
+    })
+}
+
+fn in_common_in(store: &Store, viewer: Pk, followers: &[User]) -> Result<Option<InCommon>> {
+    let conn = store.conn();
+    let Some(snapshot) = snapshots::latest_complete(conn, viewer, ListKind::Following)? else {
         return Ok(None);
     };
 
     let taken_at = snapshot.taken_at.unwrap_or(snapshot.started_at);
-    let conn = app.db().conn();
     let mut mine = snapshots::members(conn, snapshot.id)?;
     // The account's own following, as `serve_stored` hands it out: an
     // account unfollowed through snob since is not followed any more.
@@ -65,6 +103,54 @@ mod tests {
     }
 
     const SIX_HOURS: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+
+    #[test]
+    fn followed_by_is_left_out_for_the_own_account_and_when_the_own_following_is_stale_or_missing()
+    {
+        use snob_core::model::StopReason;
+        let me = Pk::new(7);
+        let mut store = Store::in_memory().unwrap();
+        snob_store::store::users::upsert(store.conn(), &User::named(me, "me")).unwrap();
+        snob_store::store::accounts::upsert(store.conn(), me, true).unwrap();
+        let theirs = vec![
+            User::named(Pk::new(10), "ana"),
+            User::named(Pk::new(11), "bo"),
+        ];
+        let now = snob_core::clock::now();
+        let asked = |store: &Store, is_own| {
+            followed_by(store, me, &theirs, is_own, SIX_HOURS, now).unwrap()
+        };
+
+        assert!(matches!(asked(&store, true), FollowedBy::Own));
+        assert!(matches!(asked(&store, false), FollowedBy::NothingStored));
+
+        let id = snapshots::begin(store.conn(), me, ListKind::Following, None)
+            .unwrap()
+            .id;
+        snapshots::save_page(&mut store, id, &[User::named(Pk::new(11), "bo")], None).unwrap();
+        snapshots::close(store.conn(), id, StopReason::Completed).unwrap();
+        match asked(&store, false) {
+            FollowedBy::Current(found) => {
+                assert_eq!(found.people.len(), 1);
+                assert_eq!(found.people[0].pk, Pk::new(11));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(asked(&store, true), FollowedBy::Own));
+
+        let old = now - SIX_HOURS - std::time::Duration::from_secs(60);
+        store
+            .conn()
+            .execute(
+                "UPDATE snapshots SET started_at = ?1, taken_at = ?1 WHERE id = ?2",
+                (old.get(), id),
+            )
+            .unwrap();
+        assert!(matches!(
+            asked(&store, false),
+            FollowedBy::Stale { taken_at } if taken_at == old
+        ));
+    }
 
     /// The opening line of `snob scan someone` is the one figure in the answer
     /// that no flag refreshes, so without this it could name accounts

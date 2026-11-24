@@ -1,6 +1,8 @@
-//! The captures of an account's lists stored on this computer, and who
-//! joined, left or was renamed between two of them: what `snob snapshots`
-//! and `snob changes` print, the app's history shows and an agent asks for.
+//! The captures of an account's lists stored on this computer, who joined,
+//! left or was renamed between two of them, and the scans they make: what
+//! `snob snapshots`, `snob changes` and `snob scans` print, the app's Home
+//! shows and an agent asks for. **What moved of a scan is between
+//! two scans** ([`StoredScan::changes`]), never a scan and a list read alone.
 //!
 //! **Sends nothing and writes nothing**: the account's database is read with
 //! `Store::read_existing`, which neither creates nor migrates it, so this
@@ -18,8 +20,10 @@ use snob_core::{Epoch, Pk};
 use snob_store::paths::AccountPaths;
 use snob_store::store::{Store, accounts, snapshots, watch as watch_store};
 
+use crate::engine::cross::{self, Counts, Kept};
 use crate::exit::{ExitCode, ExitError};
 
+use snob_store::store::snapshots::Pair;
 pub use snob_store::store::snapshots::{Listed, Snapshot};
 
 /// An account's database, read without writing, and the account asked about
@@ -295,5 +299,490 @@ fn earlier_first(a: Snapshot, b: Snapshot) -> (Snapshot, Snapshot) {
         (b, a)
     } else {
         (a, b)
+    }
+}
+
+/// The newest capture of `pk`'s lists taken after `after` whose walk ended
+/// short: why a stored scan's latest did not finish, beside the whole pair
+/// before it. A capture still open is a walk going, never one that ended
+/// short. **Reads only**, as `snob snapshots` lists the same captures.
+pub fn unfinished_after(store: &Store, pk: Pk, after: Epoch) -> Result<Option<Listed>> {
+    Ok(unfinished_since(store, pk, after)?.into_iter().next())
+}
+
+/// Every capture of `pk`'s lists taken after `after` whose walk ended short,
+/// newest first ([`unfinished_after`]).
+fn unfinished_since(store: &Store, pk: Pk, after: Epoch) -> Result<Vec<Listed>> {
+    Ok(snapshots::listed(store.conn(), pk, None)?
+        .into_iter()
+        .filter(|capture| {
+            let at = capture
+                .snapshot
+                .taken_at
+                .unwrap_or(capture.snapshot.started_at);
+            at > after && !capture.complete && capture.stopped_by.is_some()
+        })
+        .collect())
+}
+
+/// One list of a stored scan as it was read whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Read {
+    pub snapshot_id: i64,
+    pub taken_at: Epoch,
+    /// Its accounts, as the scan serves them: the viewer's own writes stand.
+    pub count: u64,
+}
+
+/// An account's scan as it is stored: what `snob scans` prints and the
+/// app's Home lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredScan {
+    pub pk: Pk,
+    /// Its username as the store has it, printable.
+    pub username: Option<String>,
+    /// It is the viewer's own.
+    pub own: bool,
+    /// The lists of its scan: **the newest pair of one moment**
+    /// (`cross::kept`) when there is one, else the newest whole capture of
+    /// each list; `None` for a list never read whole.
+    pub followers: Option<Read>,
+    pub following: Option<Read>,
+    /// The two are a pair of one moment, so they are crossed.
+    pub one_moment: bool,
+    /// The moment the pair describes (`snapshots::Pair::at`): when a scan
+    /// or a crossing last read it as one, which can be after both captures;
+    /// `None` unless [`Self::one_moment`].
+    pub crossed_at: Option<Epoch>,
+    /// The five counts of the pair, its own writes standing; `None` unless
+    /// [`Self::one_moment`].
+    pub counts: Option<Counts>,
+    /// Who came and went of the followers and of the following between this
+    /// pair and the pair of one moment before it, captures as they were;
+    /// `None` with no pair before. **Between two scans**, never a scan and a
+    /// list read alone.
+    pub changes: Option<[ListDiff; 2]>,
+    /// The captures after it whose walk ended short, newest first.
+    pub unfinished: Vec<Listed>,
+}
+
+impl StoredScan {
+    /// When its newer list was read.
+    pub fn taken_at(&self) -> Option<Epoch> {
+        [self.followers, self.following]
+            .into_iter()
+            .flatten()
+            .map(|read| read.taken_at)
+            .max()
+    }
+
+    /// The moment it describes: [`Self::crossed_at`] for a pair, else when
+    /// its newer list was read.
+    pub fn at(&self) -> Option<Epoch> {
+        self.crossed_at.or_else(|| self.taken_at())
+    }
+}
+
+/// The scan stored of `target` in `account`'s database, as `viewer`: `None`
+/// when neither of its lists was ever read whole. **Sends nothing and
+/// writes nothing.**
+pub fn scan_of(account: &AccountPaths, viewer: Pk, target: Pk) -> Result<Option<StoredScan>> {
+    let Some(store) = Store::read_existing(account)? else {
+        return Ok(None);
+    };
+    stored_scan(&store, viewer, target)
+}
+
+/// Every account of this database with a whole capture of either list, as
+/// `viewer`: **its own first**, then by when the newer list of each was
+/// read, newest first. **Sends nothing and writes nothing.**
+pub fn scans(account: &AccountPaths, viewer: Pk) -> Result<Vec<StoredScan>> {
+    let Some(store) = Store::read_existing(account)? else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    for pk in snapshots::accounts_with_whole(store.conn())? {
+        found.extend(stored_scan(&store, viewer, pk)?);
+    }
+    found.sort_by_key(|scan| (!scan.own, std::cmp::Reverse(scan.at())));
+    Ok(found)
+}
+
+fn stored_scan(store: &Store, viewer: Pk, target: Pk) -> Result<Option<StoredScan>> {
+    let conn = store.conn();
+    let username = snob_store::store::users::name(conn, target)?.map(|name| printable(&name));
+    let whole = |snapshot: &Snapshot| Read {
+        snapshot_id: snapshot.id,
+        taken_at: snapshot.taken_at.unwrap_or(snapshot.started_at),
+        count: snapshot.member_count,
+    };
+    let (followers, following, counts, changes, crossed_at) =
+        match cross::kept_in(store, viewer, target)? {
+            Kept::Pair(scanned) => {
+                let read = |outcome: &crate::engine::ListOutcome,
+                            people: &[snob_core::model::User]| Read {
+                    snapshot_id: outcome.snapshot_id,
+                    taken_at: outcome.taken_at,
+                    count: u64::try_from(people.len()).unwrap_or(u64::MAX),
+                };
+                let followers = read(&scanned.followers_outcome, &scanned.followers);
+                let following = read(&scanned.following_outcome, &scanned.following);
+                let changes = changes_before(store, target, (followers, following))?;
+                (
+                    Some(followers),
+                    Some(following),
+                    Some(scanned.counts(|_| true)),
+                    changes,
+                    Some(scanned.at),
+                )
+            }
+            Kept::Apart {
+                followers,
+                following,
+            } => (
+                Some(whole(&followers)),
+                Some(whole(&following)),
+                None,
+                None,
+                None,
+            ),
+            Kept::Missing(kind) => {
+                let other = match kind {
+                    ListKind::Followers => ListKind::Following,
+                    ListKind::Following => ListKind::Followers,
+                };
+                let Some(read) = snapshots::latest_complete(conn, target, other)? else {
+                    return Ok(None);
+                };
+                match other {
+                    ListKind::Followers => (Some(whole(&read)), None, None, None, None),
+                    ListKind::Following => (None, Some(whole(&read)), None, None, None),
+                }
+            }
+        };
+    let mut scan = StoredScan {
+        pk: target,
+        username,
+        own: target == viewer,
+        one_moment: counts.is_some(),
+        crossed_at,
+        followers,
+        following,
+        counts,
+        changes,
+        unfinished: Vec::new(),
+    };
+    if let Some(after) = scan.at() {
+        scan.unfinished = unfinished_since(store, target, after)?;
+    }
+    Ok(Some(scan))
+}
+
+/// Who came and went between the pair of one moment `now` and the newest
+/// pair before it, captures as they were: each of its captures `now`'s own
+/// or read before it, never both `now`'s.
+fn changes_before(store: &Store, target: Pk, now: (Read, Read)) -> Result<Option<[ListDiff; 2]>> {
+    let conn = store.conn();
+    let pairs = snapshots::pairs(conn, target, crate::engine::cooldown::same_moment)?;
+    let same = |snapshot: &Snapshot, read: &Read| snapshot.id == read.snapshot_id;
+    // Two captures of one second are told apart by their ids, which grow
+    // as captures are begun.
+    let before = |snapshot: &Snapshot, read: &Read| {
+        same(snapshot, read)
+            || (
+                snapshot.taken_at.unwrap_or(snapshot.started_at),
+                snapshot.id,
+            ) < (read.taken_at, read.snapshot_id)
+    };
+    let Some(Pair {
+        followers,
+        following,
+        ..
+    }) = pairs.iter().find(|pair| {
+        !(same(&pair.followers, &now.0) && same(&pair.following, &now.1))
+            && before(&pair.followers, &now.0)
+            && before(&pair.following, &now.1)
+    })
+    else {
+        return Ok(None);
+    };
+    let diff = |before: &Snapshot, after: i64| -> Result<ListDiff> {
+        Ok(ListDiff::between(
+            &snapshots::members(conn, before.id)?,
+            &snapshots::members(conn, after)?,
+        ))
+    };
+    Ok(Some([
+        diff(followers, now.0.snapshot_id)?,
+        diff(following, now.1.snapshot_id)?,
+    ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use snob_core::model::{StopReason, User};
+
+    const ME: Pk = Pk::new(7);
+
+    fn store() -> (tempfile::TempDir, Store) {
+        let tmp = tempfile::tempdir().unwrap();
+        let account = snob_store::paths::AppPaths::rooted_at(tmp.path()).account(ME);
+        let store = Store::open(&account).unwrap();
+        snob_store::store::users::upsert(store.conn(), &User::named(ME, "me")).unwrap();
+        accounts::upsert(store.conn(), ME, true).unwrap();
+        (tmp, store)
+    }
+
+    /// A capture of `ME`'s `kind` ended by `reason` at `at`, or left open.
+    fn capture(store: &mut Store, kind: ListKind, reason: Option<StopReason>, at: i64) -> i64 {
+        let id = snapshots::begin(store.conn(), ME, kind, None).unwrap().id;
+        snapshots::save_page(store, id, &[User::named(Pk::new(1), "one")], None).unwrap();
+        if let Some(reason) = reason {
+            snapshots::close(store.conn(), id, reason).unwrap();
+        }
+        store
+            .conn()
+            .execute(
+                "UPDATE snapshots SET started_at = ?2, taken_at = \
+                 CASE WHEN taken_at IS NULL THEN NULL ELSE ?2 END WHERE id = ?1",
+                (id, at),
+            )
+            .unwrap();
+        id
+    }
+
+    const THEM: Pk = Pk::new(9);
+    const OTHER: Pk = Pk::new(10);
+
+    /// A whole capture of `pk`'s `kind` holding `members`, walked from
+    /// `started` to `taken`.
+    fn walked(store: &mut Store, pk: Pk, kind: ListKind, members: &[u64], at: (i64, i64)) -> i64 {
+        if pk != ME {
+            snob_store::store::users::upsert(store.conn(), &User::named(pk, format!("u{pk}")))
+                .unwrap();
+            accounts::upsert(store.conn(), pk, false).unwrap();
+        }
+        let id = snapshots::begin(store.conn(), pk, kind, None).unwrap().id;
+        let people: Vec<User> = members
+            .iter()
+            .map(|&n| User::named(Pk::new(n), format!("p{n}")))
+            .collect();
+        snapshots::save_page(store, id, &people, None).unwrap();
+        snapshots::close(store.conn(), id, StopReason::Completed).unwrap();
+        store
+            .conn()
+            .execute(
+                "UPDATE snapshots SET started_at = ?2, taken_at = ?3 WHERE id = ?1",
+                (id, at.0, at.1),
+            )
+            .unwrap();
+        id
+    }
+
+    fn paths(tmp: &tempfile::TempDir) -> AccountPaths {
+        snob_store::paths::AppPaths::rooted_at(tmp.path()).account(ME)
+    }
+
+    #[test]
+    fn scans_list_the_own_account_first_and_then_the_newest() {
+        let (tmp, mut store) = store();
+        walked(&mut store, ME, ListKind::Followers, &[1, 2], (1_000, 1_100));
+        walked(&mut store, ME, ListKind::Following, &[2, 3], (1_100, 1_200));
+        walked(&mut store, THEM, ListKind::Followers, &[4], (5_000, 5_100));
+        walked(
+            &mut store,
+            THEM,
+            ListKind::Following,
+            &[4, 5],
+            (5_100, 5_200),
+        );
+        // Only its followers were ever read whole.
+        walked(&mut store, OTHER, ListKind::Followers, &[6], (3_000, 3_100));
+        drop(store);
+
+        let found = scans(&paths(&tmp), ME).unwrap();
+        let order: Vec<Pk> = found.iter().map(|scan| scan.pk).collect();
+        assert_eq!(order, [ME, THEM, OTHER]);
+        let own = &found[0];
+        assert!(own.own && own.one_moment);
+        assert_eq!(own.username.as_deref(), Some("me"));
+        let counts = own.counts.unwrap();
+        assert_eq!((counts.friends, counts.fans, counts.unfollowers), (1, 1, 1));
+        assert_eq!(own.followers.map(|read| read.count), Some(2));
+        assert_eq!(own.taken_at(), Some(Epoch::new(1_200)));
+        assert_eq!(own.changes, None, "no scan before it");
+        let other = &found[2];
+        assert!(!other.own && !other.one_moment);
+        assert_eq!(other.counts, None);
+        assert_eq!(other.following, None);
+        assert_eq!(other.followers.map(|read| read.count), Some(1));
+        assert_eq!(
+            scan_of(&paths(&tmp), ME, THEM).unwrap().as_ref(),
+            found.get(1)
+        );
+        assert_eq!(scan_of(&paths(&tmp), ME, Pk::new(77)).unwrap(), None);
+    }
+
+    #[test]
+    fn two_lists_more_than_fifteen_minutes_apart_are_not_one_scan() {
+        let (tmp, mut store) = store();
+        walked(&mut store, ME, ListKind::Followers, &[1], (1_000, 1_100));
+        walked(&mut store, ME, ListKind::Following, &[1], (2_001, 2_100));
+        drop(store);
+        let scan = scan_of(&paths(&tmp), ME, ME).unwrap().unwrap();
+        assert!(!scan.one_moment);
+        assert_eq!(scan.counts, None);
+        assert!(scan.followers.is_some() && scan.following.is_some());
+    }
+
+    #[test]
+    fn what_moved_is_between_two_scans_never_a_scan_and_a_list_read_alone() {
+        let (tmp, mut store) = store();
+        walked(&mut store, ME, ListKind::Followers, &[1, 2], (1_000, 1_100));
+        walked(&mut store, ME, ListKind::Following, &[2], (1_100, 1_200));
+        // The followers alone, read a day later: no scan of its own.
+        walked(
+            &mut store,
+            ME,
+            ListKind::Followers,
+            &[1, 2, 3, 4],
+            (90_000, 90_100),
+        );
+        walked(
+            &mut store,
+            ME,
+            ListKind::Followers,
+            &[2, 5],
+            (200_000, 200_100),
+        );
+        walked(
+            &mut store,
+            ME,
+            ListKind::Following,
+            &[2, 6],
+            (200_100, 200_200),
+        );
+        // A walk after it that ended short.
+        let short = snapshots::begin(store.conn(), ME, ListKind::Following, None)
+            .unwrap()
+            .id;
+        snapshots::close(store.conn(), short, StopReason::Truncated).unwrap();
+        store
+            .conn()
+            .execute(
+                "UPDATE snapshots SET started_at = 300000 WHERE id = ?1",
+                [short],
+            )
+            .unwrap();
+        drop(store);
+
+        let scan = scan_of(&paths(&tmp), ME, ME).unwrap().unwrap();
+        let [followers, following] = scan.changes.expect("a scan before it");
+        let pks = |people: &[User]| people.iter().map(|u| u.pk.get()).collect::<Vec<_>>();
+        assert_eq!(
+            pks(&followers.gained),
+            [5],
+            "against the scan, not the list read alone"
+        );
+        assert_eq!(pks(&followers.lost), [1]);
+        assert_eq!(pks(&following.gained), [6]);
+        assert!(following.lost.is_empty());
+        assert_eq!(scan.unfinished.len(), 1);
+        assert_eq!(scan.unfinished[0].snapshot.id, short);
+    }
+
+    #[test]
+    fn a_list_read_twice_in_one_second_is_a_scan_on_the_later_read_and_moved_from_the_first() {
+        let (tmp, mut store) = store();
+        walked(&mut store, ME, ListKind::Followers, &[1, 2], (1_000, 1_100));
+        let later = walked(&mut store, ME, ListKind::Followers, &[1, 3], (1_000, 1_100));
+        walked(&mut store, ME, ListKind::Following, &[1], (1_100, 1_200));
+        drop(store);
+
+        let scan = scan_of(&paths(&tmp), ME, ME).unwrap().unwrap();
+        assert_eq!(scan.followers.map(|read| read.snapshot_id), Some(later));
+        let [followers, following] = scan.changes.expect("the first read is a scan before it");
+        let pks = |people: &[User]| people.iter().map(|u| u.pk.get()).collect::<Vec<_>>();
+        assert_eq!(pks(&followers.gained), [3]);
+        assert_eq!(pks(&followers.lost), [2]);
+        assert!(following.gained.is_empty() && following.lost.is_empty());
+    }
+
+    #[test]
+    fn reading_the_scans_writes_nothing() {
+        let (tmp, mut store) = store();
+        walked(&mut store, ME, ListKind::Followers, &[1], (1_000, 1_100));
+        walked(&mut store, ME, ListKind::Following, &[1], (1_100, 1_200));
+        drop(store);
+        let account = paths(&tmp);
+        let dir = account.db_file().parent().unwrap().to_path_buf();
+        let files = || {
+            let mut names: Vec<(String, u64)> = std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .map(|entry| {
+                    let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                    (entry.file_name().to_string_lossy().into_owned(), len)
+                })
+                .collect();
+            names.sort();
+            names
+        };
+        let before = files();
+        assert_eq!(scans(&account, ME).unwrap().len(), 1);
+        assert_eq!(files(), before, "no -wal or -shm made, nothing written");
+        let nowhere = snob_store::paths::AppPaths::rooted_at(tmp.path().join("none")).account(ME);
+        assert!(scans(&nowhere, ME).unwrap().is_empty());
+        assert!(!nowhere.db_file().exists());
+    }
+
+    #[test]
+    fn the_unfinished_capture_after_a_scan_is_the_newest_that_ended_short_never_one_still_open() {
+        let (_tmp, mut store) = store();
+        let pair = 1_000;
+        capture(
+            &mut store,
+            ListKind::Followers,
+            Some(StopReason::Completed),
+            pair,
+        );
+        capture(
+            &mut store,
+            ListKind::Following,
+            Some(StopReason::Truncated),
+            500,
+        );
+        assert_eq!(
+            unfinished_after(&store, ME, Epoch::new(pair)).unwrap(),
+            None,
+            "ended short before the scan"
+        );
+        let short = capture(
+            &mut store,
+            ListKind::Following,
+            Some(StopReason::Truncated),
+            2_000,
+        );
+        capture(
+            &mut store,
+            ListKind::Followers,
+            Some(StopReason::Completed),
+            2_500,
+        );
+        capture(&mut store, ListKind::Followers, None, 3_000);
+        let found = unfinished_after(&store, ME, Epoch::new(pair))
+            .unwrap()
+            .expect("the following ended short after it");
+        assert_eq!(found.snapshot.id, short);
+        assert_eq!(found.stopped_by.as_deref(), Some("truncated"));
+        assert!(!found.limited);
+
+        snapshots::mark_limited(store.conn(), short).unwrap();
+        assert!(
+            unfinished_after(&store, ME, Epoch::new(pair))
+                .unwrap()
+                .is_some_and(|capture| capture.limited)
+        );
     }
 }

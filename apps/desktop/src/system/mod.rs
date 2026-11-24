@@ -7,14 +7,18 @@
 //! **A view never calls Windows, macOS or a Linux desktop itself.** It reads
 //! [`Settings`] and takes [`Event`]s, which the test build's [`simulated`]
 //! system produces on demand, so a sleep of two hours or a shutdown is a line
-//! in a scenario and not something done to the machine.
+//! in a scenario and not something done to the machine. Showing a window
+//! and bringing it forward are asked here too, so that system can keep its
+//! windows off the screen.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui_kit::App;
+use gpui_kit::{App, Window, WindowBounds};
 use tokio::sync::mpsc;
 
+#[cfg(all(feature = "testing", windows))]
+pub mod hidden;
 pub mod native;
 #[cfg(feature = "testing")]
 pub mod simulated;
@@ -158,6 +162,35 @@ pub trait System {
     /// anything else refused ([`opens`]). Their browser is handed the
     /// address and nothing else: snob neither drives it nor reads it.
     fn open_url(&self, url: &str, cx: &mut App);
+
+    /// Puts a window opened hidden on the screen at `bounds`, in front.
+    fn put(&self, window: &mut Window, bounds: WindowBounds, cx: &mut App) {
+        let _ = (bounds, cx);
+        window.activate_window();
+    }
+
+    /// Brings a window to the front: another start handed over, or a
+    /// notification was clicked.
+    fn bring_forward(&self, window: &mut Window, cx: &mut App) {
+        let _ = cx;
+        window.activate_window();
+    }
+
+    /// Whether a window the app opens goes on the screen: always, but in a
+    /// test build's hidden run (`hidden`).
+    fn shows_windows(&self) -> bool {
+        true
+    }
+
+    /// Minimizes the window: its caption button, whatever pressed it.
+    fn minimize(&self, window: &mut Window) {
+        window.minimize_window();
+    }
+
+    /// Maximizes the window, or gives it back its size: its caption button.
+    fn zoom(&self, window: &mut Window) {
+        window.zoom_window();
+    }
 }
 
 /// Where Instagram shows `username`'s profile: none for what cannot be a

@@ -5,6 +5,8 @@
 
 use snob_core::Epoch;
 
+use super::profile::Side;
+
 /// Something the band can say. In the order it wins: the first that is on is
 /// the one shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +29,15 @@ pub enum Status {
     Downloading {
         percent: Option<u8>,
     },
+    /// A scan of the account in use goes: the list it reads and how far,
+    /// from 0 to 100, or until when it rests or waits for the day's
+    /// accounts.
+    Scanning {
+        side: Option<Side>,
+        percent: Option<u8>,
+        resting_until: Option<Epoch>,
+        for_the_day: Option<Epoch>,
+    },
     /// A newer version is out and the app's package manager installs it.
     UpdateAvailable,
 }
@@ -41,7 +52,8 @@ impl Status {
             Self::Starting => 3,
             Self::Loading => 4,
             Self::Downloading { .. } => 5,
-            Self::UpdateAvailable => 6,
+            Self::Scanning { .. } => 6,
+            Self::UpdateAvailable => 7,
         }
     }
 
@@ -90,6 +102,28 @@ impl Band {
         self.clear_kind(&Status::Downloading { percent: None });
     }
 
+    pub fn clear_scan(&mut self) {
+        self.clear_kind(&Status::Scanning {
+            side: None,
+            percent: None,
+            resting_until: None,
+            for_the_day: None,
+        });
+    }
+
+    /// Until when Instagram asked for a pause, while one is on.
+    pub fn paused_until(&self) -> Option<Epoch> {
+        self.on.iter().find_map(|on| match on {
+            Status::Paused { until } => Some(*until),
+            _ => None,
+        })
+    }
+
+    /// Whether the band says there is no network.
+    pub fn offline(&self) -> bool {
+        self.holds(&Status::Offline)
+    }
+
     /// Drops a pause that is over at `now`; whether one was dropped.
     pub fn lift_pause_at(&mut self, now: Epoch) -> bool {
         let before = self.on.len();
@@ -108,10 +142,31 @@ impl Band {
 pub const ANNOUNCE_EVERY: u8 = 25;
 
 /// Whether a screen reader is told about the change from `before` to `now`:
-/// every change of what is said, and of a download only its start, each
-/// quarter and its end.
+/// every change of what is said, of a download only its start, each quarter
+/// and its end, and of a scan its start, each new list, each quarter of a
+/// list, a rest or the day's wait, and its end.
 pub fn announced(before: Option<&Status>, now: Option<&Status>) -> bool {
     match (before, now) {
+        (
+            Some(Status::Scanning {
+                side: was_side,
+                percent: was,
+                resting_until: was_resting,
+                for_the_day: was_waiting,
+            }),
+            Some(Status::Scanning {
+                side,
+                percent,
+                resting_until,
+                for_the_day,
+            }),
+        ) => {
+            let quarter = |percent: &Option<u8>| percent.map(|p| p / ANNOUNCE_EVERY);
+            side != was_side
+                || (resting_until.is_some() && resting_until != was_resting)
+                || (for_the_day.is_some() && for_the_day != was_waiting)
+                || (percent.is_some() && quarter(percent) > quarter(was))
+        }
         (
             Some(Status::Downloading { percent: before }),
             Some(Status::Downloading { percent: now }),
@@ -216,6 +271,89 @@ mod tests {
             before = now;
         }
         assert_eq!(said, [0, 25, 50, 75, 100]);
+    }
+
+    fn scanning(side: Side, percent: Option<u8>) -> Status {
+        Status::Scanning {
+            side: Some(side),
+            percent,
+            resting_until: None,
+            for_the_day: None,
+        }
+    }
+
+    #[test]
+    fn a_scan_ranks_below_loading_and_a_pause() {
+        let mut band = Band::default();
+        band.set(Status::UpdateAvailable);
+        band.set(scanning(Side::Followers, Some(10)));
+        assert_eq!(band.shown(), Some(&scanning(Side::Followers, Some(10))));
+        band.set(Status::Downloading { percent: None });
+        assert_eq!(band.shown(), Some(&Status::Downloading { percent: None }));
+        band.clear_download();
+        band.set(Status::Loading);
+        assert_eq!(band.shown(), Some(&Status::Loading));
+        band.clear_kind(&Status::Loading);
+        band.set(paused(100));
+        assert_eq!(band.shown(), Some(&paused(100)));
+        band.clear_pause();
+        band.set(scanning(Side::Following, Some(50)));
+        assert_eq!(
+            band.shown(),
+            Some(&scanning(Side::Following, Some(50))),
+            "set again, its numbers replaced"
+        );
+        band.clear_scan();
+        assert_eq!(band.shown(), Some(&Status::UpdateAvailable));
+    }
+
+    #[test]
+    fn a_scan_is_announced_at_its_start_each_list_each_quarter_a_rest_and_its_end() {
+        let mut said = Vec::new();
+        let mut before: Option<Status> = None;
+        let mut step = |now: Option<Status>, said: &mut Vec<Option<Status>>| {
+            if announced(before.as_ref(), now.as_ref()) {
+                said.push(now.clone());
+            }
+            before = now;
+        };
+        for percent in 0..=100u8 {
+            step(Some(scanning(Side::Followers, Some(percent))), &mut said);
+        }
+        let resting = Status::Scanning {
+            side: Some(Side::Following),
+            percent: Some(3),
+            resting_until: Some(Epoch::new(500)),
+            for_the_day: None,
+        };
+        for percent in 0..4u8 {
+            step(Some(scanning(Side::Following, Some(percent))), &mut said);
+        }
+        step(Some(resting.clone()), &mut said);
+        step(Some(resting.clone()), &mut said);
+        step(None, &mut said);
+        let percents: Vec<Option<u8>> = said
+            .iter()
+            .map(|status| match status {
+                Some(Status::Scanning { percent, .. }) => *percent,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            percents,
+            [
+                Some(0),
+                Some(25),
+                Some(50),
+                Some(75),
+                Some(100),
+                Some(0),
+                Some(3),
+                None
+            ],
+            "the start, each quarter, a new list, a rest and the end: {said:?}"
+        );
+        assert_eq!(said[6], Some(resting));
     }
 
     #[test]

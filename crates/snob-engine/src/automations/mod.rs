@@ -255,8 +255,8 @@ pub fn watched(reads: &[Planned], in_use: Option<Pk>) -> Vec<Watched> {
 
 /// Starts a run of the automation `id` now, apart from the program asking:
 /// `snob watch once --automation <id>` from the binary the engine starts
-/// (`exe::start_as`), with `globals` before it, its errors to the
-/// automations' log.
+/// (`exe::start_as`), with the engine's globals and then `globals` before
+/// it, its errors to the automations' log.
 pub fn run_now(paths: &AppPaths, id: &str, globals: &[OsString]) -> Result<()> {
     // Unnamed, the program is the one asking, which may be an app that has
     // no `watch` to run.
@@ -270,11 +270,21 @@ pub fn run_now(paths: &AppPaths, id: &str, globals: &[OsString]) -> Result<()> {
     let program = crate::system::exe::program().context("could not find snob to start it")?;
     let dir = paths.data_dir().join("logs");
     snob_store::paths::create_private_dir(&dir)?;
-    let mut args = globals.to_vec();
-    args.extend(["watch", "once", "--automation", id].map(OsString::from));
+    let args = run_now_line(id, globals);
     crate::system::detach::spawn(&program, &args, None, &dir.join("automations.log"))
         .context("could not start the run")?;
     Ok(())
+}
+
+/// What [`run_now`] starts: the engine's globals (`exe::globals`), the
+/// caller's, then the run.
+fn run_now_line(id: &str, globals: &[OsString]) -> Vec<OsString> {
+    crate::system::exe::with_globals(
+        globals
+            .iter()
+            .cloned()
+            .chain(["watch", "once", "--automation", id].map(OsString::from)),
+    )
 }
 
 #[cfg(test)]
@@ -294,6 +304,26 @@ mod tests {
             only: automation::Filters::default(),
             delivered: false,
         }
+    }
+
+    /// A test app's sandbox comes first on every line the engine starts a
+    /// process with, the owner's and a run's, and the command line's own
+    /// globals after it (empty in the command line, which sets none).
+    #[test]
+    fn the_owner_and_a_run_now_are_started_with_them() {
+        let sandbox: Vec<OsString> = ["--sandbox-root", "/srv/test root"]
+            .map(OsString::from)
+            .to_vec();
+        crate::system::exe::start_with(sandbox.clone());
+        let owner = crate::browser::owner::start_line();
+        assert_eq!(owner[..2], sandbox[..]);
+        assert_eq!(owner.len(), 3);
+        let run = run_now_line("a1", &["--no-keyring".into()]);
+        assert_eq!(run[..2], sandbox[..]);
+        assert_eq!(
+            run[2..],
+            ["--no-keyring", "watch", "once", "--automation", "a1"].map(OsString::from)
+        );
     }
 
     #[test]

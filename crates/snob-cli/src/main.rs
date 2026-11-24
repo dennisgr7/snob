@@ -122,6 +122,7 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
         | Command::Friends(args) => document(args.output.format, args.output.path.as_deref()),
         Command::Scan(args) => document(args.output.format, args.output.path.as_deref()),
         Command::Snapshots(args) => document(args.output.format, args.output.path.as_deref()),
+        Command::Scans(args) => document(args.output.format, args.output.path.as_deref()),
         Command::Changes(args) => document(args.output.format, args.output.path.as_deref()),
         // `-o` is where the listing goes only when listing; with `-d` it is
         // where the download goes, and names no format.
@@ -602,6 +603,7 @@ async fn dispatch(
             boxed(|| commands::scan::run(args, store, &account)).await
         }
         Command::Snapshots(args) => commands::snapshots::run(args, &required()?),
+        Command::Scans(args) => commands::scans::run(args, &required()?),
         Command::Changes(args) => commands::changes::run(args, &required()?),
         Command::Unfollowers(args) => {
             let account = required()?;

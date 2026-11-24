@@ -27,7 +27,11 @@ pub struct App {
 }
 
 pub fn open_with(cx: &mut TestAppContext, backend: Scripted, settings: Settings) -> App {
-    let system = Simulated::new(settings);
+    open_on(cx, backend, Simulated::new(settings))
+}
+
+/// The app on `system`, as the test made it.
+pub fn open_on(cx: &mut TestAppContext, backend: Scripted, system: Simulated) -> App {
     let (window, shell) = cx.update(|cx| {
         ui::window::init(&system, Default::default(), true, cx);
         ui::window::open(Arc::new(backend.clone()), Rc::new(system.clone()), None, cx)

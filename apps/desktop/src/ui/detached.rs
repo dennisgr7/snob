@@ -3,7 +3,9 @@
 //! as the walk reads them, and a click on one opens that profile in the
 //! app's window. **The walk is the one the panel started**: moving the list
 //! out reads nothing again, and closing its window stops it, as leaving its
-//! page does. Escape closes its options, then stops choosing.
+//! page does. Escape closes its options, then stops choosing. A scan's
+//! results moved out keep the set and subfilter they showed, named in their
+//! title, and have no filters there.
 
 use std::rc::Rc;
 
@@ -17,6 +19,7 @@ use super::Dismiss;
 use super::look::{Look, color};
 use super::screens::people;
 use super::shell::{PeopleList, Shell};
+use crate::system::System;
 use crate::theme::fonts::SANS;
 use crate::ui::look::sp;
 
@@ -31,6 +34,8 @@ pub struct Detached {
     /// profile in.
     shell: WeakEntity<Shell>,
     main: AnyWindowHandle,
+    /// What brings the app's window forward when a row opens a profile.
+    system: Rc<dyn System>,
     title: FocusHandle,
     _watching: [Subscription; 4],
 }
@@ -48,9 +53,10 @@ impl Render for Detached {
                     .ok();
             })
         };
+        let system = Rc::clone(&self.system);
         let open: people::Open = Rc::new(move |who, _, cx| {
             main.update(cx, |_, window, cx| {
-                window.activate_window();
+                system.bring_forward(window, cx);
                 shell
                     .update(cx, |shell, cx| shell.open_profile(who, window, cx))
                     .ok();
@@ -61,6 +67,7 @@ impl Render for Detached {
             open,
             copy,
             detach: None,
+            filters: None,
         };
         let list = self.list.clone();
         div()
@@ -87,25 +94,30 @@ impl Render for Detached {
     }
 }
 
-/// Opens `list` in a window of its own, its title the list's. The window
-/// closes with the app's.
+/// Opens `list` in a window of its own, its title the list's, shown as
+/// `system` shows windows. The window closes with the app's.
 pub fn open(
     list: Entity<PeopleList>,
     shell: WeakEntity<Shell>,
     main: AnyWindowHandle,
+    system: Rc<dyn System>,
     cx: &mut App,
 ) -> Result<AnyWindowHandle> {
     let look = Look::now(cx).clone();
     let named = {
         let read = list.read(cx);
-        people::title(&read.owner, read.side, &look)
+        people::list_title(read, true, &look)
     };
+    let at = WindowBounds::Windowed(Bounds::centered(
+        None,
+        size(gpui_kit::px(WIDTH), gpui_kit::px(HEIGHT)),
+        cx,
+    ));
+    let shows = system.shows_windows();
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(gpui_kit::px(WIDTH), gpui_kit::px(HEIGHT)),
-            cx,
-        ))),
+        window_bounds: Some(at),
+        show: shows,
+        focus: shows,
         titlebar: Some(TitlebarOptions {
             title: Some(format!("{named} \u{2014} snob").into()),
             ..Default::default()
@@ -114,6 +126,7 @@ pub fn open(
         app_id: Some(super::window::APP_ID.to_string()),
         ..Default::default()
     };
+    let kept = Rc::clone(&system);
     let (handle, _) = gpui_kit::open_window(options, cx, move |window, cx| {
         cx.new(|cx| {
             let redraw = cx.observe(&list, |_, _, cx| cx.notify());
@@ -149,10 +162,15 @@ pub fn open(
                 list,
                 shell,
                 main,
+                system: kept,
                 title: cx.focus_handle(),
                 _watching: [redraw, gone, looked, lost],
             }
         })
     })?;
+    // Shown, it is on the screen already; hidden, it is put where it opens.
+    if !shows {
+        handle.update(cx, |_, window, cx| system.put(window, at, cx))?;
+    }
     Ok(handle)
 }
