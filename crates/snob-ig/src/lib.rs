@@ -1,17 +1,21 @@
 //! Client for the web API that instagram.com itself uses.
 //!
-//! **Almost all of it reads. Two writes exist, follow and unfollow, and a
-//! third does not compile**: `IgClient::post` is the only function that sends
-//! a method other than GET to Instagram, and it takes a
-//! [`graphql::Mutation`], not a path. No block, no remove-follower, no like,
-//! no comment, no message, and **nothing that marks a story as seen**, which
-//! would put the user in somebody else's viewer list.
+//! **Almost all of it reads. Three writes exist: follow, unfollow, and a
+//! reel's like, which can be taken back.** Four [`graphql::Mutation`] variants
+//! carry them, and a fifth does not compile: `client/write.rs` is the only
+//! file that writes, and every write takes a [`graphql::Mutation`], never a
+//! path. No block, no remove-follower, no comment, no comment's like, no
+//! post's like, no save, no message, no share. **One report exists, the play
+//! start of a reel the app's Reels viewer shows ([`graphql::Report::Play`]),
+//! and nothing marks a story as seen**, which would put the user in somebody
+//! else's viewer list.
 //!
-//! [`graphql::Mutation::ALL`] makes "there are two" a value a test reads, and
-//! its matches have no wildcard arm. `crates/snob-core/tests/no_seen.rs` is
-//! the backstop for the write that must never appear, and [`allowlist`]
-//! refuses, before it leaves, every call from the page that it does not
-//! name. The regime the two writes come with is in `AGENTS.md`.
+//! [`graphql::Mutation::ALL`] and [`graphql::Report::ALL`] make those counts
+//! values tests read, and their matches have no wildcard arm.
+//! `crates/snob-core/tests/no_seen.rs` is the backstop for calls that must
+//! never appear, and [`allowlist`] refuses, before it leaves, every call from
+//! the page that it does not name. The regime the three writes come with is in
+//! `AGENTS.md`.
 
 pub mod allowlist;
 pub mod awake;

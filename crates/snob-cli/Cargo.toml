@@ -152,17 +152,18 @@ recommends = "chromium | chromium-browser | google-chrome-stable | microsoft-edg
 # and its sound (`snob_engine::ffmpeg`); without it a video is saved as the
 # app's 720-wide file, and snob says how to get it.
 suggests = "ffmpeg"
-# **This paragraph makes a claim three other places make**: `packaging/render.sh`
+# **This paragraph makes a claim four other places make**: `packaging/render.sh`
 # renders it into the winget manifest, `crates/snob-ig/src/lib.rs` states the
-# rule for a reader of the code, and `README.md` says it in prose. There is no
-# generator over the four, so if one of them moves, all four move.
+# rule for a reader of the code, `README.md` says it in prose, and
+# `web/src/lib/content.ts` puts it on the site. There is no generator over the
+# five, so if one of them moves, all five move.
 extended-description = """
 Walks an Instagram account's followers and following, crosses them, and reports \
 who does not follow you back, who you never followed back, and who you and \
-somebody else both know. Almost all of it reads: it changes exactly two things, \
-one account per command and after asking, which are following an account and \
-unfollowing one. It never blocks, never removes a follower, and never marks a \
-story as seen."""
+somebody else both know. Almost all of it reads: it changes exactly three things, \
+one per command and after asking: following an account, unfollowing one, and \
+liking a reel or taking the like back. It never blocks, never removes a follower, \
+never comments, and never marks anything as seen."""
 assets = [
     ["target/release/snob", "usr/bin/", "755"],
     ["../../README.md", "usr/share/doc/snob/README.md", "644"],

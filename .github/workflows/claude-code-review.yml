@@ -61,11 +61,11 @@ jobs:
 
             Report real defects only, most severe first: a bug, a security
             problem, a request to Instagram that is not paced, paid or
-            allowlisted, a write that is not one of the two, anything that
-            would mark a story as seen, a test that does not test what it
-            says, documentation that disagrees with the code. No style
-            nitpicks, and nothing already said in an earlier comment on this
-            pull request.
+            allowlisted, a write that is not one of the three (follow,
+            unfollow, a reel's like), anything that would mark a story as
+            seen, a test that does not test what it says, documentation that
+            disagrees with the code. No style nitpicks, and nothing already
+            said in an earlier comment on this pull request.
 
             Put each finding on the line it is about, with the scenario that
             triggers it. If there is nothing worth saying, say so in one

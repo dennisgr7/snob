@@ -25,9 +25,10 @@ pub use snob_mcp::args::{McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs};
                   does not follow you back, who you never followed back, and who you and \
                   somebody else both know. It also shows and downloads the stories an \
                   account has up and the highlights it keeps.\n\n\
-                  It changes exactly two things and asks first about both: \"follow\" and \
-                  \"unfollow\", one account at a time. It never blocks, never removes a \
-                  follower, and never tells anybody you looked at their story.",
+                  It changes exactly three things and asks first about each: \"follow\" and \
+                  \"unfollow\", one account at a time, and \"like\" (or \"unlike\") on a \
+                  reel, one at a time. It never blocks, never removes a follower, never \
+                  comments, and never marks anything as seen.",
     after_help = EXAMPLES
 )]
 pub struct Cli {
@@ -311,7 +312,7 @@ Examples:
   snob posts someone                  browse the posts on their grid
   snob posts someone 3 -d all         save every photo and video of the third
   snob reel https://www.instagram.com/reel/AbCdEfGhIjK/ -d all
-  snob unfollow someone               the one thing snob changes, after asking
+  snob unfollow someone               one of the three writes snob offers, after asking
   snob unfollowers --format csv -o unfollowers.csv
 
 A username may be written with or without a leading @. If you write the @, quote
@@ -458,8 +459,9 @@ pub enum Command {
                       when it may send; 3 with no session; 0 otherwise.\n\n\
                       The budget counts what goes out now without a wait, which is the \
                       smaller of two buckets every request pays: the pace allows twenty-one \
-                      requests in a row, the day about two thousand. Writes go three in a \
-                      row and then one every fifteen minutes. Lists read at most 2,000 \
+                      requests in a row, the day about two thousand. Follows and unfollows go \
+                      three in a row and then one every fifteen minutes. Lists read at most \
+                      2,000 \
                       accounts in any 24 hours, 1,000 for a week after a push-back. In \
                       --json a moment something may happen again is rounded up to its \
                       second."

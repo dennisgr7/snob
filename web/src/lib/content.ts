@@ -263,7 +263,7 @@ export const CLIENT = {
       command: 'snob mcp',
       released: true,
       description:
-        "The same commands for an AI agent, which waits for your yes before it walks another account's lists, follows or unfollows.",
+        "The same commands for an AI agent, which waits for your yes before it walks another account's lists, follows, unfollows or likes.",
     },
     {
       id: 'automations',
@@ -356,8 +356,8 @@ export const FEATURES: readonly Feature[] = [
     ],
   },
   {
-    name: 'follow · unfollow',
-    description: 'The only two writes. One account at a time, after asking.',
+    name: 'follow · unfollow · like',
+    description: 'The only three writes. One at a time, on your own act.',
     sample: [
       { command: 'snob unfollow someone' },
       { output: 'Unfollow @someone? [y/N] y' },
@@ -438,7 +438,7 @@ export const AGENTS = {
   lead: 'snob mcp serves the same commands to an AI agent: Claude Code, Claude Desktop, Codex, Cursor or VS Code. Each call runs one snob command, under the same request budget and cooldown as your terminal.',
   points: [
     { term: 'snob_status · snob_list · snob_profile', means: 'the status, the lists and how they cross, and profiles: reads only, unless you start it with --allow-writes' },
-    { term: 'your yes', means: "walking another account's lists, and every follow or unfollow, waits for it, asked in the client or put to you in the chat" },
+    { term: 'your yes', means: "walking another account's lists, and every follow, unfollow or like, waits for it, asked in the client or put to you in the chat" },
     { term: 'snob_job', means: 'a long walk runs as a job the agent asks about later, instead of holding the call for an hour' },
     { term: 'snob mcp --listen', means: 'the same over HTTP on loopback, behind a key, for a tunnel of your own' },
   ] as readonly Point[],
@@ -531,7 +531,7 @@ export const BEHAVIOR = {
   checks: [
     { output: [{ text: '✓ ', tone: 'ok' }, '12 accounts a page, 1 to 3 seconds apart'] },
     { output: [{ text: '✓ ', tone: 'ok' }, 'a rest of 5 to 15 minutes every 40 pages'] },
-    { output: [{ text: '✓ ', tone: 'ok' }, 'two writes, ever: follow and unfollow, after asking'] },
+    { output: [{ text: '✓ ', tone: 'ok' }, "three writes, ever: follow, unfollow and a reel's like, each on your own act"] },
     { output: [{ text: '✓ ', tone: 'ok' }, 'stories are never marked as seen'] },
     { output: [{ text: '✓ ', tone: 'ok' }, 'the session is stored on your machine, in the system keyring when there is one'] },
     { output: [{ text: '! ', tone: 'warn' }, 'the first push-back stops it, and it cools down'] },

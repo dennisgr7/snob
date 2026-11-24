@@ -401,7 +401,7 @@ const DOWNLOADS_SAID: &str = " snob_post_download saves a post's photos and vide
 /// What the server's instructions say of the writes, and only when it was
 /// started with `--allow-writes`: a server that offers no write has no cap
 /// on writes to explain.
-const WRITES_SAID: &str = " Follows and unfollows are capped at a few a day: one that came \
+const WRITES_SAID: &str = " Follows, unfollows and likes are capped at a few a day: one that came \
                            back mcp_write_cap sent nothing, and is not to be tried again \
                            before its retry_at (seconds since the epoch).";
 

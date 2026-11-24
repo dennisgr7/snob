@@ -9,9 +9,12 @@ tools around that are snob's command line (`snob`, below), an MCP server that
 lets AI agents use it under your rules, a monitor (`snob watch`) that reports
 what changed in an account on a schedule, and webhooks that carry those reports
 to your own server. It sends its requests from a Chrome, Edge, Brave or Chromium
-already on your machine, at a human pace. It only ever changes two things,
-`follow` and `unfollow`, one account at a time and after asking; it never marks
-a story as seen.
+already on your machine, at a human pace, and the desktop app's Reels section
+at the pace you watch them. It only ever changes three things: `follow` and
+`unfollow`, one account at a time and after asking, and a reel's like, on your
+own press in the desktop app or with `snob like`. It never marks a story as
+seen. The desktop app's Reels section tells Instagram which reels it showed,
+as instagram.com does; the command line never marks anything.
 
 > [!NOTE]
 > The desktop app is not released yet. It signs in, handles several accounts,
@@ -135,6 +138,8 @@ snob likers <link>               # who liked a post, as many as Instagram shows
 snob fetch <cdn-address>         # one file by its address, no account needed
 snob follow someone
 snob unfollow someone
+snob like <link>                 # like a reel by its link or code (posts are refused)
+snob unlike <link>               # take back your like of a reel
 snob watch                       # keep watching on a schedule, report changes and new posts
 snob status                      # budget left, cooldown, stored lists, agents; sends nothing to Instagram
 snob snapshots                   # the captures of your lists stored here; sends nothing to Instagram
@@ -156,8 +161,8 @@ can read.
 
 - `--format json|ndjson|csv|xlsx|md|table` and `-o <file>` for anything that
   prints a list or a document; `--json` for status commands such as `whoami`
-  and `status`, and for `follow` and `unfollow`, whose object says what
-  happened in one word (`followed`, `requested`, `already_following`, ...).
+  and `status`, and for `follow`, `unfollow`, `like` and `unlike`, whose object says what
+  happened in one word (`followed`, `requested`, `already_following`, `liked`, ...).
 - A list's accounts say, where Instagram told snob, whether you follow them
   or asked to (`you_follow`, `you_requested`, as of the walk that read the
   list, with what you followed, unfollowed or asked to follow through snob
@@ -383,6 +388,7 @@ It prints what to add to that client's configuration.
 | `snob_snapshots`, `snob_changes` | the captures earlier walks stored, and what changed between two of them | no |
 | `snob_scans` | the scans stored here, yours first: each account's counts and what moved since the scan before | no |
 | `snob_follow`, `snob_unfollow` | follow and unfollow, with `--allow-writes` | yes |
+| `snob_like`, `snob_unlike` | like and take back a reel's like, with `--allow-writes` | yes |
 | `snob_post_download` | save a post's photos and videos, with `--downloads-dir` | no |
 | `snob_stories_download`, `snob_highlights_download` | save the stories an account has up, or what one highlight holds, with `--downloads-dir` | no |
 | `snob_logout` | sign one account out of snob | yes, naming the account |
@@ -405,7 +411,7 @@ It prints what to add to that client's configuration.
 
 ### Writes and your yes
 
-A follow or an unfollow, signing out, changing the accounts signed in here,
+A follow, an unfollow or a reel's like, signing out, changing the accounts signed in here,
 walking another account's lists, reading past the day's budget of accounts,
 reading who liked a post and starting an automation's run happen only after a
 yes for that one call:
@@ -418,8 +424,8 @@ yes for that one call:
 > snob cannot tell whether that yes was yours or the agent's, so keep the writes
 > on "ask" in the client's tool permissions.
 
-`--allow-writes` offers follow and unfollow. Agents may make at most ten
-follows and unfollows a day on the account (`--max-writes-per-day` to change
+`--allow-writes` offers follow, unfollow and a reel's like. Agents may make at
+most ten of them a day on the account (`--max-writes-per-day` to change
 it, up to 99); what you type in a terminal is not counted.
 
 ### Long lists and jobs

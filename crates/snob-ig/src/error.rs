@@ -97,7 +97,7 @@ pub enum IgError {
     /// The stored session carries no `csrftoken`, so it cannot write. Still a
     /// good session: reads need none. Only without a browser, on a session
     /// pasted without `--csrftoken`.
-    #[error("this session has no CSRF token, so it can read but not follow or unfollow")]
+    #[error("this session has no CSRF token, so it can read but not follow, unfollow or like")]
     NoCsrfToken,
 
     /// Not one of the calls snob may send ([`crate::allowlist`]), refused
