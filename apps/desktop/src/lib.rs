@@ -10,6 +10,7 @@ pub mod control;
 pub mod front;
 pub mod i18n;
 pub mod instance;
+pub mod player;
 pub mod report;
 pub mod runtime;
 pub mod state;

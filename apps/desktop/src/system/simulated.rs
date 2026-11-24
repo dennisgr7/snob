@@ -44,6 +44,8 @@ pub struct Simulated {
     resting: Arc<AtomicBool>,
     /// The windows it is asked to show stay off the screen (`hidden`).
     hidden: bool,
+    /// Simulated sound output for the Reels player.
+    audio: super::audio::SimulatedAudio,
 }
 
 impl Simulated {
@@ -286,12 +288,32 @@ impl System for Simulated {
             window.zoom_window();
         }
     }
+
+    fn audio(&self) -> Arc<dyn super::audio::Audio> {
+        Arc::new(self.audio.clone())
+    }
 }
 
 impl Simulated {
     /// The bytes of the last picture put on the clipboard.
     pub fn copied_image(&self) -> Option<Vec<u8>> {
         self.state().copied_image.clone()
+    }
+
+    /// The simulated sound sink behind [`System::audio`].
+    pub fn audio_sink(&self) -> &super::audio::SimulatedAudio {
+        &self.audio
+    }
+
+    /// Changes the simulated default sound device's sample rate (or removes
+    /// the device with `None`).
+    pub fn change_audio_device(&self, rate: Option<u32>) {
+        self.audio.change_device(rate);
+    }
+
+    /// Fails the active simulated audio output stream.
+    pub fn fail_audio_stream(&self) {
+        self.audio.fail_stream();
     }
 }
 

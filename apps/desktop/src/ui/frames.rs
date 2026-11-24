@@ -1,11 +1,12 @@
-//! Every frame a view asks for, asked here ([`ask`]), so the shell can tell
-//! the meter (`state::frames`) a frame something moving asked for from one
-//! a pointer, a key or an answer drew. **Nothing else in the app calls
-//! `request_animation_frame`**: a test reads the sources.
+//! Every frame a view asks for, asked here ([`ask`] and [`present`]), so the
+//! shell can tell the meter (`state::frames`) a frame something moving asked
+//! for from one a pointer, a key or an answer drew. **Nothing else in the
+//! app calls `request_animation_frame`**: a test reads the sources.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
-use gpui_kit::Window;
+use gpui_kit::{Context, RenderImage, Window};
 
 thread_local! {
     /// The windows, by id, whose next frame has been asked for.
@@ -16,6 +17,21 @@ thread_local! {
 pub fn ask(window: &Window) {
     note(window.window_handle().window_id().as_u64());
     window.request_animation_frame();
+}
+
+/// Presents a new video frame on `window`, dropping `previous` from the
+/// atlas when one was shown before, and notes the window as asked so
+/// `state::frames::FrameMeter` counts the video's frames as a measured run.
+pub fn present<T: 'static>(
+    window: &mut Window,
+    previous: Option<Arc<RenderImage>>,
+    cx: &mut Context<T>,
+) {
+    if let Some(old) = previous {
+        let _ = window.drop_image(old);
+    }
+    note(window.window_handle().window_id().as_u64());
+    cx.notify();
 }
 
 /// Whether `window`'s frame before this one asked for it, forgotten once

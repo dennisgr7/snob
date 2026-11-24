@@ -1,0 +1,1469 @@
+//! Pacing thread for the Reels player: owns the active and pre-started pairs,
+//! paces frames on the audio clock (or wall clock when no audio device
+//! exists) using a high-resolution waitable timer (never
+//! `cx.background_executor().timer`), loops on one clock with `LOOP_LEAD`
+//! 2.5 s, swaps resize streams only after the new first frame arrives, draws
+//! nothing while paused and lets go of pairs after 30 s, and reopens sound on
+//! device changes and stream errors.
+
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::time::{Duration, Instant};
+
+use gpui_kit::RenderImage;
+use snob_engine::ffmpeg::play::When;
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::clock::{AudioSink, WallClock};
+use super::fit_decode_size;
+use super::read::{AudioReader, DecodedFrame, MediaOpener, OpenRequest, Pair, VideoReader};
+use crate::system::audio::{Audio, Output, StreamInfo};
+
+/// Lead before a frame's exact timestamp for the channel hop and next
+/// presentation.
+pub const SLACK: f64 = 0.002;
+
+/// Fixed lead before the audio's end to pre-start the loop pair (measured:
+/// 80 spawns for 40 flicks vs 106 when starting earlier, 2026-11-22).
+pub const LOOP_LEAD: Duration = Duration::from_millis(2500);
+
+/// Quiet period before a changed column size triggers a video restart.
+pub const RESIZE_SETTLE: Duration = Duration::from_millis(500);
+
+/// Lead ahead of the current clock where a resize's new video stream begins,
+/// so its first frame lands close to when it finishes decoding.
+const RESIZE_LEAD: f64 = 0.15;
+
+/// How long the player holds paused streams before letting go of frames and
+/// processes.
+pub const RELEASE_AFTER: Duration = Duration::from_secs(30);
+
+/// Default interval between OS default-device checks while playing.
+const DEFAULT_DEVICE_POLL: Duration = Duration::from_millis(250);
+
+/// Maximum time an unmuted first frame waits for the audio stream's first
+/// playback timestamp before falling back to showing immediately.
+const UNMUTED_FIRST_WAIT_CAP: Duration = Duration::from_millis(250);
+
+/// How the pair that produced a frame was started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartKind {
+    /// Pre-started and its first frame was already decoded when wanted.
+    Ready,
+    /// Pre-started and spawned, still decoding its first frame when wanted.
+    Spawned,
+    /// Pre-start was still spawning when wanted and was waited for.
+    Waited,
+    /// Started on demand.
+    Cold,
+    /// Loop restart at frame 0.
+    Loop,
+    /// Resumed from the paused position after the player let go of its pair.
+    Resume,
+}
+
+/// Configuration for starting a player thread.
+#[derive(Debug, Clone, Copy)]
+pub struct Config {
+    /// Column size in whole physical pixels.
+    pub column: (u32, u32),
+    /// Whether playback starts muted (default `true`).
+    pub muted: bool,
+    pub release_after: Duration,
+    pub resize_settle: Duration,
+    pub loop_lead: Duration,
+    pub device_poll: Duration,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            column: (540, 960),
+            muted: true,
+            release_after: RELEASE_AFTER,
+            resize_settle: RESIZE_SETTLE,
+            loop_lead: LOOP_LEAD,
+            device_poll: DEFAULT_DEVICE_POLL,
+        }
+    }
+}
+
+/// Commands sent from the app to the pacing thread.
+pub enum Command {
+    Play { reel: u64, next: Option<u64> },
+    Prestart(Option<u64>),
+    SetPaused(bool),
+    SetMuted(bool),
+    Resize { column: (u32, u32) },
+    Shutdown(Sender<()>),
+}
+
+/// One presented video frame handed from the pacing thread to the view.
+pub struct PresentedFrame {
+    pub reel: u64,
+    pub index: u64,
+    pub first: bool,
+    pub time: f64,
+    pub width: u32,
+    pub height: u32,
+    pub kind: StartKind,
+    pub loop_no: u32,
+    pub image: Arc<RenderImage>,
+}
+
+/// Events emitted by the pacing thread to the view.
+pub enum PlayerEvent {
+    Frame(PresentedFrame),
+    State { paused: bool, muted: bool },
+    Released { reel: u64, at_frame: u64 },
+    AudioReopened { rate: Option<u32> },
+    Failed { reel: u64, message: String },
+}
+
+/// High-resolution waitable timer for frame pacing. On Windows uses
+/// `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` (sub-millisecond precision instead
+/// of the ~15.6 ms threadpool timer grid).
+pub struct HighResTimer {
+    #[cfg(windows)]
+    handle: windows_sys::Win32::Foundation::HANDLE,
+}
+
+// SAFETY: a Windows waitable timer handle has no thread affinity and is owned
+// exclusively by one `HighResTimer` on the pacing thread.
+#[cfg(windows)]
+unsafe impl Send for HighResTimer {}
+
+impl Default for HighResTimer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HighResTimer {
+    pub fn new() -> Self {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Threading::{
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, TIMER_ALL_ACCESS,
+            };
+            // SAFETY: creates an unnamed high-resolution timer owned by this struct.
+            let handle = unsafe {
+                CreateWaitableTimerExW(
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    TIMER_ALL_ACCESS,
+                )
+            };
+            Self { handle }
+        }
+        #[cfg(not(windows))]
+        {
+            Self {}
+        }
+    }
+
+    pub fn sleep(&self, duration: Duration) {
+        if duration.is_zero() {
+            return;
+        }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Threading::{
+                INFINITE, SetWaitableTimer, WaitForSingleObject,
+            };
+            if self.handle.is_null() {
+                std::thread::sleep(duration);
+                return;
+            }
+            let due: i64 = -((duration.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64);
+            // SAFETY: relative due time on a timer handle this struct owns.
+            unsafe {
+                if SetWaitableTimer(self.handle, &due, 0, None, std::ptr::null(), 0) != 0 {
+                    WaitForSingleObject(self.handle, INFINITE);
+                } else {
+                    std::thread::sleep(duration);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            std::thread::sleep(duration);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for HighResTimer {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            // SAFETY: owned handle closed once.
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.handle) };
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpawnKind {
+    Next,
+    Loop,
+}
+
+#[derive(Clone, Copy)]
+struct SpawnWant {
+    kind: SpawnKind,
+    req: OpenRequest,
+}
+
+enum ReapItem {
+    Pair(Pair),
+    Video(VideoReader),
+    Audio(AudioReader),
+}
+
+impl ReapItem {
+    fn reap(self) {
+        match self {
+            Self::Pair(pair) => drop(pair),
+            Self::Video(video) => drop(video),
+            Self::Audio(audio) => drop(audio),
+        }
+    }
+}
+
+struct PendingResize {
+    reel: u64,
+    decode: (u32, u32),
+    video: Option<VideoReader>,
+    ready_rx: Option<Receiver<anyhow::Result<VideoReader>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Starts the pacing thread and returns its command sender.
+pub fn spawn(
+    config: Config,
+    opener: Arc<dyn MediaOpener>,
+    audio: Arc<dyn Audio>,
+    events: UnboundedSender<PlayerEvent>,
+) -> Sender<Command> {
+    let (tx, rx) = channel();
+    std::thread::Builder::new()
+        .name("player-pace".into())
+        .spawn(move || {
+            Pacer::new(config, opener, audio, rx, events).run();
+        })
+        .expect("player pacing thread starts");
+    tx
+}
+
+struct Pacer {
+    config: Config,
+    opener: Arc<dyn MediaOpener>,
+    audio: Arc<dyn Audio>,
+    cmds: Receiver<Command>,
+    events: UnboundedSender<PlayerEvent>,
+    timer: HighResTimer,
+
+    output: Option<Box<dyn Output>>,
+    sink: Option<Arc<AudioSink>>,
+    last_device_check: Instant,
+
+    column: (u32, u32),
+    pending_column: Option<((u32, u32), Instant)>,
+    muted: bool,
+    paused: bool,
+    paused_since: Option<Instant>,
+    released: Option<(u64, u64)>,
+
+    current_reel: Option<u64>,
+    next_reel: Option<u64>,
+    cur: Option<Pair>,
+    loop_next: Option<Pair>,
+    next_pair: Option<Pair>,
+    next_asked: Option<u64>,
+    loop_wanted: bool,
+    resize: Option<PendingResize>,
+
+    pending: Option<DecodedFrame>,
+    video_done: bool,
+    shown_any: bool,
+    audio_pending: bool,
+    audio_attached_at: Option<Instant>,
+    start_kind: StartKind,
+    loop_no: u32,
+    wall: WallClock,
+
+    want_tx: Option<Sender<SpawnWant>>,
+    spawned: Receiver<(SpawnKind, u64, anyhow::Result<Pair>)>,
+    reap: Option<Sender<ReapItem>>,
+    spawner: Option<std::thread::JoinHandle<()>>,
+    reaper: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Pacer {
+    fn new(
+        config: Config,
+        opener: Arc<dyn MediaOpener>,
+        audio: Arc<dyn Audio>,
+        cmds: Receiver<Command>,
+        events: UnboundedSender<PlayerEvent>,
+    ) -> Self {
+        let (want_tx, want_rx) = channel::<SpawnWant>();
+        let (done_tx, spawned) = channel::<(SpawnKind, u64, anyhow::Result<Pair>)>();
+        let spawner = {
+            let opener = Arc::clone(&opener);
+            std::thread::Builder::new()
+                .name("player-spawner".into())
+                .spawn(move || {
+                    while let Ok(first) = want_rx.recv() {
+                        let mut latest: [Option<SpawnWant>; 2] = [None, None];
+                        let slot = |k: SpawnKind| if k == SpawnKind::Next { 0 } else { 1 };
+                        latest[slot(first.kind)] = Some(first);
+                        while let Ok(more) = want_rx.try_recv() {
+                            latest[slot(more.kind)] = Some(more);
+                        }
+                        for want in latest.into_iter().flatten() {
+                            let res = Pair::start(&*opener, want.req);
+                            if done_tx.send((want.kind, want.req.reel, res)).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                })
+                .ok()
+        };
+
+        let (reap, reap_rx) = channel::<ReapItem>();
+        let reaper = std::thread::Builder::new()
+            .name("player-reaper".into())
+            .spawn(move || {
+                while let Ok(item) = reap_rx.recv() {
+                    item.reap();
+                }
+            })
+            .ok();
+
+        let mut pacer = Self {
+            config,
+            opener,
+            audio,
+            cmds,
+            events,
+            timer: HighResTimer::new(),
+            output: None,
+            sink: None,
+            last_device_check: Instant::now(),
+            column: config.column,
+            pending_column: None,
+            muted: config.muted,
+            paused: false,
+            paused_since: None,
+            released: None,
+            current_reel: None,
+            next_reel: None,
+            cur: None,
+            loop_next: None,
+            next_pair: None,
+            next_asked: None,
+            loop_wanted: false,
+            resize: None,
+            pending: None,
+            video_done: false,
+            shown_any: false,
+            audio_pending: false,
+            audio_attached_at: None,
+            start_kind: StartKind::Cold,
+            loop_no: 0,
+            wall: WallClock::reset(0.0),
+            want_tx: Some(want_tx),
+            spawned,
+            reap: Some(reap),
+            spawner,
+            reaper,
+        };
+        pacer.open_audio_stream();
+        pacer
+    }
+
+    fn send_reap(&self, item: ReapItem) {
+        if let Some(reap) = &self.reap {
+            let _ = reap.send(item);
+        } else {
+            item.reap();
+        }
+    }
+
+    fn open_audio_stream(&mut self) -> Option<u32> {
+        // Drop previous stream before opening the replacement so the device is
+        // cleanly released first.
+        self.output = None;
+        self.sink = None;
+        let placeholder = AudioSink::new(48_000, self.muted);
+        // The stream's actual rate is known only once `open` returns, so the
+        // callbacks read the sink through a shared slot installed right after.
+        let sink_slot: Arc<std::sync::Mutex<Option<Arc<AudioSink>>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let fill_slot = Arc::clone(&sink_slot);
+        let err_slot = Arc::clone(&sink_slot);
+        let early_err = Arc::clone(&placeholder);
+        let output = self.audio.open(
+            Box::new(move |buf, moment| {
+                let maybe = fill_slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                if let Some(sink) = maybe {
+                    sink.fill(buf, moment);
+                } else {
+                    buf.fill(0.0);
+                }
+            }),
+            Box::new(move |err| {
+                tracing::warn!(error = %err, "audio output stream failed");
+                let maybe = err_slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                if let Some(sink) = maybe {
+                    sink.mark_errored();
+                } else {
+                    early_err.mark_errored();
+                }
+            }),
+        )?;
+        let rate = output.info().rate;
+        let sink = AudioSink::new(rate, self.muted);
+        if placeholder.errored() {
+            sink.mark_errored();
+        }
+        *sink_slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&sink));
+        self.output = Some(output);
+        self.sink = Some(sink);
+        Some(rate)
+    }
+
+    fn current_rate(&self) -> Option<u32> {
+        self.output.as_ref().map(|o| o.info().rate)
+    }
+
+    fn current_info(&self) -> Option<&StreamInfo> {
+        self.output.as_ref().map(|o| o.info())
+    }
+
+    fn run(mut self) {
+        loop {
+            let mut batch = Vec::new();
+            let mut last_play = None;
+            loop {
+                match self.cmds.try_recv() {
+                    Ok(Command::Shutdown(ack)) => {
+                        self.shutdown();
+                        let _ = ack.send(());
+                        return;
+                    }
+                    Ok(cmd) => {
+                        if matches!(cmd, Command::Play { .. }) {
+                            last_play = Some(batch.len());
+                        }
+                        batch.push(cmd);
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.shutdown();
+                        return;
+                    }
+                }
+            }
+            while let Ok((kind, reel, res)) = self.spawned.try_recv() {
+                self.adopt(kind, reel, res);
+            }
+            for (idx, cmd) in batch.into_iter().enumerate() {
+                match cmd {
+                    Command::Play { reel, next } if last_play == Some(idx) => {
+                        self.play_reel(reel, next);
+                    }
+                    Command::Play { .. } => {}
+                    other => self.handle_command(other),
+                }
+            }
+
+            if self.current_reel.is_none() {
+                match self.cmds.recv_timeout(Duration::from_millis(50)) {
+                    Ok(Command::Shutdown(ack)) => {
+                        self.shutdown();
+                        let _ = ack.send(());
+                        return;
+                    }
+                    Ok(Command::Play { reel, next }) => self.play_reel(reel, next),
+                    Ok(cmd) => self.handle_command(cmd),
+                    Err(_) => {}
+                }
+                continue;
+            }
+
+            if self.paused {
+                let wait = match self.paused_since {
+                    Some(since) if self.cur.is_some() => self
+                        .config
+                        .release_after
+                        .saturating_sub(since.elapsed())
+                        .min(Duration::from_millis(50)),
+                    _ => Duration::from_millis(50),
+                };
+                match self.cmds.recv_timeout(wait.max(Duration::from_millis(1))) {
+                    Ok(Command::Shutdown(ack)) => {
+                        self.shutdown();
+                        let _ = ack.send(());
+                        return;
+                    }
+                    Ok(Command::Play { reel, next }) => self.play_reel(reel, next),
+                    Ok(cmd) => self.handle_command(cmd),
+                    Err(_) => {}
+                }
+                if self.paused
+                    && self.cur.is_some()
+                    && self
+                        .paused_since
+                        .is_some_and(|s| s.elapsed() >= self.config.release_after)
+                {
+                    self.release();
+                }
+                continue;
+            }
+
+            self.check_pending_resize();
+            self.check_audio_output();
+            if self.cur.is_some() {
+                self.step();
+            } else {
+                self.timer.sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    fn handle_command(&mut self, cmd: Command) {
+        match cmd {
+            Command::Prestart(next) => {
+                self.next_reel = next;
+                self.want_next();
+            }
+            Command::SetPaused(paused) => self.set_paused(paused),
+            Command::SetMuted(muted) => {
+                if self.muted != muted {
+                    self.muted = muted;
+                    if let Some(sink) = &self.sink {
+                        sink.set_muted(muted);
+                    }
+                    let _ = self.events.send(PlayerEvent::State {
+                        paused: self.paused,
+                        muted: self.muted,
+                    });
+                }
+            }
+            Command::Resize { column } => {
+                if column != self.column && self.pending_column.map(|(c, _)| c) != Some(column) {
+                    self.pending_column = Some((column, Instant::now()));
+                } else if column == self.column {
+                    self.pending_column = None;
+                }
+            }
+            Command::Play { .. } | Command::Shutdown(_) => {}
+        }
+    }
+
+    fn decode_for(&self, reel: u64) -> (u32, u32) {
+        match self.opener.meta(reel) {
+            Some(meta) => fit_decode_size(self.column, (meta.width, meta.height)),
+            None => self.column,
+        }
+    }
+
+    fn fits(&self, pair: &Pair) -> bool {
+        let want_size = fit_decode_size(self.column, (pair.meta.width, pair.meta.height));
+        let rate_ok = match self.current_rate() {
+            Some(rate) => pair.audio_rate() == Some(rate),
+            None => pair.audio.is_none(),
+        };
+        pair.decode_size() == want_size && rate_ok
+    }
+
+    fn play_reel(&mut self, reel: u64, next: Option<u64>) {
+        self.current_reel = Some(reel);
+        self.next_reel = next;
+        self.released = None;
+        self.loop_no = 0;
+        self.cancel_resize();
+
+        if let Some(old_loop) = self.loop_next.take() {
+            self.send_reap(ReapItem::Pair(old_loop));
+        }
+
+        if self.paused {
+            self.paused = false;
+            self.paused_since = None;
+            if let Some(output) = &self.output {
+                output.play();
+            }
+        }
+
+        let mut got_by_waiting = false;
+        if self.next_pair.as_ref().is_none_or(|p| p.reel != reel) && self.next_asked == Some(reel) {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while self.next_pair.as_ref().is_none_or(|p| p.reel != reel)
+                && Instant::now() < deadline
+            {
+                match self.spawned.recv_timeout(Duration::from_millis(20)) {
+                    Ok((SpawnKind::Next, _, Ok(pair))) if pair.reel == reel && self.fits(&pair) => {
+                        self.next_asked = None;
+                        self.next_pair = Some(pair);
+                        got_by_waiting = true;
+                    }
+                    Ok((kind, spawned_reel, res)) => self.adopt(kind, spawned_reel, res),
+                    Err(_) => {}
+                }
+                if self.next_asked != Some(reel) {
+                    break;
+                }
+            }
+        }
+
+        let ready = match self.next_pair.take() {
+            Some(p) if p.reel == reel && self.fits(&p) => Some(p),
+            Some(p) => {
+                self.send_reap(ReapItem::Pair(p));
+                None
+            }
+            None => None,
+        };
+
+        let (pair, kind) = match ready {
+            Some(pair) => {
+                let kind = if got_by_waiting {
+                    StartKind::Waited
+                } else if pair.video.first_ready.get().is_some() {
+                    StartKind::Ready
+                } else {
+                    StartKind::Spawned
+                };
+                (pair, kind)
+            }
+            None => {
+                let req = OpenRequest {
+                    reel,
+                    from: 0,
+                    decode: self.decode_for(reel),
+                    when: When::Now,
+                    sound: self.current_rate(),
+                };
+                match Pair::start(&*self.opener, req) {
+                    Ok(pair) => (pair, StartKind::Cold),
+                    Err(err) => {
+                        if let Some(old) = self.cur.take() {
+                            self.send_reap(ReapItem::Pair(old));
+                        }
+                        let _ = self.events.send(PlayerEvent::Failed {
+                            reel,
+                            message: err.to_string(),
+                        });
+                        return;
+                    }
+                }
+            }
+        };
+
+        self.start_kind = kind;
+        self.make_current(pair);
+        self.want_next();
+        let _ = self.events.send(PlayerEvent::State {
+            paused: self.paused,
+            muted: self.muted,
+        });
+    }
+
+    fn make_current(&mut self, pair: Pair) {
+        self.wall = WallClock::reset(pair.audio_start);
+        self.audio_pending = match (&self.sink, &pair.audio) {
+            (Some(sink), Some(audio)) => sink.current_id() != Some(audio.track.id),
+            _ => false,
+        };
+        self.audio_attached_at = None;
+        if self.audio_pending
+            && let Some(sink) = &self.sink
+        {
+            sink.set_track(None);
+        }
+        if let Some(old) = self.cur.replace(pair) {
+            self.send_reap(ReapItem::Pair(old));
+        }
+        self.pending = None;
+        self.video_done = false;
+        self.shown_any = false;
+        self.loop_wanted = true;
+    }
+
+    fn want_next(&mut self) {
+        let Some(next) = self.next_reel else { return };
+        if self
+            .next_pair
+            .as_ref()
+            .is_some_and(|p| p.reel == next && self.fits(p))
+        {
+            return;
+        }
+        if self.next_asked == Some(next) {
+            return;
+        }
+        self.next_asked = Some(next);
+        let req = OpenRequest {
+            reel: next,
+            from: 0,
+            decode: self.decode_for(next),
+            when: When::Ahead,
+            sound: self.current_rate(),
+        };
+        if let Some(want_tx) = &self.want_tx {
+            let _ = want_tx.send(SpawnWant {
+                kind: SpawnKind::Next,
+                req,
+            });
+        }
+    }
+
+    fn want_loop(&mut self) {
+        let Some(reel) = self.current_reel else {
+            return;
+        };
+        if let Some(old) = self.loop_next.take() {
+            self.send_reap(ReapItem::Pair(old));
+        }
+        let req = OpenRequest {
+            reel,
+            from: 0,
+            decode: self.decode_for(reel),
+            when: When::Ahead,
+            sound: self.current_rate(),
+        };
+        if let Some(want_tx) = &self.want_tx {
+            let _ = want_tx.send(SpawnWant {
+                kind: SpawnKind::Loop,
+                req,
+            });
+        }
+    }
+
+    fn adopt(&mut self, kind: SpawnKind, reel: u64, res: anyhow::Result<Pair>) {
+        let Ok(pair) = res else {
+            if kind == SpawnKind::Next && self.next_asked == Some(reel) {
+                self.next_asked = None;
+            }
+            return;
+        };
+        let fits = self.fits(&pair) && self.released.is_none();
+        match kind {
+            SpawnKind::Loop
+                if fits && self.current_reel == Some(pair.reel) && self.loop_next.is_none() =>
+            {
+                if let Some(sink) = &self.sink {
+                    sink.queue(pair.track());
+                }
+                self.loop_next = Some(pair);
+            }
+            SpawnKind::Next if fits && self.next_reel == Some(pair.reel) => {
+                self.next_asked = None;
+                if let Some(old) = self.next_pair.replace(pair) {
+                    self.send_reap(ReapItem::Pair(old));
+                }
+            }
+            _ => {
+                if kind == SpawnKind::Next && self.next_asked == Some(pair.reel) {
+                    self.next_asked = None;
+                }
+                self.send_reap(ReapItem::Pair(pair));
+            }
+        }
+    }
+
+    fn use_audio_clock(&self) -> bool {
+        // Keep reading the sink's last delivered position even while `errored`
+        // is set so `check_audio_output` reopens (or transfers to the wall
+        // clock) from where audio stopped instead of jumping back to 0.
+        self.sink.is_some() && self.cur.as_ref().is_some_and(|c| c.audio.is_some())
+    }
+
+    fn clock(&self, now: Instant) -> f64 {
+        let Some(cur) = self.cur.as_ref() else {
+            return 0.0;
+        };
+        if self.use_audio_clock() {
+            let sink = self.sink.as_ref().expect("audio sink");
+            let track = cur.audio.as_ref().expect("audio reader");
+            cur.audio_start + sink.clock(track.track.id, now).unwrap_or(0.0)
+        } else {
+            self.wall.position(now)
+        }
+    }
+
+    fn loop_due(&self, clock: f64, now: Instant) -> bool {
+        let Some(cur) = self.cur.as_ref() else {
+            return false;
+        };
+        if self.use_audio_clock() {
+            if self.audio_pending {
+                return false;
+            }
+            let sink = self.sink.as_ref().expect("audio sink");
+            let audio = cur.audio.as_ref().expect("audio reader");
+            let track = &audio.track;
+            let moved_on = sink.playing(now).is_some_and(|id| id != track.id);
+            let handed_all =
+                (track.total_frames > 0 && track.consumed() >= track.total_frames) || track.ended();
+            let played_out = handed_all
+                && !sink.has_queued()
+                && sink.current_id() == Some(track.id)
+                && clock - cur.audio_start
+                    >= track.consumed() as f64 / f64::from(sink.rate) - 0.001;
+            moved_on || played_out
+        } else {
+            let dur = cur.meta.duration.as_secs_f64();
+            dur > 0.0 && clock >= dur
+        }
+    }
+
+    fn do_loop(&mut self) {
+        let Some(reel) = self.current_reel else {
+            return;
+        };
+        self.cancel_resize();
+        let next = match self.loop_next.take() {
+            Some(p) if p.reel == reel && self.fits(&p) => p,
+            other => {
+                if let Some(old) = other {
+                    self.send_reap(ReapItem::Pair(old));
+                }
+                let req = OpenRequest {
+                    reel,
+                    from: 0,
+                    decode: self.decode_for(reel),
+                    when: When::Now,
+                    sound: self.current_rate(),
+                };
+                match Pair::start(&*self.opener, req) {
+                    Ok(p) => p,
+                    Err(_) => return,
+                }
+            }
+        };
+        self.loop_no += 1;
+        self.start_kind = StartKind::Loop;
+        self.make_current(next);
+    }
+
+    fn step(&mut self) {
+        self.poll_resize_video();
+        let now = Instant::now();
+        let clock = self.clock(now);
+        if self.loop_due(clock, now) {
+            self.do_loop();
+            return;
+        }
+        let (rate, duration, cur_track) = {
+            let cur = self.cur.as_ref().expect("active pair");
+            if self.pending.is_none() && !self.video_done {
+                match cur.video.frames.try_recv() {
+                    Ok(frame) => self.pending = Some(frame),
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => self.video_done = true,
+                }
+            }
+            (cur.meta.rate, cur.meta.duration.as_secs_f64(), cur.track())
+        };
+        let fps = rate.per_second();
+
+        if self.loop_wanted
+            && self.shown_any
+            && duration > 0.0
+            && clock >= (duration - self.config.loop_lead.as_secs_f64()).max(0.0)
+        {
+            self.loop_wanted = false;
+            self.want_loop();
+        }
+
+        if let Some(frame) = &self.pending {
+            if !self.shown_any {
+                // Attach audio track when the first video frame is decoded.
+                if self.audio_pending {
+                    self.audio_pending = false;
+                    if let (Some(sink), Some(track)) = (&self.sink, cur_track.clone()) {
+                        sink.set_track(Some(track));
+                        self.audio_attached_at = Some(now);
+                    }
+                }
+                // Hold the first frame back by reported output latency only
+                // while unmuted; show immediately when muted or on wall clock.
+                let hold_for_sound = !self.muted
+                    && self.use_audio_clock()
+                    && cur_track.as_ref().is_some_and(|t| {
+                        self.sink
+                            .as_ref()
+                            .is_some_and(|s| s.clock(t.id, now).is_none())
+                    })
+                    && self
+                        .audio_attached_at
+                        .is_some_and(|at| at.elapsed() < UNMUTED_FIRST_WAIT_CAP);
+                if hold_for_sound {
+                    self.timer.sleep(Duration::from_millis(1));
+                    return;
+                }
+                let frame = self.pending.take().expect("pending frame");
+                self.present(frame, now);
+                return;
+            }
+
+            let due = rate.seconds_at(frame.index);
+            if clock >= due - SLACK {
+                let mut frame = self.pending.take().expect("pending frame");
+                if clock - rate.seconds_at(frame.index) > 1.5 / fps {
+                    let cur = self.cur.as_ref().expect("active pair");
+                    while let Ok(newer) = cur.video.frames.try_recv() {
+                        frame = newer;
+                        if clock - rate.seconds_at(frame.index) <= 1.5 / fps {
+                            break;
+                        }
+                    }
+                }
+                self.present(frame, now);
+                return;
+            }
+
+            let wait = (due - SLACK - clock).clamp(0.0, 0.010);
+            self.timer.sleep(Duration::from_secs_f64(wait));
+            return;
+        }
+        self.timer.sleep(Duration::from_millis(1));
+    }
+
+    fn present(&mut self, frame: DecodedFrame, now: Instant) {
+        let cur = self.cur.as_ref().expect("active pair");
+        let first = !self.shown_any;
+        if first && !self.use_audio_clock() {
+            self.wall.start(now);
+        }
+        self.shown_any = true;
+        let time = cur.meta.rate.seconds_at(frame.index);
+        let Some(image) = super::render_image(frame.width, frame.height, frame.bgra) else {
+            return;
+        };
+        let _ = self.events.send(PlayerEvent::Frame(PresentedFrame {
+            reel: cur.reel,
+            index: frame.index,
+            first,
+            time,
+            width: frame.width,
+            height: frame.height,
+            kind: self.start_kind,
+            loop_no: self.loop_no,
+            image,
+        }));
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        if paused == self.paused {
+            return;
+        }
+        let now = Instant::now();
+        if self.cur.is_some() {
+            let at = self.clock(now);
+            if paused {
+                self.wall = WallClock::reset(at);
+            } else if !self.use_audio_clock() && self.shown_any {
+                self.wall.start(now);
+            }
+        }
+        self.paused = paused;
+        self.paused_since = paused.then_some(now);
+        if let Some(output) = &self.output {
+            if paused {
+                output.pause();
+            } else {
+                output.play();
+            }
+        }
+        if !paused && let Some((reel, at_frame)) = self.released.take() {
+            self.check_pending_resize();
+            self.resume_released(reel, at_frame);
+        }
+        let _ = self.events.send(PlayerEvent::State {
+            paused: self.paused,
+            muted: self.muted,
+        });
+    }
+
+    fn release(&mut self) {
+        let Some(reel) = self.current_reel else {
+            return;
+        };
+        // `set_paused(true)` captured the exact paused position in `wall`;
+        // re-reading `sink.clock(now)` 30 s later would drift to the end of
+        // the last pre-pause audio buffer.
+        let at = self.wall.position(Instant::now());
+        let at_frame = self
+            .cur
+            .as_ref()
+            .map(|c| (at * c.meta.rate.per_second()).floor().max(0.0) as u64)
+            .unwrap_or(0);
+        self.cancel_resize();
+        for pair in [
+            self.cur.take(),
+            self.next_pair.take(),
+            self.loop_next.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.send_reap(ReapItem::Pair(pair));
+        }
+        if let Some(sink) = &self.sink {
+            sink.set_track(None);
+        }
+        self.next_asked = None;
+        self.pending = None;
+        self.released = Some((reel, at_frame));
+        let _ = self.events.send(PlayerEvent::Released { reel, at_frame });
+    }
+
+    fn resume_released(&mut self, reel: u64, at_frame: u64) {
+        let req = OpenRequest {
+            reel,
+            from: at_frame,
+            decode: self.decode_for(reel),
+            when: When::Now,
+            sound: self.current_rate(),
+        };
+        match Pair::start(&*self.opener, req) {
+            Ok(pair) => {
+                self.start_kind = StartKind::Resume;
+                self.make_current(pair);
+                self.want_next();
+            }
+            Err(err) => {
+                let _ = self.events.send(PlayerEvent::Failed {
+                    reel,
+                    message: err.to_string(),
+                });
+            }
+        }
+    }
+
+    fn cancel_resize(&mut self) {
+        if let Some(resize) = self.resize.take()
+            && let Some(video) = resize.video
+        {
+            self.send_reap(ReapItem::Video(video));
+        }
+    }
+
+    /// Applies a pending column resize once it has held still for
+    /// `resize_settle` (500 ms), starting only the new video stream while
+    /// keeping the old frames playing until the new first frame arrives.
+    fn check_pending_resize(&mut self) {
+        let Some((new_col, changed_at)) = self.pending_column else {
+            return;
+        };
+        if changed_at.elapsed() < self.config.resize_settle {
+            return;
+        }
+        self.pending_column = None;
+        if new_col == self.column {
+            return;
+        }
+        self.column = new_col;
+
+        if let Some(next) = self.next_pair.take() {
+            if self.fits(&next) {
+                self.next_pair = Some(next);
+            } else {
+                self.send_reap(ReapItem::Pair(next));
+            }
+        }
+        if let Some(loop_next) = self.loop_next.take() {
+            if self.fits(&loop_next) {
+                self.loop_next = Some(loop_next);
+            } else {
+                if let Some(sink) = &self.sink {
+                    sink.queue(None);
+                }
+                self.send_reap(ReapItem::Pair(loop_next));
+                self.loop_wanted = true;
+            }
+        }
+        self.want_next();
+
+        let now = Instant::now();
+        let clock = self.clock(now);
+        let Some(cur) = self.cur.as_ref() else {
+            return;
+        };
+        let want = fit_decode_size(self.column, (cur.meta.width, cur.meta.height));
+        if cur.decode_size() == want {
+            return;
+        }
+        let target_secs = if self.shown_any {
+            clock + RESIZE_LEAD
+        } else {
+            cur.audio_start
+        };
+        let dur = cur.meta.duration.as_secs_f64();
+        if dur > 0.0 && target_secs >= dur - 0.1 {
+            return;
+        }
+        let start_frame = (target_secs * cur.meta.rate.per_second()).floor().max(0.0) as u64;
+        let reel = cur.reel;
+        self.cancel_resize();
+
+        // Spawn the new video stream off the pacing thread so old frames keep
+        // presenting smoothly while the new decoder starts.
+        let opener = Arc::clone(&self.opener);
+        let (tx, rx) = channel();
+        let thread = std::thread::Builder::new()
+            .name("player-resize".into())
+            .spawn(move || {
+                let opened = opener
+                    .open_video(reel, start_frame, want, When::Now)
+                    .and_then(VideoReader::spawn);
+                let _ = tx.send(opened);
+            })
+            .ok();
+        self.resize = Some(PendingResize {
+            reel,
+            decode: want,
+            video: None,
+            ready_rx: Some(rx),
+            thread,
+        });
+    }
+
+    /// Checks whether a background resize stream has delivered its first
+    /// frame; only then does it replace `cur.video`, keeping the old frames
+    /// until that exact moment.
+    fn poll_resize_video(&mut self) {
+        let Some(resize) = self.resize.as_mut() else {
+            return;
+        };
+        if resize.video.is_none()
+            && let Some(rx) = &resize.ready_rx
+        {
+            match rx.try_recv() {
+                Ok(Ok(video)) => {
+                    resize.video = Some(video);
+                    resize.ready_rx = None;
+                }
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                    self.resize = None;
+                    return;
+                }
+                Err(TryRecvError::Empty) => return,
+            }
+        }
+        let Some(video) = resize.video.as_ref() else {
+            return;
+        };
+        match video.frames.try_recv() {
+            Ok(first_frame) => {
+                let resize = self.resize.take().expect("resize present");
+                let new_video = resize.video.expect("video present");
+                let still_matches = self.cur.as_ref().is_some_and(|c| {
+                    c.reel == resize.reel
+                        && fit_decode_size(self.column, (c.meta.width, c.meta.height))
+                            == resize.decode
+                });
+                if still_matches {
+                    let old_video = self.cur.as_mut().unwrap().replace_video(new_video);
+                    self.send_reap(ReapItem::Video(old_video));
+                    self.pending = Some(first_frame);
+                    self.video_done = false;
+                } else {
+                    self.send_reap(ReapItem::Video(new_video));
+                }
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.cancel_resize();
+            }
+        }
+    }
+
+    /// Reopens sound on a stream error or a default-device / sample-rate
+    /// change, restarting only the audio stream at the new sample rate from
+    /// the current playback position (or transferring smoothly to the wall
+    /// clock when no device exists).
+    fn check_audio_output(&mut self) {
+        let errored = self.sink.as_ref().is_some_and(|s| s.errored());
+        let should_poll = self.last_device_check.elapsed() >= self.config.device_poll;
+        if !errored && !should_poll {
+            return;
+        }
+        self.last_device_check = Instant::now();
+        let changed = self.audio.device_changed(self.current_info());
+        if !errored && !changed {
+            return;
+        }
+
+        let now = Instant::now();
+        let at = self.clock(now);
+        let old_rate = self.current_rate();
+        let new_rate = self.open_audio_stream();
+
+        if old_rate != new_rate {
+            if let Some(next) = self.next_pair.take() {
+                self.send_reap(ReapItem::Pair(next));
+            }
+            if let Some(loop_next) = self.loop_next.take() {
+                self.send_reap(ReapItem::Pair(loop_next));
+            }
+            self.next_asked = None;
+            self.loop_wanted = true;
+            self.want_next();
+        }
+
+        if let Some(rate) = new_rate {
+            if self.paused
+                && let Some(output) = &self.output
+            {
+                output.pause();
+            }
+            if let Some(cur) = self.cur.as_mut() {
+                let from = (at * cur.meta.rate.per_second()).floor().max(0.0) as u64;
+                let start_secs = cur.meta.rate.seconds_at(from);
+                match self
+                    .opener
+                    .open_audio(cur.reel, from, rate)
+                    .and_then(AudioReader::spawn)
+                {
+                    Ok(reader) => {
+                        let track = Arc::clone(&reader.track);
+                        let old = cur.replace_audio(Some(reader), start_secs);
+                        if let Some(old) = old {
+                            self.send_reap(ReapItem::Audio(old));
+                        }
+                        if self.shown_any || !self.audio_pending {
+                            if let Some(sink) = &self.sink {
+                                sink.set_track(Some(track));
+                                if let Some(loop_next) = &self.loop_next {
+                                    sink.queue(loop_next.track());
+                                }
+                            }
+                            self.audio_pending = false;
+                            self.audio_attached_at = Some(now);
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = %err, "reopened audio stream failed to start audio");
+                        let old = cur.replace_audio(None, start_secs);
+                        if let Some(old) = old {
+                            self.send_reap(ReapItem::Audio(old));
+                        }
+                        self.wall = if self.paused || !self.shown_any {
+                            WallClock::reset(at)
+                        } else {
+                            WallClock::running(at, now)
+                        };
+                    }
+                }
+            }
+        } else {
+            // No output device available: transfer seamlessly to the wall clock.
+            if let Some(cur) = self.cur.as_mut() {
+                let old = cur.replace_audio(None, at);
+                if let Some(old) = old {
+                    self.send_reap(ReapItem::Audio(old));
+                }
+            }
+            self.wall = if self.paused || !self.shown_any {
+                WallClock::reset(at)
+            } else {
+                WallClock::running(at, now)
+            };
+        }
+
+        let _ = self
+            .events
+            .send(PlayerEvent::AudioReopened { rate: new_rate });
+    }
+
+    fn shutdown(&mut self) {
+        // Stop the spawner first so no new decoder starts after shutdown.
+        self.want_tx = None;
+        if let Some(spawner) = self.spawner.take() {
+            let _ = spawner.join();
+        }
+        while let Ok((_, _, res)) = self.spawned.try_recv() {
+            drop(res);
+        }
+        if let Some(mut resize) = self.resize.take() {
+            drop(resize.ready_rx.take());
+            drop(resize.video.take());
+            if let Some(thread) = resize.thread.take() {
+                let _ = thread.join();
+            }
+        }
+        if let Some(sink) = &self.sink {
+            sink.set_track(None);
+        }
+        if let Some(output) = &self.output {
+            output.pause();
+        }
+        self.output = None;
+        self.sink = None;
+        self.cur = None;
+        self.loop_next = None;
+        self.next_pair = None;
+        // Wait for the reaper to finish dropping every queued pair and stream
+        // before acknowledging shutdown.
+        self.reap = None;
+        if let Some(reaper) = self.reaper.take() {
+            let _ = reaper.join();
+        }
+    }
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use super::*;
+    use crate::player::read::{AudioStream, FrameReader, OpenedPair, OpenedVideo, ReelMeta};
+    use crate::system::audio::SimulatedAudio;
+    use snob_engine::ffmpeg::play::{FrameRate, Layout, Picture};
+
+    struct DummyVideo {
+        picture: Picture,
+        sent: bool,
+    }
+
+    impl FrameReader for DummyVideo {
+        fn picture(&self) -> Picture {
+            self.picture
+        }
+
+        fn read_into(&mut self, buf: &mut Vec<u8>) -> std::io::Result<Option<u64>> {
+            if self.sent {
+                return Ok(None);
+            }
+            self.sent = true;
+            buf.resize(self.picture.frame_bytes(), 128);
+            Ok(Some(0))
+        }
+    }
+
+    struct DummyOpener;
+
+    impl MediaOpener for DummyOpener {
+        fn meta(&self, _: u64) -> Option<ReelMeta> {
+            Some(ReelMeta {
+                width: 16,
+                height: 16,
+                rate: FrameRate::new(30, 1).unwrap(),
+                duration: Duration::from_secs(1),
+                bt709: true,
+            })
+        }
+
+        fn open_pair(&self, req: OpenRequest) -> anyhow::Result<OpenedPair> {
+            let meta = self.meta(req.reel).unwrap();
+            let picture = Picture {
+                width: 16,
+                height: 16,
+                layout: Layout::I420,
+                rate: meta.rate,
+            };
+            Ok(OpenedPair {
+                video: OpenedVideo::from_reader(
+                    Box::new(DummyVideo {
+                        picture,
+                        sent: false,
+                    }),
+                    true,
+                ),
+                audio: req.sound.map(|rate| {
+                    AudioStream::from_reader(rate, Box::new(std::io::Cursor::new(vec![0u8; 4096])))
+                }),
+                meta,
+            })
+        }
+
+        fn open_video(
+            &self,
+            reel: u64,
+            _: u64,
+            _: (u32, u32),
+            _: When,
+        ) -> anyhow::Result<OpenedVideo> {
+            let picture = Picture {
+                width: 16,
+                height: 16,
+                layout: Layout::I420,
+                rate: self.meta(reel).unwrap().rate,
+            };
+            Ok(OpenedVideo::from_reader(
+                Box::new(DummyVideo {
+                    picture,
+                    sent: false,
+                }),
+                true,
+            ))
+        }
+
+        fn open_audio(&self, _: u64, _: u64, rate: u32) -> anyhow::Result<AudioStream> {
+            Ok(AudioStream::from_reader(
+                rate,
+                Box::new(std::io::Cursor::new(vec![0u8; 4096])),
+            ))
+        }
+    }
+
+    #[test]
+    fn reopening_audio_at_the_same_rate_keeps_the_queued_loop_track_seamless() {
+        let audio = SimulatedAudio::manual(48_000, Duration::from_millis(10));
+        let (_cmd_tx, cmd_rx) = channel();
+        let (ev_tx, _ev_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut pacer = Pacer::new(
+            Config {
+                column: (16, 16),
+                device_poll: Duration::from_secs(60),
+                ..Config::default()
+            },
+            Arc::new(DummyOpener),
+            Arc::new(audio.clone()),
+            cmd_rx,
+            ev_tx,
+        );
+        pacer.play_reel(1, None);
+        pacer.shown_any = true;
+        pacer.audio_pending = false;
+
+        // Adopt a pre-started loop pair at 48 kHz and confirm it is queued.
+        let loop_pair = Pair::start(
+            &DummyOpener,
+            OpenRequest {
+                reel: 1,
+                from: 0,
+                decode: (16, 16),
+                when: When::Ahead,
+                sound: Some(48_000),
+            },
+        )
+        .unwrap();
+        pacer.adopt(SpawnKind::Loop, 1, Ok(loop_pair));
+        assert!(pacer.sink.as_ref().unwrap().has_queued());
+
+        // Fail the audio stream and reopen at the same 48 kHz rate: the
+        // pre-started loop pair must still be queued on the replacement sink.
+        audio.fail_stream();
+        pacer.check_audio_output();
+        assert!(
+            pacer.sink.as_ref().unwrap().has_queued(),
+            "reopening at the same sample rate dropped the queued loop track"
+        );
+        pacer.shutdown();
+    }
+}

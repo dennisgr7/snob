@@ -262,6 +262,10 @@ impl System for Native {
         }
         cx.open_url(url);
     }
+
+    fn audio(&self) -> Arc<dyn super::audio::Audio> {
+        Arc::new(super::audio::NativeAudio)
+    }
 }
 
 #[cfg(test)]

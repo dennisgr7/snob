@@ -260,9 +260,10 @@ jobs:
           [target.'cfg(all())']
           rustflags = ['--remap-path-prefix=${{ github.workspace }}=/snob']
           EOF
-      # What GPUI links on Linux (`desktop.yml` has the same list, with what
-      # its tests add), plus what `packaging/ffmpeg/build.sh` builds with.
-      - name: What GPUI and ffmpeg need on Linux
+      # What GPUI and cpal link on Linux (`desktop.yml` has the same list,
+      # with what its tests add), plus what `packaging/ffmpeg/build.sh`
+      # builds with.
+      - name: What GPUI, cpal and ffmpeg need on Linux
         if: runner.os == 'Linux'
         env:
           TARGET: ${{ matrix.target }}
@@ -271,7 +272,7 @@ jobs:
           packages=(
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
             libxcb1-dev libx11-xcb-dev libfontconfig1-dev libfreetype6-dev
-            gcc libc6-dev make xz-utils
+            libasound2-dev gcc libc6-dev make xz-utils
           )
           if [ "$TARGET" = x86_64-unknown-linux-gnu ]; then
             packages+=(nasm)

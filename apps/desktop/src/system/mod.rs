@@ -12,11 +12,13 @@
 //! windows off the screen.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{App, Window, WindowBounds};
 use tokio::sync::mpsc;
 
+pub mod audio;
 #[cfg(all(feature = "testing", windows))]
 pub mod hidden;
 pub mod native;
@@ -191,6 +193,10 @@ pub trait System {
     fn zoom(&self, window: &mut Window) {
         window.zoom_window();
     }
+
+    /// Sound output for the Reels player (`audio::Audio`), handed to its
+    /// pacing thread.
+    fn audio(&self) -> Arc<dyn audio::Audio>;
 }
 
 /// Where Instagram shows `username`'s profile: none for what cannot be a

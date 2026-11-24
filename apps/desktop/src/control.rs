@@ -92,6 +92,10 @@ pub enum Said {
     ReduceTransparency(bool),
     TextScale(f32),
     Locale(String),
+    /// The default sound device changed (its new sample rate, or none).
+    AudioDeviceChanged(Option<u32>),
+    /// The active sound output stream failed.
+    AudioStreamError,
 }
 
 /// A control, as a screen reader is told it.
@@ -384,6 +388,8 @@ impl Driven {
                             system.change(|settings| settings.text_scale = scale);
                         }
                         Said::Locale(locale) => system.change(|settings| settings.locale = locale),
+                        Said::AudioDeviceChanged(rate) => system.change_audio_device(rate),
+                        Said::AudioStreamError => system.fail_audio_stream(),
                     }
                     Ok(())
                 }
@@ -510,6 +516,24 @@ mod tests {
                 r#"{"do":"system","say":{"woke":7200}}"#,
                 Request::System {
                     say: Said::Woke(7200),
+                },
+            ),
+            (
+                r#"{"do":"system","say":{"audio_device_changed":44100}}"#,
+                Request::System {
+                    say: Said::AudioDeviceChanged(Some(44_100)),
+                },
+            ),
+            (
+                r#"{"do":"system","say":{"audio_device_changed":null}}"#,
+                Request::System {
+                    say: Said::AudioDeviceChanged(None),
+                },
+            ),
+            (
+                r#"{"do":"system","say":"audio_stream_error"}"#,
+                Request::System {
+                    say: Said::AudioStreamError,
                 },
             ),
         ] {

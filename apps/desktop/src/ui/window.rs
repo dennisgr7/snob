@@ -113,6 +113,10 @@ pub fn open(
         // is the decoration.
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some(APP_ID.to_string()),
+        // GPUI's default 33.3 ms inactive cap pushed A/V sync to +8.17 ms
+        // median (+31.3 ms worst) against +1.65 ms without it (2026-11-22);
+        // low-power and thermal limits stay GPUI's.
+        inactive_frame_interval: None,
         ..Default::default()
     };
     let shows = Rc::clone(&system);
