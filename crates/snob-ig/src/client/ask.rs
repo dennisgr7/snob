@@ -81,8 +81,14 @@ impl IgClient {
 
         let asked = self.base.join(&ask.endpoint())?;
         let name = ask_name(&ask);
-        // What is timed is an answer of the API.
-        let timed = !write && !matches!(ask, Ask::Document { .. } | Ask::Asset { .. });
+        // What is timed is an answer of the API, and never the Reels
+        // section's: the slow-answer rule paces the lists, which the
+        // section's answers must neither lengthen nor shorten.
+        let timed = !write
+            && !matches!(
+                ask,
+                Ask::Document { .. } | Ask::Asset { .. } | Ask::Reels(_) | Ask::Played(_)
+            );
         tracing::debug!(url = %asked, ask = name, "asked of the page");
         let cap = match ask {
             Ask::Asset { .. } => super::media::PAGE_ASSET_BYTES as u64,

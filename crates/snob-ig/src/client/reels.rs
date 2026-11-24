@@ -223,6 +223,30 @@ mod tests {
         );
     }
 
+    /// The slow-answer rule paces the lists, so the section's answers are
+    /// never timed: they neither lengthen nor shorten a list's waits.
+    #[tokio::test]
+    async fn the_sections_answers_are_kept_out_of_the_slow_answer_rule() {
+        let timed = |body: &str| crate::client::page::PageResponse {
+            waited_ms: Some(40),
+            ..page_said(200, body)
+        };
+        let page = Scripted::building(move |_| Ok(timed(&page_of(&[31, 32, 33], "after-31"))));
+        let (client, _budget) = spending_client(Arc::clone(&page) as Arc<dyn Page>);
+        let first = client.clips_home("/").await.unwrap();
+        let cursor = first.end_cursor.clone().unwrap();
+        client
+            .clips_page(&cursor, &[first.items[0].served()], "/reels/DAbCdEfGh31/")
+            .await
+            .unwrap();
+        assert_eq!(page.asks().len(), 2);
+        assert!(
+            client.pacer().latest_answers().is_empty(),
+            "{:?}",
+            client.pacer().latest_answers()
+        );
+    }
+
     #[tokio::test]
     async fn nothing_of_the_section_is_sent_in_a_cooldown() {
         let page = answering();
