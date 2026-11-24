@@ -14,6 +14,13 @@
 //! answered is kept ([`PlayReport`]), snob's and the app's; the cold
 //! documents' apps send one too, for their first reel, as the web's would
 //! once its player started.
+//!
+//! **A reel's like and its undo** are judged as the recording of
+//! 2026-11-22 wrote them ([`like_wrong`]): the reel's own token, the
+//! document's count, the like alone naming its container, under the feed's
+//! route; each answered is kept ([`Like`]), and the reel stays liked for
+//! every later answer that names it. Their names, numbers and roots come
+//! through `snob_ig` (`crates/snob-core/tests/no_seen.rs`).
 
 use serde_json::{Value, json};
 use snob_ig::allowlist::Operation;
@@ -85,12 +92,40 @@ pub struct ClipsCall {
 }
 
 /// What the fake keeps of its feed: every call answered, and every play
-/// report, in order, and whether it pushes back on a report.
+/// report, in order, and whether it pushes back on a report; every like
+/// and unlike answered, the reels liked, the reels served as posts, how
+/// long a like's answer waits, and whether a like is pushed back on.
 #[derive(Debug, Default)]
 pub(crate) struct Clips {
     pub(crate) calls: Vec<ClipsCall>,
     pub(crate) reports: Vec<PlayReport>,
     pub(crate) push_back_on_reports: bool,
+    pub(crate) likes: Vec<Like>,
+    pub(crate) liked: std::collections::HashSet<u64>,
+    pub(crate) posts: std::collections::HashSet<usize>,
+    pub(crate) like_waits: Option<std::time::Duration>,
+    pub(crate) push_back_on_likes: bool,
+}
+
+/// One like or unlike the fake answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Like {
+    /// A like rather than its undo.
+    pub like: bool,
+    /// The reel, by its media pk as text.
+    pub media_id: String,
+    /// The actor it names (`actor_id`).
+    pub actor_id: String,
+    /// The document's count of mutations it carried.
+    pub client_mutation_id: String,
+    /// Its `container_module`, on a like alone.
+    pub container_module: Option<String>,
+    /// Sent by the app of a document rather than by snob.
+    pub apps: bool,
+    /// Its `__crn`.
+    pub route: Option<String>,
+    /// Its `Referer`.
+    pub referrer: String,
 }
 
 /// One play report the fake answered.
@@ -324,12 +359,76 @@ fn shown_in(list: &str) -> Vec<String> {
     ids.unwrap_or_default()
 }
 
+/// Why a like's or an unlike's variables are not what the web sent from the
+/// reels feed (2026-11-22), written out here: one `input` whose keys are
+/// `actor_id`, `client_mutation_id`, the like's `container_module`
+/// (`reels_tab`), `media_id` and `tracking_token`, in that order, compact,
+/// each a string; the actor the viewer's `av`, the count digits from 1, the
+/// media a reel of the feed and the token the one the fake served it with.
+/// `None` for any other operation.
+pub(crate) fn like_wrong(
+    operation: Operation,
+    variables: Option<&str>,
+    av: &str,
+) -> Option<String> {
+    let like = match operation.write() {
+        Some(mutation) if mutation.of_a_reel() => operation == Operation::LikeReel,
+        _ => return None,
+    };
+    let variables = variables.unwrap_or_default();
+    let wrong = |what: &str| {
+        Some(format!(
+            "{}'s {what}: {variables}",
+            operation.friendly_name()
+        ))
+    };
+    let parsed: Value = serde_json::from_str(variables).unwrap_or(Value::Null);
+    let input = parsed.get("input");
+    let text = |key: &str| {
+        input
+            .and_then(|input| input.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
+    let counted = text("client_mutation_id");
+    if counted.is_empty()
+        || counted.starts_with('0')
+        || !counted.bytes().all(|b| b.is_ascii_digit())
+    {
+        return wrong("count is not the document's");
+    }
+    let media = text("media_id");
+    let Some(n) = (0..REELS_IN_THE_FEED).find(|n| reel_pk(*n).to_string() == media) else {
+        return wrong("media is no reel of the feed");
+    };
+    let token = format!("fake-tracking-{}", reel_pk(n));
+    let container = if like {
+        r#","container_module":"reels_tab""#
+    } else {
+        ""
+    };
+    let expected = format!(
+        r#"{{"input":{{"actor_id":{},"client_mutation_id":{}{container},"media_id":{},"tracking_token":{}}}}}"#,
+        Value::from(av),
+        Value::from(counted),
+        Value::from(media),
+        Value::from(token),
+    );
+    (variables != expected)
+        .then(|| wrong("variables are not the web's"))
+        .flatten()
+}
+
 /// Why a call of the feed came under the wrong route: a next page goes
-/// under the feed's own, the container under the route of the page left.
+/// under the feed's own, the container under the route of the page left, a
+/// like and its undo under the feed's own.
 pub(crate) fn route_wrong(operation: Operation, route: Option<&str>) -> Option<String> {
     match operation {
         Operation::ClipsHomePage if route != Some(CLIPS_ROUTE) => {
             Some("a next page of reels off the feed's route".into())
+        }
+        Operation::LikeReel | Operation::UnlikeReel if route != Some(CLIPS_ROUTE) => {
+            Some("a like off the feed's route".into())
         }
         Operation::ClipsSeedMedia => {
             Some("the seed media query is read from a document, never sent".into())
@@ -339,6 +438,43 @@ pub(crate) fn route_wrong(operation: Operation, route: Option<&str>) -> Option<S
 }
 
 impl Clips {
+    /// Writes a like or an unlike down, and keeps the reel liked or not.
+    pub(crate) fn liked_now(
+        &mut self,
+        operation: Operation,
+        variables: &Value,
+        apps: bool,
+        route: Option<&str>,
+        referrer: &str,
+    ) {
+        let input = variables.get("input");
+        let text = |key: &str| {
+            input
+                .and_then(|input| input.get(key))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let like = operation == Operation::LikeReel;
+        let media_id = text("media_id").unwrap_or_default();
+        if let Ok(pk) = media_id.parse::<u64>() {
+            if like {
+                self.liked.insert(pk);
+            } else {
+                self.liked.remove(&pk);
+            }
+        }
+        self.likes.push(Like {
+            like,
+            media_id,
+            actor_id: text("actor_id").unwrap_or_default(),
+            client_mutation_id: text("client_mutation_id").unwrap_or_default(),
+            container_module: text("container_module"),
+            apps,
+            route: route.map(str::to_string),
+            referrer: referrer.to_string(),
+        });
+    }
+
     /// Writes `call` down.
     pub(crate) fn heard(
         &mut self,
@@ -368,6 +504,22 @@ impl Clips {
             referrer: referrer.to_string(),
         });
     }
+}
+
+/// A like's or an unlike's answer, as the web was answered (2026-11-22):
+/// the reel by its id and whether it is liked now.
+pub(crate) fn like_answer(operation: Operation, variables: &Value) -> Value {
+    let media = variables
+        .get("input")
+        .and_then(|input| input.get("media_id"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    json!({
+        "data": { operation.root_field(): {
+            "media": { "id": media, "has_liked": operation == Operation::LikeReel },
+        }},
+        "extensions": { "is_final": true },
+    })
 }
 
 /// The page `operation` asks for with `variables`: the first two reels, or
@@ -597,6 +749,31 @@ mod tests {
         assert_eq!(seed["data"]["xig_fetch_media"]["code"], code.as_str());
         assert!(document("/reels/notacode/", invented).is_none());
         assert!(document("/someone/", invented).is_none());
+    }
+
+    /// A like is judged as the web sent it: the reel's own token, a count
+    /// from 1, the like alone naming its container, under the feed's route.
+    #[test]
+    fn a_like_is_judged_as_the_web_sent_it() {
+        let pk = reel_pk(2);
+        let like = format!(
+            r#"{{"input":{{"actor_id":"9","client_mutation_id":"1","container_module":"reels_tab","media_id":"{pk}","tracking_token":"fake-tracking-{pk}"}}}}"#
+        );
+        let unlike = format!(
+            r#"{{"input":{{"actor_id":"9","client_mutation_id":"2","media_id":"{pk}","tracking_token":"fake-tracking-{pk}"}}}}"#
+        );
+        assert_eq!(like_wrong(Operation::LikeReel, Some(&like), "9"), None);
+        assert_eq!(like_wrong(Operation::UnlikeReel, Some(&unlike), "9"), None);
+        assert!(like_wrong(Operation::LikeReel, Some(&like), "8").is_some());
+        assert!(like_wrong(Operation::UnlikeReel, Some(&like), "9").is_some());
+        assert!(like_wrong(Operation::LikeReel, Some(&unlike), "9").is_some());
+        let other_token = like.replace(&format!("fake-tracking-{pk}"), "another");
+        assert!(like_wrong(Operation::LikeReel, Some(&other_token), "9").is_some());
+        let from_zero = like.replace(r#""client_mutation_id":"1""#, r#""client_mutation_id":"0""#);
+        assert!(like_wrong(Operation::LikeReel, Some(&from_zero), "9").is_some());
+        assert_eq!(like_wrong(Operation::Follow, Some("{}"), "9"), None);
+        assert!(route_wrong(Operation::LikeReel, Some("elsewhere")).is_some());
+        assert_eq!(route_wrong(Operation::UnlikeReel, Some(CLIPS_ROUTE)), None);
     }
 
     /// A play report's form, every value invented, of the `n`th reel.

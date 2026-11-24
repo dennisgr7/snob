@@ -72,8 +72,8 @@ pub fn run(
         // typed by the agent itself (`lib.rs`, `consent`), and the client's
         // own prompt before a tool runs is the one an agent cannot answer.
         ui::info(
-            "Keep snob_follow and snob_unfollow on \"ask\" in the client's tool permissions: \
-             snob cannot tell whether the yes it is handed came from you or from the agent.",
+            "Keep snob_follow, snob_unfollow, snob_like and snob_unlike on \"ask\" in the \
+             client's tool permissions: snob cannot tell whether the yes it is handed came from you or from the agent.",
         );
     }
     Ok(ExitCode::Ok)
@@ -238,8 +238,8 @@ fn remote(
     // The writes are the server's to offer (`--allow-writes` on its own
     // command line), so the advice is given whether or not it does.
     ui::info(
-        "If the server was started with --allow-writes, keep snob_follow and snob_unfollow on \
-         \"ask\" in the client's tool permissions: snob cannot tell whether the yes it is \
+        "If the server was started with --allow-writes, keep snob_follow, snob_unfollow, \
+         snob_like and snob_unlike on \"ask\" in the client's tool permissions: snob cannot tell whether the yes it is \
          handed came from you or from the agent.",
     );
     ExitCode::Ok

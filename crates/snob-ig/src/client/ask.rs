@@ -3,8 +3,9 @@
 //! A command names what it wants with a [`web::Ask`]; the process holding the
 //! browser builds the request from the page's values, and the client never
 //! sees a token. **The ask decides what is paid, never the caller**: what the
-//! tab answers from its document costs nothing, a write pays the write bucket
-//! and is not abandoned in flight, everything else is one read.
+//! tab answers from its document costs nothing, a follow or an unfollow pays
+//! the write bucket, a reel's like the person's pace, a write is not
+//! abandoned in flight, and everything else is one read.
 
 use std::collections::HashMap;
 
@@ -12,6 +13,7 @@ use snob_core::Pk;
 
 use crate::allowlist::{Operation, Rest};
 use crate::error::IgError;
+use crate::graphql::Mutation;
 use crate::model::web::{
     GraphUser, HighlightsTrayPage, HoverCard, ProfilePage, ReelsPage, RouteAnswer, StandalonePage,
 };
@@ -42,6 +44,10 @@ impl IgClient {
             return Err(cause.into());
         }
         let write = matches!(ask, Ask::Write { .. });
+        // Before anything is paid, as `post` refuses.
+        if write && !self.can_write() {
+            return Err(IgError::NoCsrfToken);
+        }
         match ask {
             Ask::Viewer | Ask::Tray => {
                 if self.pacer.cancel_token().is_canceled() {
@@ -57,13 +63,14 @@ impl IgClient {
                     return Err(IgError::Canceled);
                 }
             }
-            Ask::Write { .. } => {
-                // Before the budget is charged, as `post` refuses.
-                if !self.can_write() {
-                    return Err(IgError::NoCsrfToken);
-                }
-                self.pacer.clear_to_send_write().await?;
-            }
+            // A reel's like and its undo are the person's, pressed in the
+            // Reels section or typed: the person's pace, no write bucket
+            // ("Talking to Instagram", "Pace").
+            Ask::Write {
+                mutation: Mutation::LikeReel | Mutation::UnlikeReel,
+                ..
+            } => self.pacer.clear_for_the_person().await?,
+            Ask::Write { .. } => self.pacer.clear_to_send_write().await?,
             // The Reels section, its play reports included, is paced by the
             // person alone ("Talking to Instagram", "Pace"): a cooldown
             // stops it, nothing is charged.
@@ -119,6 +126,15 @@ impl IgClient {
             Told::Document { answer, bundles } => Told::Document {
                 answer: self.read_told(&asked, answer, write).await?,
                 bundles,
+            },
+            Told::Reel {
+                answer,
+                bundles,
+                seed,
+            } => Told::Reel {
+                answer: self.read_told(&asked, answer, write).await?,
+                bundles,
+                seed,
             },
             told @ (Told::Viewer(_) | Told::Tray(_) | Told::Asset(_)) => told,
         })

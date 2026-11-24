@@ -739,6 +739,55 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                         _ => home,
                     }
                 }
+                // From a reel's own document, by its seed, as a like by
+                // link is made.
+                Operation::LikeReel | Operation::UnlikeReel => {
+                    let mutation = op.write().expect("write mutation");
+                    let path = format!("/reels/{}/", snob_fake_ig::clips::reel_code(0));
+                    let told = tab
+                        .ask(call_on(server, Ask::Document { path: path.clone() }, "/"))
+                        .await
+                        .unwrap_or_else(|e| {
+                            panic!("{}: failed loading the reel: {e}", op.friendly_name())
+                        });
+                    let Told::Reel { seed, .. } = told else {
+                        panic!("{}: a reel's document told otherwise", op.friendly_name());
+                    };
+                    let seed = seed
+                        .as_deref()
+                        .and_then(snob_ig::model::clips::Seed::read)
+                        .expect("the reel's document preloads its reel");
+                    let container = if op == Operation::LikeReel {
+                        r#""container_module":"reels_tab","#
+                    } else {
+                        ""
+                    };
+                    let pk = seed.pk;
+                    let doc = ask_json(
+                        tab,
+                        server,
+                        Ask::Write {
+                            mutation,
+                            variables: format!(
+                                r#"{{"input":{{{container}"media_id":"{pk}","tracking_token":"fake-tracking-{pk}"}}}}"#
+                            ),
+                            doc_id: op.doc_id().into(),
+                            route: mutation.route().into(),
+                        },
+                        &path,
+                        op.friendly_name(),
+                    )
+                    .await;
+                    assert!(
+                        doc.get("data")
+                            .and_then(|d| d.get(op.root_field()))
+                            .is_some(),
+                        "{}: missing `data.{}` in fake like answer",
+                        op.friendly_name(),
+                        op.root_field()
+                    );
+                    doc
+                }
                 Operation::Follow | Operation::Unfollow => {
                     let mutation = op.write().expect("write mutation");
                     tab.ask(call_on(

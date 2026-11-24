@@ -147,6 +147,7 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
         Command::Status(args) => args.output.json,
         Command::Account(AccountCommand::List(args)) => args.output.json,
         Command::Follow(args) | Command::Unfollow(args) => args.output.json,
+        Command::Like(args) | Command::Unlike(args) => args.output.json,
         // It takes no format flag and answers in JSON down a pipe, the way
         // `commands::import::run` decides it.
         Command::Import(_) => document(None, None),
@@ -652,6 +653,18 @@ async fn dispatch(
             let verb = commands::follow::Verb::Unfollow;
             let secrets = session(&account);
             boxed(|| commands::follow::run(args, verb, secrets, &account)).await
+        }
+        Command::Like(args) => {
+            let account = required()?;
+            let verb = commands::like::Verb::Like;
+            let secrets = session(&account);
+            boxed(|| commands::like::run(args, verb, secrets, &account)).await
+        }
+        Command::Unlike(args) => {
+            let account = required()?;
+            let verb = commands::like::Verb::Unlike;
+            let secrets = session(&account);
+            boxed(|| commands::like::run(args, verb, secrets, &account)).await
         }
         Command::Watch(args) => {
             use snob_cli::cli::WatchCommand;

@@ -59,6 +59,9 @@ pub const DAILY_BURST_MS: i64 = 86_400_000;
 
 /// Sustained pace of **writes**: one follow or unfollow every fifteen
 /// minutes, paid on top of the pace and daily buckets every request pays.
+/// **The bucket is the follow's and the unfollow's**: a reel's like is the
+/// person's, pressed or typed, and pays none of the three (`snob_ig`'s
+/// `Pacer::clear_for_the_person`).
 ///
 /// Public field reports for 2026 put an established account at 100 to 150
 /// follow actions a day and a new one at 10 to 30, and agree that **what a
@@ -435,7 +438,8 @@ pub struct BudgetState {
     pub pace: BucketState,
     /// The daily bucket, which every request pays.
     pub daily: BucketState,
-    /// The write bucket, which a follow or an unfollow pays on top.
+    /// The write bucket, which a follow or an unfollow pays on top, and a
+    /// reel's like does not.
     pub writes: BucketState,
     /// When a write would go without a wait: the latest of the three buckets
     /// it pays.

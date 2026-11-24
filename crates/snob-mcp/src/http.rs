@@ -603,8 +603,8 @@ fn writes_warning(in_chat: ConfirmInChat) -> String {
          chat"
     };
     format!(
-        "with --allow-writes, whoever holds the key can call follow and unfollow and confirm \
-         them, {how}; keep the key to clients you trust."
+        "with --allow-writes, whoever holds the key can call follow, unfollow and like and \
+         confirm them, {how}; keep the key to clients you trust."
     )
 }
 
@@ -1186,7 +1186,9 @@ mod tests {
         ] {
             let said = writes_warning(in_chat);
             assert!(
-                said.contains("whoever holds the key can call follow and unfollow and confirm"),
+                said.contains(
+                    "whoever holds the key can call follow, unfollow and like and confirm"
+                ),
                 "{said}"
             );
             assert!(said.contains("a form it answers itself"), "{said}");

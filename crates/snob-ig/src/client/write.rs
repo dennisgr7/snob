@@ -1,21 +1,23 @@
-//! The follow and the unfollow, everything only a write needs, and the one
-//! report.
+//! The follow, the unfollow, a reel's like and its undo, everything only a
+//! write needs, and the one report.
 //!
 //! **The only file that writes** (see "the write regime" in `AGENTS.md`): a
-//! write leaves through [`IgClient::post`] without a browser, or as a
-//! [`web::Ask::Write`] asked of the page, and takes a [`graphql::Mutation`],
-//! never a path, so a third write is a compile error. **And the only one
-//! that reports**: a reel's play start leaves through [`IgClient::report`]
-//! alone, as a [`web::Ask::Played`] asked of the reels tab, and takes a
-//! [`graphql::Report`] and a reel a clips answer served, never a path or a
-//! pk.
+//! follow or an unfollow leaves through [`IgClient::post`] without a
+//! browser, or as a [`web::Ask::Write`] asked of the page; a like as one
+//! asked of the reels tab alone ([`IgClient::like_from_the_page`]). Each
+//! takes a [`graphql::Mutation`], never a path, so a fourth write is a
+//! compile error. **And the only one that reports**: a reel's play start
+//! leaves through [`IgClient::report`] alone, as a [`web::Ask::Played`]
+//! asked of the reels tab, and takes a [`graphql::Report`] and a reel a
+//! clips answer served, never a path or a pk.
 
 use serde::de::DeserializeOwned;
 use snob_core::Pk;
 
+use crate::allowlist::Operation;
 use crate::error::IgError;
 use crate::graphql;
-use crate::model::clips::ServedReel;
+use crate::model::clips::{self, LikedReel, Seed, ServedReel};
 use crate::model::comet;
 use crate::model::{FriendshipResult, FriendshipStatus};
 use crate::page_values::PageValues;
@@ -47,8 +49,8 @@ fn worth_rediscovering(error: &IgError) -> bool {
 
 impl IgClient {
     /// **The only function in this workspace that sends anything other than a
-    /// GET to Instagram without a browser.** From the page,
-    /// [`IgClient::ask_page`] keeps the same promises for a
+    /// GET to Instagram without a browser**, a follow or an unfollow. From
+    /// the page, [`IgClient::ask_page`] keeps the same promises for a
     /// [`web::Ask::Write`], and this refuses to send.
     ///
     /// - **It pays the write budget**, before it sends.
@@ -158,11 +160,11 @@ impl IgClient {
     /// `bundles` are the ones the page the write is made from names, in its
     /// order. **Only those [`graphql::is_bundle`] takes are opened**, so a
     /// list that crossed the owner's socket cannot point the walk elsewhere.
-    async fn doc_id_for(
+    async fn doc_id_for<D: graphql::DocIds + ?Sized>(
         &self,
         mutation: graphql::Mutation,
         bundles: &[String],
-        ids: &dyn graphql::DocIds,
+        ids: &D,
     ) -> Result<String, IgError> {
         /// Instagram's largest bundle is around five megabytes.
         const MAX_BUNDLE_BYTES: usize = 12 * 1024 * 1024;
@@ -210,6 +212,13 @@ impl IgClient {
         if !self.can_write() {
             return Err(IgError::NoCsrfToken);
         }
+        // A reel's like is made from the reels tab alone.
+        if mutation.of_a_reel() {
+            return Err(IgError::NotAllowed(format!(
+                "POST {} made to an account",
+                mutation.path()
+            )));
+        }
 
         let referer = if username.is_empty() {
             String::new()
@@ -235,8 +244,9 @@ impl IgClient {
 
         let doc_id = Self::known_doc_id(mutation, ids);
         let bundles = graphql::bundles_in(&html);
-        self.rediscovering(mutation, doc_id, &bundles, ids, async |doc_id: &str| {
-            self.mutate(mutation, &tokens, doc_id, pk, &referer).await
+        let (tokens, referer) = (&tokens, referer.as_str());
+        self.rediscovering(mutation, doc_id, &bundles, ids, |doc_id| async move {
+            self.mutate(mutation, tokens, &doc_id, pk, referer).await
         })
         .await
     }
@@ -268,8 +278,8 @@ impl IgClient {
         }
 
         let doc_id = Self::known_doc_id(mutation, ids);
-        self.rediscovering(mutation, doc_id, &bundles, ids, async |doc_id: &str| {
-            self.write_asked(mutation, pk, doc_id, path).await
+        self.rediscovering(mutation, doc_id, &bundles, ids, |doc_id| async move {
+            self.write_asked(mutation, pk, &doc_id, path).await
         })
         .await
     }
@@ -282,11 +292,13 @@ impl IgClient {
         doc_id: &str,
         referrer: &str,
     ) -> Result<FriendshipStatus, IgError> {
+        let variables = graphql::variables(mutation, graphql::Target::Account(pk))
+            .ok_or_else(|| IgError::NotAllowed(format!("POST {}", mutation.path())))?;
         let ask = web::Ask::Write {
             mutation,
-            variables: graphql::variables(pk),
+            variables,
             doc_id: doc_id.into(),
-            route: graphql::PROFILE_ROUTE.into(),
+            route: mutation.route().into(),
         };
         let endpoint = ask.endpoint();
         let web::Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
@@ -294,6 +306,93 @@ impl IgClient {
         };
         let answer: FriendshipResult = self.decode(&answered(&endpoint, answer))?;
         Ok(answer.status())
+    }
+
+    /// The first half of a like by link: the reels tab loads the reel's own
+    /// document, `/reels/<code>/` (one paid read, as any document is), and
+    /// hands back the reel it preloads and the bundles it names; its HTML
+    /// stays in the tab. **A `code` no reel's address spells is refused with
+    /// nothing sent.**
+    pub async fn reel_by_link(&self, code: &str) -> Result<ReelDocument, IgError> {
+        let path = format!("{}{code}/", crate::allowlist::REELS);
+        if !web::reels_address(&path) {
+            return Err(IgError::NotAllowed(format!(
+                "a navigation to {}",
+                path.escape_debug()
+            )));
+        }
+        let ask = web::Ask::Document { path };
+        let endpoint = ask.endpoint();
+        let web::Told::Reel {
+            answer,
+            bundles,
+            seed,
+        } = self.ask_page(ask, "").await?
+        else {
+            return Err(told_otherwise("a reel's document"));
+        };
+        let answer = answered(&endpoint, answer);
+        if !answer.is_success() {
+            return Err(self.refuse(&answer));
+        }
+        Ok(ReelDocument {
+            seed: seed.as_deref().and_then(Seed::read),
+            bundles,
+        })
+    }
+
+    /// A reel's like (`wanted`) or its undo, asked of the reels tab at
+    /// `referrer`, the reel's `/reels/<code>/`, on the document that served
+    /// `reel`; whether the reel is liked, as the answer says. **A write**:
+    /// refused without a CSRF token, not abandoned once in flight, sent with
+    /// `Origin` and following no redirect. **Paid as the person's pace**
+    /// ([`IgClient::ask_page`]): no write bucket and no profile document.
+    /// Sent once more under a number rediscovered in `bundles`, the
+    /// document's, only when the first answer says it did not happen.
+    pub async fn like_from_the_page<D: graphql::DocIds + ?Sized>(
+        &self,
+        reel: &LikedReel,
+        wanted: bool,
+        referrer: &str,
+        bundles: &[String],
+        ids: &D,
+    ) -> Result<bool, IgError> {
+        let mutation = if wanted {
+            graphql::Mutation::LikeReel
+        } else {
+            graphql::Mutation::UnlikeReel
+        };
+        let doc_id = Self::known_doc_id(mutation, ids);
+        self.rediscovering(mutation, doc_id, bundles, ids, |doc_id| async move {
+            self.like_asked(mutation, reel, &doc_id, referrer).await
+        })
+        .await
+    }
+
+    /// One attempt at a like or its undo from the reels tab.
+    async fn like_asked(
+        &self,
+        mutation: graphql::Mutation,
+        reel: &LikedReel,
+        doc_id: &str,
+        referrer: &str,
+    ) -> Result<bool, IgError> {
+        let variables = graphql::variables(mutation, graphql::Target::Reel(reel))
+            .ok_or_else(|| IgError::NotAllowed(format!("POST {}", mutation.path())))?;
+        let ask = web::Ask::Write {
+            mutation,
+            variables,
+            doc_id: doc_id.into(),
+            route: mutation.route().into(),
+        };
+        let endpoint = ask.endpoint();
+        let web::Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
+            return Err(told_otherwise("a like"));
+        };
+        let answer: serde_json::Value = self.decode(&answered(&endpoint, answer))?;
+        let root = Operation::of_write(mutation).root_field();
+        clips::liked_in(&answer, root, reel.pk())
+            .ok_or_else(|| IgError::Decode("a like's answer that says nothing of its reel".into()))
     }
 
     /// Tells Instagram the desktop app's Reels viewer started playing
@@ -336,7 +435,7 @@ impl IgClient {
     }
 
     /// The `doc_id` a mutation is sent under first: the one found last, or the seed.
-    fn known_doc_id(mutation: graphql::Mutation, ids: &dyn graphql::DocIds) -> String {
+    fn known_doc_id<D: graphql::DocIds + ?Sized>(mutation: graphql::Mutation, ids: &D) -> String {
         ids.get(mutation.friendly_name())
             .unwrap_or_else(|| mutation.seed_doc_id().to_string())
     }
@@ -345,15 +444,19 @@ impl IgClient {
     /// the first answer says the write did not happen
     /// ([`worth_rediscovering`]) and the walk found a different id. The
     /// original error is what the user hears otherwise.
-    async fn rediscovering(
+    async fn rediscovering<T, D, Sent>(
         &self,
         mutation: graphql::Mutation,
         doc_id: String,
         bundles: &[String],
-        ids: &dyn graphql::DocIds,
-        send: impl AsyncFn(&str) -> Result<FriendshipStatus, IgError>,
-    ) -> Result<FriendshipStatus, IgError> {
-        match send(&doc_id).await {
+        ids: &D,
+        send: impl Fn(String) -> Sent,
+    ) -> Result<T, IgError>
+    where
+        D: graphql::DocIds + ?Sized,
+        Sent: Future<Output = Result<T, IgError>>,
+    {
+        match send(doc_id.clone()).await {
             Ok(status) => Ok(status),
             Err(first) if worth_rediscovering(&first) => {
                 let Ok(found) = self.doc_id_for(mutation, bundles, ids).await else {
@@ -366,7 +469,7 @@ impl IgClient {
                     name = mutation.friendly_name(),
                     "the stored identifier was stale; trying the new one"
                 );
-                send(&found).await
+                send(found).await
             }
             Err(other) => Err(other),
         }
@@ -381,7 +484,8 @@ impl IgClient {
         pk: Pk,
         referer: &str,
     ) -> Result<FriendshipStatus, IgError> {
-        let body = graphql::mutation_body(tokens, mutation, doc_id, pk);
+        let body = graphql::mutation_body(tokens, mutation, doc_id, pk)
+            .ok_or_else(|| IgError::NotAllowed(format!("POST {}", mutation.path())))?;
         let form: Vec<(&str, &str)> = body.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
 
         let answer: FriendshipResult = self
@@ -397,6 +501,15 @@ impl IgClient {
             .await?;
         Ok(answer.status())
     }
+}
+
+/// A reel's own document, as the reels tab loaded it for a like by link.
+#[derive(Debug, Clone)]
+pub struct ReelDocument {
+    /// The reel it preloads; `None` when it preloads none that reads.
+    pub seed: Option<Seed>,
+    /// The bundles it names, where a like's number is looked for again.
+    pub bundles: Vec<String>,
 }
 
 #[cfg(test)]
@@ -1115,7 +1228,11 @@ mod tests {
             asks[1].ask,
             web::Ask::Write {
                 mutation: graphql::Mutation::Follow,
-                variables: graphql::variables(Pk::new(7)),
+                variables: graphql::variables(
+                    graphql::Mutation::Follow,
+                    graphql::Target::Account(Pk::new(7))
+                )
+                .expect("a follow's variables"),
                 doc_id: "11111111111111111".into(),
                 route: graphql::PROFILE_ROUTE.into(),
             }

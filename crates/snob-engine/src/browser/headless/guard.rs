@@ -1512,6 +1512,88 @@ mod tests {
         assert!(fails(&judged(Some(ACCOUNT_FRAME))));
     }
 
+    /// A like of the reel `media_id` as the reels tab sends it, every value
+    /// invented.
+    fn like_form(media_id: &str) -> String {
+        let like = Operation::LikeReel;
+        let half = format!(
+            r#"{{"input":{{"container_module":"reels_tab","media_id":"{media_id}","tracking_token":"invented-token"}}}}"#
+        );
+        let variables = snob_ig::graphql::with_the_actor(
+            snob_ig::graphql::Mutation::LikeReel,
+            &half,
+            "17841400000000001",
+            1,
+        )
+        .expect("a like's half");
+        url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("av", "17841400000000001"),
+                ("fb_dtsg", "relay:token"),
+                ("__crn", snob_ig::graphql::CLIPS_ROUTE),
+                ("fb_api_req_friendly_name", like.friendly_name()),
+                ("variables", variables.as_str()),
+                ("doc_id", like.doc_id()),
+            ])
+            .finish()
+    }
+
+    /// A like armed for one reel goes on once, for that reel, from the
+    /// reels tab: the like of another reel while it is armed, the same
+    /// like from the account's tab, a second time, or once the fetch has
+    /// answered fails, and so does the app's own like of either.
+    #[test]
+    fn a_like_armed_for_one_reel_does_not_carry_another() {
+        let like = Operation::LikeReel;
+        let (request, armed_for) = posted_as(
+            like.path(),
+            Some(like.friendly_name()),
+            &like_form("3100000000000000011"),
+        );
+        let (_, another) = posted_as(
+            like.path(),
+            Some(like.friendly_name()),
+            &like_form("3100000000000000012"),
+        );
+        let found = Rediscovered::default();
+        let armed = Arc::new(Armed::default());
+        let judged = |params: &Value, frame: &str| {
+            super::judge(&from_frame(params.clone(), frame), &found, &armed)
+        };
+
+        for params in [&armed_for, &another] {
+            for frame in [ACCOUNT_FRAME, REELS_FRAME] {
+                assert!(fails(&judged(params, frame)), "the app's own, from {frame}");
+            }
+        }
+        let expecting = armed.expect_from(&request, Tab::Reels, Some(REELS_FRAME));
+        assert!(fails(&judged(&another, REELS_FRAME)), "another reel's like");
+        assert!(
+            fails(&judged(&armed_for, ACCOUNT_FRAME)),
+            "from the account's tab"
+        );
+        assert_eq!(
+            judged(&armed_for, REELS_FRAME),
+            Paused::Continue,
+            "the like armed"
+        );
+        assert!(fails(&judged(&armed_for, REELS_FRAME)), "spent");
+        assert!(fails(&judged(&another, REELS_FRAME)), "another, once spent");
+        drop(expecting);
+
+        let expecting = armed.expect_from(&request, Tab::Reels, Some(REELS_FRAME));
+        drop(expecting);
+        assert!(
+            fails(&judged(&armed_for, REELS_FRAME)),
+            "the fetch answered without it"
+        );
+
+        // Armed for the account's tab, a like is held to that tab's rules,
+        // which never let one out.
+        let _expecting = armed.expect_from(&request, Tab::Account, Some(ACCOUNT_FRAME));
+        assert!(fails(&judged(&armed_for, ACCOUNT_FRAME)));
+    }
+
     /// Unarmed, a play report fails as every event does, whatever its
     /// method and kind; armed for another form, or held to the allowlist
     /// as some other report, it fails too.

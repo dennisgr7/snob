@@ -165,8 +165,8 @@ pub fn write_cap_reached(writes: u32, free_at: snob_core::EpochMs) -> anyhow::Er
     ExitError::new(
         ExitCode::Error,
         format!(
-            "agents made {writes} follows and unfollows through snob mcp in the last 24 \
-             hours, as many as it allows in a day; nothing was sent"
+            "agents made {writes} writes (follows, unfollows and likes) through snob mcp \
+             in the last 24 hours, as many as it allows in a day; nothing was sent"
         ),
     )
     // A token a program tells this refusal apart by: the MCP server hands
@@ -176,15 +176,15 @@ pub fn write_cap_reached(writes: u32, free_at: snob_core::EpochMs) -> anyhow::Er
     // local time with no zone, and an agent over a tunnel may be in another.
     .with_retry_at(free_at)
     .with_hint(format!(
-        "the next is allowed {}; the person can still follow and unfollow in their own \
-         terminal, or start the server with a higher --max-writes-per-day",
+        "the next is allowed {}; the person can still follow, unfollow and like in their \
+         own terminal, or start the server with a higher --max-writes-per-day",
         snob_engine::sentences::stored_on(free_at.to_epoch_not_before())
     ))
     .into()
 }
 
 /// The half of a check made before `snob mcp` asks the person for a yes
-/// (`--check-ahead`: `follow`, `likers`) that every such call shares, **sending
+/// (`--check-ahead`: `follow`, `like`, `likers`) that every such call shares, **sending
 /// nothing and writing nothing**: the session stored, this account's own and
 /// not one this computer signed out of (`owner::signed_out`), and nothing else
 /// of the account's using it on Instagram, neither a job walking a list nor a
@@ -342,7 +342,8 @@ pub fn refuse_during_cooldown(app: &App, doing: &str) -> Result<()> {
 }
 
 /// The refusal [`refuse_during_cooldown`] gives, for `held`: also what
-/// `follow --check-ahead` answers, which has the budget's state and no `App`.
+/// `follow --check-ahead` and `like --check-ahead` answer, which have the
+/// budget's state and no `App`.
 pub fn in_cooldown(held: &snob_engine::app::Held, doing: &str) -> anyhow::Error {
     snob_engine::sentences::refuse_held(held, doing)
 }

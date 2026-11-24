@@ -29,7 +29,7 @@ use crate::IG_APP_ID;
 use crate::allowlist::{self, Family, Operation, Rediscovered, Rest};
 use crate::client::page::{Method, PageRequest, PageResponse, Tab};
 use crate::client_hints::ASBD_ID;
-use crate::graphql::{CLIPS_ROUTE, Mutation, PROFILE_ROUTE, jazoest};
+use crate::graphql::{self, CLIPS_ROUTE, Mutation, PROFILE_ROUTE, jazoest};
 use crate::model::clips::{Cursor, ServedReel};
 use crate::model::web::RouteAnswer;
 use crate::page_values::{PageValues, Site, Viewer};
@@ -70,8 +70,10 @@ pub enum Ask {
     /// The pk behind a name: the route definitions, or the profile document
     /// when the app has made no route call to copy.
     Pk { name: String },
-    /// The tab loads `path`, the home page or a profile. The answer carries
-    /// the document's bundles, never its HTML: the first half of a write.
+    /// The tab loads `path`, the home page or a profile, or from the reels
+    /// tab a reel's own document (`/reels/<code>/`). The answer carries the
+    /// document's bundles, never its HTML: the first half of a write; a
+    /// reel's, the reel it preloads too ([`Told::Reel`]).
     Document { path: String },
     /// A read of the registry's. A write here is refused.
     Query {
@@ -87,8 +89,11 @@ pub enum Ask {
     Navigation { route: String },
     /// `friendships/show_many` for the accounts a list page just listed. A read.
     Statuses { pks: Vec<Pk> },
-    /// One of the two writes, under the `doc_id` found for it, right after
-    /// the [`Ask::Document`] of the profile it is made from.
+    /// One of the three writes, under the `doc_id` found for it: a follow or
+    /// an unfollow right after the [`Ask::Document`] of the profile it is
+    /// made from; a reel's like or its undo from the reels tab, at the reel's
+    /// address, on the document that served it (a reel's document, or the
+    /// feed's).
     Write {
         mutation: Mutation,
         variables: String,
@@ -391,13 +396,35 @@ impl Ask {
         }
     }
 
-    /// Which tab asks it: the Reels section's calls the reels tab, everything
-    /// else the account's.
+    /// Which tab asks it: the Reels section's calls, a reel's like and its
+    /// undo, and a reel's document the reels tab, everything else the
+    /// account's.
     pub fn tab(&self) -> Tab {
         match self {
             Self::Reels(_) | Self::Played(_) => Tab::Reels,
+            Self::Write { mutation, .. } if mutation.of_a_reel() => Tab::Reels,
+            Self::Document { path } if reels_address(path) => Tab::Reels,
             _ => Tab::Account,
         }
+    }
+
+    /// The reel a like or its undo names, from its asked half; `None` for
+    /// any other ask.
+    pub fn liked(&self) -> Option<MediaPk> {
+        let Self::Write {
+            mutation,
+            variables,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if !mutation.of_a_reel() {
+            return None;
+        }
+        let variables: serde_json::Value = serde_json::from_str(variables).ok()?;
+        let id = variables.get("input")?.get("media_id")?.as_str()?;
+        id.parse().ok().map(MediaPk::new)
     }
 }
 
@@ -431,6 +458,15 @@ pub enum Told {
     Document {
         answer: PageResponse,
         bundles: Vec<String>,
+    },
+    /// A reel's document, loaded by the reels tab, without its body: the
+    /// bundles it names, and the `result` of its seed preloader, the reel
+    /// it preloads (`model::clips::Seed`), as text; `None` when it holds
+    /// none.
+    Reel {
+        answer: PageResponse,
+        bundles: Vec<String>,
+        seed: Option<String>,
     },
     /// **The body is base64**; a file past the cap is `too_large`, with none.
     Asset(PageResponse),
@@ -667,6 +703,9 @@ pub struct AppCalls {
     comet: Option<Vec<(String, Option<String>)>>,
     /// One past the highest `__req` the app has sent, or snob has taken.
     next_req: u32,
+    /// The mutations built on the document: a like's `client_mutation_id`
+    /// is the next (from 1, the recording of 2026-11-22).
+    mutations: u32,
     /// The first `__req` snob took on this document.
     first_taken: Option<u32>,
     /// Whether the app has sent a call that names its route (`__crn`). Its
@@ -958,6 +997,33 @@ impl<'a> Context<'a> {
                     .map(|(name, value)| (name.as_str(), value.as_str()))
                     .collect();
                 Ok(self.rest_get(*read, &query, referrer))
+            }
+            Ask::Write {
+                mutation,
+                variables,
+                doc_id,
+                route,
+            } if mutation.of_a_reel() => {
+                // The page's actor and the document's next count, which only
+                // the page knows; the count is taken once the call is built.
+                let viewer = self.page.viewer.as_ref();
+                let actor = viewer.map(|viewer| viewer.fbid.as_str()).unwrap_or("");
+                let counted = self.app.mutations.saturating_add(1);
+                let Some(variables) = graphql::with_the_actor(*mutation, variables, actor, counted)
+                else {
+                    return Err(Unbuilt::NotAllowed(format!("POST {}", mutation.path())));
+                };
+                let built = self.relay(
+                    Operation::of_write(*mutation),
+                    &variables,
+                    Some(route),
+                    referrer,
+                    Some(doc_id),
+                );
+                if built.is_ok() {
+                    self.app.mutations = counted;
+                }
+                built
             }
             Ask::Write {
                 mutation,
@@ -2326,12 +2392,12 @@ mod tests {
         let (page, mut app) = (page(), app());
         let mut context = context(&page, &mut app);
         let mut built = Vec::new();
-        // The feed's are the reels tab's, held to their variables
-        // (`the_feeds_calls_are_built_as_the_app_sends_them`).
-        for operation in Operation::ALL
-            .into_iter()
-            .filter(|op| !op.armed_only() && !op.preloaded_only())
-        {
+        // The feed's and the like's are the reels tab's, held to their
+        // variables (`the_feeds_calls_are_built_as_the_app_sends_them`,
+        // `a_like_is_built_as_the_web_sends_it`).
+        for operation in Operation::ALL.into_iter().filter(|op| {
+            !op.armed_only() && !op.preloaded_only() && !op.write().is_some_and(Mutation::of_a_reel)
+        }) {
             built.push(
                 context
                     .relay(operation, BY_PK, None, "/someone/", None)
@@ -3353,6 +3419,128 @@ mod tests {
             referrer: referrer.into(),
             ..call(ask)
         }
+    }
+
+    /// A reel served with an invented tracking token, as a like names it.
+    fn liked_reel() -> crate::model::clips::LikedReel {
+        crate::model::clips::Connection::read(concat!(
+            r#"{"data":{"xdt_api__v1__clips__home__connection_v2":{"edges":["#,
+            r#"{"node":{"media":{"pk":"3100000000000000011","code":"DAbCdEfGhIj","product_type":"clips","organic_tracking_token":"invented-token"}}}"#,
+            r#"],"page_info":{"end_cursor":"c","has_next_page":true}}}}"#
+        ))
+        .unwrap()
+        .items[0]
+        .liked()
+        .unwrap()
+    }
+
+    /// The like's ask, as `IgClient::like_from_the_page` makes it.
+    fn like_ask(mutation: Mutation) -> Ask {
+        let reel = liked_reel();
+        Ask::Write {
+            mutation,
+            variables: graphql::variables(mutation, graphql::Target::Reel(&reel)).unwrap(),
+            doc_id: mutation.seed_doc_id().into(),
+            route: mutation.route().into(),
+        }
+    }
+
+    /// A like and its undo go out from the reel's address under the reels
+    /// feed's route, as the web's "for you" sends them: the page's actor,
+    /// the document's count of mutations from 1, the like alone naming its
+    /// container, and the reels tab's alone.
+    #[test]
+    fn a_like_is_built_as_the_web_sends_it() {
+        let (page, mut app) = (page(), app());
+        let from = "/reels/DAbCdEfGhIj/";
+        let mut built = Vec::new();
+        for mutation in [Mutation::LikeReel, Mutation::UnlikeReel] {
+            let call = reels_call(like_ask(mutation), from);
+            assert_eq!(call.ask.tab(), Tab::Reels);
+            assert_eq!(
+                call.ask.liked(),
+                Some(MediaPk::new(3_100_000_000_000_000_011))
+            );
+            let request = build_call(&call, &page, &mut app, VIEWER, &Seen::default()).unwrap();
+            assert_eq!(
+                field_of(&request, "fb_api_req_friendly_name").as_deref(),
+                Some(mutation.friendly_name())
+            );
+            assert_eq!(
+                field_of(&request, "doc_id").as_deref(),
+                Some(mutation.seed_doc_id())
+            );
+            assert_eq!(field_of(&request, "__crn").as_deref(), Some(CLIPS_ROUTE));
+            assert_eq!(
+                field_of(&request, "av").as_deref(),
+                Some("17841400000000001")
+            );
+            assert_eq!(request.referrer, format!("{ORIGIN}{from}"));
+            let found = Rediscovered::default();
+            assert_eq!(allowlist::refused_from(Tab::Reels, &request, &found), None);
+            assert!(allowlist::refused_from(Tab::Account, &request, &found).is_some());
+            built.push(variables_of(&request));
+        }
+        assert_eq!(
+            built,
+            [
+                r#"{"input":{"actor_id":"17841400000000001","client_mutation_id":"1","container_module":"reels_tab","media_id":"3100000000000000011","tracking_token":"invented-token"}}"#,
+                r#"{"input":{"actor_id":"17841400000000001","client_mutation_id":"2","media_id":"3100000000000000011","tracking_token":"invented-token"}}"#,
+            ]
+        );
+        // Another document counts from 1 again.
+        let mut fresh = fixtures::app();
+        let again = build_call(
+            &reels_call(like_ask(Mutation::LikeReel), from),
+            &page,
+            &mut fresh,
+            VIEWER,
+            &Seen::default(),
+        )
+        .unwrap();
+        assert!(variables_of(&again).contains(r#""client_mutation_id":"1""#));
+    }
+
+    /// A like is asked in its asked half's form under its own route alone:
+    /// a half naming an actor, another key, the unlike's half for a like or
+    /// a follow's route is refused where the intent is checked, nothing
+    /// built and no count taken.
+    #[test]
+    fn a_like_asked_otherwise_is_refused_before_it_is_built() {
+        let (page, mut app) = (page(), app());
+        let half = |mutation| match like_ask(mutation) {
+            Ask::Write { variables, .. } => variables,
+            _ => unreachable!(),
+        };
+        let asked = |mutation, variables: String, route: &str| Ask::Write {
+            mutation,
+            variables,
+            doc_id: Mutation::LikeReel.seed_doc_id().into(),
+            route: route.into(),
+        };
+        let whole =
+            graphql::with_the_actor(Mutation::LikeReel, &half(Mutation::LikeReel), "1", 1).unwrap();
+        for refused in [
+            asked(Mutation::LikeReel, whole, CLIPS_ROUTE),
+            asked(Mutation::LikeReel, half(Mutation::UnlikeReel), CLIPS_ROUTE),
+            asked(Mutation::UnlikeReel, half(Mutation::LikeReel), CLIPS_ROUTE),
+            asked(Mutation::LikeReel, half(Mutation::LikeReel), PROFILE_ROUTE),
+            asked(
+                Mutation::LikeReel,
+                half(Mutation::LikeReel).replace(r#""media_id""#, r#""extra":"1","media_id""#),
+                CLIPS_ROUTE,
+            ),
+            asked(
+                Mutation::LikeReel,
+                r#"{"target_user_id":"7"}"#.into(),
+                CLIPS_ROUTE,
+            ),
+        ] {
+            assert!(allowlist::refused_ask(&refused).is_some(), "{refused:?}");
+            let call = reels_call(refused, "/reels/DAbCdEfGhIj/");
+            assert!(build_call(&call, &page, &mut app, VIEWER, &Seen::default()).is_err());
+        }
+        assert_eq!(app.mutations, 0, "no count taken");
     }
 
     /// The feed's container goes out from the page being left with the

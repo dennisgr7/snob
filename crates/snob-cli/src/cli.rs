@@ -364,7 +364,8 @@ macro_rules! mcp_after_help {
                       between two stored captures of one, profiles, posts, stories and \
                       highlights, with a small picture of each for an agent that asks to \
                       look; \
-                      with --allow-writes, follow and unfollow too; with --downloads-dir, \
+                      with --allow-writes, follow, unfollow and a reel's like too; with \
+                      --downloads-dir, \
                       saving a post's photos and videos into that directory, under names \
                       snob gives them. Each write, and walking \
                       another account's lists, runs only after a yes for that one call, \
@@ -395,8 +396,9 @@ macro_rules! mcp_after_help {
                       --max-wait when it is given.\n\n\
                       What runs on a yes is recorded in the account's database before its \
                       first request, and \"snob status --agents\" lists the last 24 hours. \
-                      Agents may make --max-writes-per-day follows and unfollows on the \
-                      account in any 24 hours (ten when not given, at most 99), attempts \
+                      Agents may make --max-writes-per-day writes (follows, unfollows and \
+                      likes) on the account in any 24 hours (ten when not given, at most \
+                      99), attempts \
                       counted; past that the call is refused and nothing is sent. What you \
                       type in a terminal is neither recorded nor counted.\n\n\
                       After upgrading snob, restart the server (reconnect it in the client): \
@@ -446,7 +448,8 @@ pub enum Command {
                       current one without being migrated. With no section named, all of \
                       them; --budget, --cooldown, --session, --lists, --watch, --agents and \
                       --jobs narrow it to those. --agents is what agents were told yes to \
-                      through \"snob mcp\" in the last 24 hours: each follow, unfollow and walk \
+                      through \"snob mcp\" in the last 24 hours: each follow, unfollow, like \
+                      and walk \
                       of another account's lists, how the yes was given and through which \
                       client. --jobs is the walks an agent left running as jobs (\"snob \
                       jobs\").\n\n\
@@ -689,6 +692,28 @@ pub enum Command {
                       --csrftoken\" adds."
     )]
     Unfollow(FollowArgs),
+
+    /// Like a reel
+    #[command(
+        after_help = "One reel per run, named by its link (instagram.com/reel/<code>/) or its \
+                      code. A post's link is refused, and so is an item whose page says it \
+                      is not a reel: snob likes reels alone. The reel's own page is read \
+                      first, one request, then the like goes out from snob's browser, never \
+                      without one, and waits for no write budget, as a like pressed in the \
+                      app does; a cooldown refuses it. Its author is notified, as by any \
+                      like."
+    )]
+    Like(LikeArgs),
+
+    /// Take back your like of a reel
+    #[command(
+        after_help = "One reel per run, named by its link (instagram.com/reel/<code>/) or its \
+                      code. A post's link is refused, and so is an item whose page says it \
+                      is not a reel. The reel's own page is read first, one request, then \
+                      the undo goes out from snob's browser, never without one; a cooldown \
+                      refuses it."
+    )]
+    Unlike(LikeArgs),
 
     /// Track an account over time and report what changed
     #[command(
@@ -2703,6 +2728,55 @@ pub struct FollowArgs {
     // (`follow::check_ahead`). With `--mcp-write-cap`, the cap it counts.
     #[arg(long, hide = true, conflicts_with = "confirmed_via")]
     pub check_ahead: bool,
+}
+
+#[derive(Args, Debug)]
+// What `--mcp-write-cap` needs beside it, as `FollowArgs`'s.
+#[command(group(
+    clap::ArgGroup::new("vouched")
+        .args(["confirmed_via", "check_ahead"])
+        .multiple(true)
+))]
+pub struct LikeArgs {
+    /// The one reel: its link (instagram.com/reel/<code>/) or its code
+    #[arg(value_parser = reel, value_name = "REEL")]
+    pub target: String,
+
+    #[command(flatten)]
+    pub consent: ConsentArgs,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+
+    #[command(flatten)]
+    pub agent: AgentArgs,
+
+    /// Refuse when this many writes confirmed through snob mcp were made
+    /// in the last 24 hours [default: 10]
+    // Hidden: plumbing for `snob mcp`, as `FollowArgs`'s.
+    #[arg(
+        long,
+        hide = true,
+        requires = "vouched",
+        value_name = "N",
+        value_parser = clap::value_parser!(u32)
+            .range(1..=i64::from(snob_store::store::mcp_acts::MOST_WRITES_A_DAY))
+    )]
+    pub mcp_write_cap: Option<u32>,
+
+    /// Send nothing and ask nothing: say what would refuse this like now if
+    /// an agent made it, or that nothing would
+    // Hidden: what `snob mcp` runs before it asks the person for a yes to a
+    // like (`like::check_ahead`).
+    #[arg(long, hide = true, conflicts_with = "confirmed_via")]
+    pub check_ahead: bool,
+}
+
+/// A reel's link or code, as its code: a post's link, a story's, or a code
+/// that is none is refused before anything is asked or sent
+/// (`snob_engine::like::reel_code`).
+fn reel(typed: &str) -> Result<String, String> {
+    snob_engine::like::reel_code(typed)
 }
 
 /// What a run of a command an agent was told yes to through `snob mcp`

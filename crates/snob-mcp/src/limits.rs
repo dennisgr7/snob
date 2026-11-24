@@ -21,7 +21,7 @@ const CALLS: usize = 4;
 /// Calls running at once that may reach Instagram: one, as a person would.
 const SPENDING: usize = 1;
 
-/// Follows and unfollows running at once. [`SPENDING`] already admits one,
+/// Writes (follows, unfollows and likes) running at once. [`SPENDING`] already admits one,
 /// writes included; this states the write regime's one at a time (AGENTS.md,
 /// "The write regime") where a change to that number could not loosen it.
 const WRITES: usize = 1;
@@ -70,8 +70,8 @@ impl Busy {
                                runs at a time, so nothing was run; wait for it to finish, then \
                                call again"
                 .to_string(),
-            Self::Writes => "another follow or unfollow is running, so nothing was run; wait \
-                             for it to finish, then call again"
+            Self::Writes => "another write (a follow, an unfollow or a like) is running, so \
+                             nothing was run; wait for it to finish, then call again"
                 .to_string(),
             Self::Rate => format!(
                 "more than {RATE} calls in a minute, so nothing was run; wait a minute, then \

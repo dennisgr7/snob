@@ -68,6 +68,12 @@ impl Reel {
         self.item.has_liked
     }
 
+    /// What a like of it is made to, which the app hands to
+    /// `crate::like::Heart`; `None` when its page served no tracking token.
+    pub fn liked(&self) -> Option<snob_ig::model::clips::LikedReel> {
+        self.item.liked()
+    }
+
     /// The post it is, as every front's post is.
     pub fn post(&self) -> Post {
         let owner = self

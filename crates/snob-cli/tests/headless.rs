@@ -1318,8 +1318,9 @@ async fn a_follow_is_sent_once_from_the_page() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Whether `request` is one of the two writes: a POST naming a mutation,
-/// where the reads snob posts name queries.
+/// Whether `request` is one of the writes (a follow, an unfollow, a reel's
+/// like or its undo): a POST naming a mutation, where the reads snob posts
+/// name queries.
 fn is_a_write(request: &Request) -> bool {
     request.method == wiremock::http::Method::POST
         && header(request, "x-fb-friendly-name").is_some_and(|name| name.ends_with("Mutation"))
@@ -3537,6 +3538,94 @@ async fn grid_pages_asked(instagram: &MockServer) -> usize {
                 .any(|(n, v)| n == "fb_api_req_friendly_name" && v.contains("ProfilePosts"))
         })
         .count()
+}
+
+/// A reel's like an agent was told yes to goes once, from the browser's
+/// reels tab, is recorded where the person sees it by its reel's code, and
+/// counts toward the agents' writes of the day as a follow does: with a cap
+/// of one, the undo after it and a follow are refused **before anybody is
+/// asked**, with nothing sent.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agents_likes_count_toward_max_writes_per_day() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+    let code = snob_fake_ig::clips::reel_code(3);
+    let pk = snob_fake_ig::clips::reel_pk(3);
+    let reel = serde_json::json!({ "reel": format!("https://www.instagram.com/reel/{code}/") });
+    let mut agent = Agent::start(
+        tmp.path(),
+        &instagram,
+        &["--allow-writes", "--max-writes-per-day", "1"],
+    )
+    .await;
+    let called = async |agent: &mut Agent, tool: &str, arguments: serde_json::Value| {
+        agent
+            .ask(
+                "tools/call",
+                serde_json::json!({ "name": tool, "arguments": arguments }),
+            )
+            .await["result"]
+            .clone()
+    };
+
+    let asking = called(&mut agent, "snob_like", reel.clone()).await;
+    let asked = &asking["structuredContent"];
+    assert_eq!(asked["status"], "confirmation_required", "{asking}");
+    assert_eq!(
+        asked["question"],
+        format!("Like the reel {code} on Instagram? Its author will be notified."),
+        "{asking}"
+    );
+    assert!(world.likes().is_empty(), "nothing before the yes");
+    let mut yes = reel.clone();
+    yes["confirmation"] = asked["confirmation"].clone();
+    let done = called(&mut agent, "snob_like", yes).await;
+    assert_eq!(done["isError"], false, "{done}");
+    assert_eq!(done["structuredContent"]["outcome"], "liked", "{done}");
+    assert_eq!(done["structuredContent"]["reel"]["code"], code.as_str());
+    assert!(world.is_liked(pk));
+    let likes = world.likes();
+    assert_eq!(likes.len(), 1, "{likes:?}");
+    assert!(!likes[0].apps, "snob's own");
+    assert!(likes[0].referrer.ends_with(&format!("/reels/{code}/")));
+
+    // The day's one write is spent, by a like.
+    let sent = requests_so_far(&instagram).await;
+    for (tool, arguments) in [
+        ("snob_unlike", reel.clone()),
+        ("snob_follow", serde_json::json!({ "account": "someone" })),
+    ] {
+        let refused = called(&mut agent, tool, arguments).await;
+        assert_eq!(refused["isError"], true, "{tool}: {refused}");
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"], "mcp_write_cap",
+            "{tool}: {refused}"
+        );
+    }
+    assert_eq!(requests_so_far(&instagram).await, sent, "nothing sent");
+    assert!(world.is_liked(pk));
+    assert_eq!(world.likes().len(), 1);
+
+    // Recorded by its reel, as a write.
+    let status = snob(
+        tmp.path(),
+        &instagram,
+        &["status", "--agents", "--json"],
+        None,
+    );
+    assert!(status.status.success(), "{}", told(tmp.path(), &status));
+    let said: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    let acts = said["agents"]["acts"].as_array().expect("the acts");
+    assert_eq!(acts.len(), 1, "{said}");
+    assert_eq!(acts[0]["action"], "like");
+    assert_eq!(acts[0]["write"], true);
+    assert_eq!(acts[0]["reel"]["code"], code.as_str());
+    assert_eq!(said["agents"]["writes"], 1);
 }
 
 /// The task an agent is given, end to end, through the MCP server and the

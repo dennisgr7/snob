@@ -25,8 +25,10 @@
 //! is a race this file loses.
 //!
 //! What actually holds the line is in `snob-ig`: `IgClient::post` takes a
-//! `graphql::Mutation` rather than a path, and that enum has two variants whose
-//! absence of a wildcard arm makes a third a compile error. This file catches
+//! `graphql::Mutation` rather than a path, and that enum has four variants
+//! carrying the three writes (a follow, an unfollow, a reel's like and its
+//! undo), whose absence of a wildcard arm makes a fifth a compile error. This
+//! file catches
 //! the earlier mistake — a helper, a constant, a URL written before the request
 //! exists — which is the case its own planted-call test is about. Both are
 //! worth having. Only one of them is structural.
@@ -58,10 +60,11 @@
 //! # Openings
 //!
 //! The desktop app's Reels section tells Instagram which reels it showed, as
-//! instagram.com does (AGENTS.md, "Hard lines"). **Each such spelling has one
-//! opening: one line of one file** ([`OPENINGS`]), a constant every other
-//! file names it through. Anywhere else, and twice in its own file, it fails
-//! as any other spelling does.
+//! instagram.com does, and a reel may be liked from it, the command line and
+//! MCP (AGENTS.md, "Hard lines"). **Each such spelling has one opening: one
+//! line of one file** ([`OPENINGS`]), a constant every other file names it
+//! through. Anywhere else, and twice in its own file, it fails as any other
+//! spelling does.
 
 mod common;
 use common::{relative, repo_root, source_files};
@@ -112,11 +115,15 @@ use common::{relative, repo_root, source_files};
 /// them, a post's like, unlike, save and unsave, with the root fields of the
 /// two undoings.
 ///
-/// The last are the stories ads pool of the recording of 2026-11-21 (the
+/// The next are the stories ads pool of the recording of 2026-11-21 (the
 /// reels pool shares its name's end), its endpoint and its number: it tells
 /// Instagram every owner of the tray as the home page loads, and the
 /// position the viewer opened at.
-const SEEN: [&str; 43] = [
+///
+/// The last are the like's and the unlike's names, and the unlike's number,
+/// as the recording of 2026-11-22 sent them from the reels feed: the web's
+/// generic media like, a post's as a reel's.
+const SEEN: [&str; 46] = [
     "media/seen",
     "reels/seen",
     "mark_seen",
@@ -160,6 +167,9 @@ const SEEN: [&str; 43] = [
     "AdsPoolQuery",
     "igwww_ads_graphql",
     "39789783847335845",
+    "usePolarisLikeMediaXIGLikeMutation",
+    "usePolarisLikeMediaXIGUnlikeMutation",
+    "27345296031770102",
 ];
 
 /// This file, which names all of them.
@@ -174,9 +184,26 @@ const THIS_FILE: &str = "crates/snob-core/tests/no_seen.rs";
 /// - The path of the play report, `web::UNIFIED_CVC`: the Reels section's
 ///   viewer reports each play start of a reel it shows, as the web's
 ///   player does, and nothing else is reported.
-const OPENINGS: [(&str, &str); 2] = [
+/// - A reel's like and its undo: their names and numbers,
+///   `graphql::Mutation::LikeReel`'s and `UnlikeReel`'s accessors, and
+///   their answers' roots, `allowlist::Operation::LikeReel.root_field()`
+///   and `UnlikeReel`'s. Sent for a reel alone, which `snob_engine::like`
+///   tells from a post before the like is armed.
+const OPENINGS: [(&str, &str); 8] = [
     ("crates/snob-ig/src/web.rs", "seen_reels"),
     ("crates/snob-ig/src/web.rs", "unified_cvc"),
+    (
+        "crates/snob-ig/src/graphql.rs",
+        "usePolarisLikeMediaXIGLikeMutation",
+    ),
+    (
+        "crates/snob-ig/src/graphql.rs",
+        "usePolarisLikeMediaXIGUnlikeMutation",
+    ),
+    ("crates/snob-ig/src/graphql.rs", "27182485238052618"),
+    ("crates/snob-ig/src/graphql.rs", "27345296031770102"),
+    ("crates/snob-ig/src/allowlist.rs", "xig_media_like"),
+    ("crates/snob-ig/src/allowlist.rs", "xig_media_unlike"),
 ];
 
 /// The spellings no opening will ever let out: a story, a highlight or a
@@ -334,6 +361,9 @@ fn the_guard_sees_what_the_web_client_sends_on_its_own() {
         r#"    Self::Save => "27326721586982367","#,
         r#"    Self::Unsave => "27203919972607144","#,
         r#"    const ROOT: &str = "xig_media_unsave";"#,
+        r#"    Self::LikeReel => "usePolarisLikeMediaXIGLikeMutation","#,
+        r#"    Self::UnlikeReel => "usePolarisLikeMediaXIGUnlikeMutation","#,
+        r#"    Self::UnlikeReel => "27345296031770102","#,
     ] {
         assert_eq!(
             mentions_in("crates/snob-ig/src/client/write.rs", planted).len(),
@@ -433,9 +463,16 @@ fn an_opening_spelled_in_another_file_fails() {
                 "crates/snob-engine/src/reels/played.rs",
                 format!(r#"    const REPORT: &str = "{spelling}";"#),
             ),
+            ("crates/snob-ig/src/web.rs", constant.clone()),
+            ("crates/snob-ig/src/graphql.rs", constant.clone()),
             ("crates/snob-ig/src/allowlist.rs", constant.clone()),
             ("crates/snob-ig/src/client/write.rs", constant.clone()),
+            ("crates/snob-cli/src/commands/like.rs", constant.clone()),
+            ("crates/snob-engine/src/like.rs", constant.clone()),
         ] {
+            if elsewhere == file {
+                continue;
+            }
             assert_eq!(
                 mentions_in(elsewhere, &planted).len(),
                 1,

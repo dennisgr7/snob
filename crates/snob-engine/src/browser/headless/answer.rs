@@ -10,13 +10,17 @@
 //! from `/`, the tab's own `pushState` to `/reels/`, the navigation, then
 //! each page and each play report from the reel's own address. Each of
 //! them, as each write, is armed for the guard just before it is fetched,
-//! the app's own refused.
+//! the app's own refused. **A reel's like is the reels tab's too**
+//! ([`a_like`]): from the feed's reel's address, or from a reel's own
+//! document the tab loaded for it ([`reels_document`]), which hands back
+//! the reel it preloads and never its HTML.
 
 use serde_json::Value;
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::allowlist::{Operation, REELS, Rediscovered};
 use snob_ig::client::page::{Method, PageError, PageRequest, PageResponse, Tab};
+use snob_ig::model::clips::{Seed, preloaded};
 use snob_ig::model::web::{RouteAnswer, document_pk, route_answer};
 use snob_ig::web::{Ask, Call, ReelsAsk, Told};
 
@@ -77,6 +81,12 @@ pub(super) async fn answer_on(
             let pk = route_answer(&answer.body, &route);
             Ok(Told::Pk { answer, pk })
         }
+        Ask::Document { path } if call.ask.tab() == Tab::Reels => {
+            let Some(mut reels) = live.on_reels() else {
+                return Err(PageError::NotReady("the reels tab".into()));
+            };
+            reels_document(&mut reels, session, call, path).await
+        }
         Ask::Document { path } => {
             live.asked_document = None;
             let mut answer = loaded(live, call, path).await?;
@@ -103,6 +113,12 @@ pub(super) async fn answer_on(
                 return Err(PageError::NotAllowed(what));
             }
             asset(live, call, url).await.map(Told::Asset)
+        }
+        Ask::Write { .. } if call.ask.tab() == Tab::Reels => {
+            let Some(mut reels) = live.on_reels() else {
+                return Err(PageError::NotReady("the reels tab".into()));
+            };
+            a_like(&mut reels, session, call).await
         }
         Ask::Query { .. }
         | Ask::Rest { .. }
@@ -231,6 +247,74 @@ async fn from_a_reel(live: &mut Live, session: &Session, call: &Call) -> Result<
     Ok(Told::Answer(answer))
 }
 
+/// The reels tab's answer to a reel's document asked for a like by link,
+/// `live` sending from that tab: the tab loads it, which ends any visit of
+/// the feed, and the answer carries the bundles it names and the `result`
+/// of its seed preloader, never its HTML. The reel it preloads is kept as
+/// the one a like may be made to on that document, when it is a reel.
+async fn reels_document(
+    live: &mut Live,
+    session: &Session,
+    call: &Call,
+    path: &str,
+) -> Result<Told, PageError> {
+    live.asked_document = None;
+    live.seed(None);
+    live.enter(Entered::No);
+    let mut answer = loaded_from(live, call, path, Tab::Reels).await?;
+    let bundles = snob_ig::graphql::bundles_in(&answer.body);
+    let seed = preloaded(&answer.body, Operation::ClipsSeedMedia);
+    answer.body.clear();
+    if (200..300).contains(&answer.status) {
+        signed_in(live, session).await?;
+        let loader = live.loader();
+        let reel = seed
+            .as_ref()
+            .and_then(Seed::of)
+            .filter(Seed::is_a_reel)
+            .map(|seed| (loader.clone(), seed.pk));
+        tracing::debug!(
+            preloads = seed.is_some(),
+            reel = reel.is_some(),
+            "a reel's document, for a like"
+        );
+        live.seed(reel);
+        live.asked_document = Some((loader, path.to_string()));
+    }
+    Ok(Told::Reel {
+        answer,
+        bundles,
+        seed: seed.map(|seed| seed.to_string()),
+    })
+}
+
+/// The reels tab's answer to a reel's like or its undo, `live` sending
+/// from that tab: from the feed, the tab first moved to the reel's address
+/// by its own `pushState` as a page would be, the reel one the feed's pages
+/// served there ([`Live::named_unserved`]); or on the reel's document the
+/// tab loaded for it. [`Live::build`] holds either again, and the guard
+/// lets out only the request armed for it.
+async fn a_like(live: &mut Live, session: &Session, call: &Call) -> Result<Told, PageError> {
+    tab::isolated_world(live).await?;
+    let loader = live.loader();
+    if live.feed_serves(&loader, call.ask.liked()) {
+        if let Some(why) = live.named_unserved(&loader, call) {
+            tracing::error!(request = %why, "refused a call snob may not send");
+            return Err(PageError::NotAllowed(why));
+        }
+        if let Entered::Moved { address, .. } = live.entered()
+            && address != call.referrer
+        {
+            let at = tab::push_state(live, &call.referrer).await?;
+            live.enter(Entered::Moved {
+                loader: loader.clone(),
+                address: at,
+            });
+        }
+    }
+    built_and_sent(live, session, call).await.map(Told::Answer)
+}
+
 /// What a call of the feed asked of a tab whose visit ended is told.
 fn visit_over() -> PageError {
     PageError::NotReady("the reels tab's visit, which is over".into())
@@ -272,7 +356,7 @@ async fn built_and_sent(
     let from = call.ask.tab();
     refuse_from(from, &request, &live.rediscovered())?;
     let world = tab::isolated_world(live).await?;
-    // The guard refuses every follow and unfollow, every call of the feed
+    // The guard refuses every follow, unfollow and like, every call of the feed
     // and every play report, but the one it expects from this tab's frame,
     // until the fetch has answered or is given up.
     let held = matches!(
@@ -293,6 +377,17 @@ async fn built_and_sent(
 /// The tab goes to `path` on the call's origin, a navigation the allowlist
 /// lets out, and the document it lands on is the answer.
 async fn loaded(live: &mut Live, call: &Call, path: &str) -> Result<PageResponse, PageError> {
+    loaded_from(live, call, path, Tab::Account).await
+}
+
+/// [`loaded`], for the tab `tab`: the reels tab may go to a reel's own
+/// document too.
+async fn loaded_from(
+    live: &mut Live,
+    call: &Call,
+    path: &str,
+    tab: Tab,
+) -> Result<PageResponse, PageError> {
     let request = PageRequest {
         method: Method::Get,
         url: format!("{}{path}", call.origin),
@@ -303,7 +398,7 @@ async fn loaded(live: &mut Live, call: &Call, path: &str) -> Result<PageResponse
         cap: call.cap,
         timeout_ms: call.timeout_ms,
     };
-    refuse(&request, &Rediscovered::default())?;
+    refuse_from(tab, &request, &Rediscovered::default())?;
     let response = navigate_and_read(live, &request.url).await?;
     own_answer(live, &request, response).await
 }

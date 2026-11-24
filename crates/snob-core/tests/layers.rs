@@ -302,11 +302,14 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 10] = [
 
 /// The parts only these others may name: the monitor is a front's and the
 /// automations', an automation is a front's alone, and so is the Reels
-/// section's feed, the app's alone ([`the_feed_and_the_report_are_the_apps_alone`]).
-const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 3] = [
+/// section's feed, the app's alone ([`the_feed_and_the_report_are_the_apps_alone`]),
+/// and a reel's like.
+const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 4] = [
     ("watch", &["automations"]),
     ("automations", &[]),
     ("reels", &[]),
+    // A reel's like: no schedule, monitor or automation ever likes.
+    ("like", &[]),
 ];
 
 /// The part of the engine a source file is of, by its path from the

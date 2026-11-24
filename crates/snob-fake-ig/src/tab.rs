@@ -181,6 +181,18 @@ impl TestTab {
                     let load = self.on_document(|d| d.load);
                     *self.asked_document.lock().unwrap() = Some((load, path.clone()));
                 }
+                // A reel's document is the reels tab's, which hands back
+                // the reel it preloads.
+                if call.ask.tab() == snob_ig::client::page::Tab::Reels {
+                    let seed = self.on_document(|d| {
+                        snob_ig::model::clips::preloaded(&d.html, Operation::ClipsSeedMedia)
+                    });
+                    return Ok(Told::Reel {
+                        answer,
+                        bundles: Vec::new(),
+                        seed: seed.map(|seed| seed.to_string()),
+                    });
+                }
                 Ok(Told::Document {
                     answer,
                     bundles: Vec::new(),

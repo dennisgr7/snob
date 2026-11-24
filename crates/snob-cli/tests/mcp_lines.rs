@@ -216,6 +216,22 @@ fn a_write_checked_ahead_is_a_line_the_command_line_takes() {
 }
 
 #[test]
+fn a_like_run_on_a_yes_and_checked_ahead_is_a_line_the_command_line_takes() {
+    for tool in ["snob_like", "snob_unlike"] {
+        let like = planned(
+            tool,
+            json!({"reel": "https://www.instagram.com/reel/DAbCdEfGhIj/", "as_account": "43"}),
+        );
+        taken(
+            like.globals()
+                .into_iter()
+                .chain(like.command_line(Some(&BY_CHAT))),
+        );
+        taken(like.ahead_line(3).unwrap());
+    }
+}
+
+#[test]
 fn a_filtered_list_is_a_line_the_command_line_takes() {
     let filtered = json!({
         "list": "fans",

@@ -1,5 +1,6 @@
-//! The two writes: follow and unfollow. The request is sent by `snob_ig`'s
-//! client; this module decides whether to send it.
+//! Two of the three writes: follow and unfollow (a reel's like is
+//! `crate::like`'s). The request is sent by `snob_ig`'s client; this module
+//! decides whether to send it.
 //!
 //! A front that has not already been told yes is asked through the front it
 //! handed the engine (`App::confirm`). `-y`, and the yes `snob mcp` collected
@@ -306,8 +307,8 @@ fn remember_own_write(app: &App, profile: &WebProfileInfo, outcome: Outcome) {
 ///
 /// **Discovery is what makes a rotated id fix itself, and caching is what makes
 /// discovery affordable.**
-struct RememberedIds<'a> {
-    db: &'a snob_store::store::Store,
+pub(crate) struct RememberedIds<'a> {
+    pub(crate) db: &'a snob_store::store::Store,
 }
 
 impl DocIds for RememberedIds<'_> {

@@ -24,6 +24,7 @@ pub(crate) mod harness;
 pub use self::cdn::CdnClient;
 pub use self::posts::{PostsPage, ProfileTab};
 pub use self::read::Direction;
+pub use self::write::ReelDocument;
 
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, OnceLock};

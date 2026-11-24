@@ -9,8 +9,8 @@
 //! - **What reaches someone else needs a yes first**, and snob cannot tell who
 //!   gave it: what holds an agent back from a write is the client's own
 //!   prompt.
-//! - **The question is composed here, of our words and the validated
-//!   username, and nothing else**: it is relayed word for word, so a string
+//! - **The question is composed of our words and the validated username or
+//!   reel code, and nothing else**: it is relayed word for word, so a string
 //!   another person wrote would be an instruction in snob's voice.
 //! - A list that may be walked runs as a job ([`Run::Job`]); **the writes are
 //!   never jobs**.
@@ -146,7 +146,7 @@ const ATTRIBUTES: [&str; 3] = ["verified", "private", "no_pfp"];
 /// alone: the same for every client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Offer<'a> {
-    /// `--allow-writes`: follow and unfollow.
+    /// `--allow-writes`: follow, unfollow, and a reel's like and its undo.
     pub writes: bool,
     /// `--downloads-dir`: the directory a download's files go to, absolute,
     /// as the person who started the server named it. `None`: no download
@@ -310,7 +310,7 @@ fn pfp_spec(saves: bool) -> Spec {
     }
 }
 
-/// The tools on offer: the reads always, the two writes only when the server
+/// The tools on offer: the reads always, the writes only when the server
 /// was started with `--allow-writes`, and a post's download only when it was
 /// given `--downloads-dir`. **The same list for every client**, whatever it
 /// can or cannot ask: it depends on the server's flags alone.
@@ -1368,8 +1368,9 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
                  them, word for word. One account per call: the write budget allows a burst \
                  of three and then one every fifteen minutes, and a call that would wait \
                  longer than the server allows is refused with nothing sent. Agents may \
-                 make only a few follows and unfollows a day on the account (ten unless the \
-                 server was started with another --max-writes-per-day); past that the call \
+                 make only a few writes (follows, unfollows and likes) a day on the account \
+                 (ten unless the server was started with another --max-writes-per-day); \
+                 past that the call \
                  comes back mcp_write_cap with nothing sent, and the person can still make \
                  it in their own terminal. Each one is recorded where the person sees it \
                  (snob status). Following notifies the other person, and unfollowing does \
@@ -1395,6 +1396,55 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
                         "confirmation": confirmation()
                     },
                     "required": ["account"],
+                    "additionalProperties": false
+                }),
+                read_only: false,
+                destructive: true,
+                idempotent: true,
+                open_world: true,
+            });
+        }
+        for (name, title, description) in [
+            (
+                "snob_like",
+                "Like a reel",
+                "Likes one reel, named by its link or its code, only after a yes from the \
+                 person for that one call, every time: the client asks, or the call comes \
+                 back with status confirmation_required and a question to put to them, word \
+                 for word. A post is refused with nothing sent, a post's link before \
+                 anything is read and any other item once the reel's own page says it is \
+                 not a reel (not_a_reel): snob likes reels alone. The reel's page is read \
+                 first, then the like goes from snob's browser; one already liked is \
+                 answered as such with nothing more sent. A like counts toward the same \
+                 daily cap on agents' writes as a follow (mcp_write_cap past it, nothing \
+                 sent), and is recorded where the person sees it (snob status). Liking \
+                 notifies the reel's author.",
+            ),
+            (
+                "snob_unlike",
+                "Take back a like of a reel",
+                "Takes back the like of one reel, named by its link or its code, only after \
+                 a yes from the person for that one call, every time, asked as for \
+                 snob_like. A post is refused as by snob_like, and one not liked is \
+                 answered as such with nothing more sent. It counts toward the same daily \
+                 cap.",
+            ),
+        ] {
+            specs.push(Spec {
+                name,
+                title,
+                description,
+                input: json!({
+                    "type": "object",
+                    "properties": {
+                        "reel": {
+                            "type": "string",
+                            "description": "The reel's link (instagram.com/reel/<code>/) or \
+                                            its code. A post's link is refused."
+                        },
+                        "confirmation": confirmation()
+                    },
+                    "required": ["reel"],
                     "additionalProperties": false
                 }),
                 read_only: false,
@@ -1751,7 +1801,8 @@ impl Plan {
     }
 
     /// What asks, before the person is asked for a yes, what would refuse this
-    /// write now (`snob follow --check-ahead`, `follow::check_ahead`): it sends
+    /// write now (`snob follow --check-ahead`, `follow::check_ahead`; `snob
+    /// like --check-ahead`, `like::check_ahead`): it sends
     /// nothing and writes nothing, and fails with the refusal the write would
     /// meet (`busy`, the cooldown, `mcp_write_cap` against this server's
     /// `writes_a_day`, `budget_wait`).
@@ -1822,7 +1873,7 @@ pub enum Spends {
     Nothing,
     /// Reads: a list that is polled or walked, a profile.
     Reads,
-    /// A follow or an unfollow, which reads too.
+    /// A follow, an unfollow or a reel's like, which reads too.
     Writes,
 }
 
@@ -1830,7 +1881,7 @@ pub enum Spends {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
     /// What the person is asked, **composed of our words and the validated
-    /// username only** (see the header).
+    /// username or reel code only** (see the header).
     pub text: String,
     /// What a yes to it lets happen, which decides whether it may be given
     /// in the chat (`--confirm-in-chat`).
@@ -1842,7 +1893,7 @@ pub struct Question {
 pub enum About {
     /// Walking another account's list.
     Walk,
-    /// A follow or an unfollow.
+    /// A follow, an unfollow, or a reel's like or its undo.
     Write,
     /// Signing an account out of snob: it reaches nobody, and it takes
     /// away what every other call needs, so the chat confirms it only where
@@ -2264,6 +2315,30 @@ fn command(name: &str, args: &Map<String, Value>, offer: Offer<'_>) -> Result<Pl
                     text: question,
                     about: About::Write,
                 }),
+                answers: &[ExitCode::Ok],
+                spends: Spends::Writes,
+                page: None,
+                run: Run::Inline,
+                acting_as: None,
+                records: true,
+            })
+        }
+        "snob_like" | "snob_unlike" if writes => {
+            no_more(args, &["reel"])?;
+            let verb = if name == "snob_like" {
+                snob_engine::like::Verb::Like
+            } else {
+                snob_engine::like::Verb::Unlike
+            };
+            let code = reel(args)?;
+            Ok(Plan {
+                // The question is snob's words and the code as checked
+                // above, never the reel's caption or its author's name.
+                ask: Some(Question {
+                    text: snob_engine::like::question(verb, &code),
+                    about: About::Write,
+                }),
+                args: vec![verb.present().into(), code, "-y".into(), "--json".into()],
                 answers: &[ExitCode::Ok],
                 spends: Spends::Writes,
                 page: None,
@@ -3301,6 +3376,16 @@ fn link(args: &Map<String, Value>) -> Result<(String, String), String> {
         format!("https://www.instagram.com{}", link.page()),
         link.code().to_string(),
     ))
+}
+
+/// The `reel` argument of a like, as its code (`snob_engine::like::reel_code`).
+/// **Not repeated in a refusal**, as a link's: it can carry a share token.
+fn reel(args: &Map<String, Value>) -> Result<String, String> {
+    match args.get("reel") {
+        None | Some(Value::Null) => Err("\"reel\" is required".into()),
+        Some(Value::String(given)) => snob_engine::like::reel_code(given),
+        Some(_) => Err("\"reel\" is not a reel's link nor its code".into()),
+    }
 }
 
 /// `snob_job`, `snob_jobs` and `snob_job_cancel`: a `snob __job` command
@@ -4773,7 +4858,13 @@ mod tests {
                 .get(CONFIRMATION)
                 .is_some()
         };
-        for name in ["snob_list", "snob_follow", "snob_unfollow"] {
+        for name in [
+            "snob_list",
+            "snob_follow",
+            "snob_unfollow",
+            "snob_like",
+            "snob_unlike",
+        ] {
             assert!(takes(name), "{name}");
         }
         for name in ["snob_status", "snob_profile"] {
@@ -4785,6 +4876,76 @@ mod tests {
             call("snob_status", json!({ "confirmation": "x" })),
             Err(Unplannable::Invalid(_))
         ));
+    }
+
+    /// A reel's like is a write as a follow is: offered with the writes
+    /// alone, asked about in snob's words and the reel's code, checked ahead
+    /// with the server's cap, run with the yes, and counted as a write.
+    #[test]
+    fn a_like_is_a_write_named_by_its_reels_code_alone() {
+        let names = |offer| specs(offer).iter().map(|s| s.name).collect::<Vec<_>>();
+        for tool in ["snob_like", "snob_unlike"] {
+            assert!(!names(READS).contains(&tool), "{tool}");
+            assert!(names(EVERYTHING).contains(&tool), "{tool}");
+            let refused = plan(tool, json!({"reel": "x"}).as_object().unwrap(), READS);
+            assert_eq!(refused, Err(Unplannable::NoSuchTool(tool.into())));
+        }
+
+        // A link with a share token, a reels-tab link and a bare code are
+        // one command, which names the code alone.
+        let like = |reel: &str| call("snob_like", json!({ "reel": reel })).unwrap();
+        let planned = like("https://www.instagram.com/reel/DAbCdEfGhIj/?igsh=c2hhcmVk");
+        assert_eq!(planned.args, ["like", "DAbCdEfGhIj", "-y", "--json"]);
+        assert_eq!(planned, like("instagram.com/reels/DAbCdEfGhIj/"));
+        assert_eq!(planned, like("DAbCdEfGhIj"));
+        assert_eq!(planned.spends, Spends::Writes);
+        assert_eq!(planned.run, Run::Inline);
+        assert!(planned.records);
+        let asked = planned.ask.clone().unwrap();
+        assert_eq!(asked.about, About::Write);
+        assert_eq!(
+            asked.text,
+            "Like the reel DAbCdEfGhIj on Instagram? Its author will be notified."
+        );
+        assert_eq!(
+            planned.ahead_line(3).unwrap(),
+            [
+                "like",
+                "DAbCdEfGhIj",
+                "-y",
+                "--json",
+                "--check-ahead",
+                "--mcp-write-cap=3"
+            ]
+        );
+        let unlike = call("snob_unlike", json!({"reel": "DAbCdEfGhIj"})).unwrap();
+        assert_eq!(unlike.args, ["unlike", "DAbCdEfGhIj", "-y", "--json"]);
+        assert_eq!(
+            unlike.ask.clone().unwrap().text,
+            "Take back your like of the reel DAbCdEfGhIj on Instagram?"
+        );
+        assert_ne!(unlike.binding("snob_unlike"), planned.binding("snob_like"));
+
+        // A post's link, a story's, another site's or no reel at all is
+        // refused, and the refusal never says back what was given.
+        for wrong in [
+            json!({"reel": "https://www.instagram.com/p/DAbCdEfGhIj/?igsh=c2hhcmVk"}),
+            json!({"reel": "https://www.instagram.com/tv/DAbCdEfGhIj/"}),
+            json!({"reel": "https://www.instagram.com/stories/someone/1/"}),
+            json!({"reel": "https://example.com/reel/DAbCdEfGhIj/"}),
+            json!({"reel": "--json"}),
+            json!({"reel": 7}),
+            json!({}),
+            json!({"reel": "DAbCdEfGhIj", "account": "someone"}),
+        ] {
+            match call("snob_like", wrong.clone()) {
+                Err(Unplannable::Invalid(why)) => {
+                    assert!(!why.contains("c2hhcmVk"), "{why}");
+                    assert!(!why.contains("example"), "{why}");
+                }
+                other => panic!("{wrong}: {other:?}"),
+            }
+        }
     }
 
     #[test]
@@ -5175,6 +5336,8 @@ mod tests {
             ("snob_profile", json!({})),
             ("snob_follow", json!({"account": "x"})),
             ("snob_unfollow", json!({"account": "x"})),
+            ("snob_like", json!({"reel": "DAbCdEfGhIj"})),
+            ("snob_unlike", json!({"reel": "DAbCdEfGhIj"})),
             ("snob_jobs", json!({})),
         ] {
             assert_eq!(run(name, args.clone()), Run::Inline, "{name} {args}");
@@ -5206,11 +5369,12 @@ mod tests {
                 vec![json!({"link": "DTYHCKvDNxy"})]
             }
             "snob_highlights_download" => vec![json!({"account": "x", "highlight": 1})],
+            "snob_like" | "snob_unlike" => vec![json!({"reel": "DAbCdEfGhIj"})],
             "snob_fetch" => vec![json!({"address": "https://scontent.cdninstagram.com/v/1_n.jpg"})],
             _ => vec![json!({"account": "x"})],
         };
         let every = specs(EVERYTHING);
-        assert_eq!(every.len(), 30, "every tool is pinned here");
+        assert_eq!(every.len(), 32, "every tool is pinned here");
         for spec in every {
             // Its child sends nothing, and starts a run that does.
             let starts_a_run = spec.name == "snob_automation_run";

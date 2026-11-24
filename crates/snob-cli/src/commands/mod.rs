@@ -11,6 +11,7 @@ pub mod fetch;
 pub mod follow;
 pub mod highlights;
 pub mod import;
+pub mod like;
 pub mod likers;
 pub mod lists;
 pub mod login;

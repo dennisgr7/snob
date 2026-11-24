@@ -10,8 +10,8 @@ pub struct McpArgs {
     #[command(subcommand)]
     pub command: Option<McpCommand>,
 
-    /// Offer follow and unfollow as well, each only after a yes for that call,
-    /// asked in the client or by the agent in the chat
+    /// Offer follow, unfollow and a reel's like as well, each only after a yes
+    /// for that call, asked in the client or by the agent in the chat
     #[arg(long)]
     pub allow_writes: bool,
 
@@ -53,8 +53,8 @@ pub struct McpArgs {
     )]
     pub public_url: Option<url::Url>,
 
-    /// The follows and unfollows agents may make in any 24 hours on the
-    /// account, with --allow-writes [default: 10; at most 99, what the write
+    /// The writes (follows, unfollows and likes) agents may make in any 24
+    /// hours on the account, with --allow-writes [default: 10; at most 99, what the write
     /// budget allows in a day anyway]
     #[arg(
         long,

@@ -9,6 +9,7 @@ expression: "serde_json::to_string_pretty(&found.json()).unwrap()"
         "action": "unfollow",
         "at": 1773575700,
         "client": "claude",
+        "reel": null,
         "target": {
           "pk": 7,
           "username": "someone"

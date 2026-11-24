@@ -397,14 +397,21 @@ impl Found<'_> {
                 .acts
                 .iter()
                 .map(|act| {
+                    // A like names its reel by code, never an account.
+                    let code = reel_of(act);
+                    let username = match code {
+                        Some(_) => None,
+                        None => act.target_name.as_deref().map(printable),
+                    };
                     json!({
                         "at": act.at.to_epoch(),
                         "action": act.action,
                         "write": act.is_write(),
                         "target": {
                             "pk": act.target_pk,
-                            "username": act.target_name.as_deref().map(printable),
+                            "username": username,
                         },
+                        "reel": code.map(|code| json!({ "code": printable(code) })),
                         "via": act.via,
                         "client": act.client.as_deref().map(printable),
                     })
@@ -714,7 +721,8 @@ impl Found<'_> {
         lines
     }
 
-    /// How many of the acts were follows or unfollows: what the cap counts.
+    /// How many of the acts were writes (follows, unfollows and likes): what
+    /// the cap counts.
     fn agent_writes(&self) -> usize {
         self.acts.iter().filter(|act| act.is_write()).count()
     }
@@ -745,10 +753,11 @@ fn told_yes(act: &mcp_acts::Act) -> String {
         .target_name
         .as_deref()
         .map(|name| format!("@{}", printable(name)));
-    let what = match (act.action.as_str(), &who) {
-        (verb @ ("follow" | "unfollow"), Some(who)) => format!("{verb} {who}"),
-        (list, Some(who)) => format!("read {who}'s {}", printable(list)),
-        (list, None) => format!("read your {}", printable(list)),
+    let what = match (act.action.as_str(), &who, reel_of(act)) {
+        (verb, _, Some(code)) => format!("{verb} the reel {}", printable(code)),
+        (verb @ ("follow" | "unfollow"), Some(who), None) => format!("{verb} {who}"),
+        (list, Some(who), None) => format!("read {who}'s {}", printable(list)),
+        (list, None, None) => format!("read your {}", printable(list)),
     };
     use snob_store::store::mcp_acts::Via;
     let how = match Via::parse(&act.via) {
@@ -760,6 +769,14 @@ fn told_yes(act: &mcp_acts::Act) -> String {
         Some(client) => format!("{what}, {how}, through {}", printable(client)),
         None => format!("{what}, {how}"),
     }
+}
+
+/// The code of the reel an act liked or unliked, which `target_name` holds
+/// for those acts alone.
+fn reel_of(act: &mcp_acts::Act) -> Option<&str> {
+    matches!(act.action.as_str(), "like" | "unlike")
+        .then_some(act.target_name.as_deref())
+        .flatten()
 }
 
 #[cfg(test)]
@@ -844,6 +861,7 @@ mod tests {
             act("unfollow", Some("someone"), "chat", Some("test 0")),
             act("followers", Some("other"), "form", None),
             act("fans", None, "elicitation", Some("x")),
+            act("like", Some("DAbCdEfGhIj"), "form", None),
         ];
         assert_eq!(
             told_yes(&acts[0]),
@@ -856,6 +874,10 @@ mod tests {
         assert_eq!(
             told_yes(&acts[2]),
             "read your fans, yes given in a form, through x"
+        );
+        assert_eq!(
+            told_yes(&acts[3]),
+            "like the reel DAbCdEfGhIj, yes given in a form"
         );
 
         let session = snob_core::session::Session::from_sessionid(
@@ -881,15 +903,19 @@ mod tests {
             now,
         };
         let out = found.json();
-        assert_eq!(out["agents"]["writes"], 1);
+        assert_eq!(out["agents"]["writes"], 2);
         assert_eq!(out["agents"]["acts"][0]["action"], "unfollow");
         assert_eq!(out["agents"]["acts"][0]["write"], true);
         assert_eq!(out["agents"]["acts"][0]["target"]["username"], "someone");
+        assert_eq!(out["agents"]["acts"][0]["reel"], Value::Null);
         assert_eq!(out["agents"]["acts"][0]["via"], "chat");
         assert_eq!(out["agents"]["acts"][1]["client"], Value::Null);
+        assert_eq!(out["agents"]["acts"][3]["write"], true);
+        assert_eq!(out["agents"]["acts"][3]["target"]["username"], Value::Null);
+        assert_eq!(out["agents"]["acts"][3]["reel"]["code"], "DAbCdEfGhIj");
         let text = found.text();
         assert!(text.starts_with("Agents\n"), "{text}");
-        assert!(text.contains("1 in the last 24 hours"), "{text}");
+        assert!(text.contains("2 in the last 24 hours"), "{text}");
     }
 
     /// The answers of the day, and the floor the latest of them put under

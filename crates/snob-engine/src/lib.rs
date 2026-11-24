@@ -23,7 +23,8 @@
 //!   [`highlights`], what a story is and how one is kept ([`media`]), and
 //!   the files they are kept in ([`files`], [`ffmpeg`]), and one file from
 //!   the CDN by its address ([`fetch`]);
-//! - the two writes, follow and unfollow: [`follow`];
+//! - the three writes: follow and unfollow ([`follow`]), and a reel's like
+//!   and its undo ([`like`]), named by no other part;
 //! - the desktop app's Reels section, its feed and each reel's files:
 //!   [`reels`], named by no other part and by no front but the app;
 //! - what runs by itself: the monitor ([`watch`]), [`automations`], [`jobs`];
@@ -50,6 +51,7 @@ pub mod history;
 pub mod host;
 pub mod import;
 pub mod jobs;
+pub mod like;
 pub mod log;
 pub mod login;
 pub mod logout;

@@ -91,29 +91,65 @@ fn misplaced_calls(name: &str, contents: &str) -> Vec<String> {
     if name == PACE || name == FETCH || name == "crates/snob-core/tests/persons_pace.rs" {
         return Vec::new();
     }
-    contents
-        .lines()
+    let lines: Vec<&str> = contents.lines().collect();
+    lines
+        .iter()
         .enumerate()
         .filter(|(_, line)| line.contains(MENTION) && !line.trim_start().starts_with("//"))
-        .filter(|(_, line)| !(name == ASK && on_an_allowed_arm(line)))
+        .filter(|(index, _)| !(name == ASK && on_an_allowed_arm(&lines, *index)))
         .map(|(index, line)| format!("{name}:{}: {}", index + 1, line.trim()))
         .collect()
 }
 
-/// Whether `line` is an arm of the section's own, with the call after its
-/// `=>`: an arm whose pattern names nothing else beside it (`Ask::Reels(_) |
-/// Ask::Query { .. }` would take every query off the budgets).
-fn on_an_allowed_arm(line: &str) -> bool {
-    let Some((head, _)) = line.split_once("=>") else {
+/// Whether line `at` of `lines` is an arm of the section's own, with the
+/// call after its `=>`: an arm whose pattern names nothing else beside it
+/// (`Ask::Reels(_) | Ask::Query { .. }` would take every query off the
+/// budgets). A struct pattern rustfmt spreads over lines (`Ask::Write {`,
+/// its fields, `} =>`) is read whole ([`head_of`]).
+fn on_an_allowed_arm(lines: &[&str], at: usize) -> bool {
+    let Some(head) = head_of(lines, at) else {
         return false;
     };
-    let head = head.trim().replace(LIKE_PAIR, "LIKES");
+    let head = head.replace(LIKE_PAIR, "LIKES");
     if head.contains('|') {
         return false;
     }
     ARMS.iter().any(|arm| head.starts_with(arm))
         || (head.starts_with("Ask::Write")
             && (head.contains("LIKES") || LIKE.iter().any(|variant| names_variant(&head, variant))))
+}
+
+/// The pattern of the arm whose `=>` is on line `at`, its lines joined by a
+/// space and its spaces collapsed: the text before `=>`, and when that
+/// starts by closing a brace, the lines above it up to the one that opened
+/// it. `None` when `at` holds no `=>`, or a line in between ends a
+/// statement or holds another arm.
+fn head_of(lines: &[&str], at: usize) -> Option<String> {
+    let (head, _) = lines[at].split_once("=>")?;
+    let mut parts = vec![head.trim()];
+    if head.trim_start().starts_with('}') {
+        let mut opened = None;
+        for index in (0..at).rev() {
+            let line = lines[index].trim();
+            if line.contains("=>") || line.ends_with(';') || line.ends_with('}') {
+                return None;
+            }
+            parts.push(line);
+            if line.ends_with('{') {
+                opened = Some(index);
+                break;
+            }
+        }
+        opened?;
+    }
+    parts.reverse();
+    Some(
+        parts
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 /// A line naming a like's mutation in the same arm, or the same function
@@ -188,8 +224,22 @@ fn functions(lines: &[&str]) -> Vec<(usize, usize)> {
 
 /// The line that opens the match arm `at` is in: the nearest line from
 /// `start` up to `at` holding `=>`, or `start` itself, the function's
-/// opening, when there is none.
+/// opening, when there is none. **A line of an arm's pattern spread over
+/// lines is that arm's**: the next line holding `=>`, when every line from
+/// `at` to it is a pattern's (none ends a statement or opens a block).
 fn arm_of(lines: &[&str], start: usize, at: usize) -> usize {
+    let pattern = |line: &str| {
+        let line = line.trim_end();
+        !(line.ends_with(';') || line.ends_with('{'))
+    };
+    let closes = (at..lines.len()).find(|i| lines[*i].contains("=>") || !pattern(lines[*i]));
+    if let Some(close) = closes
+        && close > at
+        && lines[close].contains("=>")
+        && lines[close].trim_start().starts_with('}')
+    {
+        return close;
+    }
     (start..=at)
         .rev()
         .find(|i| lines[*i].contains("=>"))
@@ -219,6 +269,44 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
     assert!(misplaced_calls(ASK, a_play_report).is_empty());
     let like_arm = "            Ask::Write { mutation: Mutation::LikeReel | Mutation::UnlikeReel, .. } => self.pacer.clear_for_the_person().await?,\n";
     assert!(misplaced_calls(ASK, like_arm).is_empty());
+    // As rustfmt lays the like's arm out, its pattern over four lines.
+    let spread = concat!(
+        "            Ask::Write {\n",
+        "                mutation: Mutation::LikeReel | Mutation::UnlikeReel,\n",
+        "                ..\n",
+        "            } => self.pacer.clear_for_the_person().await?,\n",
+    );
+    assert!(misplaced_calls(ASK, spread).is_empty());
+    for widened in [
+        concat!(
+            "            Ask::Write { .. }\n",
+            "            | Ask::Query { .. } => self.pacer.clear_for_the_person().await?,\n",
+        ),
+        concat!(
+            "            Ask::Played(_)\n",
+            "            | Ask::Write {\n",
+            "                mutation: Mutation::LikeReel,\n",
+            "                ..\n",
+            "            } => self.pacer.clear_for_the_person().await?,\n",
+        ),
+        concat!(
+            "            Ask::Write {\n",
+            "                mutation: Mutation::LikeReel | Mutation::Follow,\n",
+            "                ..\n",
+            "            } => self.pacer.clear_for_the_person().await?,\n",
+        ),
+        concat!(
+            "            Ask::Write {\n",
+            "                mutation, ..\n",
+            "            } => self.pacer.clear_for_the_person().await?, // LikeReel\n",
+        ),
+        concat!(
+            "        let x = Mutation::LikeReel;\n",
+            "        } => self.pacer.clear_for_the_person().await?,\n",
+        ),
+    ] {
+        assert_eq!(misplaced_calls(ASK, widened).len(), 1, "{widened}");
+    }
     for widened in [
         "            Ask::Reels(_) | Ask::Query { .. } => self.pacer.clear_for_the_person().await?,\n",
         "            Ask::Played(_) | Ask::Rest(_) => self.pacer.clear_for_the_person().await?,\n",
@@ -280,6 +368,40 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
     }
 "#;
     assert!(likes_on_the_write_pace("crates/snob-ig/src/client/ask.rs", apart).is_empty());
+
+    // As rustfmt lays them out: the like's pattern over lines is its own
+    // arm's, apart from the write bucket's, and caught paying it.
+    let spread_apart = r#"
+    async fn paid(&self, ask: Ask) -> Result<(), IgError> {
+        match ask {
+            Ask::Asset { .. } => {
+                self.pacer.clear_to_send_write().await?;
+            }
+            Ask::Write {
+                mutation: Mutation::LikeReel | Mutation::UnlikeReel,
+                ..
+            } => self.pacer.clear_for_the_person().await?,
+            Ask::Write { .. } => self.pacer.clear_to_send_write().await?,
+            _ => {}
+        }
+    }
+"#;
+    assert!(likes_on_the_write_pace("crates/snob-ig/src/client/ask.rs", spread_apart).is_empty());
+    let spread_together = r#"
+    async fn paid(&self, ask: Ask) -> Result<(), IgError> {
+        match ask {
+            Ask::Write {
+                mutation: Mutation::LikeReel | Mutation::UnlikeReel,
+                ..
+            } => self.pacer.clear_to_send_write().await?,
+            _ => {}
+        }
+    }
+"#;
+    assert_eq!(
+        likes_on_the_write_pace("crates/snob-ig/src/client/ask.rs", spread_together).len(),
+        1
+    );
     assert!(names_variant("Mutation::LikeReel,", "LikeReel"));
     assert!(!names_variant("Mutation::UnlikeReel,", "LikeReel"));
     assert!(!names_variant("LikeReels", "LikeReel"));

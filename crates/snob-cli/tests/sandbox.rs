@@ -8178,7 +8178,7 @@ fn acts_recorded(root: &Path) -> i64 {
     snob_store::store::mcp_acts::count(db.conn()).unwrap()
 }
 
-/// Ten follows and unfollows agents were told yes to in the last day are as
+/// Ten writes (follows, unfollows, likes) agents were told yes to in the last day are as
 /// many as a server allows when it was given no `--max-writes-per-day`: the
 /// eleventh is refused with nothing sent and nothing recorded, **before the
 /// person is asked**, and says when the next is free as a moment. A write the
@@ -11651,7 +11651,7 @@ async fn a_remote_server_takes_no_chat_yes_for_a_write_by_default() {
     // not, and startup says so.
     assert!(
         server
-            .has_said("whoever holds the key can call follow and unfollow")
+            .has_said("whoever holds the key can call follow, unfollow and like")
             .await,
         "{}",
         server.said()

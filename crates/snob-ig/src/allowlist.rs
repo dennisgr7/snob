@@ -17,8 +17,13 @@
 //!   [`vouched`] checks the app's own call and [`Rediscovered`] holds its
 //!   number, which [`refused_with`] then lets out.
 //! - [`refused_app`] is for the app's own traffic in the tab: the reads of
-//!   `APP_READS` beyond the registry's, and **never a write, nor a call of
-//!   the reels feed, under any number** ([`Operation::armed_only`]).
+//!   `APP_READS` beyond the registry's, and **never a write (a follow, an
+//!   unfollow, a like or its undo), nor a call of the reels feed, under any
+//!   number** ([`Operation::armed_only`]).
+//! - **A reel's like is the reels tab's alone**, in its recorded form
+//!   ([`like_variables_hold`]), under the reels feed's route, from a reel's
+//!   address; the tab may load a reel's document (`/reels/<code>/`) for it
+//!   ([`document_of`]).
 //! - **The reels feed is the reels tab's alone** ([`Tab::Reels`]): its
 //!   container, its pages, the navigation to `/reels/` and the play report
 //!   are refused from the account's tab ([`refused_from`]), and go out only
@@ -97,10 +102,14 @@ pub enum Operation {
     ClipsSeedMedia,
     Follow,
     Unfollow,
+    /// A reel's like, from the reels tab: snob's own alone, the app's
+    /// refused under any number.
+    LikeReel,
+    UnlikeReel,
 }
 
 impl Operation {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::ProfilePage,
         Self::HoverCard,
         Self::HighlightsTray,
@@ -125,6 +134,8 @@ impl Operation {
         Self::ClipsSeedMedia,
         Self::Follow,
         Self::Unfollow,
+        Self::LikeReel,
+        Self::UnlikeReel,
     ];
 
     pub fn named(name: &str) -> Option<Self> {
@@ -159,6 +170,8 @@ impl Operation {
             Self::ClipsSeedMedia => "PolarisClipsTabDesktopContainerSeedMediaQuery",
             Self::Follow => Mutation::Follow.friendly_name(),
             Self::Unfollow => Mutation::Unfollow.friendly_name(),
+            Self::LikeReel => Mutation::LikeReel.friendly_name(),
+            Self::UnlikeReel => Mutation::UnlikeReel.friendly_name(),
         }
     }
 
@@ -210,6 +223,8 @@ impl Operation {
             Self::ClipsSeedMedia => "29221387644156782",
             Self::Follow => Mutation::Follow.seed_doc_id(),
             Self::Unfollow => Mutation::Unfollow.seed_doc_id(),
+            Self::LikeReel => Mutation::LikeReel.seed_doc_id(),
+            Self::UnlikeReel => Mutation::UnlikeReel.seed_doc_id(),
         }
     }
 
@@ -264,6 +279,10 @@ impl Operation {
             Self::ClipsSeedMedia => "xig_fetch_media",
             Self::Follow => "xdt_create_friendship",
             Self::Unfollow => "xdt_destroy_friendship",
+            // The openings of `crates/snob-core/tests/no_seen.rs`: every other
+            // file names them through this.
+            Self::LikeReel => "xig_media_like",
+            Self::UnlikeReel => "xig_media_unlike",
         }
     }
 
@@ -271,6 +290,8 @@ impl Operation {
         match self {
             Self::Follow => Some(Mutation::Follow),
             Self::Unfollow => Some(Mutation::Unfollow),
+            Self::LikeReel => Some(Mutation::LikeReel),
+            Self::UnlikeReel => Some(Mutation::UnlikeReel),
             _ => None,
         }
     }
@@ -293,6 +314,8 @@ impl Operation {
         match mutation {
             Mutation::Follow => Self::Follow,
             Mutation::Unfollow => Self::Unfollow,
+            Mutation::LikeReel => Self::LikeReel,
+            Mutation::UnlikeReel => Self::UnlikeReel,
         }
     }
 
@@ -331,6 +354,7 @@ impl Operation {
             Self::ClipsHomePage => &["after", "before", "data", "first", "last"],
             Self::ClipsSeedMedia => &[],
             Self::Follow | Self::Unfollow => &["target_user_id"],
+            Self::LikeReel | Self::UnlikeReel => &["input"],
         }
     }
 }
@@ -486,8 +510,10 @@ fn posted(tab: Tab, request: &PageRequest, path: &str, found: &Rediscovered) -> 
         NAVIGATION => navigation(tab, request),
         SHOW_MANY => show_many(request),
         UNIFIED_CVC => tab == Tab::Reels && play_report(request),
-        _ => operation_posted(request, path, found)
-            .is_some_and(|operation| !operation.armed_only() || tab == Tab::Reels),
+        _ => operation_posted(request, path, found).is_some_and(|operation| {
+            let of_a_reel = operation.write().is_some_and(Mutation::of_a_reel);
+            !(operation.armed_only() || of_a_reel) || tab == Tab::Reels
+        }),
     }
 }
 
@@ -619,6 +645,60 @@ pub fn clips_variables_hold(operation: Operation, variables: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// The keys of a reel like's `input`, in the recorded order (the recording
+/// of 2026-11-22); the unlike's lack `container_module`.
+pub const LIKE_INPUT: [&str; 5] = [
+    "actor_id",
+    "client_mutation_id",
+    "container_module",
+    "media_id",
+    "tracking_token",
+];
+
+/// Whether `variables` are a reel like's or unlike's (`operation`) exactly
+/// as the web writes them, compact: one `input` holding exactly
+/// [`LIKE_INPUT`]'s keys in their order (the unlike's without
+/// `container_module`), each a string: the actor and the media as digits,
+/// the count of mutations as digits from 1, the container
+/// [`crate::graphql::LIKED_FROM`], and a token. **Rebuilt and compared
+/// whole.** `asked` holds the asked half instead, before the tab adds the
+/// actor and the count (`graphql::with_the_actor`).
+pub fn like_variables_hold(operation: Operation, variables: &str, asked: bool) -> bool {
+    use serde_json::Value;
+
+    let Some(mutation) = operation.write().filter(|write| write.of_a_reel()) else {
+        return false;
+    };
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(variables) else {
+        return false;
+    };
+    let Some(input) = fields.get("input").and_then(Value::as_object) else {
+        return false;
+    };
+    let text = |key: &str| input.get(key).and_then(Value::as_str);
+    let digits = |value: &str, most: usize| {
+        (1..=most).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
+    };
+    let (Some(media_id), Some(token)) = (text("media_id"), text("tracking_token")) else {
+        return false;
+    };
+    let actor = if asked {
+        None
+    } else {
+        let (Some(actor), Some(counted)) = (text("actor_id"), text("client_mutation_id")) else {
+            return false;
+        };
+        if !(digits(actor, 20) && digits(counted, 10) && !counted.starts_with('0')) {
+            return false;
+        }
+        Some((actor, counted))
+    };
+    digits(media_id, 20)
+        && !token.is_empty()
+        && token.len() <= crate::model::clips::LONGEST_TOKEN
+        && crate::graphql::reel_input(mutation, actor, media_id, token) == variables
 }
 
 /// Whether `list` is a list of reels shown as the app writes one: compact
@@ -807,8 +887,18 @@ fn operation_posted(request: &PageRequest, path: &str, found: &Rediscovered) -> 
     let number = operation.write().is_some()
         || doc_id == operation.doc_id()
         || found.get(operation) == Some(doc_id);
-    let variables = !operation.armed_only()
-        || field(&form, "variables").is_some_and(|v| clips_variables_hold(operation, v));
+    let like = operation.write().filter(|write| write.of_a_reel());
+    let variables = match like {
+        // Under the reels feed's route alone, as both were recorded.
+        Some(like) => {
+            field(&form, "variables").is_some_and(|v| like_variables_hold(operation, v, false))
+                && field(&form, "__crn") == Some(like.route())
+        }
+        None => {
+            !operation.armed_only()
+                || field(&form, "variables").is_some_and(|v| clips_variables_hold(operation, v))
+        }
+    };
     (number && variables && !operation.preloaded_only()).then_some(operation)
 }
 
@@ -848,7 +938,18 @@ pub fn refused_ask(ask: &Ask) -> Option<String> {
         Ask::Reels(_) => None,
         // Crossed to the tab as data: held to the web's form again.
         Ask::Played(played) => (!play_holds(&played.d())).then(|| format!("POST {UNIFIED_CVC}")),
-        Ask::Write { .. } => None,
+        // A write under its own route, a like in its asked half's form.
+        Ask::Write {
+            mutation,
+            variables,
+            route,
+            ..
+        } => {
+            let operation = Operation::of_write(*mutation);
+            let held = route == mutation.route()
+                && (!mutation.of_a_reel() || like_variables_hold(operation, variables, true));
+            (!held).then(|| format!("POST {}", operation.path()))
+        }
         // The host is [`refused_asset`]'s to judge, where the site is known.
         Ask::Asset { url } => Url::parse(url)
             .map_or(true, |url| !matches!(url.scheme(), "http" | "https"))
@@ -858,7 +959,7 @@ pub fn refused_ask(ask: &Ask) -> Option<String> {
         Ask::Statuses { pks } => {
             (!(1..=MOST_STATUSES).contains(&pks.len())).then(|| format!("POST {SHOW_MANY}"))
         }
-        Ask::Document { path } => (path.contains('?') || !document(path))
+        Ask::Document { path } => (path.contains('?') || !document_of(ask.tab(), path))
             .then(|| format!("a navigation to {}", path.escape_debug())),
         Ask::Rest { read, query } => {
             let keys = read.keys();
@@ -940,7 +1041,7 @@ pub fn refused_from(tab: Tab, request: &PageRequest, found: &Rediscovered) -> Op
     let allowed = match (request.method, request.navigate) {
         (Method::Post, false) => posted(tab, request, path, found),
         (Method::Get, false) => rest_read(path),
-        (Method::Get, true) => url.query().is_none() && document(path),
+        (Method::Get, true) => url.query().is_none() && document_of(tab, path),
         (Method::Post, true) => false,
     };
     (!allowed).then(|| format!("{method} {path}"))
@@ -1037,7 +1138,8 @@ const APP_READS: [AppRead; 8] = [
 
 /// What a request the app sent on its own is, when the account's tab must
 /// not let it out: [`refused_with`]'s answer unless it is one of
-/// [`APP_READS`], and **a follow or an unfollow whatever its number**.
+/// [`APP_READS`], and **a write (a follow, an unfollow, a reel's like or its
+/// undo) whatever its number**.
 pub fn refused_app(request: &PageRequest, found: &Rediscovered) -> Option<String> {
     refused_app_from(Tab::Account, request, found)
 }
@@ -1091,10 +1193,11 @@ fn a_held_call(request: &PageRequest) -> Option<String> {
         .chain(header(request, "x-fb-friendly-name"))
         .filter_map(Operation::named)
         .any(|operation| operation.write().is_some() || operation.armed_only());
+    // A write's seed number too: the app's own like goes out under it.
     let by_number = all("doc_id").any(|doc_id| {
-        Operation::ALL
-            .into_iter()
-            .any(|operation| operation.armed_only() && operation.doc_id() == doc_id)
+        Operation::ALL.into_iter().any(|operation| {
+            (operation.armed_only() || operation.write().is_some()) && operation.doc_id() == doc_id
+        })
     });
     let names_shown = all("variables").any(|variables| variables.contains(SEEN_REELS))
         || form.iter().any(|(name, _)| name == SEEN_REELS);
@@ -1157,7 +1260,14 @@ fn rest_read(path: &str) -> bool {
         || replies
 }
 
-/// The home page or a profile's: where the tab may go.
+/// Where `tab` may go: [`document`], and for the reels tab a reel's own
+/// document too (`/reels/<code>/`, where `/reel/<code>/` lands), which a like
+/// by link is made from.
+pub fn document_of(tab: Tab, path: &str) -> bool {
+    document(path) || (tab == Tab::Reels && crate::web::reels_address(path))
+}
+
+/// The home page or a profile's: where the account's tab may go.
 pub fn document(path: &str) -> bool {
     if path == "/" {
         return true;
@@ -1220,6 +1330,33 @@ mod tests {
         let listed: Vec<_> = Operation::ALL
             .map(|op| (op.friendly_name(), op.doc_id(), op.path(), op.root_field()))
             .into();
+        let (listed, likes) = listed.split_at(24);
+        // The like's spellings are openings of
+        // `crates/snob-core/tests/no_seen.rs`, which lets them stand on
+        // their one line alone: written out here from pieces.
+        let like = |verb: &str, number: [&str; 2], root: &str| {
+            (
+                format!("usePolarisLikeMedia{}{verb}Mutation", "XIG"),
+                number.concat(),
+                "/api/graphql".to_string(),
+                format!("xig_media_{root}"),
+            )
+        };
+        assert_eq!(
+            likes
+                .iter()
+                .map(|(name, number, path, root)| (
+                    name.to_string(),
+                    number.to_string(),
+                    path.to_string(),
+                    root.to_string()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                like("Like", ["27182485", "238052618"], "like"),
+                like("Unlike", ["27345296", "031770102"], "unlike"),
+            ]
+        );
         assert_eq!(
             listed,
             [
@@ -1370,7 +1507,8 @@ mod tests {
             ]
         );
         // Every read is a query, the grid's next page under the app's name
-        // for a query's connection, and the only writes are the two there are.
+        // for a query's connection, and the only writes are the three there
+        // are, carried by the four mutations.
         for operation in Operation::ALL {
             let name = operation.friendly_name();
             assert_eq!(
@@ -1452,7 +1590,8 @@ mod tests {
     fn every_operation_of_the_registry_goes_out_on_its_own_endpoint() {
         for operation in Operation::ALL {
             // Held to their tab and their variables, below.
-            if operation.armed_only() || operation.preloaded_only() {
+            let like = operation.write().is_some_and(Mutation::of_a_reel);
+            if operation.armed_only() || operation.preloaded_only() || like {
                 continue;
             }
             let sent = relay(
@@ -2179,6 +2318,271 @@ mod tests {
                         "the app's {write:?} under {doc_id}"
                     );
                 }
+            }
+        }
+    }
+
+    /// A like's or an unlike's whole variables, as the tab builds them.
+    fn like_variables(like: Operation, counted: u32) -> String {
+        let mutation = like.write().expect("a write");
+        let half = if mutation == Mutation::LikeReel {
+            r#"{"input":{"container_module":"reels_tab","media_id":"3100000000000000011","tracking_token":"invented-token"}}"#
+        } else {
+            r#"{"input":{"media_id":"3100000000000000011","tracking_token":"invented-token"}}"#
+        };
+        crate::graphql::with_the_actor(mutation, half, "17841400000000001", counted)
+            .expect("a like's half")
+    }
+
+    /// A like as the reels tab sends it, under `doc_id`, `route` as its
+    /// `__crn`, `variables` as given.
+    fn like_sent(like: Operation, doc_id: &str, route: &str, variables: &str) -> PageRequest {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("av", "17841400000000001"),
+                ("fb_dtsg", "relay:token"),
+                ("__crn", route),
+                ("fb_api_req_friendly_name", like.friendly_name()),
+                ("variables", variables),
+                ("doc_id", doc_id),
+            ])
+            .finish();
+        request(
+            Method::Post,
+            like.path(),
+            &[("X-FB-Friendly-Name", like.friendly_name())],
+            Some(&body),
+        )
+    }
+
+    /// **The app's own like and unlike are refused under any number**, its
+    /// form as snob's or not, from either tab, by name, and by the seed's
+    /// number under another name; snob's own goes out from the reels tab
+    /// alone, in its recorded form.
+    #[test]
+    fn the_apps_own_like_and_unlike_are_refused_under_any_number() {
+        let found = Rediscovered::default();
+        for like in [Operation::LikeReel, Operation::UnlikeReel] {
+            let variables = like_variables(like, 1);
+            for doc_id in [like.doc_id(), "1000000000000003"] {
+                let sent = like_sent(like, doc_id, crate::graphql::CLIPS_ROUTE, &variables);
+                assert_eq!(
+                    refused_from(Tab::Reels, &sent, &found),
+                    None,
+                    "snob's {like:?}"
+                );
+                assert_eq!(
+                    refused(&sent),
+                    Some(format!("POST {}", like.path())),
+                    "{like:?} from the account's tab"
+                );
+                for tab in [Tab::Account, Tab::Reels] {
+                    assert_eq!(
+                        refused_app_from(tab, &sent, &Rediscovered::of(like, doc_id)),
+                        Some(format!("POST {}", like.path())),
+                        "the app's {like:?} under {doc_id}"
+                    );
+                }
+            }
+            // Under another name, its number alone holds it.
+            let body = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([
+                    ("fb_api_req_friendly_name", "SomeOtherQuery"),
+                    ("variables", variables.as_str()),
+                    ("doc_id", like.doc_id()),
+                ])
+                .finish();
+            let renamed = request(
+                Method::Post,
+                like.path(),
+                &[("X-FB-Friendly-Name", "SomeOtherQuery")],
+                Some(&body),
+            );
+            assert!(refused_app_from(Tab::Reels, &renamed, &found).is_some());
+            let query = format!("{}?doc_id={}", like.path(), like.doc_id());
+            let in_a_get = request(Method::Get, &query, &[], None);
+            assert!(held_in_a_get(&in_a_get).is_some(), "{like:?} in a GET");
+        }
+    }
+
+    /// A like or an unlike shaped otherwise is refused, snob's own too:
+    /// another container, a container on the unlike, a key more or less,
+    /// keys out of order, a value that is not text, a count from 0 or not a
+    /// number, an actor or a media that is not digits, no token, a space,
+    /// another route.
+    #[test]
+    fn a_like_shaped_otherwise_is_refused() {
+        let found = Rediscovered::default();
+        let held = |like: Operation, route: &str, variables: &str| {
+            refused_from(
+                Tab::Reels,
+                &like_sent(like, like.doc_id(), route, variables),
+                &found,
+            )
+            .is_none()
+        };
+        let clips = crate::graphql::CLIPS_ROUTE;
+        let like = like_variables(Operation::LikeReel, 1);
+        let unlike = like_variables(Operation::UnlikeReel, 2);
+        assert!(held(Operation::LikeReel, clips, &like));
+        assert!(held(Operation::UnlikeReel, clips, &unlike));
+        assert!(held(
+            Operation::LikeReel,
+            clips,
+            &like_variables(Operation::LikeReel, 17)
+        ));
+        let count = |to: &str| {
+            like.replace(
+                r#""client_mutation_id":"1""#,
+                &format!(r#""client_mutation_id":{to}"#),
+            )
+        };
+        for (operation, changed) in [
+            (
+                Operation::LikeReel,
+                like.replace("reels_tab", "clips_viewer_clips_tab"),
+            ),
+            (
+                Operation::LikeReel,
+                like.replace("reels_tab", "feed_timeline"),
+            ),
+            (
+                Operation::UnlikeReel,
+                unlike.replace(
+                    r#""media_id""#,
+                    r#""container_module":"reels_tab","media_id""#,
+                ),
+            ),
+            (
+                Operation::LikeReel,
+                like.replace(r#""container_module":"reels_tab","#, ""),
+            ),
+            (Operation::UnlikeReel, like.clone()),
+            (Operation::LikeReel, unlike.clone()),
+            (
+                Operation::LikeReel,
+                like.replace(r#""media_id""#, r#""nav_chain":"x","media_id""#),
+            ),
+            (
+                Operation::LikeReel,
+                like.replace(r#""actor_id":"17841400000000001","#, ""),
+            ),
+            (
+                Operation::LikeReel,
+                like.replace(r#""client_mutation_id":"1","#, ""),
+            ),
+            (Operation::LikeReel, count(r#""0""#)),
+            (Operation::LikeReel, count(r#""01""#)),
+            (Operation::LikeReel, count("1")),
+            (Operation::LikeReel, count(r#""a""#)),
+            (
+                Operation::LikeReel,
+                like.replace("17841400000000001", "someone"),
+            ),
+            (
+                Operation::LikeReel,
+                like.replace("3100000000000000011", "DAbCdEfGhIj"),
+            ),
+            (Operation::LikeReel, like.replace("invented-token", "")),
+            (
+                Operation::LikeReel,
+                like.replace(r#"{"input":"#, r#"{"extra":1,"input":"#),
+            ),
+            (Operation::LikeReel, like.replacen(r#"",""#, r#"", ""#, 1)),
+            (Operation::LikeReel, format!("{like} ")),
+            (Operation::LikeReel, r#"{"target_user_id":"7"}"#.to_string()),
+            (Operation::LikeReel, "not json".to_string()),
+        ] {
+            assert!(
+                !held(operation, clips, &changed),
+                "{operation:?}: {changed}"
+            );
+        }
+        let reordered = like.replace(
+            r#""actor_id":"17841400000000001","client_mutation_id":"1","#,
+            r#""client_mutation_id":"1","actor_id":"17841400000000001","#,
+        );
+        assert!(!held(Operation::LikeReel, clips, &reordered));
+        for route in [crate::graphql::PROFILE_ROUTE, crate::web::FEED_ROUTE, ""] {
+            assert!(!held(Operation::LikeReel, route, &like), "under {route:?}");
+        }
+        assert_eq!(LIKE_INPUT.len(), 5);
+        assert!(like_variables_hold(Operation::LikeReel, &like, false));
+        assert!(!like_variables_hold(Operation::Follow, &like, false));
+        assert!(!like_variables_hold(Operation::LikeReel, &like, true));
+    }
+
+    /// A reel's own document is the reels tab's alone, as the address of a
+    /// reel spells it; the account's tab goes to no reel's.
+    #[test]
+    fn the_reels_document_is_the_reels_tabs_alone() {
+        let reel = "/reels/DAbCdEfGhIj/";
+        assert!(document_of(Tab::Reels, reel));
+        assert!(!document_of(Tab::Account, reel));
+        for not_a_reels in [
+            "/reels/",
+            "/reels/a/b/",
+            "/reels/DAbC!/",
+            "/p/DAbCdEfGhIj/",
+            "/reel/DAbCdEfGhIj/",
+        ] {
+            assert!(!document_of(Tab::Reels, not_a_reels), "{not_a_reels}");
+        }
+        let document = |path: &str| PageRequest {
+            navigate: true,
+            ..request(Method::Get, path, &[], None)
+        };
+        let found = Rediscovered::default();
+        assert_eq!(refused_from(Tab::Reels, &document(reel), &found), None);
+        assert!(refused(&document(reel)).is_some());
+        let queried = document("/reels/DAbCdEfGhIj/?x=1");
+        assert!(refused_from(Tab::Reels, &queried, &found).is_some());
+        let asked = Ask::Document { path: reel.into() };
+        assert_eq!(asked.tab(), Tab::Reels);
+        assert_eq!(refused_ask(&asked), None);
+        let post = Ask::Document {
+            path: "/p/DAbCdEfGhIj/".into(),
+        };
+        assert!(refused_ask(&post).is_some());
+    }
+
+    mod like_properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(512) })]
+
+            /// Any variables, and a like or an unlike of any actor, count,
+            /// media and token, are judged without a panic, and held only
+            /// in the web's form: the actor and the media digits, the count
+            /// digits from 1, a token.
+            #[test]
+            fn a_like_is_judged_without_a_panic_and_held_only_in_the_web_form(
+                text in ".{0,200}",
+                actor in "[0-9]{0,21}[a-z]?",
+                counted in "0?[0-9]{0,10}[a-z]?",
+                media in "[0-9]{0,21}[a-z]?",
+                token in ".{0,40}",
+                like in any::<bool>(),
+            ) {
+                for operation in [Operation::LikeReel, Operation::UnlikeReel] {
+                    for asked in [false, true] {
+                        let _ = like_variables_hold(operation, &text, asked);
+                    }
+                }
+                let operation = if like { Operation::LikeReel } else { Operation::UnlikeReel };
+                let mutation = operation.write().expect("a write");
+                let whole = crate::graphql::reel_input(mutation, Some((&actor, &counted)), &media, &token);
+                let digits = |value: &str, most: usize| {
+                    (1..=most).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
+                };
+                let shaped = digits(&actor, 20)
+                    && digits(&counted, 10)
+                    && !counted.starts_with('0')
+                    && digits(&media, 20)
+                    && !token.is_empty();
+                prop_assert_eq!(like_variables_hold(operation, &whole, false), shaped, "{}", whole);
             }
         }
     }

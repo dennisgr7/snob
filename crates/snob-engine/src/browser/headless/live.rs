@@ -11,7 +11,10 @@
 //! **A page of the feed and a play report name only reels snob's own pages
 //! served on the tab's document** ([`Served`]), a report goes from its own
 //! reel's address, and a play id is reported once: held here, by the
-//! process that sends them, whatever handed the call over.
+//! process that sends them, whatever handed the call over. **A reel's like
+//! names only a reel the tab's document served it**: the feed's, from its
+//! address, or the one a reel's document snob loaded preloads, when it is a
+//! reel ([`Live::like_made_from`]).
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
@@ -92,6 +95,10 @@ pub(super) struct ReelsTab {
     /// What snob's own pages served on that document, and the play ids
     /// reported from the tab.
     served: Served,
+    /// The reel the reel's document snob last loaded on the tab preloads,
+    /// by that document's loader, when it is a reel: the one reel a like by
+    /// link may be made to.
+    seeded: Option<(String, MediaPk)>,
 }
 
 impl ReelsTab {
@@ -109,6 +116,7 @@ impl ReelsTab {
             },
             entered: Entered::No,
             served: Served::default(),
+            seeded: None,
         }
     }
 }
@@ -160,6 +168,16 @@ impl Served {
             Ask::Reels(ReelsAsk::Page(page)) => {
                 let named = from.as_ref().is_some_and(served) && page.shown().iter().all(served);
                 (!named).then(|| "a page of the feed naming a reel its pages did not serve".into())
+            }
+            // From the feed: a reel its pages served, from its address.
+            Ask::Write { .. } => {
+                let named = call
+                    .ask
+                    .liked()
+                    .filter(|pk| from == Some(*pk) && served(pk));
+                named
+                    .is_none()
+                    .then(|| "a like of a reel the feed's pages did not serve".into())
             }
             Ask::Played(played) => {
                 if !served(&played.pk()) {
@@ -282,6 +300,55 @@ impl Live {
         if let Some(reels) = self.reels.as_mut() {
             reels.entered = entered;
         }
+    }
+
+    /// Writes down the reel the reels tab's `loader` document, a reel's
+    /// snob loaded, preloads, when it is a reel; `None` forgets it.
+    pub(super) fn seed(&mut self, seeded: Option<(String, MediaPk)>) {
+        if let Some(reels) = self.reels.as_mut() {
+            reels.seeded = seeded;
+        }
+    }
+
+    /// Whether the reels tab's `loader` document is the feed's, moved to a
+    /// reel's address, and its pages served the reel `pk`.
+    pub(super) fn feed_serves(&self, loader: &str, pk: Option<MediaPk>) -> bool {
+        let Some(reels) = self.reels.as_ref() else {
+            return false;
+        };
+        let moved =
+            matches!(&reels.entered, Entered::Moved { loader: moved, .. } if moved == loader);
+        moved
+            && !loader.is_empty()
+            && reels.served.loader == loader
+            && pk.is_some_and(|pk| reels.served.reels.contains(&pk))
+    }
+
+    /// Whether `call`, a reel's like or its undo, is made from where the
+    /// reels tab is, on `loader`'s document, at the address of the reel it
+    /// names: a reel's document snob loaded at that address, which preloads
+    /// that reel as a reel; or the feed, moved to that address, whose pages
+    /// served it.
+    fn like_made_from(&self, loader: &str, call: &Call) -> bool {
+        let (Some(liked), Some(at)) = (call.ask.liked(), reel_at(&call.referrer)) else {
+            return false;
+        };
+        let Some(reels) = self.reels.as_ref() else {
+            return false;
+        };
+        if loader.is_empty() || liked != at {
+            return false;
+        }
+        let by_link = self.made_from(loader, &call.referrer)
+            && reels
+                .seeded
+                .as_ref()
+                .is_some_and(|(seeded, pk)| seeded == loader && *pk == liked);
+        let in_the_feed = matches!(
+            &reels.entered,
+            Entered::Moved { loader: moved, address } if moved == loader && *address == call.referrer
+        ) && self.feed_serves(loader, Some(liked));
+        by_link || in_the_feed
     }
 
     /// Takes in what the answer `body` of snob's own container (`anew`) or
@@ -439,11 +506,22 @@ impl Live {
         loop {
             let page = self.page_values().await?;
             let loader = self.loader();
-            if matches!(call.ask, Ask::Write { .. }) && !self.made_from(&loader, &call.referrer) {
-                tracing::debug!("a write asked on a document it was not made from");
-                return Err(PageError::NotReady(
-                    "the profile this write is made from".into(),
-                ));
+            if let Ask::Write { mutation, .. } = &call.ask {
+                let (made, from) = if mutation.of_a_reel() {
+                    (
+                        self.like_made_from(&loader, call),
+                        "the reel this like is made to",
+                    )
+                } else {
+                    (
+                        self.made_from(&loader, &call.referrer),
+                        "the profile this write is made from",
+                    )
+                };
+                if !made {
+                    tracing::debug!("a write asked on a document it was not made from");
+                    return Err(PageError::NotReady(from.into()));
+                }
             }
             if call.ask.tab() == Tab::Reels && !self.reels_made_from(&loader, call) {
                 tracing::debug!("a call of the Reels section asked from where its tab is not");
@@ -749,5 +827,53 @@ mod tests {
                 .is_some(),
             "a list made up on its way"
         );
+    }
+
+    /// A like from the feed names a reel snob's own pages served on the
+    /// document, from that reel's own address: a like of a reel never
+    /// served, from another reel's address or none, or on another document
+    /// is refused, however it crossed.
+    #[test]
+    fn a_like_from_the_feed_names_only_a_reel_served_there_from_its_address() {
+        let mut served = Served::default();
+        served.took("doc1", &page_of(&[FIRST, SECOND]), true);
+        let like = |pk: u64| Ask::Write {
+            mutation: snob_ig::graphql::Mutation::LikeReel,
+            variables: format!(
+                r#"{{"input":{{"container_module":"reels_tab","media_id":"{pk}","tracking_token":"invented"}}}}"#
+            ),
+            doc_id: "1".into(),
+            route: snob_ig::graphql::CLIPS_ROUTE.into(),
+        };
+        assert_eq!(
+            served.refused("doc1", &call(like(FIRST), &address_of(FIRST))),
+            None
+        );
+        for (why, ask, from, document) in [
+            (
+                "a reel never served",
+                like(NEVER),
+                address_of(NEVER),
+                "doc1",
+            ),
+            (
+                "from another reel's address",
+                like(FIRST),
+                address_of(SECOND),
+                "doc1",
+            ),
+            ("from no reel", like(FIRST), "/reels/".to_string(), "doc1"),
+            (
+                "on another document",
+                like(FIRST),
+                address_of(FIRST),
+                "doc2",
+            ),
+        ] {
+            assert!(
+                served.refused(document, &call(ask, &from)).is_some(),
+                "{why}"
+            );
+        }
     }
 }

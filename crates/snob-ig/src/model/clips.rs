@@ -7,6 +7,11 @@
 //! no public constructor and no `Deserialize`, so neither a `Pk`, a post, a
 //! story, a highlight nor a profile tab's item can stand in for one.
 //!
+//! **A [`LikedReel`] too**, what a like and its undo are made to: from a
+//! clips item, or from the reel a `/reels/<code>/` document preloads
+//! ([`Seed`]), and only when that is a reel (`product_type` `clips`) that
+//! carries its tracking token.
+//!
 //! The answers are text Instagram wrote, read in a process that aborts on a
 //! panic: read through `serde_json::Value` and `get`, never indexed, and an
 //! answer that does not read is no page. Everything but an item's `pk` is
@@ -96,6 +101,32 @@ impl ServedReel {
     }
 }
 
+/// A reel a like or its undo is made to: its pk and the tracking token its
+/// page served it with, which the like sends back. Made only by this
+/// module's readers ([`ClipsItem::liked`], [`Seed::liked`]).
+///
+/// ```compile_fail
+/// use snob_ig::model::clips::LikedReel;
+/// use snob_ig::shortcode::MediaPk;
+/// let _ = LikedReel { pk: MediaPk::new(3_100_000_000_000_000_001), token: Default::default() };
+/// ```
+#[derive(Debug, Clone)]
+pub struct LikedReel {
+    pk: MediaPk,
+    token: Secret,
+}
+
+impl LikedReel {
+    pub fn pk(&self) -> MediaPk {
+        self.pk
+    }
+
+    /// The tracking token, for the like's variables alone.
+    pub(crate) fn token(&self) -> &str {
+        self.token.expose()
+    }
+}
+
 /// One reel of a page, as served.
 #[derive(Debug, Clone)]
 pub struct ClipsItem {
@@ -115,6 +146,94 @@ impl ClipsItem {
     pub fn served(&self) -> &ServedReel {
         &self.served
     }
+
+    /// What a like of it is made to; `None` when its page served no
+    /// tracking token.
+    pub fn liked(&self) -> Option<LikedReel> {
+        Some(LikedReel {
+            pk: self.media.pk,
+            token: self.tracking_token.clone()?,
+        })
+    }
+}
+
+/// The longest tracking token taken: the recorded ones were a few hundred
+/// characters (2026-11-22).
+pub const LONGEST_TOKEN: usize = 4 * 1024;
+
+/// The reel a cold `/reels/<code>/` document preloads, from the preloader's
+/// `result` (`{"data":{<root>:{...}}}`, [`Operation::ClipsSeedMedia`]):
+/// what a like by link is made to, read with nothing more sent.
+#[derive(Debug, Clone)]
+pub struct Seed {
+    pub pk: MediaPk,
+    /// Its code, as the answer spelled it.
+    pub code: Option<String>,
+    /// `clips` for a reel; the web's like is the same for a post, so this
+    /// alone tells them apart.
+    pub product_type: Option<String>,
+    /// Whether the viewer has liked it, as the document said.
+    pub has_liked: Option<bool>,
+    token: Option<Secret>,
+}
+
+impl Seed {
+    /// The preloader's `result`, as text: what the tab hands over.
+    pub fn read(result: &str) -> Option<Self> {
+        let result: Value = serde_json::from_str(result).ok()?;
+        Self::of(&result)
+    }
+
+    /// The same, already parsed.
+    pub fn of(result: &Value) -> Option<Self> {
+        let media = result
+            .get("data")?
+            .get(Operation::ClipsSeedMedia.root_field())?;
+        let pk = media.get("pk").and_then(|pk| match pk {
+            Value::String(pk) => pk.parse().ok(),
+            Value::Number(pk) => pk.as_u64(),
+            _ => None,
+        })?;
+        let text = |key: &str| media.get(key).and_then(Value::as_str);
+        Some(Self {
+            pk: MediaPk::new(pk),
+            code: text("code").map(str::to_string),
+            product_type: text("product_type").map(str::to_string),
+            has_liked: media.get("has_liked").and_then(Value::as_bool),
+            token: text("organic_tracking_token")
+                .filter(|token| !token.is_empty() && token.len() <= LONGEST_TOKEN)
+                .map(Secret::new),
+        })
+    }
+
+    /// Whether it is a reel (`product_type` `clips`).
+    pub fn is_a_reel(&self) -> bool {
+        self.product_type.as_deref() == Some(REEL)
+    }
+
+    /// What a like of it is made to: **a reel's alone**, with its token.
+    pub fn liked(&self) -> Option<LikedReel> {
+        self.is_a_reel().then_some(())?;
+        Some(LikedReel {
+            pk: self.pk,
+            token: self.token.clone()?,
+        })
+    }
+}
+
+/// What a like's or an unlike's answer says of its reel:
+/// `{"data":{<root>:{"media":{"id":..,"has_liked":..}}}}`, read under the
+/// root of the mutation asked. `None` when it says nothing of that reel.
+pub fn liked_in(answer: &Value, root: &str, pk: MediaPk) -> Option<bool> {
+    let media = answer.get("data")?.get(root)?.get("media")?;
+    let id = media.get("id").and_then(|id| match id {
+        Value::String(id) => id.parse::<u64>().ok(),
+        Value::Number(id) => id.as_u64(),
+        _ => None,
+    })?;
+    (id == pk.get())
+        .then(|| media.get("has_liked").and_then(Value::as_bool))
+        .flatten()
 }
 
 /// A page of the clips connection
@@ -192,7 +311,7 @@ fn item_of(edge: &Value) -> Option<ClipsItem> {
     let tracking_token = media_value
         .get("organic_tracking_token")
         .and_then(Value::as_str)
-        .filter(|token| !token.is_empty())
+        .filter(|token| !token.is_empty() && token.len() <= LONGEST_TOKEN)
         .map(Secret::new);
     Some(ClipsItem {
         served: ServedReel { pk: media.pk },
@@ -343,6 +462,59 @@ mod tests {
         assert!(Connection::preloaded_in("<html></html>").is_none());
     }
 
+    /// The seed preloader's `result` for an item of `product` with `token`.
+    fn seed(pk: u64, product: &str, token: &str) -> String {
+        serde_json::json!({ "data": { Operation::ClipsSeedMedia.root_field(): {
+            "pk": pk.to_string(), "code": format!("C{pk}"), "product_type": product,
+            "has_liked": true, "organic_tracking_token": token,
+        }}})
+        .to_string()
+    }
+
+    /// A reel's document hands over its reel and its token; **a post's
+    /// does not make a reel a like can be made to**, nor an item without a
+    /// token.
+    #[test]
+    fn only_a_reel_a_document_preloads_with_its_token_is_liked() {
+        let reel = Seed::read(&seed(41, REEL, "invented")).expect("a seed");
+        assert!(reel.is_a_reel());
+        assert_eq!(reel.has_liked, Some(true));
+        assert_eq!(reel.code.as_deref(), Some("C41"));
+        let liked = reel.liked().expect("a reel");
+        assert_eq!(liked.pk().get(), 41);
+        assert_eq!(liked.token(), "invented");
+
+        for product in ["feed", "carousel_container", "igtv", "ad", ""] {
+            let post = Seed::read(&seed(42, product, "invented")).expect("a seed");
+            assert!(!post.is_a_reel(), "{product}");
+            assert!(post.liked().is_none(), "{product}");
+        }
+        assert!(Seed::read(&seed(43, REEL, "")).unwrap().liked().is_none());
+        let long = "t".repeat(LONGEST_TOKEN + 1);
+        assert!(
+            Seed::read(&seed(44, REEL, &long))
+                .unwrap()
+                .liked()
+                .is_none()
+        );
+        assert!(Seed::read(r#"{"data":{}}"#).is_none());
+    }
+
+    /// A like's answer is read for its own reel, under its own root.
+    #[test]
+    fn a_likes_answer_says_how_its_own_reel_stands() {
+        let root = Operation::LikeReel.root_field();
+        let answer = serde_json::json!({ "data": { root: {
+            "media": { "id": "51", "has_liked": true },
+        }}});
+        assert_eq!(liked_in(&answer, root, MediaPk::new(51)), Some(true));
+        assert_eq!(liked_in(&answer, root, MediaPk::new(52)), None);
+        let other = Operation::UnlikeReel.root_field();
+        assert_eq!(liked_in(&answer, other, MediaPk::new(51)), None);
+        let unsaid = serde_json::json!({ "data": { root: { "media": { "id": "51" } } } });
+        assert_eq!(liked_in(&unsaid, root, MediaPk::new(51)), None);
+    }
+
     mod properties {
         use super::*;
         use proptest::prelude::*;
@@ -382,6 +554,24 @@ mod tests {
                 let _ = Connection::preloaded_in(&document[..cut]);
                 let _ = Connection::preloaded_in(&text);
                 let _ = preloaded(&document, Operation::ClipsHome);
+            }
+
+            /// Any seed, a real one cut anywhere included, reads without a
+            /// panic, and a reel is liked only when it says it is one.
+            #[test]
+            fn a_seed_never_panics_and_only_a_reel_is_liked(
+                text in ".{0,200}",
+                cut in 0usize..400,
+            ) {
+                let whole = seed(61, &text, &text);
+                let cut = whole.char_indices().map(|(i, _)| i).find(|i| *i >= cut).unwrap_or(whole.len());
+                for result in [&whole[..cut], whole.as_str(), text.as_str()] {
+                    if let Some(read) = Seed::read(result)
+                        && read.liked().is_some()
+                    {
+                        prop_assert_eq!(read.product_type.as_deref(), Some(REEL));
+                    }
+                }
             }
         }
     }

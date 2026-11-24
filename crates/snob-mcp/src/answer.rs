@@ -98,8 +98,8 @@ fn agent_hint(reason: &str) -> Option<&'static str> {
              (snob_jobs names a job that is walking, and snob_job_cancel stops it)"
         }
         "mcp_write_cap" => {
-            "agents have made as many follows and unfollows on this account as it allows \
-             them in a day: do not call this again before retry_at (seconds since the \
+            "agents have made as many writes (follows, unfollows and likes) on this account \
+             as it allows them in a day: do not call this again before retry_at (seconds since the \
              epoch); tell the person, who can make it in their own terminal"
         }
         "walked_elsewhere" => {

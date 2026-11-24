@@ -1200,7 +1200,7 @@ fn may_confirm_in_chat(in_chat: ConfirmInChat, about: About) -> bool {
 fn cannot_confirm(about: About) -> String {
     let (what, mode) = match about {
         About::Walk => ("reading another account's lists", "lists"),
-        About::Write => ("a follow or an unfollow", "all"),
+        About::Write => ("a follow, an unfollow or a like", "all"),
         About::SignOut => ("signing an account out", "all"),
         About::Accounts => ("changing the accounts signed in here", "all"),
         About::Automation => ("starting an automation's run", "all"),

@@ -549,6 +549,34 @@ impl World {
         self.state().clips.push_back_on_reports = push_back;
     }
 
+    /// Every like and unlike answered, snob's and the app's, in order.
+    pub fn likes(&self) -> Vec<crate::clips::Like> {
+        self.state().clips.likes.clone()
+    }
+
+    /// Whether the reel of pk `pk` is liked, as the fake keeps it.
+    pub fn is_liked(&self, pk: u64) -> bool {
+        self.state().clips.liked.contains(&pk)
+    }
+
+    /// Serves the `n`th reel of the feed as a post (`product_type` `feed`),
+    /// its document's seed included: what a like must not be made to.
+    pub fn serve_as_a_post(&self, n: usize) {
+        self.state().clips.posts.insert(n);
+    }
+
+    /// How long a like's or an unlike's answer is held back, once judged
+    /// and kept; `None` answers at once.
+    pub fn hold_likes(&self, wait: Option<std::time::Duration>) {
+        self.state().clips.like_waits = wait;
+    }
+
+    /// Whether a like or an unlike is answered with a throttle, once judged
+    /// and kept.
+    pub fn push_back_on_likes(&self, push_back: bool) {
+        self.state().clips.push_back_on_likes = push_back;
+    }
+
     /// The route of each navigation snob sent, in order.
     pub fn navigations(&self) -> Vec<String> {
         self.state().navigations.clone()
@@ -1679,6 +1707,32 @@ fn relay_answered(
             &referrer,
         );
     }
+    if operation
+        .write()
+        .is_some_and(snob_ig::graphql::Mutation::of_a_reel)
+    {
+        let referrer = header(request, "referer").unwrap_or_default().to_string();
+        state.clips.liked_now(
+            operation,
+            &variables,
+            is_the_apps(request),
+            field(&form, "__crn"),
+            &referrer,
+        );
+        if state.clips.push_back_on_likes {
+            return ResponseTemplate::new(429).set_body_raw(
+                r#"{"message":"Please wait a few minutes before you try again.","status":"fail"}"#,
+                "application/json",
+            );
+        }
+        let answer = crate::clips::like_answer(operation, &variables);
+        let held = state.clips.like_waits;
+        let answered = json_answer(answer);
+        return match held {
+            Some(wait) => answered.set_delay(wait),
+            None => answered,
+        };
+    }
     if operation == Operation::PostLikers && state.likers_query_retired {
         return ResponseTemplate::new(200).set_body_raw(
             json!({ "errors": [{ "message": "a query this build does not serve", "severity": "CRITICAL" }], "data": null })
@@ -1777,8 +1831,14 @@ impl State {
         if field(form, "av") != Some(fbid(viewer).as_str()) {
             return Err("av is not the viewer's fbid".into());
         }
-        if operation.write().is_some() && field(form, "__crn") != Some(PROFILE_ROUTE) {
+        let of_an_account = operation.write().is_some_and(|write| !write.of_a_reel());
+        if of_an_account && field(form, "__crn") != Some(PROFILE_ROUTE) {
             return Err("a write off the profile's route".into());
+        }
+        if let Some(why) =
+            crate::clips::like_wrong(operation, field(form, "variables"), &fbid(viewer))
+        {
+            return Err(why);
         }
         let fixed = [
             ("__d", "www"),
@@ -1946,6 +2006,10 @@ impl State {
         match operation {
             Operation::ClipsHome | Operation::ClipsHomePage => {
                 crate::clips::answer(operation, variables, |n| self.clip_item(n))
+            }
+            // Answered where it is kept (`relay_answered`).
+            Operation::LikeReel | Operation::UnlikeReel => {
+                crate::clips::like_answer(operation, variables)
             }
             // Refused before it is answered (`clips::route_wrong`).
             Operation::ClipsSeedMedia => json!({ "data": null }),
@@ -2318,7 +2382,14 @@ impl State {
     fn clip_item(&self, n: usize) -> Value {
         let owner = FIRST_USER + n as u64 % USERS;
         let person = self.account(owner);
-        crate::clips::item(n, &self.base, (owner, &person.username))
+        let mut item = crate::clips::item(n, &self.base, (owner, &person.username));
+        if self.clips.liked.contains(&crate::clips::reel_pk(n)) {
+            item["has_liked"] = Value::Bool(true);
+        }
+        if self.clips.posts.contains(&n) {
+            item["product_type"] = Value::from("feed");
+        }
+        item
     }
 
     /// Account `pk` as the profile query describes it to `viewer`, with the

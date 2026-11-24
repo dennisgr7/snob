@@ -5,8 +5,8 @@
 //! One row per command a child of `snob mcp` ran on a yes, written **before
 //! its first request**: a write Instagram then refused still counts. The cap
 //! and the record are one transaction, so two runs cannot both take the last
-//! write of the day. Only follow and unfollow are writes, and only acts
-//! recorded here are counted.
+//! write of the day. Only follow, unfollow, like and unlike (a reel's) are
+//! writes, and only acts recorded here are counted.
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -27,10 +27,15 @@ pub const DAY_MS: i64 = 86_400_000;
 /// How long a row is kept: past the day anything reads.
 const KEPT_MS: i64 = 7 * DAY_MS;
 
-/// The commands that change something on Instagram.
+/// The commands that change something on Instagram, as [`WRITES`] holds
+/// them.
 pub fn is_write(action: &str) -> bool {
-    matches!(action, "follow" | "unfollow")
+    WRITES.contains(&action)
 }
+
+/// The words the acts that change something on Instagram are recorded
+/// under: the three writes, a reel's like and its undo among them.
+pub const WRITES: [&str; 4] = ["follow", "unfollow", "like", "unlike"];
 
 /// How `snob mcp` obtained a yes: the word the server hands its child
 /// (`--confirmed-via`), the one stored, and the one `snob status` reads back.
@@ -64,9 +69,10 @@ impl Via {
 /// An act about to be run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewAct<'a> {
-    /// The command: `follow`, `unfollow`, or the list walked.
+    /// The command: `follow`, `unfollow`, `like`, `unlike`, or the list
+    /// walked.
     pub action: &'a str,
-    /// The username the call named, if it named one.
+    /// The username or the reel code the call named, if it named one.
     pub target: Option<&'a str>,
     pub via: Via,
     /// The client, as the server reduced its name and version.
@@ -167,9 +173,12 @@ pub fn over_the_cap(
 fn writes_since(conn: &Connection, after_ms: i64) -> Result<Vec<i64>, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT at_ms FROM mcp_acts
-         WHERE at_ms > ?1 AND action IN ('follow', 'unfollow') ORDER BY at_ms",
+         WHERE at_ms > ?1 AND action IN (?2, ?3, ?4, ?5) ORDER BY at_ms",
     )?;
-    let rows = statement.query_map(params![after_ms], |row| row.get(0))?;
+    let [follow, unfollow, like, unlike] = WRITES;
+    let rows = statement.query_map(params![after_ms, follow, unfollow, like, unlike], |row| {
+        row.get(0)
+    })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -312,6 +321,42 @@ mod tests {
             4,
             "the first write is a day old"
         );
+    }
+
+    /// A reel's like and its undo are writes, counted against the agents'
+    /// cap beside follows and unfollows, and refused past it as they are.
+    #[test]
+    fn a_like_counts_toward_the_agents_writes() {
+        assert!(is_write("like") && is_write("unlike"));
+        assert!(!is_write("likers") && !is_write("posts"));
+        let mut store = Store::in_memory().unwrap();
+        let now = EpochMs::new(1_000 * DAY_MS);
+        for action in ["follow", "like", "unlike"] {
+            assert!(matches!(
+                record(&mut store, &act(action), Some(3), now).unwrap(),
+                Recorded::Done(_)
+            ));
+        }
+        assert!(matches!(
+            record(&mut store, &act("likers"), Some(3), now).unwrap(),
+            Recorded::Done(_)
+        ));
+        for action in ["like", "unfollow"] {
+            assert_eq!(
+                record(&mut store, &act(action), Some(3), now).unwrap(),
+                Recorded::Capped {
+                    writes: 3,
+                    free_at: EpochMs::new(now.get() + DAY_MS)
+                },
+                "{action}"
+            );
+        }
+        assert!(matches!(
+            over_the_cap(store.conn(), 3, now).unwrap(),
+            Some(Recorded::Capped { writes: 3, .. })
+        ));
+        let shown = last_day(store.conn(), now).unwrap();
+        assert_eq!(shown.iter().filter(|act| act.is_write()).count(), 3);
     }
 
     /// Asked ahead of the question, the cap answers as `record` will, and

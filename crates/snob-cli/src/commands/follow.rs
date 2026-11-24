@@ -1,5 +1,5 @@
-//! `snob follow` and `snob unfollow`: the only two commands that change anything
-//! on Instagram.
+//! `snob follow` and `snob unfollow`: two of the three writes, the commands
+//! that change anything on Instagram (a reel's like is `commands::like`).
 //!
 //! **One account per run, and there is no flag that changes it.** The reasoning
 //! is in `AGENTS.md` with the rest of the write regime, and the short version is
