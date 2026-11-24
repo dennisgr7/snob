@@ -12003,9 +12003,9 @@ impl FakeRelease {
         Self::of(tmp, false).await
     }
 
-    /// The same with the app beside the copy, as the desktop edition is
-    /// installed, and a release that holds the app too: a script that says
-    /// its version. **Only the desktop edition's archive is there to
+    /// The same with the app and `ffmpeg` beside the copy, as the desktop
+    /// edition is installed, and a release that holds all three: scripts that
+    /// say their version. **Only the desktop edition's archive is there to
     /// fetch.**
     async fn with_the_app(tmp: &Path) -> Option<Self> {
         Self::of(tmp, true).await
@@ -12013,6 +12013,10 @@ impl FakeRelease {
 
     fn app(&self) -> std::path::PathBuf {
         self.bin.with_file_name("snob-desktop")
+    }
+
+    fn ffmpeg(&self) -> std::path::PathBuf {
+        self.bin.with_file_name("ffmpeg")
     }
 
     async fn of(tmp: &Path, with_the_app: bool) -> Option<Self> {
@@ -12029,6 +12033,7 @@ impl FakeRelease {
         std::fs::copy(env!("CARGO_BIN_EXE_snob"), &bin).unwrap();
         if with_the_app {
             std::fs::write(bin_dir.join("snob-desktop"), "#!/bin/sh\necho \"app 0\"\n").unwrap();
+            std::fs::write(bin_dir.join("ffmpeg"), "#!/bin/sh\necho \"ffmpeg 0\"\n").unwrap();
         }
 
         let staging = tmp.join("release");
@@ -12039,6 +12044,8 @@ impl FakeRelease {
         if with_the_app {
             let app = staging.join(&top).join("snob-desktop");
             std::fs::write(&app, "#!/bin/sh\necho \"app 9.9.9\"\n").unwrap();
+            let ffmpeg = staging.join(&top).join("ffmpeg");
+            std::fs::write(&ffmpeg, "#!/bin/sh\necho \"ffmpeg 9.9.9\"\n").unwrap();
         }
         let name = format!("{top}.tar.gz");
         let archive = staging.join(&name);
@@ -12152,8 +12159,8 @@ async fn snob_update_replaces_a_script_install_with_the_latest_release() {
 }
 
 /// An install with the app beside `snob` is updated from the desktop
-/// edition's archive, the app with the command line: both are the release's
-/// afterwards, and the app is left a program.
+/// edition's archive, `ffmpeg` and the app with the command line: all three
+/// are the release's afterwards, and each is left a program.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn snob_update_replaces_the_app_beside_it_from_the_same_archive() {
@@ -12183,10 +12190,12 @@ async fn snob_update_replaces_the_app_beside_it_from_the_same_archive() {
     assert_eq!(release.version(), "snob 9.9.9 --version");
     let app = Command::new(release.app()).output().unwrap();
     assert_eq!(stdout(&app).trim(), "app 9.9.9");
+    let ffmpeg = Command::new(release.ffmpeg()).output().unwrap();
+    assert_eq!(stdout(&ffmpeg).trim(), "ffmpeg 9.9.9");
     let left: Vec<_> = std::fs::read_dir(release.bin.parent().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name != "snob" && name != "snob-desktop")
+        .filter(|name| name != "snob" && name != "snob-desktop" && name != "ffmpeg")
         .collect();
     assert!(left.is_empty(), "left beside the binaries: {left:?}");
 }

@@ -8,14 +8,16 @@
 #
 #     SNOB_VERSION      a version to install instead of the latest
 #     SNOB_INSTALL_DIR  where to put the binaries; default ~/.local/bin
-#     SNOB_EDITION      desktop (the app, with the command line and the MCP
-#                       server beside it) or cli (those two alone, for a
-#                       server or a container)
+#     SNOB_EDITION      desktop (the app, with the command line, the MCP
+#                       server and ffmpeg beside it) or cli (the command line
+#                       and the server alone, for a server or a container)
 #
 # Without SNOB_EDITION the desktop edition is installed where the release
 # lists it for this machine, and the command line alone otherwise, said so.
-# The app's two binaries go to the same directory: the app starts the
-# `snob` beside it, and that is also how an update knows the edition.
+# The desktop edition's binaries go to the same directory: the app starts the
+# `snob` and `ffmpeg` beside it, and `snob-desktop` beside `snob` is also how
+# an update knows the edition. On Linux, the desktop app also requires
+# `libasound.so.2` (ALSA) for sound.
 #
 # POSIX sh rather than bash: this is the one file that has to run before the
 # user has installed anything, so it cannot assume a shell that some minimal
@@ -203,8 +205,12 @@ main() {
   tar -xzf "$work/$name.tar.gz" -C "$work"
 
   mkdir -p "$INSTALL_DIR"
-  # The app first and the command line last, as an update replaces them.
+  # ffmpeg first, the app next and the command line last, as an update
+  # replaces them.
   if [ "$edition" = desktop ]; then
+    if [ -f "$work/$name/ffmpeg" ]; then
+      install -m 755 "$work/$name/ffmpeg" "$INSTALL_DIR/ffmpeg"
+    fi
     install -m 755 "$work/$name/snob-desktop" "$INSTALL_DIR/snob-desktop"
   fi
   install -m 755 "$work/$name/snob" "$INSTALL_DIR/snob"

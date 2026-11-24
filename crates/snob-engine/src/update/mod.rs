@@ -18,7 +18,8 @@
 //! install scripts make, over HTTPS to GitHub's hosts only.
 //!
 //! **An install is updated as the edition it is** ([`edition`]): the app
-//! beside `snob` comes from the same archive and is replaced with it.
+//! and `ffmpeg` beside `snob` come from the same archive and are replaced
+//! with it.
 
 pub mod apply;
 pub mod edition;
@@ -165,6 +166,7 @@ pub fn at_start(paths: &AppPaths, sandboxed: bool, role: Role, globals: &[OsStri
     if let Ok(exe) = this_exe() {
         apply::sweep_old(&exe);
         apply::sweep_old(&edition::app_beside(&exe));
+        apply::sweep_old(&edition::ffmpeg_beside(&exe));
     }
     let state = state::load(&files);
     if state.auto == Auto::Apply
@@ -263,9 +265,10 @@ fn apply_when_alone(files: &Files, state: &State, globals: &[OsString]) {
     }
 }
 
-/// Checks the staged binary is the one downloaded, and puts it at `exe`,
-/// with the app beside it when the install is the desktop edition's.
-pub fn put_in_place(exe: &Path, staged: &state::Staged) -> anyhow::Result<()> {
+/// Checks the staged binaries are the ones downloaded and builds the ordered
+/// swap list for `exe`: for the desktop edition, `ffmpeg` first (when the
+/// archive held one), the app next, and `snob` last.
+fn swaps_for(exe: &Path, staged: &state::Staged) -> anyhow::Result<Vec<apply::Swap>> {
     let (Some(file), Some(sha256)) = (&staged.file, &staged.sha256) else {
         anyhow::bail!("the downloaded version has no file to apply");
     };
@@ -281,6 +284,13 @@ pub fn put_in_place(exe: &Path, staged: &state::Staged) -> anyhow::Result<()> {
     match (Edition::of(exe), &staged.app) {
         (Edition::Desktop, Some(app)) => {
             unchanged(&app.file, &app.sha256)?;
+            if let Some(ffmpeg) = &staged.ffmpeg {
+                unchanged(&ffmpeg.file, &ffmpeg.sha256)?;
+                swaps.push(apply::Swap {
+                    exe: edition::ffmpeg_beside(exe),
+                    new: ffmpeg.file.clone(),
+                });
+            }
             swaps.push(apply::Swap {
                 exe: edition::app_beside(exe),
                 new: app.file.clone(),
@@ -293,12 +303,20 @@ pub fn put_in_place(exe: &Path, staged: &state::Staged) -> anyhow::Result<()> {
         // An app taken away since: the command line is updated alone.
         (Edition::Cli, _) => {}
     }
-    // The command line last: a swap cut short between the two leaves it
-    // the older version, which the next check sees and puts right.
+    // The command line last: a swap cut short before it leaves it the older
+    // version, which the next check sees and puts right.
     swaps.push(apply::Swap {
         exe: exe.to_path_buf(),
         new: file.clone(),
     });
+    Ok(swaps)
+}
+
+/// Checks the staged binaries are the ones downloaded, and puts them at
+/// `exe` (with `ffmpeg` and the app beside it when the install is the
+/// desktop edition's).
+pub fn put_in_place(exe: &Path, staged: &state::Staged) -> anyhow::Result<()> {
+    let swaps = swaps_for(exe, staged)?;
     apply::replace_all(&swaps)?;
     Ok(())
 }
@@ -486,6 +504,7 @@ pub async fn stage_telling(
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     let mut app = None;
+    let mut ffmpeg = None;
     let (file, sha256) = match method.applies() {
         Applies::Itself => {
             let installed = Edition::of(&this_exe()?);
@@ -496,19 +515,10 @@ pub async fn stage_telling(
             let archive = dir.join(&name);
             github::download(origin, version, &name, &expected, &archive, told).await?;
             let held = apply::unpack(&archive, &dir.join("x"), &top)?;
-            // Out of the unpacked directory under the name it is kept as,
-            // with its SHA-256 as it now is.
-            let keep = |name: &str| -> anyhow::Result<(PathBuf, String)> {
-                let staged = dir.join(format!("{name}.new"));
-                std::fs::rename(apply::file_in(&held, name)?, &staged)?;
-                let sha256 = github::sha256_of(&staged)?;
-                Ok((staged, sha256))
-            };
-            let (staged, sha256) = keep(apply::EXE)?;
-            if installed == Edition::Desktop {
-                let (file, sha256) = keep(edition::APP)?;
-                app = Some(state::StagedApp { file, sha256 });
-            }
+            let (staged, sha256, staged_app, staged_ffmpeg) =
+                stage_unpacked(&held, &dir, installed)?;
+            app = staged_app;
+            ffmpeg = staged_ffmpeg;
             let _ = std::fs::remove_dir_all(dir.join("x"));
             let _ = std::fs::remove_file(&archive);
             (Some(staged), Some(sha256))
@@ -539,11 +549,51 @@ pub async fn stage_telling(
             file,
             sha256,
             app,
+            ffmpeg,
             at: state::now(),
         });
         s.error = None;
     })?;
     Ok(())
+}
+
+/// Moves the release binaries out of the unpacked directory `held` into `dir`
+/// under their staged `.new` names, recording each SHA-256.
+fn stage_unpacked(
+    held: &Path,
+    dir: &Path,
+    installed: Edition,
+) -> anyhow::Result<(
+    PathBuf,
+    String,
+    Option<state::StagedApp>,
+    Option<state::StagedApp>,
+)> {
+    let keep = |name: &str| -> anyhow::Result<(PathBuf, String)> {
+        let staged = dir.join(format!("{name}.new"));
+        std::fs::rename(apply::file_in(held, name)?, &staged)?;
+        let sha256 = github::sha256_of(&staged)?;
+        Ok((staged, sha256))
+    };
+    let (staged, sha256) = keep(apply::EXE)?;
+    let mut app = None;
+    let mut ffmpeg = None;
+    if installed == Edition::Desktop {
+        let (file, sha256) = keep(edition::APP)?;
+        app = Some(state::StagedApp { file, sha256 });
+        // A release archive from before ffmpeg was bundled carries none and
+        // still updates the app and `snob`; when an entry of that name exists,
+        // it must be a regular file.
+        match held.join(edition::FFMPEG).symlink_metadata() {
+            Ok(_) => {
+                let (file, sha256) = keep(edition::FFMPEG)?;
+                ffmpeg = Some(state::StagedApp { file, sha256 });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok((staged, sha256, app, ffmpeg))
 }
 
 /// `snob __update apply`: a package manager's upgrade to the staged version,
@@ -641,4 +691,195 @@ pub fn report_as(paths: &AppPaths, sandboxed: bool, current: Option<Version>) ->
             error
         }),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn staged_file(dir: &Path, name: &str, body: &str) -> state::StagedApp {
+        let file = dir.join(name);
+        std::fs::write(&file, body).unwrap();
+        let sha256 = github::sha256_of(&file).unwrap();
+        state::StagedApp { file, sha256 }
+    }
+
+    #[test]
+    fn a_desktop_update_orders_ffmpeg_first_the_app_next_and_snob_last() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        let stage = tmp.path().join("stage");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&stage).unwrap();
+
+        let exe = bin.join(apply::EXE);
+        let app = bin.join(edition::APP);
+        let ffmpeg = bin.join(edition::FFMPEG);
+        std::fs::write(&exe, "old snob").unwrap();
+        std::fs::write(&app, "old app").unwrap();
+        std::fs::write(&ffmpeg, "old ffmpeg").unwrap();
+
+        let new_exe = staged_file(&stage, "snob.new", "new snob");
+        let new_app = staged_file(&stage, "app.new", "new app");
+        let new_ffmpeg = staged_file(&stage, "ffmpeg.new", "new ffmpeg");
+        let staged = state::Staged {
+            version: "9.9.9".into(),
+            file: Some(new_exe.file),
+            sha256: Some(new_exe.sha256),
+            app: Some(new_app),
+            ffmpeg: Some(new_ffmpeg),
+            at: 1,
+        };
+
+        let targets: Vec<_> = swaps_for(&exe, &staged)
+            .unwrap()
+            .into_iter()
+            .map(|swap| swap.exe)
+            .collect();
+        assert_eq!(targets, [ffmpeg.clone(), app.clone(), exe.clone()]);
+
+        put_in_place(&exe, &staged).unwrap();
+        assert_eq!(std::fs::read_to_string(&ffmpeg).unwrap(), "new ffmpeg");
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "new app");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new snob");
+    }
+
+    #[test]
+    fn an_older_desktop_install_without_ffmpeg_gains_it_on_update() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        let stage = tmp.path().join("stage");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&stage).unwrap();
+
+        let exe = bin.join(apply::EXE);
+        let app = bin.join(edition::APP);
+        let ffmpeg = bin.join(edition::FFMPEG);
+        std::fs::write(&exe, "old snob").unwrap();
+        std::fs::write(&app, "old app").unwrap();
+        assert!(!ffmpeg.exists());
+
+        let new_exe = staged_file(&stage, "snob.new", "new snob");
+        let new_app = staged_file(&stage, "app.new", "new app");
+        let new_ffmpeg = staged_file(&stage, "ffmpeg.new", "new ffmpeg");
+        let staged = state::Staged {
+            version: "9.9.9".into(),
+            file: Some(new_exe.file),
+            sha256: Some(new_exe.sha256),
+            app: Some(new_app),
+            ffmpeg: Some(new_ffmpeg),
+            at: 1,
+        };
+
+        put_in_place(&exe, &staged).unwrap();
+        assert_eq!(std::fs::read_to_string(&ffmpeg).unwrap(), "new ffmpeg");
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "new app");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new snob");
+    }
+
+    #[test]
+    fn a_desktop_archive_without_ffmpeg_still_updates_the_app_and_snob() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        let stage = tmp.path().join("stage");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&stage).unwrap();
+
+        let exe = bin.join(apply::EXE);
+        let app = bin.join(edition::APP);
+        std::fs::write(&exe, "old snob").unwrap();
+        std::fs::write(&app, "old app").unwrap();
+
+        let new_exe = staged_file(&stage, "snob.new", "new snob");
+        let new_app = staged_file(&stage, "app.new", "new app");
+        let staged = state::Staged {
+            version: "9.9.9".into(),
+            file: Some(new_exe.file),
+            sha256: Some(new_exe.sha256),
+            app: Some(new_app),
+            ffmpeg: None,
+            at: 1,
+        };
+
+        put_in_place(&exe, &staged).unwrap();
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "new app");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new snob");
+        assert!(!bin.join(edition::FFMPEG).exists());
+    }
+
+    #[test]
+    fn a_tampered_staged_ffmpeg_leaves_every_binary_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        let stage = tmp.path().join("stage");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&stage).unwrap();
+
+        let exe = bin.join(apply::EXE);
+        let app = bin.join(edition::APP);
+        let ffmpeg = bin.join(edition::FFMPEG);
+        std::fs::write(&exe, "old snob").unwrap();
+        std::fs::write(&app, "old app").unwrap();
+        std::fs::write(&ffmpeg, "old ffmpeg").unwrap();
+
+        let new_exe = staged_file(&stage, "snob.new", "new snob");
+        let new_app = staged_file(&stage, "app.new", "new app");
+        let new_ffmpeg = staged_file(&stage, "ffmpeg.new", "new ffmpeg");
+        std::fs::write(&new_ffmpeg.file, "tampered").unwrap();
+        let staged = state::Staged {
+            version: "9.9.9".into(),
+            file: Some(new_exe.file),
+            sha256: Some(new_exe.sha256),
+            app: Some(new_app),
+            ffmpeg: Some(new_ffmpeg),
+            at: 1,
+        };
+
+        assert!(put_in_place(&exe, &staged).is_err());
+        assert_eq!(std::fs::read_to_string(&ffmpeg).unwrap(), "old ffmpeg");
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "old app");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old snob");
+    }
+
+    #[test]
+    fn an_unpacked_desktop_archive_stages_an_optional_regular_ffmpeg_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        // A desktop archive with all three binaries stages all three.
+        let held = tmp.path().join("with-ffmpeg");
+        let dir = tmp.path().join("stage-with");
+        std::fs::create_dir(&held).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(held.join(apply::EXE), "snob").unwrap();
+        std::fs::write(held.join(edition::APP), "app").unwrap();
+        std::fs::write(held.join(edition::FFMPEG), "ffmpeg").unwrap();
+        let (exe, exe_sum, app, ffmpeg) = stage_unpacked(&held, &dir, Edition::Desktop).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "snob");
+        assert_eq!(github::sha256_of(&exe).unwrap(), exe_sum);
+        let app = app.expect("app staged");
+        assert_eq!(std::fs::read_to_string(&app.file).unwrap(), "app");
+        let ffmpeg = ffmpeg.expect("ffmpeg staged");
+        assert_eq!(std::fs::read_to_string(&ffmpeg.file).unwrap(), "ffmpeg");
+
+        // A pre-P1 desktop archive without ffmpeg still stages the app and snob.
+        let held = tmp.path().join("without-ffmpeg");
+        let dir = tmp.path().join("stage-without");
+        std::fs::create_dir(&held).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(held.join(apply::EXE), "snob").unwrap();
+        std::fs::write(held.join(edition::APP), "app").unwrap();
+        let (_, _, app, ffmpeg) = stage_unpacked(&held, &dir, Edition::Desktop).unwrap();
+        assert!(app.is_some());
+        assert!(ffmpeg.is_none());
+
+        // A non-regular ffmpeg entry (e.g. a directory) is refused.
+        let held = tmp.path().join("bad-ffmpeg");
+        let dir = tmp.path().join("stage-bad");
+        std::fs::create_dir(&held).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(held.join(apply::EXE), "snob").unwrap();
+        std::fs::write(held.join(edition::APP), "app").unwrap();
+        std::fs::create_dir(held.join(edition::FFMPEG)).unwrap();
+        assert!(stage_unpacked(&held, &dir, Edition::Desktop).is_err());
+    }
 }

@@ -1,0 +1,24 @@
+FFmpeg source offer
+===================
+
+This archive includes an unmodified build of FFmpeg 9.1, licensed under the
+GNU Lesser General Public License, version 2.1 (see COPYING.LGPLv2.1 in this
+directory). No GPL or nonfree components are enabled in this build.
+
+Upstream source archive:
+  Version: 9.1
+  URL:     https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+  SHA-256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+
+Build configuration and script:
+  packaging/ffmpeg/build.sh
+  packaging/ffmpeg/source.env
+  in https://github.com/dennisgr7/snob
+
+You may also inspect the exact configure options of this binary by running:
+  ffmpeg -hide_banner -buildconf
+
+In accordance with the LGPL v2.1, the corresponding source code is available
+from the upstream URL above and from the snob project at
+https://github.com/dennisgr7/snob for at least three years after the release
+of this archive.

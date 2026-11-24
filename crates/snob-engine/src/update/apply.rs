@@ -5,7 +5,7 @@
 //! `System32\tar.exe`, which reads a `.zip`.
 //!
 //! **Replacing a binary never leaves half of one**, and the desktop
-//! edition's two are written whole before either is swapped
+//! edition's binaries are written whole before any is swapped
 //! ([`replace_all`]).
 
 use std::ffi::OsString;
@@ -122,13 +122,21 @@ fn swap_in(exe: &Path) -> std::io::Result<()> {
 }
 
 /// Gives the binary written beside `exe` its name: a running `.exe` cannot
-/// be written over, and can be renamed.
+/// be written over, and can be renamed. When `exe` does not exist yet (an
+/// older desktop install gaining `ffmpeg.exe`), there is nothing to move
+/// aside and the new file takes its name directly.
 #[cfg(windows)]
 fn swap_in(exe: &Path) -> std::io::Result<()> {
     let old = old_of(exe);
-    std::fs::rename(exe, &old)?;
+    let moved = match std::fs::rename(exe, &old) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
     std::fs::rename(written_beside(exe), exe).inspect_err(|_| {
-        let _ = std::fs::rename(&old, exe);
+        if moved {
+            let _ = std::fs::rename(&old, exe);
+        }
     })
 }
 
@@ -136,9 +144,18 @@ fn swap_in(exe: &Path) -> std::io::Result<()> {
 ///
 /// **All are written whole beside theirs before any is swapped**: a copy cut
 /// short (a kill, the power, a full disk) leaves every old binary where it
-/// was, never half of a new one under its name and never one binary of two
-/// updated. The swaps are then renames, in the order given.
+/// was, never half of a new one under its name and never one binary updated
+/// without the rest. The swaps are then renames, in the order given; a
+/// target not yet on disk (an older desktop install gaining `ffmpeg`) is
+/// placed in the same step.
 pub(crate) fn replace_all(swaps: &[Swap]) -> std::io::Result<()> {
+    replace_all_with(swaps, swap_in)
+}
+
+fn replace_all_with(
+    swaps: &[Swap],
+    mut swap: impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let forget = || {
         for swap in swaps {
             let _ = std::fs::remove_file(written_beside(&swap.exe));
@@ -148,7 +165,7 @@ pub(crate) fn replace_all(swaps: &[Swap]) -> std::io::Result<()> {
         forget();
         return Err(e);
     }
-    let swapped = swaps.iter().try_for_each(|swap| swap_in(&swap.exe));
+    let swapped = swaps.iter().try_for_each(|entry| swap(&entry.exe));
     if swapped.is_err() {
         forget();
     }
@@ -296,6 +313,149 @@ mod tests {
         sweep_old(&app);
         sweep_old(&exe);
         assert_eq!(left_in(&bin), both);
+    }
+
+    /// The desktop edition's three binaries: all are written whole beside
+    /// theirs before any is swapped, in the order given (`ffmpeg`, the app,
+    /// `snob`); if any cannot be written, none is swapped and nothing staged
+    /// is left behind.
+    #[test]
+    fn three_binaries_are_written_whole_and_swapped_in_order_or_none_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let ffmpeg = bin.join(super::super::edition::FFMPEG);
+        let app = bin.join(super::super::edition::APP);
+        let exe = bin.join(EXE);
+        std::fs::write(&ffmpeg, "old ffmpeg").unwrap();
+        std::fs::write(&app, "old app").unwrap();
+        std::fs::write(&exe, "old snob").unwrap();
+
+        let new_ffmpeg = tmp.path().join("new-ffmpeg");
+        let new_app = tmp.path().join("new-app");
+        let new_exe = tmp.path().join("new-snob");
+        std::fs::write(&new_ffmpeg, "new ffmpeg").unwrap();
+        std::fs::write(&new_app, "new app").unwrap();
+        std::fs::write(&new_exe, "new snob").unwrap();
+
+        let missing = tmp.path().join("missing");
+        assert!(
+            replace_all(&[
+                swap(&ffmpeg, &new_ffmpeg),
+                swap(&app, &new_app),
+                swap(&exe, &missing),
+            ])
+            .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&ffmpeg).unwrap(), "old ffmpeg");
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "old app");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old snob");
+        let mut all = [
+            super::super::edition::FFMPEG.to_string(),
+            super::super::edition::APP.to_string(),
+            EXE.to_string(),
+        ];
+        all.sort();
+        assert_eq!(left_in(&bin), all);
+
+        let mut order = Vec::new();
+        let swaps = [
+            swap(&ffmpeg, &new_ffmpeg),
+            swap(&app, &new_app),
+            swap(&exe, &new_exe),
+        ];
+        replace_all_with(&swaps, |target| {
+            if order.is_empty() {
+                // Before the first swap, every new file is already written
+                // whole beside its target.
+                assert_eq!(
+                    std::fs::read_to_string(written_beside(&ffmpeg)).unwrap(),
+                    "new ffmpeg"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(written_beside(&app)).unwrap(),
+                    "new app"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(written_beside(&exe)).unwrap(),
+                    "new snob"
+                );
+            }
+            order.push(target.to_path_buf());
+            swap_in(target)
+        })
+        .unwrap();
+        assert_eq!(order, [ffmpeg.clone(), app.clone(), exe.clone()]);
+        assert_eq!(std::fs::read_to_string(&ffmpeg).unwrap(), "new ffmpeg");
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "new app");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new snob");
+        sweep_old(&ffmpeg);
+        sweep_old(&app);
+        sweep_old(&exe);
+        assert_eq!(left_in(&bin), all);
+    }
+
+    /// An older desktop install with no `ffmpeg` yet gains it in the same
+    /// step before the app and `snob` are swapped.
+    #[test]
+    fn a_missing_first_binary_is_placed_before_the_others_are_swapped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let ffmpeg = bin.join(super::super::edition::FFMPEG);
+        let app = bin.join(super::super::edition::APP);
+        let exe = bin.join(EXE);
+        std::fs::write(&app, "old app").unwrap();
+        std::fs::write(&exe, "old snob").unwrap();
+
+        let new_ffmpeg = tmp.path().join("new-ffmpeg");
+        let new_app = tmp.path().join("new-app");
+        let new_exe = tmp.path().join("new-snob");
+        std::fs::write(&new_ffmpeg, "new ffmpeg").unwrap();
+        std::fs::write(&new_app, "new app").unwrap();
+        std::fs::write(&new_exe, "new snob").unwrap();
+
+        let missing = tmp.path().join("missing");
+        assert!(
+            replace_all(&[
+                swap(&ffmpeg, &new_ffmpeg),
+                swap(&app, &new_app),
+                swap(&exe, &missing),
+            ])
+            .is_err()
+        );
+        assert!(!ffmpeg.exists());
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "old app");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old snob");
+        let mut two = [super::super::edition::APP.to_string(), EXE.to_string()];
+        two.sort();
+        assert_eq!(left_in(&bin), two);
+
+        let mut order = Vec::new();
+        let swaps = [
+            swap(&ffmpeg, &new_ffmpeg),
+            swap(&app, &new_app),
+            swap(&exe, &new_exe),
+        ];
+        replace_all_with(&swaps, |target| {
+            order.push(target.to_path_buf());
+            swap_in(target)
+        })
+        .unwrap();
+        assert_eq!(order, [ffmpeg.clone(), app.clone(), exe.clone()]);
+        assert_eq!(std::fs::read_to_string(&ffmpeg).unwrap(), "new ffmpeg");
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "new app");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new snob");
+        sweep_old(&ffmpeg);
+        sweep_old(&app);
+        sweep_old(&exe);
+        let mut all = [
+            super::super::edition::FFMPEG.to_string(),
+            super::super::edition::APP.to_string(),
+            EXE.to_string(),
+        ];
+        all.sort();
+        assert_eq!(left_in(&bin), all);
     }
 
     /// The swap leaves the new binary at the name and nothing else beside it

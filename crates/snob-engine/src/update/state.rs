@@ -54,11 +54,16 @@ pub struct Staged {
     /// (`edition`): applied with `file` or not at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<StagedApp>,
+    /// The bundled `ffmpeg`, when the desktop edition's archive held one:
+    /// applied with `app` and `file` or not at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ffmpeg: Option<StagedApp>,
     /// When it was staged, in seconds since the epoch.
     pub at: i64,
 }
 
-/// The app's binary of a staged version, and its SHA-256.
+/// A companion binary (`snob-desktop` or `ffmpeg`) of a staged version, and
+/// its SHA-256.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StagedApp {
     pub file: PathBuf,
@@ -230,6 +235,10 @@ mod tests {
                 app: Some(StagedApp {
                     file: "/x/snob-desktop.new".into(),
                     sha256: "cd".into(),
+                }),
+                ffmpeg: Some(StagedApp {
+                    file: "/x/ffmpeg.new".into(),
+                    sha256: "ef".into(),
                 }),
                 at: 7,
             });

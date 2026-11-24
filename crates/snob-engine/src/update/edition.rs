@@ -1,15 +1,15 @@
 //! Which edition of snob an install is: the desktop app with the command
-//! line and the MCP server beside it, or the command line and the server
-//! alone, as a server or a container wants them.
+//! line, the MCP server and `ffmpeg` beside it, or the command line and the
+//! server alone, as a server or a container wants them.
 //!
 //! **An edition is what is beside the binary, never a setting**: the app's
 //! file in `snob`'s own directory is the desktop edition, and nothing else
 //! is asked.
 //!
-//! **Both binaries of the desktop edition are one version**: they come as
-//! one archive and are put in place together (`apply::replace_all`). The
-//! app links the engine and starts the `snob` beside it for the owner of
-//! the browsers and for jobs, so one of them alone is never updated.
+//! **The binaries of the desktop edition are one release**: they come as one
+//! archive and are put in place together (`apply::replace_all`), `ffmpeg`
+//! first, the app next and `snob` last. The app links the engine and starts
+//! the `snob` and `ffmpeg` beside it, so one of them alone is never updated.
 
 use std::path::{Path, PathBuf};
 
@@ -29,6 +29,13 @@ pub const APP: &str = if cfg!(windows) {
     "snob-desktop.exe"
 } else {
     "snob-desktop"
+};
+
+/// The bundled `ffmpeg`'s file name, beside `snob` in the desktop edition.
+pub const FFMPEG: &str = if cfg!(windows) {
+    "ffmpeg.exe"
+} else {
+    "ffmpeg"
 };
 
 /// The release target of the desktop edition here. glibc on Linux, which
@@ -86,6 +93,12 @@ impl Edition {
 /// Where the app is when the `snob` at `exe` is the desktop edition's.
 pub(crate) fn app_beside(exe: &Path) -> PathBuf {
     exe.with_file_name(APP)
+}
+
+/// Where the bundled `ffmpeg` is when the `snob` at `exe` is the desktop
+/// edition's.
+pub(crate) fn ffmpeg_beside(exe: &Path) -> PathBuf {
+    exe.with_file_name(FFMPEG)
 }
 
 #[cfg(test)]

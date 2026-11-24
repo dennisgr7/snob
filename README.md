@@ -66,10 +66,13 @@ irm https://raw.githubusercontent.com/dennisgr7/snob/main/packaging/install.ps1 
 ```
 
 The scripts read `SNOB_EDITION`. `cli` installs the command line and the MCP
-server alone. `desktop` installs the app beside them as well, and stops with an
-error when the release does not list it, as no release does yet. Without it the
-script installs the app where a release lists it, and the command line
-otherwise, which is what it does today.
+server alone. `desktop` installs the app and `ffmpeg` beside them as well, and
+stops with an error when the release does not list it, as no release does yet.
+Without it the script installs the desktop edition where a release lists it,
+and the command line otherwise, which is what it does today. The desktop
+edition carries a minimal LGPL v2.1 build of `ffmpeg` (with its license and
+source offer beside it in the archive); on Linux it also needs `libasound.so.2`
+(ALSA, for the app's sound).
 
 **From source** (Rust and a C compiler):
 
@@ -210,9 +213,10 @@ one JSON object on the last line of standard error.
 ### Videos at their best
 
 A post's, a reel's or a story's video is saved at its best, usually 1080
-wide, when [ffmpeg](https://ffmpeg.org/) is installed (`winget install
-Gyan.FFmpeg`, `scoop install ffmpeg`, `brew install ffmpeg`, or your package
-manager): snob joins its picture and its sound into one MP4 without
+wide, when [ffmpeg](https://ffmpeg.org/) is available (bundled beside the app
+in the desktop edition; for the command-line edition, install it with `winget
+install Gyan.FFmpeg`, `scoop install ffmpeg`, `brew install ffmpeg`, or your
+package manager): snob joins its picture and its sound into one MP4 without
 re-encoding. The picture
 is VP9, which QuickTime does not play; `--quality compat` saves the app's
 720-wide MP4, as snob does when ffmpeg is not there. `--ffmpeg <path>` or

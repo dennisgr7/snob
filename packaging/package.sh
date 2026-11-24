@@ -3,15 +3,17 @@
 # Packs one edition of a release for one target, from binaries already built.
 #
 #     packaging/package.sh cli     VERSION TARGET path/to/snob
-#     packaging/package.sh desktop VERSION TARGET path/to/snob path/to/snob-desktop
+#     packaging/package.sh desktop VERSION TARGET path/to/snob path/to/snob-desktop path/to/ffmpeg
 #
 # **This is the one definition of what an edition's archive holds**; the
 # release workflow runs it and nothing else writes an archive.
 #
 #   cli      snob-v<version>-<target>           snob
-#   desktop  snob-desktop-v<version>-<target>   snob-desktop and snob
+#   desktop  snob-desktop-v<version>-<target>   snob-desktop, snob and ffmpeg
 #
-# both with README.md and LICENSE, under one directory named as the archive.
+# both with README.md and LICENSE, and the desktop edition with ffmpeg's
+# COPYING.LGPLv2.1 and FFMPEG-SOURCE.txt, under one directory named as the
+# archive.
 # The command line's archive keeps the name every released snob updates from
 # and Homebrew, Scoop and WinGet install from. The desktop edition's `snob`
 # is the very file the command line's archive holds, handed over, never
@@ -28,7 +30,7 @@
 
 set -euo pipefail
 
-usage="usage: package.sh cli|desktop VERSION TARGET SNOB [APP]"
+usage="usage: package.sh cli|desktop VERSION TARGET SNOB [APP FFMPEG]"
 edition="${1:?$usage}"
 version="${2:?$usage}"
 target="${3:?$usage}"
@@ -46,6 +48,7 @@ case "$edition" in
     ;;
   desktop)
     app="${5:?the desktop edition needs the app too: $usage}"
+    ffmpeg="${6:?the desktop edition needs ffmpeg too: $usage}"
     name="snob-desktop-v$version-$target"
     ;;
   *)
@@ -64,6 +67,10 @@ cp "$root/README.md" "$root/LICENSE" "staging/$name/"
 cp "$snob" "staging/$name/snob$exe"
 if [ "$edition" = desktop ]; then
   cp "$app" "staging/$name/snob-desktop$exe"
+  cp "$ffmpeg" "staging/$name/ffmpeg$exe"
+  cp "$root/packaging/ffmpeg/COPYING.LGPLv2.1" \
+    "$root/packaging/ffmpeg/FFMPEG-SOURCE.txt" \
+    "staging/$name/"
 fi
 
 if [ -n "$exe" ]; then
@@ -89,7 +96,7 @@ else
   chmod 644 "staging/$name"/*
   chmod 755 "staging/$name/snob"
   if [ "$edition" = desktop ]; then
-    chmod 755 "staging/$name/snob-desktop"
+    chmod 755 "staging/$name/snob-desktop" "staging/$name/ffmpeg"
   fi
   # --sort=name so the order does not depend on the filesystem, --mtime so
   # it does not depend on when this ran, and --owner/--group so it does not

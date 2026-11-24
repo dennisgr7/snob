@@ -261,17 +261,70 @@ jobs:
           rustflags = ['--remap-path-prefix=${{ github.workspace }}=/snob']
           EOF
       # What GPUI links on Linux (`desktop.yml` has the same list, with what
-      # its tests add).
-      - name: What GPUI needs on Linux
+      # its tests add), plus what `packaging/ffmpeg/build.sh` builds with.
+      - name: What GPUI and ffmpeg need on Linux
         if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+          packages=(
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
             libxcb1-dev libx11-xcb-dev libfontconfig1-dev libfreetype6-dev
+            gcc libc6-dev make xz-utils
+          )
+          if [ "$TARGET" = x86_64-unknown-linux-gnu ]; then
+            packages+=(nasm)
+          fi
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - name: Build the app
         working-directory: apps/desktop
         run: cargo build --release --locked --target ${{ matrix.target }}
+      # Minimal LGPL ffmpeg from the source archive pinned in
+      # `packaging/ffmpeg/source.env`, verified by SHA-256.
+      - name: Build ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash packaging/ffmpeg/build.sh "$TARGET" ffmpeg-out/ffmpeg
+      # Minimal LGPL ffmpeg built with MSVC (`--toolchain=msvc`) inside
+      # GitHub's preinstalled MSYS2 shell (`C:\msys64`), so it links the static
+      # CRT (`-MT`) and DXVA2 without adding a new action.
+      - name: Build ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsArch = if ($env:TARGET -eq 'aarch64-pc-windows-msvc') { 'arm64' } else { 'amd64' }
+          $vsComp = if ($env:TARGET -eq 'aarch64-pc-windows-msvc') {
+            'Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+          } else {
+            'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
+          }
+          $vsPath = (& $vswhere -latest -products * -requires $vsComp -property installationPath | Select-Object -First 1)
+          if ($LASTEXITCODE -ne 0 -or -not $vsPath) { throw "Visual Studio with $vsComp not found" }
+          $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvarsall.bat'
+          if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found at $vcvars" }
+          $envLines = cmd /c "`"$vcvars`" $vsArch >nul && set"
+          if ($LASTEXITCODE -ne 0) { throw "vcvarsall.bat failed ($LASTEXITCODE)" }
+          $envLines | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+            }
+          }
+          $packages = @('make', 'diffutils', 'tar', 'xz', 'curl')
+          if ($env:TARGET -eq 'x86_64-pc-windows-msvc') { $packages += 'nasm' }
+          & 'C:\msys64\usr\bin\pacman.exe' -Sy --noconfirm --needed @packages
+          if ($LASTEXITCODE -ne 0) { throw "pacman failed ($LASTEXITCODE)" }
+          $env:MSYS2_PATH_TYPE = 'inherit'
+          $env:MSYSTEM = 'MSYS'
+          $workspace = (& 'C:\msys64\usr\bin\cygpath.exe' -u $PWD.Path).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $workspace) { throw "cygpath failed ($LASTEXITCODE)" }
+          & 'C:\msys64\usr\bin\bash.exe' -lc "cd '$workspace' && bash packaging/ffmpeg/build.sh '$env:TARGET' ffmpeg-out/ffmpeg.exe"
+          if ($LASTEXITCODE -ne 0) { throw "ffmpeg build failed ($LASTEXITCODE)" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ matrix.cli }}
@@ -292,7 +345,8 @@ jobs:
             tar -xzf "cli/$top.tar.gz" -C cli
           fi
           bash packaging/package.sh desktop "$VERSION" "$TARGET" \
-            "cli/$top/snob$exe" "apps/desktop/target/$TARGET/release/snob-desktop$exe"
+            "cli/$top/snob$exe" "apps/desktop/target/$TARGET/release/snob-desktop$exe" \
+            "ffmpeg-out/ffmpeg$exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ matrix.target }}
@@ -361,8 +415,8 @@ jobs:
           install.
 
           Where a `snob-desktop-v...` archive is listed for your system, it
-          is the desktop app with the same `snob` beside it: keep the two
-          files in one directory. `snob-v...` is the command line and the MCP
+          is the desktop app with the same `snob` and `ffmpeg` beside it: keep
+          them in one directory. `snob-v...` is the command line and the MCP
           server alone, for a server or a container.
 
           Verify a download with `sha256sum -c SHA256SUMS --ignore-missing` on

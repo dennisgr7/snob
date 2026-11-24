@@ -1160,12 +1160,14 @@ runs nothing, takes no permit and is not counted.
 - **Never** in a sandbox (but a `testing` build with `SNOB_TEST_UPDATE_ORIGIN`),
   with `CI` or `SNOB_NO_UPDATE_CHECK` set, or on a pre-release build. No retry.
 - **An install is updated as the edition it is** (`update/edition.rs`): the
-  app's file beside `snob` is the desktop edition, never a setting. Its two
-  binaries come from one archive, are written whole beside theirs before
-  either is swapped (`apply::replace_all`), the app first and `snob` last.
-  The app counts as a running snob while it is open (`Role::Counted`), so
-  nothing is applied under it. `edition` is in `snob update --status --json`
-  and `snob status --json`.
+  app's file beside `snob` is the desktop edition, never a setting. Its three
+  binaries (`ffmpeg`, `snob-desktop`, `snob`) come from one archive, are
+  written whole beside theirs before any is swapped (`apply::replace_all`),
+  `ffmpeg` first, the app next and `snob` last (an older install without
+  `ffmpeg` gains it in the same step; an archive without it still updates the
+  other two). The app counts as a running snob while it is open
+  (`Role::Counted`), so nothing is applied under it. `edition` is in
+  `snob update --status --json` and `snob status --json`.
 
 ## Output contract
 
@@ -2064,13 +2066,16 @@ for byte):
 
 | Edition | Archive | Holds | Targets |
 |---|---|---|---|
-| desktop | `snob-desktop-v<version>-<target>` | `snob-desktop` and `snob` | the two Windows ones, and Linux as `-gnu` (GPUI needs glibc); no macOS until there is a bundle |
+| desktop | `snob-desktop-v<version>-<target>` | `snob-desktop`, `snob` and `ffmpeg` (with its LGPL v2.1 license and source offer) | the two Windows ones, and Linux as `-gnu` (GPUI needs glibc); no macOS until there is a bundle |
 | cli | `snob-v<version>-<target>`, and the `.deb` | `snob` | the five |
 
 - The cli archive keeps the name every released snob updates from and
   Homebrew, Scoop and WinGet install from.
 - The desktop edition's `snob` is the file the cli archive for that machine
   holds, taken out of it, never built twice; on Linux, the static one.
+- The desktop edition's `ffmpeg` is a minimal LGPL build made per target by
+  `packaging/ffmpeg/build.sh` from the source archive pinned (URL and SHA-256)
+  in `packaging/ffmpeg/source.env`.
 - **The app ships only when `apps/desktop/Cargo.toml` says the tag's
   version**; at `0.0.0` job `desktop` is skipped and the release is the cli
   edition's alone. Any other version is refused by `check` and by

@@ -9,13 +9,15 @@
 
         SNOB_VERSION      a version to install instead of the latest
         SNOB_INSTALL_DIR  where to put it; default %LOCALAPPDATA%\Programs\snob
-        SNOB_EDITION      desktop (the app, with the command line and the MCP
-                          server beside it) or cli (those two alone)
+        SNOB_EDITION      desktop (the app, with the command line, the MCP
+                          server and ffmpeg beside it) or cli (the command
+                          line and the server alone)
 
     Without SNOB_EDITION the desktop edition is installed where the release
     lists it for this machine, and the command line alone otherwise, said so.
-    The app's two binaries go to the same directory: the app starts the
-    snob.exe beside it, and that is also how an update knows the edition.
+    The desktop edition's binaries go to the same directory: the app starts
+    the snob.exe and ffmpeg.exe beside it, and snob-desktop.exe beside
+    snob.exe is also how an update knows the edition.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -145,7 +147,7 @@ try {
     # no snob.exe at all.
     $exe = Join-Path $installDir 'snob.exe'
     $binaries = @('snob.exe')
-    if ($edition -eq 'desktop') { $binaries = @('snob-desktop.exe') + $binaries }
+    if ($edition -eq 'desktop') { $binaries = @('ffmpeg.exe', 'snob-desktop.exe') + $binaries }
     $asides = @{}
     foreach ($binary in $binaries) {
         $path = Join-Path $installDir $binary
