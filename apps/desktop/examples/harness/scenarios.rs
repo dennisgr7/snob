@@ -1257,6 +1257,14 @@ async fn frame_and_sections(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     // By the pointer, then by the keyboard alone.
     app.click("rail-search").await?;
     app.until_screen("search").await?;
+    expect_eq(
+        label(&seen, "rail-reels")?.as_str(),
+        "Reels",
+        "the third section's name",
+    )?;
+    app.click("rail-reels").await?;
+    let reels = app.until_screen("reels").await?;
+    expect_eq(label(&reels, "title")?.as_str(), "Reels", "the reels title")?;
     let mut pressed = 0;
     loop {
         let seen = app.press("tab").await?;
@@ -1264,7 +1272,7 @@ async fn frame_and_sections(stage: &mut Stage<'_>) -> anyhow::Result<()> {
             break;
         }
         pressed += 1;
-        if pressed > 12 {
+        if pressed > 14 {
             bail!("Tab never reached the rail");
         }
     }

@@ -986,6 +986,7 @@ async fn the_palette_lists_what_the_screen_can_do_and_finds_it_by_typing(cx: &mu
         (
             [
                 "Search",
+                "Reels",
                 "Automations",
                 "Settings",
                 "Add account",
@@ -1082,7 +1083,7 @@ async fn the_arrows_choose_in_the_palette_and_escape_hands_focus_back(cx: &mut T
     app.press(cx, "ctrl-k");
     app.press(cx, "down");
     app.press(cx, "enter");
-    app.until_screen(cx, |screen| *screen == Screen::Automations)
+    app.until_screen(cx, |screen| *screen == Screen::Reels)
         .await;
     assert!(!shown(&app, cx, "palette"));
 }
@@ -1143,7 +1144,7 @@ async fn the_rail_goes_to_each_section_and_says_which_one_the_app_is_in(cx: &mut
     let app = at_home(cx, Scripted::with(vec![account(42, "me", true)])).await;
     let chosen = |app: &App, cx: &mut TestAppContext| {
         app.in_window(cx, |window, _| {
-            ["rail-home", "rail-search", "rail-automations"]
+            ["rail-home", "rail-search", "rail-reels", "rail-automations"]
                 .into_iter()
                 .filter(|id| window.find(*id).selected() == Some(true))
                 .collect::<Vec<_>>()
@@ -1153,6 +1154,7 @@ async fn the_rail_goes_to_each_section_and_says_which_one_the_app_is_in(cx: &mut
         for (id, name) in [
             ("rail-home", "Home"),
             ("rail-search", "Search"),
+            ("rail-reels", "Reels"),
             ("rail-automations", "Automations"),
         ] {
             let button = window.find(id);
@@ -1170,13 +1172,19 @@ async fn the_rail_goes_to_each_section_and_says_which_one_the_app_is_in(cx: &mut
     assert_eq!(app.title(cx), ("Search".to_string(), true));
     assert_eq!(chosen(&app, cx), ["rail-search"]);
 
+    app.click(cx, "rail-reels");
+    app.until_screen(cx, |screen| *screen == Screen::Reels)
+        .await;
+    assert_eq!(app.title(cx), ("Reels".to_string(), true));
+    assert_eq!(chosen(&app, cx), ["rail-reels"]);
+
     // And with the keyboard: Tab comes to the rail, which the arrows do not
     // need to be walked.
     let mut presses = 0;
     while !focused(&app, cx, "rail-automations") {
         app.press(cx, "tab");
         presses += 1;
-        assert!(presses < 8, "Tab never comes to the rail");
+        assert!(presses < 10, "Tab never comes to the rail");
     }
     app.press(cx, "enter");
     app.until_screen(cx, |screen| *screen == Screen::Automations)

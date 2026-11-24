@@ -134,6 +134,7 @@ home-apart = Listas de momentos distintos
 home-unfinished = Una lectura posterior no terminó
 search-title = Buscar
 search-note = Busca una cuenta, sus publicaciones y sus listas. Aún no está lista.
+reels-title = Reels
 automations-title = Automatizaciones
 automations-intro = Un espacio y un editor de automatizaciones: flujos que empiezan con un activador, siguen cuando se cumplen sus condiciones y llegan a otras aplicaciones con webhooks o APIs.
 automations-begin = Empezar

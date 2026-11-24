@@ -135,6 +135,7 @@ home-apart = Lists of different moments
 home-unfinished = A later read did not finish
 search-title = Search
 search-note = Look up an account, its posts and its lists. Not ready yet.
+reels-title = Reels
 automations-title = Automations
 automations-intro = A space and an editor for automations: flows that start on a trigger, go on when their conditions hold, and reach other apps through webhooks or APIs.
 automations-begin = Get started

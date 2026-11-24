@@ -91,6 +91,7 @@ pub enum Screen {
     Welcome(Named),
     Home,
     Search,
+    Reels,
     Automations,
     Settings,
     /// An account's profile, the viewer's own or another's.
@@ -116,6 +117,7 @@ impl Screen {
             self,
             Self::Home
                 | Self::Search
+                | Self::Reels
                 | Self::Automations
                 | Self::Settings
                 | Self::Profile(_)
@@ -139,18 +141,20 @@ impl Screen {
 pub enum Place {
     Home,
     Search,
+    Reels,
     Automations,
 }
 
 impl Place {
     /// The sections, in the rail's order.
-    pub const ALL: [Self; 3] = [Self::Home, Self::Search, Self::Automations];
+    pub const ALL: [Self; 4] = [Self::Home, Self::Search, Self::Reels, Self::Automations];
 
     /// The screen of this section.
     pub fn screen(self) -> Screen {
         match self {
             Self::Home => Screen::Home,
             Self::Search => Screen::Search,
+            Self::Reels => Screen::Reels,
             Self::Automations => Screen::Automations,
         }
     }
@@ -867,12 +871,13 @@ mod tests {
     #[test]
     fn the_sections_and_the_settings_are_reached_from_one_another() {
         let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
-        for place in [Place::Search, Place::Automations, Place::Home] {
+        for place in [Place::Search, Place::Reels, Place::Automations, Place::Home] {
             flow.on(Event::OpenSettings);
             assert_eq!(flow.screen(), &Screen::Settings);
             assert!(flow.on(Event::Go(place)).is_empty());
             assert_eq!(flow.screen(), &place.screen());
             assert_eq!(Place::of(flow.screen()), Some(place));
+            assert!(flow.screen().signed_in() && !flow.screen().is_a_page());
         }
         // Signing out and adding an account work from any of them.
         flow.on(Event::Go(Place::Automations));

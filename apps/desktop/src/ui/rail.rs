@@ -27,6 +27,7 @@ fn drawing(place: Place) -> &'static str {
     match place {
         Place::Home => assets::HOME,
         Place::Search => assets::SEARCH,
+        Place::Reels => assets::REELS,
         Place::Automations => assets::AUTOMATIONS,
     }
 }
@@ -36,6 +37,7 @@ pub fn id(place: Place) -> &'static str {
     match place {
         Place::Home => "rail-home",
         Place::Search => "rail-search",
+        Place::Reels => "rail-reels",
         Place::Automations => "rail-automations",
     }
 }

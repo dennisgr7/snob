@@ -366,7 +366,7 @@ mod tests {
         // The screen before leaves while the frame opens, and home comes
         // in before it has.
         assert!(EXIT < FRAME_OPEN && FRAME_OPEN < EXIT + ENTER);
-        let icons = RAIL_ICON_DELAY + RAIL_ICON_STAGGER * 2 + RAIL_ICON_ENTER;
+        let icons = RAIL_ICON_DELAY + RAIL_ICON_STAGGER * 3 + RAIL_ICON_ENTER;
         assert!(
             icons <= Duration::from_millis(700),
             "{icons:?} for the icons"

@@ -203,6 +203,7 @@ fn name(screen: &Screen) -> &'static str {
         Screen::Welcome(_) => "welcome",
         Screen::Home => "home",
         Screen::Search => "search",
+        Screen::Reels => "reels",
         Screen::Automations => "automations",
         Screen::Settings => "settings",
         Screen::Profile(_) => "profile",

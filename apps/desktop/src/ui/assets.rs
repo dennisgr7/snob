@@ -34,6 +34,7 @@ icons! {
     SETTINGS = "settings.svg";
     HOME = "home.svg";
     SEARCH = "search.svg";
+    REELS = "reels.svg";
     AUTOMATIONS = "automations.svg";
     RUN = "run.svg";
     SIGN_OUT = "sign-out.svg";
@@ -117,7 +118,7 @@ mod tests {
 
     #[test]
     fn every_drawing_named_is_built_in_and_is_a_drawing() {
-        assert_eq!(ALL.len(), 58);
+        assert_eq!(ALL.len(), 59);
         for (name, bytes) in ALL {
             let loaded = Assets.load(name).unwrap().expect("built in");
             assert_eq!(&*loaded, *bytes);

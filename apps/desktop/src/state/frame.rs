@@ -50,7 +50,7 @@ pub fn shape_of(screen: &Screen) -> Shape {
 }
 
 /// How many sections the rail holds.
-pub const SECTIONS: usize = 3;
+pub const SECTIONS: usize = 4;
 
 /// One of the rail's icons, on its way in or out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -324,6 +324,7 @@ mod tests {
         for screen in [
             Screen::Home,
             Screen::Search,
+            Screen::Reels,
             Screen::Automations,
             Screen::Settings,
         ] {
@@ -396,7 +397,11 @@ mod tests {
         };
         assert_eq!(at(MS(100)), [0.0; SECTIONS], "not before the frame moved");
         let staggered = at(MS(400));
-        assert!(staggered[0] > staggered[1] && staggered[1] > staggered[2]);
+        assert!(
+            staggered[0] > staggered[1]
+                && staggered[1] > staggered[2]
+                && staggered[2] > staggered[3]
+        );
         assert_eq!(at(MS(700)), [1.0; SECTIONS]);
         let first = opening.icon(0, MS(250));
         assert!(first.shift < 0.0 && first.scale < 1.0, "{first:?}");
@@ -418,7 +423,7 @@ mod tests {
                 .iter()
                 .all(|presence| (*presence - 0.5).abs() < 1e-3)
         );
-        assert_eq!(closing.icon(2, motion::RAIL_ICON_LEAVE).presence, 0.0);
+        assert_eq!(closing.icon(3, motion::RAIL_ICON_LEAVE).presence, 0.0);
     }
 
     #[test]
@@ -472,23 +477,24 @@ mod tests {
         assert_eq!(tops[0], frame::RAIL_GAP);
         let step = frame::RAIL_BUTTON + frame::RAIL_GAP;
         assert_eq!(tops[1] - tops[0], step, "home and search sit together");
+        assert_eq!(tops[2] - tops[1], step, "search and reels sit together");
         assert_eq!(
-            tops[2] - tops[1],
+            tops[3] - tops[2],
             step + frame::RAIL_APART,
             "automations is set apart"
         );
         let line = rail_line_top();
-        assert!(line > tops[1] + frame::RAIL_BUTTON && line + 1.0 < tops[2]);
-        let above = line - (tops[1] + frame::RAIL_BUTTON);
-        let below = tops[2] - (line + 1.0);
+        assert!(line > tops[2] + frame::RAIL_BUTTON && line + 1.0 < tops[3]);
+        let above = line - (tops[2] + frame::RAIL_BUTTON);
+        let below = tops[3] - (line + 1.0);
         assert!((above - below).abs() < 1e-3, "{above} above, {below} below");
         let mut before = rail_top(0.0);
-        for step in 1..=200 {
+        for step in 1..=300 {
             let now = rail_top(step as f32 / 100.0);
             assert!(now > before, "never back: {now} after {before}");
             before = now;
         }
-        assert_eq!(Place::ALL[2], SET_APART);
+        assert_eq!(Place::ALL[3], SET_APART);
     }
 
     #[test]

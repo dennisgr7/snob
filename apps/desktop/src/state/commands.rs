@@ -89,6 +89,7 @@ mod tests {
             offered(&Screen::Home, &[other]),
             [
                 Command::Go(Place::Search),
+                Command::Go(Place::Reels),
                 Command::Go(Place::Automations),
                 Command::Settings,
                 Command::AddAccount,
@@ -100,10 +101,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            offered(&Screen::Settings, &[])[..3],
+            offered(&Screen::Settings, &[])[..4],
             [
                 Command::Go(Place::Home),
                 Command::Go(Place::Search),
+                Command::Go(Place::Reels),
                 Command::Go(Place::Automations)
             ]
         );
