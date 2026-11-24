@@ -1,15 +1,22 @@
-//! The follow and the unfollow, and everything only a write needs.
+//! The follow and the unfollow, everything only a write needs, and the one
+//! report.
 //!
 //! **The only file that writes** (see "the write regime" in `AGENTS.md`): a
 //! write leaves through [`IgClient::post`] without a browser, or as a
 //! [`web::Ask::Write`] asked of the page, and takes a [`graphql::Mutation`],
-//! never a path, so a third write is a compile error.
+//! never a path, so a third write is a compile error. **And the only one
+//! that reports**: a reel's play start leaves through [`IgClient::report`]
+//! alone, as a [`web::Ask::Played`] asked of the reels tab, and takes a
+//! [`graphql::Report`] and a reel a clips answer served, never a path or a
+//! pk.
 
 use serde::de::DeserializeOwned;
 use snob_core::Pk;
 
 use crate::error::IgError;
 use crate::graphql;
+use crate::model::clips::ServedReel;
+use crate::model::comet;
 use crate::model::{FriendshipResult, FriendshipStatus};
 use crate::page_values::PageValues;
 use crate::web;
@@ -287,6 +294,45 @@ impl IgClient {
         };
         let answer: FriendshipResult = self.decode(&answered(&endpoint, answer))?;
         Ok(answer.status())
+    }
+
+    /// Tells Instagram the desktop app's Reels viewer started playing
+    /// `reel`, as `start` says, under `play`, an id new for this play start:
+    /// `report`, from `referrer`, the reel's `/reels/<code>/`. **Paid as the
+    /// person's pace** (`IgClient::ask_page`): a cooldown or a cancel stops
+    /// it, nothing is charged or waited for. An answer that is not the echo
+    /// of the reel and the play is no success; one that pushes back starts
+    /// the cooldown, as any answer of Instagram's does.
+    pub async fn report(
+        &self,
+        report: graphql::Report,
+        reel: &ServedReel,
+        start: web::PlayStart,
+        play: web::PlayId,
+        referrer: &str,
+    ) -> Result<(), IgError> {
+        let (vi, si) = (reel.pk().to_string(), play.as_str().to_string());
+        let ask = match report {
+            graphql::Report::Play => web::played(reel, start, play),
+        };
+        let endpoint = ask.endpoint();
+        let web::Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
+            return Err(told_otherwise("a play report"));
+        };
+        let answer = answered(&endpoint, answer);
+        if !answer.is_success() {
+            return Err(self.refuse(&answer));
+        }
+        match comet::read(&answer.body) {
+            Some(comet::Answer::Payload(payload)) if comet::echoes(&payload, &vi, &si) => Ok(()),
+            Some(comet::Answer::Error(error)) => Err(self.refuse(&Answer {
+                body: error.as_api_body(),
+                ..answer
+            })),
+            _ => Err(IgError::Decode(
+                "a play report's answer that does not echo it".into(),
+            )),
+        }
     }
 
     /// The `doc_id` a mutation is sent under first: the one found last, or the seed.
@@ -1293,5 +1339,163 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, IgError::NoCsrfToken), "{error:?}");
+    }
+
+    /// A reel a clips answer served, with an invented pk.
+    fn a_served_reel() -> crate::model::clips::Connection {
+        crate::model::clips::Connection::read(concat!(
+            r#"{"data":{"xdt_api__v1__clips__home__connection_v2":{"edges":["#,
+            r#"{"node":{"media":{"pk":"3100000000000000031","code":"DAbCdEfGh31","product_type":"clips"}}}"#,
+            r#"],"page_info":{"end_cursor":"c1","has_next_page":true}}}}"#
+        ))
+        .unwrap()
+    }
+
+    /// The tab's answer to a report: the echo of its reel and play, as the
+    /// recorded ones were, unless `echo` is false.
+    fn answering_reports(echo: bool) -> std::sync::Arc<Scripted> {
+        Scripted::building(move |request| {
+            let form: Vec<(String, String)> =
+                url::form_urlencoded::parse(request.body.as_deref().unwrap_or("").as_bytes())
+                    .into_owned()
+                    .collect();
+            let d = form
+                .iter()
+                .find(|(name, _)| name == "d")
+                .map(|(_, d)| serde_json::from_str::<serde_json::Value>(d).unwrap())
+                .unwrap();
+            let si = if echo {
+                d["si"].clone()
+            } else {
+                "f0000000000000000".into()
+            };
+            let body = serde_json::json!({
+                "__ar": 1,
+                "payload": { "vi": d["vi"], "si": si, "d": { "c": 0 }, "a": { "t": "s" } },
+            });
+            Ok(page_said(200, &format!("for (;;);{body}")))
+        })
+    }
+
+    fn start() -> web::PlayStart {
+        web::PlayStart {
+            muted: true,
+            start_ms: 0,
+            played_ms: 0,
+        }
+    }
+
+    /// A report goes as the web's does, from the reel's address, paid as
+    /// the person's pace: nothing charged, nothing waited for, nothing
+    /// counted in the sitting.
+    #[tokio::test]
+    async fn a_play_report_charges_no_bucket_and_is_read_by_its_echo() {
+        let page = answering_reports(true);
+        let (client, budget) =
+            spending_client(std::sync::Arc::clone(&page) as std::sync::Arc<dyn Page>);
+        let feed = a_served_reel();
+        client
+            .report(
+                graphql::Report::Play,
+                feed.items[0].served(),
+                start(),
+                web::PlayId::of([0x12; 8]),
+                "/reels/DAbCdEfGh31/",
+            )
+            .await
+            .unwrap();
+        assert_eq!(budget.reserved(), (0, 0), "no bucket charged");
+        assert!(budget.order().is_empty(), "nothing asked of the budget");
+        assert_eq!(client.pacer().spent(), 0);
+        let sent = page.asked();
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].url.ends_with(graphql::Report::Play.path()),
+            "{}",
+            sent[0].url
+        );
+        assert!(
+            sent[0].referrer.ends_with("/reels/DAbCdEfGh31/"),
+            "{}",
+            sent[0].referrer
+        );
+    }
+
+    /// An answer that does not echo the reel and the play is no success.
+    #[tokio::test]
+    async fn a_play_report_answered_without_its_echo_is_no_success() {
+        let page = answering_reports(false);
+        let (client, _) = spending_client(page as std::sync::Arc<dyn Page>);
+        let feed = a_served_reel();
+        let error = client
+            .report(
+                graphql::Report::Play,
+                feed.items[0].served(),
+                start(),
+                web::PlayId::of([0x12; 8]),
+                "/reels/DAbCdEfGh31/",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, IgError::Decode(_)), "{error:?}");
+    }
+
+    /// In a cooldown nothing goes, not even a play report.
+    #[tokio::test]
+    async fn a_play_report_is_not_sent_in_a_cooldown() {
+        let page = answering_reports(true);
+        let (client, budget) =
+            spending_client(std::sync::Arc::clone(&page) as std::sync::Arc<dyn Page>);
+        budget.cool_down();
+        let feed = a_served_reel();
+        let error = client
+            .report(
+                graphql::Report::Play,
+                feed.items[0].served(),
+                start(),
+                web::PlayId::of([0x12; 8]),
+                "/reels/DAbCdEfGh31/",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, IgError::InCooldown { .. }), "{error:?}");
+        assert!(page.asks().is_empty(), "the tab was asked nothing");
+        assert!(page.asked().is_empty(), "and sent nothing");
+    }
+
+    /// A push-back on a report starts the cooldown, whether its status says
+    /// it or the Comet envelope's error does.
+    #[tokio::test]
+    async fn a_push_back_on_a_play_report_starts_the_cooldown() {
+        for (status, body) in [
+            (
+                429,
+                r#"{"message":"Please wait a few minutes before you try again.","status":"fail"}"#,
+            ),
+            (
+                200,
+                r#"for (;;);{"__ar":1,"error":1390008,"errorSummary":"Blocked","errorDescription":"Please wait a few minutes before you try again.","payload":null}"#,
+            ),
+        ] {
+            let page = Scripted::building(move |_| Ok(page_said(status, body)));
+            let (client, budget) = spending_client(page as std::sync::Arc<dyn Page>);
+            let feed = a_served_reel();
+            let error = client
+                .report(
+                    graphql::Report::Play,
+                    feed.items[0].served(),
+                    start(),
+                    web::PlayId::of([0x12; 8]),
+                    "/reels/DAbCdEfGh31/",
+                )
+                .await
+                .unwrap_err();
+            assert!(error.is_push_back(), "{status}: {error:?}");
+            assert!(
+                client.pacer().cooldown().unwrap().is_some(),
+                "{status}: the cooldown is written down"
+            );
+            assert_eq!(budget.reserved(), (0, 0));
+        }
     }
 }

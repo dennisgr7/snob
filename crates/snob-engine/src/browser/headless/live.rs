@@ -7,13 +7,21 @@
 //! [`Live::on_reels`] is held, as it sends from the account's tab otherwise,
 //! and a call of the section's is built only from where that tab's own
 //! navigation moved it ([`Entered`]).
+//!
+//! **A page of the feed and a play report name only reels snob's own pages
+//! served on the tab's document** ([`Served`]), a report goes from its own
+//! reel's address, and a play id is reported once: held here, by the
+//! process that sends them, whatever handed the call over.
 
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::allowlist::Rediscovered;
 use snob_ig::client::page::{PageError, PageRequest, Tab};
+use snob_ig::model::clips::Connection;
+use snob_ig::shortcode::{self, MediaPk};
 use snob_ig::web::{Ask, Call, ReelsAsk, Seen, SentToken, Unbuilt};
 use snob_store::paths::AccountPaths;
 
@@ -81,6 +89,9 @@ pub(super) struct ReelsTab {
     other: TabState,
     /// How far the section has entered on the document the tab is on.
     entered: Entered,
+    /// What snob's own pages served on that document, and the play ids
+    /// reported from the tab.
+    served: Served,
 }
 
 impl ReelsTab {
@@ -97,8 +108,91 @@ impl ReelsTab {
                 asked_document: None,
             },
             entered: Entered::No,
+            served: Served::default(),
         }
     }
+}
+
+/// How many play ids the reels tab keeps as reported, the newest: hours of
+/// reels, and a report asked again comes soon after the first.
+const PLAYS_KEPT: usize = 4_096;
+
+/// The reels the answers of snob's own container and pages served on one
+/// document of the reels tab, and the play ids reported from the tab: **the
+/// only reels a page of the feed may name as shown and a play report may
+/// name**, the report from its own reel's address, once per play id. A call
+/// crosses to this process as data, so the type it was built from (a
+/// `ServedReel`) is no proof here.
+#[derive(Debug, Default)]
+struct Served {
+    /// The document they were served on, by its loader.
+    loader: String,
+    reels: HashSet<MediaPk>,
+    /// Oldest first, at most [`PLAYS_KEPT`]: kept across documents.
+    played: VecDeque<String>,
+}
+
+impl Served {
+    /// Takes in `body`, the answer of snob's own container (`anew`, which
+    /// starts the document's reels over) or next page, sent on `loader`'s
+    /// document.
+    fn took(&mut self, loader: &str, body: &str, anew: bool) {
+        if anew || self.loader != loader {
+            self.loader = loader.to_string();
+            self.reels.clear();
+        }
+        if let Some(page) = Connection::read(body) {
+            self.reels
+                .extend(page.items.iter().map(|item| item.served().pk()));
+        }
+    }
+
+    /// Why `call` may not be sent from the reels tab on `loader`'s document:
+    /// a page naming a reel, or made from a reel's address, that snob's own
+    /// pages did not serve there; a play report of such a reel, from another
+    /// address than its own reel's, or under a play id already reported.
+    /// `None` when it may go, a report's play id then spent.
+    fn refused(&mut self, loader: &str, call: &Call) -> Option<String> {
+        let here = !loader.is_empty() && self.loader == loader;
+        let served = |pk: &MediaPk| here && self.reels.contains(pk);
+        let from = reel_at(&call.referrer);
+        match &call.ask {
+            Ask::Reels(ReelsAsk::Page(page)) => {
+                let named = from.as_ref().is_some_and(served) && page.shown().iter().all(served);
+                (!named).then(|| "a page of the feed naming a reel its pages did not serve".into())
+            }
+            Ask::Played(played) => {
+                if !served(&played.pk()) {
+                    return Some("a play report of a reel the feed's pages did not serve".into());
+                }
+                if from != Some(played.pk()) {
+                    return Some("a play report from another address than its reel's".into());
+                }
+                let id = played.play().as_str();
+                if self.played.iter().any(|spent| spent == id) {
+                    return Some("a play report under a play id already reported".into());
+                }
+                if self.played.len() == PLAYS_KEPT {
+                    self.played.pop_front();
+                }
+                self.played.push_back(id.to_string());
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The reel whose address in the feed `path` is, `/reels/<code>/`, by the pk
+/// its code spells.
+fn reel_at(path: &str) -> Option<MediaPk> {
+    if !snob_ig::web::reels_address(path) {
+        return None;
+    }
+    let code = path
+        .strip_prefix(snob_ig::allowlist::REELS)?
+        .strip_suffix('/')?;
+    shortcode::pk_of(code)
 }
 
 /// What `Live` keeps of the tab it sends from.
@@ -190,25 +284,45 @@ impl Live {
         }
     }
 
+    /// Takes in what the answer `body` of snob's own container (`anew`) or
+    /// next page served on the reels tab's `loader` document ([`Served`]).
+    pub(super) fn served(&mut self, loader: &str, body: &str, anew: bool) {
+        if let Some(reels) = self.reels.as_mut() {
+            reels.served.took(loader, body, anew);
+        }
+    }
+
+    /// Why `call`, sent from the reels tab on `loader`'s document, names a
+    /// reel snob's own pages did not serve there, or reports a play from
+    /// another address or again ([`Served::refused`]).
+    pub(super) fn named_unserved(&mut self, loader: &str, call: &Call) -> Option<String> {
+        match self.reels.as_mut() {
+            Some(reels) => reels.served.refused(loader, call),
+            None => Some("a call of the feed with no reels tab".into()),
+        }
+    }
+
     /// Whether `call`, one of the section's, is made from where the reels
     /// tab is: the container from a document none of the section's calls
     /// left from, at `/`; the navigation from `/reels/`, on the document the
-    /// container left from; every other from the address the tab's own
-    /// navigation moved it to, on that same document.
+    /// container left from; every other, a play report among them, from the
+    /// address the tab's own navigation moved it to, on that same document.
     fn reels_made_from(&self, loader: &str, call: &Call) -> bool {
-        let Ask::Reels(asked) = &call.ask else {
-            return true;
+        let asked = match &call.ask {
+            Ask::Reels(asked) => Some(asked),
+            Ask::Played(_) => None,
+            _ => return true,
         };
         if loader.is_empty() {
             return false;
         }
         match (asked, self.entered()) {
-            (ReelsAsk::Home, Entered::No) => call.referrer == "/",
-            (ReelsAsk::Navigation, Entered::Homed { loader: homed }) => {
+            (Some(ReelsAsk::Home), Entered::No) => call.referrer == "/",
+            (Some(ReelsAsk::Navigation), Entered::Homed { loader: homed }) => {
                 homed == loader && call.referrer == snob_ig::allowlist::REELS
             }
             (
-                ReelsAsk::Page(_) | ReelsAsk::Info(_),
+                Some(ReelsAsk::Page(_) | ReelsAsk::Info(_)) | None,
                 Entered::Moved {
                     loader: moved,
                     address,
@@ -453,6 +567,187 @@ fn say_the_variables(call: &Call, request: &PageRequest, apps: Option<&str>) {
             ?ours_lack,
             ?apps_lack,
             "the keys snob's variables and the app's each lack"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use snob_ig::model::clips::Connection;
+    use snob_ig::shortcode::{MediaPk, code_of};
+    use snob_ig::web::{Ask, Call, PlayId, PlayStart, clips_page, played};
+
+    use super::Served;
+
+    const FIRST: u64 = 3_100_000_000_000_000_001;
+    const SECOND: u64 = 3_100_000_000_000_000_002;
+    const NEVER: u64 = 3_100_000_000_000_000_009;
+
+    /// An answer of the feed's serving `pks`, every value invented.
+    fn page_of(pks: &[u64]) -> String {
+        let edges: Vec<String> = pks
+            .iter()
+            .map(|pk| {
+                format!(
+                    r#"{{"node":{{"media":{{"pk":"{pk}","code":"{}","product_type":"clips"}}}}}}"#,
+                    code_of(MediaPk::new(*pk))
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"data":{{"xdt_api__v1__clips__home__connection_v2":{{"edges":[{}],"page_info":{{"end_cursor":"c1","has_next_page":true}}}}}}}}"#,
+            edges.join(",")
+        )
+    }
+
+    fn address_of(pk: u64) -> String {
+        format!("/reels/{}/", code_of(MediaPk::new(pk)))
+    }
+
+    fn call(ask: Ask, referrer: &str) -> Call {
+        Call {
+            ask,
+            origin: "http://127.0.0.1:9".into(),
+            referrer: referrer.into(),
+            claim: "0".into(),
+            cap: 1024,
+            timeout_ms: 1_000,
+        }
+    }
+
+    fn start() -> PlayStart {
+        PlayStart {
+            muted: true,
+            start_ms: 0,
+            played_ms: 0,
+        }
+    }
+
+    /// A report of `pk` that crossed to the tab as data, whatever built it.
+    fn crossed(pk: u64, play: &str) -> Ask {
+        serde_json::from_str(&format!(
+            r#"{{"Played":{{"pk":{pk},"start":{{"muted":true,"start_ms":0,"played_ms":0}},"play":"{play}"}}}}"#
+        ))
+        .unwrap()
+    }
+
+    /// A report goes only for a reel snob's own pages served on the
+    /// document, from that reel's own address, once per play id: one made up
+    /// on its way (any pk, a reel of another document, another reel's
+    /// address, a play id spent) is refused, whatever built it.
+    #[test]
+    fn a_play_report_names_only_a_reel_served_on_the_document_once() {
+        let mut served = Served::default();
+        served.took("doc1", &page_of(&[FIRST]), true);
+        served.took("doc1", &page_of(&[SECOND]), false);
+        let feed = Connection::read(&page_of(&[FIRST, SECOND])).unwrap();
+        let report = |id: u8| played(feed.items[0].served(), start(), PlayId::of([id; 8]));
+
+        assert_eq!(
+            served.refused("doc1", &call(report(1), &address_of(FIRST))),
+            None
+        );
+        assert!(
+            served
+                .refused("doc1", &call(report(1), &address_of(FIRST)))
+                .is_some(),
+            "a play id reported again"
+        );
+        assert!(
+            served
+                .refused("doc1", &call(report(2), &address_of(SECOND)))
+                .is_some(),
+            "from another reel's address"
+        );
+        assert!(
+            served
+                .refused("doc2", &call(report(3), &address_of(FIRST)))
+                .is_some(),
+            "on another document"
+        );
+        assert!(
+            served
+                .refused("", &call(report(4), &address_of(FIRST)))
+                .is_some(),
+            "on no document"
+        );
+        assert!(
+            served
+                .refused(
+                    "doc1",
+                    &call(crossed(NEVER, "f0101010101010101"), &address_of(NEVER))
+                )
+                .is_some(),
+            "a reel never served, made up on its way"
+        );
+        assert_eq!(
+            served.refused(
+                "doc1",
+                &call(crossed(SECOND, "f0202020202020202"), &address_of(SECOND))
+            ),
+            None,
+            "a served reel's, however it crossed"
+        );
+
+        // A new visit's container starts the document's reels over.
+        served.took("doc1", &page_of(&[SECOND]), true);
+        assert!(
+            served
+                .refused("doc1", &call(report(5), &address_of(FIRST)))
+                .is_some(),
+            "a reel of the visit before"
+        );
+        served.took("doc3", &page_of(&[FIRST]), false);
+        assert_eq!(
+            served.refused("doc3", &call(report(6), &address_of(FIRST))),
+            None
+        );
+        assert!(
+            served
+                .refused("doc3", &call(report(1), &address_of(FIRST)))
+                .is_some(),
+            "a play id spent on another document"
+        );
+    }
+
+    /// A page names only reels snob's own pages served on the document, and
+    /// is asked only from one of their addresses.
+    #[test]
+    fn a_page_names_only_reels_served_on_the_document() {
+        let mut served = Served::default();
+        served.took("doc1", &page_of(&[FIRST, SECOND]), true);
+        let feed = Connection::read(&page_of(&[FIRST, SECOND, NEVER])).unwrap();
+        let after = feed.end_cursor.clone().unwrap();
+        let page = |at: &[usize]| {
+            let shown: Vec<_> = at.iter().map(|at| feed.items[*at].served()).collect();
+            clips_page(&after, &shown)
+        };
+        assert_eq!(
+            served.refused("doc1", &call(page(&[0, 1]), &address_of(SECOND))),
+            None
+        );
+        for (why, ask, from) in [
+            ("a reel never served", page(&[0, 2]), address_of(FIRST)),
+            ("from a reel never served", page(&[0]), address_of(NEVER)),
+            ("from no reel", page(&[0]), "/reels/".to_string()),
+        ] {
+            assert!(served.refused("doc1", &call(ask, &from)).is_some(), "{why}");
+        }
+        assert!(
+            served
+                .refused("doc2", &call(page(&[0]), &address_of(FIRST)))
+                .is_some(),
+            "on another document"
+        );
+        let crossed: Ask = serde_json::from_str(&format!(
+            r#"{{"Reels":{{"Page":{{"after":"c1","shown":[{FIRST},{NEVER}]}}}}}}"#
+        ))
+        .unwrap();
+        assert!(
+            served
+                .refused("doc1", &call(crossed, &address_of(FIRST)))
+                .is_some(),
+            "a list made up on its way"
         );
     }
 }

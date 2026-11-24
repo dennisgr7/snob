@@ -484,11 +484,12 @@ fn the_parts_of_the_engine_name_nothing_above_them() {
 
 /// What only the app's Reels section reaches: the engine's part holding the
 /// feed, the feed itself and its token of a reel shown, the builders of a
-/// page of the feed and of a play report, and the token they are built
-/// from (the spec's C.8). The list of reels shown is named here through its
+/// page of the feed and of a play report, the token they are built from,
+/// and the report itself: its kind, its path, a play start and its id
+/// (the spec's C.8). The list of reels shown is named here through its
 /// constant's name, `crates/snob-core/tests/no_seen.rs` holding its spelling
 /// to one line.
-const FEED_AND_REPORT: [&str; 14] = [
+const FEED_AND_REPORT: [&str; 20] = [
     "snob_engine::reels",
     "reels::",
     "Feed",
@@ -503,6 +504,12 @@ const FEED_AND_REPORT: [&str; 14] = [
     "web::played",
     "Ask::Played",
     "ReelsAsk",
+    "UNIFIED_CVC",
+    "graphql::Report",
+    "Report::Play",
+    "PlayStart",
+    "PlayStarted",
+    "PlayId",
 ];
 
 /// Where nothing of the feed may be named: the command line, the MCP
@@ -630,6 +637,11 @@ let page = client.clips_page(&after, &shown, from).await?;
     /// make_current in a doc
 let shown = feed.make_current(at);
 let ask = Ask::Played(report);
+client.report(Report::Play, reel, PlayStart { muted, start_ms, played_ms }, play, from).await?;
+let url = base.join(snob_ig::web::UNIFIED_CVC)?;
+let reports = [snob_ig::graphql::Report::ALL];
+fn sent(play: PlayStarted, id: PlayId) {}
+let report = Report::of(&run);
 ";
     assert_eq!(
         feed_named_in(source),
@@ -641,6 +653,12 @@ let ask = Ask::Played(report);
             (5, "clips_page"),
             (7, "make_current"),
             (8, "Ask::Played"),
+            (9, "Report::Play"),
+            (9, "PlayStart"),
+            (10, "UNIFIED_CVC"),
+            (11, "graphql::Report"),
+            (12, "PlayStarted"),
+            (12, "PlayId"),
         ]
     );
 }

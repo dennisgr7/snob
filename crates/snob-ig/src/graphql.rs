@@ -78,6 +78,28 @@ impl Mutation {
     }
 }
 
+/// What snob tells Instagram of what was shown: **one report, the play start
+/// of a reel the desktop app's Reels viewer showed** (AGENTS.md, "Hard
+/// lines"). Built by `web::played` alone, from a reel a clips answer served,
+/// and sent by `IgClient::report` alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Report {
+    Play,
+}
+
+impl Report {
+    /// Every report this program can send, as a value a test can read. The
+    /// match below has no wildcard arm on purpose.
+    pub const ALL: [Self; 1] = [Self::Play];
+
+    /// Where the report goes: on the report, never at the call site.
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Play => crate::web::UNIFIED_CVC,
+        }
+    }
+}
+
 /// Instagram's checksum over `fb_dtsg`: the literal `2`, then the sum of the
 /// token's bytes, as Facebook's own client computes it. Derived, not a secret.
 ///
@@ -296,6 +318,24 @@ mod tests {
                 "a write that marks something seen: {name}"
             );
         }
+    }
+
+    /// **There is one report, and it is a reel's play start.** A second
+    /// variant is a compile error in `path`; what this catches is the one
+    /// there is pointed somewhere else: at a story's, a post's or the event
+    /// log's path, which would tell Instagram more than the Reels viewer
+    /// showed without changing a type.
+    #[test]
+    fn the_one_report_is_a_reels_play() {
+        assert_eq!(Report::ALL, [Report::Play]);
+        assert_eq!(Report::Play.path(), crate::web::UNIFIED_CVC);
+        assert_eq!(
+            Report::Play.path(),
+            ["/video/", "unified", "_cvc/"].concat(),
+            // From pieces: `no_seen.rs` lets the whole spelling stand in
+            // `web.rs` alone.
+            "the web's play report"
+        );
     }
 
     /// The literal `2` and the sum of the bytes. Checked against a hand-worked

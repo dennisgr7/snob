@@ -8,6 +8,12 @@
 //! from `snob_ig::web`, so a call built wrong is refused rather than agreed
 //! with. The list of reels shown is named through `snob_ig::web::SEEN_REELS`
 //! (`crates/snob-core/tests/no_seen.rs`).
+//!
+//! **The play report** (`snob_ig::web::UNIFIED_CVC`) is judged the same
+//! way, from the recording of 2026-11-22 ([`report_of`]), and each one
+//! answered is kept ([`PlayReport`]), snob's and the app's; the cold
+//! documents' apps send one too, for their first reel, as the web's would
+//! once its player started.
 
 use serde_json::{Value, json};
 use snob_ig::allowlist::Operation;
@@ -78,10 +84,155 @@ pub struct ClipsCall {
     pub referrer: String,
 }
 
-/// What the fake keeps of its feed: every call answered, in order.
+/// What the fake keeps of its feed: every call answered, and every play
+/// report, in order, and whether it pushes back on a report.
 #[derive(Debug, Default)]
 pub(crate) struct Clips {
     pub(crate) calls: Vec<ClipsCall>,
+    pub(crate) reports: Vec<PlayReport>,
+    pub(crate) push_back_on_reports: bool,
+}
+
+/// One play report the fake answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayReport {
+    /// The reel, by its media pk as text (`vi`).
+    pub vi: String,
+    /// The play start's id (`si`).
+    pub si: String,
+    /// The sound choice (`ps.m`).
+    pub muted: bool,
+    /// Where the play started (`ps.sa`).
+    pub start_ms: u64,
+    /// How far it had played (`ps.pf`).
+    pub played_ms: u64,
+    /// Sent by the app of a document rather than by snob.
+    pub apps: bool,
+    /// Its `__crn`.
+    pub route: Option<String>,
+    /// Its `Referer`.
+    pub referrer: String,
+}
+
+/// The play report's form, written out from the recording of 2026-11-22
+/// (56 of 56): `d`, then the page's own fields, `__crn` last.
+const REPORT_FIELDS: [&str; 24] = [
+    "d",
+    "__d",
+    "__user",
+    "__a",
+    "__req",
+    "__hs",
+    "dpr",
+    "__ccg",
+    "__rev",
+    "__s",
+    "__hsi",
+    "__dyn",
+    "__csr",
+    "__hsdp",
+    "__hblp",
+    "__sjsp",
+    "__comet_req",
+    "fb_dtsg",
+    "jazoest",
+    "lsd",
+    "__spin_r",
+    "__spin_b",
+    "__spin_t",
+    "__crn",
+];
+
+/// What the report of the `n`th reel's play from the top says, under the
+/// play id `si`: muted, from 0, played 0, in the web's compact form.
+pub fn report_d(n: usize, si: &str) -> String {
+    format!(
+        r#"{{"pps":null,"ps":{{"m":true,"pf":0,"s":"playing","sa":0}},"si":"{si}","so":"inline::inline","vi":"{}"}}"#,
+        reel_pk(n)
+    )
+}
+
+/// The report `form` makes, from `referrer`, when it is one as the web
+/// sends it, else why not: its fields in their order, `d` exactly the
+/// web's form of one play start of a reel of the feed, `__crn` the feed's
+/// route, and from that reel's own address.
+pub(crate) fn report_of(
+    form: &[(String, String)],
+    referrer: &str,
+    apps: bool,
+) -> Result<PlayReport, String> {
+    let names: Vec<&str> = form.iter().map(|(name, _)| name.as_str()).collect();
+    if names != REPORT_FIELDS {
+        return Err(format!("not the web's play report: {names:?}"));
+    }
+    let field = |name: &str| {
+        form.iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    };
+    for (name, value) in [
+        ("__d", "www"),
+        ("__user", "0"),
+        ("__a", "1"),
+        ("__comet_req", "7"),
+    ] {
+        if field(name) != Some(value) {
+            return Err(format!("a report's {name} is not {value}"));
+        }
+    }
+    let route = field("__crn").map(str::to_string);
+    if route.as_deref() != Some(CLIPS_ROUTE) {
+        return Err("a play report off the feed's route".into());
+    }
+    let d = field("d").unwrap_or_default();
+    let parsed: Value = serde_json::from_str(d).map_err(|_| "a d that is not JSON")?;
+    let ps = &parsed["ps"];
+    let (Some(muted), Some(played_ms), Some(start_ms)) =
+        (ps["m"].as_bool(), ps["pf"].as_u64(), ps["sa"].as_u64())
+    else {
+        return Err("a d whose ps is not the web's".into());
+    };
+    let si = parsed["si"].as_str().unwrap_or_default().to_string();
+    let vi = parsed["vi"].as_str().unwrap_or_default().to_string();
+    let written = format!(
+        r#"{{"pps":null,"ps":{{"m":{muted},"pf":{played_ms},"s":"playing","sa":{start_ms}}},"si":{},"so":"inline::inline","vi":{}}}"#,
+        Value::from(si.as_str()),
+        Value::from(vi.as_str()),
+    );
+    if d != written {
+        return Err(format!("not the web's d: {d}"));
+    }
+    let id = si.strip_prefix('f').unwrap_or_default();
+    if id.len() != 16 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err("a play id that is not f and sixteen lowercase hex".into());
+    }
+    let Some(n) = (0..REELS_IN_THE_FEED).find(|n| reel_pk(*n).to_string() == vi) else {
+        return Err("a report of a reel the feed never served".into());
+    };
+    if !apps && !referrer.ends_with(&format!("/reels/{}/", reel_code(n))) {
+        return Err("a report made from another address than its reel's".into());
+    }
+    Ok(PlayReport {
+        vi,
+        si,
+        muted,
+        start_ms,
+        played_ms,
+        apps,
+        route,
+        referrer: referrer.to_string(),
+    })
+}
+
+/// The answer to `report`: its echo, as every one recorded was.
+pub(crate) fn report_answer(report: &PlayReport) -> String {
+    let body = json!({
+        "__ar": 1,
+        "rid": "AbCdEfGhIjKlMnOpQrStUv",
+        "payload": { "vi": report.vi, "si": report.si, "d": { "c": 0 }, "a": { "t": "s" } },
+        "lid": "7000000000000000009",
+    });
+    format!("for (;;);{body}")
 }
 
 /// Why `variables` are not what the app sends with `operation`: the
@@ -446,6 +597,106 @@ mod tests {
         assert_eq!(seed["data"]["xig_fetch_media"]["code"], code.as_str());
         assert!(document("/reels/notacode/", invented).is_none());
         assert!(document("/someone/", invented).is_none());
+    }
+
+    /// A play report's form, every value invented, of the `n`th reel.
+    fn report_form(d: &str) -> Vec<(String, String)> {
+        REPORT_FIELDS
+            .iter()
+            .map(|name| {
+                let value = match *name {
+                    "d" => d,
+                    "__d" => "www",
+                    "__user" => "0",
+                    "__a" => "1",
+                    "__comet_req" => "7",
+                    "jazoest" => "21234",
+                    "__crn" => CLIPS_ROUTE,
+                    _ => "x",
+                };
+                (name.to_string(), value.to_string())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_play_report_is_kept_only_as_the_web_sends_it() {
+        let si = "f0123456789abcdef";
+        let from = format!("http://127.0.0.1:9/reels/{}/", reel_code(2));
+        let good = report_form(&report_d(2, si));
+        let kept = report_of(&good, &from, false).unwrap();
+        assert_eq!(kept.vi, reel_pk(2).to_string());
+        assert_eq!(kept.si, si);
+        assert!(kept.muted && !kept.apps);
+        assert_eq!((kept.start_ms, kept.played_ms), (0, 0));
+        assert_eq!(kept.route.as_deref(), Some(CLIPS_ROUTE));
+        let echo = snob_ig::model::comet::read(&report_answer(&kept));
+        assert!(matches!(
+            echo,
+            Some(snob_ig::model::comet::Answer::Payload(ref payload))
+                if snob_ig::model::comet::echoes(payload, &kept.vi, si)
+        ));
+
+        // The app's own goes from wherever its document is.
+        assert!(report_of(&good, "http://127.0.0.1:9/reels/", true).is_ok());
+
+        let with = |name: &str, value: &str| {
+            let mut form = good.clone();
+            for (n, v) in &mut form {
+                if n == name {
+                    *v = value.to_string();
+                }
+            }
+            form
+        };
+        let mut missing = good.clone();
+        missing.retain(|(name, _)| name != "__hsi");
+        let mut extra = good.clone();
+        extra.push(("av".into(), "17841400000000001".into()));
+        let mut moved = good.clone();
+        moved.swap(1, 2);
+        for (why, form, referrer) in [
+            (
+                "another reel's address",
+                good.clone(),
+                format!("http://127.0.0.1:9/reels/{}/", reel_code(3)),
+            ),
+            ("a field missing", missing, from.clone()),
+            ("a field more", extra, from.clone()),
+            ("fields out of order", moved, from.clone()),
+            (
+                "another route",
+                with("__crn", "PolarisFeedRoute"),
+                from.clone(),
+            ),
+            ("another comet_req", with("__comet_req", "1"), from.clone()),
+            (
+                "a d spaced",
+                with("d", &report_d(2, si).replace(',', ", ")),
+                from.clone(),
+            ),
+            (
+                "a d of another kind",
+                with("d", &report_d(2, si).replace("playing", "paused")),
+                from.clone(),
+            ),
+            (
+                "an uppercase id",
+                with("d", &report_d(2, "f0123456789ABCDEF")),
+                from.clone(),
+            ),
+            ("a short id", with("d", &report_d(2, "f0123")), from.clone()),
+            (
+                "a reel never served",
+                with(
+                    "d",
+                    &report_d(2, si).replace(&reel_pk(2).to_string(), "3999999999999999999"),
+                ),
+                from.clone(),
+            ),
+        ] {
+            assert!(report_of(&form, &referrer, false).is_err(), "{why}");
+        }
     }
 
     #[test]

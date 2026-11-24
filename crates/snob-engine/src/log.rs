@@ -496,6 +496,30 @@ const SECRET_NAMES: [&str; 16] = [
     "snob_mcp_token",
 ];
 
+/// The names whose value ties what was watched to whoever watched it, a
+/// second net under the code that never logs them: a reel's tracking token,
+/// a play report's id (`si`), and the keys of a CDN address that carry a
+/// signature, an id or an encoded request (2026-11-22: every key of the
+/// reels' addresses but their sizes, ranges, host and expiry).
+const TRACKING_NAMES: [&str; 16] = [
+    "organic_tracking_token",
+    "tracking_token",
+    "si",
+    "oh",
+    "efg",
+    "ig_cache_key",
+    "ccb",
+    "_nc_ohc",
+    "_nc_gid",
+    "_nc_sid",
+    "_nc_oc",
+    "_nc_ss",
+    "_nc_zt",
+    "_nc_cid",
+    "_nc_aid",
+    "_nc_ad",
+];
+
 /// The headers whose whole value is one: to the end of the line or the quote.
 const SECRET_HEADERS: [&str; 3] = ["cookie", "set-cookie", "authorization"];
 
@@ -566,7 +590,7 @@ pub fn scrub(text: &str) -> Cow<'_, str> {
             }
         }
     };
-    for name in SECRET_NAMES {
+    for name in SECRET_NAMES.into_iter().chain(TRACKING_NAMES) {
         named(name, false);
     }
     for name in SECRET_HEADERS {
@@ -953,6 +977,58 @@ mod tests {
             }
             assert!(clean.contains(HIDDEN), "{clean}");
         }
+    }
+
+    /// What a reel's play report or a CDN address carries that ties a view
+    /// to its viewer never reaches a line, whatever form the line gives it.
+    #[test]
+    fn a_reels_tracking_values_never_reach_a_line() {
+        for (line, kept) in [
+            (
+                concat!(
+                    r#"{"pps":null,"ps":{"m":true,"pf":0,"s":"playing","sa":0},"#,
+                    r#""si":"f0123456789abcdef","so":"inline::inline","vi":"3100000000000000011"}"#
+                ),
+                vec!["f0123456789abcdef"],
+            ),
+            (
+                r#"{"organic_tracking_token":"eyJ2ZXJzaW9uIjo1fQ==","pk":"1"}"#,
+                vec!["eyJ2ZXJzaW9uIjo1fQ"],
+            ),
+            ("tracking_token=AbCdEf012345", vec!["AbCdEf012345"]),
+            (
+                concat!(
+                    "fetched https://scontent.cdninstagram.com/o1/v/t2/f2/x.mp4?",
+                    "efg=eyJ2ZW5jb2RlX3RhZyI6Inh2In0&_nc_ht=scontent.cdninstagram.com",
+                    "&_nc_cat=1&_nc_oc=Q6cZ2QHinvented&_nc_ohc=AbCdEfGhIjKl&_nc_gid=Ab12Cd34",
+                    "&_nc_sid=5e9851&_nc_zt=28&_nc_ss=7a3ba&ig_cache_key=MzEwMDAwMA%3D%3D",
+                    "&ccb=17-1&oh=00_AfInventedSignature&oe=6730FFFF"
+                ),
+                vec![
+                    "eyJ2ZW5jb2RlX3RhZyI6Inh2In0",
+                    "Q6cZ2QHinvented",
+                    "AbCdEfGhIjKl",
+                    "Ab12Cd34",
+                    "5e9851",
+                    "7a3ba",
+                    "MzEwMDAwMA",
+                    "17-1",
+                    "00_AfInventedSignature",
+                ],
+            ),
+        ] {
+            let clean = scrub(line);
+            for value in kept {
+                assert!(!clean.contains(value), "{line} became {clean}");
+            }
+            assert!(clean.contains(HIDDEN), "{clean}");
+        }
+        let address =
+            "https://scontent.cdninstagram.com/x.mp4?_nc_ht=scontent.cdninstagram.com&oe=6730FFFF";
+        assert!(
+            matches!(scrub(address), Cow::Borrowed(_)),
+            "a host and an expiry are left as they are"
+        );
     }
 
     #[test]

@@ -20,8 +20,10 @@
 //!   `APP_READS` beyond the registry's, and **never a write, nor a call of
 //!   the reels feed, under any number** ([`Operation::armed_only`]).
 //! - **The reels feed is the reels tab's alone** ([`Tab::Reels`]): its
-//!   container, its pages and the navigation to `/reels/` are refused from
-//!   the account's tab ([`refused_from`]), and go out only as snob's own.
+//!   container, its pages, the navigation to `/reels/` and the play report
+//!   are refused from the account's tab ([`refused_from`]), and go out only
+//!   as snob's own. The report goes only in its recorded form
+//!   ([`play_holds`]), under the reels feed's route.
 
 use std::collections::HashMap;
 
@@ -29,9 +31,11 @@ use snob_core::Pk;
 use url::Url;
 
 use crate::client::page::{Method, PageRequest, Tab};
-use crate::graphql::Mutation;
+use crate::graphql::{CLIPS_ROUTE, Mutation};
 use crate::shortcode::{CommentPk, MediaPk};
-use crate::web::{Ask, BULK_ROUTE_DEFINITIONS, NAVIGATION, SEEN_REELS, SHOW_MANY};
+use crate::web::{
+    Ask, BULK_ROUTE_DEFINITIONS, NAVIGATION, PlayId, SEEN_REELS, SHOW_MANY, UNIFIED_CVC,
+};
 
 /// Which Relay endpoint an operation is sent to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -481,6 +485,7 @@ fn posted(tab: Tab, request: &PageRequest, path: &str, found: &Rediscovered) -> 
         BULK_ROUTE_DEFINITIONS => true,
         NAVIGATION => navigation(tab, request),
         SHOW_MANY => show_many(request),
+        UNIFIED_CVC => tab == Tab::Reels && play_report(request),
         _ => operation_posted(request, path, found)
             .is_some_and(|operation| !operation.armed_only() || tab == Tab::Reels),
     }
@@ -646,6 +651,102 @@ fn shown_list_holds(list: &str) -> bool {
     (1..=MOST_SHOWN).contains(&ids.len()) && once && compact
 }
 
+/// The play report's form, in the order of every report recorded (56 of 56,
+/// 2026-11-22): `d`, then the page's own fields, `__crn` last.
+const PLAY_REPORT: [&str; 24] = [
+    "d",
+    "__d",
+    "__user",
+    "__a",
+    "__req",
+    "__hs",
+    "dpr",
+    "__ccg",
+    "__rev",
+    "__s",
+    "__hsi",
+    "__dyn",
+    "__csr",
+    "__hsdp",
+    "__hblp",
+    "__sjsp",
+    "__comet_req",
+    "fb_dtsg",
+    "jazoest",
+    "lsd",
+    "__spin_r",
+    "__spin_b",
+    "__spin_t",
+    "__crn",
+];
+
+/// Whether `request` is the play report as the web sends it from the reels
+/// feed: its fields exactly, in their order, `d` a report of one play start
+/// ([`play_holds`]), the fields the app fixes at their values, `__crn` the
+/// reels feed's route, and none of the headers a report never carried (the
+/// CSRF token, the app id, an operation's name).
+fn play_report(request: &PageRequest) -> bool {
+    let form = form_of(request);
+    let names: Vec<&str> = form.iter().map(|(name, _)| name.as_str()).collect();
+    let fixed = [
+        ("__d", "www"),
+        ("__user", "0"),
+        ("__a", "1"),
+        ("__comet_req", "7"),
+        ("__crn", CLIPS_ROUTE),
+    ]
+    .iter()
+    .all(|(name, value)| field(&form, name) == Some(*value));
+    let digits = |value: &str| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+    names == PLAY_REPORT
+        && fixed
+        && field(&form, "d").is_some_and(play_holds)
+        && field(&form, "jazoest").is_some_and(digits)
+        && ["x-csrftoken", "x-ig-app-id", "x-fb-friendly-name"]
+            .iter()
+            .all(|name| header(request, name).is_none())
+}
+
+/// Whether `d` is a report of one play start exactly as the web writes it:
+/// compact JSON, its keys in alphabetical order, `pps` null, `ps` the sound
+/// choice and two counts of milliseconds, `s` `playing`, `si` a play id
+/// ([`PlayId::holds`]), `so` `inline::inline`, and `vi` a media pk as text.
+/// **Rebuilt and compared whole**, so a key more, a key less, another order
+/// or a space is not the report.
+pub fn play_holds(d: &str) -> bool {
+    use serde_json::Value;
+
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(d) else {
+        return false;
+    };
+    let ps = fields.get("ps").and_then(Value::as_object);
+    let (Some(muted), Some(played), Some(start)) = (
+        ps.and_then(|ps| ps.get("m")).and_then(Value::as_bool),
+        ps.and_then(|ps| ps.get("pf")).and_then(Value::as_u64),
+        ps.and_then(|ps| ps.get("sa")).and_then(Value::as_u64),
+    ) else {
+        return false;
+    };
+    let Some(play) = fields
+        .get("si")
+        .and_then(Value::as_str)
+        .filter(|id| PlayId::holds(id))
+    else {
+        return false;
+    };
+    let Some(pk) = fields
+        .get("vi")
+        .and_then(Value::as_str)
+        .filter(|pk| (1..=20).contains(&pk.len()) && pk.bytes().all(|b| b.is_ascii_digit()))
+    else {
+        return false;
+    };
+    let rebuilt = format!(
+        r#"{{"pps":null,"ps":{{"m":{muted},"pf":{played},"s":"playing","sa":{start}}},"si":"{play}","so":"inline::inline","vi":"{pk}"}}"#
+    );
+    rebuilt == d
+}
+
 /// More than a list page's twelve, and the fifty a list endpoint serves at
 /// most. The app's own asked more after a post's REST likers (105 and 125 in
 /// the captures of 2026-11-13 and 2026-11-14), which snob neither sends nor
@@ -745,6 +846,8 @@ pub fn refused_ask(ask: &Ask) -> Option<String> {
         }
         // Each is built whole from snob's own values.
         Ask::Reels(_) => None,
+        // Crossed to the tab as data: held to the web's form again.
+        Ask::Played(played) => (!play_holds(&played.d())).then(|| format!("POST {UNIFIED_CVC}")),
         Ask::Write { .. } => None,
         // The host is [`refused_asset`]'s to judge, where the site is known.
         Ask::Asset { url } => Url::parse(url)
@@ -940,8 +1043,9 @@ pub fn refused_app(request: &PageRequest, found: &Rediscovered) -> Option<String
 }
 
 /// [`refused_app`] for the app of `tab`: **a write, the reels feed's
-/// container and pages and the navigation to [`REELS`] are refused whatever
-/// their number**, from either tab ([`Operation::armed_only`]).
+/// container and pages, the navigation to [`REELS`] and a play report are
+/// refused whatever their number**, from either tab
+/// ([`Operation::armed_only`]).
 pub fn refused_app_from(tab: Tab, request: &PageRequest, found: &Rediscovered) -> Option<String> {
     if let Some(held) = a_held_call(request) {
         return Some(held);
@@ -962,11 +1066,12 @@ pub fn held_in_a_get(request: &PageRequest) -> Option<String> {
 }
 
 /// `POST <path>` (or `GET <path>`) when `request` is one of the registry's
-/// writes or the reels feed's calls, under any number, or the navigation to
-/// [`REELS`], in a POST's form or a GET's query. **Any one of its marks
-/// holds it**: a held call named in its form or its header, a feed's call
-/// by its pinned number, or variables or a field naming reels shown, so a
-/// call that also names one of [`APP_READS`] is held all the same.
+/// writes or the reels feed's calls, under any number, the navigation to
+/// [`REELS`], in a POST's form or a GET's query, or a play report by its
+/// path. **Any one of its marks holds it**: a held call named in its form
+/// or its header, a feed's call by its pinned number, or variables or a
+/// field naming reels shown, so a call that also names one of
+/// [`APP_READS`] is held all the same.
 fn a_held_call(request: &PageRequest) -> Option<String> {
     if request.navigate {
         return None;
@@ -994,7 +1099,9 @@ fn a_held_call(request: &PageRequest) -> Option<String> {
     let names_shown = all("variables").any(|variables| variables.contains(SEEN_REELS))
         || form.iter().any(|(name, _)| name == SEEN_REELS);
     let to_reels = path == NAVIGATION && all("route_url").any(|route| route == REELS);
-    (by_name || by_number || names_shown || to_reels).then(|| format!("{method} {path}"))
+    let a_report = path == UNIFIED_CVC;
+    (by_name || by_number || names_shown || to_reels || a_report)
+        .then(|| format!("{method} {path}"))
 }
 
 fn app_read(request: &PageRequest) -> bool {
@@ -2366,6 +2473,268 @@ mod tests {
                     && ids.iter().enumerate().all(|(at, id)| !ids[..at].contains(id));
                 prop_assert_eq!(held, shaped, "{}", list);
                 let _ = clips_variables_hold(Operation::ClipsHomePage, &next_page(&text));
+            }
+        }
+    }
+
+    /// A play report of one play start as the web writes it, every value
+    /// invented.
+    const PLAYED: &str = concat!(
+        r#"{"pps":null,"ps":{"m":true,"pf":0,"s":"playing","sa":0},"#,
+        r#""si":"f0123456789abcdef","so":"inline::inline","vi":"3100000000000000011"}"#
+    );
+
+    /// The headers every report recorded carried that the app's script sets.
+    const REPORTED_UNDER: [(&str, &str); 4] = [
+        ("X-FB-LSD", "lsdTokenAAAAAAAAAAAAAA"),
+        ("X-IG-D", "www"),
+        ("X-ASBD-ID", "129477"),
+        ("Content-Type", "application/x-www-form-urlencoded"),
+    ];
+
+    /// The play report's form with `d` and `__crn` as given, its fields
+    /// changed by `change`.
+    fn report_form(
+        d: &str,
+        route: &str,
+        change: impl FnOnce(&mut Vec<(String, String)>),
+    ) -> String {
+        let mut form: Vec<(String, String)> = [
+            ("d", d),
+            ("__d", "www"),
+            ("__user", "0"),
+            ("__a", "1"),
+            ("__req", "1a"),
+            ("__hs", "20000.HYP:instagram_web_pkg.2.1...0"),
+            ("dpr", "1"),
+            ("__ccg", "EXCELLENT"),
+            ("__rev", "1000000001"),
+            ("__s", "abc123:def456:ghi789"),
+            ("__hsi", "7000000000000000001"),
+            ("__dyn", "7xeUmwlE"),
+            ("__csr", "gP4ll"),
+            ("__hsdp", ""),
+            ("__hblp", ""),
+            ("__sjsp", "g4o"),
+            ("__comet_req", "7"),
+            ("fb_dtsg", "relay:token"),
+            ("jazoest", "21234"),
+            ("lsd", "lsdTokenAAAAAAAAAAAAAA"),
+            ("__spin_r", "1000000001"),
+            ("__spin_b", "trunk"),
+            ("__spin_t", "1790000001"),
+            ("__crn", route),
+        ]
+        .iter()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
+        .collect();
+        change(&mut form);
+        url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(form)
+            .finish()
+    }
+
+    fn reported(d: &str) -> PageRequest {
+        let body = report_form(d, crate::graphql::CLIPS_ROUTE, |_| {});
+        request(Method::Post, UNIFIED_CVC, &REPORTED_UNDER, Some(&body))
+    }
+
+    fn lets_out(sent: &PageRequest) -> bool {
+        refused_from(Tab::Reels, sent, &Rediscovered::default()).is_none()
+    }
+
+    /// The reels tab lets snob's report out; the account's tab never does,
+    /// and the app's own is refused from either tab, as a POST or as a GET
+    /// carrying the same report.
+    #[test]
+    fn the_apps_own_play_report_is_refused() {
+        let report = reported(PLAYED);
+        assert!(lets_out(&report), "snob's own, from the reels tab");
+        let path = format!("POST {UNIFIED_CVC}");
+        assert_eq!(refused(&report).as_deref(), Some(path.as_str()));
+        for tab in [Tab::Account, Tab::Reels] {
+            for found in [
+                Rediscovered::default(),
+                Rediscovered::of(Operation::ClipsHomePage, "1000000000000003"),
+            ] {
+                assert_eq!(
+                    refused_app_from(tab, &report, &found).as_deref(),
+                    Some(path.as_str()),
+                    "the app's, on {tab:?}"
+                );
+            }
+        }
+        let mut in_a_get = request(Method::Get, UNIFIED_CVC, &[], None);
+        in_a_get.url = format!(
+            "{BASE}{UNIFIED_CVC}?{}",
+            report_form(PLAYED, crate::graphql::CLIPS_ROUTE, |_| {})
+        );
+        assert_eq!(held_in_a_get(&in_a_get), Some(format!("GET {UNIFIED_CVC}")));
+        assert!(refused_from(Tab::Reels, &in_a_get, &Rediscovered::default()).is_some());
+    }
+
+    /// A report goes under the reels feed's route alone: never a story's, a
+    /// highlight's, the home feed's, a post's, explore's or a profile tab's,
+    /// nor the feed's other route, nor none.
+    #[test]
+    fn a_play_report_under_another_route_is_refused() {
+        for route in [
+            "comet.igweb.PolarisStoriesV3Route",
+            "comet.igweb.PolarisStoriesV3HighlightsRoute",
+            "comet.igweb.PolarisFeedRoute",
+            "comet.igweb.PolarisProfilePostsTabRoute",
+            "comet.igweb.PolarisProfileReelsTabRoute",
+            "comet.igweb.PolarisProfileTaggedTabRoute",
+            "comet.igweb.PolarisProfileRepostsTabRoute",
+            "comet.igweb.PolarisDesktopPostRoute",
+            "comet.igweb.PolarisExploreRoute",
+            "comet.igweb.PolarisClipsTabDesktopNonProfiledContentRoute",
+            "",
+        ] {
+            let body = report_form(PLAYED, route, |_| {});
+            let sent = request(Method::Post, UNIFIED_CVC, &REPORTED_UNDER, Some(&body));
+            assert!(!lets_out(&sent), "{route:?}");
+        }
+        let body = report_form(PLAYED, crate::graphql::CLIPS_ROUTE, |form| {
+            form.retain(|(name, _)| name != "__crn")
+        });
+        let sent = request(Method::Post, UNIFIED_CVC, &REPORTED_UNDER, Some(&body));
+        assert!(!lets_out(&sent), "no route at all");
+    }
+
+    /// Each way a report can differ from the web's is refused: in `d`, in the
+    /// form around it, or in a header no report carried.
+    #[test]
+    fn each_way_a_play_report_can_differ_is_refused() {
+        for d in [
+            PLAYED.replace(r#""pps":null,"#, ""),
+            PLAYED.replace(r#""pps":null"#, r#""pps":{}"#),
+            PLAYED.replace(r#""m":true"#, r#""m":"true""#),
+            PLAYED.replace(r#""pf":0"#, r#""pf":-1"#),
+            PLAYED.replace(r#""pf":0"#, r#""pf":0.5"#),
+            PLAYED.replace(r#""sa":0"#, r#""sa":"0""#),
+            PLAYED.replace(r#""s":"playing""#, r#""s":"paused""#),
+            PLAYED.replace(r#","sa":0}"#, r#","sa":0,"t":1}"#),
+            PLAYED.replace("f0123456789abcdef", "F0123456789ABCDEF"),
+            PLAYED.replace("f0123456789abcdef", "f0123456789abcde"),
+            PLAYED.replace("inline::inline", "feed::inline"),
+            PLAYED.replace(
+                r#""vi":"3100000000000000011""#,
+                r#""vi":3100000000000000011"#,
+            ),
+            PLAYED.replace("3100000000000000011", "31x"),
+            PLAYED.replace(r#""vi""#, r#""vi2""#),
+            PLAYED.replace(r#"}"#, r#","extra":1}"#),
+            PLAYED.replace(r#"{"pps":null,"#, r#"{ "pps":null,"#),
+            // Another order of the same keys.
+            concat!(
+                r#"{"ps":{"m":true,"pf":0,"s":"playing","sa":0},"pps":null,"#,
+                r#""si":"f0123456789abcdef","so":"inline::inline","vi":"3100000000000000011"}"#
+            )
+            .to_string(),
+            "not json".to_string(),
+        ] {
+            assert!(!lets_out(&reported(&d)), "{d}");
+        }
+        type Change = fn(&mut Vec<(String, String)>);
+        let changes: [(&str, Change); 6] = [
+            ("a field less", |f| f.retain(|(n, _)| n != "__hsi")),
+            ("the profile's av", |f| {
+                f.insert(1, ("av".into(), "17841400000000001".into()));
+            }),
+            ("the flows", |f| {
+                f.push(("qpl_active_flow_ids".into(), "1".into()));
+            }),
+            ("another order", |f| f.swap(1, 2)),
+            ("signed out", |f| f[2].1 = "1".into()),
+            ("an empty checksum", |f| f[18].1 = String::new()),
+        ];
+        for (what, change) in changes {
+            let body = report_form(PLAYED, crate::graphql::CLIPS_ROUTE, change);
+            let sent = request(Method::Post, UNIFIED_CVC, &REPORTED_UNDER, Some(&body));
+            assert!(!lets_out(&sent), "{what}");
+        }
+        for (name, value) in [
+            ("X-CSRFToken", "csrf"),
+            ("X-IG-App-ID", "936619743392459"),
+            ("X-FB-Friendly-Name", "SomeQuery"),
+        ] {
+            let mut headers = REPORTED_UNDER.to_vec();
+            headers.push((name, value));
+            let body = report_form(PLAYED, crate::graphql::CLIPS_ROUTE, |_| {});
+            let sent = request(Method::Post, UNIFIED_CVC, &headers, Some(&body));
+            assert!(!lets_out(&sent), "{name}");
+        }
+    }
+
+    /// A report crosses to the tab as data: one whose play id or reel was
+    /// changed on the way is refused before anything is built.
+    #[test]
+    fn a_play_report_changed_on_its_way_to_the_tab_is_refused() {
+        let start = r#"{"muted":true,"start_ms":0,"played_ms":0}"#;
+        let crossed = |pk: &str, play: &str| -> Ask {
+            serde_json::from_str(&format!(
+                r#"{{"Played":{{"pk":{pk},"start":{start},"play":"{play}"}}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            refused_ask(&crossed("3100000000000000011", "f0123456789abcdef")),
+            None
+        );
+        for (pk, play) in [
+            ("3100000000000000011", "F0123456789abcdef"),
+            ("3100000000000000011", "f01"),
+            ("3100000000000000011", r#"f0123456789abcde\""#),
+        ] {
+            assert_eq!(
+                refused_ask(&crossed(pk, play)),
+                Some(format!("POST {UNIFIED_CVC}")),
+                "{play}"
+            );
+        }
+    }
+
+    mod play_report_properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(512) })]
+
+            /// Any `d`, and a report of any sound choice, counts, play id and
+            /// reel, keys in any order or with one more, is judged without a
+            /// panic, and let out only when it is the web's form exactly.
+            #[test]
+            fn a_play_report_shaped_otherwise_is_refused(
+                text in ".{0,200}",
+                muted in any::<bool>(),
+                played in any::<u64>(),
+                start in any::<u64>(),
+                play in "[0-9a-gA-F]{0,18}",
+                lead in "[fF]?",
+                vi in "[0-9a-z]{0,22}",
+                flipped in any::<bool>(),
+                extra in any::<bool>(),
+            ) {
+                prop_assert!(!play_holds(&text) || lets_out(&reported(&text)));
+                let si = format!("{lead}{play}");
+                let ps = if flipped {
+                    format!(r#"{{"pf":{played},"m":{muted},"s":"playing","sa":{start}}}"#)
+                } else {
+                    format!(r#"{{"m":{muted},"pf":{played},"s":"playing","sa":{start}}}"#)
+                };
+                let tail = if extra { r#","x":null"# } else { "" };
+                let d = format!(
+                    r#"{{"pps":null,"ps":{ps},"si":"{si}","so":"inline::inline","vi":"{vi}"{tail}}}"#
+                );
+                let shaped = PlayId::holds(&si)
+                    && (1..=20).contains(&vi.len())
+                    && vi.bytes().all(|b| b.is_ascii_digit())
+                    && !flipped
+                    && !extra;
+                prop_assert_eq!(play_holds(&d), shaped, "{}", d);
+                prop_assert_eq!(lets_out(&reported(&d)), shaped, "{}", d);
             }
         }
     }

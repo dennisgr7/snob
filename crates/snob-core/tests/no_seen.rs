@@ -171,7 +171,13 @@ const THIS_FILE: &str = "crates/snob-core/tests/no_seen.rs";
 /// - The key of the reels feed's next page that names the reels shown since
 ///   the page before, `web::SEEN_REELS`: the Reels section's pages tell
 ///   Instagram what its viewer showed, as the web's do.
-const OPENINGS: [(&str, &str); 1] = [("crates/snob-ig/src/web.rs", "seen_reels")];
+/// - The path of the play report, `web::UNIFIED_CVC`: the Reels section's
+///   viewer reports each play start of a reel it shows, as the web's
+///   player does, and nothing else is reported.
+const OPENINGS: [(&str, &str); 2] = [
+    ("crates/snob-ig/src/web.rs", "seen_reels"),
+    ("crates/snob-ig/src/web.rs", "unified_cvc"),
+];
 
 /// The spellings no opening will ever let out: a story, a highlight or a
 /// post marked seen, the activity feed, the suggestions, the threads, the
@@ -400,30 +406,50 @@ fn the_story_seen_and_the_rest_have_no_opening() {
 }
 
 /// An opening is one file's: the same spelling anywhere else is caught,
-/// and so is a spelling with no opening at all.
+/// whichever opening it is, in the command line, the fake Instagram, the
+/// engine or another file of `snob-ig`.
 #[test]
 fn an_opening_spelled_in_another_file_fails() {
-    let (file, spelling) = OPENINGS[0];
-    let constant = format!(r#"pub const SEEN_REELS: &str = "{spelling}";"#);
-    assert!(
-        mentions_in(file, &constant).is_empty(),
-        "the opening itself"
-    );
-    for (elsewhere, planted) in [
-        (
-            "crates/snob-cli/src/commands/reels.rs",
-            r#"    let url = base.join("/video/unified_cvc/")?;"#.to_string(),
-        ),
-        (
-            "crates/snob-fake-ig/src/world.rs",
-            format!(r#"    let list = data.get("{spelling}");"#),
-        ),
-        ("crates/snob-ig/src/allowlist.rs", constant.clone()),
-    ] {
-        assert_eq!(
-            mentions_in(elsewhere, &planted).len(),
-            1,
-            "a spelling outside its opening: {elsewhere}: {planted}"
+    for (file, spelling) in OPENINGS {
+        let constant = format!(r#"pub const OPENED: &str = "{spelling}";"#);
+        assert!(
+            mentions_in(file, &constant).is_empty(),
+            "the opening itself: {spelling}"
         );
+        for (elsewhere, planted) in [
+            (
+                "crates/snob-cli/src/commands/reels.rs",
+                format!(r#"    let url = base.join("/x/{spelling}/")?;"#),
+            ),
+            (
+                "crates/snob-fake-ig/src/world.rs",
+                format!(r#"    let list = data.get("{spelling}");"#),
+            ),
+            (
+                "crates/snob-fake-ig/src/clips.rs",
+                format!(r#"        .and(path("/video/{spelling}/"))"#),
+            ),
+            (
+                "crates/snob-engine/src/reels/played.rs",
+                format!(r#"    const REPORT: &str = "{spelling}";"#),
+            ),
+            ("crates/snob-ig/src/allowlist.rs", constant.clone()),
+            ("crates/snob-ig/src/client/write.rs", constant.clone()),
+        ] {
+            assert_eq!(
+                mentions_in(elsewhere, &planted).len(),
+                1,
+                "a spelling outside its opening: {elsewhere}: {planted}"
+            );
+        }
     }
+    // A spelling with no opening is caught in the openings' own file too.
+    assert_eq!(
+        mentions_in(
+            "crates/snob-ig/src/web.rs",
+            r#"pub const STORY_SEEN: &str = "/api/v1/media/seen/";"#
+        )
+        .len(),
+        1
+    );
 }

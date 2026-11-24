@@ -20,7 +20,9 @@
 //! - **The view count, the event log, the Facebook sync and the app's two
 //!   beacons fail whatever the method** (`EVENTS`): a GET carries a signal as
 //!   well as a POST does. The one GET that goes on is the tab's own navigation
-//!   to a profile whose name happens to be one of them.
+//!   to a profile whose name happens to be one of them, and **the one POST is
+//!   snob's own play report, as it was armed**, held to the reels tab's rules;
+//!   the page's own never goes.
 //! - **No video reaches the page**: a muted video plays under every
 //!   `--autoplay-policy` (measured on Chromium 153), and Instagram counts a
 //!   play from its start. By address as well as by kind, since the player
@@ -47,6 +49,7 @@ use snob_ig::allowlist::{
     Operation, Rediscovered, document, held_in_a_get, refused_app, refused_asset, refused_from,
 };
 use snob_ig::client::page::{Method, PageRequest, Tab};
+use snob_ig::web::UNIFIED_CVC;
 use url::Url;
 
 use crate::browser::cdp::Paused;
@@ -320,6 +323,13 @@ pub(super) fn judge(params: &Value, found: &Rediscovered, armed: &Armed) -> Paus
     }
     let path = parsed.path();
     let method = request["method"].as_str();
+    // The one event that goes: snob's own play report, as it was armed.
+    if method == Some("POST")
+        && path == UNIFIED_CVC
+        && let Some(verdict) = snobs_report(request, params["frameId"].as_str(), found, armed)
+    {
+        return verdict;
+    }
     if is_an_event(path) && !(method == Some("GET") && a_profile_loaded(params, path)) {
         let method = method.unwrap_or("a request with no method to");
         return Paused::Fail(format!("{method} {path}"));
@@ -372,6 +382,25 @@ fn judge_post(
             }
         }
     }
+}
+
+/// The verdict on a play report paused from `frame`, when it is the one
+/// snob armed, which it then spends: held to the allowlist of the tab it was
+/// armed on. `None` for any other, which fails as every event does.
+fn snobs_report(
+    request: &Value,
+    frame: Option<&str>,
+    found: &Rediscovered,
+    armed: &Armed,
+) -> Option<Paused> {
+    let url = request["url"].as_str().unwrap_or_default();
+    let form = form_of(request).ok()?;
+    let tab = armed.spend(url, form.as_deref(), frame)?;
+    let sent = as_sent(request, Method::Post, form);
+    Some(match refused_from(tab, &sent, found) {
+        None => Paused::Continue,
+        Some(what) => Paused::Fail(what),
+    })
 }
 
 /// The paused `request` as the allowlist reads one: its address, its
@@ -1403,6 +1432,180 @@ mod tests {
         // Armed for the account's tab, it is held to that tab's rules.
         let _expecting = armed.expect_from(&request, Tab::Account, Some(ACCOUNT_FRAME));
         assert!(fails(&judged(Some(ACCOUNT_FRAME))));
+    }
+
+    /// A play report in the web's form, every value invented.
+    fn play_report_form() -> String {
+        let d = concat!(
+            r#"{"pps":null,"ps":{"m":true,"pf":0,"s":"playing","sa":0},"#,
+            r#""si":"f0123456789abcdef","so":"inline::inline","vi":"3100000000000000011"}"#
+        );
+        url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("d", d),
+                ("__d", "www"),
+                ("__user", "0"),
+                ("__a", "1"),
+                ("__req", "1a"),
+                ("__hs", "20000.HYP:instagram_web_pkg.2.1...0"),
+                ("dpr", "1"),
+                ("__ccg", "EXCELLENT"),
+                ("__rev", "1000000001"),
+                ("__s", "abc123:def456:ghi789"),
+                ("__hsi", "7000000000000000001"),
+                ("__dyn", "7xeUmwlE"),
+                ("__csr", "gP4ll"),
+                ("__hsdp", ""),
+                ("__hblp", ""),
+                ("__sjsp", "g4o"),
+                ("__comet_req", "7"),
+                ("fb_dtsg", "relay:token"),
+                ("jazoest", "21234"),
+                ("lsd", "lsdTokenAAAAAAAAAAAAAA"),
+                ("__spin_r", "1000000001"),
+                ("__spin_b", "trunk"),
+                ("__spin_t", "1790000001"),
+                ("__crn", snob_ig::graphql::CLIPS_ROUTE),
+            ])
+            .finish()
+    }
+
+    /// snob's play report goes on once, armed for the reels tab and paused
+    /// from that tab's frame: the same report from the account's tab or
+    /// from no frame, a second time, or once the fetch has answered fails,
+    /// and so does the page's own from either tab, armed or not.
+    #[test]
+    fn snobs_armed_play_report_goes_once_and_the_apps_never() {
+        let (request, params) = posted_as(snob_ig::web::UNIFIED_CVC, None, &play_report_form());
+        let found = Rediscovered::default();
+        let armed = Arc::new(Armed::default());
+        let judged = |frame: Option<&str>| {
+            let params = match frame {
+                Some(frame) => from_frame(params.clone(), frame),
+                None => params.clone(),
+            };
+            super::judge(&params, &found, &armed)
+        };
+
+        for frame in [Some(ACCOUNT_FRAME), Some(REELS_FRAME), None] {
+            assert!(fails(&judged(frame)), "the page's own, from {frame:?}");
+        }
+        let expecting = armed.expect_from(&request, Tab::Reels, Some(REELS_FRAME));
+        assert!(
+            fails(&judged(Some(ACCOUNT_FRAME))),
+            "from the account's tab"
+        );
+        assert!(fails(&judged(None)), "from no frame");
+        assert_eq!(judged(Some(REELS_FRAME)), Paused::Continue, "snob's, armed");
+        assert!(fails(&judged(Some(REELS_FRAME))), "spent");
+        drop(expecting);
+
+        let expecting = armed.expect_from(&request, Tab::Reels, Some(REELS_FRAME));
+        drop(expecting);
+        assert!(
+            fails(&judged(Some(REELS_FRAME))),
+            "the fetch answered without it"
+        );
+
+        // Armed for the account's tab, it is held to that tab's rules.
+        let _expecting = armed.expect_from(&request, Tab::Account, Some(ACCOUNT_FRAME));
+        assert!(fails(&judged(Some(ACCOUNT_FRAME))));
+    }
+
+    /// Unarmed, a play report fails as every event does, whatever its
+    /// method and kind; armed for another form, or held to the allowlist
+    /// as some other report, it fails too.
+    #[test]
+    fn an_unarmed_play_report_fails_as_every_event_does() {
+        let path = snob_ig::web::UNIFIED_CVC;
+        let url = format!("{SITE}{path}");
+        let (_, post) = posted_as(path, None, &play_report_form());
+        assert_eq!(judge(&post), Paused::Fail(format!("POST {path}")));
+        for kind in ["Fetch", "XHR", "Image", "Ping", "Document"] {
+            let mut get = paused("GET", &format!("{url}?{}", play_report_form()), json!({}));
+            get["resourceType"] = json!(kind);
+            assert!(fails(&judge(&get)), "GET as {kind}");
+        }
+        let mut beacon = post.clone();
+        beacon["resourceType"] = json!("Ping");
+        assert!(fails(&judge(&beacon)), "as a beacon");
+
+        // Armed for one report, another is not it.
+        let armed = Arc::new(Armed::default());
+        let (request, _) = posted_as(path, None, &play_report_form());
+        let _expecting = armed.expect_from(&request, Tab::Reels, Some(REELS_FRAME));
+        let other = play_report_form().replace("3100000000000000011", "3100000000000000012");
+        let (_, params) = posted_as(path, None, &other);
+        let params = from_frame(params, REELS_FRAME);
+        assert_eq!(
+            super::judge(&params, &Rediscovered::default(), &armed),
+            Paused::Fail(format!("POST {path}"))
+        );
+
+        // Armed, but not a report the allowlist lets out: snob's own is
+        // held to it all the same.
+        let armed = Arc::new(Armed::default());
+        let under_another_route = play_report_form().replace(
+            "PolarisClipsTabDesktopProfiledContentRoute",
+            "PolarisFeedRoute",
+        );
+        let (request, params) = posted_as(path, None, &under_another_route);
+        let _expecting = armed.expect_from(&request, Tab::Reels, Some(REELS_FRAME));
+        let params = from_frame(params, REELS_FRAME);
+        assert!(fails(&super::judge(
+            &params,
+            &Rediscovered::default(),
+            &armed
+        )));
+
+        // The rest of the view count still fails, a POST armed or not.
+        let (request, params) = posted_as("/video/x/", None, &play_report_form());
+        let armed = Arc::new(Armed::default());
+        let _expecting = armed.expect_from(&request, Tab::Reels, Some(REELS_FRAME));
+        let params = from_frame(params, REELS_FRAME);
+        assert!(fails(&super::judge(
+            &params,
+            &Rediscovered::default(),
+            &armed
+        )));
+    }
+
+    /// The tab loads no video, a play report armed or not: every piece of
+    /// one fails by its address and by its kind, so the page's own player
+    /// never plays and never reports.
+    #[test]
+    fn the_tab_still_loads_no_video() {
+        let armed = Arc::new(Armed::default());
+        let (request, _) = posted_as(snob_ig::web::UNIFIED_CVC, None, &play_report_form());
+        let _expecting = armed.expect_from(&request, Tab::Reels, Some(REELS_FRAME));
+        for url in [
+            "https://scontent.cdninstagram.com/o1/v/t2/f2/m86/x.mp4?efg=1",
+            "https://scontent.cdninstagram.com/v/t50/x.webm?oh=1",
+            "https://scontent.cdninstagram.com/v/t50/x.m3u8?oh=1",
+        ] {
+            let piece = from_frame(paused("GET", url, json!({})), REELS_FRAME);
+            assert_eq!(
+                super::judge(&piece, &Rediscovered::default(), &armed),
+                Paused::Fail(Paused::VIDEO.to_string()),
+                "{url}"
+            );
+        }
+        let mut media = from_frame(
+            paused("GET", "https://scontent.cdninstagram.com/v/a", json!({})),
+            REELS_FRAME,
+        );
+        media["resourceType"] = json!("Media");
+        assert_eq!(
+            super::judge(&media, &Rediscovered::default(), &armed),
+            Paused::Fail(Paused::VIDEO.to_string())
+        );
+        let patterns = patterns();
+        for video in video_patterns() {
+            assert!(
+                patterns["patterns"].as_array().unwrap().contains(&video),
+                "{video}"
+            );
+        }
     }
 
     /// The feed's calls go no more as a GET than as a POST: a GET naming one

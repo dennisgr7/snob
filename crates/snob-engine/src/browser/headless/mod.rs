@@ -3616,6 +3616,8 @@ mod tests {
                     && field(&form, "route_url") == Some(snob_ig::allowlist::REELS)
                 {
                     "navigation"
+                } else if r.url.path() == snob_ig::web::UNIFIED_CVC {
+                    "report"
                 } else {
                     return None;
                 };
@@ -3692,6 +3694,56 @@ mod tests {
         let next = Connection::read(&page.body).expect("the next page");
         assert_eq!(next.items.len(), snob_fake_ig::clips::NEXT_PAGE);
 
+        let start = snob_ig::web::PlayStart {
+            muted: true,
+            start_ms: 0,
+            played_ms: 0,
+        };
+        let play = || {
+            let id = snob_ig::web::PlayId::of([1, 2, 3, 4, 5, 6, 7, 8]);
+            snob_ig::web::played(reel.served(), start, id)
+        };
+        let astray = told(play(), "/someone/").await;
+        assert!(
+            matches!(astray, Err(PageError::NotAllowed(_))),
+            "a report from no reel's address: {astray:?}"
+        );
+        match told(play(), &from).await {
+            Ok(Told::Answer(answer)) => assert_eq!(answer.status, 200),
+            other => panic!("{other:?}"),
+        }
+
+        // What crosses to the tab is data: a report or a page made up on its
+        // way, naming a reel the tab's own pages did not serve, a report
+        // from another reel's address, or one reported again, sends nothing.
+        let never = snob_ig::shortcode::MediaPk::new(3_999_999_999_999_999_999);
+        let never_from = format!("{REELS}{}/", snob_ig::shortcode::code_of(never));
+        let made_up: Ask = serde_json::from_value(serde_json::json!({ "Played": {
+            "pk": never.get(),
+            "start": { "muted": true, "start_ms": 0, "played_ms": 0 },
+            "play": "f0909090909090909",
+        }}))
+        .unwrap();
+        let listed: Ask = serde_json::from_value(serde_json::json!({ "Reels": { "Page": {
+            "after": next.end_cursor.as_ref().unwrap().as_str(),
+            "shown": [reel.served().pk().get(), never.get()],
+        }}}))
+        .unwrap();
+        let second = &first.items[1];
+        let second_from = format!("{REELS}{}/", second.media.code.clone().unwrap());
+        for (why, ask, referrer) in [
+            ("a reel never served", made_up, never_from.as_str()),
+            ("reported again", play(), from.as_str()),
+            ("from another reel's address", play(), second_from.as_str()),
+            ("a list naming a reel never served", listed, from.as_str()),
+        ] {
+            let refused = told(ask, referrer).await;
+            assert!(
+                matches!(refused, Err(PageError::NotAllowed(_))),
+                "{why}: {refused:?}"
+            );
+        }
+
         let origin = server.uri();
         assert_eq!(
             section_calls(&server).await,
@@ -3699,8 +3751,13 @@ mod tests {
                 (false, "container", format!("{origin}/")),
                 (false, "navigation", format!("{origin}{REELS}")),
                 (false, "page", format!("{origin}{from}")),
+                (false, "report", format!("{origin}{from}")),
             ]
         );
+        let reported = world.play_reports();
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0].vi, reel.served().pk().get().to_string());
+        assert!(!reported[0].apps);
         let heard = world.clips_calls();
         assert_eq!(heard[1].shown, [reel.served().pk().get().to_string()]);
         assert_eq!(
@@ -3722,9 +3779,10 @@ mod tests {
     }
 
     /// A cold `/reels/` or `/reels/<code>/` document, whose app pages the
-    /// feed by itself at once as the web's does, gets nothing of the feed's
-    /// out of either tab: the guard fails its page on its way out, and the
-    /// rest of its boot goes on.
+    /// feed by itself at once as the web's does and reports the reel it
+    /// opens on, gets nothing of the feed's out of either tab: the guard
+    /// fails its page and its report on their way out, and the rest of its
+    /// boot goes on.
     #[tokio::test]
     async fn a_cold_reels_document_sends_no_clips_call_of_its_own() {
         if !a_browser_is_installed() {
@@ -3794,6 +3852,10 @@ mod tests {
         assert_eq!(section_calls(&server).await, []);
         assert!(world.clips_calls().is_empty());
         assert!(world.navigations().is_empty());
+        assert!(
+            world.play_reports().is_empty(),
+            "the page's own play report"
+        );
         headless.release(None).await;
     }
 

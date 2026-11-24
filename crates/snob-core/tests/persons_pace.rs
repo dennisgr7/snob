@@ -215,10 +215,13 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
     );
     let in_its_arm = "            Ask::Reels(_) => self.pacer.clear_for_the_person().await?,\n";
     assert!(misplaced_calls(ASK, in_its_arm).is_empty());
+    let a_play_report = "            Ask::Played(_) => self.pacer.clear_for_the_person().await?,\n";
+    assert!(misplaced_calls(ASK, a_play_report).is_empty());
     let like_arm = "            Ask::Write { mutation: Mutation::LikeReel | Mutation::UnlikeReel, .. } => self.pacer.clear_for_the_person().await?,\n";
     assert!(misplaced_calls(ASK, like_arm).is_empty());
     for widened in [
         "            Ask::Reels(_) | Ask::Query { .. } => self.pacer.clear_for_the_person().await?,\n",
+        "            Ask::Played(_) | Ask::Rest(_) => self.pacer.clear_for_the_person().await?,\n",
         "            _ => self.pacer.clear_for_the_person().await?,\n",
         "            Ask::Write { .. } => self.pacer.clear_for_the_person().await?, // LikeReel\n",
         "            if mutation != Mutation::LikeReel { self.pacer.clear_for_the_person().await?; }\n",

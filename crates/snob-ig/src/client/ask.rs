@@ -64,9 +64,11 @@ impl IgClient {
                 }
                 self.pacer.clear_to_send_write().await?;
             }
-            // The Reels section is paced by the person alone ("Talking to
-            // Instagram", "Pace"): a cooldown stops it, nothing is charged.
+            // The Reels section, its play reports included, is paced by the
+            // person alone ("Talking to Instagram", "Pace"): a cooldown
+            // stops it, nothing is charged.
             Ask::Reels(_) => self.pacer.clear_for_the_person().await?,
+            Ask::Played(_) => self.pacer.clear_for_the_person().await?,
             _ => self.pacer.clear_to_send().await?,
         }
 
@@ -603,6 +605,7 @@ fn ask_name(ask: &Ask) -> &'static str {
         Ask::Reels(ReelsAsk::Page(_)) => Operation::ClipsHomePage.friendly_name(),
         Ask::Reels(ReelsAsk::Navigation) => "reels_navigation",
         Ask::Reels(ReelsAsk::Info(_)) => "media_info",
+        Ask::Played(_) => "play_report",
     }
 }
 

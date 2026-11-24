@@ -8,8 +8,9 @@
 //! **The Reels section's calls are answered by the reels tab**
 //! ([`section`]), entering as a person clicks in from home: the container
 //! from `/`, the tab's own `pushState` to `/reels/`, the navigation, then
-//! each page from the reel's own address. Each of them, as each write, is
-//! armed for the guard just before it is fetched, the app's own refused.
+//! each page and each play report from the reel's own address. Each of
+//! them, as each write, is armed for the guard just before it is fetched,
+//! the app's own refused.
 
 use serde_json::Value;
 use snob_core::Pk;
@@ -114,6 +115,12 @@ pub(super) async fn answer_on(
             };
             section(&mut reels, session, call, asked).await
         }
+        Ask::Played(_) => {
+            let Some(mut reels) = live.on_reels() else {
+                return Err(PageError::NotReady("the reels tab".into()));
+            };
+            from_a_reel(&mut reels, session, call).await
+        }
     }
 }
 
@@ -144,6 +151,7 @@ async fn section(
             let answer = built_and_sent(live, session, call).await?;
             if (200..300).contains(&answer.status) {
                 let loader = live.loader();
+                live.served(&loader, &answer.body, true);
                 live.enter(Entered::Homed { loader });
             }
             Ok(Told::Answer(answer))
@@ -174,38 +182,53 @@ async fn section(
             }
             Ok(Told::Answer(answer))
         }
-        ReelsAsk::Page(_) | ReelsAsk::Info(_) => {
-            tab::isolated_world(live).await?;
-            let loader = live.loader();
-            let Entered::Moved {
-                loader: moved,
-                address,
-            } = live.entered()
-            else {
-                return Err(visit_over());
-            };
-            // The app's calls are kept for the last few documents of both tabs:
-            // once the reels document's are gone, its token is too.
-            if moved != loader || lock(&live.listened.documents).get(&loader).is_none() {
-                live.enter(Entered::No);
-                return Err(visit_over());
-            }
-            if !snob_ig::web::reels_address(&call.referrer) {
-                tracing::error!("refused a call of the feed from an address no reel has");
-                return Err(PageError::NotAllowed(
-                    "a call of the feed from another page than a reel's".into(),
-                ));
-            }
-            if address != call.referrer {
-                let at = tab::push_state(live, &call.referrer).await?;
-                live.enter(Entered::Moved {
-                    loader,
-                    address: at,
-                });
-            }
-            built_and_sent(live, session, call).await.map(Told::Answer)
-        }
+        ReelsAsk::Page(_) | ReelsAsk::Info(_) => from_a_reel(live, session, call).await,
     }
+}
+
+/// The reels tab's answer to a call made from a reel's address, a page, a
+/// reel's info or a play report: sent on the document the tab's own
+/// navigation moved from, once the tab is at that address, a page or a
+/// report only when it names reels snob's own pages served there
+/// ([`Live::named_unserved`]), or nothing sent.
+async fn from_a_reel(live: &mut Live, session: &Session, call: &Call) -> Result<Told, PageError> {
+    tab::isolated_world(live).await?;
+    let loader = live.loader();
+    let Entered::Moved {
+        loader: moved,
+        address,
+    } = live.entered()
+    else {
+        return Err(visit_over());
+    };
+    // The app's calls are kept for the last few documents of both tabs:
+    // once the reels document's are gone, its token is too.
+    if moved != loader || lock(&live.listened.documents).get(&loader).is_none() {
+        live.enter(Entered::No);
+        return Err(visit_over());
+    }
+    if !snob_ig::web::reels_address(&call.referrer) {
+        tracing::error!("refused a call of the feed from an address no reel has");
+        return Err(PageError::NotAllowed(
+            "a call of the feed from another page than a reel's".into(),
+        ));
+    }
+    if let Some(why) = live.named_unserved(&loader, call) {
+        tracing::error!(request = %why, "refused a call snob may not send");
+        return Err(PageError::NotAllowed(why));
+    }
+    if address != call.referrer {
+        let at = tab::push_state(live, &call.referrer).await?;
+        live.enter(Entered::Moved {
+            loader: loader.clone(),
+            address: at,
+        });
+    }
+    let answer = built_and_sent(live, session, call).await?;
+    if matches!(call.ask, Ask::Reels(ReelsAsk::Page(_))) && (200..300).contains(&answer.status) {
+        live.served(&loader, &answer.body, false);
+    }
+    Ok(Told::Answer(answer))
 }
 
 /// What a call of the feed asked of a tab whose visit ended is told.
@@ -249,12 +272,14 @@ async fn built_and_sent(
     let from = call.ask.tab();
     refuse_from(from, &request, &live.rediscovered())?;
     let world = tab::isolated_world(live).await?;
-    // The guard refuses every follow and unfollow, and every call of the
-    // feed, but the one it expects from this tab's frame, until the fetch
-    // has answered or is given up.
+    // The guard refuses every follow and unfollow, every call of the feed
+    // and every play report, but the one it expects from this tab's frame,
+    // until the fetch has answered or is given up.
     let held = matches!(
         call.ask,
-        Ask::Write { .. } | Ask::Reels(ReelsAsk::Home | ReelsAsk::Navigation | ReelsAsk::Page(_))
+        Ask::Write { .. }
+            | Ask::Reels(ReelsAsk::Home | ReelsAsk::Navigation | ReelsAsk::Page(_))
+            | Ask::Played(_)
     );
     let expecting = held.then(|| {
         live.armed

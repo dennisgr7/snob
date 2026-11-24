@@ -538,6 +538,17 @@ impl World {
         self.state().clips.calls.clone()
     }
 
+    /// Every play report answered, snob's and the app's, in order.
+    pub fn play_reports(&self) -> Vec<crate::clips::PlayReport> {
+        self.state().clips.reports.clone()
+    }
+
+    /// Whether a play report is answered with a throttle, Instagram's
+    /// "wait a few minutes", once judged and kept.
+    pub fn push_back_on_play_reports(&self, push_back: bool) {
+        self.state().clips.push_back_on_reports = push_back;
+    }
+
     /// The route of each navigation snob sent, in order.
     pub fn navigations(&self) -> Vec<String> {
         self.state().navigations.clone()
@@ -740,6 +751,11 @@ impl World {
         Mock::given(method("POST"))
             .and(path("/ajax/navigation/"))
             .respond_with(Navigations(self.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(snob_ig::web::UNIFIED_CVC))
+            .respond_with(Reports(self.clone()))
             .mount(&server)
             .await;
         Mock::given(method("POST"))
@@ -1021,6 +1037,21 @@ impl State {
                     4,
                 ),
             ));
+            // And its play report of the reel it opens on, as the web's
+            // player would send once it started.
+            let opens_on = path
+                .strip_prefix("/reels/")
+                .and_then(|rest| rest.strip_suffix('/'))
+                .and_then(crate::clips::reel_of_code)
+                .unwrap_or(0);
+            forms.push((
+                snob_ig::web::UNIFIED_CVC.to_string(),
+                report_form(
+                    &load,
+                    &crate::clips::report_d(opens_on, "f00000000000000ad"),
+                    5,
+                ),
+            ));
             let boot = boot_script(viewer, &load.session, &forms);
             let html = shaped(
                 Some((
@@ -1210,6 +1241,38 @@ fn relay_form(load: &Load, name: &str, doc_id: &str, variables: &str, req: u32) 
     // `fb_dtsg` goes before `jazoest`, where the app puts it.
     let at = fields.iter().position(|(n, _)| *n == "jazoest").unwrap();
     fields.insert(at, ("fb_dtsg", token));
+    encode(&fields)
+}
+
+/// The app's play report on a reels document, of `d`: the page's own
+/// fields of a Relay form, without `av` and the operation, after `d`, the
+/// feed's route last.
+fn report_form(load: &Load, d: &str, req: u32) -> String {
+    let token = relay_token(load.viewer);
+    let mut fields = vec![
+        ("d", d.to_string()),
+        ("__d", "www".into()),
+        ("__user", "0".into()),
+        ("__a", "1".into()),
+        ("__req", base36(req)),
+        ("__hs", HASTE.into()),
+        ("dpr", DPR.into()),
+        ("__ccg", CCG.into()),
+        ("__rev", REVISION.into()),
+        ("__s", load.session.clone()),
+        ("__hsi", HSI.into()),
+    ];
+    fields.extend(BITMAPS.map(|(n, v)| (n, v.to_string())));
+    fields.extend([
+        ("__comet_req", "7".to_string()),
+        ("fb_dtsg", token.clone()),
+        ("jazoest", snob_ig::graphql::jazoest(&token)),
+        ("lsd", lsd(load.viewer)),
+        ("__spin_r", REVISION.into()),
+        ("__spin_b", SPIN_B.into()),
+        ("__spin_t", load.spin_t.to_string()),
+        ("__crn", snob_ig::graphql::CLIPS_ROUTE.into()),
+    ]);
     encode(&fields)
 }
 
@@ -2870,6 +2933,52 @@ impl Respond for Navigations {
             ),
             "application/x-javascript",
         )
+    }
+}
+
+/// The play report (`snob_ig::web::UNIFIED_CVC`): judged as the web sends
+/// it (`clips::report_of`), with the document's tokens and none of the
+/// headers a report never carried, kept, and echoed.
+struct Reports(World);
+
+impl Respond for Reports {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let Some(viewer) = self.0.viewer_of_request(request) else {
+            return login_required();
+        };
+        let form = form_of(request);
+        let mut state = self.0.state();
+        if header(request, "x-fb-lsd") != Some(lsd(viewer).as_str())
+            || field(&form, "lsd") != Some(lsd(viewer).as_str())
+        {
+            return wrong("not the document's lsd");
+        }
+        if field(&form, "fb_dtsg") != Some(relay_token(viewer).as_str()) {
+            return wrong("not the document's Relay token");
+        }
+        for never in ["x-csrftoken", "x-ig-app-id", "x-fb-friendly-name"] {
+            if header(request, never).is_some() {
+                return wrong(format!("a play report carries no {never}"));
+            }
+        }
+        let apps = is_the_apps(request);
+        let referrer = header(request, "referer").unwrap_or_default();
+        let report = match crate::clips::report_of(&form, referrer, apps) {
+            Ok(report) => report,
+            Err(why) => return wrong(why),
+        };
+        if let Err(reason) = state.judge_load(request, &form, viewer) {
+            return wrong(reason);
+        }
+        let answer = crate::clips::report_answer(&report);
+        state.clips.reports.push(report);
+        if state.clips.push_back_on_reports {
+            return ResponseTemplate::new(429).set_body_raw(
+                r#"{"message":"Please wait a few minutes before you try again.","status":"fail"}"#,
+                "application/json",
+            );
+        }
+        ResponseTemplate::new(200).set_body_raw(answer, "application/x-javascript")
     }
 }
 

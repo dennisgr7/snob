@@ -1,7 +1,8 @@
 //! The Reels section's engine half, for the desktop app's viewer: the feed it
 //! moves through ([`Feed`]), each reel as it was served ([`Reel`]), the token
-//! of a reel the viewer made current ([`ShownReel`]), and each reel's files,
-//! fetched whole from the CDN ([`fetch`]).
+//! of a reel the viewer made current ([`ShownReel`]), each reel's files,
+//! fetched whole from the CDN ([`fetch`]), and the report of each play start
+//! ([`played`]).
 //!
 //! **The feed goes out as instagram.com's does** (the spec's C.2): entered
 //! from home, paged as the person nears its end, each page naming the reels
@@ -17,9 +18,12 @@
 
 mod feed;
 pub mod fetch;
+pub mod played;
 mod reel;
 mod shown;
 
 pub use feed::{Entry, Feed, NextPage, Want};
+pub use played::PlayStarted;
 pub use reel::Reel;
 pub use shown::ShownReel;
+pub use snob_ig::web::PlayStart;
