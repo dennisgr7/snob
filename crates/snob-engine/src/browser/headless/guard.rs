@@ -10,8 +10,9 @@
 //! - **snob's own write goes on only as the request it armed** ([`Armed`]):
 //!   the first paused POST matching its address and form exactly spends it,
 //!   and any other write fails.
-//! - The app's empty POST to [`CLAIM_HANDED_OUT`] goes on though the allowlist
-//!   does not name it: its answer alone hands out `X-IG-WWW-Claim`.
+//! - The app's POST to [`CLAIM_HANDED_OUT`] goes on though the allowlist does
+//!   not name it, and only with the app's form ([`claim_form`]): its answer
+//!   alone hands out `X-IG-WWW-Claim`.
 //! - **The view count, the event log, the Facebook sync and the app's two
 //!   beacons fail whatever the method** (`EVENTS`): a GET carries a signal as
 //!   well as a POST does. The one GET that goes on is the tab's own navigation
@@ -20,33 +21,85 @@
 //!   `--autoplay-policy` (measured on Chromium 153), and Instagram counts a
 //!   play from its start. By address as well as by kind, since the player
 //!   fetches its pieces with `fetch()`.
+//! - **A request paused on its way off Instagram and its CDN fails**
+//!   whatever its method ([`off_the_site`]), and the ad-conversion pixels'
+//!   hosts are paused by address ([`PIXELS`]), since a script or a picture is
+//!   not paused by its kind.
 //!
 //! **What it cannot see**: a WebSocket, whose handshake `Fetch` never pauses
 //! and `Network.setBlockedURLs` does not refuse (measured on Chrome 156), so
-//! the browser is started unable to resolve `edge-chat` (`cdp`,
-//! `--host-resolver-rules`; no help behind a proxy); what the network service
-//! uploads on its own (Reporting API, NEL); and a route the app takes inside
-//! the page. snob never clicks, and the tab goes only where the allowlist
-//! lets it.
+//! the browser is started unable to resolve `edge-chat` and Instagram's
+//! gateway (`cdp`, `--host-resolver-rules`; no help behind a proxy); a
+//! script, a style, a font or a picture from a host [`PIXELS`] does not
+//! name; what the network service uploads on its own (Reporting API, NEL);
+//! and a route the app takes inside the page. snob never clicks, and the tab
+//! goes only where the allowlist lets it.
 
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use serde_json::{Value, json};
-use snob_ig::allowlist::{Operation, Rediscovered, document, refused_app, refused_with};
+use snob_ig::allowlist::{
+    Operation, Rediscovered, document, refused_app, refused_asset, refused_with,
+};
 use snob_ig::client::page::{Method, PageRequest};
 use url::Url;
 
 use crate::browser::cdp::Paused;
 
-/// The one call of the app's let through that the allowlist does not name,
-/// when its body is empty. The capture notes give only its last two
-/// segments, so the prefix is among the checks nobody has run yet
-/// (AGENTS.md): matched exactly, a wrong one leaves every read on claim `0`.
+/// The one call of the app's let through that the allowlist does not name:
+/// sent after every signed-in document load, and the only answer that handed
+/// out a claim (13 calls of 13 in the captures of 2026-11-13, 2026-11-14 and
+/// 2026-11-21). Matched exactly: a wrong one leaves every read on claim `0`.
 const CLAIM_HANDED_OUT: &str = "/api/v1/web/fxcal/ig_sso_users/";
+
+/// Whether `url` is [`CLAIM_HANDED_OUT`] on the site itself, with no query,
+/// as the app sends it (26 requests of 26 in the captures of 2026-11-13,
+/// 2026-11-14 and 2026-11-21, all to `www.instagram.com`).
+fn the_claim_call(url: &Url) -> bool {
+    let origin = url.origin().ascii_serialization();
+    url.path() == CLAIM_HANDED_OUT
+        && url.query().is_none()
+        && (origin == snob_ig::client::site().origin().ascii_serialization()
+            || super::site::a_tests_own_server(&origin))
+}
+
+/// Whether `form` is the one the app posts to [`CLAIM_HANDED_OUT`]: `fb_dtsg`
+/// then `jazoest`, the one made from that token, and nothing else (13 of 13
+/// in the captures of 2026-11-13, 2026-11-14 and 2026-11-21, each `jazoest`
+/// the one of the Relay calls of its document).
+fn claim_form(form: &str) -> bool {
+    let fields: Vec<(String, String)> = url::form_urlencoded::parse(form.as_bytes())
+        .into_owned()
+        .collect();
+    match fields.as_slice() {
+        [(dtsg_name, dtsg), (jazoest_name, sent)] => {
+            dtsg_name == "fb_dtsg"
+                && jazoest_name == "jazoest"
+                && !dtsg.is_empty()
+                && *sent == snob_ig::graphql::jazoest(dtsg)
+        }
+        _ => false,
+    }
+}
 
 /// Why a call to Facebook is refused.
 const FACEBOOK: &str = "the app's sync with Facebook";
+
+/// Where the app's login screens load their ad-conversion pixels from, some
+/// as a script or a picture, which no kind in [`SENT_BY_A_PAGE`] pauses
+/// (`/accounts/onetap/`, in the captures of 2026-11-13, 2026-11-14 and
+/// 2026-11-21). `cdn.fbsbx.com` is left out: the app draws pictures of
+/// posts and reels from it.
+const PIXELS: [&str; 7] = [
+    "*://www.fbsbx.com/*",
+    "*://doubleclick.net/*",
+    "*://*.doubleclick.net/*",
+    "*://google.com/*",
+    "*://*.google.com/*",
+    "*://googletagmanager.com/*",
+    "*://*.googletagmanager.com/*",
+];
 
 /// Where the app reports what was seen and done: the view count, its event log
 /// and the sync with Facebook outside the API, and its two beacons under it
@@ -102,11 +155,13 @@ pub(super) fn patterns() -> Value {
     // What the app sends outside the API and snob never does.
     let events = EVENTS.map(|event| format!("*{event}*"));
     let facebook = ["*://facebook.com/*", "*://*.facebook.com/*"].map(str::to_string);
+    let pixels = PIXELS.map(str::to_string);
     let mut patterns = video_patterns();
     patterns.extend(
         api.into_iter()
             .chain(events)
             .chain(facebook)
+            .chain(pixels)
             .map(|pattern| json!({ "urlPattern": pattern, "requestStage": "Request" })),
     );
     patterns.extend(
@@ -227,6 +282,11 @@ pub(super) fn judge(params: &Value, found: &Rediscovered, armed: &Armed) -> Paus
     if parsed.host_str().is_some_and(is_facebook) {
         return Paused::Fail(FACEBOOK.to_string());
     }
+    if let Some(host) = parsed.host_str()
+        && off_the_site(&parsed)
+    {
+        return Paused::Fail(format!("a call to {host}, off Instagram and its CDN"));
+    }
     let path = parsed.path();
     let method = request["method"].as_str();
     if is_an_event(path) && !(method == Some("GET") && a_profile_loaded(params, path)) {
@@ -235,7 +295,7 @@ pub(super) fn judge(params: &Value, found: &Rediscovered, armed: &Armed) -> Paus
     }
     match method {
         Some("GET") => Paused::Continue,
-        Some("POST") => judge_post(request, url, path, found, armed),
+        Some("POST") => judge_post(request, url, &parsed, found, armed),
         Some(other) => Paused::Fail(format!("{other} {path}")),
         None => Paused::Fail(format!("a request with no method to {path}")),
     }
@@ -245,16 +305,17 @@ pub(super) fn judge(params: &Value, found: &Rediscovered, armed: &Armed) -> Paus
 fn judge_post(
     request: &Value,
     url: &str,
-    path: &str,
+    parsed: &Url,
     found: &Rediscovered,
     armed: &Armed,
 ) -> Paused {
+    let path = parsed.path();
     let Ok(form) = form_of(request) else {
         return Paused::Fail(format!(
             "POST {path} with a form the browser did not hand over"
         ));
     };
-    if path == CLAIM_HANDED_OUT && form.as_deref().is_none_or(str::is_empty) {
+    if the_claim_call(parsed) && form.as_deref().is_some_and(claim_form) {
         return Paused::Continue;
     }
     let headers: Vec<(String, String)> = request["headers"]
@@ -385,6 +446,23 @@ fn is_video(url: &str) -> bool {
 
 fn is_facebook(host: &str) -> bool {
     host == "facebook.com" || host.ends_with(".facebook.com")
+}
+
+/// Whether `url` names a host that is neither Instagram's, nor one its media
+/// comes from (`snob_ig::allowlist::refused_asset`), nor the site's own when
+/// that is not Instagram (a test's server). Every document, fetch, XHR,
+/// beacon and other request of the app's went to those alone but Facebook's
+/// and the pixels' (captures of 2026-11-13, 2026-11-14 and 2026-11-21).
+fn off_the_site(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if crate::browser::cdp::is_instagram(host) {
+        return false;
+    }
+    let site = snob_ig::client::site().origin().ascii_serialization();
+    refused_asset(&site, url.as_str()).is_some()
+        && !super::site::a_tests_own_server(&url.origin().ascii_serialization())
 }
 
 #[cfg(test)]
@@ -532,6 +610,29 @@ mod tests {
             super::judge(&sent, &found, &Armed::default()),
             Paused::Continue
         );
+    }
+
+    /// The stories ads pool the app sends as the home page loads and as the
+    /// viewer opens (the capture of 2026-11-21) fails, on its own endpoint
+    /// and on `/api/graphql`.
+    #[test]
+    fn the_stories_ads_pool_fails() {
+        // In pieces, since only `no_seen.rs` may spell the call.
+        let name = ["PolarisStoriesV3Ads", "PoolQuery"].concat();
+        let path = ["/ads/igwww", "_ads_graphql/"].concat();
+        let doc_id = ["3978978384", "7335845"].concat();
+        let variables = r#"{"data":{"is_prefetch":false,"entry_point_index":3}}"#;
+        let pooled = paused(
+            "POST",
+            &format!("{SITE}{path}"),
+            json!({
+                "headers": { "X-FB-Friendly-Name": name, "Content-Type": "application/x-www-form-urlencoded" },
+                "hasPostData": true,
+                "postData": relay_form(&name, &doc_id, variables),
+            }),
+        );
+        assert!(fails(&judge(&pooled)));
+        assert!(fails(&judge(&relay_asking(&name, &doc_id, variables))));
     }
 
     /// A Relay call the registry does not name is refused, whatever it
@@ -684,23 +785,109 @@ mod tests {
         );
     }
 
-    /// The app's empty POST that hands out the claim goes on; with a body it
-    /// is any other POST, and so is another path under the same API.
+    /// The app's POST that hands out the claim goes on with the app's form,
+    /// whole or in pieces; any other form, none, and the same form to another
+    /// path under the same API, with a query, or to another of Instagram's
+    /// hosts are any other POST.
     #[test]
-    fn only_the_empty_post_that_hands_out_the_claim_goes_on() {
+    fn only_the_apps_form_to_the_call_that_hands_out_the_claim_goes_on() {
         let url = format!("{SITE}{CLAIM_HANDED_OUT}");
-        for empty in [
+        let form = |pairs: &[(&str, &str)]| {
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(pairs)
+                .finish()
+        };
+        let token = "NAf:relay:token";
+        let made = snob_ig::graphql::jazoest(token);
+        let apps = form(&[("fb_dtsg", token), ("jazoest", &made)]);
+        let posted = |form: &str| json!({ "hasPostData": true, "postData": form });
+        assert_eq!(
+            judge(&paused("POST", &url, posted(&apps))),
+            Paused::Continue
+        );
+        let (first, second) = apps.split_at(apps.len() / 2);
+        let encode = |piece: &str| base64::engine::general_purpose::STANDARD.encode(piece);
+        let pieces = json!({
+            "hasPostData": true,
+            "postDataEntries": [ { "bytes": encode(first) }, { "bytes": encode(second) } ],
+        });
+        assert_eq!(judge(&paused("POST", &url, pieces)), Paused::Continue);
+
+        for other in [
+            form(&[("jazoest", &made), ("fb_dtsg", token)]),
+            form(&[("fb_dtsg", token), ("jazoest", "21234")]),
+            form(&[("fb_dtsg", token), ("jazoest", "x")]),
+            form(&[("fb_dtsg", ""), ("jazoest", &snob_ig::graphql::jazoest(""))]),
+            form(&[("fb_dtsg", token)]),
+            form(&[("fb_dtsg", token), ("jazoest", &made), ("a", "b")]),
+            form(&[("fb_dtsg", token), ("jazoest", &made), ("jazoest", &made)]),
+            "a=b".to_string(),
+            String::new(),
+        ] {
+            assert!(
+                fails(&judge(&paused("POST", &url, posted(&other)))),
+                "{other}"
+            );
+        }
+        for none in [
             json!({}),
             json!({ "hasPostData": false }),
-            json!({ "hasPostData": true, "postData": "" }),
             json!({ "hasPostData": true, "postDataEntries": [] }),
+            json!({ "hasPostData": true }),
         ] {
-            assert_eq!(judge(&paused("POST", &url, empty)), Paused::Continue);
+            assert!(fails(&judge(&paused("POST", &url, none.clone()))), "{none}");
         }
-        let with_a_body = json!({ "hasPostData": true, "postData": "a=b" });
-        assert!(fails(&judge(&paused("POST", &url, with_a_body))));
-        let beside = format!("{SITE}/api/v1/web/fxcal/other/");
-        assert!(fails(&judge(&paused("POST", &beside, json!({})))));
+        for beside in [
+            format!("{SITE}/api/v1/web/fxcal/other/"),
+            format!("{SITE}{CLAIM_HANDED_OUT}?anything=1"),
+            format!("{SITE}{CLAIM_HANDED_OUT}?"),
+            format!("https://i.instagram.com{CLAIM_HANDED_OUT}"),
+            format!("http://www.instagram.com{CLAIM_HANDED_OUT}"),
+        ] {
+            assert!(
+                fails(&judge(&paused("POST", &beside, posted(&apps)))),
+                "{beside}"
+            );
+        }
+        // A test's own server stands in for the site.
+        let tests = format!("http://127.0.0.1:8080{CLAIM_HANDED_OUT}");
+        assert_eq!(
+            judge(&paused("POST", &tests, posted(&apps))),
+            Paused::Continue
+        );
+    }
+
+    proptest::proptest! {
+        /// Any form at all is read without a panic, and is the app's only
+        /// when it decodes to `fb_dtsg`, a token, then that token's
+        /// `jazoest`, and nothing else.
+        #[test]
+        fn the_claim_form_never_panics_and_is_only_the_apps(form in ".*") {
+            let fields: Vec<(String, String)> = url::form_urlencoded::parse(form.as_bytes())
+                .into_owned()
+                .collect();
+            let apps = matches!(
+                fields.as_slice(),
+                [(dtsg_name, dtsg), (jazoest_name, sent)]
+                    if dtsg_name == "fb_dtsg"
+                        && jazoest_name == "jazoest"
+                        && !dtsg.is_empty()
+                        && *sent == snob_ig::graphql::jazoest(dtsg)
+            );
+            proptest::prop_assert_eq!(claim_form(&form), apps);
+        }
+
+        /// The app's form is the app's whatever its token.
+        #[test]
+        fn the_apps_claim_form_is_the_apps_whatever_its_token(token in ".+") {
+            let form = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([
+                    ("fb_dtsg", token.as_str()),
+                    ("jazoest", &snob_ig::graphql::jazoest(&token)),
+                ])
+                .finish();
+            proptest::prop_assert!(claim_form(&form), "{}", form);
+        }
     }
 
     /// The view count, the event log, the sync and the app's beacons fail as
@@ -761,9 +948,75 @@ mod tests {
                 );
             }
         }
-        // A host that only ends in the name is somebody else's.
+        // A host that only ends in the name is somebody else's, and fails as
+        // that.
         let lookalike = paused("GET", "https://notfacebook.com/x", json!({}));
-        assert_eq!(judge(&lookalike), Paused::Continue);
+        assert_eq!(
+            judge(&lookalike),
+            Paused::Fail("a call to notfacebook.com, off Instagram and its CDN".to_string())
+        );
+    }
+
+    /// A request off Instagram and its CDN fails whatever its kind and
+    /// method: the login screens' pixels as recorded, and any other host.
+    /// Instagram's hosts, the CDN's and a test's own server go on as before.
+    #[test]
+    fn a_call_off_instagram_and_its_cdn_fails_whatever_its_kind_and_method() {
+        for url in [
+            "https://www.fbsbx.com/paid_ads_pixel/iframe/?tag_ids%5B0%5D=AW-1",
+            "https://www.fbsbx.com/paid_ads_pixel/logging/?funnel_id=1",
+            "https://www.google.com/rmkt/collect/1/",
+            "https://www.google.com/ccm/collect",
+            "https://www.googletagmanager.com/gtag/js?id=AW-1",
+            "https://googleads.g.doubleclick.net/pagead/viewthroughconversion/1/",
+            "https://cdn.fbsbx.com/v/t59.2708-21/x.jpg",
+            "https://example.com/collect",
+            "https://instagram.com.evil.test/api/v1/x/",
+            "https://evilcdninstagram.com/x.js",
+            "http://scontent.cdninstagram.com/v/x.jpg",
+        ] {
+            let host = Url::parse(url).unwrap().host_str().unwrap().to_string();
+            for method in ["GET", "POST"] {
+                for kind in [
+                    "Document", "Script", "Image", "Fetch", "XHR", "Ping", "Other",
+                ] {
+                    let mut request = paused(
+                        method,
+                        url,
+                        json!({ "hasPostData": true, "postData": "a=b" }),
+                    );
+                    request["resourceType"] = json!(kind);
+                    assert_eq!(
+                        judge(&request),
+                        Paused::Fail(format!("a call to {host}, off Instagram and its CDN")),
+                        "{kind} {method} {url}"
+                    );
+                }
+            }
+        }
+        for (kind, url) in [
+            ("Document", format!("{SITE}/someone/")),
+            ("Fetch", "https://i.instagram.com/api/v1/x/".to_string()),
+            ("XHR", "https://graph.instagram.com/x".to_string()),
+            (
+                "Fetch",
+                "https://static.cdninstagram.com/rsrc.php/v4/a.js".to_string(),
+            ),
+            (
+                "Other",
+                "https://static.xx.fbcdn.net/rsrc.php/a.css".to_string(),
+            ),
+            (
+                "Fetch",
+                "https://instagram.flpa2-1.fna.fbcdn.net/v/t51/x.jpg".to_string(),
+            ),
+            ("Document", "http://127.0.0.1:8080/someone/".to_string()),
+            ("Fetch", "data:text/plain,a".to_string()),
+        ] {
+            let mut get = paused("GET", &url, json!({}));
+            get["resourceType"] = json!(kind);
+            assert_eq!(judge(&get), Paused::Continue, "{kind} GET {url}");
+        }
     }
 
     /// A form handed over in pieces is judged as the whole it makes.
@@ -993,10 +1246,10 @@ mod tests {
         }
     }
 
-    /// Every pattern is at the request stage, and only the Facebook ones
-    /// name a host.
+    /// Every pattern is at the request stage, and only Facebook's and the
+    /// pixels' name a host, so a script or a picture from one is paused too.
     #[test]
-    fn only_facebook_is_named_by_host() {
+    fn only_facebook_and_the_pixels_are_named_by_host() {
         let all = patterns();
         let patterns = all["patterns"].as_array().unwrap();
         assert!(patterns.iter().all(|p| p["requestStage"] == "Request"));
@@ -1005,6 +1258,19 @@ mod tests {
             .filter_map(|p| p["urlPattern"].as_str())
             .filter(|p| p.contains("://"))
             .collect();
-        assert_eq!(hosts, ["*://facebook.com/*", "*://*.facebook.com/*"]);
+        assert_eq!(
+            hosts,
+            [
+                "*://facebook.com/*",
+                "*://*.facebook.com/*",
+                "*://www.fbsbx.com/*",
+                "*://doubleclick.net/*",
+                "*://*.doubleclick.net/*",
+                "*://google.com/*",
+                "*://*.google.com/*",
+                "*://googletagmanager.com/*",
+                "*://*.googletagmanager.com/*",
+            ]
+        );
     }
 }

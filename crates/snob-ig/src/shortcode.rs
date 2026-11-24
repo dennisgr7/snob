@@ -316,7 +316,7 @@ mod tests {
     fn a_code_is_its_pk_in_base64() {
         for (code, pk) in [
             ("DTYHCKvDNxy", 3_807_824_420_233_075_826),
-            ("DbGwql4IMei", 3_947_056_156_557_494_178),
+            ("DYflVZABgAL", 3_900_000_000_000_000_011),
             ("DdzD6j1xc7w", 3_995_554_512_760_065_776),
             (
                 "DdzEShhEWCRnxelCuqsxG5vhMRx3FuF81XXoEM0",
@@ -337,13 +337,13 @@ mod tests {
                 Opens::Post,
             ),
             (
-                "https://www.instagram.com/reel/DbGwql4IMei/?utm_source=ig_web_copy_link&igsh=x",
-                "DbGwql4IMei",
+                "https://www.instagram.com/reel/DYflVZABgAL/?utm_source=ig_web_copy_link&igsh=x",
+                "DYflVZABgAL",
                 Opens::Reel,
             ),
             (
-                "instagram.com/reels/DbGwql4IMei",
-                "DbGwql4IMei",
+                "instagram.com/reels/DYflVZABgAL",
+                "DYflVZABgAL",
                 Opens::Reel,
             ),
             (
@@ -362,9 +362,9 @@ mod tests {
             assert_eq!(parsed.code(), code, "{link}");
             assert_eq!(parsed.opens(), opens, "{link}");
         }
-        let reel = Shortcode::parse("https://www.instagram.com/reel/DbGwql4IMei/?a=b").unwrap();
-        assert_eq!(reel.page(), "/reel/DbGwql4IMei/");
-        assert_eq!(reel.pk(), MediaPk::new(3_947_056_156_557_494_178));
+        let reel = Shortcode::parse("https://www.instagram.com/reel/DYflVZABgAL/?a=b").unwrap();
+        assert_eq!(reel.page(), "/reel/DYflVZABgAL/");
+        assert_eq!(reel.pk(), MediaPk::new(3_900_000_000_000_000_011));
         let post = Shortcode::parse("DTYHCKvDNxy").unwrap();
         assert_eq!(post.page(), "/p/DTYHCKvDNxy/");
     }

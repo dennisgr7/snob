@@ -44,9 +44,10 @@ const ABOUT: [&str; 3] = ["served", "cooldown_until", "complete"];
 pub const PAGE: usize = 200;
 
 /// The most bytes of items on a page, as compact JSON, before the result
-/// is filtered. An account is 100 to 150 bytes once its picture's address
-/// is left out ([`LEFT_OUT`]), so a page is [`PAGE`] accounts; the bound is
-/// for longer ones, names in scripts that take several bytes a character.
+/// is filtered. An account is about 150 to 210 bytes once its picture's
+/// address is left out ([`LEFT_OUT`]) and with how it stands and its
+/// picture's flag known, so a page is about 140 to [`PAGE`] accounts; the
+/// bound is also for names in scripts that take several bytes a character.
 /// The result is sent twice, as the structured content and as its text (the
 /// specification asks for both), so 30,000 bytes keeps a page near 20,000
 /// tokens in all, under the cut quoted above.
@@ -111,9 +112,18 @@ fn agent_hint(reason: &str) -> Option<&'static str> {
             "the request budget has no room within the wait this server allows: call it again \
              later; snob_status says when the budget has room"
         }
+        LIMITED => LIMITED_HINT,
         _ => return None,
     })
 }
+
+/// The finer code of a list Instagram said it shows only part of
+/// (`snob_ig::pager::Limited`), printed or refused.
+const LIMITED: &str = snob_engine::sentences::LIMITED_REASON;
+
+const LIMITED_HINT: &str = "Instagram said it shows only part of this list: what was read is \
+     not the whole list, and reading it again is likely to read the same part, so do not call \
+     this again for the rest; say so when you present what was read";
 
 /// What an agent is told of a push-back met by this very call, which
 /// started a cooldown the failure does not date (`report::error_json_for`
@@ -123,6 +133,40 @@ pub const PUSHED_BACK: &str = "Instagram pushed back and a cooldown has started 
                                account: snob_status, which sends nothing, says when it lifts; \
                                call nothing that reaches Instagram before then, and tell the \
                                person when the wait ends";
+
+/// The `served` lines of a child as an agent is told them: where each list
+/// came from and when, and, for one not read whole, why it stopped, how
+/// many accounts it read of how many declared, and `limited` when Instagram
+/// said it shows only part of it.
+fn told_served(served: &[Value]) -> Vec<Value> {
+    served
+        .iter()
+        .map(|said| {
+            let mut told = json!({
+                "list": said.get("list"),
+                "from": said.get("from"),
+                "taken_at": said.get("taken_at"),
+            });
+            if let Some(own) = said.get("own_changes").filter(|n| n.is_u64()) {
+                told["own_changes"] = own.clone();
+            }
+            if let Some(reason) = said
+                .get("reason")
+                .and_then(Value::as_str)
+                .filter(|reason| *reason != "completed")
+            {
+                told["stopped"] = json!(reason);
+                told["read"] = said.get("accounts").cloned().unwrap_or(Value::Null);
+                told["of"] = said.get("of").cloned().unwrap_or(Value::Null);
+                // Instagram's own word that it shows only part of it.
+                if said.get("limited").and_then(Value::as_bool) == Some(true) {
+                    told["limited"] = json!(true);
+                }
+            }
+            told
+        })
+        .collect()
+}
 
 /// Reads a finished child against what its plan counts as an answer.
 pub fn from(plan: &Plan, mut finished: Finished) -> Answer {
@@ -250,6 +294,18 @@ pub fn from(plan: &Plan, mut finished: Finished) -> Answer {
             }
             failure["code"] = json!(reason);
         }
+        // **A list walked short and printed says so here too**, with why:
+        // `limited` is Instagram's word that it shows only part of it, the
+        // finer `code` an agent tells it apart by.
+        let served = told_served(&finished.served);
+        if served.iter().any(|told| told.get("stopped").is_some()) {
+            if served.iter().any(|told| told.get("limited").is_some()) {
+                failure["code"] = json!(LIMITED);
+                failure["hint"] = json!(LIMITED_HINT);
+            }
+            failure["complete"] = json!(false);
+            failure["served"] = Value::Array(served);
+        }
         // What a list walk kept is still worth having: it is stored, and the
         // next call continues from it.
         if let Some(partial) = finished.json {
@@ -288,30 +344,7 @@ pub fn from(plan: &Plan, mut finished: Finished) -> Answer {
     // accounts it read of how many the counter declared, is the only place that
     // says the list is short.
     if !finished.served.is_empty() && body.is_object() {
-        let served: Vec<Value> = finished
-            .served
-            .iter()
-            .map(|said| {
-                let mut told = json!({
-                    "list": said.get("list"),
-                    "from": said.get("from"),
-                    "taken_at": said.get("taken_at"),
-                });
-                if let Some(own) = said.get("own_changes").filter(|n| n.is_u64()) {
-                    told["own_changes"] = own.clone();
-                }
-                if let Some(reason) = said
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .filter(|reason| *reason != "completed")
-                {
-                    told["stopped"] = json!(reason);
-                    told["read"] = said.get("accounts").cloned().unwrap_or(Value::Null);
-                    told["of"] = said.get("of").cloned().unwrap_or(Value::Null);
-                }
-                told
-            })
-            .collect();
+        let served = told_served(&finished.served);
         if served.iter().any(|told| told.get("stopped").is_some()) {
             body["complete"] = json!(false);
         }
@@ -946,7 +979,9 @@ pub fn incomplete(body: &Value) -> Option<String> {
         .iter()
         .filter_map(|said| {
             let list = said.get("list")?.as_str()?;
+            let limited = said.get("limited").and_then(Value::as_bool) == Some(true);
             let why = match said.get("stopped")?.as_str()? {
+                _ if limited => "where Instagram said it shows only part of it".to_string(),
                 "page_limit" => "at max_pages".to_string(),
                 "truncated" => "where Instagram stopped serving pages".to_string(),
                 other => format!("early ({other})"),
@@ -970,9 +1005,17 @@ pub fn incomplete(body: &Value) -> Option<String> {
     } else {
         "count is what was read, not how many the account has"
     };
+    let limited = served
+        .iter()
+        .any(|said| said.get("limited").and_then(Value::as_bool) == Some(true));
+    let again = if limited {
+        "Instagram said it shows only part of it, so calling snob_list again is likely to read \
+         the same part."
+    } else {
+        "Calling snob_list again without max_pages reads the rest."
+    };
     Some(format!(
-        "Not the whole list: {}, so {count}; say so when you present it. Calling snob_list \
-         again without max_pages reads the rest.",
+        "Not the whole list: {}, so {count}; say so when you present it. {again}",
         short.join(" and ")
     ))
 }
@@ -1959,6 +2002,63 @@ mod tests {
         assert!(incomplete(&told.body).is_none());
     }
 
+    /// A list Instagram said it shows only part of exits 1 with what it
+    /// read: the failure says it is not the whole list and why, by its own
+    /// code, with what was read beside it.
+    #[test]
+    fn a_list_instagram_shows_only_part_of_says_so_by_its_code() {
+        let mut capped = finished(ExitCode::Error, Some(accounts(49)), None);
+        capped.served = vec![json!({
+            "event": "served", "list": "followers", "from": "walked",
+            "taken_at": 1_793_340_000, "cooldown_until": null, "reason": "truncated",
+            "limited": true, "page": 1, "accounts": 49, "of": 60,
+        })];
+        let told = from(&list_at(0), capped);
+        assert!(told.failed);
+        let error = &told.body["error"];
+        assert_eq!(error["code"], "list_limited");
+        assert_eq!(error["complete"], false);
+        assert_eq!(
+            error["served"],
+            json!([{
+                "list": "followers", "from": "walked", "taken_at": 1_793_340_000,
+                "stopped": "truncated", "read": 49, "of": 60, "limited": true,
+            }])
+        );
+        assert_eq!(error["partial"]["count"], 49);
+        assert!(
+            error["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains("only part of this list")),
+            "{error}"
+        );
+        let said = incomplete(&json!({ "complete": false, "served": error["served"] }))
+            .expect("a sentence");
+        assert!(said.contains("only part of it"), "{said}");
+        assert!(!said.contains("reads the rest"), "{said}");
+
+        // Cut short for another reason, it says so too, by the exit's code.
+        let mut short = finished(ExitCode::Error, Some(accounts(12)), None);
+        short.served = vec![json!({
+            "list": "followers", "from": "walked", "taken_at": 1, "reason": "network",
+            "accounts": 12, "of": 60,
+        })];
+        let told = from(&list_at(0), short);
+        assert_eq!(told.body["error"]["code"], "error");
+        assert_eq!(told.body["error"]["complete"], false);
+        assert!(told.body["error"]["served"][0].get("limited").is_none());
+
+        // A refusal that names it is given the same hint.
+        let refused = finished(
+            ExitCode::Error,
+            None,
+            Some(json!({"error": {"code": "error", "reason": "list_limited", "message": "x"}})),
+        );
+        let told = from(&list_at(0), refused);
+        assert_eq!(told.body["error"]["code"], "list_limited");
+        assert!(told.body["error"]["hint"].is_string());
+    }
+
     /// A crossing whose base list was cut short found its count among what
     /// was read, against the whole other list: some results are missing and
     /// the ones given are right, and its count is not what was read.
@@ -2349,6 +2449,50 @@ mod tests {
         }
     }
 
+    /// The longest an ordinary account gets, every field known: the bound
+    /// still holds, and what is left of each row says how it stands.
+    #[test]
+    fn a_page_of_accounts_with_every_field_known_stays_within_its_bound_and_keeps_how_each_stands()
+    {
+        let items = Value::Array(
+            (0..PAGE as u64 + 50)
+                .map(|n| {
+                    json!({
+                        "pk": 70_000_000_000_u64 + n,
+                        "username": format!("a.rather_long.username{n:07}"),
+                        "full_name": format!("A Rather Long Full Name {n:07}"),
+                        "is_private": false,
+                        "is_verified": false,
+                        "pfp_url": format!("https://cdn.example/{n}.jpg"),
+                        "pfp_anonymous": n % 3 == 0,
+                        "you_follow": n % 2 == 0,
+                        "you_requested": false,
+                    })
+                })
+                .collect(),
+        );
+        let told = from(
+            &limited_at(0, None),
+            finished(ExitCode::Ok, Some(items), None),
+        );
+        assert!(!told.failed);
+        let shown = told.body["items"].as_array().unwrap();
+        let bytes: usize = shown.iter().map(|item| item.to_string().len()).sum();
+        assert!(bytes <= PAGE_BYTES, "{bytes}");
+        assert!(
+            (130..PAGE).contains(&shown.len()),
+            "{} accounts of about 210 bytes",
+            shown.len()
+        );
+        for (n, item) in shown.iter().enumerate() {
+            assert!(item.get("pfp_url").is_none(), "{item}");
+            assert_eq!(item["you_follow"], n % 2 == 0, "{item}");
+            assert_eq!(item["you_requested"], false, "{item}");
+            assert_eq!(item["pfp_anonymous"], n % 3 == 0, "{item}");
+        }
+        assert_eq!(told.body["next_offset"], shown.len());
+    }
+
     #[test]
     fn a_populated_list_page_serializes_to_the_contract_shape() {
         let items = Value::Array(
@@ -2361,6 +2505,9 @@ mod tests {
                         "is_private": n % 2 == 0,
                         "is_verified": n == 0,
                         "pfp_url": format!("https://cdn.example/{n}.jpg"),
+                        "pfp_anonymous": n == 3,
+                        "you_follow": n % 2 == 1,
+                        "you_requested": n == 2,
                     })
                 })
                 .collect(),

@@ -501,9 +501,11 @@ fn unread(paths: &AppPaths, viewer: Pk, error: &anyhow::Error) -> Unread {
     }
 }
 
-/// What a page shows of a list's account.
+/// What a page shows of a list's account. **One that keeps Instagram's
+/// default picture asks the CDN for nothing** and draws its initial.
 fn person(user: &snob_core::model::User, picture: Option<PathBuf>) -> Person {
     let printable = snob_core::model::printable;
+    let faceless = snob_core::filters::no_pfp(user);
     Person {
         named: Named {
             pk: user.pk,
@@ -516,8 +518,13 @@ fn person(user: &snob_core::model::User, picture: Option<PathBuf>) -> Person {
             .filter(|name| !name.trim().is_empty()),
         is_private: user.is_private.unwrap_or(false),
         is_verified: user.is_verified.unwrap_or(false),
-        picture,
-        picture_from: user.pfp_url.clone().filter(|address| !address.is_empty()),
+        picture: picture.filter(|_| !faceless),
+        picture_from: user
+            .pfp_url
+            .clone()
+            .filter(|address| !address.is_empty() && !faceless),
+        you_follow: user.you_follow,
+        you_requested: user.you_requested,
     }
 }
 
@@ -570,19 +577,18 @@ impl host::Progress for Showing {
     fn waiting(&self, _: host::Wait, _: std::time::Duration) {}
     fn begin(&self, _: &str) {}
     fn walking(&self, _: snob_core::model::ListKind) {}
-    fn served(
-        &self,
-        _: snob_core::model::ListKind,
-        _: &str,
-        _: Epoch,
-        _: Option<Epoch>,
-        _: snob_core::model::StopReason,
-        _: usize,
-    ) {
-    }
+    fn served(&self, _: &host::Served<'_>) {}
     fn finish(&self) {}
     fn paused(&self, f: &mut dyn FnMut()) {
         f();
+    }
+}
+
+/// What a list's walk was told of Instagram's limit, as the app keeps it.
+fn limited(limited: snob_engine::engine::Limited) -> crate::state::people::Limited {
+    crate::state::people::Limited {
+        shown: limited.shown,
+        declared: limited.declared,
     }
 }
 
@@ -605,6 +611,7 @@ fn tile_of(post: snob_engine::cache::KeptPost, thumb: Option<PathBuf>) -> Tile {
         likes: post.likes,
         comments: post.comments,
         pinned: post.pinned,
+        ai_label: post.ai_label,
     }
 }
 
@@ -1382,6 +1389,7 @@ impl Backend for Engine {
                 people,
                 whole: outcome.is_complete(),
                 taken_at: fixed.unwrap_or(outcome.taken_at),
+                limited: outcome.limited.map(limited),
             })
         })
     }
@@ -1598,6 +1606,7 @@ impl Backend for Engine {
                 people,
                 whole: outcome.is_complete(),
                 taken_at: fixed.unwrap_or(outcome.taken_at),
+                limited: outcome.limited.map(limited),
             })
         })
     }

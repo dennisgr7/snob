@@ -252,6 +252,7 @@ async fn inside_one(
             selection,
             destination: args.action.output.as_deref(),
             bounds: args.tell.bounds(),
+            videos: &media::Videos::Compat { say_how: false },
         }
         .run(app.client(), |n| no_such_item(tray, number, &items, n))
         .await;
@@ -276,6 +277,7 @@ async fn inside_one(
             &items,
             selection,
             args.action.output.as_deref(),
+            &media::Videos::Compat { say_how: false },
             |n| no_such_item(tray, number, &items, n),
         )
         .await;
@@ -408,6 +410,7 @@ async fn download_entries(
             items,
             all,
             destination,
+            &media::Videos::Compat { say_how: false },
         )
         .await
         {
@@ -688,6 +691,7 @@ mod tests {
             url: Some(format!("https://cdn.example/{}", mentions.len())),
             mentions: mentions.iter().map(ToString::to_string).collect(),
             thumb: None,
+            best: None,
         };
         vec![
             story(snob_engine::media::Kind::Photo, &["a", "b"]),

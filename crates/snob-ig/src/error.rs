@@ -246,6 +246,23 @@ impl IgError {
         matches!(self, Self::Unexpected { status, .. } if (400..500).contains(status))
     }
 
+    /// Whether a Relay read's answer says the query itself is not served (a
+    /// number that moved, a query retired): a refusal in a 200 or a 4xx that
+    /// is no push-back, no dead session and no 404, or
+    /// [`IgError::QueryRefused`]. **Never a push-back, a challenge, a dead
+    /// session or a network failure**, which [`IgError::reaction`] stops or
+    /// retries on: only what lets a read try its older route once
+    /// (`IgClient::media_likers`).
+    pub fn query_not_served(&self) -> bool {
+        match self {
+            Self::QueryRefused { .. } => true,
+            Self::Unexpected { status, .. } => {
+                (200..300).contains(status) || (400..500).contains(status)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether Instagram objected to the account rather than the request: the
     /// four answers that earn a cooldown, and one already standing.
     pub(crate) fn is_push_back(&self) -> bool {
@@ -516,6 +533,31 @@ mod tests {
         // Everything else has no address, and must not invent one.
         assert_eq!(IgError::SessionExpired.challenge_url(), None);
         assert_eq!(IgError::Challenge { url: None }.challenge_url(), None);
+    }
+
+    /// A query not served is a refusal of the query alone: never what stops
+    /// a run, retries it or says the session is gone.
+    #[test]
+    fn a_query_not_served_is_never_a_push_back_or_a_dead_session() {
+        let gone = r#"{"errors":[{"message":"x","severity":"CRITICAL"}],"data":null}"#;
+        assert!(classify(200, gone).query_not_served());
+        assert!(classify(400, "bad").query_not_served());
+        assert!(classify(200, REFUSED_QUERY).query_not_served());
+        for (status, body) in [
+            (429, ""),
+            (401, ""),
+            (404, ""),
+            (500, ""),
+            (200, r#"{"message":"feedback_required","status":"fail"}"#),
+            (200, r#"{"message":"challenge_required","status":"fail"}"#),
+            (200, r#"{"message":"login_required","status":"fail"}"#),
+            (200, r#"{"status":"fail","spam":true}"#),
+        ] {
+            let error = classify(status, body);
+            assert!(!error.query_not_served(), "{status} {body}: {error:?}");
+        }
+        assert!(!IgError::Unreachable("x".into()).query_not_served());
+        assert!(!IgError::Decode("x".into()).query_not_served());
     }
 
     /// What counts as a push-back is exactly what earns a cooldown, whoever

@@ -17,7 +17,7 @@ use snob_core::{Epoch, Pk};
 use super::read::{Changes, Found};
 use crate::exit;
 use crate::watch::posts::PostsSkipped;
-use crate::watch::{ListReport, TickReport};
+use crate::watch::{ListReport, Skipped, TickReport};
 
 /// How many usernames each list of a finding keeps.
 pub const NAMED: usize = 20;
@@ -61,10 +61,24 @@ pub enum Said {
         /// How many of its accounts now go by another name.
         renamed: usize,
         posts: Option<PostsSaid>,
+        /// The lists (`followers`, `following`) Instagram said it shows only
+        /// part of (`watch::Skipped::Limited`), among those refused.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        limited: Vec<String>,
+        /// Every list refused, whatever why, `limited` among them, so a
+        /// front can say the others too; empty in runs kept before it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refused_lists: Vec<String>,
     },
     /// A part of the run that failed, by its exit token (`error`,
     /// `rate_limited`, ...).
-    Failed { code: String },
+    Failed {
+        code: String,
+        /// The refusal's finer reason ("Output contract": `list_limited`,
+        /// ...), when it had one; absent from runs kept before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// Something in the automation's steps keeps it from running.
     CannotRun,
 }
@@ -217,13 +231,30 @@ pub fn of_tick(tick: &TickReport) -> Said {
         following: report.following.as_ref().map(list_of),
         renamed: report.renamed.len(),
         posts,
+        limited: tick
+            .lists
+            .iter()
+            .filter(|list| matches!(list.skipped, Some(Skipped::Limited(_))))
+            .map(|list| list.kind.as_str().to_string())
+            .collect(),
+        refused_lists: tick
+            .lists
+            .iter()
+            .filter(|list| list.skipped.is_some())
+            .map(|list| list.kind.as_str().to_string())
+            .collect(),
     }
 }
 
-/// A part of the run that failed, by its exit token.
+/// A part of the run that failed, by its exit token and its reason.
 pub fn failed(e: &anyhow::Error) -> Said {
     Said::Failed {
         code: exit::exit_code_for(e).as_str().to_string(),
+        reason: e
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<exit::ExitError>())
+            .and_then(exit::ExitError::reason)
+            .map(str::to_string),
     }
 }
 
@@ -445,20 +476,131 @@ mod tests {
         assert_eq!(posts.skipped.as_deref(), Some("cooldown"));
     }
 
+    /// A list Instagram showed only part of is a refusal that names the
+    /// list, and a run kept before the field reads as naming none.
+    #[test]
+    fn a_list_instagram_showed_only_part_of_is_refused_by_name() {
+        use crate::watch::{TickList, WatchReport};
+
+        let report = WatchReport {
+            account_pk: Pk::new(3),
+            username: Some("someone".into()),
+            is_self: false,
+            followers: None,
+            following: None,
+            renamed: Vec::new(),
+            posts: None,
+        };
+        let mut tick = TickReport::for_test(report, 0, Epoch::new(2_000));
+        tick.lists = vec![
+            TickList {
+                kind: ListKind::Followers,
+                skipped: Some(Skipped::Limited(crate::engine::Limited {
+                    shown: 49,
+                    declared: Some(60),
+                })),
+            },
+            TickList {
+                kind: ListKind::Following,
+                skipped: None,
+            },
+        ];
+        let said = of_tick(&tick);
+        let Said::Tick {
+            refused,
+            limited,
+            refused_lists,
+            ..
+        } = &said
+        else {
+            panic!("a tick");
+        };
+        assert!(*refused);
+        assert_eq!(limited, &["followers"]);
+        assert_eq!(refused_lists, &["followers"]);
+
+        let text = serde_json::to_string(&[&said]).unwrap();
+        assert_eq!(read(&text), Some(vec![said]));
+        let before = text
+            .replace(r#","limited":["followers"]"#, "")
+            .replace(r#","refused_lists":["followers"]"#, "");
+        assert!(!before.contains("limited"), "{before}");
+        assert!(!before.contains("refused_lists"), "{before}");
+        let kept_before = read(&before);
+        let Some(
+            [
+                Said::Tick {
+                    limited,
+                    refused_lists,
+                    ..
+                },
+            ],
+        ) = kept_before.as_deref()
+        else {
+            panic!("a run kept before the field is read");
+        };
+        assert!(limited.is_empty());
+        assert!(refused_lists.is_empty());
+
+        // The other list refused for another reason is named among them.
+        tick.lists[1].skipped = Some(Skipped::Incomplete(
+            snob_core::model::StopReason::Canceled,
+            None,
+        ));
+        let Said::Tick {
+            limited,
+            refused_lists,
+            ..
+        } = of_tick(&tick)
+        else {
+            panic!("a tick");
+        };
+        assert_eq!(limited, ["followers"]);
+        assert_eq!(refused_lists, ["followers", "following"]);
+    }
+
     #[test]
     fn a_failure_is_kept_as_its_exit_word_and_problems_as_cannot_run() {
         let e: anyhow::Error = ExitError::new(ExitCode::RateLimited, "throttled").into();
         assert_eq!(
             failed(&e),
             Said::Failed {
-                code: "rate_limited".into()
+                code: "rate_limited".into(),
+                reason: None,
             }
         );
         assert_eq!(
             failed(&anyhow::anyhow!("anything")),
             Said::Failed {
-                code: "error".into()
+                code: "error".into(),
+                reason: None,
             }
+        );
+        let limited: anyhow::Error = ExitError::new(ExitCode::Error, "part of it")
+            .with_reason(crate::sentences::LIMITED_REASON)
+            .into();
+        let said = failed(&limited.context("crossing"));
+        assert_eq!(
+            said,
+            Said::Failed {
+                code: "error".into(),
+                reason: Some("list_limited".into()),
+            }
+        );
+        let text = serde_json::to_string(std::slice::from_ref(&said)).unwrap();
+        assert_eq!(read(&text), Some(vec![said]));
+        assert_eq!(
+            read(r#"[{"kind":"failed","code":"error"}]"#),
+            Some(vec![Said::Failed {
+                code: "error".into(),
+                reason: None,
+            }]),
+            "a failure kept before the reason reads as one without"
+        );
+        assert!(
+            !serde_json::to_string(&failed(&e))
+                .unwrap()
+                .contains("reason")
         );
         let text = serde_json::to_string(&[Said::CannotRun]).unwrap();
         assert_eq!(text, r#"[{"kind":"cannot_run"}]"#);

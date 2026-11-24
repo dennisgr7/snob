@@ -50,7 +50,10 @@
 //! in `snob-ig` (`allowlist.rs`), which lets out only the calls it names.
 //!
 //! **This file is exempt from itself.** It names every spelling in the list
-//! below, which is the whole point of it.
+//! below, which is the whole point of it. The one other place a spelling
+//! may stand is a test that such a call is refused (`allowlist.rs`,
+//! `headless/guard.rs`): built from pieces, said so beside it, and **in test
+//! code only**, never in a request snob builds.
 
 mod common;
 use common::{relative, repo_root, source_files};
@@ -86,10 +89,26 @@ use common::{relative, repo_root, source_files};
 /// reads. Reading a post or a reel needs neither, and `snob post` drops that
 /// token from a link it is given rather than send it.
 ///
-/// The last is the query behind "Copy link" in a post's menu, recorded on
+/// The next is the query behind "Copy link" in a post's menu, recorded on
 /// 2026-11-13 beside the `permalink/` read it precedes, which `share_to_app`
 /// above already catches: the same token, asked for by its Relay name.
-const SEEN: [&str; 22] = [
+///
+/// The rest are the parts of those writes that are not their names, as a
+/// recording of 2026-11-21 shows them: the story seen's root field and the
+/// moment it says the story was seen; the recent search's root field and
+/// number; the ads pool's copy of the reels watched; clearing the search
+/// history; and the like of a post, the like of a comment and the save of a
+/// post, by number and root field, as the story like is.
+///
+/// The next are the same writes as the recording of 2026-11-13 numbered
+/// them, a post's like, unlike, save and unsave, with the root fields of the
+/// two undoings.
+///
+/// The last are the stories ads pool of the recording of 2026-11-21 (the
+/// reels pool shares its name's end), its endpoint and its number: it tells
+/// Instagram every owner of the tray as the home page loads, and the
+/// position the viewer opened at.
+const SEEN: [&str; 43] = [
     "media/seen",
     "reels/seen",
     "mark_seen",
@@ -112,6 +131,27 @@ const SEEN: [&str; 22] = [
     "share_to_app",
     "ShareSheetV3",
     "CopyLinkShareIds",
+    "mark_story_reel_seen",
+    "viewSeenAt",
+    "register_recent_search",
+    "27030919246576984",
+    "organic_item_ids",
+    "clear_search_history",
+    "27182485238052618",
+    "xig_media_like",
+    "27184292767848867",
+    "xig_comment_like",
+    "27365486596441074",
+    "xig_media_save",
+    "28051398997871885",
+    "29100661379564082",
+    "xig_media_unlike",
+    "27326721586982367",
+    "27203919972607144",
+    "xig_media_unsave",
+    "AdsPoolQuery",
+    "igwww_ads_graphql",
+    "39789783847335845",
 ];
 
 /// This file, which names all of them.
@@ -220,6 +260,24 @@ fn the_guard_sees_what_the_web_client_sends_on_its_own() {
         r#"    Self::Read => "useIGDMarkThreadAsReadMutation","#,
         r#"    Self::Checked => "useIGDMarkThreadAsReadValidationMutation","#,
         r#"    Self::CopyLink => "usePolarisPostFastOptionCopyLinkShareIdsQuery","#,
+        r#"    const ROOT: &str = "xdt_mark_story_reel_seen";"#,
+        r#"    variables["viewSeenAt"] = now;"#,
+        r#"    const ROOT: &str = "xig_fbsearch_register_recent_search_click";"#,
+        r#"    Self::Recent => "27030919246576984","#,
+        r#"    api_request["organic_item_ids"] = shown;"#,
+        r#"    const ROOT: &str = "xig_clear_search_history";"#,
+        r#"    Self::LikePost => "27182485238052618","#,
+        r#"    const ROOT: &str = "xig_media_like";"#,
+        r#"    Self::LikeComment => "27184292767848867","#,
+        r#"    const ROOT: &str = "xig_comment_like";"#,
+        r#"    Self::Save => "27365486596441074","#,
+        r#"    const ROOT: &str = "xig_media_save";"#,
+        r#"    Self::LikePost => "28051398997871885","#,
+        r#"    Self::UnlikePost => "29100661379564082","#,
+        r#"    const ROOT: &str = "xig_media_unlike";"#,
+        r#"    Self::Save => "27326721586982367","#,
+        r#"    Self::Unsave => "27203919972607144","#,
+        r#"    const ROOT: &str = "xig_media_unsave";"#,
     ] {
         assert_eq!(
             mentions_in("crates/snob-ig/src/client/write.rs", planted).len(),

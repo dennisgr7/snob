@@ -8,19 +8,20 @@ use super::table;
 pub(crate) fn table(users: &[User]) -> String {
     let mut out = String::new();
     out.push_str(&row(&table::HEADER.map(String::from)));
-    out.push_str(&row(&["---".into(), "---".into(), "---".into()]));
+    out.push_str(&row(&table::HEADER.map(|_| "---".to_string())));
     for user in users {
         out.push_str(&row(&[
             link(user),
             escape(&user.safe_full_name().unwrap_or_default()),
             table::attributes(user),
+            table::standing(user).to_string(),
         ]));
     }
     out
 }
 
-fn row(cells: &[String; 3]) -> String {
-    format!("| {} | {} | {} |\n", cells[0], cells[1], cells[2])
+fn row(cells: &[String; table::HEADER.len()]) -> String {
+    format!("| {} |\n", cells.join(" | "))
 }
 
 /// The summary: a heading naming the account, the people you both know when
@@ -92,6 +93,9 @@ mod tests {
             is_private: None,
             is_verified: Some(true),
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }
     }
 
@@ -99,7 +103,7 @@ mod tests {
     fn a_username_is_a_link_to_the_profile() {
         let out = table(&[user()]);
         assert!(
-            out.contains("| [one](https://www.instagram.com/one/) | One Person | verified |"),
+            out.contains("| [one](https://www.instagram.com/one/) | One Person | verified |  |"),
             "{out}"
         );
     }
@@ -138,8 +142,8 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                "| Username | Full name | Attributes |",
-                "| --- | --- | --- |"
+                "| Username | Full name | Attributes | With you |",
+                "| --- | --- | --- | --- |"
             ]
         );
     }
@@ -153,7 +157,7 @@ mod tests {
         let out = table(&[awkward]);
         let row = out.lines().nth(2).unwrap();
         assert!(row.contains("a\\|b"), "{row}");
-        assert_eq!(row.matches(" | ").count(), 2, "{row}");
+        assert_eq!(row.matches(" | ").count(), 3, "{row}");
     }
 
     /// The backslash has to be doubled before the pipe is escaped, or the
@@ -166,6 +170,22 @@ mod tests {
         };
         let out = table(&[awkward]);
         assert!(out.contains("a\\\\\\|b"), "{out}");
+    }
+
+    #[test]
+    fn a_row_says_how_you_stand_in_the_fourth_cell() {
+        let out = table(&[User {
+            you_follow: Some(true),
+            you_requested: Some(false),
+            ..user()
+        }]);
+        assert!(
+            out.lines()
+                .nth(2)
+                .unwrap()
+                .ends_with("| verified | you follow them |"),
+            "{out}"
+        );
     }
 
     #[test]

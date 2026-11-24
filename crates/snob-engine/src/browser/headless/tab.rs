@@ -522,7 +522,7 @@ async fn page_values(cdp: &Cdp, tab: &str, world: i64) -> PageValues {
         .map(|name| page_values::marker(name))
         .collect();
     let expression = format!("{DEFINITIONS}({}, {DEFINITION_REACH})", json!(markers));
-    let values = match evaluate_in(cdp, tab, Some(world), &expression, COMMAND_TIMEOUT).await {
+    let mut values = match evaluate_in(cdp, tab, Some(world), &expression, COMMAND_TIMEOUT).await {
         Ok(found) => PageValues::from_definitions(|name| {
             let at = page_values::DEFINED.iter().position(|n| *n == name)?;
             found.get(at)?.as_str()
@@ -532,6 +532,11 @@ async fn page_values(cdp: &Cdp, tab: &str, world: i64) -> PageValues {
             PageValues::default()
         }
     };
+    let touch = "String(navigator.maxTouchPoints)";
+    values.touch_points = evaluate_in(cdp, tab, Some(world), touch, COMMAND_TIMEOUT)
+        .await
+        .ok()
+        .and_then(|points| page_values::touch_points(points.as_str()?).map(str::to_string));
     tracing::debug!(
         viewer = values.viewer.is_some(),
         site = values.site.is_some(),
@@ -568,9 +573,10 @@ pub(super) async fn path_of(live: &mut Live) -> Option<String> {
     path.as_str().map(str::to_string)
 }
 
-/// The reels of the stories tray the tab's document was served with, in its
-/// order: `None` on a document that preloads none, which is every one but
-/// the home page. Read from the isolated world; nothing is sent.
+/// The reels the story gallery opens over, of the stories tray the tab's
+/// document was served with (`snob_ig::model::web::tray_ids`): `None` on a
+/// document that preloads none, which is every one but the home page. Read
+/// from the isolated world; nothing is sent.
 pub(super) async fn tray(live: &mut Live) -> Result<Option<Vec<String>>, PageError> {
     let world = isolated_world(live).await?;
     // The one script that reads a document's inline scripts, for one marker.

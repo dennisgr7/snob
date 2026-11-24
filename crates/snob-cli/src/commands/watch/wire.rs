@@ -348,15 +348,21 @@ pub(super) fn stored_json(viewer: &Viewer, report: &WatchReport, now: Epoch) -> 
     )
 }
 
-/// Which lists this run read, and which it refused.
+/// Which lists this run read, and which it refused. A list refused because
+/// Instagram said it shows only part of it is `incomplete` as any list cut
+/// short, and carries `limited: true` beside it, added only then.
 fn run_lists_json(tick: &TickReport) -> serde_json::Value {
     tick.lists
         .iter()
         .map(|l| {
-            serde_json::json!({
+            let mut list = serde_json::json!({
                 "kind": l.kind.as_str(),
                 "skipped": l.skipped.map(skipped_token),
-            })
+            });
+            if matches!(l.skipped, Some(Skipped::Limited(_))) {
+                list["limited"] = serde_json::Value::Bool(true);
+            }
+            list
         })
         .collect::<Vec<_>>()
         .into()
@@ -549,7 +555,9 @@ fn account_json(user: &User) -> serde_json::Value {
 fn skipped_token(skipped: Skipped) -> &'static str {
     match skipped {
         Skipped::NobodyLooked(_) => "not_verified",
-        Skipped::Incomplete(..) => "incomplete",
+        // One token for both: the wire tells a list not read whole, and the
+        // summary says why.
+        Skipped::Incomplete(..) | Skipped::Limited(_) => "incomplete",
     }
 }
 
@@ -1097,6 +1105,25 @@ mod tests {
             serde_json::Value::Null,
             "a list that was read carries no refusal"
         );
+
+        // A list Instagram showed only part of keeps the token every
+        // receiver knows, and says why beside it, in what is sent and in
+        // what is printed alike; no other list carries the key.
+        let capped = Some(Skipped::Limited(snob_engine::engine::Limited {
+            shown: 49,
+            declared: Some(60),
+        }));
+        let limited = body(capped);
+        assert_eq!(limited["run"]["lists"][1]["skipped"], "incomplete");
+        assert_eq!(limited["run"]["lists"][1]["limited"], true);
+        assert!(limited["run"]["lists"][0].get("limited").is_none());
+        assert!(refused["run"]["lists"][1].get("limited").is_none());
+        let mut tick = TickReport::for_test(report_with(None, vec![]), 0, Epoch::default());
+        tick.lists = vec![TickList {
+            kind: ListKind::Followers,
+            skipped: capped,
+        }];
+        assert_eq!(tick_json(&tick)["run"]["lists"][0]["limited"], true);
     }
 
     /// An event line says when it happened. The lists' own moments go away
@@ -1622,6 +1649,9 @@ mod tests {
             is_private: Some(false),
             is_verified: Some(true),
             pfp_url: Some("https://cdn.example/pfp.jpg".into()),
+            pfp_anonymous: Some(false),
+            you_follow: Some(true),
+            you_requested: Some(false),
         };
         let mut following = list(
             Basis::Compare {

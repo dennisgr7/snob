@@ -272,6 +272,78 @@ async fn the_own_list_opens_at_once_and_its_rows_come_as_they_are_read(cx: &mut 
     .await;
 }
 
+/// The label of row `at`'s mark of how it stands with the account in use.
+fn standing(app: &App, cx: &mut TestAppContext, at: usize) -> Option<String> {
+    app.in_window(cx, |window, _| {
+        window.try_find(("person-standing", at)).map(|mark| {
+            assert_eq!(mark.role(), Some(Role::Label));
+            mark.label().unwrap_or_default().to_string()
+        })
+    })
+}
+
+async fn rows_shown(app: &App, cx: &mut TestAppContext) {
+    app.until(cx, |window, _| {
+        window.try_find(("person", 0usize)).is_some()
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn a_friend_is_marked_on_the_own_followers_alone_and_another_list_says_you_follow_them(
+    cx: &mut TestAppContext,
+) {
+    let app = own_profile(cx, me()).await;
+
+    // The scripted rows: `user0` and `user4` are followed, `user5` asked.
+    app.click(cx, "profile-followers");
+    rows_shown(&app, cx).await;
+    assert_eq!(standing(&app, cx, 0).as_deref(), Some("Friend"));
+    assert_eq!(standing(&app, cx, 1), None, "not followed: no mark");
+    assert_eq!(standing(&app, cx, 4).as_deref(), Some("Friend"));
+    assert_eq!(standing(&app, cx, 5).as_deref(), Some("Requested"));
+
+    app.click(cx, "band-back");
+    app.until_screen(cx, |screen| matches!(screen, Screen::Profile(_)))
+        .await;
+    app.click(cx, "profile-following");
+    app.until_screen(cx, |screen| {
+        matches!(
+            screen,
+            Screen::People {
+                side: Side::Following,
+                ..
+            }
+        )
+    })
+    .await;
+    rows_shown(&app, cx).await;
+    for at in 0..6 {
+        assert_eq!(standing(&app, cx, at), None, "every row is followed");
+    }
+
+    app.in_window(cx, |window, cx| window.click(("person", 1usize), cx));
+    app.until_screen(
+        cx,
+        |screen| matches!(screen, Screen::Profile(who) if who.pk == Pk::new(1001)),
+    )
+    .await;
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile", 0usize)).is_some()
+    })
+    .await;
+    app.click(cx, "profile-followers");
+    app.click(cx, "list-question-confirm");
+    app.until_screen(cx, |screen| {
+        matches!(screen, Screen::People { owner, side: Side::Followers } if owner.pk == Pk::new(1001))
+    })
+    .await;
+    rows_shown(&app, cx).await;
+    assert_eq!(standing(&app, cx, 0).as_deref(), Some("You follow them"));
+    assert_eq!(standing(&app, cx, 5).as_deref(), Some("Requested"));
+    assert_eq!(standing(&app, cx, 1), None);
+}
+
 #[gpui_kit::test]
 async fn another_account_s_list_is_asked_about_first_and_a_no_reads_nothing(
     cx: &mut TestAppContext,

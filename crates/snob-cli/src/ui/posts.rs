@@ -1,9 +1,10 @@
 //! The interactive posts browser: a profile's grid as a list, and inside each
 //! post what it says, its items and its comments.
 //!
-//! **A post is opened with the two reads the app opens it with** (its info and
-//! its first page of comments, [`snob_engine::posts::open`]), once a session: walking
-//! out and back in costs nothing.
+//! **A post is opened with the two reads the app opens it with** (its first
+//! page of comments and its info, [`snob_engine::posts::open`], or
+//! [`snob_engine::posts::open_link`] before the view for `snob post`), once a
+//! session: walking out and back in costs nothing.
 //!
 //! **Every wait is under a box that says what it is** (`ui::browser::busy`):
 //! opening a post, an item, a page of the grid or of the comments, saving.
@@ -180,8 +181,6 @@ enum Level {
 enum First {
     /// `snob posts someone 3`: open that post of the grid.
     Open(usize),
-    /// `snob post LINK`: the comments of the one post.
-    Comments,
 }
 
 /// How the keys ended a session.
@@ -222,19 +221,24 @@ pub async fn browse_grid(
 pub async fn browse_post(
     client: &IgClient,
     post: Post,
+    comments: Result<Comments>,
     viewer: &Viewer,
     paths: &AppPaths,
 ) -> Result<ExitCode> {
+    let (comments, note) = match comments {
+        Ok(comments) => (Some(comments), String::new()),
+        Err(e) => (None, format!("Could not read the comments: {e:#}")),
+    };
     let session = Session {
         client,
         grid: None,
-        details: vec![Some(Detail::new(post, None))],
+        details: vec![Some(Detail::new(post, comments))],
         level: Level::Post(0),
         selected: 0,
-        note: String::new(),
+        note,
         receipts: Vec::new(),
         lent: false,
-        first: Some(First::Comments),
+        first: None,
         gallery: preview::Gallery::new(),
         pictures: preview::Gallery::draws(),
     };
@@ -353,10 +357,6 @@ impl<'a> Session<'a> {
             let left = match first {
                 First::Open(index) => {
                     self.open_post(index, tui, &mut list, viewer, colors, &mut seen)
-                        .await?
-                }
-                First::Comments => {
-                    self.first_comments(tui, &mut list, viewer, colors, &mut seen)
                         .await?
                 }
             };
@@ -836,40 +836,6 @@ impl<'a> Session<'a> {
                 self.level = Level::Post(index);
             }
             Err(e) => self.note = format!("Could not open it: {e}"),
-        }
-        Ok(None)
-    }
-
-    /// The comments of the one post a link named, read under a box over the
-    /// post, which is already on screen without them. `Some` is the way out.
-    async fn first_comments(
-        &mut self,
-        tui: &mut Tui,
-        list: &mut TableState,
-        viewer: &Viewer,
-        colors: bool,
-        seen: &mut Seen,
-    ) -> Result<Option<ExitCode>> {
-        let busy = Busy::begin(tui, "Reading the comments...", |frame| {
-            self.frame(frame, list, viewer, colors, seen);
-        })?;
-        let client = self.client;
-        let Some(detail) = self.detail_mut(0) else {
-            return Ok(None);
-        };
-        let (comments, stopped) = busy
-            .run(
-                tui,
-                client.pacer().cancel_token(),
-                posts::first_comments(client, &detail.post),
-            )
-            .await;
-        if let Some(code) = stopped.leave() {
-            return Ok(Some(code));
-        }
-        match comments {
-            Ok(comments) => detail.comments = Some(comments),
-            Err(e) => self.note = format!("Could not read the comments: {e}"),
         }
         Ok(None)
     }
@@ -1507,6 +1473,7 @@ mod tests {
             pk: None,
             author_pk: None,
             more_replies: None,
+            edited: None,
         }
     }
 

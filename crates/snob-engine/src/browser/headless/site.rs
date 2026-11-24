@@ -39,7 +39,7 @@ pub(super) fn on_the_site(url: &str) -> Result<String, PageError> {
 /// process, and the owner of a sandbox's browsers is not told its site (it is
 /// started with the sandbox's root alone).
 #[cfg(any(test, feature = "testing"))]
-fn a_tests_own_server(origin: &str) -> bool {
+pub(super) fn a_tests_own_server(origin: &str) -> bool {
     url::Url::parse(origin).is_ok_and(|url| {
         url.scheme() == "http"
             && matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
@@ -47,7 +47,7 @@ fn a_tests_own_server(origin: &str) -> bool {
 }
 
 #[cfg(not(any(test, feature = "testing")))]
-fn a_tests_own_server(_: &str) -> bool {
+pub(super) fn a_tests_own_server(_: &str) -> bool {
     false
 }
 

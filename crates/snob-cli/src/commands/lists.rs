@@ -211,7 +211,7 @@ fn print_summary(walked: &Walked, kind: ListKind, whom: Option<&Viewer>) {
         line.push_str(&report::spent(outcome.requests));
     } else {
         line.push_str(&format!(" - {}", report::requests(outcome.requests)));
-        if let Some(why) = report::why_incomplete(outcome.reason) {
+        if let Some(why) = report::why_short(outcome) {
             line.push_str(&format!(" - INCOMPLETE: {why}"));
         }
     }
@@ -221,7 +221,7 @@ fn print_summary(walked: &Walked, kind: ListKind, whom: Option<&Viewer>) {
     if !outcome.is_complete() && !outcome.is_stored() {
         ui::warn(&format!(
             "the list is incomplete, so it cannot be compared against another one. {}",
-            report::try_again_advice(outcome.reason, outcome.resumable)
+            report::advice_of(outcome)
         ));
     }
 }

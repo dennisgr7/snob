@@ -6,14 +6,16 @@
 //! tab answers from its document costs nothing, a write pays the write bucket
 //! and is not abandoned in flight, everything else is one read.
 
+use std::collections::HashMap;
+
 use snob_core::Pk;
 
 use crate::allowlist::{Operation, Rest};
 use crate::error::IgError;
 use crate::model::web::{
-    GraphUser, HighlightsTrayPage, HoverCard, ProfilePage, ReelsPage, RouteAnswer,
+    GraphUser, HighlightsTrayPage, HoverCard, ProfilePage, ReelsPage, RouteAnswer, StandalonePage,
 };
-use crate::model::{Counters, Highlight, Reel, WebProfileInfo};
+use crate::model::{self, Counters, Highlight, Reel, Standing, WebProfileInfo};
 use crate::web::{Ask, Call, Told};
 
 use super::IgClient;
@@ -273,28 +275,34 @@ impl IgClient {
     }
 
     /// The app's `friendships/show_many` for the accounts of a list page just
-    /// read ([`Ask::Statuses`]): one read, kept for a push-back only.
+    /// read ([`Ask::Statuses`]): one read, which says how the viewer stands
+    /// with each account of the page ([`model::standings`]), and a push-back.
+    /// An account it did not answer for is left out.
     ///
     /// **Sent only with the token the app's REST POSTs carry**
     /// (`web::AppCalls::rest_token_sent`). When the tab has seen none, this
     /// client asks for no other, so one reservation is the only one lost.
-    pub(crate) async fn statuses(&self, users: &[Pk], referrer: &str) -> Result<(), IgError> {
+    pub(crate) async fn statuses(
+        &self,
+        users: &[Pk],
+        referrer: &str,
+    ) -> Result<HashMap<Pk, Standing>, IgError> {
         use std::sync::atomic::Ordering;
 
         if users.is_empty() || self.statuses_unbuilt.load(Ordering::Relaxed) {
-            return Ok(());
+            return Ok(HashMap::new());
         }
-        let pks = users
+        let pks: Vec<Pk> = users
             .iter()
             .copied()
             .take(crate::allowlist::MOST_STATUSES)
             .collect();
-        let ask = Ask::Statuses { pks };
+        let ask = Ask::Statuses { pks: pks.clone() };
         let endpoint = ask.endpoint();
         let sent = match self.ask_page(ask, referrer).await {
             Ok(Told::Answer(answer)) => self
                 .decode::<serde_json::Value>(&answered(&endpoint, answer))
-                .map(drop),
+                .map(|value| model::standings(&value, &pks)),
             Ok(_) => Err(told_otherwise("the statuses of a list page")),
             Err(IgError::PageNotReady(what)) => {
                 tracing::debug!(
@@ -302,11 +310,11 @@ impl IgClient {
                     "show_many is not sent: the app has sent no REST token to send it with"
                 );
                 self.statuses_unbuilt.store(true, Ordering::Relaxed);
-                return Ok(());
+                return Ok(HashMap::new());
             }
             Err(e) => Err(e),
         };
-        sent.or_else(|e| passed_over(e, "show_many"))
+        sent.or_else(|e| passed_over(e, "show_many").map(|()| HashMap::new()))
     }
 }
 
@@ -385,7 +393,8 @@ impl IgClient {
     }
 
     /// The items of highlight `id`, as the highlights viewer reads them: every
-    /// highlight of `tray` in its order. One read; only the reel `id` is kept.
+    /// highlight of `tray` in its order. One read, of a window that holds
+    /// `id` ([`in_the_window`]); only the reel `id` is kept.
     ///
     /// **Nothing is marked as seen**: the viewer does that with a mutation of
     /// its own, and the tab never opens it.
@@ -407,16 +416,14 @@ impl IgClient {
             &answered(&endpoint, answer),
             Operation::HighlightsPage.root_field(),
         )?;
-        Ok(page
-            .highlights()
-            .into_iter()
-            .find(|reel| reel.id.as_deref() == Some(id)))
+        in_the_window(page.highlights(), id, "highlight")
     }
 }
 
 impl IgClient {
-    /// The reel ids of the stories tray the tab's document shows, read off the
-    /// document for nothing. `None` when it holds no tray.
+    /// The reels the gallery opens over, of the stories tray the tab's
+    /// document shows (`model::web::tray_ids`), read off the document for
+    /// nothing. `None` when it holds no tray.
     pub(crate) async fn tray(&self) -> Result<Option<Vec<String>>, IgError> {
         match self.ask_page(Ask::Tray, "/").await? {
             Told::Tray(ids) => Ok(ids),
@@ -424,9 +431,11 @@ impl IgClient {
         }
     }
 
-    /// The stories of `pk`, as the story viewer reads them: its gallery query
-    /// with `reel_ids` the reels of the tray. One read; the reel comes whole
-    /// in the first answer, so the next page is never asked.
+    /// The stories of `pk`, as the story viewer reads them from the home
+    /// page: its gallery query with `reel_ids` the tray's reels it opens
+    /// over, `pk` anywhere among them. One read of a window that holds `pk`
+    /// ([`in_the_window`]); the reel comes whole in it, so the next page is
+    /// never asked.
     ///
     /// **Nothing is marked as seen**, as for [`Self::highlight_window`].
     pub(crate) async fn reel_gallery(
@@ -447,10 +456,61 @@ impl IgClient {
             &answered(&endpoint, answer),
             Operation::ReelGallery.root_field(),
         )?;
+        in_the_window(page.reels(), &id, "reel")
+    }
+
+    /// The stories of `pk`, as the story viewer reads them when its
+    /// profile's ring is clicked: its standalone query, `pk` alone, made
+    /// from the profile of `name` (the capture of 2026-11-21). One read.
+    ///
+    /// **Nothing is marked as seen**, as for [`Self::highlight_window`].
+    pub(crate) async fn reel_standalone(
+        &self,
+        pk: Pk,
+        name: &str,
+    ) -> Result<Option<Reel>, IgError> {
+        let id = pk.to_string();
+        let ask = Ask::Query {
+            operation: Operation::ReelStandalone,
+            variables: crate::web::standalone_variables(&id),
+        };
+        let endpoint = ask.endpoint();
+        let Told::Answer(answer) = self.ask_page(ask, &profile_path(name)).await? else {
+            return Err(told_otherwise("a reel"));
+        };
+        let page: StandalonePage = self.decode_query(
+            &answered(&endpoint, answer),
+            Operation::ReelStandalone.root_field(),
+        )?;
         Ok(page
             .reels()
             .into_iter()
             .find(|reel| reel.id.as_deref() == Some(id.as_str())))
+    }
+}
+
+/// The reel `id` of a viewer's window of `reels`, found by its id wherever it
+/// sits: `None` when the window is empty, nothing being up. **A window that
+/// holds other reels and not `id` is an error, never "nothing up"**: the
+/// app's first window holds the reel asked, with up to 2 reels before it and
+/// 3 from it (the capture of 2026-11-21: opened at the 4th of the reels, the
+/// 2nd to the 6th; at the 2nd of five highlights, the 1st to the 4th; at the
+/// 1st, the first three), so one that does not is an answer this client does
+/// not read.
+fn in_the_window(reels: Vec<Reel>, id: &str, what: &str) -> Result<Option<Reel>, IgError> {
+    let held = reels.len();
+    match reels
+        .into_iter()
+        .find(|reel| reel.id.as_deref() == Some(id))
+    {
+        Some(reel) => Ok(Some(reel)),
+        None if held == 0 => Ok(None),
+        None => Err(IgError::Unexpected {
+            status: 200,
+            body: format!(
+                "the viewer's window of reels did not hold the {what} asked for ({held} others)"
+            ),
+        }),
     }
 }
 

@@ -219,10 +219,10 @@ async fn the_test_tab_answers_a_query_built_from_the_apps_calls() {
     assert!(world.audit(&server, &[]).await.is_empty());
 }
 
-/// The claim the first page of a list hands out is sent back with the
-/// next one.
+/// The claim the app's claim call was handed as the document booted is the
+/// one a list's later page carries: no list page hands one out.
 #[tokio::test]
-async fn the_second_list_page_carries_the_claim_the_first_handed_out() {
+async fn a_later_list_page_carries_the_claim_the_apps_claim_call_was_handed() {
     let world = World::new();
     let server = world.serve_web().await;
     let client = common::client(&server).with_page(Arc::new(TestTab::new(&world, &session())));
@@ -382,6 +382,73 @@ fn query_for(target: &str) -> snob_engine::engine::ListQuery {
     snob_engine::engine::ListQuery::from(&common::args_for(target))
 }
 
+/// A list read from the browser says how each row stands as `show_many`
+/// answered, keeps it with the capture, and serves it from storage as the
+/// walk said it, with the account's own writes since applied.
+#[tokio::test]
+async fn a_list_row_stands_as_show_many_said_and_storage_keeps_it() {
+    use snob_core::model::{ListKind, User};
+    use snob_store::store::own_writes::{self, Verb};
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let followed = world.account(ig::ME).following;
+    let stood = |users: &[User]| -> Vec<(u64, Option<bool>, Option<bool>)> {
+        users
+            .iter()
+            .map(|u| (u.pk.get(), u.you_follow, u.you_requested))
+            .collect()
+    };
+
+    let mut app = app_on(&server, &world, tmp.path());
+    let (walked, _) =
+        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+            .await
+            .unwrap();
+    for (pk, follows, requested) in stood(&walked) {
+        assert_eq!(follows, Some(followed.contains(&pk)), "{pk}");
+        assert_eq!(requested, Some(false), "{pk}");
+    }
+    let one_followed = walked.iter().find(|u| u.you_follow == Some(true));
+    let one_not = walked.iter().find(|u| u.you_follow == Some(false));
+    let (Some(one_followed), Some(one_not)) = (one_followed, one_not) else {
+        panic!("the fake's list holds both: {:?}", stood(&walked));
+    };
+
+    let mut offline = common::args_for("someone");
+    offline.walk.offline = true;
+    let offline = snob_engine::engine::ListQuery::from(&offline);
+    let mut app = app_on(&server, &world, tmp.path());
+    let (stored, outcome) = snob_engine::engine::list(&mut app, &offline, ListKind::Followers)
+        .await
+        .unwrap();
+    assert!(outcome.is_stored());
+    assert_eq!(stood(&stored), stood(&walked), "as the walk said it");
+
+    let later = snob_core::clock::now() + std::time::Duration::from_secs(60);
+    let db = common::open_db(tmp.path());
+    own_writes::record(db.conn(), one_followed.pk, Verb::Unfollow, later).unwrap();
+    own_writes::record(db.conn(), one_not.pk, Verb::Follow, later).unwrap();
+    let mut app = app_on(&server, &world, tmp.path());
+    let (served, _) = snob_engine::engine::list(&mut app, &offline, ListKind::Followers)
+        .await
+        .unwrap();
+    let of = |pk: Pk| served.iter().find(|u| u.pk == pk).unwrap();
+    assert_eq!(
+        (
+            of(one_followed.pk).you_follow,
+            of(one_followed.pk).you_requested
+        ),
+        (Some(false), Some(false))
+    );
+    assert_eq!(
+        (of(one_not.pk).you_follow, of(one_not.pk).you_requested),
+        (Some(true), Some(false))
+    );
+    assert_eq!(served.len(), walked.len(), "no row comes or goes");
+}
+
 /// A private account the viewer does not follow is refused before a page
 /// is walked, and one the viewer asked to follow says the request is
 /// pending.
@@ -478,8 +545,11 @@ async fn a_name_is_looked_up_once_and_its_profile_read_by_pk_after() {
             "/api/graphql",
             "/ajax/navigation/",
             "/api/v1/friendships/9001/followers/",
+            "/api/v1/friendships/show_many/",
             "/api/v1/friendships/9001/followers/",
-            "/api/v1/friendships/9001/followers/"
+            "/api/v1/friendships/show_many/",
+            "/api/v1/friendships/9001/followers/",
+            "/api/v1/friendships/show_many/"
         ]
     );
     assert_eq!(world.navigations(), ["/someone/"]);
@@ -686,7 +756,8 @@ async fn the_own_followers_poll_the_hover_card_and_record_its_count() {
         [
             "/api/graphql",
             "/ajax/navigation/",
-            "/api/v1/friendships/42/followers/"
+            "/api/v1/friendships/42/followers/",
+            "/api/v1/friendships/show_many/"
         ]
     );
     assert_eq!(world.navigations(), ["/me/"]);
@@ -908,20 +979,20 @@ async fn a_list_of_thirty_walks_in_three_pages_of_twelve() {
         })
         .collect();
     let referer = format!("{}/someone/", server.uri());
+    let later = |offset| {
+        format!(
+            "count=12&max_id={}&search_surface=follow_list_page",
+            ig::list_cursor(offset)
+        )
+    };
     assert_eq!(
         pages,
         [
-            ("count=12&search_surface=follow_list_page", &referer),
-            (
-                "count=12&max_id=12&search_surface=follow_list_page",
-                &referer
-            ),
-            (
-                "count=12&max_id=24&search_surface=follow_list_page",
-                &referer
-            ),
+            "count=12&search_surface=follow_list_page".to_string(),
+            later(12),
+            later(24),
         ]
-        .map(|(q, r)| (q.to_string(), r.clone()))
+        .map(|q| (q, referer.clone()))
     );
     assert!(world.audit(&server, &[]).await.is_empty());
 
@@ -952,6 +1023,64 @@ fn more_followers_of_me(world: &World) {
     for n in 15..30 {
         world.person(ig::FIRST_USER + n, |p| p.following.push(ig::ME));
     }
+}
+
+/// `--hide no-pfp` and `--only no-pfp` tell the account that keeps the
+/// default avatar (`user29`) by the flag its row carries, which is stored
+/// with it: in the list just walked and in the same list served from
+/// storage, with nothing sent.
+#[tokio::test]
+async fn the_default_avatar_is_told_in_a_list_walked_and_in_the_list_stored() {
+    use snob_core::filters::{Attribute, Filter};
+    use snob_core::model::ListKind;
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    more_followers_of_me(&world);
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on(&server, &world, tmp.path());
+    let hide = Filter {
+        hide: vec![Attribute::NoPfp],
+        ..Default::default()
+    };
+    let only = Filter {
+        only: vec![Attribute::NoPfp],
+        ..Default::default()
+    };
+    let names = |users: Vec<snob_core::model::User>| -> Vec<String> {
+        users.into_iter().map(|u| u.username).collect()
+    };
+
+    let query = snob_engine::engine::ListQuery::from(&common::args());
+    let (walked, _) = snob_engine::engine::list(&mut app, &query, ListKind::Followers)
+        .await
+        .unwrap();
+    assert_eq!(walked.len(), 26);
+    let flag_of = |users: &[snob_core::model::User], name: &str| {
+        users
+            .iter()
+            .find(|u| u.username == name)
+            .and_then(|u| u.pfp_anonymous)
+    };
+    assert_eq!(flag_of(&walked, "user29"), Some(true), "as its row said");
+    assert_eq!(flag_of(&walked, "user28"), Some(false));
+    let shown = hide.apply(walked.clone());
+    assert_eq!(shown.len(), 25);
+    assert!(!shown.iter().any(|u| u.username == "user29"));
+    assert_eq!(names(only.apply(walked)), ["user29"]);
+
+    let stored = snob_engine::engine::ListQuery {
+        cache: true,
+        ..snob_engine::engine::ListQuery::from(&common::args())
+    };
+    let (kept, outcome) = snob_engine::engine::list(&mut app, &stored, ListKind::Followers)
+        .await
+        .unwrap();
+    assert_eq!(outcome.requests, 0, "served from storage");
+    assert_eq!(kept.len(), 26);
+    assert_eq!(flag_of(&kept, "user29"), Some(true), "as it was stored");
+    assert_eq!(hide.apply(kept.clone()).len(), 25);
+    assert_eq!(names(only.apply(kept)), ["user29"]);
 }
 
 /// A list Instagram serves with more than one row in twenty twice is not
@@ -1114,20 +1243,21 @@ async fn highlights_are_read_through_the_tray_and_highlights_queries() {
         queries_since(&server, since).await,
         [Operation::HighlightsPage.friendly_name()]
     );
-    let window = server.received_requests().await.unwrap_or_default()[since..]
-        .iter()
-        .find(|r| r.url.path() == "/graphql/query")
-        .map(|r| {
-            url::form_urlencoded::parse(&r.body)
-                .find(|(n, _)| n == "variables")
-                .map(|(_, v)| v.into_owned())
-                .unwrap_or_default()
-        })
-        .expect("the highlights query was sent");
+    let base = server.uri();
     assert_eq!(
-        window,
-        r#"{"initial_reel_id":"highlight:17900000000000001","reel_ids":["highlight:17900000000000001","highlight:17900000000000002"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}"#
+        viewers_since(&server, since).await,
+        [(
+            Operation::HighlightsPage.friendly_name().to_string(),
+            r#"{"initial_reel_id":"highlight:17900000000000001","reel_ids":["highlight:17900000000000001","highlight:17900000000000002"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}"#.to_string(),
+            format!("{base}/someone/"),
+        )]
     );
+
+    // The second highlight: the window opens at it, and holds it.
+    let items = highlights::items(app.client(), &tray, &tray.entries[1])
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 1);
 
     let found = world
         .audit(
@@ -1142,52 +1272,148 @@ async fn highlights_are_read_through_the_tray_and_highlights_queries() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// An account's stories are the web client's gallery, opened over the
-/// stories tray the home page shows: the tray's reels in its order when the
-/// account is in it, the account alone when it is not. The tray is read
-/// for nothing, and `reels_media` is never asked.
+/// The highlights page is answered with a window of three, as the app's is:
+/// a highlight deep in a long tray is still found, the window opening at it.
 #[tokio::test]
-async fn stories_are_read_through_the_gallery_in_the_trays_order() {
+async fn a_highlight_deep_in_its_tray_is_found_in_the_window_that_opens_at_it() {
+    use snob_engine::highlights::{self, Fetched};
+
     let world = World::new();
-    let server = world.serve_web().await;
-    let third = ig::FIRST_USER + 3;
-    world.person(third, |p| {
-        p.stories = vec![ig::Story {
-            pk: "3000000000000000103".into(),
-            taken_at: 1_790_000_300,
-            video: false,
-        }];
+    world.person(ig::SOMEONE, |p| {
+        p.highlights = (1..=6)
+            .map(|n| ig::Highlight {
+                id: format!("1790000000000010{n}"),
+                title: format!("Part {n}"),
+                items: vec![ig::Story {
+                    pk: format!("310000000000000010{n}"),
+                    taken_at: 1_700_000_000 + n,
+                    video: false,
+                }],
+            })
+            .collect();
     });
+    let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
-
-    let gallery = |since: usize| {
-        let server = &server;
-        async move {
-            server.received_requests().await.unwrap_or_default()[since..]
+    let Fetched::Tray(tray) = highlights::tray(app.client(), "someone", common::ME, None)
+        .await
+        .unwrap()
+    else {
+        panic!("someone's tray is shown");
+    };
+    assert_eq!(tray.entries.len(), 6);
+    for entry in [&tray.entries[0], &tray.entries[4]] {
+        let items = highlights::items(app.client(), &tray, entry).await.unwrap();
+        let pk = entry.id.trim_start_matches("highlight:17900000000000");
+        assert_eq!(
+            items
                 .iter()
-                .filter(|r| r.url.path() == "/graphql/query")
-                .map(|r| {
-                    url::form_urlencoded::parse(&r.body)
-                        .find(|(n, _)| n == "variables")
-                        .map(|(_, v)| v.into_owned())
-                        .unwrap_or_default()
-                })
-                .collect::<Vec<_>>()
-        }
+                .filter_map(|s| s.url.clone())
+                .collect::<Vec<_>>(),
+            [format!("{}/media/3100000000000000{pk}.jpg", server.uri())],
+            "{entry:?}"
+        );
+    }
+}
+
+/// The story and highlight viewers' queries snob sent the fake since the
+/// first `since` of its requests: each one's name, variables and `Referer`.
+/// **None goes to `/graphql/query`** since the capture of 2026-11-21.
+async fn viewers_since(server: &MockServer, since: usize) -> Vec<(String, String, String)> {
+    let viewers = [
+        Operation::HighlightsPage,
+        Operation::ReelGallery,
+        Operation::ReelGalleryPage,
+        Operation::ReelStandalone,
+    ]
+    .map(Operation::friendly_name);
+    let requests = server.received_requests().await.unwrap_or_default();
+    let snobs = requests[since..].iter().filter(|r| !ig::is_the_apps(r));
+    assert!(
+        snobs.clone().all(|r| r.url.path() != "/graphql/query"),
+        "a call on /graphql/query"
+    );
+    snobs
+        .filter(|r| r.url.path() == "/api/graphql")
+        .filter_map(|r| {
+            let field = |name: &str| {
+                url::form_urlencoded::parse(&r.body)
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| v.into_owned())
+            };
+            let name = field("fb_api_req_friendly_name")?;
+            viewers.contains(&name.as_str()).then(|| {
+                (
+                    name,
+                    field("variables").unwrap_or_default(),
+                    ig::header(r, "referer").unwrap_or_default().to_string(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// An account's stories are the web client's gallery wherever it sits in
+/// the home page's tray's run of reels not seen, over that whole run and
+/// opened at it, from the home page, as the app opened the 4th of a run on
+/// 2026-11-21. Outside the tray they are the standalone viewer of the
+/// account alone, from its page, as the app opens a ring on a profile. The
+/// tray is read for nothing, and `reels_media` is never asked.
+#[tokio::test]
+async fn stories_are_the_gallery_anywhere_in_the_tray_run() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    for n in 1..6 {
+        world.person(ig::FIRST_USER + n, |p| {
+            p.stories = vec![ig::Story {
+                pk: format!("300000000000000010{n}"),
+                taken_at: 1_790_000_300,
+                video: false,
+            }];
+        });
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_on(&server, &world, tmp.path());
+    let base = server.uri();
+    let run: Vec<String> = (0..6)
+        .map(|n| format!(r#""{}""#, ig::FIRST_USER + n))
+        .collect();
+    let run = run.join(",");
+    let flag =
+        r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true"#;
+    let gallery = |pk: u64| {
+        (
+            Operation::ReelGallery.friendly_name().to_string(),
+            format!(r#"{{"initial_reel_id":"{pk}","reel_ids":[{run}],"first":3,"last":2,{flag}}}"#),
+            format!("{base}/"),
+        )
+    };
+    let standalone = |pk: u64, name: &str| {
+        (
+            Operation::ReelStandalone.friendly_name().to_string(),
+            format!(r#"{{"reel_ids_arr":["{pk}"],{flag}}}"#),
+            format!("{base}/{name}/"),
+        )
     };
 
+    let stories = snob_engine::stories::named(app.client(), "user0", None)
+        .await
+        .unwrap();
+    assert_eq!(stories.username, "user0");
+    assert_eq!(stories.items.len(), 1);
+    assert_eq!(viewers_since(&server, 0).await, [gallery(ig::FIRST_USER)]);
+
+    // The 4th of the run: the fake's window holds the 2nd to the 6th.
+    let since = common::requests(&server).await;
     let stories = snob_engine::stories::named(app.client(), "user3", None)
         .await
         .unwrap();
     assert_eq!(stories.username, "user3");
     assert_eq!(stories.items.len(), 1);
-    let (first, third) = (ig::FIRST_USER, third);
+    assert_eq!(stories.items[0].pk, "3000000000000000103");
     assert_eq!(
-        gallery(0).await,
-        [format!(
-            r#"{{"initial_reel_id":"{third}","reel_ids":["{first}","{third}"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}}"#
-        )]
+        viewers_since(&server, since).await,
+        [gallery(ig::FIRST_USER + 3)]
     );
 
     let since = common::requests(&server).await;
@@ -1197,14 +1423,12 @@ async fn stories_are_read_through_the_gallery_in_the_trays_order() {
     assert_eq!(stories.items.len(), 2);
     assert!(stories.items.iter().all(|s| s.expiring_at.is_some()));
     assert_eq!(
-        gallery(since).await,
-        [
-            r#"{"initial_reel_id":"9001","reel_ids":["9001"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}"#
-        ]
+        viewers_since(&server, since).await,
+        [standalone(ig::SOMEONE, "someone")]
     );
     let sent = queries_since(&server, since).await;
     assert_eq!(sent[..4], OPENED);
-    assert_eq!(sent[4..], [Operation::ReelGallery.friendly_name()]);
+    assert_eq!(sent[4..], [Operation::ReelStandalone.friendly_name()]);
 
     let found = world
         .audit(
@@ -1218,8 +1442,134 @@ async fn stories_are_read_through_the_gallery_in_the_trays_order() {
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// A video story read through the gallery, whose items carried a manifest
+/// on 2026-11-21, is saved from its widest track and its sound joined by
+/// ffmpeg, its progressive file never fetched; without ffmpeg it is that
+/// file.
+#[tokio::test]
+async fn a_video_story_read_through_the_gallery_is_saved_from_its_best_tracks() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    world.give_video_stories_their_tracks();
+    let pk = "3000000000000000201";
+    world.person(ig::FIRST_USER, |p| {
+        p.stories = vec![ig::Story {
+            pk: pk.into(),
+            taken_at: 1_790_000_300,
+            video: true,
+        }];
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_on(&server, &world, tmp.path());
+
+    let stories = snob_engine::stories::named(app.client(), "user0", None)
+        .await
+        .unwrap();
+    let viewers = viewers_since(&server, 0).await;
+    assert_eq!(viewers.len(), 1);
+    assert_eq!(viewers[0].0, Operation::ReelGallery.friendly_name());
+    let best = stories.items[0]
+        .best
+        .as_ref()
+        .expect("the gallery's tracks");
+    assert_eq!(best.video.width, Some(1080));
+
+    let dir = tmp.path().join("saved");
+    std::fs::create_dir(&dir).unwrap();
+    let ffmpeg = common::fake_ffmpeg(tmp.path(), false);
+    let videos = snob_engine::media::Videos::Best(Arc::new(
+        snob_engine::ffmpeg::Ffmpeg::find(Some(&ffmpeg)).unwrap(),
+    ));
+    let since = common::requests(&server).await;
+    let saved =
+        snob_engine::media::save_story(app.client(), "user0", &stories.items, 1, &dir, &videos)
+            .await
+            .unwrap();
+    let snob_engine::media::Saved::Now(saved) = saved else {
+        panic!("nothing was there before");
+    };
+    let fetched: Vec<String> = sent_since(&server, since)
+        .await
+        .into_iter()
+        .filter(|path| path.starts_with("/media/"))
+        .collect();
+    assert_eq!(
+        fetched,
+        [ig::best_track(pk, "video"), ig::best_track(pk, "audio")]
+    );
+    assert_eq!(saved.file_name().unwrap(), "user0-1.mp4");
+    let joined = std::fs::read(&saved).expect("the story, joined");
+    let track = b"\0\0\0\x18ftypmp42 invented";
+    assert_eq!(joined, [&track[..], &track[..]].concat());
+
+    let plain = tmp.path().join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    let since = common::requests(&server).await;
+    let compat = snob_engine::media::Videos::Compat { say_how: false };
+    snob_engine::media::save_story(app.client(), "user0", &stories.items, 1, &plain, &compat)
+        .await
+        .unwrap();
+    let fetched = sent_since(&server, since).await;
+    assert_eq!(fetched.len(), 1, "{fetched:?}");
+    assert!(!fetched[0].contains("-best-"), "{fetched:?}");
+}
+
+/// A reel already seen comes after those not seen in the tray, and the
+/// gallery opens over the run before it: the first reel not seen is read
+/// through the gallery over that run alone, and the seen one, which the
+/// captures never show the gallery open on, through the standalone viewer.
+#[tokio::test]
+async fn a_seen_reel_is_left_out_of_the_gallery_and_read_on_its_own() {
+    let world = World::new();
+    let third = ig::FIRST_USER + 3;
+    world.person(third, |p| {
+        p.stories = vec![ig::Story {
+            pk: "3000000000000000103".into(),
+            taken_at: 1_790_000_300,
+            video: false,
+        }];
+    });
+    world.person(ig::FIRST_USER, |p| p.stories_seen = true);
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_on(&server, &world, tmp.path());
+    let (first, base) = (ig::FIRST_USER, server.uri());
+    let flag =
+        r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true"#;
+
+    let stories = snob_engine::stories::named(app.client(), "user3", None)
+        .await
+        .unwrap();
+    assert_eq!(stories.items.len(), 1);
+    assert_eq!(
+        viewers_since(&server, 0).await,
+        [(
+            Operation::ReelGallery.friendly_name().to_string(),
+            format!(
+                r#"{{"initial_reel_id":"{third}","reel_ids":["{third}"],"first":3,"last":2,{flag}}}"#
+            ),
+            format!("{base}/"),
+        )]
+    );
+
+    let since = common::requests(&server).await;
+    let stories = snob_engine::stories::named(app.client(), "user0", None)
+        .await
+        .unwrap();
+    assert_eq!(stories.items.len(), 1);
+    assert_eq!(
+        viewers_since(&server, since).await,
+        [(
+            Operation::ReelStandalone.friendly_name().to_string(),
+            format!(r#"{{"reel_ids_arr":["{first}"],{flag}}}"#),
+            format!("{base}/user0/"),
+        )]
+    );
+    assert!(world.audit(&server, &[]).await.is_empty());
+}
+
 /// A profile whose newest story is none asks for no reel; one with a story
-/// up asks the gallery once.
+/// up, not in the tray, asks the standalone viewer once.
 #[tokio::test]
 async fn a_profile_with_no_story_up_sends_no_gallery_query() {
     use snob_cli::commands::profile::{MutualPolicy, Reads, fetch};
@@ -1257,7 +1607,7 @@ async fn a_profile_with_no_story_up_sends_no_gallery_query() {
     .unwrap();
     let sent = queries_since(&server, since).await;
     assert_eq!(sent[..4], OPENED);
-    assert_eq!(sent[4..], [Operation::ReelGallery.friendly_name()]);
+    assert_eq!(sent[4..], [Operation::ReelStandalone.friendly_name()]);
     assert!(world.audit(&server, &[]).await.is_empty());
 }
 
@@ -1477,9 +1827,9 @@ async fn a_write_from_a_logged_out_document_is_not_asked() {
 }
 
 /// A walk follows each page with the app's `show_many` about its accounts,
-/// before the next page, once the app has sent the token it goes with; on
-/// documents whose app sends none, `show_many` is never sent, and the walk
-/// is the same.
+/// before the next page, once the app has sent the token it goes with: its
+/// claim call on every document carries it, and another REST POST of the
+/// app's changes nothing.
 #[tokio::test]
 async fn each_list_page_is_followed_by_show_many_once_the_app_sent_its_token() {
     use snob_core::model::ListKind;
@@ -1525,7 +1875,7 @@ async fn each_list_page_is_followed_by_show_many_once_the_app_sent_its_token() {
     snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
         .await
         .unwrap();
-    assert!(world.statuses().is_empty());
+    assert_eq!(world.statuses(), statuses);
 }
 
 /// A profile's grid is its posts query and then the query's connection from
@@ -1559,7 +1909,10 @@ async fn a_grid_is_the_posts_query_and_then_its_next_page() {
     assert_eq!(carousel.mentions, ["user3"]);
     assert!(carousel.items[1].url.as_deref().unwrap().ends_with(".mp4"));
     assert_eq!(grid.posts[1].kind, PostKind::Reel);
-    assert_eq!(grid.posts[1].plays, Some(1234));
+    assert_eq!(
+        grid.posts[1].plays, None,
+        "the grid leaves a reel's plays out, as the app's does"
+    );
     // The faces under a post name the likers the viewer knows; a face with
     // no name is skipped, and with no faces the app's one name stands in.
     let known = |n: usize| -> Vec<String> {
@@ -1608,7 +1961,7 @@ async fn a_grid_is_the_posts_query_and_then_its_next_page() {
         .map(|(_, v)| v.into_owned())
         .unwrap_or_default();
     assert!(
-        variables.starts_with(r#"{"after":"posts:12""#),
+        variables.starts_with(r#"{"after":"AQHTposts12""#),
         "{variables}"
     );
 
@@ -1710,13 +2063,14 @@ async fn a_private_grid_is_not_asked_for() {
     );
 }
 
-/// A post opens with the app's two GETs, its info and its first page of
-/// comments, made from the page it opens on; the next page of comments
-/// carries the cursor the first handed out. A reel's link is its info alone,
-/// from the reel's page, and no document is loaded for either.
+/// A post opens with the app's two GETs, its first page of comments and its
+/// info, in that order, made from the page it opens on; the next page of comments
+/// carries the cursor the first handed out. A reel's link opens the same way,
+/// from the reel's page, and for its likers is its info alone; no document is
+/// loaded for any of them.
 #[tokio::test]
-async fn a_post_opens_with_its_info_and_comments_from_its_own_page() {
-    use snob_engine::posts::{Fetched, fetch_grid, fetch_link, more_comments, open};
+async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
+    use snob_engine::posts::{Fetched, fetch_grid, fetch_link, more_comments, open, open_link};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -1728,12 +2082,20 @@ async fn a_post_opens_with_its_info_and_comments_from_its_own_page() {
     else {
         panic!("someone's grid is shown");
     };
+    assert_eq!(grid.posts[2].ai_label.as_deref(), Some("AI_EDITED"));
+    assert_eq!(grid.posts[0].ai_label, None);
     let since = common::requests(&server).await;
     let (post, mut comments) = open(app.client(), &grid.posts[0]).await.unwrap();
     assert_eq!(post.items.len(), 2);
     assert_eq!(comments.lines.len(), 15);
     assert_eq!(comments.lines[0].replies_count, 3);
-    assert_eq!(comments.lines[0].replies[0].author, "user4");
+    assert!(
+        comments.lines[0].replies.is_empty(),
+        "no reply is shown under it"
+    );
+    assert!(comments.lines[0].replies_missing());
+    assert_eq!(comments.lines[1].edited, Some(true));
+    assert_eq!(comments.lines[0].edited, Some(false));
     assert!(
         more_comments(app.client(), &post, &mut comments)
             .await
@@ -1756,13 +2118,14 @@ async fn a_post_opens_with_its_info_and_comments_from_its_own_page() {
         .collect();
     let page = format!("/p/{}/", ig::code_of(media));
     assert_eq!(asked.len(), 3, "{asked:?}");
-    assert_eq!(asked[0].0, format!("/api/v1/media/{media}/info/?"));
     assert_eq!(
-        asked[1].0,
+        asked[0].0,
         format!(
             "/api/v1/media/{media}/comments/?can_support_threading=true&permalink_enabled=false"
-        )
+        ),
+        "the comments first, as the app sends them"
     );
+    assert_eq!(asked[1].0, format!("/api/v1/media/{media}/info/?"));
     assert!(
         asked[2].0.starts_with(&format!(
             "/api/v1/media/{media}/comments/?can_support_threading=true&min_id="
@@ -1787,14 +2150,111 @@ async fn a_post_opens_with_its_info_and_comments_from_its_own_page() {
     ))
     .unwrap();
     let since = common::requests(&server).await;
-    let post = fetch_link(app.client(), &link).await.unwrap();
+    let (post, comments) = open_link(app.client(), &link).await.unwrap();
     assert_eq!(post.owner, "someone");
+    assert_eq!(post.kind, snob_engine::posts::PostKind::Reel);
+    assert_eq!(comments.unwrap().lines.len(), 15);
+    let asked: Vec<String> = sent_since(&server, since).await;
+    assert_eq!(
+        asked,
+        [
+            format!("/api/v1/media/{reel}/comments/"),
+            format!("/api/v1/media/{reel}/info/"),
+        ],
+        "the comments first, as the app sends them"
+    );
+    let since = common::requests(&server).await;
+    let post = fetch_link(app.client(), &link).await.unwrap();
     assert_eq!(post.kind, snob_engine::posts::PostKind::Reel);
     let asked: Vec<String> = sent_since(&server, since).await;
     assert_eq!(asked, [format!("/api/v1/media/{reel}/info/")]);
 
     let found = world.audit(&server, &[]).await;
     assert!(found.is_empty(), "{found:?}");
+}
+
+/// A link whose first page of comments is refused as a request still asks
+/// the info, as the app sends both: a post that answers opens with the
+/// comments' refusal beside it, one that does not is the info's error; a
+/// push-back on the comments stops the open there, and no info follows.
+#[tokio::test]
+async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_back_stops_it() {
+    use snob_engine::posts::open_link;
+    use wiremock::matchers::{method, path_regex};
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_on(&server, &world, tmp.path());
+
+    let shown = ig::post_pk(ig::SOMEONE, 0);
+    wiremock::Mock::given(method("GET"))
+        .and(path_regex(format!("^/api/v1/media/{shown}/comments/$")))
+        .respond_with(
+            wiremock::ResponseTemplate::new(400)
+                .set_body_string(r#"{"message":"comments are off for this post","status":"fail"}"#),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let link = snob_ig::shortcode::Shortcode::parse(&format!(
+        "https://www.instagram.com/p/{}/",
+        ig::code_of(shown)
+    ))
+    .unwrap();
+    let since = common::requests(&server).await;
+    let (post, comments) = open_link(app.client(), &link).await.unwrap();
+    assert_eq!(post.owner, "someone");
+    assert!(comments.is_err(), "the comments' refusal is handed back");
+    assert_eq!(
+        sent_since(&server, since).await,
+        [
+            format!("/api/v1/media/{shown}/comments/"),
+            format!("/api/v1/media/{shown}/info/"),
+        ]
+    );
+
+    // A pk the fake holds no post for: its comments and its info both refuse.
+    let gone = ig::post_pk(ig::SOMEONE, 0) + 900_000;
+    let link = snob_ig::shortcode::Shortcode::parse(&format!(
+        "https://www.instagram.com/p/{}/",
+        ig::code_of(gone)
+    ))
+    .unwrap();
+    let since = common::requests(&server).await;
+    assert!(open_link(app.client(), &link).await.is_err());
+    assert_eq!(
+        sent_since(&server, since).await,
+        [
+            format!("/api/v1/media/{gone}/comments/"),
+            format!("/api/v1/media/{gone}/info/"),
+        ]
+    );
+
+    let reel = ig::post_pk(ig::SOMEONE, 1);
+    wiremock::Mock::given(method("GET"))
+        .and(path_regex(format!("^/api/v1/media/{reel}/comments/$")))
+        .respond_with(wiremock::ResponseTemplate::new(429).set_body_string("{}"))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let link = snob_ig::shortcode::Shortcode::parse(&format!(
+        "https://www.instagram.com/reel/{}/",
+        ig::code_of(reel)
+    ))
+    .unwrap();
+    let since = common::requests(&server).await;
+    let error = open_link(app.client(), &link).await.unwrap_err();
+    assert_eq!(
+        snob_engine::exit::exit_code_for(&error),
+        snob_engine::exit::ExitCode::RateLimited,
+        "{error:#}"
+    );
+    assert_eq!(
+        sent_since(&server, since).await,
+        [format!("/api/v1/media/{reel}/comments/")],
+        "nothing follows a push-back"
+    );
 }
 
 /// A tab is the profile, then its first query by pk from the profile's
@@ -1808,7 +2268,7 @@ async fn a_tab_is_asked_by_pk_from_the_profile() {
     use snob_ig::client::ProfileTab;
 
     let world = World::new();
-    world.person(ig::SOMEONE, |p| p.tab_posts = 16);
+    world.person(ig::SOMEONE, |p| p.tab_posts = 18);
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
@@ -1828,7 +2288,7 @@ async fn a_tab_is_asked_by_pk_from_the_profile() {
         panic!("someone's reels are shown");
     };
     assert_eq!(how.pages, 3);
-    assert_eq!(grid.posts.len(), 12 + 3 + 1, "twelve, then three a page");
+    assert_eq!(grid.posts.len(), 12 + 5 + 1, "twelve, then five a page");
     assert_eq!(grid.next, None);
     assert_eq!(grid.posts[0].owner, "someone");
     assert!(grid.posts[0].likes_hidden, "the placeholder 3 is no count");
@@ -1904,7 +2364,7 @@ async fn a_tabs_next_page_comes_from_the_cursor_the_page_before_handed_out() {
     use snob_store::store::rate_budget;
 
     let world = World::new();
-    world.person(ig::SOMEONE, |p| p.tab_posts = 16);
+    world.person(ig::SOMEONE, |p| p.tab_posts = 18);
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let (paths, budget) = common::budget_at(tmp.path());
@@ -1943,7 +2403,7 @@ async fn a_tabs_next_page_comes_from_the_cursor_the_page_before_handed_out() {
         .await
         .unwrap();
     assert!(told.is_some_and(|left| !left.is_zero()), "{told:?}");
-    assert_eq!(second.posts.len(), 3);
+    assert_eq!(second.posts.len(), 5);
     assert_eq!(
         sitting().map(|s| (s.pages, s.rest_until)),
         Some((1, None)),
@@ -1985,7 +2445,7 @@ async fn a_tab_opened_for_a_page_that_failed_is_not_opened_again() {
     use wiremock::matchers::{body_string_contains, method, path};
 
     let world = World::new();
-    world.person(ig::SOMEONE, |p| p.tab_posts = 16);
+    world.person(ig::SOMEONE, |p| p.tab_posts = 18);
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
@@ -2011,7 +2471,7 @@ async fn a_tab_opened_for_a_page_that_failed_is_not_opened_again() {
     let since = common::requests(&server).await;
     assert!(page_after(&app, &mut after, |_| {}).await.is_err());
     let (second, _) = page_after(&app, &mut after, |_| {}).await.unwrap();
-    assert_eq!(second.posts.len(), 3);
+    assert_eq!(second.posts.len(), 5);
     let navigations = server.received_requests().await.unwrap_or_default()[since..]
         .iter()
         .filter(|r| !ig::is_the_apps(r) && r.url.path() == "/ajax/navigation/")
@@ -2054,7 +2514,7 @@ async fn a_grids_next_page_comes_from_the_cursor_its_first_page_handed_out() {
 /// read.
 #[tokio::test]
 async fn an_account_with_no_posts_can_still_have_reels() {
-    use snob_engine::posts::{Fetched, read_grid, read_tab};
+    use snob_engine::posts::{Fetched, PostKind, read_grid, read_tab};
     use snob_ig::client::ProfileTab;
 
     let world = World::new();
@@ -2090,6 +2550,19 @@ async fn an_account_with_no_posts_can_still_have_reels() {
         assert_eq!(read.next, None, "{tab:?}");
         let noted = tab == ProfileTab::Reposts;
         assert_eq!(read.posts[0].notes.is_empty(), !noted, "{tab:?}");
+        // A carousel of these tabs names its items by id alone, and each is
+        // read with the pk its id names.
+        if tab != ProfileTab::Reels {
+            let carousel = &read.posts[1];
+            assert_eq!(carousel.kind, PostKind::Carousel(2), "{tab:?}");
+            let first = carousel.pk.get() + 1;
+            let pks: Vec<Option<String>> = carousel.items.iter().map(|i| i.pk.clone()).collect();
+            assert_eq!(
+                pks,
+                [Some(first.to_string()), Some((first + 1).to_string())],
+                "{tab:?}"
+            );
+        }
     }
     let queries = queries_since(&server, 0).await;
     assert!(
@@ -2184,6 +2657,56 @@ async fn a_tabs_post_is_read_whole_by_its_info_before_it_is_saved() {
         asked.iter().all(|path| path.ends_with("/info/")),
         "{asked:?}"
     );
+    // From the reel's own page, as the app opens a reel of the reels tab.
+    let referers: Vec<String> = server.received_requests().await.unwrap_or_default()[since..]
+        .iter()
+        .filter(|r| !ig::is_the_apps(r))
+        .map(|r| ig::header(r, "referer").unwrap_or_default().to_string())
+        .collect();
+    for (referer, post) in referers.iter().zip(&grid.posts) {
+        assert!(
+            referer.ends_with(&format!("/reel/{}/", post.code)),
+            "{referer}"
+        );
+    }
+}
+
+/// A feed video of the reels tab counts views and no plays, and keeps the
+/// views the tab said once its info, which says none, is read.
+#[tokio::test]
+async fn a_feed_video_of_the_reels_tab_keeps_its_views_apart_from_plays() {
+    use snob_engine::posts::{Fetched, filled, read_tab};
+    use snob_ig::client::ProfileTab;
+
+    let world = World::new();
+    world.person(ig::SOMEONE, |p| p.tab_posts = 13);
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_on(&server, &world, tmp.path());
+    let (Fetched::Grid(grid), _) = read_tab(
+        app.client(),
+        "someone",
+        common::ME,
+        None,
+        ProfileTab::Reels,
+        2,
+        0,
+        &[],
+    )
+    .await
+    .unwrap() else {
+        panic!("someone's reels are shown");
+    };
+    assert_eq!(grid.posts.len(), 13);
+    let (reel, video) = (&grid.posts[0], &grid.posts[12]);
+    assert_eq!((reel.plays, reel.views), (Some(100), None));
+    assert_eq!((video.plays, video.views), (None, Some(1012)));
+
+    let whole = filled(app.client(), vec![video.clone()])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((whole[0].plays, whole[0].views), (None, Some(1012)));
 }
 
 /// A thread's replies are one GET under its comment, from the post's page,
@@ -2215,8 +2738,10 @@ async fn replies_are_read_under_their_comment_from_the_posts_page() {
     assert_eq!(named.len(), 1);
     assert!(!named[0].found && named[0].replies.is_empty());
     // The first comment's one preview of three, and the third's none of
-    // nine: each thread hands out two fewer than it counts, and says no more.
-    assert_eq!(comments.lines[0].replies.len(), 1);
+    // nine: the first's thread hands out all it counts, the third's two
+    // fewer, and each says no more.
+    assert_eq!(comments.lines[0].replies.len(), 3);
+    assert_eq!(comments.lines[0].replies_count, 3);
     assert_eq!(comments.lines[0].more_replies, Some(false));
     assert_eq!(comments.lines[2].replies.len(), 7);
     assert_eq!(comments.lines[2].replies_count, 9);
@@ -2262,11 +2787,12 @@ async fn replies_are_read_under_their_comment_from_the_posts_page() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A post's likers are its info and then one GET with no query from its
-/// page, and nothing after them: not the `show_many` the app sends, whose
-/// answer the likers already hold.
+/// A post's likers are its info and then the likers dialog's one query from
+/// its page, and nothing after them: not the `show_many` the app sent after
+/// the REST likers, whose answer the rows already hold. The count is the
+/// post's, the dialog saying none.
 #[tokio::test]
-async fn a_posts_likers_are_one_get_from_its_page_and_nothing_follows() {
+async fn a_posts_likers_are_the_dialogs_query_from_its_page_and_nothing_follows() {
     let world = World::new();
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
@@ -2277,19 +2803,24 @@ async fn a_posts_likers_are_one_get_from_its_page_and_nothing_follows() {
     let post = snob_engine::posts::fetch_link(app.client(), &link)
         .await
         .unwrap();
-    let likers = app
-        .client()
-        .media_likers(post.pk, &post.page())
+    let likers = snob_engine::posts::likers(app.client(), &post)
         .await
         .unwrap();
-    assert_eq!(likers.accounts().len(), 4);
-    assert!(likers.accounts()[0].1.as_ref().is_some_and(|f| f.following));
+    assert_eq!(likers.shown, 4);
+    assert_eq!(likers.accounts[0].you_follow, Some(true));
+    assert_eq!(likers.accounts[1].follows_you, Some(true));
+    assert_eq!(likers.likes, post.likes, "the post's count");
+    assert!(likers.likes.is_some());
     assert_eq!(
         sent_since(&server, since).await,
         [
             format!("/api/v1/media/{media}/info/"),
-            format!("/api/v1/media/{media}/likers/"),
+            "/api/graphql".to_string(),
         ]
+    );
+    assert_eq!(
+        queries_since(&server, since).await,
+        ["PolarisPostLikedByListDialogQuery"]
     );
     let page = format!("/p/{}/", ig::code_of(media));
     let referers: Vec<String> = server.received_requests().await.unwrap_or_default()[since..]
@@ -2299,6 +2830,37 @@ async fn a_posts_likers_are_one_get_from_its_page_and_nothing_follows() {
         .collect();
     assert!(referers.iter().all(|r| r.ends_with(&page)), "{referers:?}");
 
+    let found = world.audit(&server, &[]).await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// Where the likers dialog's query is no longer served, the REST likers are
+/// asked once in its place, from the same page, and counted as before.
+#[tokio::test]
+async fn a_likers_query_not_served_falls_back_to_the_rest_likers_once() {
+    let world = World::new();
+    world.retire_the_likers_query();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_on(&server, &world, tmp.path());
+    let media = ig::post_pk(ig::SOMEONE, 0);
+    let link = snob_ig::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
+    let post = snob_engine::posts::fetch_link(app.client(), &link)
+        .await
+        .unwrap();
+    let since = common::requests(&server).await;
+    let likers = snob_engine::posts::likers(app.client(), &post)
+        .await
+        .unwrap();
+    assert_eq!(likers.shown, 4);
+    assert_eq!(likers.accounts[0].you_follow, Some(true));
+    assert_eq!(
+        sent_since(&server, since).await,
+        [
+            "/api/graphql".to_string(),
+            format!("/api/v1/media/{media}/likers/"),
+        ]
+    );
     let found = world.audit(&server, &[]).await;
     assert!(found.is_empty(), "{found:?}");
 }
@@ -3001,4 +3563,277 @@ async fn an_automations_unfollowers_are_told_as_what_changed_since_the_last_repo
         [Pk::new(1010)]
     );
     assert!(second.has_news());
+}
+
+/// `someone` (9001) followed by `n` accounts: the twenty-five the world
+/// starts with, and more from pk 5000 on.
+fn followers_of_someone(world: &World, n: u64) {
+    for extra in 0..n.saturating_sub(25) {
+        world.person(5_000 + extra, |p| p.following.push(ig::SOMEONE));
+    }
+}
+
+/// Sixty declared and Instagram limiting the list: one page of 49, the
+/// flag set, no cursor. A walk past every guess of the completion check
+/// (under half of it, past its threshold), so only the flag can tell it.
+/// **It is truncated, never stored whole, and walked again the next time.**
+#[tokio::test]
+async fn a_capped_list_of_sixty_declared_is_truncated_and_never_stored_whole() {
+    use snob_core::model::{ListKind, StopReason};
+    use snob_store::store::snapshots;
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    followers_of_someone(&world, 60);
+    world.cap_list(ig::SOMEONE, "followers");
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on(&server, &world, tmp.path());
+    let (users, outcome) =
+        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+            .await
+            .unwrap();
+
+    assert_eq!(users.len(), ig::CAPPED_ROWS);
+    assert_eq!(outcome.reason, StopReason::Truncated);
+    assert!(!outcome.is_complete());
+    assert_eq!(
+        outcome.limited,
+        Some(snob_engine::engine::Limited {
+            shown: ig::CAPPED_ROWS,
+            declared: Some(60),
+        })
+    );
+    assert_eq!(
+        snob_engine::exit::code(outcome.exit_code_for_a_printed_result()),
+        1
+    );
+    let pages = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| !ig::is_the_apps(r) && r.url.path() == "/api/v1/friendships/9001/followers/")
+        .count();
+    assert_eq!(pages, 1, "no page is asked for past the capped one");
+
+    let someone = Pk::new(ig::SOMEONE);
+    {
+        let conn = app.db().conn();
+        assert_eq!(
+            snapshots::latest_complete(conn, someone, ListKind::Followers).unwrap(),
+            None,
+            "never stored as a whole list"
+        );
+        let kept = snapshots::newest_limited(conn, someone, ListKind::Followers)
+            .unwrap()
+            .expect("kept as limited");
+        assert_eq!((kept.shown, kept.declared), (49, Some(60)));
+        assert!(
+            !snapshots::is_resumable(conn, someone, ListKind::Followers).unwrap(),
+            "nothing to continue from"
+        );
+    }
+
+    // A second walk meets the same cap, and is not served the first one.
+    let (_, again) =
+        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+            .await
+            .unwrap();
+    assert_eq!(again.provenance, snob_engine::engine::Provenance::Walked);
+    assert!(again.limited.is_some());
+}
+
+/// Without the cap, the same sixty are walked whole: the flag `false` on
+/// every page changes nothing.
+#[tokio::test]
+async fn the_same_list_uncapped_is_walked_whole() {
+    use snob_core::model::{ListKind, StopReason};
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    followers_of_someone(&world, 60);
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on(&server, &world, tmp.path());
+    let (users, outcome) =
+        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+            .await
+            .unwrap();
+    assert_eq!(users.len(), 60);
+    assert_eq!(outcome.reason, StopReason::Completed);
+    assert_eq!(outcome.limited, None);
+}
+
+/// A following list's cursor is a decimal offset that is not the rows it
+/// served (the capture of 2026-11-21): a walk stopped after one page
+/// stores it as handed out, and the walk that continues sends it back
+/// unchanged.
+#[tokio::test]
+async fn a_resumed_following_walk_sends_the_numeric_cursor_it_stored() {
+    use snob_core::model::{ListKind, StopReason};
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    world.person(ig::SOMEONE, |p| {
+        p.following.extend((10..20).map(|n| ig::FIRST_USER + n));
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on(&server, &world, tmp.path());
+    let mut first = query_for("someone");
+    first.max_pages = Some(1);
+    let (read, outcome) = snob_engine::engine::list(&mut app, &first, ListKind::Following)
+        .await
+        .unwrap();
+    assert_eq!(outcome.reason, StopReason::PageLimit);
+    assert_eq!(read.len(), 12);
+
+    let (all, outcome) =
+        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Following)
+            .await
+            .unwrap();
+    assert_eq!(outcome.reason, StopReason::Completed);
+    assert_eq!(all.len(), 21);
+    let queries: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| !ig::is_the_apps(r) && r.url.path() == "/api/v1/friendships/9001/following/")
+        .map(|r| r.url.query().unwrap_or_default().to_string())
+        .collect();
+    let cursor = ig::following_cursor(12);
+    assert_eq!(cursor, "15");
+    assert_eq!(
+        queries,
+        ["count=12".to_string(), format!("count=12&max_id={cursor}")]
+    );
+}
+
+/// The command line says why a capped list stopped, before and after it
+/// walks, tells a program reading its progress that the list is limited,
+/// and refuses a crossing on it under its own reason.
+#[tokio::test]
+async fn a_capped_list_is_said_to_be_limited_on_the_command_line() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    followers_of_someone(&world, 60);
+    world.cap_list(ig::SOMEONE, "followers");
+    let tmp = tempfile::tempdir().unwrap();
+    let snob = |args: &[&str], typed: Option<&str>| {
+        use std::io::Write;
+
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_snob"))
+            .arg("--sandbox-root")
+            .arg(tmp.path())
+            .arg("--ig-base-url")
+            .arg(server.uri())
+            .args(args)
+            .env("NO_COLOR", "1")
+            .env_remove("SNOB_ACCOUNT")
+            .env_remove("SNOB_IGNORE_COOLDOWN")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("the binary runs");
+        if let Some(typed) = typed {
+            child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(typed.as_bytes())
+                .unwrap();
+        }
+        drop(child.stdin.take());
+        child.wait_with_output().expect("the binary finishes")
+    };
+    let said = |out: &std::process::Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+
+    let out = snob(
+        &["login", "--paste", "--user-agent", common::UA],
+        Some(&format!("{}\n", common::SID)),
+    );
+    assert!(out.status.success(), "{}", said(&out));
+
+    let out = snob(
+        &[
+            "followers",
+            "someone",
+            "--yes",
+            "--format",
+            "json",
+            "--progress-json",
+        ],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let text = said(&out);
+    assert!(
+        text.contains("Instagram shows only part of this list: it served 49 accounts of the 60"),
+        "{text}"
+    );
+    let served: serde_json::Value = String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find_map(|line| {
+            line.get("progress")
+                .filter(|p| p["event"] == "served")
+                .cloned()
+        })
+        .expect("a served line");
+    assert_eq!(served["reason"], "truncated", "{served}");
+    assert_eq!(served["limited"], true, "{served}");
+
+    // Told again before the next walk, which is not promised as whole.
+    let out = snob(&["followers", "someone", "--yes", "--format", "json"], None);
+    assert!(
+        said(&out).contains("Instagram showed only 49 accounts of the 60 it declares"),
+        "{}",
+        said(&out)
+    );
+
+    // And a dry run prices it as the page it was shown, and says why.
+    let out = snob(
+        &["followers", "someone", "--dry-run", "--format", "json"],
+        None,
+    );
+    assert!(out.status.success(), "{}", said(&out));
+    let estimate: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let list = &estimate["lists"][0];
+    assert_eq!(list["limited"]["shown"], 49, "{estimate}");
+    assert_eq!(list["limited"]["declared"], 60, "{estimate}");
+    assert_eq!(list["to_read"], 49, "{estimate}");
+    assert_eq!(list["pages"]["most"], 1, "{estimate}");
+    let out = snob(
+        &["followers", "someone", "--dry-run", "--format", "table"],
+        None,
+    );
+    assert!(
+        said(&out).contains("it is counted as that one page"),
+        "{}",
+        said(&out)
+    );
+
+    let out = snob(
+        &["unfollowers", "someone", "--yes", "--format", "json"],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let refused: serde_json::Value = String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .expect("the failure as JSON");
+    assert_eq!(refused["error"]["reason"], "list_limited", "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("Instagram shows only part of it")),
+        "{refused}"
+    );
 }

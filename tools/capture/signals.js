@@ -56,11 +56,15 @@ const LOG = [
   /Logg(er|ing)|Telemetry|QPL|Falco/,
 ];
 
-// Fields that report what was seen from inside a read. The first three are
-// in `no_seen.rs`; the rest are what such a field would be called.
-const CARRIED = /\b(feed_view_info|seen_reels|client_view_state_media_list|unified_cvc|seen_state|viewed_media_ids|seen_media_ids|session_impressions|impression_token|time_spent(_ms)?|watch_time(_ms)?|view_info)\b/g;
+// Fields that report what was seen from inside a read. The first four are
+// in `no_seen.rs` (`organic_item_ids` is the reels ads pool's copy of the
+// reels watched, recorded on 2026-11-21); the rest are what such a field
+// would be called, and the stories tray's `tray_user_ids` and
+// `entry_point_index`, which say what was shown and where it was entered.
+const CARRIED = /\b(feed_view_info|seen_reels|client_view_state_media_list|organic_item_ids|unified_cvc|seen_state|viewed_media_ids|seen_media_ids|session_impressions|impression_token|time_spent(_ms)?|watch_time(_ms)?|view_info|tray_user_ids|entry_point_index)\b/g;
 
-const GRAPHQL = /^\/(api\/graphql|graphql\/query)\/?$/;
+// The ads pool's queries go to their own address, which is GraphQL too.
+const GRAPHQL = /^\/(api\/graphql|graphql\/query|ads\/igwww_ads_graphql)\/?$/;
 
 function header(event, wanted) {
   for (const [name, value] of Object.entries(event.requestHeaders || {})) {
@@ -110,4 +114,4 @@ function signalOf(event) {
   return out;
 }
 
-module.exports = { signalOf, friendlyName };
+module.exports = { signalOf, friendlyName, GRAPHQL };

@@ -5,8 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use snob_core::Epoch;
-use snob_core::model::{ListKind, StopReason};
+use snob_core::model::ListKind;
 use snob_engine::host::{self, Front, Wait};
 use snob_ig::pager::Event;
 
@@ -53,24 +52,8 @@ impl host::Progress for Progress {
     fn walking(&self, list: ListKind) {
         Progress::walking(self, list);
     }
-    fn served(
-        &self,
-        list: ListKind,
-        from: &str,
-        taken_at: Epoch,
-        cooldown_until: Option<Epoch>,
-        reason: StopReason,
-        own_changes: usize,
-    ) {
-        Progress::served(
-            self,
-            list,
-            from,
-            taken_at,
-            cooldown_until,
-            reason,
-            own_changes,
-        );
+    fn served(&self, served: &host::Served<'_>) {
+        Progress::served(self, served);
     }
     fn finish(&self) {
         Progress::finish(self);

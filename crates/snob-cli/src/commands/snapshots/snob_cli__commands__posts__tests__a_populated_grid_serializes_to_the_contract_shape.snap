@@ -8,6 +8,7 @@ expression: json
   "pages_read": 2,
   "posts": [
     {
+      "ai_label": "AI_CREATED",
       "caption": "sun\nwith @friend",
       "caption_edited": false,
       "code": "DdzEShhEWCR",
@@ -77,6 +78,7 @@ expression: json
       ],
       "taken_at": 1790510400,
       "url": "https://www.instagram.com/reel/DdzEShhEWCR/",
+      "views": null,
       "with": [
         "partner"
       ],

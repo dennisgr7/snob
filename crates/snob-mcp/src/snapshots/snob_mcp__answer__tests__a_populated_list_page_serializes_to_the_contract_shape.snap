@@ -11,15 +11,21 @@ expression: "serde_json::to_string_pretty(&told.body).unwrap()"
       "full_name": "User 0",
       "is_private": true,
       "is_verified": true,
+      "pfp_anonymous": false,
       "pk": 1,
-      "username": "user0"
+      "username": "user0",
+      "you_follow": false,
+      "you_requested": false
     },
     {
       "full_name": "User 1",
       "is_private": false,
       "is_verified": false,
+      "pfp_anonymous": false,
       "pk": 2,
-      "username": "user1"
+      "username": "user1",
+      "you_follow": true,
+      "you_requested": false
     }
   ],
   "next_offset": null,

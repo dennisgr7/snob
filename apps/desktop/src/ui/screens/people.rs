@@ -8,9 +8,11 @@
 //! costs what a screen of it costs. **A row on screen shows the small
 //! picture the cache keeps, or one downloaded from the CDN at the address
 //! its list answered**, asked for once the rows stay still
-//! (`state::people`). Its options choose rows to copy their usernames, or
-//! move it to a window of its own: **nothing is sent for either, and no
-//! write is offered**.
+//! (`state::people`), none for one that keeps Instagram's default picture;
+//! and how it stood with the account in use when it was read: **a friend
+//! only on that account's own followers** (`state::people::row_mark`). Its
+//! options choose rows to copy their usernames, or move it to a window of
+//! its own: **nothing is sent for either, and no write is offered**.
 
 use std::rc::Rc;
 
@@ -29,7 +31,7 @@ use super::handle;
 use super::words::{self, Day};
 use crate::backend::Person;
 use crate::state::flow::Named;
-use crate::state::people::{self, Said};
+use crate::state::people::{self, RowMark, Said, Whose};
 use crate::state::profile::{self, Side};
 use crate::theme::motion;
 use crate::theme::tokens::shape;
@@ -102,9 +104,7 @@ pub fn progress_words(list: &PeopleList, now: Epoch, look: &Look) -> String {
                 ),
                 scan_words(answered.taken_at, now, look),
             ];
-            if !answered.whole {
-                said.push(look.tr("people-not-whole"));
-            }
+            said.extend(not_whole_words(&answered, look));
             if let Some(going) = updating {
                 said.push(match going.expected {
                     Some(_) => reading_words(going, "people-updating-of", "people-updating"),
@@ -116,6 +116,22 @@ pub fn progress_words(list: &PeopleList, now: Epoch, look: &Look) -> String {
             }
             said.join(" ")
         }
+    }
+}
+
+/// Why an answer is not the whole list, when it is not: Instagram's word
+/// that it shows only part of it, or a read that did not reach its end.
+fn not_whole_words(answered: &people::Answered, look: &Look) -> Option<String> {
+    match answered.limited {
+        Some(limited) => Some(match limited.declared {
+            Some(declared) => look.tr_with(
+                "people-limited",
+                &[("total", &grouped(declared, look.texts.language()))],
+            ),
+            None => look.tr("people-limited-unknown"),
+        }),
+        None if !answered.whole => Some(look.tr("people-not-whole")),
+        None => None,
     }
 }
 
@@ -206,6 +222,7 @@ pub fn body(
     let failed = read.failed.is_some() && going.is_none();
     let share = going.and_then(|walked| profile::share_read(walked.people.len(), walked.expected));
     let count = read.people.len();
+    let whose = whose(read);
     let handle = read.scroll.clone();
     let now = std::time::Instant::now();
 
@@ -333,7 +350,7 @@ pub fn body(
                         shown,
                         chosen,
                     };
-                    Some(row(at, person, drawn, &look, &list, open.clone()))
+                    Some(row(at, person, whose, drawn, &look, &list, open.clone()))
                 })
                 .collect::<Vec<_>>()
         })
@@ -590,11 +607,21 @@ struct Drawn {
     chosen: Option<bool>,
 }
 
+/// Whose list it is to the account it is shown to.
+fn whose(list: &PeopleList) -> Whose {
+    match (list.owner.pk == list.viewer, list.side) {
+        (true, Side::Followers) => Whose::OwnFollowers,
+        (true, Side::Following) => Whose::OwnFollowing,
+        (false, _) => Whose::Another,
+    }
+}
+
 /// One account of the list: its picture, its username, its names and its
 /// marks. A click opens its profile, or while rows are chosen chooses it.
 fn row(
     at: usize,
     person: &Person,
+    whose: Whose,
     drawn: Drawn,
     look: &Look,
     list: &Entity<PeopleList>,
@@ -625,6 +652,19 @@ fn row(
             ("person-private", at),
             look.tr("profile-private-mark"),
             Tone::Plain,
+            look,
+        ));
+    }
+    if let Some(mark) = people::row_mark(whose, person.you_follow, person.you_requested) {
+        let (words, tone) = match mark {
+            RowMark::Friend => ("profile-friend", Tone::Friend),
+            RowMark::YouFollow => ("people-you-follow", Tone::Plain),
+            RowMark::Requested => ("people-requested", Tone::Plain),
+        };
+        marks.push(parts::badge(
+            ("person-standing", at),
+            look.tr(words),
+            tone,
             look,
         ));
     }
@@ -709,7 +749,10 @@ fn row(
                                 .truncate()
                                 .child(format!("@{username}")),
                         )
-                        .children(marks.into_iter().map(|mark| mark.line_height(sp(16.)))),
+                        // As tall as the username's line with its border
+                        // and padding, so a marked row lines up with the
+                        // others.
+                        .children(marks.into_iter().map(|mark| mark.line_height(sp(14.)))),
                 )
                 .children(person.full_name.clone().map(|name| {
                     div()
@@ -786,6 +829,59 @@ mod tests {
             assert_eq!(scan_words(at(scanned), now, &en), english);
             assert_eq!(scan_words(at(scanned), now, &es), spanish);
         }
+    }
+
+    #[cfg(feature = "testing")]
+    #[test]
+    fn a_list_instagram_shows_only_part_of_says_so_in_place_of_not_read_to_its_end() {
+        let (en, es) = (speaking("en"), speaking("es"));
+        let answered = |whole, limited| people::Answered {
+            count: 49,
+            whole,
+            taken_at: at("2026-11-21 21:00"),
+            limited,
+        };
+        let declared = answered(
+            false,
+            Some(people::Limited {
+                shown: 49,
+                declared: Some(60),
+            }),
+        );
+        assert_eq!(
+            not_whole_words(&declared, &en).as_deref(),
+            Some(
+                "Instagram shows only part of this list (60 declared), so it was not read to its end."
+            )
+        );
+        assert_eq!(
+            not_whole_words(&declared, &es).as_deref(),
+            Some(
+                "Instagram solo muestra una parte de esta lista (60 declaradas), así que no se ha leído hasta el final." // i18n-allow
+            )
+        );
+        let unknown = answered(
+            false,
+            Some(people::Limited {
+                shown: 49,
+                declared: None,
+            }),
+        );
+        assert_eq!(
+            not_whole_words(&unknown, &en).as_deref(),
+            Some("Instagram shows only part of this list, so it was not read to its end.")
+        );
+        assert_eq!(
+            not_whole_words(&unknown, &es).as_deref(),
+            Some(
+                "Instagram solo muestra una parte de esta lista, así que no se ha leído hasta el final." // i18n-allow
+            )
+        );
+        assert_eq!(
+            not_whole_words(&answered(false, None), &en).as_deref(),
+            Some("The list was not read to its end.")
+        );
+        assert_eq!(not_whole_words(&answered(true, None), &en), None);
     }
 
     #[test]

@@ -24,10 +24,13 @@ expression: "serde_json::to_string_pretty(&body).unwrap()"
         "full_name": "Full arrived",
         "is_private": false,
         "is_verified": true,
+        "pfp_anonymous": false,
         "pfp_url": "https://cdn.example/pfp.jpg",
         "pk": 1,
         "profile_url": "https://www.instagram.com/arrived/",
-        "username": "arrived"
+        "username": "arrived",
+        "you_follow": true,
+        "you_requested": false
       }
     ],
     "followers_lost": [
@@ -35,10 +38,13 @@ expression: "serde_json::to_string_pretty(&body).unwrap()"
         "full_name": "Full left",
         "is_private": false,
         "is_verified": true,
+        "pfp_anonymous": false,
         "pfp_url": "https://cdn.example/pfp.jpg",
         "pk": 2,
         "profile_url": "https://www.instagram.com/left/",
-        "username": "left"
+        "username": "left",
+        "you_follow": true,
+        "you_requested": false
       }
     ],
     "following_gained": [
@@ -46,10 +52,13 @@ expression: "serde_json::to_string_pretty(&body).unwrap()"
         "full_name": "Full followed",
         "is_private": false,
         "is_verified": true,
+        "pfp_anonymous": false,
         "pfp_url": "https://cdn.example/pfp.jpg",
         "pk": 3,
         "profile_url": "https://www.instagram.com/followed/",
-        "username": "followed"
+        "username": "followed",
+        "you_follow": true,
+        "you_requested": false
       }
     ],
     "following_lost": [
@@ -57,10 +66,13 @@ expression: "serde_json::to_string_pretty(&body).unwrap()"
         "full_name": "Full unfollowed",
         "is_private": false,
         "is_verified": true,
+        "pfp_anonymous": false,
         "pfp_url": "https://cdn.example/pfp.jpg",
         "pk": 4,
         "profile_url": "https://www.instagram.com/unfollowed/",
-        "username": "unfollowed"
+        "username": "unfollowed",
+        "you_follow": true,
+        "you_requested": false
       }
     ],
     "posts_new": [

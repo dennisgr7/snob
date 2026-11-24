@@ -200,6 +200,10 @@ pub struct KeptPost {
     pub comments: Option<u64>,
     #[serde(default)]
     pub pinned: bool,
+    /// How Instagram labels it as made or changed with AI, the method its
+    /// label names; none in a file kept before it was kept.
+    #[serde(default)]
+    pub ai_label: Option<String>,
 }
 
 /// What a kept post is.

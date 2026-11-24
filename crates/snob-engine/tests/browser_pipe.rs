@@ -130,6 +130,42 @@ async fn a_browser_closed_while_a_login_is_waited_for_is_a_closed_window() {
     assert!(error.is::<cdp::WindowClosed>(), "{error:#}");
 }
 
+/// A session set in the browser is seen within a second, so the login
+/// window, which has no guard, closes before the app's first pixel would
+/// leave it (1.24 s after the session, in the capture of 2026-11-21).
+#[tokio::test]
+async fn a_session_set_in_the_browser_is_seen_within_a_second() {
+    let Some((_temporary, _profile, cdp)) = started(true).await else {
+        return;
+    };
+    let cancel = CancelToken::default();
+
+    let (waited, set_at) = tokio::join!(cdp::wait_for_login(&cdp, &cancel), async {
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        cdp.browser_call(
+            "Storage.setCookies",
+            serde_json::json!({ "cookies": [{
+                "name": "sessionid",
+                "value": "42%3Aseen%3A1",
+                "domain": ".instagram.com",
+                "path": "/",
+            }] }),
+        )
+        .await
+        .expect("the browser takes the cookie");
+        std::time::Instant::now()
+    });
+
+    let seen = waited.expect("the session is seen");
+    assert_eq!(seen.sessionid.expose(), "42%3Aseen%3A1");
+    let after = set_at.elapsed();
+    assert!(
+        after < std::time::Duration::from_secs(1),
+        "seen {after:?} after it was set"
+    );
+    cdp.close().await;
+}
+
 /// The password manager stays off in the profile the browser ran on: the
 /// preferences seeded before it started are the ones it read, and it wrote
 /// them back as they were when it closed.

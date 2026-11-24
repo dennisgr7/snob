@@ -11,7 +11,8 @@ use super::{Store, StoreError};
 
 /// What goes, children before what they name.
 ///
-/// - `snapshot_members`, `snapshots`: every list captured, whole or not.
+/// - `snapshot_members`, `snapshot_pages`, `snapshots`: every list
+///   captured, whole or not, and when its pages were read.
 /// - `watch_marks`, `watch_runs`, `watch_deliveries`, `watch_renames`,
 ///   `watch_renames_sent`, `watch_posts`: the monitor's baselines, its run
 ///   log, the reports still owed to a webhook (never sent now) and the posts
@@ -21,8 +22,9 @@ use super::{Store, StoreError};
 /// - `automation_marks`: what each automation's actions found last.
 /// - `username_history`, `accounts`, `users`: the accounts seen and their
 ///   names, but the rows `watch_post_marks` still names.
-pub const FORGOTTEN: [&str; 13] = [
+pub const FORGOTTEN: [&str; 14] = [
     "snapshot_members",
+    "snapshot_pages",
     "automation_marks",
     "watch_marks",
     "watch_runs",
@@ -134,6 +136,7 @@ mod tests {
                  INSERT INTO snapshots (id, account_pk, kind, source, started_at)
                    VALUES (1, 1, 'followers', 'live', 0);
                  INSERT INTO snapshot_members (snapshot_id, user_pk, ordinal) VALUES (1, 2, 0);
+                 INSERT INTO snapshot_pages (snapshot_id, first_ordinal, read_at) VALUES (1, 0, 0);
                  INSERT INTO watch_marks (account_pk, kind, snapshot_id, compared_at)
                    VALUES (1, 'followers', 1, 0);
                  INSERT INTO watch_runs (account_pk, started_at) VALUES (1, 0);

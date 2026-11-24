@@ -1,7 +1,8 @@
 //! What a screen reads past what a start shows, on the real engine against
 //! the fake Instagram: a tab read on a page at a time from the cursor the
-//! engine handed out, a list served from what was stored, the names the
-//! account already knows, and a list's row pictures from the CDN.
+//! engine handed out, a list served from what was stored and how its rows
+//! stood when it was walked, the names the account already knows, and a
+//! list's row pictures from the CDN.
 //!
 //! **Every request leaves from a tab with no browser behind it**
 //! (`snob_fake_ig::tab`), as a profile's posts are only read from a page:
@@ -18,7 +19,7 @@ use snob_core::Pk;
 use snob_core::secret::Secret;
 use snob_core::session::Session;
 use snob_desktop::backend::engine::Engine;
-use snob_desktop::backend::{Backend, Listed, SignIn, Tiles, Unread, Walked};
+use snob_desktop::backend::{Backend, Listed, Person, SignIn, Tiles, Unread, Walked};
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::Named;
 use snob_desktop::state::profile::{Side, Tab};
@@ -232,6 +233,11 @@ fn a_tabs_next_page_comes_from_the_cursor_the_page_before_handed_out() {
         .expect("the first page is read");
     assert_eq!(first.tiles.len(), 12);
     assert!(first.more && first.next.is_some());
+    // The fake labels its third post as edited with AI, as the grid's label
+    // names it, and no other.
+    let labeled: Vec<Option<&str>> = first.tiles.iter().map(|t| t.ai_label.as_deref()).collect();
+    assert_eq!(labeled[2], Some("AI_EDITED"));
+    assert_eq!(labeled.iter().filter(|label| label.is_some()).count(), 1);
 
     let second = read_on(&engine, &who, &first).expect("the second page");
     assert_eq!(second.tiles.len(), 12);
@@ -379,6 +385,147 @@ fn a_list_read_before_is_served_from_storage_with_nothing_sent() {
         None,
         "a list never walked"
     );
+}
+
+/// An account of its own, `faces` (4_010), followed by `user0`, `user5`,
+/// `user10`, `user12` and `user29`: `me` follows the first two, has asked to
+/// follow `user12`, and `user29` keeps the default avatar.
+fn faces() -> Named {
+    const FACES: u64 = 4_010;
+    let world = &fake().world;
+    world.person(FACES, |person| person.username = "faces".into());
+    for n in [0, 5, 10, 12, 29] {
+        world.person(world::FIRST_USER + n, |person| {
+            if !person.following.contains(&FACES) {
+                person.following.push(FACES);
+            }
+        });
+    }
+    world.person(world::ME, |me| {
+        let user12 = world::FIRST_USER + 12;
+        if !me.requested.contains(&user12) {
+            me.requested.push(user12);
+        }
+    });
+    named(FACES, "faces")
+}
+
+fn row<'a>(listed: &'a Listed, username: &str) -> &'a Person {
+    listed
+        .people
+        .iter()
+        .find(|person| person.named.username.as_deref() == Some(username))
+        .unwrap_or_else(|| panic!("{username} is a row"))
+}
+
+/// A list Instagram shows only part of comes back as what it showed, not
+/// whole, and saying why; nothing of it is served as a stored list after.
+#[test]
+fn a_list_instagram_shows_only_part_of_says_why_it_is_not_whole() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("capped") else {
+        return;
+    };
+    const CAPPED: u64 = 4_020;
+    let world = &fake().world;
+    world.person(CAPPED, |person| person.username = "capped".into());
+    for n in 0..60 {
+        world.person(6_000 + n, |person| {
+            if !person.following.contains(&CAPPED) {
+                person.following.push(CAPPED);
+            }
+        });
+    }
+    world.cap_list(CAPPED, "followers");
+    let capped = named(CAPPED, "capped");
+
+    let read = walked(&engine, &capped, Side::Followers);
+    assert_eq!(read.people.len(), world::CAPPED_ROWS);
+    assert!(!read.whole);
+    assert_eq!(
+        read.limited,
+        Some(snob_desktop::state::people::Limited {
+            shown: world::CAPPED_ROWS,
+            declared: Some(60),
+        })
+    );
+    assert_eq!(
+        engine
+            .list_kept(capped, Side::Followers)
+            .blocking_recv()
+            .unwrap(),
+        None,
+        "never stored as the whole list"
+    );
+}
+
+#[test]
+fn a_list_row_says_how_it_stands_as_the_walk_read_it() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("standing") else {
+        return;
+    };
+    let faces = faces();
+    let stands = |listed: &Listed| -> Vec<(String, Option<bool>, Option<bool>)> {
+        let mut rows: Vec<_> = listed
+            .people
+            .iter()
+            .map(|person| {
+                (
+                    person.named.username.clone().unwrap_or_default(),
+                    person.you_follow,
+                    person.you_requested,
+                )
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    let expected = [
+        ("user0", Some(true), Some(false)),
+        ("user10", Some(false), Some(false)),
+        ("user12", Some(false), Some(true)),
+        ("user29", Some(false), Some(false)),
+        ("user5", Some(true), Some(false)),
+    ]
+    .map(|(name, follow, requested)| (name.to_string(), follow, requested));
+
+    let read = walked(&engine, &faces, Side::Followers);
+    assert_eq!(
+        stands(&read),
+        expected,
+        "as show_many answered for each row"
+    );
+
+    let before = requests();
+    let kept = engine
+        .list_kept(faces, Side::Followers)
+        .blocking_recv()
+        .unwrap()
+        .expect("the walk was stored");
+    assert_eq!(requests(), before, "nothing was sent");
+    assert_eq!(stands(&kept), expected, "as it was stored with the walk");
+}
+
+#[test]
+fn a_row_that_keeps_the_default_picture_asks_for_no_picture() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("faceless") else {
+        return;
+    };
+    let faces = faces();
+    let read = walked(&engine, &faces, Side::Followers);
+    let kept = engine
+        .list_kept(faces, Side::Followers)
+        .blocking_recv()
+        .unwrap()
+        .expect("the walk was stored");
+    for listed in [&read, &kept] {
+        let faceless = row(listed, "user29");
+        assert_eq!(faceless.picture_from, None, "nothing to ask the CDN for");
+        assert_eq!(faceless.picture, None, "its initial is drawn");
+        assert!(
+            row(listed, "user0").picture_from.is_some(),
+            "a picture of its own is asked for"
+        );
+    }
 }
 
 #[test]

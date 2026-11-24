@@ -6,7 +6,9 @@ use std::path::Path;
 use anyhow::Result;
 use comfy_table::{ContentArrangement, Table, presets};
 use snob_engine::exit::ExitCode;
-use snob_engine::media::{Saved, Story, bytes_of, download_many, save_story};
+use snob_engine::media::{
+    Saved, Story, Videos, bytes_of, download_many, save_story, save_story_to,
+};
 use snob_ig::client::IgClient;
 
 use crate::cli::{DownloadSelection, Format};
@@ -97,13 +99,15 @@ pub(crate) fn numbers_of(
     }
 }
 
-/// Downloads items of one listing by the numbers it printed.
+/// Downloads items of one listing by the numbers it printed, each video as
+/// `videos` says.
 pub(crate) async fn download_selected(
     client: std::sync::Arc<IgClient>,
     stem_base: String,
     items: &[Story],
     selection: DownloadSelection,
     destination: Option<&Path>,
+    videos: &Videos,
     no_such: impl Fn(usize) -> anyhow::Error,
 ) -> Result<ExitCode> {
     let numbers = numbers_of(selection, items.len(), &no_such)?;
@@ -112,7 +116,15 @@ pub(crate) async fn download_selected(
         snob_engine::files::one_file_to_stdout(numbers.len())?;
     }
     let [number] = numbers[..] else {
-        return download_many(client, stem_base, items.to_vec(), numbers, destination).await;
+        return download_many(
+            client,
+            stem_base,
+            items.to_vec(),
+            numbers,
+            destination,
+            videos,
+        )
+        .await;
     };
     // One-based because that is what the listing shows.
     let story = number
@@ -128,7 +140,7 @@ pub(crate) async fn download_selected(
         // A directory that is there already: the file goes into it under the
         // listing's name, as several would.
         Some(dir) if dir.is_dir() => {
-            match save_story(&client, &stem_base, items, number, dir).await? {
+            match save_story(&client, &stem_base, items, number, dir, videos).await? {
                 Saved::Now(path) => ui::info(&format!("Saved {}", path.display())),
                 Saved::Already(path) => ui::info(&format!("Already saved {}", path.display())),
             }
@@ -136,11 +148,11 @@ pub(crate) async fn download_selected(
         // The user named it, so replacing what is there is their call -- and so
         // is downloading it again.
         Some(path) => {
-            let bytes = bytes_of(&client, story).await?;
-            snob_engine::files::write_bytes(&bytes, Some(path))?;
+            save_story_to(&client, &stem_base, items, number, path, videos).await?;
             ui::info(&format!("Saved {}", path.display()));
         }
-        None => match save_story(&client, &stem_base, items, number, Path::new(".")).await? {
+        None => match save_story(&client, &stem_base, items, number, Path::new("."), videos).await?
+        {
             Saved::Now(path) => ui::info(&format!("Saved {}", path.display())),
             Saved::Already(path) => ui::info(&format!("Already saved {}", path.display())),
         },
@@ -162,6 +174,8 @@ pub(crate) struct Telling<'a> {
     pub selection: DownloadSelection,
     pub destination: Option<&'a Path>,
     pub bounds: snob_engine::media::Bounds,
+    /// What a video is saved as: a highlight's always the app's file.
+    pub videos: &'a Videos,
 }
 
 impl Telling<'_> {
@@ -170,28 +184,10 @@ impl Telling<'_> {
         client: &IgClient,
         no_such: impl Fn(usize) -> anyhow::Error,
     ) -> Result<ExitCode> {
-        use snob_engine::media::{MAX_STORY_BYTES, Named, Told, save_telling, stable_stem};
+        use snob_engine::media::{save_telling, told_files};
 
         let numbers = numbers_of(self.selection, self.items.len(), no_such)?;
-        let files: Vec<Told> = numbers
-            .iter()
-            .filter_map(|&number| {
-                let story = self.items.get(number.checked_sub(1)?)?;
-                Some(Told {
-                    file: Named {
-                        number,
-                        stem: stable_stem(self.username, self.kind, &story.pk),
-                        url: story.url.clone(),
-                        what: format!("{} {number}", self.kind),
-                        cap: MAX_STORY_BYTES,
-                        best: None,
-                        ffmpeg: None,
-                    },
-                    pk: story.pk.clone(),
-                    kind: story.kind,
-                })
-            })
-            .collect();
+        let files = told_files(self.username, self.kind, self.items, &numbers, self.videos);
         let total = files.len();
         let dir = self.destination.unwrap_or(Path::new("."));
         let (told, failed) = save_telling(client, files, dir, self.bounds).await?;

@@ -87,6 +87,27 @@ pub(crate) fn count_from_sql(value: i64) -> Option<u64> {
     u64::try_from(value).ok()
 }
 
+/// How a list row stood, as `snapshot_members.standing` holds it: bit 1
+/// follows, bit 2 requested. `None` unless both halves are known.
+#[inline]
+pub(crate) fn standing_to_sql(
+    you_follow: Option<bool>,
+    you_requested: Option<bool>,
+) -> Option<i64> {
+    let (follows, requested) = (you_follow?, you_requested?);
+    Some(i64::from(follows) | i64::from(requested) << 1)
+}
+
+/// `(you_follow, you_requested)` back out of the column; a value outside
+/// `0..=3`, which only a damaged file holds, reads as not known.
+#[inline]
+pub(crate) fn standing_from_sql(value: Option<i64>) -> (Option<bool>, Option<bool>) {
+    match value {
+        Some(bits @ 0..=3) => (Some(bits & 1 != 0), Some(bits & 2 != 0)),
+        _ => (None, None),
+    }
+}
+
 pub struct Store {
     conn: Connection,
 }

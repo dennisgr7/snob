@@ -25,6 +25,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
     if args.tell.json {
         common::refuse_json_to_stdout(args.action.output.as_deref())?;
     }
+    let videos = crate::commands::posts::videos_of(&args.video, &args.action)?;
     let app = common::reader(&store, paths, args.action.interactive, false)?;
     let typed = common::target_or_own(&app, args.target.as_deref()).await?;
 
@@ -51,6 +52,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
             selection,
             destination: args.action.output.as_deref(),
             bounds: args.tell.bounds(),
+            videos: &videos,
         }
         .run(app.client(), |number| no_such_story(&stories, number))
         .await;
@@ -85,6 +87,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
             &stories.items,
             selection,
             args.action.output.as_deref(),
+            &videos,
             |number| no_such_story(&stories, number),
         )
         .await;
@@ -256,6 +259,7 @@ mod tests {
             url: Some(format!("https://cdn.example/{}", mentions.len())),
             mentions: mentions.iter().map(ToString::to_string).collect(),
             thumb: None,
+            best: None,
         };
         Stories {
             username: "someone".into(),

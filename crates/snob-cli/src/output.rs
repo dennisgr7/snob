@@ -11,15 +11,19 @@ use snob_engine::files::{create_new, file_named, write_bytes};
 use crate::cli::Format;
 use crate::ui;
 
-/// The six JSON keys of `User`, in the order the struct declares them: the
-/// column set every row format shares.
-pub(crate) const USER_COLUMNS: [&str; 6] = [
+/// The JSON keys of `User`, in the order the struct declares them: the column
+/// set every row format shares. **The first six keep their positions**; a key
+/// added later goes after them.
+pub(crate) const USER_COLUMNS: [&str; 9] = [
     "pk",
     "username",
     "full_name",
     "is_private",
     "is_verified",
     "pfp_url",
+    "pfp_anonymous",
+    "you_follow",
+    "you_requested",
 ];
 
 pub(crate) mod csv;
@@ -217,6 +221,9 @@ mod tests {
                 is_private: None,
                 is_verified: Some(true),
                 pfp_url: None,
+                pfp_anonymous: None,
+                you_follow: None,
+                you_requested: None,
             },
             User {
                 pk: Pk::new(2),
@@ -225,6 +232,9 @@ mod tests {
                 is_private: None,
                 is_verified: None,
                 pfp_url: None,
+                pfp_anonymous: None,
+                you_follow: None,
+                you_requested: None,
             },
         ]
     }
@@ -430,6 +440,9 @@ mod tests {
             is_private: Some(true),
             is_verified: Some(false),
             pfp_url: Some("https://example.test/p.jpg".to_string()),
+            pfp_anonymous: Some(false),
+            you_follow: Some(true),
+            you_requested: Some(false),
         };
         let value = serde_json::to_value(&user).expect("a user serializes");
         let keys: Vec<&str> = value

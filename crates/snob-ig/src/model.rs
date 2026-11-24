@@ -23,6 +23,14 @@ pub struct UserSummary {
     pub is_verified: Option<bool>,
     #[serde(default)]
     pub profile_pic_url: Option<String>,
+    /// The account keeps the default picture: on 200 list rows of 200 in the
+    /// capture of 2026-11-21.
+    #[serde(default, rename = "has_anonymous_profile_picture")]
+    pub anonymous_picture: Option<bool>,
+    /// How the viewer stands with it, as the app's `show_many` after the page
+    /// answered (`IgClient::statuses`); never in the page itself.
+    #[serde(skip)]
+    pub standing: Option<Standing>,
 }
 
 impl From<&UserSummary> for snob_core::model::User {
@@ -34,8 +42,52 @@ impl From<&UserSummary> for snob_core::model::User {
             is_private: u.is_private,
             is_verified: u.is_verified,
             pfp_url: u.profile_pic_url.clone(),
+            pfp_anonymous: u.anonymous_picture,
+            you_follow: u.standing.map(|s| s.following),
+            you_requested: u.standing.map(|s| s.requested),
         }
     }
+}
+
+/// Whether the viewer follows an account, and whether a request to follow it
+/// is pending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Standing {
+    pub following: bool,
+    pub requested: bool,
+}
+
+/// How the viewer stands with each of `asked`, from a `show_many` answer
+/// (`friendship_statuses`, keyed by the pk as text). **An entry counts only
+/// when it says both halves as booleans** (535 entries of 536 over the
+/// captures of 2026-11-13, 2026-11-14 and 2026-11-21): the empty object the
+/// last recorded, or a half missing, leaves that account unknown. No other
+/// key is read, and an account not asked about is never named.
+pub fn standings(
+    answer: &serde_json::Value,
+    asked: &[Pk],
+) -> std::collections::HashMap<Pk, Standing> {
+    let Some(statuses) = answer
+        .get("friendship_statuses")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return std::collections::HashMap::new();
+    };
+    asked
+        .iter()
+        .filter_map(|&pk| {
+            let entry = statuses.get(&pk.get().to_string())?;
+            let following = entry.get("following")?.as_bool()?;
+            let requested = entry.get("outgoing_request")?.as_bool()?;
+            Some((
+                pk,
+                Standing {
+                    following,
+                    requested,
+                },
+            ))
+        })
+        .collect()
 }
 
 impl From<snob_core::model::ListKind> for crate::client::Direction {
@@ -55,12 +107,38 @@ pub struct FriendshipsPage {
     /// Absent or empty means the list is done.
     #[serde(default)]
     pub next_max_id: Option<String>,
+    /// Instagram's word that it shows only part of the followers list. A value
+    /// that is not a boolean reads as absent.
+    #[serde(default, deserialize_with = "flag")]
+    pub should_limit_list_of_followers: Option<bool>,
+    /// The same of the following list.
+    #[serde(default, deserialize_with = "flag")]
+    pub should_limit_list_of_followings: Option<bool>,
 }
 
 impl FriendshipsPage {
     pub fn next_cursor(&self) -> Option<&str> {
         self.next_max_id.as_deref().filter(|c| !c.is_empty())
     }
+
+    /// Whether this page says Instagram shows only part of the list of
+    /// `direction`: its flag for that list `true`. **Absent or `false` says
+    /// nothing**: every page of the viewer's own lists carried both `false`,
+    /// and the one capped list recorded, another account's followers on the
+    /// capture of 2026-11-21, carried the followers flag alone.
+    pub fn limits(&self, direction: crate::client::Direction) -> bool {
+        let flag = match direction {
+            crate::client::Direction::Followers => self.should_limit_list_of_followers,
+            crate::client::Direction::Following => self.should_limit_list_of_followings,
+        };
+        flag == Some(true)
+    }
+}
+
+/// A flag of a list page: a boolean, or absent whatever else it is, so an
+/// unexpected value never costs the page.
+fn flag<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<bool>, D::Error> {
+    Ok(serde_json::Value::deserialize(deserializer)?.as_bool())
 }
 
 /// Response of `/api/v1/users/{pk}/info/`.
@@ -513,6 +591,10 @@ pub struct ReelItem {
     /// No sizes on the GraphQL answer, only a `type` and a URL.
     #[serde(default, deserialize_with = "nullable")]
     pub video_versions: Vec<PictureVersion>,
+    /// A video's DASH manifest, an MPD as text (`dash::tracks`): wider than
+    /// `video_versions` on most story videos of the capture of 2026-11-21.
+    #[serde(default)]
+    pub video_dash_manifest: Option<String>,
     /// The REST answer's mentions.
     #[serde(default, deserialize_with = "nullable")]
     pub reel_mentions: Vec<ReelMention>,
@@ -675,6 +757,33 @@ mod tests {
         assert_eq!(with_cursor.next_cursor(), Some("QVFB"));
     }
 
+    /// The keys of the capped followers page of the capture of 2026-11-21:
+    /// the followers flag `true`, the following one `false`.
+    #[test]
+    fn only_the_flag_of_the_list_walked_set_true_limits_it() {
+        use crate::client::Direction;
+        let capped: FriendshipsPage = serde_json::from_str(
+            r#"{"users":[],"has_more":false,"page_size":49,"big_list":false,
+                "should_limit_list_of_followers":true,
+                "should_limit_list_of_followings":false,"status":"ok"}"#,
+        )
+        .unwrap();
+        assert!(capped.limits(Direction::Followers));
+        assert!(!capped.limits(Direction::Following));
+
+        let silent: FriendshipsPage = serde_json::from_str(r#"{"users":[]}"#).unwrap();
+        assert!(!silent.limits(Direction::Followers));
+        assert!(!silent.limits(Direction::Following));
+
+        let odd: FriendshipsPage = serde_json::from_str(
+            r#"{"users":[],"should_limit_list_of_followers":"true",
+                "should_limit_list_of_followings":null}"#,
+        )
+        .unwrap();
+        assert_eq!(odd.should_limit_list_of_followers, None);
+        assert!(!odd.limits(Direction::Followers));
+    }
+
     #[test]
     fn the_profile_counters_are_read() {
         let json = r#"{"data":{"user":{"id":"42","username":"someone","edge_followed_by":{"count":1200},"edge_follow":{"count":340}}}}"#;
@@ -713,10 +822,168 @@ mod tests {
             is_private: Some(false),
             is_verified: Some(true),
             profile_pic_url: Some("https://example/pic.jpg".into()),
+            anonymous_picture: Some(false),
+            standing: Some(Standing {
+                following: true,
+                requested: false,
+            }),
         };
         let domain: snob_core::model::User = (&wire).into();
         assert_eq!(domain.pk, Pk::new(7));
         assert_eq!(domain.pfp_url.as_deref(), Some("https://example/pic.jpg"));
+        assert_eq!(domain.pfp_anonymous, Some(false));
+        assert_eq!(domain.you_follow, Some(true));
+        assert_eq!(domain.you_requested, Some(false));
+
+        let unknown: snob_core::model::User = (&UserSummary {
+            standing: None,
+            anonymous_picture: None,
+            ..wire
+        })
+            .into();
+        assert_eq!(unknown.pfp_anonymous, None);
+        assert_eq!((unknown.you_follow, unknown.you_requested), (None, None));
+    }
+
+    #[test]
+    fn a_list_row_reads_its_default_picture_flag() {
+        let faceless: UserSummary = serde_json::from_str(
+            r#"{"pk":"1","username":"a","has_anonymous_profile_picture":true}"#,
+        )
+        .unwrap();
+        assert_eq!(faceless.anonymous_picture, Some(true));
+        let own: UserSummary = serde_json::from_str(
+            r#"{"pk":"2","username":"b","has_anonymous_profile_picture":false}"#,
+        )
+        .unwrap();
+        assert_eq!(own.anonymous_picture, Some(false));
+        let unsaid: UserSummary = serde_json::from_str(r#"{"pk":"3","username":"c"}"#).unwrap();
+        assert_eq!(unsaid.anonymous_picture, None);
+        assert_eq!(unsaid.standing, None, "a page never says how a row stands");
+    }
+
+    #[test]
+    fn show_many_counts_a_row_only_when_it_says_both_halves() {
+        let answer: serde_json::Value = serde_json::from_str(
+            r#"{"friendship_statuses":{
+                "1":{"following":true,"outgoing_request":false,"incoming_request":true},
+                "2":{"following":false,"outgoing_request":true},
+                "3":{},
+                "4":{"following":true},
+                "5":{"following":"yes","outgoing_request":false},
+                "6":{"following":true,"outgoing_request":false}
+            },"status":"ok"}"#,
+        )
+        .unwrap();
+        let asked: Vec<Pk> = (1..=5).map(Pk::new).collect();
+        let read = standings(&answer, &asked);
+        assert_eq!(
+            read.get(&Pk::new(1)),
+            Some(&Standing {
+                following: true,
+                requested: false
+            })
+        );
+        assert_eq!(
+            read.get(&Pk::new(2)),
+            Some(&Standing {
+                following: false,
+                requested: true
+            })
+        );
+        for unknown in [3, 4, 5] {
+            assert!(!read.contains_key(&Pk::new(unknown)), "{unknown}");
+        }
+        assert!(
+            !read.contains_key(&Pk::new(6)),
+            "an account not asked about is never named"
+        );
+        assert!(standings(&serde_json::json!({"status":"ok"}), &asked).is_empty());
+        assert!(standings(&serde_json::json!({"friendship_statuses":[]}), &asked).is_empty());
+    }
+
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(256) })]
+
+        /// Whatever `show_many` answers, reading it neither panics nor names
+        /// an account that was not asked about.
+        #[test]
+        fn show_many_never_panics_and_names_only_the_accounts_asked(
+            text in any::<String>(),
+            entries in proptest::collection::btree_map(
+                0u64..16,
+                (
+                    proptest::option::of(prop_oneof![
+                        any::<bool>().prop_map(serde_json::Value::Bool),
+                        any::<i64>().prop_map(serde_json::Value::from),
+                        "[a-z]{0,4}".prop_map(serde_json::Value::String),
+                    ]),
+                    proptest::option::of(any::<bool>()),
+                ),
+                0..12,
+            ),
+            asked in proptest::collection::vec(0u64..16, 0..12),
+        ) {
+            let asked: Vec<Pk> = asked.into_iter().map(Pk::new).collect();
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                for pk in standings(&value, &asked).keys() {
+                    prop_assert!(asked.contains(pk));
+                }
+            }
+            let mut statuses = serde_json::Map::new();
+            for (pk, (following, requested)) in &entries {
+                let mut entry = serde_json::Map::new();
+                if let Some(following) = following {
+                    entry.insert("following".into(), following.clone());
+                }
+                if let Some(requested) = requested {
+                    entry.insert("outgoing_request".into(), (*requested).into());
+                }
+                statuses.insert(pk.to_string(), entry.into());
+            }
+            let answer = serde_json::json!({ "friendship_statuses": statuses });
+            let read = standings(&answer, &asked);
+            for (pk, standing) in &read {
+                prop_assert!(asked.contains(pk));
+                let (following, requested) = &entries[&pk.get()];
+                prop_assert_eq!(following.as_ref().and_then(serde_json::Value::as_bool), Some(standing.following));
+                prop_assert_eq!(*requested, Some(standing.requested));
+            }
+        }
+
+        /// Whatever a list page's two flags hold, the page is read, and it
+        /// limits a list only where that list's flag is the boolean `true`.
+        #[test]
+        fn a_list_page_is_read_whatever_its_flags_hold(
+            followers in proptest::option::of(prop_oneof![
+                any::<bool>().prop_map(serde_json::Value::Bool),
+                any::<i64>().prop_map(serde_json::Value::from),
+                "[a-z]{0,5}".prop_map(serde_json::Value::String),
+                Just(serde_json::Value::Null),
+                Just(serde_json::json!([true])),
+            ]),
+            following in proptest::option::of(any::<bool>().prop_map(serde_json::Value::Bool)),
+        ) {
+            use crate::client::Direction;
+            let mut page = serde_json::json!({ "users": [] });
+            if let Some(value) = &followers {
+                page["should_limit_list_of_followers"] = value.clone();
+            }
+            if let Some(value) = &following {
+                page["should_limit_list_of_followings"] = value.clone();
+            }
+            let read: FriendshipsPage = serde_json::from_value(page).expect("the page is read");
+            prop_assert_eq!(
+                read.limits(Direction::Followers),
+                followers == Some(serde_json::Value::Bool(true))
+            );
+            prop_assert_eq!(
+                read.limits(Direction::Following),
+                following == Some(serde_json::Value::Bool(true))
+            );
+        }
     }
 }
 

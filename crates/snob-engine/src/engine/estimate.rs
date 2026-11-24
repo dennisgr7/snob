@@ -35,6 +35,9 @@ pub struct Stored {
     pub resumable: Option<u64>,
     /// Whether another process is walking it right now.
     pub elsewhere: bool,
+    /// What its newest finished walk was shown, when Instagram said there
+    /// that it shows only part of the list (`snapshots::newest_limited`).
+    pub limited: Option<snapshots::LimitedCapture>,
 }
 
 /// A bucket as it stands: how many it lets through now, and when the next
@@ -121,6 +124,10 @@ pub struct ListEstimate {
     /// Past [`HARD_PAGE_CAP`] pages: the walk stops there as truncated, and a
     /// crossing refuses it.
     pub truncated: bool,
+    /// Instagram said, when it was last walked, that it shows only part of
+    /// it: **priced as the one page it was shown then**, never as the whole
+    /// declared size, which no walk reaches.
+    pub limited: Option<snapshots::LimitedCapture>,
 }
 
 /// The whole command's estimate.
@@ -207,6 +214,7 @@ pub fn compute(inputs: &Inputs) -> Estimate {
             pages: plan.pages,
             requests: (least.per_list[at], most.per_list[at]),
             truncated: plan.truncated,
+            limited: plan.stored.limited,
         })
         .collect();
     Estimate {
@@ -291,10 +299,21 @@ fn plan(inputs: &Inputs) -> Vec<Plan<'_>> {
             stored.resumable.unwrap_or(0)
         };
         let to_read = stored.size.unwrap_or(0).saturating_sub(already);
+        // A list last shown in part is likely shown the same part again: one
+        // page (`pager::Limited` ends a walk on it).
+        let to_read = match stored.limited {
+            Some(limited) if matches!(fate, Fate::Walked | Fate::ReusedUnlessMoved) => {
+                limited.shown
+            }
+            _ => to_read,
+        };
         let (pages, truncated) = match fate {
             // At least the first page; the rest is not known.
             Fate::Unknown => ((cap(1), cap(1)), false),
             Fate::Refused | Fate::NotReached => ((0, 0), false),
+            Fate::Walked | Fate::ReusedUnlessMoved if stored.limited.is_some() => {
+                ((cap(1), cap(1)), false)
+            }
             Fate::Walked | Fate::ReusedUnlessMoved => {
                 let fewest = walk::pages_to_walk(to_read);
                 let truncated = fewest > u64::from(HARD_PAGE_CAP)
@@ -425,7 +444,13 @@ impl Run {
                         Scenario::Most => plan.pages.1,
                     };
                     run.walk(pages, inputs.browser);
-                    run.accounts += plan.to_read.min(pages * u64::from(ACCOUNTS_PER_PAGE));
+                    // A page Instagram limits holds what it shows, past a
+                    // page's worth (49 to a request for 12 on 2026-11-21).
+                    run.accounts += if plan.stored.limited.is_some() {
+                        plan.to_read
+                    } else {
+                        plan.to_read.min(pages * u64::from(ACCOUNTS_PER_PAGE))
+                    };
                     walked_before = true;
                 }
             }
@@ -542,6 +567,7 @@ pub fn gather(standing: &Standing<'_>, query: &ListQuery, kinds: &[ListKind]) ->
                 declared: None,
                 resumable: None,
                 elsewhere: false,
+                limited: None,
             });
             continue;
         };
@@ -558,6 +584,7 @@ pub fn gather(standing: &Standing<'_>, query: &ListQuery, kinds: &[ListKind]) ->
             declared: latest.as_ref().and_then(|s| s.declared_count),
             resumable: snapshots::resumable_progress(conn, pk, kind)?,
             elsewhere: snapshots::walked_elsewhere(conn, pk, kind)?,
+            limited: snapshots::newest_limited(conn, pk, kind)?,
         });
     }
     let budget = standing.budget;
@@ -619,6 +646,7 @@ mod tests {
             declared: size,
             resumable: None,
             elsewhere: false,
+            limited: None,
         }
     }
 
@@ -667,6 +695,36 @@ mod tests {
             (11, 16),
             "the poll and ten to fifteen pages"
         );
+    }
+
+    /// A list Instagram last showed only part of is priced as the one page it
+    /// was shown, never as a walk of the whole size it declares, and no
+    /// pause for the day is promised for it.
+    #[test]
+    fn a_list_last_shown_in_part_is_priced_as_the_page_it_was_shown() {
+        let mut capped = stored(ListKind::Followers, Some(600_000), None);
+        capped.limited = Some(snapshots::LimitedCapture {
+            shown: 49,
+            declared: Some(600_000),
+            taken_at: NOW - HOUR,
+        });
+        let estimate = compute(&inputs(true, true, vec![capped]));
+        let list = &estimate.lists[0];
+        assert_eq!(list.fate, Fate::Walked);
+        assert_eq!(list.pages, (1, 1));
+        assert_eq!(list.to_read, 49);
+        assert!(!list.truncated);
+        assert!(list.limited.is_some());
+        assert_eq!(estimate.accounts, 49);
+        assert!(!estimate.pauses);
+
+        let whole = compute(&inputs(
+            true,
+            true,
+            vec![stored(ListKind::Followers, Some(600_000), None)],
+        ));
+        assert!(whole.lists[0].pages.0 > 1);
+        assert!(whole.lists[0].limited.is_none());
     }
 
     /// A fresh list is one request if nothing moved and a walk if it did; a

@@ -2259,9 +2259,10 @@ async fn asked_about_the_post(server: &MockServer) -> Vec<(String, String, Strin
         .collect()
 }
 
-/// A link copied from the app is read for its code: the post is its info and
-/// its comments, asked with nothing of the link's own query, from the page it
-/// opens on, and `-d all` saves every item under `<owner>-<code>-<n>`.
+/// A link copied from the app is read for its code: the post is its comments
+/// and then its info, as the app opens one, asked with nothing of the link's
+/// own query, from the page it opens on, and `-d all` saves every item under
+/// `<owner>-<code>-<n>`.
 #[tokio::test]
 async fn a_post_is_read_by_its_link_and_saved_under_its_code() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2283,10 +2284,10 @@ async fn a_post_is_read_by_its_link_and_saved_under_its_code() {
         b"\x00\x00\x00\x18ftypisom a clip"
     );
     let asked = asked_about_the_post(&instagram).await;
-    assert_eq!(asked.len(), 2, "the info and its comments: {asked:?}");
-    assert_eq!(asked[0].0, format!("/api/v1/media/{POST_PK}/info/"));
-    assert_eq!(asked[0].1, "", "nothing of the link's query is sent");
-    assert_eq!(asked[1].0, format!("/api/v1/media/{POST_PK}/comments/"));
+    assert_eq!(asked.len(), 2, "its comments and the info: {asked:?}");
+    assert_eq!(asked[0].0, format!("/api/v1/media/{POST_PK}/comments/"));
+    assert_eq!(asked[1].0, format!("/api/v1/media/{POST_PK}/info/"));
+    assert_eq!(asked[1].1, "", "nothing of the link's query is sent");
     assert!(
         asked[0].2.ends_with(&format!("/p/{POST_CODE}/")),
         "{}",
@@ -3066,41 +3067,6 @@ async fn with_a_reel_at_its_best(server: &MockServer) {
     }
 }
 
-/// An ffmpeg of the test's own in `dir`: one that writes its two inputs,
-/// one after the other, where its last argument says, as a join would put
-/// both into one file; or, `failing`, one that says why and exits 1.
-fn fake_ffmpeg(dir: &Path, failing: bool) -> std::path::PathBuf {
-    if cfg!(windows) {
-        let path = dir.join("ffmpeg.cmd");
-        // The output is the twentieth argument; cmd reaches past the ninth
-        // only by shifting.
-        let script = if failing {
-            "@echo off\r\necho the input is not a video 1>&2\r\nexit /b 1\r\n".to_string()
-        } else {
-            format!(
-                "@echo off\r\nsetlocal\r\nset \"V=%~7\"\r\nset \"A=%~9\"\r\n{}copy /b \"%V%\"+\"%A%\" \"%~9\" >NUL\r\n",
-                "shift\r\n".repeat(11)
-            )
-        };
-        std::fs::write(&path, script).unwrap();
-        path
-    } else {
-        let path = dir.join("ffmpeg");
-        let script = if failing {
-            "#!/bin/sh\necho the input is not a video >&2\nexit 1\n"
-        } else {
-            "#!/bin/sh\ncat \"$7\" \"$9\" > \"${20}\"\n"
-        };
-        std::fs::write(&path, script).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        path
-    }
-}
-
 /// What `dir` holds whose name ends in `.part`: nothing, once a run ended.
 fn parts_in(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir)
@@ -3120,7 +3086,7 @@ async fn a_reel_is_saved_from_its_best_tracks_as_one_mp4() {
     with_a_reel_at_its_best(&instagram).await;
     log_in(tmp.path(), &instagram);
     let here = here(&tmp);
-    let ffmpeg = fake_ffmpeg(tmp.path(), false);
+    let ffmpeg = common::fake_ffmpeg(tmp.path(), false);
 
     let out = command(tmp.path(), Some(&instagram))
         .args(["reel", POST_CODE, "-d", "1"])
@@ -3229,7 +3195,7 @@ async fn standard_output_gets_the_progressive_file() {
     let instagram = fake_instagram(3, 2).await;
     with_a_reel_at_its_best(&instagram).await;
     log_in(tmp.path(), &instagram);
-    let ffmpeg = fake_ffmpeg(tmp.path(), false);
+    let ffmpeg = common::fake_ffmpeg(tmp.path(), false);
 
     let out = command(tmp.path(), Some(&instagram))
         .args(["reel", POST_CODE, "-d", "1", "-o", "-"])
@@ -3257,7 +3223,7 @@ async fn a_join_that_fails_leaves_no_part_file() {
     with_a_reel_at_its_best(&instagram).await;
     log_in(tmp.path(), &instagram);
     let here = here(&tmp);
-    let ffmpeg = fake_ffmpeg(tmp.path(), true);
+    let ffmpeg = common::fake_ffmpeg(tmp.path(), true);
 
     let out = command(tmp.path(), Some(&instagram))
         .args(["reel", POST_CODE, "-d", "1"])
@@ -3277,6 +3243,162 @@ async fn a_join_that_fails_leaves_no_part_file() {
         stderr(&out)
     );
     assert!(parts_in(&here).is_empty(), "{:?}", parts_in(&here));
+}
+
+/// A story video of `me` whose manifest holds a 1080-wide video track and a
+/// sound track, wider than its 720-wide progressive file, and the three
+/// files: a REST `reels_media` answer of this test's own, shaped on the
+/// viewers' items of 2026-11-21, since no capture holds a REST one (the
+/// gallery's own is `web.rs`'s, on the fake Instagram).
+async fn with_a_story_at_its_best(server: &MockServer) {
+    let base = server.uri();
+    let manifest = format!(
+        concat!(
+            r#"<?xml version="1.0"?><MPD><Period><AdaptationSet contentType="video">"#,
+            r#"<Representation bandwidth="900" mimeType="video/mp4" width="720" height="1280" FBContentLength="9">"#,
+            r#"<BaseURL>{base}/low-video?a=1&amp;b=2</BaseURL></Representation>"#,
+            r#"<Representation bandwidth="3000" codecs="vp09.00.40.08" mimeType="video/mp4" width="1080" height="1920" FBContentLength="30">"#,
+            r#"<BaseURL>{base}/best-video?a=1&amp;b=2</BaseURL></Representation></AdaptationSet>"#,
+            r#"<AdaptationSet contentType="audio"><Representation bandwidth="64" mimeType="audio/mp4" FBContentLength="20">"#,
+            r#"<BaseURL>{base}/best-audio?a=1&amp;b=2</BaseURL></Representation></AdaptationSet></Period></MPD>"#
+        ),
+        base = base
+    );
+    let reel = serde_json::json!({
+        "reels_media": [{ "items": [{
+            "pk": "7", "media_type": 2, "taken_at": 2000, "expiring_at": 99_999_999_999u64,
+            "video_versions": [{ "url": format!("{base}/clip.mp4"), "width": 720, "height": 1280 }],
+            "video_dash_manifest": manifest,
+        }]}],
+    });
+    Mock::given(method("GET"))
+        .and(url_path("/api/v1/feed/reels_media/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(reel.to_string()))
+        .mount(server)
+        .await;
+    for (path, body) in [
+        ("/clip.mp4", PROGRESSIVE),
+        ("/best-video", BEST_VIDEO),
+        ("/best-audio", BEST_AUDIO),
+    ] {
+        Mock::given(method("GET"))
+            .and(url_path(path))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body.to_vec()))
+            .mount(server)
+            .await;
+    }
+}
+
+/// The files of `instagram` a run fetched: the progressive one and the
+/// tracks.
+async fn videos_fetched(instagram: &MockServer) -> Vec<String> {
+    instagram
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.url.path().to_string())
+        .filter(|p| p.contains("video") || p.contains("audio") || p.ends_with(".mp4"))
+        .collect()
+}
+
+/// A story video is saved as a post's is: with ffmpeg, from its widest
+/// track and its sound joined into one MP4 under its usual name, the
+/// document's row noting nothing went wrong; with `--quality compat`, or
+/// with no ffmpeg (said once), as the app's file; `--quality best` with no
+/// ffmpeg is refused before anything is asked.
+#[tokio::test]
+async fn a_story_video_is_saved_from_its_best_tracks_as_a_post_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_story_at_its_best(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let here = here(&tmp);
+    let ffmpeg = common::fake_ffmpeg(tmp.path(), false);
+
+    let out = command(tmp.path(), Some(&instagram))
+        .args(["stories", "me", "-d", "1"])
+        .env("SNOB_FFMPEG", &ffmpeg)
+        .current_dir(&here)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    let saved = std::fs::read(here.join("me-1.mp4")).expect("the story, here");
+    assert_eq!(saved, [BEST_VIDEO, BEST_AUDIO].concat());
+    assert!(parts_in(&here).is_empty(), "{:?}", parts_in(&here));
+    assert_eq!(
+        videos_fetched(&instagram).await,
+        ["/best-video", "/best-audio"]
+    );
+
+    let out = command(tmp.path(), Some(&instagram))
+        .args(["stories", "me", "-d", "1", "--json", "-o", "kept"])
+        .env("SNOB_FFMPEG", &ffmpeg)
+        .current_dir(&here)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    let told = json(&out);
+    assert_eq!(told["saved"][0]["file"], "me-story-7.mp4", "{told}");
+    assert_eq!(told["saved"][0]["note"], serde_json::Value::Null, "{told}");
+    assert!(told["saved"][0].get("note").is_some(), "{told}");
+    assert_eq!(told["bytes"], BEST_VIDEO.len() + BEST_AUDIO.len(), "{told}");
+
+    let out = snob_from(
+        &here,
+        tmp.path(),
+        &instagram,
+        &["stories", "me", "-d", "1", "-o", "plain"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(std::fs::read(here.join("plain")).unwrap(), PROGRESSIVE);
+    assert_eq!(
+        stderr(&out).matches("ffmpeg installed").count(),
+        1,
+        "{}",
+        stderr(&out)
+    );
+
+    let out = command(tmp.path(), Some(&instagram))
+        .args([
+            "stories",
+            "me",
+            "-d",
+            "1",
+            "--quality",
+            "compat",
+            "-o",
+            "compat",
+        ])
+        .env("SNOB_FFMPEG", &ffmpeg)
+        .current_dir(&here)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(std::fs::read(here.join("compat")).unwrap(), PROGRESSIVE);
+
+    let before = instagram
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .len();
+    let out = snob_from(
+        &here,
+        tmp.path(),
+        &instagram,
+        &["stories", "me", "-d", "1", "--quality", "best"],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).contains("ffmpeg"), "{}", stderr(&out));
+    assert_eq!(
+        instagram
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .len(),
+        before,
+        "refused before anything was asked"
+    );
 }
 
 /// The binary, run from a directory of the test's choosing -- which is where a
@@ -4014,6 +4136,64 @@ async fn a_confirmed_unfollow_sends_one_post() {
     // anywhere else.
     assert!(sent.contains("fb_dtsg=DTSG"), "{sent}");
     assert!(sent.contains("target_user_id"), "{sent}");
+}
+
+/// A follow of a private account that Instagram answers as a request is
+/// written down as one, so a stored row stands as requested until the next
+/// walk reads it.
+#[tokio::test]
+async fn a_follow_that_became_a_request_is_written_down_as_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    Mock::given(method("GET"))
+        .and(url_path("/private.one/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"<html>{"define":[["DTSGInitData",[],{"token":"DTSG"},1],
+               ["LSD",[],{"token":"LSD"},2],
+               ["PolarisViewer",[],{"data":{"id":"42","username":"me","fbid":"17841400000000042"},"id":"42"},3]]}
+               <script src="https://static.cdninstagram.com/rsrc.php/v4/a.js"></script></html>"#,
+        ))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/api/v1/users/web_profile_info/"))
+        .and(query_param("username", "private.one"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"data":{"user":{"id":"9003","username":"private.one","is_private":true,"followed_by_viewer":false,"requested_by_viewer":false}}}"#,
+        ))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    Mock::given(method("POST"))
+        .and(url_path("/api/graphql"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"{"result":"requested","status":"ok"}"#),
+        )
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    log_in_writing(tmp.path(), &instagram);
+    common::remember_doc_ids(tmp.path());
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["follow", "private.one", "-y", "--json"],
+    );
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    assert_eq!(json(&out)["outcome"], "requested");
+
+    let db = snob_store::store::Store::open_at(&database(tmp.path())).unwrap();
+    let written: Vec<(i64, String)> = db
+        .conn()
+        .prepare("SELECT target_pk, verb FROM own_writes")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(written, [(9003, "request".to_string())]);
 }
 
 /// A relationship that already holds costs no request at all, which matters

@@ -29,9 +29,9 @@ use snob_ig::client::page::Page;
 use snob_ig::graphql::PROFILE_ROUTE;
 use snob_ig::shortcode::{CommentPk, MediaPk};
 use snob_ig::web::{
-    Ask, Call, Told, posts_page_variables, posts_variables, profile_variables, reel_variables,
-    reels_page_variables, reels_variables, reposts_page_variables, reposts_variables,
-    tagged_page_variables, tagged_variables,
+    Ask, Call, Told, likers_variables, posts_page_variables, posts_variables, profile_variables,
+    reel_variables, reels_page_variables, reels_variables, reposts_page_variables,
+    reposts_variables, standalone_variables, tagged_page_variables, tagged_variables,
 };
 use url::Url;
 use wiremock::MockServer;
@@ -608,6 +608,10 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                     let u0 = FIRST_USER.to_string();
                     query_op(tab, server, op, reel_variables(&s, &[s.clone(), u0]), "/").await
                 }
+                Operation::ReelStandalone => {
+                    let s = SOMEONE.to_string();
+                    query_op(tab, server, op, standalone_variables(&s), "/someone/").await
+                }
                 Operation::StoriesTray => query_op(tab, server, op, "{}".into(), "/").await,
                 Operation::NoteBubble => {
                     query_op(
@@ -637,7 +641,7 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                         tab,
                         server,
                         op,
-                        posts_page_variables("someone", "posts:12"),
+                        posts_page_variables("someone", "AQHTposts12"),
                         "/someone/",
                     )
                     .await
@@ -690,6 +694,18 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                         op,
                         reposts_page_variables(someone, "AQHTreposts12"),
                         "/someone/reposts/",
+                    )
+                    .await
+                }
+                Operation::PostLikers => {
+                    let media = MediaPk::new(post_pk(SOMEONE, 0));
+                    let code = snob_ig::shortcode::code_of(media);
+                    query_op(
+                        tab,
+                        server,
+                        op,
+                        likers_variables(media),
+                        &format!("/p/{code}/"),
                     )
                     .await
                 }

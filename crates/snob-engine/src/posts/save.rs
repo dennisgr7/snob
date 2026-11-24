@@ -7,77 +7,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 use snob_ig::client::IgClient;
-use snob_store::config::VideoQuality;
 
 use super::{Post, post_document};
-use crate::exit::{ExitCode, ExitError};
-use crate::ffmpeg::{self, Ffmpeg};
 use crate::files;
-use crate::host;
+pub use crate::media::Videos;
 use crate::media::{Bounds, Named, Saved, save_file_saying, save_named};
-
-/// What a run saves a post's videos as (`--quality`, or `quality` in `watch.toml`).
-#[derive(Debug, Clone)]
-pub enum Videos {
-    /// The progressive file; `say_how` when it is so because no ffmpeg was
-    /// found, which a run that would have saved better says once.
-    Compat { say_how: bool },
-    /// The best tracks, joined by this ffmpeg.
-    Best(std::sync::Arc<Ffmpeg>),
-}
-
-impl Videos {
-    /// What `asked` and `named` (`--ffmpeg`) make of this run: best when
-    /// ffmpeg is found and nothing else was asked, and `--quality best`
-    /// with no ffmpeg refused before anything is asked of Instagram.
-    pub fn resolve(asked: Option<VideoQuality>, named: Option<&Path>) -> Result<Self> {
-        let found = Ffmpeg::find(named).map(std::sync::Arc::new);
-        match (asked, found) {
-            (Some(VideoQuality::Compat), _) => Ok(Self::Compat { say_how: false }),
-            (_, Some(ffmpeg)) => Ok(Self::Best(ffmpeg)),
-            (None, None) => Ok(Self::Compat { say_how: true }),
-            (Some(VideoQuality::Best), None) => Err(ExitError::new(
-                ExitCode::Error,
-                "--quality best joins a video's tracks with ffmpeg, and none was found",
-            )
-            .with_hint(format!(
-                "install it ({}), or name it with --ffmpeg or {}",
-                ffmpeg::how_to_install(),
-                ffmpeg::ENV
-            ))
-            .into()),
-        }
-    }
-
-    /// What the full-screen view keeps a video as: the run's default, which
-    /// never fails.
-    pub fn for_the_view() -> Self {
-        Self::resolve(None, None).unwrap_or(Self::Compat { say_how: false })
-    }
-
-    /// `files` made ready to save as this says: each video's best tracks kept,
-    /// with the ffmpeg that joins them, or dropped.
-    pub fn prepare(&self, files: Vec<Named>) -> Vec<Named> {
-        if matches!(self, Self::Compat { say_how: true }) && files.iter().any(|f| f.best.is_some())
-        {
-            host::info(&format!(
-                "Videos are saved as the app's 720-wide file: with ffmpeg installed ({}), \
-                 snob saves them at their best, joined into one MP4",
-                ffmpeg::how_to_install()
-            ));
-        }
-        files
-            .into_iter()
-            .map(|file| match self {
-                Self::Best(ffmpeg) => Named {
-                    ffmpeg: Some(std::sync::Arc::clone(ffmpeg)),
-                    ..file
-                },
-                Self::Compat { .. } => Named { best: None, ..file },
-            })
-            .collect()
-    }
-}
 
 /// Saves item `index` (zero-based) of `post` into `dir` under its own name,
 /// as its progressive file: what the view hands the system viewer, which

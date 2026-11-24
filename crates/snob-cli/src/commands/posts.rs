@@ -428,6 +428,7 @@ pub fn about(post: &Post) -> Vec<String> {
     ]
     .into_iter()
     .filter_map(|(on, mark)| on.then_some(mark))
+    .chain(post.ai_label.as_deref().map(ai_mark))
     .collect();
     if !marks.is_empty() {
         lines.push(marks.join(" · "));
@@ -475,6 +476,13 @@ pub fn about(post: &Post) -> Vec<String> {
             ));
         }
         counts.push(plays);
+    } else if let Some(n) = post.views {
+        // A video Instagram counts by views (a feed or IGTV one in the reels
+        // tab) has no plays to say, and its views are not plays.
+        counts.push(match n {
+            1 => "1 view".into(),
+            n => format!("{} views", posts::grouped(n)),
+        });
     }
     if let Some(n) = post.reposts.filter(|n| *n > 0) {
         counts.push(match n {
@@ -492,6 +500,19 @@ pub fn about(post: &Post) -> Vec<String> {
         lines.push(counts.join(" · "));
     }
     lines
+}
+
+/// What a post's AI label says, as the app's label reads in English: how
+/// Instagram found AI made or changed it (`Post::ai_label`), its own word
+/// for a method not seen yet.
+pub fn ai_mark(label: &str) -> &'static str {
+    match label {
+        "AI_CREATED" => "AI info: made with AI",
+        "AI_EDITED" => "AI info: edited with AI",
+        "CLASSIFIER_SCORE_HIGH" => "AI info: Instagram detected AI",
+        "SELF_DISCLOSURE_FLOW" => "AI info: its author says AI was used",
+        _ => "AI info",
+    }
 }
 
 /// `@a, @b`.
@@ -604,6 +625,25 @@ mod tests {
         Post::from_media(&serde_json::from_str::<Media>(json).unwrap(), "someone")
     }
 
+    /// A post's AI label is said among its marks in plain words, never the
+    /// label's own text, and a method not seen yet as the app's own word.
+    #[test]
+    fn an_ai_label_is_said_among_the_marks() {
+        let labeled = |method: &str| {
+            about(&post(&format!(
+                r#"{{"pk":"1","media_type":1,"timeline_pinned_user_ids":["7"],"user":{{"pk":"7"}},
+                "ai_label_info":{{"gen_ai_detection_method":"{method}","subtitle_text":"x"}}}}"#
+            )))
+        };
+        assert!(
+            labeled("AI_EDITED").contains(&"Pinned · AI info: edited with AI".to_string()),
+            "{:?}",
+            labeled("AI_EDITED")
+        );
+        assert!(labeled("A_NEW_ONE").contains(&"Pinned · AI info".to_string()));
+        assert!(!labeled("NONE").iter().any(|line| line.contains("AI")));
+    }
+
     #[test]
     fn a_post_is_said_in_the_order_the_app_shows_it() {
         let post = post(
@@ -660,6 +700,22 @@ mod tests {
     }
 
     #[test]
+    fn a_video_that_counts_views_says_them_and_no_plays() {
+        let video = post(
+            r#"{"pk":"6","product_type":"feed","media_type":2,"taken_at":1790510400,
+            "like_count":3,"user":{"pk":"42","username":"someone"},"view_count":1234}"#,
+        );
+        assert_eq!(video.plays, None);
+        assert_eq!(video.views, Some(1234));
+        assert_eq!(
+            about(&video).last().map(String::as_str),
+            Some("3 likes · 1,234 views")
+        );
+        let once = post(r#"{"pk":"7","media_type":2,"view_count":1}"#);
+        assert_eq!(about(&once).last().map(String::as_str), Some("1 view"));
+    }
+
+    #[test]
     fn a_long_caption_is_clipped_in_a_row() {
         assert_eq!(clipped("abcdef", 3), "abc…");
         assert_eq!(clipped("abc", 3), "abc");
@@ -699,6 +755,7 @@ mod tests {
             "media_repost_count":4,"reshare_count":6,"play_count":100,"ig_play_count":90,
             "fb_play_count":10,"video_duration":42.5,"timeline_pinned_user_ids":["42"],
             "is_paid_partnership":true,
+            "ai_label_info":{"gen_ai_detection_method":"AI_CREATED","subtitle_text":"x"},
             "clips_metadata":{"original_sound_info":{"original_audio_title":"Original audio",
               "ig_artist":{"username":"someone"}}},
             "image_versions2":{"candidates":[{"url":"https://cdn.example/1.jpg","width":1080,"height":1350}]},

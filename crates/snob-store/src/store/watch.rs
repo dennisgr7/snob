@@ -534,6 +534,9 @@ mod tests {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }
     }
 

@@ -157,6 +157,16 @@ can read.
   prints a list or a document; `--json` for status commands such as `whoami`
   and `status`, and for `follow` and `unfollow`, whose object says what
   happened in one word (`followed`, `requested`, `already_following`, ...).
+- A list's accounts say, where Instagram told snob, whether you follow them
+  or asked to (`you_follow`, `you_requested`, as of the walk that read the
+  list, with what you followed, unfollowed or asked to follow through snob
+  since) and whether they keep Instagram's default picture (`pfp_anonymous`);
+  csv and xlsx add them as three last columns. A post says `views` beside
+  `plays` for a video Instagram counts by views, and `ai_label` where
+  Instagram labels it as made or edited with AI; a comment says `edited`.
+- A list Instagram shows only part of, as it does for some accounts'
+  followers, is said to be incomplete, exit 1, and is never compared
+  against.
 - `--no-interactive` always prints. Down a pipe this is the default, and the
   default format is JSON.
 - `-o -` is standard output: a list as with no `-o`, and a single downloaded
@@ -193,10 +203,11 @@ one JSON object on the last line of standard error.
 
 ### Videos at their best
 
-A post's or a reel's video is saved at its best, usually 1080 wide, when
-[ffmpeg](https://ffmpeg.org/) is installed (`winget install Gyan.FFmpeg`,
-`scoop install ffmpeg`, `brew install ffmpeg`, or your package manager): snob
-joins its picture and its sound into one MP4 without re-encoding. The picture
+A post's, a reel's or a story's video is saved at its best, usually 1080
+wide, when [ffmpeg](https://ffmpeg.org/) is installed (`winget install
+Gyan.FFmpeg`, `scoop install ffmpeg`, `brew install ffmpeg`, or your package
+manager): snob joins its picture and its sound into one MP4 without
+re-encoding. The picture
 is VP9, which QuickTime does not play; `--quality compat` saves the app's
 720-wide MP4, as snob does when ffmpeg is not there. `--ffmpeg <path>` or
 `SNOB_FFMPEG` names another ffmpeg.
@@ -334,7 +345,8 @@ account and run, without `run.id`.
 which `counts.posts_new` counts beside it; `event` is `watch.changes` when
 either has news. A list or the posts that could not be read this run say why
 in `run.lists[].skipped` and `run.posts.skipped`, so an empty report is told
-from one that could not look. `due_at` is `null` for a run started by hand,
+from one that could not look; a list Instagram shows only part of is
+`incomplete` there, with `run.lists[].limited` `true` beside it. `due_at` is `null` for a run started by hand,
 and `late` says a run began more than half an hour past its moment, beyond
 the jitter it was allowed. New fields may be added; `schema` changes only
 when one is removed or changes meaning.

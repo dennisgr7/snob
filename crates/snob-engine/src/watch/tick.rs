@@ -28,6 +28,7 @@ pub(super) fn refused_outcome(lists: &[TickList], posts: Option<PostsSkipped>) -
             Some(Skipped::Incomplete(reason, said)) => {
                 Some(said.unwrap_or_else(|| crate::exit::from_stop_reason(reason)))
             }
+            Some(Skipped::Limited(_)) => Some(crate::exit::from_stop_reason(StopReason::Truncated)),
             _ => None,
         })
         .or(of_posts)
@@ -186,6 +187,9 @@ fn a_list_was_canceled(lists: &[TickList]) -> bool {
 pub(super) fn refusal(outcome: &ListOutcome) -> Option<Skipped> {
     if !outcome.provenance.describes_now() {
         return Some(Skipped::NobodyLooked(outcome.provenance));
+    }
+    if let Some(limited) = outcome.limited {
+        return Some(Skipped::Limited(limited));
     }
     if !outcome.is_complete() {
         // `stopped_by` rather than the reason alone.

@@ -32,6 +32,15 @@ pub(super) fn refusal_line(kind: ListKind, skipped: Skipped) -> String {
              accounts missing from it would have been reported as people who left",
             report::why_incomplete(reason).unwrap_or("it stopped early")
         ),
+        Skipped::Limited(limited) => format!(
+            "Instagram shows only part of the {kind} list ({} accounts{}), so it was not \
+             compared and never becomes the starting point: the accounts it does not show would \
+             have been reported as people who left",
+            limited.shown,
+            limited
+                .declared
+                .map_or_else(String::new, |declared| format!(" of {declared}"))
+        ),
     }
 }
 

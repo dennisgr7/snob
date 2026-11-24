@@ -594,6 +594,9 @@ mod tests {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }
     }
 
@@ -606,6 +609,7 @@ mod tests {
             url: None,
             mentions: Vec::new(),
             thumb: None,
+            best: None,
         }
     }
 
@@ -841,6 +845,7 @@ mod tests {
             url: Some("https://cdn.example/story.jpg".into()),
             mentions: vec!["friend".into()],
             thumb: Some("https://cdn.example/story-thumb.jpg".into()),
+            best: None,
         }]));
         insta::assert_snapshot!(serde_json::to_string_pretty(&as_json(&profile)).unwrap());
     }

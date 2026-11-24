@@ -71,6 +71,18 @@ Chromium-based browser installed on the machine, on a profile of its own.
     browser. None is an action of the engine and none sends anything: the
     command line prints the username and pk (the link too in its table, md
     and xlsx outputs), and MCP answers the username and pk.
+  - The app's profile page has no reels tab yet, so it shows no reel's
+    plays and no video's views: `snob posts --tab reels` and `snob_posts`
+    with `tab` read them.
+  - The app opens no post, so it shows no comment, and no comment's
+    `edited`, nor a post's likers: `snob post` and `snob_post` read the
+    comments, `snob likers` and `snob_post_likers` the likers. A post's
+    `ai_label` it shows on the post's row of a profile's page ("AI info").
+  - The app opens no story and no highlight, so it saves none, a story's
+    video at its best included: its viewer for them is not built yet, and a
+    profile's page shows only that a story is up and the highlights' covers
+    ("What it never does"). `snob stories`, `snob highlights` and their MCP
+    tools read and save them.
 
   A new exception goes in this list in the same change. An unlisted gap is a bug.
 - Parity is a review rule, not yet a test: nothing fails when a front falls
@@ -247,7 +259,8 @@ dbus-run-session -- bash -c '
   `i18n-allow`), British spelling (`spelling-allow`), runs of spaces in a
   sentence in `.rs` (`layout-allow`), and a `snob ...` command to type back
   containing an at sign (no escape). `.agents/` and `pnpm-lock.yaml` are
-  skipped.
+  skipped. `no_seen.rs` has one escape: a test that a seen call is refused
+  may build its spelling from pieces, said so beside it, in test code only.
 - **Property tests** (`proptest`, in each parser's `mod tests`): a parser fed
   by a person, a browser or Instagram is checked never to panic on any input
   (the release profile aborts), with the rules its documentation states. A new
@@ -298,6 +311,12 @@ documented reason in the same place.
   a browser that shows no tab within `launch::TAB_WAIT` (5 s) is started once
   more, and the owner's log says why a start failed. `SNOB_NO_OWNER=1` makes
   a command run its own. Nothing that spends no network starts a browser.
+- **Every browser snob starts cannot resolve Instagram's realtime hosts**,
+  the login window included: `edge-chat` and `gateway.instagram.com`, whose
+  sockets the guard cannot see (`cdp::REALTIME_HOSTS`, one
+  `--host-resolver-rules` switch). The login window has no guard; it is
+  asked for the session every 250 ms (`cdp::POLL_INTERVAL`, sending
+  nothing) and closed once it is set.
 - REST reads take one path on both transports, `IgClient::rest_read`
   (`client/ask.rs`).
 - The API client follows no redirect; the transport follows them itself, pays
@@ -311,9 +330,15 @@ documented reason in the same place.
   another origin is refused before any browser starts (`headless/site.rs`,
   against `snob_ig::client::site`).
 - **The tab's guard** (`headless::guard`) pauses every request the page makes
-  and every document: GETs go on, a POST only if `allowlist::refused` lets it;
-  the view count, the event log and the Facebook sync always fail, and so does
-  a request whose address cannot be read.
+  and every document: GETs go on, a POST only if `allowlist::refused` lets it,
+  and the app's call after each signed-in document to
+  `/api/v1/web/fxcal/ig_sso_users/` only with its form (`fb_dtsg`, then the
+  `jazoest` of that token: `guard::claim_form`), whose answer alone hands out
+  `X-IG-WWW-Claim`. The view count, the event log and the Facebook sync always
+  fail, and so do a request whose address cannot be read and **one paused
+  on its way off Instagram and its CDN, whatever its method**
+  (`guard::off_the_site`); the ad-conversion pixels' hosts are paused by
+  address (`guard::PIXELS`), so their scripts and pictures fail too.
 - **A follow or unfollow goes out only as snob's own write**: armed just before
   it is fetched (`guard::Armed`), spent by the first POST matching it exactly;
   every other write, the app's under any `doc_id`, fails
@@ -321,7 +346,29 @@ documented reason in the same place.
 - A read's `doc_id` is pinned and follows the app when it moves
   (`allowlist::vouched`); a write's starts from a captured seed
   (`Mutation::seed_doc_id`) and is looked for in the page's JavaScript when
-  refused.
+  refused. **The grid's next page, the profile's tabs, the story and
+  highlight viewers and a post's likers are never vouched for**: the app
+  sends them only on a click, so they go out under their pinned numbers alone
+  (`Operation::doc_id`).
+- A post's likers are the likers dialog's query (`Operation::PostLikers`),
+  from the post's page, whose answer names no count: the count is the
+  post's. The REST likers go out without a browser, and once in its place
+  where the query's answer says it is not served
+  (`IgError::query_not_served`, never a push-back, a challenge or a dead
+  session).
+- A post is opened as the app opens one: its first page of comments, then
+  its info (`posts::open`, `posts::open_link`). A tab's post read for a save
+  (`posts::filled`) and a link's likers (`posts::fetch_link`) send its info
+  alone, which the app never does, rather than a page of comments nothing
+  reads.
+- A story is read as the app reads a ring clicked: through the gallery over
+  the home tray's whole leading run of reels not seen, opened at the
+  account, when the account is anywhere in that run, else through the
+  standalone viewer (`snob_ig::client::read`'s `stories`,
+  `model::web::tray_ids`). A viewer's first window holds up to two reels
+  before the one asked for and three from it, and is read for that one by
+  its id; one that holds other reels but not it is an error, never nothing
+  up (`client/ask.rs`'s `in_the_window`).
 - Cursors and pages go out only in the shapes Instagram hands out (comments,
   a profile's tabs, threads of replies: `allowlist.rs` has each).
 
@@ -331,6 +378,9 @@ Every value is the page's, or computed from the User-Agent of the browser
 actually installed; what cannot be computed is left out (`client_hints.rs`,
 `client/headers.rs`). An absent header is honest, an invented one is not. TLS
 handshake, HTTP/2 settings and header order are never imitated.
+`X-IG-Max-Touch-Points` is the one the app's own calls on the document carry,
+else the tab's `navigator.maxTouchPoints` (`PageValues::touch_points`), and
+is left out without a browser.
 
 ### Pace
 
@@ -393,6 +443,10 @@ loop of your own against Instagram.
 - A write refused in a way that says it did not happen is sent once more under a
   rediscovered `doc_id`; one that may have happened (5xx, redirect, unreadable
   200) never is.
+- A post's likers are asked once by the REST read in the dialog's place, and
+  only where the dialog's query was not served
+  (`IgError::query_not_served`); never after a push-back, a challenge or a
+  dead session.
 - **A push-back, a challenge, a dead session: never.**
 
 `SNOB_IGNORE_COOLDOWN` exists so a bug of ours cannot lock anyone out; it stays
@@ -445,8 +499,32 @@ offers neither write ("Desktop app").
 - A list's counter is polled before any walk (`engine::freshness`); nothing
   moved, nothing walked.
 - Each walked page commits in its own transaction: stopping is saving.
-- **The account's own writes reach its stored following list**
-  (`store::own_writes`, `engine::serve_stored`), said as such, never as a walk.
+- **The account's own writes reach its stored lists**: its following gains
+  and loses the accounts it followed and unfollowed through snob (a follow
+  that became a request follows nobody), said as such
+  (`own_writes::apply`), and a row of any list, walked now or stored (a
+  list, `scan`'s `followed_by`, an agent's page, the app), that a write
+  made after the page that read it names stands as the write left it, a
+  request as requested (`own_writes::stand`, by the page's time in
+  `snapshot_pages`, so a write made while a walk ran or before its resume
+  reaches the rows read before it); never passed off as a walk. History
+  (`snapshots`, `changes`) and the monitor, its webhook included, show
+  captures as they were.
+- **How a row stands with the viewer is the walk's** (`you_follow`,
+  `you_requested`, `snapshot_members.standing`): from the `show_many` the
+  browser sends after each page, absent without a browser, before the app
+  sent its token, where `show_many` did not answer for the row (passed
+  over, the row left out or half answered), or on a list stored before; a
+  crossing's rows carry their base list's. "Friend" is said only of a row
+  of the viewer's own followers that it follows (the app's mark, the
+  `snob_list` description); the command line says "you follow them" or
+  "you requested".
+- `no-pfp` is Instagram's flag where a list row carried it
+  (`has_anonymous_profile_picture`, kept as `users.pfp_anonymous`, which a
+  new address without it clears), else the file its address names
+  (`filters::no_pfp`, `is_default_avatar`): a list stored before migration
+  023, or an answer with no flag; a profile read through the browser, whose
+  answer carries no flag, is told by its address (`GraphUser::into_profile`).
 - **Old captures are swept by one rule** (`store::snapshots::prune`), after a
   walk that finished whole, the monitor's or not: whole captures older than 30
   days go, except the one each `watch_marks` row points at, each list's two
@@ -610,10 +688,10 @@ compile; the session is an explicit header on the one client meant to carry it.
   (`snob_store::disk::volume`).
 - **Forgetting an account's history** (`snob_engine::storage::forget_history`)
   deletes from its database what it walked and what the monitor made of it
-  (`snapshot_members`, `snapshots`, `watch_marks`, `watch_runs`,
-  `watch_deliveries`, `watch_renames`, `watch_renames_sent`, `watch_posts`,
-  `own_writes`, `automation_marks`, `username_history`, `accounts`, `users`),
-  its jobs and their
+  (`snapshot_members`, `snapshot_pages`, `snapshots`, `watch_marks`,
+  `watch_runs`, `watch_deliveries`, `watch_renames`, `watch_renames_sent`,
+  `watch_posts`, `own_writes`, `automation_marks`, `username_history`,
+  `accounts`, `users`), its jobs and their
   results and its cache, then `VACUUM`s. **It keeps everything a rule reads
   before sending**: `rate_budget`, `sitting`, `cooldowns`, `account_reads`,
   `answers`, `mcp_acts`, `watch_post_marks` (and the account rows it names),
@@ -712,7 +790,7 @@ prints a client's snippet and never writes it.
 | `snob_snapshots`, `snob_changes` | stored captures; nothing sent | no | always |
 | `snob_post_download` | `post --download` into `--downloads-dir` | no (the client's prompt) | with `--downloads-dir` |
 | `snob_fetch` | `fetch <url> --into=<downloads dir> --json`: one file from the CDN, never over one there | no | with `--downloads-dir` |
-| `snob_stories_download`, `snob_highlights_download` | `stories -d`, `highlights <n> -d`, with `--json`, into `--downloads-dir` | no | with `--downloads-dir` |
+| `snob_stories_download`, `snob_highlights_download` | `stories -d`, `highlights <n> -d`, with `--json`, into `--downloads-dir`; a story's videos with `quality` (`compat` unless asked) | no | with `--downloads-dir` |
 | `snob_follow`, `snob_unfollow` | `follow`, `unfollow` | yes | with `--allow-writes` |
 | `snob_logout` | `logout --only=<name>` | yes, naming the account | always |
 | `snob_accounts` | `account list --json` | no | with `--any-account` |
@@ -778,7 +856,8 @@ runs nothing, takes no permit and is not counted.
   next_offset}`, without `pfp_url`), and **a page past the first never walks**.
   The server applies `limit`. **A list is never handed back as more than it
   is**: `served` says where and when it came from, and a walk cut short answers
-  `complete: false`.
+  `complete: false`, its `served` entry `limited` and the failure's code
+  `list_limited` when Instagram said it shows only part of the list.
 - **A list that may be walked is a job** (`tools::Run::Job`), answered inline
   when it ends within `wait_seconds`, else with its `job_id`. One job per
   account. A client that declared MCP Tasks gets a task with the job's id
@@ -902,6 +981,17 @@ runs nothing, takes no permit and is not counted.
 - **The JSON shapes are the types in `snob-core` (`model.rs`)**, separate from
   `snob-ig`'s wire models. A shape change is a contract change; fields are
   added, never removed or redefined.
+- **A value that depends on the route says so in its doc**: `pinned` on a
+  post read from the posts grid or the reels tab is pinned by the account
+  read to its posts grid (the reels tab's own pin is not read), never on the
+  tagged and reposts tabs; on a post read alone, pinned by any of its
+  authors. A
+  list's account carries `pfp_anonymous`, `you_follow` and `you_requested`
+  only when known; a post carries `views` beside `plays`, which are not the
+  same count; a post's `ai_label` is said where the answer carried the label,
+  a grid's or a tab's, and a post read alone by its link may say none; a
+  liker carries `is_private` only from the REST read, never from the likers
+  dialog's query a browser sends.
 - **When the result would have been JSON, a failure is also one JSON object on
   the last line of standard error** (`report::error_json_for`): `code`, `exit`,
   `message`, `hint`, `url`, `cooldown_until` and `retry_at` (epoch seconds), and
@@ -909,7 +999,7 @@ runs nothing, takes no permit and is not counted.
   `walked_elsewhere`, `nothing_stored`, `stored_moments`, `budget_wait`,
   `consent_required`, `declined`, `no_such_account`, `no_such_snapshot`,
   `not_delivered`, `not_this_account`, `too_many_jobs`, `job_stopping`,
-  `no_such_job`, `refused_argv`.
+  `no_such_job`, `refused_argv`, `list_limited`.
 
 | Exit | Token | Means |
 |---|---|---|
@@ -1109,9 +1199,23 @@ What Instagram does that snob can only report:
   `pager::TRUNCATION_THRESHOLD` (10,000, a guess) ends `StopReason::Truncated`,
   which is no success and no baseline. Some accounts' `following` hits it every
   time, so `watch status` treats a list never read as unhealthy.
-- **Profiles that answer 400** (some business accounts): the id comes from
-  search, with no counters, so truncation and freshness cannot be judged
-  (`report::counters_unknowable`).
+- **Lists Instagram limits.** A page whose `should_limit_list_of_followers`
+  (or `_followings`) is `true` for the list walked ends the walk there as
+  `StopReason::Truncated`, whatever the declared size (`pager::Limited`):
+  never a success, a baseline or a stored whole list, kept with
+  `snapshots.limited` so the next walk is told before it starts, is
+  priced as that one page by `--dry-run`, MCP's `dry_run` and a job's time
+  left (`estimate::ListEstimate::limited`), and `watch status` says why the
+  list is never reported. Absent or `false` changes
+  nothing. The capture of 2026-11-21 showed it once, on another account's
+  followers: one page of 49 to a request for 12, no cursor. Every front says
+  it: the command line's warning and summary, MCP's `limited` and
+  `list_limited`, the app's list line, and the monitor's and automations'
+  refusals (the monitor's report adds `run.lists[].limited`).
+- **Profiles that answer 400** (some business accounts, read without a
+  browser through `web_profile_info`; the browser's profile query answered
+  one with its counters): the id comes from search, with no counters, so
+  truncation and freshness cannot be judged (`report::counters_unknowable`).
 - **Private accounts the viewer does not follow**: refused before any walk;
   their grid is not asked for.
 - **A collaboration accepted later** keeps its old `taken_at`: the monitor does
@@ -1139,49 +1243,187 @@ All four features are on by default; `--no-default-features` drops them.
 
 Assumptions not yet confirmed against the real app. Settle them with a capture
 (`tools/capture/record.js`, redacted into the ignored `tools/capture/out/`;
-`summarize.js` reads them):
+`summarize.js` reads them). What the captures of 2026-11-21 (morning and
+evening) did not take, and the next one should: a thread of replies' second
+page (click the control under a thread that says more), a smaller account's
+followers and another account's following, mutual followers, the viewer's
+own followers walked to their end, likers of a reel and of a second post, a
+story the server reports seen and an unseen one after it, the standalone
+story viewer (a ring opened on a profile, with a video story and with
+nothing up), a private account's tab with posts, a reels tab with a pinned
+reel, the tagged tab of an account with tagged posts, "About this account"
+for an account with former usernames and for one that hides its country,
+and a push-back. And by hand, outside the recorder: snob's own tab with the
+realtime hosts unresolved, its `navigator.maxTouchPoints` on a touch screen,
+and one comparison of the REST and Relay tokens' hashes.
 
 - the paths and thresholds the listener counts as push-back
-  (`headless/listen.rs`);
-- the prefix of `CLAIM_HANDED_OUT` (`headless/guard.rs`);
+  (`headless/listen.rs`): no capture has drawn one;
 - whether Instagram varies on `Sec-Fetch-*` (`client/headers.rs`);
-- what a call without `X-FB-Entry-Nonce` draws (`web::AppCalls`);
-- `pager::TRUNCATION_THRESHOLD`;
-- a profile's tabs (`posts --tab`): where the app keeps their six `doc_id`s
-  (seeds from two captures), what a moved one answers, how many reels a next
-  page asks for (3 or 5 seen; snob sends 3), what a private account's tab
-  answers (snob asks none);
-- the second page of a thread of replies, never captured: snob reads the first
-  and logs the answer's keys when it says there is more;
-- whether the document's `PolarisViewer` carries the account's bio, as it does
-  its name and picture (`page_values::Face`): read when there, never needed;
-- **what the desktop app waits for, to record next**:
-  - "About this account": the operation, its `doc_id`, its variables and the
-    answer's fields (the date joined, where the account is based, its former
-    usernames). The app's dialog says "Not read yet" on those three rows
-    until the engine has a read on the allowlist, offered on every front;
-  - whether a row of a followers or following list carries how the viewer
-    and that account stand: the app marks a friend on a profile, where it is
-    derived, and never on a list's row;
-  - whether the highlights tray offers a cover taller than the 150 by 150
-    one the app draws cut to 72 by 100;
-  - whether the web app opens a profile's tab again when its later pages
-    are read from another session of the browser (`posts::grid::After`,
-    `tab_opened`);
-  - how long the signed address of a list row's picture holds: the app
-    downloads the pictures of the rows in sight after the walk that named
-    them;
-  - whether the web app searches accounts snob has never read, to suggest
-    beside `cache::known_named`;
-- keys the fake Instagram sends that two captures never showed
-  (`snob-fake-ig`'s drift test lists them): the hover card's `biography`,
-  `category`, `external_url`, `is_business` and `friendship_status.muting`;
-  `play_count` on grid items; a reel's `caption` and `media_notes`;
-  `video_versions: null` on reels, reposts and tagged posts; and
-  `has_anonymous_profile_picture`. snob reads some of them, all optional: a test
-  may pass on a key the real query never sends. Each leaves the fake once a
-  capture of the case that should carry it (a video in the grid, a post with
-  notes) still lacks it.
+- what a call without `X-FB-Entry-Nonce` draws (`web::AppCalls`): every Relay
+  and route call of 2026-11-21 carried its document's, and none went
+  without it;
+- whether the app's REST token is its document's Relay token: nearly every
+  REST POST of both captures of 2026-11-21 carried the `jazoest` of the
+  Relay calls on its document (384 of 386 in the evening), against the one
+  REST token across three loads of 2026-10-01 (`web::AppCalls::rest_token_sent`,
+  `headless/listen.rs`); a `jazoest` is a checksum, so compare the tokens'
+  hashes once to settle it. snob takes the token from the app's
+  `ig_sso_users` call, sent on every signed-in document;
+- `pager::TRUNCATION_THRESHOLD`: no capture reached a list that pages past
+  it. Another account's followers came as one page of 49 to a request for
+  12, with `should_limit_list_of_followers: true` and no cursor (2026-11-21,
+  one large public account), which ends a walk as truncated whatever the
+  size (`pager::Limited`, `FriendshipsPage::limits`); whether smaller
+  accounts and another account's following are limited too, whether 49 is
+  fixed, and whether the flag ever comes with a cursor is not recorded. A
+  following list's last page has no `next_max_id` and says `has_more` and
+  `big_list` false, and its cursors are decimal offsets (2026-11-21, which
+  the fake follows). `mutual_followers`' own page keys were never read; the
+  fake gives them as the followers' (`snob-fake-ig`'s `world.rs`). A
+  truncated list should be looked at for the first page's
+  `self_deactivated_followers` group, which snob does not read (`model.rs`'s
+  `FriendshipsPage`);
+- **Instagram without `gateway.instagram.com`** (`cdp::REALTIME_HOSTS`),
+  to check by hand with a real account: that `snob profile`, `snob stories`
+  (the tray) and `snob posts` load, and `snob login --browser` with
+  two-factor finishes, with nothing in the owner's log that follows from the
+  missing sockets, and whether the app then sends its telemetry another
+  way. What goes up `/ws/realtime` is the app's telemetry (impressions, time
+  spent, playback, page views), and all that came down on 2026-11-21 was
+  acks and keepalives; what comes down when a message or a notification
+  arrives is not recorded;
+- which requests a login needs, so that the login window could have a guard:
+  a two-factor login of 2026-11-21 sent, on www.instagram.com,
+  `PolarisCookieMutation`, `useCDSWebLoginMutation`,
+  `TwoStepVerificationRootQuery`, `useTwoFactorLoginValidateCodeMutation`,
+  `CAAFetaSavePasswordInterstitialDialogQuery` and
+  `useIGCreateNoncesMutation`, recorded with every value redacted (`cdp`,
+  `login.rs`); the documents, scripts and hosts it needs, and a login with a
+  challenge or without two-factor, are not listed yet;
+- that the ad-conversion pixels come only from the hosts `guard::PIXELS`
+  names: a script, a style, a font or a picture from another is not paused
+  (`headless/guard.rs`); `cdn.fbsbx.com`, left out, served only pictures of
+  posts, reels and comments in four captures;
+- what `navigator.maxTouchPoints` says in snob's headless tab on a touch
+  screen: the captures' 20 came from a headful browser (`headless/tab.rs`);
+- a profile's tabs, the story and highlight viewers and a post's likers
+  (`posts --tab`, `stories`, `highlights`, `likers`): their `doc_id`s are
+  seeds from the captures of 2026-11-21, where eight of them had moved since
+  2026-11-14 and none between that morning's build and the evening's; the
+  likers dialog's is one click's, and the tagged tab's next page and the
+  standalone viewer were not sent in the evening (`Operation::doc_id`).
+  Where the app keeps them: no document, route definition, navigation or API
+  answer holds one, the bootloader hands out a tab's content module
+  (`PolarisProfile<Tab>TabContent.react`) before its first query, and the
+  recorder keeps no JavaScript body. Also what a moved one answers (the
+  fake's answer for a retired likers query is a model,
+  `IgError::query_not_served`), what the tab of a private account with posts
+  answers (one with none answered its grid and tray empty, without an
+  error), and whether a grid, reels or reposts cursor (`AQHT...`) holds in
+  another session of the browser: the app sends the tab's navigation on
+  every arrival, as snob does before reading on in a new browser
+  (`posts::grid::After`); a tagged cursor is a post's pk, and an empty
+  tagged tab ends on the cursor `"None"`;
+- whether the REST likers (`Rest::Likers`) are still served anywhere: the
+  one click on the evening of 2026-11-21 sent the dialog's query, and snob
+  sends the REST read only without a browser or once where the query is not
+  served (`client/posts.rs`'s `media_likers`); likers of a reel and of a
+  second post are not recorded;
+- what `clips_tab_pinned_user_ids` holds once a reel is pinned to the reels
+  tab: `[]` or null on every reels-tab item of four captures and on a post
+  read alone; in the explore grid, which snob does not read, a list of user
+  pks as `timeline_pinned_user_ids` is. snob does not read it
+  (`posts/grid.rs`);
+- whether a feed or IGTV video served in the reels tab (38 of 52 on the
+  morning of 2026-11-21, none of 67 that evening) is a reel to the reader:
+  snob lists it by its `product_type`, with its `view_count` as its
+  `views`, its `plays` null (`posts/mod.rs`);
+- how the app builds the story gallery's `reel_ids` for a reel the server
+  reports seen: a reel anywhere in the home tray's leading run of reels not
+  seen opens the gallery over that run, in the home document's order when
+  no later tray query was sent, so snob does that and takes the standalone
+  viewer for a reel outside the run (`snob_ig::client::read`,
+  `model::web::tray_ids`). One the client alone held seen (its seen call
+  held by the recorder) opened the gallery over the whole tray (2026-11-21);
+  snob never holds a reel seen and does not send that. A reel the server
+  reports seen, an unseen reel after a seen one, an open after a later tray
+  query, and a muted or live reel are not recorded;
+- what the standalone viewer answers for an account with nothing up, or sent
+  from another page than the account's own (one call recorded, from the
+  profile, with a reel). The gallery's first window holds up to two reels
+  before `initial_reel_id` and three from it (2026-11-21), and is read for
+  the one asked for wherever it sits (`client/ask.rs`'s `in_the_window`);
+- the second page of a thread of replies, never captured: a short REST
+  thread says `has_more_head_child_comments` with a `next_min_child_cursor`
+  (`AQHT...`, 2026-11-21), and snob reads the first page and logs the
+  answer's keys when it says there is more (`RepliesPage::more`); on
+  2026-11-14 three threads handed out fewer replies than they counted and
+  said no more (`posts/comments.rs`). The control that loads more was never
+  clicked;
+- whether a post read alone carries its AI label: the one info answer of
+  2026-11-21 carried no `ai_label_info`, only a top-level
+  `gen_ai_detection_method` that said `NONE` where a grid's label said
+  otherwise, so snob reads `ai_label_info` wherever it comes and keeps a
+  grid's or a tab's where the info read after it carries none
+  (`Media::ai_label`, `posts/mod.rs`);
+- when the profile query's `profile_context_links_with_user_ids` carries a
+  link with neither name nor id: seen with 4 to 6 and with 21 mutual
+  followers and two names, not with 9 and two nor when every mutual is
+  named; snob drops a link with no name and never reads `id`, null on every
+  link (`model/web.rs`);
+- whether `web_profile_info`, read without a browser, flags a default
+  avatar: no capture holds its answer for one, and it is not told by its
+  address as the browser's profile is (`model/web.rs`);
+- **what the desktop app waits for**:
+  - "About this account" is a Bloks screen, not a Relay operation: a POST to
+    `/async/wbloks/fetch/` under the app id
+    `com.bloks.www.ig.about_this_account`, keyed by the account's pk
+    (`params`: `referer_type`, `target_user_id`), and a second app id,
+    `com.bloks.www.ig.about_this_account.former_usernames`, keyed by its
+    `fbid_v2`. Both answer a Bloks tree of interface text in the viewer's
+    language: the date joined as a month and a year, the country or a
+    sentence saying it is not shared, and the former usernames as a count
+    alone, so **the web never gives the former names** and that row can show
+    at most their count. The country and whether it is shown are plain
+    values in the answer's `data[]`, under the keys
+    `IG_ABOUT_THIS_ACCOUNT:about_this_account_country` and
+    `..._country_visibility`, so they can be read without the labels; a
+    verified account's answer of 2026-11-21 had no former-usernames row (no
+    change of name shown, the second app id not called) and a Verified row
+    without a date, which another verified account's had. Reading it needs a
+    registry entry for the one app id (`snob_ig::allowlist` names no
+    `/async/wbloks/fetch/`, and the guard refuses the app's own call) and a
+    reader of the tree by its structure, never its localized labels, that
+    never panics, offered on every front. The app's dialog says "Not read
+    yet" on those three rows until the engine has that read;
+  - the highlights tray offers its 150 by 150 cover alone
+    (`cover_media.cropped_image_version`, again on 2026-11-21), which the
+    app draws cut to 72 by 100: a taller one is an item of the highlight, a
+    request the profile page does not make;
+  - how long a list row's picture address holds: its `oe` says 104 to 108
+    hours after the answer (about 4.4 days; a profile's, a hover card's, a
+    search's and a highlight cover's alike; a reel's video file and every
+    audio track about 1.5 days, a story's or a highlight's video file 1.5
+    days on most and 4.4 on some, for no reason the captures show), and
+    nothing reads it; the CDN refusing at `oe` was never observed, so a
+    stored list older than about four days may ask for dead addresses
+    (`Backend::pictures`);
+  - the web's search reads accounts snob has never read
+    (`PolarisSearchBoxRefetchableQuery`, once typing pauses, answering no
+    `is_private`, relationship or counter), but the box opens from explore
+    with a read of recent searches (`PolarisSearchNullStateQuery`) and a
+    click on a result sends the register-in-recent-searches write, both
+    history calls snob must not send, so a suggestion stays
+    `cache::known_named`'s;
+- keys the fake Instagram sends that captures never showed (`snob-fake-ig`'s
+  drift test lists them): the highlights tray's `node.user.pk` (`{username,
+  id}` alone in every tray call of 2026-11-21), and a story item's
+  `video_versions` in the standalone viewer's answer (one recorded, a
+  picture). Where snob reads one it is optional, so a test may pass on a key
+  the real query never sends. Each leaves the fake once a capture of the
+  case that should carry it (a video story in the standalone viewer) still
+  lacks it.
 
 ## Website
 
@@ -1251,10 +1493,15 @@ the bio, a bar with the view, the layout and the options (open in the
 browser, "About this account", whose three rows are not read yet, and
 copying the username, the profile's link or its ID), the counters that
 open the two lists, the highlights, and three tabs whose posts read on
-as their end nears, laid out with the card above the posts or beside
-them. A list shows what was stored of it at once, with when it was last
-read, and is read again behind it; its rows' small pictures come as they
-are looked at, the usernames of the rows chosen are copied, and a list
+as their end nears (a post Instagram labels for AI, made or edited with
+it or detected, marked "AI info"), laid out with the card above the posts or beside them. A list
+shows what was stored of it at once, with when it was last read, and is
+read again behind it, and says so when Instagram shows only part of it;
+its rows' small pictures come as they
+are looked at, each row marks how it stands with the account in use as
+the walk read it and snob's own writes since left it (Friend on its own
+followers, You follow them on another's, Requested on either, nothing on
+its own following; `state::people::row_mark`), the usernames of the rows chosen are copied, and a list
 can move out to a window of its own.
 
 **A workspace of its own**, with its own `Cargo.lock`: GPUI brings some 500
@@ -1352,7 +1599,9 @@ its version is the release's ("Release and packaging"). GPUI comes through
   post, a highlight and a story are not opened, and nothing is read for
   "About this account". A row of a list on screen shows the small picture
   the cache holds or one downloaded from the CDN at the address its list
-  answered, none in a pause (`Backend::pictures`). Every picture comes
+  answered, none in a pause and none for an account that keeps Instagram's
+  default picture (`filters::no_pfp`), which draws its initial
+  (`Backend::pictures`, `backend::engine::person`). Every picture comes
   from the CDN, fetched through the account's tab
   (`IgClient::download_capped`), so the rows of a list looked at, a stored
   one too, can start its browser; only without a browser does a largest

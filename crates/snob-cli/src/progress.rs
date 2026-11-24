@@ -478,25 +478,22 @@ impl Progress {
 
     /// Under `--progress-json`, where a list came from once the engine has
     /// answered for it: `{"progress": {"event": "served", "list", "from",
-    /// "taken_at", "cooldown_until", "reason"}}`.
-    pub fn served(
-        &self,
-        list: snob_core::model::ListKind,
-        from: &str,
-        taken_at: snob_core::Epoch,
-        cooldown_until: Option<snob_core::Epoch>,
-        reason: snob_core::model::StopReason,
-        own_changes: usize,
-    ) {
+    /// "taken_at", "cooldown_until", "reason"}}`, with `own_changes` when
+    /// some were applied and `limited: true` when Instagram said it shows
+    /// only part of the list.
+    pub fn served(&self, served: &snob_engine::host::Served<'_>) {
         let mut said = serde_json::json!({
-            "list": list.as_str(),
-            "from": from,
-            "taken_at": taken_at,
-            "cooldown_until": cooldown_until,
-            "reason": reason.as_str(),
+            "list": served.list.as_str(),
+            "from": served.from,
+            "taken_at": served.taken_at,
+            "cooldown_until": served.cooldown_until,
+            "reason": served.reason.as_str(),
         });
-        if own_changes > 0 {
-            said["own_changes"] = serde_json::json!(own_changes);
+        if served.own_changes > 0 {
+            said["own_changes"] = serde_json::json!(served.own_changes);
+        }
+        if served.limited.is_some() {
+            said["limited"] = serde_json::json!(true);
         }
         self.tell("served", |_| {}, said);
     }

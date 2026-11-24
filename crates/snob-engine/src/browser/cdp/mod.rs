@@ -28,22 +28,42 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long to wait for someone to finish logging in.
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// Gap between cookie checks, while the login is young.
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
-
-/// Gap between cookie checks once the login has been going a while.
-const POLL_INTERVAL_SETTLED: Duration = Duration::from_secs(5);
-
-/// How long the quick interval lasts before the settled one takes over.
-const POLL_QUICKLY_FOR: Duration = Duration::from_secs(30);
+/// Gap between cookie checks, however long the login has gone: the window
+/// has no guard, and closes a check after the session is seen, at most two
+/// gaps (0.5 s) after it was set. The app's first ad-conversion pixel left
+/// 1.24 s after the answer that set the session (capture of 2026-11-21;
+/// about 1.1 s on 2026-11-13). A check asks the browser and sends nothing.
+const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Gap between looks at the pipe while waiting for the browser to come up.
 const POLL_FOR_READY: Duration = Duration::from_millis(100);
 
-/// Every host the browser is kept from resolving, as a pattern of
+/// Every host the browser is kept from resolving, as patterns of
 /// `--host-resolver-rules`, where `*` is any run of characters: Instagram's
-/// realtime host and anything else named like it.
-const REALTIME_HOSTS: &str = "*edge-chat*";
+/// realtime hosts and anything else named like them. `edge-chat` carries
+/// the chat; `gateway.instagram.com` the app's four other sockets
+/// (`/ws/realtime`, `/ws/rpsignaling`, `/ws/lightspeed`,
+/// `/ws/streamcontroller`), opened on every signed-in document. What goes
+/// up `/ws/realtime` is the app's telemetry: about 5 MB in 1,929 frames over
+/// some seventeen minutes, those that read as text naming impressions, time
+/// spent and playback, against 26 KB of nothing that was content coming
+/// down (the evening capture of 2026-11-21, which kept the frames; 5.4 MB
+/// up in under fourteen minutes that morning, 3.57 MB in under five on
+/// 2026-11-13). **Keeping it from resolving keeps those reports of what was
+/// seen from leaving**, the rule `no_seen.rs` holds for snob's own calls.
+/// `gateway.*` rather than the one name, so a test can stand
+/// `gateway.localhost` for it.
+const REALTIME_HOSTS: [&str; 2] = ["*edge-chat*", "gateway.*"];
+
+/// The `--host-resolver-rules` switch that keeps [`REALTIME_HOSTS`] from
+/// resolving.
+fn realtime_rules() -> String {
+    let rules: Vec<String> = REALTIME_HOSTS
+        .iter()
+        .map(|host| format!("MAP {host} ~NOTFOUND"))
+        .collect();
+    format!("--host-resolver-rules={}", rules.join(","))
+}
 
 /// How long an ordinary browser command may take before the call gives up.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(20);
@@ -163,15 +183,17 @@ fn launch_in(
         // holds, a password typed into the login window included, can be
         // uploaded from it.
         "--disable-sync".to_string(),
-        // **Instagram's realtime host does not resolve.** The app keeps a
-        // socket to it (MQTT over a WebSocket to `edge-chat.instagram.com`)
-        // that can publish presence and receipts, and the tab's guard never
-        // sees a WebSocket: `Fetch` does not pause its handshake and
-        // `Network.setBlockedURLs` does not refuse it. Measured in November
-        // 2026 on Chrome 156, a page's and a worker's both reached the site
-        // without this, and neither does with it (`headless`'s
+        // **Instagram's realtime hosts do not resolve**, in the login window
+        // as in the tab. The app keeps sockets to them (MQTT over a
+        // WebSocket to `edge-chat.instagram.com`, and the four of
+        // `gateway.instagram.com`) that can publish presence and receipts,
+        // and the tab's guard never sees a WebSocket: `Fetch` does not pause
+        // its handshake and `Network.setBlockedURLs` does not refuse it.
+        // Measured in November 2026 on Chrome 156, a page's and a worker's
+        // both reached the site without this, and neither does with it
+        // (`headless`'s
         // `the_realtime_host_is_out_of_reach_of_the_tab_and_its_workers`).
-        format!("--host-resolver-rules=MAP {REALTIME_HOSTS} ~NOTFOUND"),
+        realtime_rules(),
     ];
     arguments.extend(flags.iter().cloned());
     arguments.push(start_at.to_string());
@@ -621,17 +643,26 @@ fn collect_where(cookies: &[Value], ours: impl Fn(&str) -> bool) -> Option<Brows
     (!found.sessionid.is_empty()).then_some(found)
 }
 
-/// Waits for the login to happen, checking every couple of seconds.
+/// Waits for the login to happen, checking every [`POLL_INTERVAL`]. Once a
+/// session shows, the cookies are read once more a check later, so a set the
+/// login was still writing is taken whole; that read sends nothing either.
 pub async fn wait_for_login(cdp: &Cdp, cancel: &CancelToken) -> Result<BrowserCookies> {
-    let started = tokio::time::Instant::now();
-    let deadline = started + LOGIN_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + LOGIN_TIMEOUT;
 
     loop {
         if cancel.is_canceled() {
             bail!("canceled");
         }
         match cdp.instagram_cookies().await {
-            Ok(Some(cookies)) => return Ok(cookies),
+            Ok(Some(seen)) => {
+                if cancel.sleep_or_cancel(POLL_INTERVAL).await {
+                    bail!("canceled");
+                }
+                return Ok(match cdp.instagram_cookies().await {
+                    Ok(Some(settled)) => settled,
+                    _ => seen,
+                });
+            }
             Ok(None) => {}
             // It answered once, to whoever saw no session in it, so leaving
             // now is the person closing it and not a profile held elsewhere.
@@ -641,21 +672,9 @@ pub async fn wait_for_login(cdp: &Cdp, cancel: &CancelToken) -> Result<BrowserCo
         if tokio::time::Instant::now() >= deadline {
             return Err(NobodyLoggedIn.into());
         }
-        if cancel
-            .sleep_or_cancel(poll_interval(started.elapsed()))
-            .await
-        {
+        if cancel.sleep_or_cancel(POLL_INTERVAL).await {
             bail!("canceled");
         }
-    }
-}
-
-/// Which of the two intervals applies, given how long the login has run.
-fn poll_interval(elapsed: Duration) -> Duration {
-    if elapsed < POLL_QUICKLY_FOR {
-        POLL_INTERVAL
-    } else {
-        POLL_INTERVAL_SETTLED
     }
 }
 
@@ -720,21 +739,14 @@ mod tests {
         assert!(!without_saved_passwords(&mut json!([])));
     }
 
-    /// The first half minute polls quickly; after that, at a pace a person
-    /// finding their phone will not notice.
+    /// Both realtime hosts are kept from resolving in one switch: a second
+    /// `--host-resolver-rules` would replace the first.
     #[test]
-    fn the_poll_slows_down_once_the_login_has_been_going_a_while() {
-        assert_eq!(poll_interval(Duration::ZERO), POLL_INTERVAL);
-        assert_eq!(poll_interval(Duration::from_secs(29)), POLL_INTERVAL);
+    fn every_realtime_host_is_kept_from_resolving_in_one_switch() {
         assert_eq!(
-            poll_interval(Duration::from_secs(30)),
-            POLL_INTERVAL_SETTLED
+            realtime_rules(),
+            "--host-resolver-rules=MAP *edge-chat* ~NOTFOUND,MAP gateway.* ~NOTFOUND"
         );
-        assert_eq!(
-            poll_interval(Duration::from_secs(500)),
-            POLL_INTERVAL_SETTLED
-        );
-        assert!(POLL_INTERVAL < POLL_INTERVAL_SETTLED);
     }
 
     /// A second `snob login --browser` hands its command line to the instance

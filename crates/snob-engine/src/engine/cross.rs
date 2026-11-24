@@ -3,7 +3,8 @@
 //! whole one crossed**, then the two crossed by pk. What `unfollowers`,
 //! `fans` and `friends` print and the app's lists of them show; and a scan,
 //! both lists whole and their five counts, as `scan` prints and the app's
-//! home shows.
+//! home shows. A crossing's rows are its base list's, so they stand as the
+//! base list says.
 
 use anyhow::Result;
 use snob_core::model::{ListKind, User};

@@ -453,6 +453,7 @@ profile-video = Video
 profile-reel = Reel
 profile-carousel = Carousel of { $count }
 profile-pinned = pinned
+profile-ai-label = AI info
 profile-likes = { $count } likes
 profile-comments = { $count } comments
 profile-no-caption = No caption
@@ -462,6 +463,8 @@ people-following-title = Accounts { $account } follows
 people-reading = Reading… { $count } so far
 people-reading-of = Reading… { $count } of { $total }
 people-not-whole = The list was not read to its end.
+people-limited = Instagram shows only part of this list ({ $total } declared), so it was not read to its end.
+people-limited-unknown = Instagram shows only part of this list, so it was not read to its end.
 people-detach = Open in another window
 people-list = Accounts
 people-open = Open the profile of @{ $username }
@@ -602,6 +605,8 @@ people-copied = { $count } usernames copied
 people-copied-one = { $count } username copied
 people-cancel = Cancel
 people-choose = Select @{ $username }
+people-you-follow = You follow them
+people-requested = Requested
 
 ## Automations: the list, an automation's page and its runs, and the editor.
 
@@ -635,6 +640,7 @@ run-said-renamed = { $count } now go by another name.
 run-said-renamed-one = { $count } now goes by another name.
 run-said-nothing-stored = { $whose }: nothing has been read yet.
 run-said-refused = { $whose }: nothing could be looked at this time.
+run-said-limited = { $list } · { $whose }: Instagram shows only part of this list, so it was not compared.
 run-said-posts-baseline = Posts · { $whose }: first look. The next run is the first that can tell what is new.
 run-said-posts-none = Posts · { $whose }: nothing new since the last report.
 run-said-posts-new = Posts · { $whose }: { $count } new.
@@ -645,6 +651,7 @@ run-said-posts-incomplete = Only the newest posts were read: an older one may ha
 run-said-saved = { $count } files saved.
 run-said-saved-one = { $count } file saved.
 run-said-failed = Part of the run: { $outcome }.
+run-said-failed-limited = Part of the run: Instagram shows only part of a list it needed whole.
 run-said-cannot-run = It could not run: something in its steps keeps it from running. Edit it to see what.
 # The names suggested under an action's username, from the accounts the
 # account in use already knows. `$username` is what was typed.

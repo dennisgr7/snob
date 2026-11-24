@@ -50,7 +50,8 @@ const FORM: &str = "application/x-www-form-urlencoded";
 pub enum Ask {
     /// Who the tab's document was served to. Nothing is sent.
     Viewer,
-    /// The reels of the home document's stories tray. Nothing is sent.
+    /// The reels the story gallery opens over, of the home document's
+    /// stories tray (`model::web::tray_ids`). Nothing is sent.
     Tray,
     /// The pk behind a name: the route definitions, or the profile document
     /// when the app has made no route call to copy.
@@ -198,9 +199,12 @@ pub fn build_call(
 }
 
 /// `call`, made from `path`, the page the tab is on, when it is a read the app
-/// prefetches from whichever page it is on (a profile, a hover card, a story
-/// tray): that page's address is then the `Referer` and its route the
-/// `__crn`. Everything else, a write above all, is left as asked.
+/// prefetches from whichever page it is on (a profile, a hover card): that
+/// page's address is then the `Referer` and its route the `__crn`.
+/// Everything else, a write above all, is left as asked: the story viewers'
+/// reads among them, which the app sends from the page whose ring was
+/// clicked, the gallery from the home page alone (every call of the captures
+/// of 2026-11-13, 2026-11-14 and 2026-11-21).
 pub fn made_from(call: &Call, path: &str) -> Call {
     let prefetched = matches!(
         &call.ask,
@@ -209,8 +213,7 @@ pub fn made_from(call: &Call, path: &str) -> Call {
                 | Operation::HoverCard
                 | Operation::HighlightsTray
                 | Operation::NoteBubble
-                | Operation::SchoolPartnerBadge
-                | Operation::ReelGallery,
+                | Operation::SchoolPartnerBadge,
             ..
         }
     );
@@ -384,6 +387,12 @@ pub struct AppCalls {
     /// Instagram makes of a call without it is not known (AGENTS.md, "Open
     /// questions").
     entry_nonce: Option<String>,
+    /// `X-IG-Max-Touch-Points`: the page's `navigator.maxTouchPoints`, on
+    /// every REST and Relay call of the app's and on its route calls
+    /// (`/ajax/navigation` and the route definitions; 760 of 760 in the
+    /// capture of 2026-11-21). The bootloader and the beacons (`/ajax/bz`,
+    /// `/ajax/qm`) send none.
+    touch_points: Option<String>,
 }
 
 /// Eight characters on every call of the capture of 2026-11-13.
@@ -454,6 +463,12 @@ impl AppCalls {
         }
         let carries_the_relay_token =
             matches!(path, "/api/graphql" | "/graphql/query") || path.starts_with("/ajax/");
+        if (path.starts_with("/api/") || path == "/graphql/query" || path.starts_with("/ajax/"))
+            && let Some(points) =
+                header("x-ig-max-touch-points").and_then(crate::page_values::touch_points)
+        {
+            self.touch_points = Some(points.to_string());
+        }
         if carries_the_relay_token && let Some(dtsg) = field("fb_dtsg") {
             self.dtsg = Some(Secret::new(dtsg.clone()));
         }
@@ -537,11 +552,15 @@ impl AppCalls {
 
     /// The token the app's REST POSTs on this document carried.
     ///
-    /// **Not the page's Relay token, and not known to be any value the
-    /// document shows**: in the capture of 2026-10-01 every REST POST carried
-    /// one `jazoest` across three document loads while the Relay calls'
-    /// changed with each. So it is taken only from the app's own REST POSTs,
-    /// and a call that needs it is not built until the app has sent one.
+    /// **Taken only from the app's own REST POSTs**, and a call that needs
+    /// it is not built until the app has sent one, which its call to
+    /// `ig_sso_users` after each signed-in document is. In the capture of
+    /// 2026-10-01 every REST POST carried one `jazoest` across three document
+    /// loads while the Relay calls' changed with each; in the evening capture
+    /// of 2026-11-21, 384 of 386 POSTs carrying a `jazoest` and no Relay name
+    /// carried the Relay calls' of the same document, over ten documents. A
+    /// `jazoest` is a checksum, so that is agreement, not proof that the two
+    /// tokens are one; the token is still not read from the document.
     pub fn rest_token_sent(&self) -> Option<&str> {
         self.rest_token.as_ref().map(Secret::expose)
     }
@@ -556,6 +575,10 @@ impl AppCalls {
 
     pub fn entry_nonce(&self) -> Option<&str> {
         self.entry_nonce.as_deref()
+    }
+
+    pub fn touch_points(&self) -> Option<&str> {
+        self.touch_points.as_deref()
     }
 
     /// Whether the app has made a route call on this document, whose envelope
@@ -678,6 +701,14 @@ impl<'a> Context<'a> {
         self.app.asbd_id().unwrap_or(ASBD_ID)
     }
 
+    /// What the app's calls on the document said of the page's touch points,
+    /// else what the page says; neither known, the header is left out.
+    fn touch_points(&self) -> Option<&str> {
+        self.app
+            .touch_points()
+            .or(self.page.touch_points.as_deref())
+    }
+
     pub fn rest_get(&self, read: Rest, query: &[(&str, &str)], referrer: &str) -> Built {
         Built {
             method: Method::Get,
@@ -701,7 +732,9 @@ impl<'a> Context<'a> {
         if let Some(session) = self.page.web_session.as_deref() {
             headers.push(("X-Web-Session-ID", session));
         }
-        headers.push(("X-IG-Max-Touch-Points", "0"));
+        if let Some(points) = self.touch_points() {
+            headers.push(("X-IG-Max-Touch-Points", points));
+        }
         owned(&headers)
     }
 
@@ -798,9 +831,11 @@ impl<'a> Context<'a> {
             ("X-CSRFToken", self.csrf()),
             ("X-IG-App-ID", self.app_id()),
             ("X-ASBD-ID", self.asbd_id()),
-            ("X-IG-Max-Touch-Points", "0"),
-            ("Content-Type", FORM),
         ];
+        if let Some(points) = self.touch_points() {
+            headers.push(("X-IG-Max-Touch-Points", points));
+        }
+        headers.push(("Content-Type", FORM));
         if let Some((root_field, bloks)) = xdt {
             headers.extend([
                 ("X-Root-Field-Name", root_field),
@@ -886,12 +921,11 @@ impl<'a> Context<'a> {
         if let Some(flows) = flows.as_deref() {
             headers.push(("X-FB-QPL-Active-Flows", flows));
         }
-        headers.extend([
-            ("X-IG-D", "www"),
-            ("X-ASBD-ID", self.asbd_id()),
-            ("X-IG-Max-Touch-Points", "0"),
-            ("Content-Type", FORM),
-        ]);
+        headers.extend([("X-IG-D", "www"), ("X-ASBD-ID", self.asbd_id())]);
+        if let Some(points) = self.touch_points() {
+            headers.push(("X-IG-Max-Touch-Points", points));
+        }
+        headers.push(("Content-Type", FORM));
         if let Some(nonce) = self.app.entry_nonce() {
             headers.push(("X-FB-Entry-Nonce", nonce));
         }
@@ -989,7 +1023,9 @@ pub fn profile_variables(pk: Pk) -> String {
 }
 
 /// The variables of the app's story and highlight viewers: `reel` opened over
-/// `reel_ids`, a window of three after and two before.
+/// `reel_ids`, a window of three after and two before (every gallery and
+/// highlights page call of the captures of 2026-11-13, 2026-11-14 and
+/// 2026-11-21).
 pub fn reel_variables(reel: &str, reel_ids: &[String]) -> String {
     format!(
         concat!(
@@ -1001,6 +1037,18 @@ pub fn reel_variables(reel: &str, reel_ids: &[String]) -> String {
     )
 }
 
+/// The variables of the app's story viewer opened on `reel` alone, from its
+/// profile's ring (the one call of the capture of 2026-11-21).
+pub fn standalone_variables(reel: &str) -> String {
+    format!(
+        concat!(
+            r#"{{"reel_ids_arr":[{}],"#,
+            r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}}"#
+        ),
+        serde_json::Value::from(reel),
+    )
+}
+
 /// The `data` of both of the grid's queries (captures of 2026-10-01).
 const POSTS_DATA: &str = concat!(
     r#"{"count":12,"include_reel_media_seen_timestamp":true,"#,
@@ -1008,12 +1056,14 @@ const POSTS_DATA: &str = concat!(
     r#""latest_reel_media":true}"#
 );
 
-/// The five flags that close both of the grid's queries, as every grid call
-/// of the capture of 2026-11-13 sent them (three on 2026-10-01).
+/// The six flags that close both of the grid's queries, as every grid call
+/// of the capture of 2026-11-21 sent them (14 of 14; five on 2026-11-13 and
+/// 2026-11-14, three on 2026-10-01).
 const POSTS_FLAGS: &str = concat!(
     r#""__relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider":true,"#,
     r#""__relay_internal__pv__PolarisShortDramaEnabledrelayprovider":true,"#,
     r#""__relay_internal__pv__PolarisSEOIsCrawlerrelayprovider":false,"#,
+    r#""__relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider":false,"#,
     r#""__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider":false,"#,
     r#""__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider":false"#
 );
@@ -1040,15 +1090,19 @@ pub fn posts_page_variables(username: &str, after: &str) -> String {
     )
 }
 
-/// The flags that close the tabs' queries (captures of 2026-11-13 and
-/// 2026-11-14, every call).
+/// The flags that close the tabs' queries (captures of 2026-11-13,
+/// 2026-11-14 and 2026-11-21, every call): the grid's sixth is not among
+/// them.
 const SHORT_DRAMA: &str = r#""__relay_internal__pv__PolarisShortDramaEnabledrelayprovider":true"#;
 const SEO_CRAWLER: &str = r#""__relay_internal__pv__PolarisSEOIsCrawlerrelayprovider":false"#;
 
-/// **Three**, as all seven next pages of the capture of 2026-11-14 asked
-/// (five in the six of 2026-11-13, another build): the fewer, so the slower
-/// read. The first page asks for twelve either way.
-const REELS_PER_NEXT_PAGE: u32 = 3;
+/// **Five**, as all eleven next pages of the evening capture of 2026-11-21
+/// asked (build 1055747125, each answered with five), and the six of
+/// 2026-11-13 and the eight of the morning of 2026-11-21: three is a shape
+/// only the build of 2026-11-14 sent (seven of seven), and would cost some
+/// 1.7 times the pages for the same reels. The first page asks for twelve
+/// either way.
+const REELS_PER_NEXT_PAGE: u32 = 5;
 
 fn reels_data(pk: Pk) -> String {
     format!(r#"{{"include_feed_video":true,"page_size":12,"target_user_id":"{pk}"}}"#)
@@ -1096,6 +1150,12 @@ pub fn reposts_page_variables(pk: Pk, max_id: &str) -> String {
         r#"{{"max_id":{},"id":"{pk}",{SHORT_DRAMA},{SEO_CRAWLER}}}"#,
         serde_json::Value::from(max_id)
     )
+}
+
+/// A post's likers, as the dialog asked them on the evening of 2026-11-21:
+/// the post's pk as text, and the rings flag.
+pub fn likers_variables(media: crate::shortcode::MediaPk) -> String {
+    format!(r#"{{"media_id":"{media}","show_story_rings":true}}"#)
 }
 
 /// `template`, a JSON object the app sent, with the values of `keys` replaced
@@ -1292,6 +1352,7 @@ pub(crate) mod fixtures {
             session_dtsg: Some(Secret::new("session:token")),
             bloks_version: Some("0123456789abcdef".repeat(4)),
             web_session: Some("abc123:def456:ghi789".into()),
+            touch_points: Some("10".into()),
             signed_out: false,
         }
     }
@@ -1368,7 +1429,7 @@ mod tests {
                 ("X-IG-WWW-Claim", "0"),
                 ("X-Requested-With", "XMLHttpRequest"),
                 ("X-Web-Session-ID", "abc123:def456:ghi789"),
-                ("X-IG-Max-Touch-Points", "0"),
+                ("X-IG-Max-Touch-Points", "10"),
             ])
         );
         assert_eq!(built.referrer, "/someone/");
@@ -1465,7 +1526,7 @@ mod tests {
                 ("X-CSRFToken", "csrfTokenBBBBBBBBBBBBBBBBBBBBBBB"),
                 ("X-IG-App-ID", "936619743392459"),
                 ("X-ASBD-ID", "359341"),
-                ("X-IG-Max-Touch-Points", "0"),
+                ("X-IG-Max-Touch-Points", "10"),
                 ("Content-Type", "application/x-www-form-urlencoded"),
             ])
         );
@@ -1491,8 +1552,12 @@ mod tests {
         assert_eq!(built.form.unwrap().len(), 28);
     }
 
+    /// The story and highlight viewers' reads went to `/api/graphql` by the
+    /// capture of 2026-11-21 (5 calls of 5, and the standalone reel's one):
+    /// the headers of any Relay read, with no root field and no Bloks
+    /// version.
     #[test]
-    fn a_query_on_graphql_query_names_its_root_field_and_the_bloks_version() {
+    fn the_viewers_reads_are_relay_reads_with_no_root_field_or_bloks_version() {
         let (page, mut app) = (page(), app());
         let mut context = context(&page, &mut app);
         let variables = r#"{"initial_reel_id":"2345678901"}"#;
@@ -1502,22 +1567,12 @@ mod tests {
         let graphql = context
             .relay(Operation::HoverCard, variables, None, "/", None)
             .unwrap();
-        assert_eq!(query.target(), "/graphql/query");
+        assert_eq!(query.target(), "/api/graphql");
         assert_eq!(graphql.target(), "/api/graphql");
-        assert_eq!(
-            query.header("x-root-field-name"),
-            Some("xdt_api__v1__feed__reels_media__connection")
-        );
-        assert_eq!(
-            query.header("x-bloks-version-id"),
-            Some("0123456789abcdef".repeat(4).as_str())
-        );
-        assert_eq!(graphql.header("x-root-field-name"), None);
         let names = |built: &Built| -> Vec<String> {
             built.headers.iter().map(|(n, _)| n.clone()).collect()
         };
-        assert_eq!(names(&query)[..graphql.headers.len()], names(&graphql)[..]);
-        assert_eq!(query.headers.len(), graphql.headers.len() + 2);
+        assert_eq!(names(&query), names(&graphql));
 
         // The same form, but for the operation and the counter each call
         // takes.
@@ -1529,13 +1584,24 @@ mod tests {
             form
         };
         assert_eq!(shared(&query), shared(&graphql));
-        assert_eq!(query.field("doc_id"), Some("29088280257466613"));
+        assert_eq!(query.field("doc_id"), Some("30276333305287704"));
         assert_eq!(
             query.field("fb_api_req_friendly_name"),
             Some("PolarisStoriesV3ReelPageGalleryQuery")
         );
         assert_eq!(query.field("__req"), Some("e"));
         assert_eq!(graphql.field("__req"), Some("f"));
+        for operation in [
+            Operation::HighlightsPage,
+            Operation::ReelGalleryPage,
+            Operation::ReelStandalone,
+        ] {
+            let built = context
+                .relay(operation, variables, None, "/", None)
+                .unwrap();
+            assert_eq!(built.target(), "/api/graphql", "{operation:?}");
+            assert_eq!(names(&built), names(&graphql), "{operation:?}");
+        }
     }
 
     /// In base 36, continuing after the highest `__req` the app has sent on
@@ -1579,7 +1645,7 @@ mod tests {
     #[test]
     fn a_relay_call_the_page_cannot_fill_is_not_built() {
         type Remove = fn(&mut PageValues, &mut AppCalls);
-        let cases: [(Remove, &str); 8] = [
+        let cases: [(Remove, &str); 7] = [
             (|p, _| p.viewer = None, "the viewer"),
             (|p, _| p.site = None, "SiteData"),
             (|p, _| p.lsd = None, "LSD"),
@@ -1590,7 +1656,6 @@ mod tests {
                 |_, a| a.dtsg = Some("another:token".into()),
                 "a Relay token the app sent",
             ),
-            (|p, _| p.bloks_version = None, "the Bloks version"),
         ];
         for (remove, what) in cases {
             let (mut page, mut app) = (page(), app());
@@ -1601,6 +1666,47 @@ mod tests {
             assert_eq!(built.unwrap_err(), Missing(what));
             assert_eq!(app.next_req, before, "{what}");
         }
+        // Only `/graphql/query` takes the Bloks version, and no read of the
+        // registry's goes there since the capture of 2026-11-21.
+        let (mut page, mut app) = (page(), app());
+        page.bloks_version = None;
+        let built = context(&page, &mut app).relay(Operation::ReelGallery, BY_PK, None, "/", None);
+        assert!(built.is_ok(), "{built:?}");
+    }
+
+    /// A read sent to `/graphql/query`, where none goes since 2026-11-21,
+    /// names its root field and the page's Bloks version, and without the
+    /// version it is not built.
+    #[test]
+    fn a_read_on_graphql_query_names_its_root_field_and_the_bloks_version() {
+        let operation = Operation::ReelGallery;
+        crate::allowlist::ON_QUERY.set(Some(operation));
+        let (page, mut app) = (page(), app());
+        let built = context(&page, &mut app)
+            .relay(operation, BY_PK, None, "/", None)
+            .unwrap();
+        assert_eq!(built.target(), "/graphql/query");
+        assert_eq!(
+            built.header("x-root-field-name"),
+            Some(operation.root_field())
+        );
+        let bloks = page.bloks_version.clone();
+        assert!(bloks.is_some());
+        assert_eq!(built.header("x-bloks-version-id"), bloks.as_deref());
+
+        let (mut page, mut app) = (self::page(), self::app());
+        page.bloks_version = None;
+        let before = app.next_req;
+        let built = context(&page, &mut app).relay(operation, BY_PK, None, "/", None);
+        assert_eq!(built.unwrap_err(), Missing("the Bloks version"));
+        assert_eq!(app.next_req, before);
+        crate::allowlist::ON_QUERY.set(None);
+
+        let (page, mut app) = (self::page(), self::app());
+        let built = context(&page, &mut app)
+            .relay(operation, BY_PK, None, "/", None)
+            .unwrap();
+        assert_eq!(built.header("x-root-field-name"), None);
     }
 
     /// The gaps only the app's calls fill are the ones worth waiting for;
@@ -1726,7 +1832,7 @@ mod tests {
                 ("X-FB-LSD", "lsdTokenAAAAAAAAAAAAAA"),
                 ("X-IG-D", "www"),
                 ("X-ASBD-ID", "359341"),
-                ("X-IG-Max-Touch-Points", "0"),
+                ("X-IG-Max-Touch-Points", "10"),
                 ("Content-Type", "application/x-www-form-urlencoded"),
             ])
         );
@@ -2274,6 +2380,55 @@ mod tests {
         )
         .unwrap();
         assert_eq!(variables_of(&request), r#"{"userID":"2345678901"}"#);
+
+        // The standalone reel, byte for byte the capture of 2026-11-21's,
+        // takes the app's flag the same way.
+        let ours = standalone_variables("2345678901");
+        assert_eq!(
+            ours,
+            concat!(
+                r#"{"reel_ids_arr":["2345678901"],"#,
+                r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}"#
+            )
+        );
+        let theirs = concat!(
+            r#"{"reel_ids_arr":["1"],"#,
+            r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":false}"#
+        );
+        let request = build_call(
+            &call(query(Operation::ReelStandalone, &ours)),
+            &page,
+            &mut app,
+            VIEWER,
+            &Seen {
+                variables: Some(theirs),
+                doc_id: None,
+                rest_token: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            variables_of(&request),
+            concat!(
+                r#"{"reel_ids_arr":["2345678901"],"#,
+                r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":false}"#
+            )
+        );
+    }
+
+    /// The story viewers' reads keep the page they were asked from, wherever
+    /// the tab is: the app sends the gallery from the home page and the
+    /// standalone reel from the profile whose ring was clicked. A profile's
+    /// own query is made from where the tab is.
+    #[test]
+    fn the_story_viewers_reads_keep_the_page_they_were_asked_from() {
+        let mut gallery = call(query(Operation::ReelGallery, BY_PK));
+        gallery.referrer = "/".into();
+        assert_eq!(made_from(&gallery, "/someone/").referrer, "/");
+        let standalone = call(query(Operation::ReelStandalone, BY_PK));
+        assert_eq!(made_from(&standalone, "/").referrer, "/someone/");
+        let profile = call(query(PROFILE, BY_PK));
+        assert_eq!(made_from(&profile, "/").referrer, "/");
     }
 
     /// A read names the route of the page it is made from, `__crn`, the one
@@ -2458,6 +2613,46 @@ mod tests {
         assert_eq!(rest.header("x-asbd-id"), Some(ASBD_ID));
     }
 
+    /// `X-IG-Max-Touch-Points` is what the app's calls on the document said,
+    /// else what the page says, on every family; with neither known it is
+    /// left out, never made up. Only a count is taken.
+    #[test]
+    fn the_touch_points_are_the_apps_else_the_pages_and_never_made_up() {
+        let built = |page: &PageValues, app: &mut AppCalls| {
+            let mut context = context(page, app);
+            [
+                context.rest_get(Rest::Following(Pk::new(2_345_678_901)), &[], "/"),
+                context.relay(PROFILE, BY_PK, None, "/", None).unwrap(),
+                context.bulk_route_definitions(&["/a/"], "/").unwrap(),
+                context
+                    .show_many(&[Pk::new(7)], "/a/", Some("rest:token"))
+                    .unwrap(),
+            ]
+        };
+        let points = |value: &str| vec![("X-IG-Max-Touch-Points".to_string(), value.to_string())];
+        let mut page = page();
+
+        let mut app = self::app();
+        app.saw_with("/api/graphql", APP_RELAY, &points("20"));
+        for call in built(&page, &mut app) {
+            assert_eq!(call.header("x-ig-max-touch-points"), Some("20"), "{call:?}");
+        }
+
+        let mut app = self::app();
+        app.saw_with("/api/graphql", APP_RELAY, &points("twenty"));
+        app.saw_with("/api/graphql", APP_RELAY, &points("1000"));
+        app.saw_with("/web/elsewhere/", "a=b", &points("5"));
+        for call in built(&page, &mut app) {
+            assert_eq!(call.header("x-ig-max-touch-points"), Some("10"), "{call:?}");
+        }
+
+        page.touch_points = None;
+        let mut app = self::app();
+        for call in built(&page, &mut app) {
+            assert_eq!(call.header("x-ig-max-touch-points"), None, "{call:?}");
+        }
+    }
+
     /// `X-FB-Entry-Nonce` is the app's own: absent until one of its Relay or
     /// Comet calls carried it, then on every Relay and route call built on
     /// that document, and taken only in the shape the app's had.
@@ -2550,22 +2745,19 @@ mod tests {
             Some(PROFILE)
         );
         assert_eq!(app.doc_id_sent(PROFILE), Some(moved));
-        // Where the operation is sent on /graphql/query the app names it.
+        // The gallery's call on its old endpoint, its root field named,
+        // vouches for nothing; on /api/graphql, naming none, it does.
         let gallery = Operation::ReelGallery;
         let theirs = form(gallery.friendly_name(), moved, r#"{"initial_reel_id":"1"}"#);
-        app.saw_with("/graphql/query", &theirs, &[]);
-        assert_eq!(app.doc_id_sent(gallery), None, "no root field named");
-        let root = vec![(
-            "X-Root-Field-Name".to_string(),
-            "something_else".to_string(),
-        )];
-        app.saw_with("/graphql/query", &theirs, &root);
-        assert_eq!(app.doc_id_sent(gallery), None, "another root field");
         let root = vec![(
             "X-Root-Field-Name".to_string(),
             gallery.root_field().to_string(),
         )];
         app.saw_with("/graphql/query", &theirs, &root);
+        assert_eq!(app.doc_id_sent(gallery), None, "the old endpoint");
+        app.saw_with("/api/graphql", &theirs, &root);
+        assert_eq!(app.doc_id_sent(gallery), None, "a root field named");
+        app.saw_with("/api/graphql", &theirs, &[]);
         assert_eq!(app.doc_id_sent(gallery), Some(moved));
         // The variables must carry what the operation asks by; a number
         // that is not one; a write; an endpoint that is not the operation's.
@@ -2825,7 +3017,7 @@ mod tests {
                 ("X-IG-WWW-Claim", "0"),
                 ("X-Requested-With", "XMLHttpRequest"),
                 ("X-Web-Session-ID", "abc123:def456:ghi789"),
-                ("X-IG-Max-Touch-Points", "0"),
+                ("X-IG-Max-Touch-Points", "10"),
                 ("X-Instagram-AJAX", "1000000001"),
                 ("Content-Type", "application/x-www-form-urlencoded"),
             ])
@@ -2939,7 +3131,7 @@ mod tests {
         );
         assert_eq!(
             reels_page_variables(pk, "AQHT\"x"),
-            format!(r#"{{"after":"AQHT\"x","data":{data},"first":3,"id":"2345678901",{drama}}}"#)
+            format!(r#"{{"after":"AQHT\"x","data":{data},"first":5,"id":"2345678901",{drama}}}"#)
         );
         assert_eq!(
             tagged_variables(pk),
@@ -3009,7 +3201,7 @@ mod tests {
         assert_eq!(opened.referrer, "/someone/tagged/");
     }
 
-    /// The grid's variables are the capture's (2026-11-13), key for key and
+    /// The grid's variables are the capture's (2026-11-21), key for key and
     /// in their order, with only the name and the cursor made snob's.
     #[test]
     fn the_grids_variables_are_the_apps() {
@@ -3022,6 +3214,7 @@ mod tests {
                 r#""__relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider":true,"#,
                 r#""__relay_internal__pv__PolarisShortDramaEnabledrelayprovider":true,"#,
                 r#""__relay_internal__pv__PolarisSEOIsCrawlerrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider":false,"#,
                 r#""__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider":false,"#,
                 r#""__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider":false}"#
             )
@@ -3036,7 +3229,7 @@ mod tests {
             .unwrap()
             .0;
         assert_eq!(
-            keys[..8],
+            keys,
             [
                 "after",
                 "before",
@@ -3045,7 +3238,12 @@ mod tests {
                 "include_multi_captions",
                 "last",
                 "username",
-                "__relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider"
+                "__relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider",
+                "__relay_internal__pv__PolarisShortDramaEnabledrelayprovider",
+                "__relay_internal__pv__PolarisSEOIsCrawlerrelayprovider",
+                "__relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider",
+                "__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider",
+                "__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider"
             ]
         );
     }

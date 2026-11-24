@@ -312,7 +312,14 @@ impl IgClient {
     /// `count` ([`crate::pace::ACCOUNTS_PER_PAGE`]), then the cursor, then
     /// `search_surface` on followers alone (the order of the capture's 36
     /// later pages). From the browser it is followed by the app's `show_many`
-    /// ([`Self::statuses`]). `username` only names the referring page.
+    /// ([`Self::statuses`]), whose answer says how each row stands with the
+    /// viewer (`UserSummary::standing`). `username` only names the referring
+    /// page.
+    ///
+    /// **Not the rest of what the app sends while a list is open**: the route
+    /// definitions of the rows' profiles and stories (2 or 3 a page) and the
+    /// hover cards of rows pointed at (capture of 2026-11-21) read nothing
+    /// the walk needs, and each is a request.
     pub async fn friendships_page(
         &self,
         pk: Pk,
@@ -334,12 +341,24 @@ impl IgClient {
             Direction::Followers => Rest::Followers(pk),
             Direction::Following => Rest::Following(pk),
         };
-        let page: FriendshipsPage = self.rest_read(read, &query, &referer).await?;
-        if self.has_page() {
-            self.statuses(&pks_of(&page), &referer).await?;
-        }
+        let mut page: FriendshipsPage = self.rest_read(read, &query, &referer).await?;
+        self.stand_rows(&mut page, &referer).await?;
         self.charge_accounts(page.users.len()).await;
         Ok(page)
+    }
+
+    /// From the browser, the app's `show_many` about the rows of `page`, and
+    /// how each row stands as it answered. A row it said nothing of, and
+    /// every row without a browser, stands unknown.
+    async fn stand_rows(&self, page: &mut FriendshipsPage, referer: &str) -> Result<(), IgError> {
+        if !self.has_page() {
+            return Ok(());
+        }
+        let standings = self.statuses(&pks_of(page), referer).await?;
+        for user in &mut page.users {
+            user.standing = standings.get(&user.pk).copied();
+        }
+        Ok(())
     }
 
     /// The app's navigation as one of `username`'s lists opens, before its
@@ -423,12 +442,10 @@ impl IgClient {
         } else {
             format!("{}followers/mutualOnly", profile_path(username))
         };
-        let page: FriendshipsPage = self
+        let mut page: FriendshipsPage = self
             .rest_read(Rest::MutualFollowers(pk), &query, &referer)
             .await?;
-        if self.has_page() {
-            self.statuses(&pks_of(&page), &referer).await?;
-        }
+        self.stand_rows(&mut page, &referer).await?;
         self.charge_accounts(page.users.len()).await;
         Ok(page)
     }
@@ -488,17 +505,21 @@ impl IgClient {
     ///
     /// **This does not tell anybody you looked**, as for [`Self::highlight`].
     ///
-    /// From the browser it is the story gallery ([`Self::reel_gallery`]),
-    /// opened over the home page's tray when it holds `pk`, and over `pk`
-    /// alone otherwise.
+    /// From the browser it is the story gallery ([`Self::reel_gallery`])
+    /// over the home tray's leading run of reels not seen when `pk` is
+    /// anywhere in that run, opened at `pk`, as the app opens a ring of the
+    /// home tray (the capture of 2026-11-21 opened the 4th of a run of 18
+    /// so; the gallery calls of 2026-11-13 and 2026-11-14 opened the first).
+    /// Outside the run, a reel seen or not in the tray, it is the standalone
+    /// viewer of `pk` ([`Self::reel_standalone`]), as the app opens a ring
+    /// on a profile.
     pub async fn stories(&self, pk: Pk, username: &str) -> Result<Option<Reel>, IgError> {
         if self.has_page() {
             let id = pk.to_string();
-            let reel_ids = match self.tray().await? {
-                Some(tray) if tray.contains(&id) => tray,
-                _ => vec![id],
+            return match self.tray().await? {
+                Some(run) if run.contains(&id) => self.reel_gallery(pk, &run).await,
+                _ => self.reel_standalone(pk, username).await,
             };
-            return self.reel_gallery(pk, &reel_ids).await;
         }
         let ids = pk.to_string();
         let envelope: ReelsMedia = self
@@ -1506,10 +1527,18 @@ mod tests {
     /// every list answers one page of two accounts, `show_many` answers as
     /// `statuses` says, and a navigation answers its route.
     fn building_lists(statuses: u16) -> Arc<crate::client::harness::Scripted> {
+        building_lists_saying(statuses, r#"{"friendship_statuses":{},"status":"ok"}"#)
+    }
+
+    /// [`building_lists`], with `show_many` answering `said`.
+    fn building_lists_saying(
+        statuses: u16,
+        said: &'static str,
+    ) -> Arc<crate::client::harness::Scripted> {
         use crate::client::harness::{Scripted, page_said};
         Scripted::building(move |request| {
             Ok(if request.url.ends_with(crate::web::SHOW_MANY) {
-                page_said(statuses, r#"{"friendship_statuses":{},"status":"ok"}"#)
+                page_said(statuses, said)
             } else if request.url.ends_with(crate::web::NAVIGATION) {
                 page_said(200, r#"for (;;);{"payload":{"payload":{"error":false}}}"#)
             } else {
@@ -1638,6 +1667,113 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, IgError::RateLimited), "{error:?}");
+    }
+
+    fn standing_of(page: &FriendshipsPage, pk: u64) -> Option<crate::model::Standing> {
+        page.users
+            .iter()
+            .find(|user| user.pk == Pk::new(pk))
+            .unwrap()
+            .standing
+    }
+
+    #[tokio::test]
+    async fn a_list_page_carries_how_each_row_stands_as_show_many_answered() {
+        use crate::client::harness::spending_client;
+        use crate::model::Standing;
+
+        let page = building_lists_saying(
+            200,
+            r#"{"friendship_statuses":{
+                "11":{"following":true,"outgoing_request":false,"incoming_request":false},
+                "12":{"following":false,"outgoing_request":true,"incoming_request":false}
+            },"status":"ok"}"#,
+        );
+        a_rest_post_of_the_apps(&page);
+        let (client, _) = spending_client(page);
+        for listed in [
+            client
+                .friendships_page(Pk::new(7), "someone", Direction::Followers, 12, None)
+                .await
+                .unwrap(),
+            client
+                .mutual_followers_page(Pk::new(7), "someone", None)
+                .await
+                .unwrap(),
+        ] {
+            assert_eq!(
+                standing_of(&listed, 11),
+                Some(Standing {
+                    following: true,
+                    requested: false
+                })
+            );
+            assert_eq!(
+                standing_of(&listed, 12),
+                Some(Standing {
+                    following: false,
+                    requested: true
+                })
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_row_show_many_left_out_or_half_answered_stands_unknown() {
+        use crate::client::harness::spending_client;
+
+        let page = building_lists_saying(
+            200,
+            r#"{"friendship_statuses":{"11":{"following":true}},"status":"ok"}"#,
+        );
+        a_rest_post_of_the_apps(&page);
+        let (client, _) = spending_client(page);
+        let listed = client
+            .friendships_page(Pk::new(7), "someone", Direction::Following, 12, None)
+            .await
+            .unwrap();
+        assert_eq!(standing_of(&listed, 11), None, "half answered");
+        assert_eq!(standing_of(&listed, 12), None, "left out");
+    }
+
+    #[tokio::test]
+    async fn a_show_many_passed_over_leaves_every_row_unknown() {
+        use crate::client::harness::spending_client;
+
+        let page = building_lists_saying(
+            500,
+            r#"{"friendship_statuses":{"11":{"following":true,"outgoing_request":false}}}"#,
+        );
+        a_rest_post_of_the_apps(&page);
+        let (client, _) = spending_client(page);
+        let listed = client
+            .friendships_page(Pk::new(7), "someone", Direction::Followers, 12, None)
+            .await
+            .unwrap();
+        assert_eq!(listed.users.len(), 2);
+        assert!(listed.users.iter().all(|user| user.standing.is_none()));
+    }
+
+    #[tokio::test]
+    async fn without_a_browser_no_row_says_how_it_stands() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/friendships/42/following/"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"{"users":[{"pk":"1","username":"one","has_anonymous_profile_picture":true}],"status":"ok"}"#,
+            ))
+            .mount(&server)
+            .await;
+        let rest = client(&server).await;
+        assert!(!rest.has_page());
+        let listed = rest
+            .friendships_page(Pk::new(42), "someone", Direction::Following, 12, None)
+            .await
+            .unwrap();
+        assert_eq!(listed.users[0].standing, None);
+        assert_eq!(listed.users[0].anonymous_picture, Some(true));
+        let sent = server.received_requests().await.unwrap();
+        assert_eq!(sent.len(), 1, "no show_many without a browser");
     }
 
     /// A list is opened with the app's navigation to the profile, or to its
@@ -1934,12 +2070,9 @@ mod tests {
                     "page_info":{"has_next_page":false,"end_cursor":null}}}}"#,
                 ));
             }
-            let edges: Vec<String> = variables["reel_ids"]
-                .as_array()
-                .unwrap()
+            let edges: Vec<String> = window(&variables)
                 .iter()
                 .map(|id| {
-                    let id = id.as_str().unwrap();
                     format!(
                         r#"{{"node":{{"id":"{id}","items":[{{"pk":"{}","media_type":1,
                         "taken_at":1700000000,"expiring_at":1700086400}}]}}}}"#,
@@ -1951,7 +2084,7 @@ mod tests {
                 200,
                 &format!(
                     r#"{{"data":{{"xdt_api__v1__feed__reels_media__connection":{{"edges":[{}],
-                    "page_info":{{"has_next_page":false}}}}}}}}"#,
+                    "page_info":{{"has_next_page":true,"end_cursor":"x"}}}}}}}}"#,
                     edges.join(",")
                 ),
             ))
@@ -1995,11 +2128,34 @@ mod tests {
         assert_eq!(asked[0].referrer, "http://127.0.0.1:9/someone/");
     }
 
+    /// The reels a viewer's query is answered with, as the app's are: up to
+    /// `last` of `reel_ids` before `initial_reel_id` and `first` from it, or
+    /// from the first when it is not among them (the capture of 2026-11-21).
+    fn window(variables: &serde_json::Value) -> Vec<String> {
+        let ids: Vec<String> = variables["reel_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap().to_string())
+            .collect();
+        let at = ids
+            .iter()
+            .position(|id| Some(id.as_str()) == variables["initial_reel_id"].as_str())
+            .unwrap_or(0);
+        let count = |key: &str| usize::try_from(variables[key].as_u64().unwrap()).unwrap();
+        let from = at.saturating_sub(count("last"));
+        ids.into_iter()
+            .take(at + count("first"))
+            .skip(from)
+            .collect()
+    }
+
     /// From the browser a highlight's items are the web client's highlights
     /// query: opened at the highlight, with every id of the tray in its
-    /// order, three after and two before, on `/graphql/query` with the root
-    /// field and the Bloks version, from the account's page. The reel kept
-    /// is the one asked for, and its items do not expire.
+    /// order, three after and two before, on `/api/graphql` with no root
+    /// field and no Bloks version (the capture of 2026-11-21), from the
+    /// account's page. The reel kept is the one asked for, and its items do
+    /// not expire.
     #[tokio::test]
     async fn with_a_page_a_highlight_is_the_highlights_query_over_the_whole_tray() {
         use crate::client::harness::spending_client;
@@ -2025,7 +2181,7 @@ mod tests {
         let asked = page.asked();
         assert_eq!(asked.len(), 1, "the query alone, and no reels_media");
         let sent = &asked[0];
-        assert_eq!(sent.url, "http://127.0.0.1:9/graphql/query");
+        assert_eq!(sent.url, "http://127.0.0.1:9/api/graphql");
         assert_eq!(sent.referrer, "http://127.0.0.1:9/someone/");
         let header = |name: &str| {
             sent.headers
@@ -2033,14 +2189,8 @@ mod tests {
                 .find(|(n, _)| n.eq_ignore_ascii_case(name))
                 .map(|(_, v)| v.as_str())
         };
-        assert_eq!(
-            header("x-root-field-name"),
-            Some("xdt_api__v1__feed__reels_media__connection")
-        );
-        assert_eq!(
-            header("x-bloks-version-id"),
-            Some("0123456789abcdef".repeat(4).as_str())
-        );
+        assert_eq!(header("x-root-field-name"), None);
+        assert_eq!(header("x-bloks-version-id"), None);
         let form: Vec<(String, String)> =
             url::form_urlencoded::parse(sent.body.as_deref().unwrap().as_bytes())
                 .into_owned()
@@ -2054,7 +2204,7 @@ mod tests {
             field("fb_api_req_friendly_name"),
             Some("PolarisStoriesV3HighlightsPageQuery")
         );
-        assert_eq!(field("doc_id"), Some("28325328583775973"));
+        assert_eq!(field("doc_id"), Some("29095961123359686"));
         assert_eq!(
             field("variables"),
             Some(
@@ -2062,9 +2212,30 @@ mod tests {
             )
         );
 
-        // An id the answer does not carry is a highlight with nothing in it.
-        let gone = client
+        // A window that holds other highlights and not the one asked for is
+        // said as such, never as a highlight with nothing in it.
+        let error = client
             .highlight("highlight:17900000000000009", &tray, "someone")
+            .await
+            .expect_err("a window without the highlight asked for");
+        assert!(
+            error
+                .to_string()
+                .contains("did not hold the highlight asked for (3 others)"),
+            "{error}"
+        );
+
+        // An empty window is a highlight with nothing in it.
+        let empty = crate::client::harness::Scripted::building(|_| {
+            Ok(crate::client::harness::page_said(
+                200,
+                r#"{"data":{"xdt_api__v1__feed__reels_media__connection":{"edges":[],
+                "page_info":{"has_next_page":false,"end_cursor":null}}}}"#,
+            ))
+        });
+        let (client, _) = spending_client(empty);
+        let gone = client
+            .highlight("highlight:17900000000000002", &tray, "someone")
             .await
             .unwrap();
         assert!(gone.is_none());
@@ -2102,9 +2273,11 @@ mod tests {
         );
     }
 
-    /// A fake Instagram behind a page showing the stories tray `tray`, that
-    /// answers the gallery with a reel of one story for each id it is asked,
-    /// in its order, the story tagging `tagged` the way the gallery tags.
+    /// A fake Instagram behind a page whose document hands the gallery the
+    /// run `tray`, that answers the gallery with a reel of one story for each
+    /// id of its window ([`window`]), and the standalone viewer with one for
+    /// each id it is asked, the story tagging `tagged` the way the viewers
+    /// tag.
     fn building_gallery(tray: Option<&[&str]>) -> Arc<crate::client::harness::Scripted> {
         use crate::client::harness::{Scripted, page_said};
         Scripted::building_under(tray, |request| {
@@ -2118,25 +2291,35 @@ mod tests {
                 .map(|(_, v)| v.clone())
                 .unwrap_or_default();
             let variables: serde_json::Value = serde_json::from_str(&variables).unwrap();
-            let edges: Vec<String> = variables["reel_ids"]
-                .as_array()
-                .unwrap()
+            let reel = |id: &str| {
+                format!(
+                    r#"{{"id":"{id}","user":{{"pk":"{id}","username":"user{id}"}},"items":[{{"pk":"3{id}",
+                    "media_type":1,"taken_at":1700000000,"expiring_at":1700086400,
+                    "story_bloks_stickers":[{{"bloks_sticker":{{"sticker_data":
+                    {{"ig_mention":{{"username":"tagged"}}}}}}}}]}}]}}"#
+                )
+            };
+            if let Some(asked) = variables["reel_ids_arr"].as_array() {
+                let reels: Vec<String> =
+                    asked.iter().map(|id| reel(id.as_str().unwrap())).collect();
+                return Ok(page_said(
+                    200,
+                    &format!(
+                        r#"{{"data":{{"xdt_api__v1__feed__reels_media":{{"reels_media":[{}],
+                        "unviewable_authors_infos":[]}}}}}}"#,
+                        reels.join(",")
+                    ),
+                ));
+            }
+            let edges: Vec<String> = window(&variables)
                 .iter()
-                .map(|id| {
-                    let id = id.as_str().unwrap();
-                    format!(
-                        r#"{{"node":{{"id":"{id}","user":{{"pk":"{id}","username":"user{id}"}},"items":[{{"pk":"3{id}",
-                        "media_type":1,"taken_at":1700000000,"expiring_at":1700086400,
-                        "story_bloks_stickers":[{{"bloks_sticker":{{"sticker_data":
-                        {{"ig_mention":{{"username":"tagged"}}}}}}}}]}}]}}}}"#
-                    )
-                })
+                .map(|id| format!(r#"{{"node":{},"cursor":null}}"#, reel(id)))
                 .collect();
             Ok(page_said(
                 200,
                 &format!(
                     r#"{{"data":{{"xdt_api__v1__feed__reels_media__connection":{{"edges":[{}],
-                    "page_info":{{"has_next_page":false}}}}}}}}"#,
+                    "page_info":{{"has_next_page":true,"end_cursor":"x"}}}}}}}}"#,
                     edges.join(",")
                 ),
             ))
@@ -2153,17 +2336,33 @@ mod tests {
             .unwrap()
     }
 
-    /// From the browser an account's stories are the web client's gallery,
-    /// on `/graphql/query` with its root field, from the home page: opened at
-    /// the account, over the tray the home page shows in its order when the
-    /// account is in it, and over the account alone when it is not. The
-    /// tray costs nothing; the gallery is one read; the reel kept is the
-    /// account's, its mentions read from the gallery's stickers.
+    /// The name and the `doc_id` of the one query `page` was asked to send.
+    fn operation_sent(page: &crate::client::harness::Scripted) -> (String, String) {
+        let asked = page.asked();
+        let form: Vec<(String, String)> =
+            url::form_urlencoded::parse(asked[0].body.as_deref().unwrap().as_bytes())
+                .into_owned()
+                .collect();
+        let field = |name: &str| {
+            form.iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.clone())
+                .unwrap()
+        };
+        (field("fb_api_req_friendly_name"), field("doc_id"))
+    }
+
+    /// From the browser an account's stories are the web client's gallery
+    /// when the home page's tray opens on the account, over that tray's run
+    /// of reels not seen, from the home page, on `/api/graphql` with no root
+    /// field (the capture of 2026-11-21). The tray costs nothing; the
+    /// gallery is one read; the reel kept is the account's, its mentions
+    /// read from the gallery's stickers.
     #[tokio::test]
-    async fn with_a_page_stories_are_the_gallery_over_the_trays_reels() {
+    async fn with_a_page_stories_are_the_gallery_when_the_tray_opens_on_them() {
         use crate::client::harness::spending_client;
 
-        let page = building_gallery(Some(&["7", "9001", "8"]));
+        let page = building_gallery(Some(&["9001", "7", "8", "6"]));
         let (client, budget) = spending_client(page.clone());
         let reel = client
             .stories(Pk::new(9001), "someone")
@@ -2177,35 +2376,96 @@ mod tests {
         assert_eq!(budget.reserved(), (1, 0), "the tray is free");
         assert_eq!(
             variables_sent(&page),
-            r#"{"initial_reel_id":"9001","reel_ids":["7","9001","8"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}"#
+            r#"{"initial_reel_id":"9001","reel_ids":["9001","7","8","6"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}"#
         );
         let sent = &page.asked()[0];
-        assert_eq!(sent.url, "http://127.0.0.1:9/graphql/query");
+        assert_eq!(sent.url, "http://127.0.0.1:9/api/graphql");
         assert_eq!(sent.referrer, "http://127.0.0.1:9/");
         assert!(
-            sent.headers.iter().any(|(n, v)| n == "X-Root-Field-Name"
-                && v == "xdt_api__v1__feed__reels_media__connection"),
+            !sent
+                .headers
+                .iter()
+                .any(|(n, _)| n.eq_ignore_ascii_case("X-Root-Field-Name")
+                    || n.eq_ignore_ascii_case("X-Bloks-Version-Id")),
             "{:?}",
             sent.headers.iter().map(|(n, _)| n).collect::<Vec<_>>()
         );
-        let form: Vec<(String, String)> =
-            url::form_urlencoded::parse(sent.body.as_deref().unwrap().as_bytes())
-                .into_owned()
-                .collect();
-        assert!(form.contains(&(
-            "fb_api_req_friendly_name".into(),
-            "PolarisStoriesV3ReelPageGalleryQuery".into()
-        )));
-        assert!(form.contains(&("doc_id".into(), "29088280257466613".into())));
+        assert_eq!(
+            operation_sent(&page),
+            (
+                "PolarisStoriesV3ReelPageGalleryQuery".to_string(),
+                "30276333305287704".to_string()
+            )
+        );
+    }
+
+    /// An account deeper in the tray's run of reels not seen is read through
+    /// the gallery too, opened at it over the whole run, as the app opened
+    /// the 4th of a run on 2026-11-21: its window holds two reels before it
+    /// and three from it, and the reel kept is the account's.
+    #[tokio::test]
+    async fn with_a_page_stories_deeper_in_the_tray_run_are_the_gallery_opened_at_them() {
+        use crate::client::harness::spending_client;
+
+        let page = building_gallery(Some(&["7", "8", "6", "9001", "5", "4", "3"]));
+        let (client, budget) = spending_client(page.clone());
+        let reel = client
+            .stories(Pk::new(9001), "someone")
+            .await
+            .unwrap()
+            .expect("the account has a story up");
+        assert_eq!(reel.id.as_deref(), Some("9001"));
+        assert_eq!(reel.items[0].pk, "39001");
+        assert_eq!(budget.reserved(), (1, 0));
+        let sent = variables_sent(&page);
+        assert_eq!(
+            sent,
+            r#"{"initial_reel_id":"9001","reel_ids":["7","8","6","9001","5","4","3"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}"#
+        );
+        assert_eq!(
+            window(&serde_json::from_str(&sent).unwrap()),
+            ["8", "6", "9001", "5", "4"]
+        );
+        assert_eq!(page.asked()[0].referrer, "http://127.0.0.1:9/");
+        assert_eq!(
+            operation_sent(&page).0,
+            "PolarisStoriesV3ReelPageGalleryQuery"
+        );
+    }
+
+    /// Outside the tray's run of reels not seen, an account's stories are
+    /// its standalone viewer, as the app opens a ring on a profile: one not
+    /// in the run, and a document with no tray. `pk` alone, from the
+    /// account's page, on `/api/graphql`; one read.
+    #[tokio::test]
+    async fn with_a_page_stories_outside_the_tray_run_are_the_standalone_viewer() {
+        use crate::client::harness::spending_client;
 
         for tray in [Some(&["7", "8"][..]), None] {
             let page = building_gallery(tray);
-            let (client, _) = spending_client(page.clone());
-            let reel = client.stories(Pk::new(9001), "someone").await.unwrap();
-            assert!(reel.is_some(), "{tray:?}");
+            let (client, budget) = spending_client(page.clone());
+            let reel = client
+                .stories(Pk::new(9001), "someone")
+                .await
+                .unwrap()
+                .expect("the account has a story up");
+            assert_eq!(reel.id.as_deref(), Some("9001"), "{tray:?}");
+            assert_eq!(reel.items[0].mentioned().collect::<Vec<_>>(), ["tagged"]);
+            assert_eq!(budget.reserved(), (1, 0), "{tray:?}");
             assert_eq!(
                 variables_sent(&page),
-                r#"{"initial_reel_id":"9001","reel_ids":["9001"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}"#,
+                r#"{"reel_ids_arr":["9001"],"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}"#,
+                "{tray:?}"
+            );
+            let sent = &page.asked()[0];
+            assert_eq!(sent.url, "http://127.0.0.1:9/api/graphql", "{tray:?}");
+            assert_eq!(sent.referrer, "http://127.0.0.1:9/someone/", "{tray:?}");
+            assert_eq!(
+                operation_sent(&page),
+                (
+                    "PolarisStoriesV3ReelPageStandaloneQuery".to_string(),
+                    "39989351314045574".to_string()
+                ),
                 "{tray:?}"
             );
         }

@@ -80,8 +80,12 @@ impl Mutation {
 
 /// Instagram's checksum over `fb_dtsg`: the literal `2`, then the sum of the
 /// token's bytes, as Facebook's own client computes it. Derived, not a secret.
+///
+/// Summed as `u64`, which no string held in memory can overflow: a page's
+/// form drives it (`guard::claim_form`), and a `u32` sum overflows, a panic
+/// in a debug build, past about 16 MiB of bytes.
 pub fn jazoest(fb_dtsg: &str) -> String {
-    let sum: u32 = fb_dtsg.bytes().map(u32::from).sum();
+    let sum: u64 = fb_dtsg.bytes().map(u64::from).sum();
     format!("2{sum}")
 }
 
@@ -296,6 +300,16 @@ mod tests {
         // 'a' is 97, three of them is 291.
         assert_eq!(jazoest("aaa"), "2291");
         assert_eq!(jazoest(""), "20");
+    }
+
+    /// A form's token of any length sums without overflowing: past
+    /// `u32::MAX` the sum still comes out whole.
+    #[test]
+    fn jazoest_of_an_absurdly_long_token_does_not_overflow() {
+        let long = "\u{ff}".repeat(12_000_000);
+        let expected = 12_000_000u64 * (0xc3 + 0xbf);
+        assert!(expected > u64::from(u32::MAX));
+        assert_eq!(jazoest(&long), format!("2{expected}"));
     }
 
     /// The shape the page really has, trimmed to the two markers.

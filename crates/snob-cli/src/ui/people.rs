@@ -477,7 +477,7 @@ struct Prepared {
     /// Display columns of `username`, the `@` included.
     user_width: usize,
     name_width: usize,
-    badges: Option<&'static str>,
+    badges: Option<String>,
 }
 
 fn prepare(person: &User) -> Prepared {
@@ -486,7 +486,7 @@ fn prepare(person: &User) -> Prepared {
     Prepared {
         user_width: measure_text_width(&username),
         name_width: measure_text_width(&full_name),
-        badges: attributes_of(person),
+        badges: badges_of(person),
         username,
         full_name,
     }
@@ -904,12 +904,13 @@ fn columns(prepared: &[Prepared], width: u16) -> Vec<Constraint> {
         .max()
         .unwrap_or(0)
         .min(32) as u16;
-    // The widest badge is "verified, private".
-    let badge_w = if prepared.iter().any(|p| p.badges.is_some()) {
-        17u16
-    } else {
-        0
-    };
+    // Up to "verified, private, you follow them", all of it ASCII.
+    let badge_w = prepared
+        .iter()
+        .filter_map(|p| p.badges.as_deref())
+        .map(str::len)
+        .max()
+        .unwrap_or(0) as u16;
 
     let gutter = 2 + 2; // "> " and the spacing after the username column
     let mut out = vec![Constraint::Length(user_w)];
@@ -930,29 +931,30 @@ fn person_row(person: &Prepared, selected: bool, colors: bool) -> Row<'static> {
         Cell::from(person.username.clone()),
         Cell::from(person.full_name.clone()),
     ];
-    if let Some(attributes) = person.badges {
+    if let Some(badges) = &person.badges {
         cells.push(if colors && !selected {
-            Cell::from(attributes).style(tui::DIM)
+            Cell::from(badges.clone()).style(tui::DIM)
         } else {
-            Cell::from(attributes)
+            Cell::from(badges.clone())
         });
     }
     Row::new(cells)
 }
 
 /// The printed table's words for verified and private
-/// (`output::table::attributes`), so the browser and the table never
-/// describe those two ways. The table's `no-pfp` is not a badge here.
-fn attributes_of(person: &User) -> Option<&'static str> {
-    match (
-        person.is_verified.unwrap_or(false),
-        person.is_private.unwrap_or(false),
-    ) {
-        (true, true) => Some("verified, private"),
-        (true, false) => Some("verified"),
-        (false, true) => Some("private"),
-        (false, false) => None,
-    }
+/// (`output::table::attributes`) and for how the viewer stands with the
+/// account (`output::table::standing`), so the browser and the table never
+/// describe them two ways. The table's `no-pfp` is not a badge here.
+fn badges_of(person: &User) -> Option<String> {
+    let words: Vec<&str> = [
+        (person.is_verified == Some(true)).then_some("verified"),
+        (person.is_private == Some(true)).then_some("private"),
+        Some(crate::output::table::standing(person)).filter(|word| !word.is_empty()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!words.is_empty()).then(|| words.join(", "))
 }
 
 #[cfg(test)]
@@ -1020,6 +1022,9 @@ mod tests {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }
     }
 
@@ -1558,14 +1563,34 @@ mod tests {
         );
     }
 
-    /// The badge words are the printed table's for verified and private.
+    /// The badge words are the printed table's, for verified, private and
+    /// how the viewer stands, and the column is as wide as the widest.
     #[test]
-    fn the_badges_speak_the_tables_words() {
+    fn the_badges_are_the_printed_tables_words_with_how_you_stand() {
         let mut flagged = person(1, "anna", None);
         flagged.is_verified = Some(true);
         flagged.is_private = Some(true);
-        assert_eq!(attributes_of(&flagged), Some("verified, private"));
-        assert_eq!(attributes_of(&person(2, "bob", None)), None);
+        assert_eq!(badges_of(&flagged).as_deref(), Some("verified, private"));
+        flagged.you_follow = Some(true);
+        flagged.you_requested = Some(false);
+        assert_eq!(
+            badges_of(&flagged).as_deref(),
+            Some("verified, private, you follow them")
+        );
+        let mut asked = person(2, "bob", None);
+        asked.you_follow = Some(false);
+        asked.you_requested = Some(true);
+        assert_eq!(badges_of(&asked).as_deref(), Some("you requested"));
+        assert_eq!(badges_of(&person(3, "cy", None)), None);
+
+        let prepared = [prepare(&flagged), prepare(&asked)];
+        let widths = columns(&prepared, 200);
+        assert_eq!(
+            widths.last(),
+            Some(&Constraint::Length(
+                "verified, private, you follow them".len() as u16
+            ))
+        );
     }
 
     /// Column widths count display columns, not characters: a double-width

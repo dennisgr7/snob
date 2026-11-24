@@ -99,7 +99,11 @@ pub fn fresh_members(
     if !is_still_good(&snapshot, declared, max_age) {
         return Ok(None);
     }
-    Ok(Some(snapshots::members(app.db().conn(), snapshot.id)?))
+    let mut members = snapshots::members(app.db().conn(), snapshot.id)?;
+    if let Some(taken_at) = snapshot.taken_at {
+        snob_store::store::own_writes::stand(app.db().conn(), &mut members, snapshot.id, taken_at)?;
+    }
+    Ok(Some(members))
 }
 
 /// Reads the counters.

@@ -212,15 +212,16 @@ fn whole(kind: ListKind, outcome: &ListOutcome) -> Result<()> {
     if outcome.is_complete() {
         return Ok(());
     }
-    Err(ExitError::new(
-        outcome.exit_code(),
-        format!(
-            "the {} list was not read whole ({}), so it is not crossed with the other",
+    let why = match outcome.limited {
+        Some(_) => crate::sentences::LIMITED_BY_INSTAGRAM,
+        None => outcome.reason.as_str(),
+    };
+    Err(outcome
+        .refusal(format!(
+            "the {} list was not read whole ({why}), so it is not crossed with the other",
             kind.as_str(),
-            outcome.reason.as_str()
-        ),
-    )
-    .into())
+        ))
+        .into())
 }
 
 /// The people you follow who follow `name`, as its page's "Followed by"

@@ -452,6 +452,7 @@ profile-video = Vídeo
 profile-reel = Reel
 profile-carousel = Carrusel de { $count }
 profile-pinned = fijada
+profile-ai-label = Información de IA
 profile-likes = { $count } me gusta
 profile-comments = { $count } comentarios
 profile-no-caption = Sin texto
@@ -461,6 +462,8 @@ people-following-title = Cuentas que sigue { $account }
 people-reading = Leyendo… { $count } por ahora
 people-reading-of = Leyendo… { $count } de { $total }
 people-not-whole = La lista no se ha leído hasta el final.
+people-limited = Instagram solo muestra una parte de esta lista ({ $total } declaradas), así que no se ha leído hasta el final.
+people-limited-unknown = Instagram solo muestra una parte de esta lista, así que no se ha leído hasta el final.
 people-detach = Abrir en otra ventana
 people-list = Cuentas
 people-open = Abrir el perfil de @{ $username }
@@ -601,6 +604,8 @@ people-copied = { $count } nombres de usuario copiados
 people-copied-one = { $count } nombre de usuario copiado
 people-cancel = Cancelar
 people-choose = Seleccionar a @{ $username }
+people-you-follow = La sigues
+people-requested = Solicitud enviada
 
 ## Automatizaciones (automations): la lista, la página de una y sus ejecuciones, y el editor.
 
@@ -634,6 +639,7 @@ run-said-renamed = { $count } usan ahora otro nombre.
 run-said-renamed-one = { $count } usa ahora otro nombre.
 run-said-nothing-stored = { $whose }: aún no se ha leído nada.
 run-said-refused = { $whose }: esta vez no se pudo mirar nada.
+run-said-limited = { $list } · { $whose }: Instagram solo muestra una parte de esta lista, así que no se ha comparado.
 run-said-posts-baseline = Publicaciones · { $whose }: primera lectura. La próxima ejecución será la primera que pueda decir qué hay de nuevo.
 run-said-posts-none = Publicaciones · { $whose }: nada nuevo desde el último informe.
 run-said-posts-new = Publicaciones · { $whose }: { $count } nuevas.
@@ -644,6 +650,7 @@ run-said-posts-incomplete = Solo se leyeron las publicaciones más recientes: pu
 run-said-saved = { $count } archivos guardados.
 run-said-saved-one = { $count } archivo guardado.
 run-said-failed = Parte de la ejecución: { $outcome }.
+run-said-failed-limited = Parte de la ejecución: Instagram solo muestra una parte de una lista que necesitaba entera.
 run-said-cannot-run = No pudo ejecutarse: algo en sus pasos lo impide. Edítala para ver qué.
 # Los nombres que se sugieren bajo el nombre de usuario de una acción, de las
 # cuentas que ya conoce la cuenta en uso. `$username` es lo que se escribió.

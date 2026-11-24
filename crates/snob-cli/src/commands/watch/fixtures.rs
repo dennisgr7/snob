@@ -27,6 +27,9 @@ pub(in crate::commands::watch) fn user(pk: Pk, name: &str) -> User {
         is_private: None,
         is_verified: None,
         pfp_url: None,
+        pfp_anonymous: None,
+        you_follow: None,
+        you_requested: None,
     }
 }
 

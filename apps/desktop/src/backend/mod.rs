@@ -414,6 +414,9 @@ pub struct Tile {
     pub likes: Option<u64>,
     pub comments: Option<u64>,
     pub pinned: bool,
+    /// Instagram labels it as made or changed with AI: the method its label
+    /// names (`snob_core::model::post::Post::ai_label`).
+    pub ai_label: Option<String>,
 }
 
 /// A page of a tab.
@@ -465,8 +468,15 @@ pub struct Person {
     /// Its small picture on disk, when the cache keeps one.
     pub picture: Option<PathBuf>,
     /// Where its small picture is on the CDN, as the list answered it:
-    /// what [`Backend::pictures`] is asked for.
+    /// what [`Backend::pictures`] is asked for. None for an account that
+    /// keeps Instagram's default picture, which draws its initial.
     pub picture_from: Option<String>,
+    /// Whether the account in use follows it, as the walk read it, with its
+    /// own follows and unfollows through snob since; None when not known.
+    pub you_follow: Option<bool>,
+    /// Whether the account in use asked to follow it and is not answered
+    /// yet, known with [`Person::you_follow`] or not at all.
+    pub you_requested: Option<bool>,
 }
 
 /// A list as far as it is read.
@@ -485,6 +495,9 @@ pub struct Listed {
     pub whole: bool,
     /// When the walk it is the answer of ended, read now or stored.
     pub taken_at: Epoch,
+    /// Instagram said it shows only part of the list, which is then not
+    /// whole.
+    pub limited: Option<crate::state::people::Limited>,
 }
 
 /// An answer already known.

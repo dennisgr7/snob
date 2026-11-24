@@ -288,8 +288,8 @@ pub fn save_page(
 
     {
         let mut member = tx.prepare_cached(
-            "INSERT OR IGNORE INTO snapshot_members (snapshot_id, user_pk, ordinal)
-             VALUES (?1, ?2, ?3)",
+            "INSERT OR IGNORE INTO snapshot_members (snapshot_id, user_pk, ordinal, standing)
+             VALUES (?1, ?2, ?3, ?4)",
         )?;
 
         for u in users {
@@ -303,12 +303,21 @@ pub fn save_page(
             let inserted = member.execute(params![
                 id,
                 pk_to_sql(u.pk),
-                first_ordinal + result.added as i64
+                first_ordinal + result.added as i64,
+                super::standing_to_sql(u.you_follow, u.you_requested),
             ])?;
             if inserted > 0 {
                 result.added += 1;
             }
         }
+    }
+
+    // When the rows it added were read, for `own_writes::stand`.
+    if result.added > 0 {
+        tx.execute(
+            "INSERT INTO snapshot_pages (snapshot_id, first_ordinal, read_at) VALUES (?1, ?2, ?3)",
+            params![id, first_ordinal, now().get()],
+        )?;
     }
 
     // `claimed_at` moves with every page: progress is the evidence somebody
@@ -366,6 +375,53 @@ pub fn close(conn: &Connection, id: i64, reason: StopReason) -> Result<(), Store
     Ok(())
 }
 
+/// Marks a capture closed short as one whose walk Instagram told it shows
+/// only part of the list (`snob_ig::pager::Limited`). A complete capture is
+/// never marked.
+pub fn mark_limited(conn: &Connection, id: i64) -> Result<(), StoreError> {
+    conn.execute(
+        "UPDATE snapshots SET limited = 1 WHERE id = ?1 AND complete = 0",
+        params![id],
+    )?;
+    Ok(())
+}
+
+/// The newest finished capture of a list, when its walk was told Instagram
+/// shows only part of it ([`mark_limited`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LimitedCapture {
+    /// The accounts it holds: what Instagram showed.
+    pub shown: u64,
+    /// What the account declared when it was walked.
+    pub declared: Option<u64>,
+    pub taken_at: Epoch,
+}
+
+/// [`LimitedCapture`] of `account_pk`'s `kind`, or `None` when its newest
+/// finished capture was not limited, or there is none.
+pub fn newest_limited(
+    conn: &Connection,
+    account_pk: Pk,
+    kind: ListKind,
+) -> Result<Option<LimitedCapture>, StoreError> {
+    let newest: Option<(i64, i64, Option<i64>, i64)> = conn
+        .query_row(
+            "SELECT limited, member_count, declared_count, taken_at FROM snapshots
+             WHERE account_pk = ?1 AND kind = ?2 AND taken_at IS NOT NULL
+             ORDER BY taken_at DESC, id DESC LIMIT 1",
+            params![pk_to_sql(account_pk), kind.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    Ok(newest
+        .filter(|(limited, ..)| *limited == 1)
+        .map(|(_, shown, declared, taken_at)| LimitedCapture {
+            shown: super::count_from_sql(shown).unwrap_or(0),
+            declared: declared.and_then(super::count_from_sql),
+            taken_at: Epoch::new(taken_at),
+        }))
+}
+
 /// The most recent usable snapshot, read from the view so that it cannot be
 /// an incomplete one. `id DESC` breaks the tie between two walks closed in
 /// the same second: the monitor compares this id against the one it reported.
@@ -415,16 +471,25 @@ pub fn find_usable(conn: &Connection, id: i64) -> Result<Option<Snapshot>, Store
     Ok(snapshot)
 }
 
-/// The users in a snapshot, in the order Instagram served them.
+/// The users in a snapshot, in the order Instagram served them, each with
+/// how it stood as the page that read it said: the capture as walked.
 pub fn members(conn: &Connection, id: i64) -> Result<Vec<User>, StoreError> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {} FROM snapshot_members m JOIN users u ON u.pk = m.user_pk
+        "SELECT {}, m.standing FROM snapshot_members m JOIN users u ON u.pk = m.user_pk
          WHERE m.snapshot_id = ?1
          ORDER BY m.ordinal",
         super::users::USER_COLUMNS
     ))?;
-    let rows = stmt.query_map(params![id], super::users::row_to_user)?;
+    let rows = stmt.query_map(params![id], row_to_member)?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// [`super::users::row_to_user`], then the member's `standing` after it.
+fn row_to_member(row: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
+    let mut user = super::users::row_to_user(row)?;
+    let standing = row.get(super::users::USER_COLUMN_COUNT)?;
+    (user.you_follow, user.you_requested) = super::standing_from_sql(standing);
+    Ok(user)
 }
 
 /// The users the walk of `account_pk`'s `kind` **this process** is making
@@ -618,7 +683,75 @@ mod tests {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }
+    }
+
+    fn standing(u: &User) -> (Option<bool>, Option<bool>) {
+        (u.you_follow, u.you_requested)
+    }
+
+    #[test]
+    fn a_page_keeps_how_each_row_stood_and_a_repeat_keeps_the_first() {
+        let mut db = base();
+        let id = begin(db.conn(), Pk::new(1), ListKind::Followers, None)
+            .unwrap()
+            .id;
+        let stood = |pk, follows, requested| User {
+            you_follow: Some(follows),
+            you_requested: Some(requested),
+            ..user(pk)
+        };
+        save_page(
+            &mut db,
+            id,
+            &[stood(10, true, false), stood(11, false, true), user(12)],
+            Some("next"),
+        )
+        .unwrap();
+        save_page(&mut db, id, &[stood(10, false, false)], None).unwrap();
+
+        let read = members(db.conn(), id).unwrap();
+        assert_eq!(read.len(), 3);
+        assert_eq!(
+            standing(&read[0]),
+            (Some(true), Some(false)),
+            "the first page's"
+        );
+        assert_eq!(standing(&read[1]), (Some(false), Some(true)));
+        assert_eq!(standing(&read[2]), (None, None));
+    }
+
+    #[test]
+    fn a_member_saved_without_its_standing_reads_back_unknown() {
+        let db = base();
+        let id = begin(db.conn(), Pk::new(1), ListKind::Followers, None)
+            .unwrap()
+            .id;
+        users::upsert(db.conn(), &user(20)).unwrap();
+        users::upsert(db.conn(), &user(21)).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO snapshot_members (snapshot_id, user_pk, ordinal, standing)
+                 VALUES (?1, 20, 0, NULL)",
+                params![id],
+            )
+            .unwrap();
+        let read = members(db.conn(), id).unwrap();
+        assert_eq!(standing(&read[0]), (None, None));
+        assert!(
+            db.conn()
+                .execute(
+                    "INSERT INTO snapshot_members (snapshot_id, user_pk, ordinal, standing)
+                     VALUES (?1, 21, 1, 4)",
+                    params![id],
+                )
+                .is_err(),
+            "a value no walk writes is refused"
+        );
+        assert_eq!(super::super::standing_from_sql(Some(9)), (None, None));
     }
 
     /// The one term the two resume questions do not share, pinned from both
@@ -1229,6 +1362,47 @@ mod tests {
             .map(|u| u.pk.get())
             .collect();
         assert_eq!(pks, vec![10, 11, 12, 13]);
+    }
+
+    /// A capture Instagram showed only part of is never usable, says so
+    /// until a newer capture of the list is finished, and a complete one is
+    /// never marked.
+    #[test]
+    fn a_limited_capture_is_said_until_a_newer_one_is_finished() {
+        let mut db = base();
+        let (pk, kind) = (Pk::new(1), ListKind::Followers);
+        assert_eq!(newest_limited(db.conn(), pk, kind).unwrap(), None);
+
+        let id = begin(db.conn(), pk, kind, Some(60)).unwrap().id;
+        save_page(&mut db, id, &[user(10), user(11)], None).unwrap();
+        close(db.conn(), id, StopReason::Truncated).unwrap();
+        mark_limited(db.conn(), id).unwrap();
+
+        let said = newest_limited(db.conn(), pk, kind)
+            .unwrap()
+            .expect("limited");
+        assert_eq!((said.shown, said.declared), (2, Some(60)));
+        assert_eq!(latest_complete(db.conn(), pk, kind).unwrap(), None);
+        assert_eq!(
+            newest_limited(db.conn(), pk, ListKind::Following).unwrap(),
+            None
+        );
+
+        // Closed in the same second: the id breaks the tie.
+        let whole = begin(db.conn(), pk, kind, Some(2)).unwrap().id;
+        save_page(&mut db, whole, &[user(10), user(11)], None).unwrap();
+        close(db.conn(), whole, StopReason::Completed).unwrap();
+        mark_limited(db.conn(), whole).unwrap();
+        assert_eq!(newest_limited(db.conn(), pk, kind).unwrap(), None);
+        let marked: i64 = db
+            .conn()
+            .query_row(
+                "SELECT limited FROM snapshots WHERE id = ?1",
+                [whole],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(marked, 0, "a complete capture is never marked");
     }
 
     #[test]

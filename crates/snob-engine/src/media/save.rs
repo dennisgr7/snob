@@ -8,10 +8,11 @@ use snob_core::model::printable;
 use snob_ig::client::IgClient;
 use snob_ig::error::IgError;
 use snob_ig::model::dash::Track;
+use snob_store::config::VideoQuality;
 
 use super::{Kind, MAX_STORY_BYTES, Story};
 use crate::exit::{ExitCode, ExitError};
-use crate::ffmpeg::Ffmpeg;
+use crate::ffmpeg::{self, Ffmpeg};
 use crate::files::{self, ABANDONED_AFTER};
 use crate::host;
 
@@ -21,7 +22,8 @@ pub enum Saved {
     Already(PathBuf),
 }
 
-/// Saves one story under the name the listing implies, to disk as it arrives.
+/// Saves one story under the name the listing implies, to disk as it arrives:
+/// a video at its best when `videos` keeps its best tracks ([`save_file`]).
 ///
 /// **Nothing is fetched for a story already on disk**, and the file is
 /// written to `<stem>.<pid>.part` and put under its name once whole, never
@@ -32,24 +34,128 @@ pub async fn save_story(
     items: &[Story],
     number: usize,
     dir: &Path,
+    videos: &Videos,
 ) -> Result<Saved> {
-    let stem = format!("{}-{number}", printable(stem_base));
-    let url = url_of(items, number);
-    save_named(
-        client,
-        &stem,
-        url,
-        &format!("story {number}"),
-        MAX_STORY_BYTES,
-        dir,
-    )
-    .await
+    let [file] = &story_files(stem_base, items, &[number], videos)[..] else {
+        return Err(anyhow!("story {number} has no downloadable version"));
+    };
+    save_file(client, file, dir).await
 }
 
-/// Where story `number` of `items` is, counted from one; a number that is
-/// none of them has no address, and is refused as a story with no file.
-pub(super) fn url_of(items: &[Story], number: usize) -> Option<&str> {
-    items.get(number.checked_sub(1)?)?.url.as_deref()
+/// [`save_story`] into `path`, replacing it as `-o` does, but only with a
+/// file that arrived whole ([`save_file_to`]).
+pub async fn save_story_to(
+    client: &IgClient,
+    stem_base: &str,
+    items: &[Story],
+    number: usize,
+    path: &Path,
+    videos: &Videos,
+) -> Result<()> {
+    let [file] = &story_files(stem_base, items, &[number], videos)[..] else {
+        return Err(anyhow!("story {number} has no downloadable version"));
+    };
+    save_file_to(client, file, path).await
+}
+
+/// Saves item `index` of `items` where the user works, as a view's key keeps
+/// it, into `dir` under the name `-d` gives: **a video at its best when
+/// `videos` keeps its tracks**, as `-d` saves it; otherwise the copy `seen`
+/// fetched to look at, when there is one, and else the CDN's. Never over a
+/// file already there. With it the sentence a video kept as the app's file
+/// instead says.
+pub async fn keep_story(
+    client: &IgClient,
+    stem_base: &str,
+    items: &[Story],
+    index: usize,
+    seen: Option<&Path>,
+    videos: &Videos,
+    dir: &Path,
+) -> Result<(PathBuf, Option<String>)> {
+    let number = index + 1;
+    let [file] = &story_files(stem_base, items, &[number], videos)[..] else {
+        return Err(anyhow!("story {number} has no downloadable version"));
+    };
+    if file.best.is_none()
+        && let Some(seen) = seen.filter(|path| path.is_file())
+    {
+        let bytes = std::fs::read(seen)?;
+        let path = dir.join(default_name(dir, stem_base, number, extension_of(&bytes))?);
+        std::io::Write::write_all(&mut files::create_new(&path)?, &bytes)
+            .with_context(|| format!("could not write {}", path.display()))?;
+        return Ok((path, None));
+    }
+    match save_file_saying(client, file, dir).await? {
+        (Saved::Now(path), said) => Ok((path, said)),
+        (Saved::Already(path), _) => Err(anyhow!("{} is already here", path.display())),
+    }
+}
+
+/// Stories `numbers` of `items` (counted from one) as files to save, each
+/// `<stem_base>-<number>`, made ready as `videos` says. A number that is none
+/// of them is a file with nothing to fetch, which a save refuses.
+pub fn story_files(
+    stem_base: &str,
+    items: &[Story],
+    numbers: &[usize],
+    videos: &Videos,
+) -> Vec<Named> {
+    let files = numbers
+        .iter()
+        .map(|&number| {
+            let stem = format!("{}-{number}", printable(stem_base));
+            let what = format!("story {number}");
+            match number.checked_sub(1).and_then(|i| items.get(i)) {
+                Some(story) => story.file(number, stem, what),
+                None => Named {
+                    number,
+                    stem,
+                    url: None,
+                    what,
+                    cap: MAX_STORY_BYTES,
+                    best: None,
+                    ffmpeg: None,
+                },
+            }
+        })
+        .collect();
+    videos.prepare(files)
+}
+
+/// Stories or a highlight's items `numbers` of `items` as files a download
+/// told as a document saves ([`save_telling`]), each under its
+/// [`stable_stem`] with `kind` (`story` or `highlight`) the word in it, made
+/// ready as `videos` says. A number that is none of them is left out.
+pub fn told_files(
+    username: &str,
+    kind: &str,
+    items: &[Story],
+    numbers: &[usize],
+    videos: &Videos,
+) -> Vec<Told> {
+    let found: Vec<(&Story, Named)> = numbers
+        .iter()
+        .filter_map(|&number| {
+            let story = items.get(number.checked_sub(1)?)?;
+            let file = story.file(
+                number,
+                stable_stem(username, kind, &story.pk),
+                format!("{kind} {number}"),
+            );
+            Some((story, file))
+        })
+        .collect();
+    let (stories, files): (Vec<&Story>, Vec<Named>) = found.into_iter().unzip();
+    stories
+        .into_iter()
+        .zip(videos.prepare(files))
+        .map(|(story, file)| Told {
+            file,
+            pk: story.pk.clone(),
+            kind: story.kind,
+        })
+        .collect()
 }
 
 /// [`save_story`] for any file of the CDN: `url` saved into `dir` as
@@ -127,34 +233,24 @@ fn already_saved(dir: &Path, stem: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// Downloads all of them into a directory.
+/// Downloads all of them into a directory, each video as `videos` says.
 pub async fn download_many(
     client: std::sync::Arc<IgClient>,
     stem_base: String,
     items: Vec<Story>,
     numbers: Vec<usize>,
     destination: Option<&Path>,
+    videos: &Videos,
 ) -> Result<ExitCode> {
-    let files = numbers
-        .iter()
-        .map(|&number| Named {
-            number,
-            stem: format!("{}-{number}", printable(&stem_base)),
-            url: url_of(&items, number).map(str::to_string),
-            what: format!("story {number}"),
-            cap: MAX_STORY_BYTES,
-            best: None,
-            ffmpeg: None,
-        })
-        .collect();
+    let files = story_files(&stem_base, &items, &numbers, videos);
     download_named(client, files, destination, "stories").await
 }
 
 /// One file of a [`download_named`]: the number it is reported under, the
 /// name it is saved as (filtered, without its extension), where it is, what
-/// a sentence calls it, and the ceiling on its size; and for a post's video,
-/// its best tracks and the ffmpeg that joins them, when it is to be saved
-/// from those ([`save_file`]).
+/// a sentence calls it, and the ceiling on its size; and for a video, its
+/// best tracks and the ffmpeg that joins them, when it is to be saved from
+/// those ([`save_file`]).
 #[derive(Debug, Clone)]
 pub struct Named {
     pub number: usize,
@@ -186,6 +282,70 @@ impl Best {
         let video = self.video.bytes.unwrap_or(0);
         let audio = self.audio.as_ref().and_then(|a| a.bytes).unwrap_or(0);
         video.saturating_add(audio)
+    }
+}
+
+/// What a run saves a post's or a story's videos as (`--quality`, or
+/// `quality` in `watch.toml`).
+#[derive(Debug, Clone)]
+pub enum Videos {
+    /// The progressive file; `say_how` when it is so because no ffmpeg was
+    /// found, which a run that would have saved better says once.
+    Compat { say_how: bool },
+    /// The best tracks, joined by this ffmpeg.
+    Best(std::sync::Arc<Ffmpeg>),
+}
+
+impl Videos {
+    /// What `asked` and `named` (`--ffmpeg`) make of this run: best when
+    /// ffmpeg is found and nothing else was asked, and `--quality best`
+    /// with no ffmpeg refused before anything is asked of Instagram.
+    pub fn resolve(asked: Option<VideoQuality>, named: Option<&Path>) -> Result<Self> {
+        let found = Ffmpeg::find(named).map(std::sync::Arc::new);
+        match (asked, found) {
+            (Some(VideoQuality::Compat), _) => Ok(Self::Compat { say_how: false }),
+            (_, Some(ffmpeg)) => Ok(Self::Best(ffmpeg)),
+            (None, None) => Ok(Self::Compat { say_how: true }),
+            (Some(VideoQuality::Best), None) => Err(ExitError::new(
+                ExitCode::Error,
+                "--quality best joins a video's tracks with ffmpeg, and none was found",
+            )
+            .with_hint(format!(
+                "install it ({}), or name it with --ffmpeg or {}",
+                ffmpeg::how_to_install(),
+                ffmpeg::ENV
+            ))
+            .into()),
+        }
+    }
+
+    /// What the full-screen view keeps a video as: the run's default, which
+    /// never fails.
+    pub fn for_the_view() -> Self {
+        Self::resolve(None, None).unwrap_or(Self::Compat { say_how: false })
+    }
+
+    /// `files` made ready to save as this says: each video's best tracks kept,
+    /// with the ffmpeg that joins them, or dropped.
+    pub fn prepare(&self, files: Vec<Named>) -> Vec<Named> {
+        if matches!(self, Self::Compat { say_how: true }) && files.iter().any(|f| f.best.is_some())
+        {
+            host::info(&format!(
+                "Videos are saved as the app's 720-wide file: with ffmpeg installed ({}), \
+                 snob saves them at their best, joined into one MP4",
+                ffmpeg::how_to_install()
+            ));
+        }
+        files
+            .into_iter()
+            .map(|file| match self {
+                Self::Best(ffmpeg) => Named {
+                    ffmpeg: Some(std::sync::Arc::clone(ffmpeg)),
+                    ..file
+                },
+                Self::Compat { .. } => Named { best: None, ..file },
+            })
+            .collect()
     }
 }
 
@@ -681,8 +841,10 @@ pub(crate) async fn keep_listed(
 ///
 /// - `directory`: where the files are, absolute;
 /// - `saved`: each file there, by its number in the listing: its `file` name,
-///   its `bytes`, its `kind` and its `pk`, and `already` when an earlier run
-///   had saved it and nothing was fetched;
+///   its `bytes`, its `kind` and its `pk`, `already` when an earlier run had
+///   saved it and nothing was fetched, and for a video tried at its best a
+///   `note`, null when it was saved so and the sentence when it was saved as
+///   the app's smaller file;
 /// - `failed`: the items that could not be fetched, each with `why`;
 /// - `left`: the items not started because a bound of `bounds` was reached,
 ///   each with `why` (`bytes` or `time`): asking again saves them, since those
@@ -701,11 +863,13 @@ pub async fn save_telling(
     let files = files
         .into_iter()
         .map(|Told { file, pk, kind }| Listed {
-            file,
+            tried: best_weight(&file),
+            // A video tried at its best says how it was saved, as a post's
+            // does; every other row keeps its shape.
+            noted: file.best.is_some(),
             pk: Some(pk),
             kind: Some(kind.label().to_string()),
-            tried: 0,
-            noted: false,
+            file,
         })
         .collect();
     let kept = keep_listed(client, files, dir, bounds).await?;

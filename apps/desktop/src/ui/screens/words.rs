@@ -789,13 +789,30 @@ fn said_lines(said: &Said, now: Epoch, look: &Look) -> Option<Vec<String>> {
             following,
             renamed,
             posts,
+            limited,
+            refused_lists,
         } => {
             let whose = match account {
                 None if !own => look.tr_with("run-said-account", &[("pk", &pk.to_string())]),
                 _ => whose(account.as_deref(), *own, look),
             };
             if *refused {
-                lines.push(look.tr_with("run-said-refused", &[("whose", &whose)]));
+                // Why, where Instagram said it shows only part of a list.
+                for list in limited {
+                    let list = match list.as_str() {
+                        "followers" => look.tr("run-list-followers"),
+                        "following" => look.tr("run-list-following"),
+                        _ => continue,
+                    };
+                    lines.push(
+                        look.tr_with("run-said-limited", &[("list", &list), ("whose", &whose)]),
+                    );
+                }
+                // And the rest, refused for another reason or kept before
+                // the lists were named.
+                if lines.is_empty() || refused_lists.iter().any(|list| !limited.contains(list)) {
+                    lines.push(look.tr_with("run-said-refused", &[("whose", &whose)]));
+                }
                 return Some(lines);
             }
             if *nothing_stored {
@@ -866,10 +883,15 @@ fn said_lines(said: &Said, now: Epoch, look: &Look) -> Option<Vec<String>> {
                 }
             }
         }
-        Said::Failed { code } => {
-            let outcome = outcome_words(Some(code.as_str()), look);
-            lines.push(look.tr_with("run-said-failed", &[("outcome", &outcome)]));
-        }
+        Said::Failed { code, reason } => match reason.as_deref() {
+            Some(snob_engine::sentences::LIMITED_REASON) => {
+                lines.push(look.tr("run-said-failed-limited"));
+            }
+            _ => {
+                let outcome = outcome_words(Some(code.as_str()), look);
+                lines.push(look.tr_with("run-said-failed", &[("outcome", &outcome)]));
+            }
+        },
         Said::CannotRun => lines.push(look.tr("run-said-cannot-run")),
     }
     Some(lines)
@@ -918,7 +940,86 @@ mod tests {
             following: None,
             renamed: 1,
             posts,
+            limited: Vec::new(),
+            refused_lists: Vec::new(),
         }
+    }
+
+    /// A list refused because Instagram shows only part of it says so, in
+    /// both languages; refused for any other reason, it says nothing could
+    /// be looked at.
+    #[test]
+    fn a_list_instagram_shows_only_part_of_is_said_as_the_reason_it_was_not_compared() {
+        let now = Epoch::new(1_790_000_000);
+        let named = |lists: &[&str]| lists.iter().map(|list| (*list).to_string()).collect();
+        let refused_as = |limited: &[&str], refused_lists: &[&str]| Said::Tick {
+            account: Some("someone".to_string()),
+            pk: snob_core::Pk::new(7),
+            own: false,
+            refused: true,
+            nothing_stored: false,
+            followers: None,
+            following: None,
+            renamed: 0,
+            posts: None,
+            limited: named(limited),
+            refused_lists: named(refused_lists),
+        };
+        let refused = |limited: &[&str]| refused_as(limited, limited);
+        assert_eq!(
+            found_lines(&[refused(&["followers"])], now, &speaking("en")).unwrap(),
+            [
+                "Followers \u{b7} @someone: Instagram shows only part of this list, so it was not compared."
+            ]
+        );
+        assert!(
+            found_lines(&[refused(&["followers"])], now, &speaking("es")).unwrap()[0]
+                .contains("solo muestra una parte") // i18n-allow
+        );
+        assert_eq!(
+            found_lines(&[refused(&[])], now, &speaking("en")).unwrap(),
+            ["@someone: nothing could be looked at this time."]
+        );
+        assert_eq!(
+            found_lines(
+                &[refused_as(&["followers"], &["followers", "following"])],
+                now,
+                &speaking("en")
+            )
+            .unwrap(),
+            [
+                "Followers \u{b7} @someone: Instagram shows only part of this list, so it was not compared.",
+                "@someone: nothing could be looked at this time.",
+            ],
+            "the other list, refused for another reason, is not left unsaid"
+        );
+    }
+
+    /// A part of the run refused because Instagram shows only part of a
+    /// list says that, in both languages, rather than a bare failure.
+    #[test]
+    fn a_failure_over_a_list_instagram_limits_says_why() {
+        let now = Epoch::new(1_790_000_000);
+        let failed = Said::Failed {
+            code: "error".to_string(),
+            reason: Some("list_limited".to_string()),
+        };
+        assert_eq!(
+            found_lines(std::slice::from_ref(&failed), now, &speaking("en")).unwrap(),
+            ["Part of the run: Instagram shows only part of a list it needed whole."]
+        );
+        assert!(
+            found_lines(&[failed], now, &speaking("es")).unwrap()[0]
+                .contains("solo muestra una parte") // i18n-allow
+        );
+        let other = Said::Failed {
+            code: "error".to_string(),
+            reason: Some("anything_else".to_string()),
+        };
+        assert!(
+            found_lines(&[other], now, &speaking("en")).unwrap()[0]
+                .starts_with("Part of the run: ")
+        );
     }
 
     #[test]
@@ -980,6 +1081,7 @@ mod tests {
         );
         let failed = Said::Failed {
             code: "rate_limited".to_string(),
+            reason: None,
         };
         assert_eq!(
             found_lines(&[failed], now, &speaking("en")).unwrap(),

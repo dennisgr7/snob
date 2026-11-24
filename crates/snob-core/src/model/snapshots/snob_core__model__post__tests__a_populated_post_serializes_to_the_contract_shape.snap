@@ -18,6 +18,7 @@ expression: "serde_json::to_string_pretty(&sample_post()).unwrap()"
   },
   "comments": 8,
   "plays": 100,
+  "views": null,
   "tagged": [
     "tagged"
   ],
@@ -101,5 +102,6 @@ expression: "serde_json::to_string_pretty(&sample_post()).unwrap()"
   "caption_edited": true,
   "notes": [
     "worth saving"
-  ]
+  ],
+  "ai_label": "AI_EDITED"
 }

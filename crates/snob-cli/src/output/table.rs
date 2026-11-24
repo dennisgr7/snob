@@ -9,7 +9,7 @@ use super::Presentation;
 
 /// The column names, shared by the terminal table and the markdown one so the
 /// two never drift apart.
-pub(crate) const HEADER: [&str; 3] = ["Username", "Full name", "Attributes"];
+pub(crate) const HEADER: [&str; 4] = ["Username", "Full name", "Attributes", "With you"];
 
 /// Where the addresses are, said once for a terminal that cannot put them
 /// behind the names.
@@ -131,6 +131,7 @@ fn draw(users: &[User], presentation: Presentation) -> String {
             username,
             user.safe_full_name().unwrap_or_default(),
             attributes(user),
+            standing(user).to_string(),
         ]);
     }
 
@@ -165,6 +166,20 @@ pub(crate) fn attributes(user: &User) -> String {
     .join(", ")
 }
 
+/// How the account the list was read as stands with the row, in the profile
+/// view's words. **Never "friend"**: a list is drawn without knowing whose it
+/// is, and only on the viewer's own followers would that follow. Empty when
+/// neither holds or nothing said.
+pub(crate) fn standing(user: &User) -> &'static str {
+    if user.you_follow == Some(true) {
+        "you follow them"
+    } else if user.you_requested == Some(true) {
+        "you requested"
+    } else {
+        ""
+    }
+}
+
 /// One name per line, no decoration.
 pub(crate) fn plain(users: &[User]) -> String {
     let mut out = String::new();
@@ -188,6 +203,9 @@ mod tests {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }
     }
 
@@ -214,6 +232,56 @@ mod tests {
             ..user()
         };
         assert_eq!(attributes(&plain_avatar), "no-pfp");
+    }
+
+    /// Instagram's own flag decides before the address does.
+    #[test]
+    fn the_flag_marks_no_picture_whatever_the_address() {
+        let flagged = User {
+            pfp_url: Some("https://example.test/someone.jpg".into()),
+            pfp_anonymous: Some(true),
+            ..user()
+        };
+        assert_eq!(attributes(&flagged), "no-pfp");
+        let hash = snob_core::filters::DEFAULT_AVATAR_HASHES[0];
+        let said_not = User {
+            pfp_url: Some(format!("https://example.test/{hash}.jpg")),
+            pfp_anonymous: Some(false),
+            ..user()
+        };
+        assert_eq!(attributes(&said_not), "");
+    }
+
+    #[test]
+    fn a_row_says_how_you_stand_in_the_profile_views_words() {
+        let follows = User {
+            you_follow: Some(true),
+            you_requested: Some(false),
+            ..user()
+        };
+        assert_eq!(standing(&follows), "you follow them");
+        let requested = User {
+            you_follow: Some(false),
+            you_requested: Some(true),
+            ..user()
+        };
+        assert_eq!(standing(&requested), "you requested");
+        let out = table(&[follows, requested], looking_at_a_terminal());
+        assert!(out.contains("With you"), "{out}");
+        assert!(out.contains("you follow them"), "{out}");
+        assert!(out.contains("you requested"), "{out}");
+        assert!(!out.to_lowercase().contains("friend"), "{out}");
+    }
+
+    #[test]
+    fn what_is_not_known_leaves_the_cell_empty() {
+        assert_eq!(standing(&user()), "");
+        let neither = User {
+            you_follow: Some(false),
+            you_requested: Some(false),
+            ..user()
+        };
+        assert_eq!(standing(&neither), "");
     }
 
     #[test]

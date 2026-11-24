@@ -8,7 +8,9 @@
 //! but rendered by the world, and the app's boot calls are taken in as the
 //! listener takes them, without being sent. A document hands back no bundle
 //! URLs, so nothing is ever downloaded for one. A write is built only on
-//! the document the last `Ask::Document` loaded at its referrer.
+//! the document the last `Ask::Document` loaded at its referrer. The claim
+//! the app's [`CLAIM_CALL`] is handed is kept as the page keeps it, and
+//! written into a request's `X-IG-WWW-Claim` as the tab's fetch writes it.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -26,7 +28,7 @@ use snob_ig::model::web::{RouteAnswer, document_pk, route_answer, tray_ids};
 use snob_ig::page_values::PageValues;
 use snob_ig::web::{AppCalls, Ask, Call, Seen, Told, build_call, made_from};
 
-use crate::world::{CSRF, World};
+use crate::world::{CLAIM, CLAIM_CALL, CSRF, World, hands_out_the_claim};
 
 /// The document the tab is on.
 struct Document {
@@ -55,6 +57,9 @@ pub struct TestTab {
     /// The document the last `Ask::Document` loaded, by its load, and the
     /// path it was asked for: the only one a write may be built on.
     asked_document: Mutex<Option<(u64, String)>>,
+    /// The claim the page keeps (`www-claim-v2`), once an answer handed one
+    /// out.
+    claim: Mutex<Option<String>>,
 }
 
 impl TestTab {
@@ -71,6 +76,7 @@ impl TestTab {
             templates: Mutex::new(HashMap::new()),
             loads: AtomicU64::new(0),
             asked_document: Mutex::new(None),
+            claim: Mutex::new(None),
         }
     }
 
@@ -85,6 +91,12 @@ impl TestTab {
         if !self.world.is_app_calls_missing() {
             let mut templates = self.templates.lock().unwrap();
             for (to, form) in &rendered.forms {
+                if to == CLAIM_CALL {
+                    let mut kept = self.claim.lock().unwrap();
+                    if hands_out_the_claim(kept.as_deref()) {
+                        *kept = Some(CLAIM.to_string());
+                    }
+                }
                 if let Some(operation) = calls.saw(to, form) {
                     let sent = calls.variables_sent(operation).unwrap_or_default();
                     templates.insert(operation, sent.to_string());
@@ -268,9 +280,14 @@ impl TestTab {
                     ),
                 )
                 .header("Referer", &request.referrer);
+            let kept = self.claim.lock().unwrap().clone();
             for (name, value) in &request.headers {
                 let value = if name.eq_ignore_ascii_case("x-csrftoken") {
                     CSRF
+                } else if name.eq_ignore_ascii_case("x-ig-www-claim")
+                    && let Some(kept) = &kept
+                {
+                    kept.as_str()
                 } else {
                     value.as_str()
                 };
@@ -312,6 +329,13 @@ impl TestTab {
                     return Err(PageError::Unreachable("too many redirects".into()));
                 }
                 continue;
+            }
+            if let Some(fresh) = response
+                .headers()
+                .get("x-ig-set-www-claim")
+                .and_then(|v| v.to_str().ok())
+            {
+                *self.claim.lock().unwrap() = Some(fresh.to_string());
             }
             let headers = response
                 .headers()

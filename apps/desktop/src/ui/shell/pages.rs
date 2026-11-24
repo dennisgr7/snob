@@ -674,6 +674,7 @@ fn answered_of(listed: &Listed) -> people::Answered {
         count: listed.people.len(),
         whole: listed.whole,
         taken_at: listed.taken_at,
+        limited: listed.limited,
     }
 }
 

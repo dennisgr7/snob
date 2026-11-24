@@ -257,6 +257,29 @@ pub fn over_the_day(needed: u64, left: u64) -> String {
     )
 }
 
+/// Why a list was not read to its end, when a page of it said Instagram shows
+/// only part of it (`snob_ig::pager::Limited`).
+pub const LIMITED_BY_INSTAGRAM: &str = "Instagram shows only part of this list";
+
+/// The `reason` of a refusal over such a list ("Output contract").
+pub const LIMITED_REASON: &str = "list_limited";
+
+/// Said before a walk of a list whose last walk Instagram told it shows only
+/// part of (`snob_ig::pager::Limited`): what it showed, and that this one is
+/// likely the same part, kept but never taken for the whole list.
+pub fn limited_before(kind: ListKind, shown: u64, declared: Option<u64>, on: Epoch) -> String {
+    let of = match declared {
+        Some(declared) => format!(" of the {declared} it declares"),
+        None => String::new(),
+    };
+    format!(
+        "when this {kind} list was last read, on {}, Instagram showed only {shown} accounts{of} \
+         and said it shows only part of it; this walk is likely to read the same part, which is \
+         kept but never taken for the whole list",
+        stored_on(on)
+    )
+}
+
 /// What happens instead, and the flag that changes it.
 pub const PAUSING_BY_DEFAULT: &str = "it will pause when the budget runs out and continue on \
      its own; --same-day finishes it today instead";
@@ -374,6 +397,9 @@ pub fn own_writes_applied(
     }
     if let Some(names) = and_list(&named(Verb::Follow)) {
         done.push(format!("followed {names}"));
+    }
+    if let Some(names) = and_list(&named(Verb::Request)) {
+        done.push(format!("only requested {names}"));
     }
     let changes = if applied.len() == 1 {
         "1 change".to_string()

@@ -183,6 +183,17 @@ pub struct Answered {
     pub whole: bool,
     /// When the walk it is the answer of ended.
     pub taken_at: Epoch,
+    /// Instagram said it shows only part of the list: why it is not whole.
+    pub limited: Option<Limited>,
+}
+
+/// Instagram's word that it shows only part of a list
+/// (`snob_engine::engine::Limited`): how many it showed, and how many the
+/// account declared, when that was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limited {
+    pub shown: usize,
+    pub declared: Option<u64>,
 }
 
 /// A read going: the rows read so far, and how many the account says it
@@ -226,12 +237,96 @@ pub fn said(answered: Option<Answered>, going: Option<Going>, failed: bool) -> S
     }
 }
 
+/// Whose list it is, as the account in use sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose {
+    OwnFollowers,
+    OwnFollowing,
+    Another,
+}
+
+/// How a row stands with the account in use, as its mark says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowMark {
+    /// It follows the account in use, which follows it back.
+    Friend,
+    YouFollow,
+    Requested,
+}
+
+/// The mark of a row of `whose` list. **A friend is said only on the own
+/// followers**, the one list where following it makes it one; the own
+/// following marks nothing, since every row of it is followed; and what is
+/// not known marks nothing.
+pub fn row_mark(
+    whose: Whose,
+    you_follow: Option<bool>,
+    you_requested: Option<bool>,
+) -> Option<RowMark> {
+    match (whose, you_follow, you_requested) {
+        (Whose::OwnFollowing, _, _) => None,
+        (Whose::OwnFollowers, Some(true), _) => Some(RowMark::Friend),
+        (Whose::Another, Some(true), _) => Some(RowMark::YouFollow),
+        (_, _, Some(true)) => Some(RowMark::Requested),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn pk(n: u64) -> Pk {
         Pk::new(n)
+    }
+
+    #[test]
+    fn a_row_of_the_own_followers_the_account_follows_is_a_friend() {
+        assert_eq!(
+            row_mark(Whose::OwnFollowers, Some(true), Some(false)),
+            Some(RowMark::Friend)
+        );
+        assert_eq!(
+            row_mark(Whose::OwnFollowers, Some(false), Some(false)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_row_of_another_list_says_you_follow_them_never_friend() {
+        assert_eq!(
+            row_mark(Whose::Another, Some(true), Some(false)),
+            Some(RowMark::YouFollow)
+        );
+        assert_eq!(row_mark(Whose::Another, Some(false), Some(false)), None);
+    }
+
+    #[test]
+    fn the_own_following_marks_no_row() {
+        for (follow, requested) in [
+            (Some(true), Some(false)),
+            (Some(false), Some(true)),
+            (None, None),
+        ] {
+            assert_eq!(row_mark(Whose::OwnFollowing, follow, requested), None);
+        }
+    }
+
+    #[test]
+    fn a_request_is_marked_requested() {
+        for whose in [Whose::OwnFollowers, Whose::Another] {
+            assert_eq!(
+                row_mark(whose, Some(false), Some(true)),
+                Some(RowMark::Requested)
+            );
+        }
+    }
+
+    #[test]
+    fn what_is_not_known_marks_nothing() {
+        for whose in [Whose::OwnFollowers, Whose::OwnFollowing, Whose::Another] {
+            assert_eq!(row_mark(whose, None, None), None);
+        }
     }
 
     /// Rows 0 to `count`, with a picture already where `kept` says.
@@ -355,6 +450,7 @@ mod tests {
             count: 30,
             whole: true,
             taken_at: Epoch::new(1_790_000_000),
+            limited: None,
         };
         let going = Going {
             read: 12,

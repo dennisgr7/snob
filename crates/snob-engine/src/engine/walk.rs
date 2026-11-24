@@ -6,7 +6,7 @@ use snob_core::clock::now;
 use snob_core::model::{ListKind, User};
 use snob_ig::pace::Pace;
 use snob_ig::pager::{ListRequest, ListWalker, OverBudget, WalkError};
-use snob_store::store::{Store, snapshots};
+use snob_store::store::{Store, own_writes, snapshots};
 
 use crate::app::App;
 use crate::engine::target::Target;
@@ -55,10 +55,27 @@ pub async fn fetch(
     target: &Target,
     declared: Option<u64>,
 ) -> Result<(Vec<User>, ListOutcome)> {
+    // Asked before the capture is opened, which clears the partial ones.
+    let limited_before = snapshots::newest_limited(app.db().conn(), target.pk, kind)?;
+    if let Some(shown) = &limited_before {
+        app.warn(&crate::sentences::limited_before(
+            kind,
+            shown.shown,
+            shown.declared,
+            shown.taken_at,
+        ));
+    }
+
     let opened = open_snapshot(app, args, kind, target, declared)?;
     let id = opened.id;
 
-    let over_budget = match choose_over_budget(app, args, declared, opened.already_stored) {
+    let over_budget = match choose_over_budget(
+        app,
+        args,
+        declared,
+        opened.already_stored,
+        limited_before.is_some(),
+    ) {
         Ok(chosen) => chosen,
         Err(e) => {
             let_go(app.db(), id);
@@ -137,6 +154,9 @@ pub async fn fetch(
     };
 
     snapshots::close(app.db().conn(), id, summary.reason)?;
+    if summary.limited.is_some() {
+        snapshots::mark_limited(app.db().conn(), id)?;
+    }
 
     // Best-effort: the list just read is the answer, swept or not.
     if summary.reason.yields_complete_list()
@@ -157,21 +177,29 @@ pub async fn fetch(
         crate::exit::from_ig_error(&error)
     });
 
+    // A follow, an unfollow or a request made through snob while the walk
+    // ran, or before its resume, reaches the rows read before it.
+    let taken_at = now();
+    let mut members = snapshots::members(app.db().conn(), id)?;
+    own_writes::stand(app.db().conn(), &mut members, id, taken_at)?;
+
     Ok((
-        snapshots::members(app.db().conn(), id)?,
+        members,
         ListOutcome {
             provenance: Provenance::Walked,
             reason: summary.reason,
             // Filled in by `engine::list` from the pacer.
             requests: 0,
             started_at: opened.started_at,
-            taken_at: now(),
+            taken_at,
             account_pk: target.pk,
             snapshot_id: id,
             stopped_by,
             resumable,
-            // A walk reads the list as it is, own writes included.
+            // Who is in it is the walk's: own writes set how a row stands
+            // only, unsaid.
             own_changes: 0,
+            limited: summary.limited,
         },
     ))
 }
@@ -185,6 +213,7 @@ fn choose_over_budget(
     args: &ListQuery,
     declared: Option<u64>,
     already_stored: usize,
+    limited_before: bool,
 ) -> Result<OverBudget> {
     if let Some(chosen) = args.over_budget {
         return Ok(chosen);
@@ -195,13 +224,30 @@ fn choose_over_budget(
     if !app.client().is_live() {
         return Ok(OverBudget::Pause);
     }
-    let needed = declared.saturating_sub(already_stored as u64);
     let left = u64::from(app.client().pacer().accounts_left()?);
-    if needed > left {
+    if let Some(needed) = past_the_day(declared, already_stored, left, limited_before) {
         app.warn(&crate::sentences::over_the_day(needed, left));
         app.warn(crate::sentences::PAUSING_BY_DEFAULT);
     }
     Ok(OverBudget::Pause)
+}
+
+/// The accounts a walk of a list that `declared` this many, with
+/// `already_stored` of them read, needs past the `left` of the day, when it
+/// needs more: what is said before it starts. **A list Instagram showed only
+/// part of when it was last walked is not promised as a walk of all it
+/// declares** (`fetch` said why), so it is never said of one.
+fn past_the_day(
+    declared: u64,
+    already_stored: usize,
+    left: u64,
+    limited_before: bool,
+) -> Option<u64> {
+    if limited_before {
+        return None;
+    }
+    let needed = declared.saturating_sub(already_stored as u64);
+    (needed > left).then_some(needed)
 }
 
 /// What a walk that stopped on an error is reported as.
@@ -286,4 +332,20 @@ fn open_snapshot(
         cursor: None,
         already_stored: 0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A walk that needs more accounts than the day has left is said to
+    /// before it starts, but never of a list Instagram showed only part of
+    /// when it was last walked, which no walk reads to what it declares.
+    #[test]
+    fn a_list_shown_only_in_part_before_is_never_promised_past_the_day() {
+        assert_eq!(past_the_day(6_000, 0, 1_000, false), Some(6_000));
+        assert_eq!(past_the_day(6_000, 5_500, 1_000, false), None);
+        assert_eq!(past_the_day(6_000, 0, 1_000, true), None);
+        assert_eq!(past_the_day(600, 0, 1_000, false), None);
+    }
 }

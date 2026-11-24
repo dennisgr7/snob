@@ -31,11 +31,16 @@ pub struct Media {
     pub like_count: Option<u64>,
     #[serde(default)]
     pub comment_count: Option<u64>,
-    /// A reel's plays. The grid's answer leaves it out.
+    /// A reel's plays. The grid's answer leaves it out (64 posts of 64 in
+    /// the capture of 2026-11-21).
     #[serde(default)]
     pub play_count: Option<u64>,
     #[serde(default)]
     pub ig_play_count: Option<u64>,
+    /// A video's views, which are not plays: a feed or IGTV video of the
+    /// reels tab (8 of 38 in the capture of 2026-11-21, the rest `null`).
+    #[serde(default)]
+    pub view_count: Option<u64>,
     /// The owner hid the counts: the likes are then not said as a number.
     #[serde(default)]
     pub like_and_view_counts_disabled: Option<bool>,
@@ -77,6 +82,14 @@ pub struct Media {
     pub is_paid_partnership: Option<bool>,
     #[serde(default)]
     pub caption_is_edited: Option<bool>,
+    /// The label Instagram puts on what was made or changed with AI: on 8
+    /// grid items of 142 in the capture of 2026-11-21, `null` on the rest;
+    /// absent from the info read's answer of that capture. Its texts are in
+    /// the viewer's language, so only [`Self::ai_label`] is read of it.
+    /// Anything but an object reads as no label, so a shape not seen never
+    /// costs the post, nor the page it is on.
+    #[serde(default, deserialize_with = "lenient_label")]
+    pub ai_label_info: Option<AiLabelInfo>,
     /// A reel's sound: licensed music, or the video's own.
     #[serde(default)]
     pub clips_metadata: Option<ClipsMetadata>,
@@ -99,7 +112,7 @@ pub struct Media {
     /// in the captures. Higher resolutions are only in `video_dash_manifest`.
     #[serde(default, deserialize_with = "nullable")]
     pub video_versions: Vec<PictureVersion>,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(default, deserialize_with = "carousel_items")]
     pub carousel_media: Vec<Media>,
     #[serde(default)]
     pub carousel_media_count: Option<u32>,
@@ -113,6 +126,39 @@ pub struct Media {
     pub media_notes: Option<MediaNotes>,
 }
 
+/// A carousel's items, `null` read as none. **An item of a tagged or reposts
+/// tab carries no `pk`**, only `id`, `<item pk>_<owner pk>` (every one of the
+/// captures of 2026-11-13, 2026-11-14 and 2026-11-21: 85 tagged and 55
+/// reposts items in the last), so its pk is read from there. An item with
+/// neither is refused, as a post with no pk is.
+fn carousel_items<'de, D>(deserializer: D) -> Result<Vec<Media>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error as _;
+    use serde_json::Value;
+
+    let items = Option::<Vec<Value>>::deserialize(deserializer)?.unwrap_or_default();
+    items
+        .into_iter()
+        .map(|mut item| {
+            if let Value::Object(fields) = &mut item
+                && !fields.contains_key("pk")
+                && let Some(pk) = fields.get("id").and_then(Value::as_str).and_then(pk_of_id)
+            {
+                fields.insert("pk".into(), Value::String(pk.to_string()));
+            }
+            Media::deserialize(item).map_err(D::Error::custom)
+        })
+        .collect()
+}
+
+/// The pk an item's `id` names: the digits before its first `_`.
+fn pk_of_id(id: &str) -> Option<&str> {
+    let pk = id.split_once('_').map_or(id, |(pk, _)| pk);
+    (!pk.is_empty() && pk.bytes().all(|b| b.is_ascii_digit())).then_some(pk)
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct MediaNotes {
     #[serde(default, deserialize_with = "nullable")]
@@ -124,6 +170,35 @@ pub struct MediaNote {
     #[serde(default)]
     pub text: Option<String>,
 }
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct AiLabelInfo {
+    /// `AI_CREATED`, `AI_EDITED` or `CLASSIFIER_SCORE_HIGH` on the grid in
+    /// the capture of 2026-11-21, `SELF_DISCLOSURE_FLOW` elsewhere in it,
+    /// `NONE` on highlights' items, which show no label. A string, or
+    /// absent whatever else it is: the key of that name one level up was an
+    /// object (`{"detection_method": ...}`) in the same capture.
+    #[serde(default, deserialize_with = "lenient_text")]
+    pub gen_ai_detection_method: Option<String>,
+}
+
+fn lenient_label<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<AiLabelInfo>, D::Error> {
+    let value = <serde_json::Value as Deserialize>::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok().flatten())
+}
+
+fn lenient_text<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let value = <serde_json::Value as Deserialize>::deserialize(deserializer)?;
+    Ok(value.as_str().map(str::to_owned))
+}
+
+/// The longest detection method a label may name: more than twice the 21
+/// of the longest seen (capture of 2026-11-21).
+const MOST_AI_METHOD_BYTES: usize = 48;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Caption {
@@ -378,6 +453,29 @@ impl Media {
             .any(|pk| self.timeline_pinned_user_ids.iter().any(|id| id == pk))
     }
 
+    /// Whether it is pinned to the top of the grid of the account `pk`: a
+    /// collaboration is pinned for the author who pinned it, and comes in
+    /// date order on the others' grids.
+    pub fn pinned_for(&self, pk: snob_core::Pk) -> bool {
+        self.timeline_pinned_user_ids.contains(&pk.to_string())
+    }
+
+    /// [`Self::pinned_for`] the account named `username`, its owner or a
+    /// co-author, for a grid whose account is known by its name alone.
+    pub fn pinned_on(&self, username: &str) -> bool {
+        self.user
+            .iter()
+            .chain(&self.coauthor_producers)
+            .filter(|account| {
+                account
+                    .username
+                    .as_deref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(username))
+            })
+            .filter_map(|account| account.pk.as_deref())
+            .any(|pk| self.timeline_pinned_user_ids.iter().any(|id| id == pk))
+    }
+
     /// The notes written on it where it was reposted, those with any text.
     pub fn notes(&self) -> Vec<&str> {
         self.media_notes
@@ -397,6 +495,27 @@ impl Media {
 
     pub fn plays(&self) -> Option<u64> {
         self.play_count.or(self.ig_play_count)
+    }
+
+    pub fn views(&self) -> Option<u64> {
+        self.view_count
+    }
+
+    /// How Instagram says it found AI made or changed it, as the label names
+    /// it (`AI_CREATED`, ...): `None` with no label, under `NONE`, and for a
+    /// method of another shape than capital letters, digits and `_`, which is
+    /// not passed on.
+    pub fn ai_label(&self) -> Option<&str> {
+        let method = self
+            .ai_label_info
+            .as_ref()?
+            .gen_ai_detection_method
+            .as_deref()?;
+        let token = (1..=MOST_AI_METHOD_BYTES).contains(&method.len())
+            && method
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        (token && method != "NONE").then_some(method)
     }
 
     /// "Liked by <name> and N others". `None` when nobody the viewer knows
@@ -746,6 +865,64 @@ pub struct LikersPage {
     pub user_count: Option<u64>,
 }
 
+/// The likers dialog's answer (`allowlist::Operation::PostLikers`), as the
+/// build of the evening of 2026-11-21 read it: a hundred edges under
+/// `data.fetch__XDTMediaDict.likers_connection`, each account with how the
+/// viewer stands with it, and **no cursor and no count** (`fb_like_count`
+/// `null`); the dialog scrolled to its end asked for nothing more.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LikersDialogPage {
+    #[serde(default)]
+    pub data: Option<LikersDialogData>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LikersDialogData {
+    #[serde(default, rename = "fetch__XDTMediaDict")]
+    pub media: Option<LikersDialogMedia>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LikersDialogMedia {
+    #[serde(default)]
+    pub likers_connection: Option<LikersConnection>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LikersConnection {
+    #[serde(default, deserialize_with = "nullable")]
+    pub edges: Vec<LikerEdge>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LikerEdge {
+    #[serde(default)]
+    pub node: Option<Liker>,
+}
+
+impl LikersDialogPage {
+    /// The same likers as the REST read's page, with no count: the post's
+    /// own says how many there are.
+    pub fn into_page(self) -> LikersPage {
+        let users = self
+            .data
+            .and_then(|data| data.media)
+            .and_then(|media| media.likers_connection)
+            .map(|connection| {
+                connection
+                    .edges
+                    .into_iter()
+                    .filter_map(|edge| edge.node)
+                    .collect()
+            })
+            .unwrap_or_default();
+        LikersPage {
+            users,
+            user_count: None,
+        }
+    }
+}
+
 impl LikersPage {
     /// The likers that name an account, each with how the viewer stands with
     /// it. One with no pk or no name is skipped.
@@ -763,6 +940,11 @@ impl LikersPage {
                         is_private: liker.is_private,
                         is_verified: liker.is_verified,
                         pfp_url: liker.profile_pic_url.clone(),
+                        // The likers answer was never captured with the
+                        // flag, and the liker says how the viewer stands.
+                        pfp_anonymous: None,
+                        you_follow: None,
+                        you_requested: None,
                     },
                     liker.friendship_status.clone(),
                 ))
@@ -804,8 +986,9 @@ pub struct Comment {
     pub user: Option<Account>,
     #[serde(default)]
     pub comment_like_count: Option<u64>,
-    /// **More than any answer hands out**: threads of 9, 7 and 8 answered
-    /// with 7, 5 and 7 (capture of 2026-11-14), so what is left is never
+    /// **As many as a thread hands out, or more**: threads of 9, 7 and 8
+    /// answered with 7, 5 and 7 (capture of 2026-11-14), those of 2026-11-13
+    /// and 2026-11-21 with all of theirs (6 of 6), so what is left is never
     /// worked out from it.
     #[serde(default)]
     pub child_comment_count: Option<u64>,
@@ -813,6 +996,9 @@ pub struct Comment {
     /// 19 in the capture of 2026-11-14).
     #[serde(default, deserialize_with = "nullable")]
     pub preview_child_comments: Vec<Comment>,
+    /// On every comment and reply of the capture of 2026-11-21 (60 and 16).
+    #[serde(default)]
+    pub is_edited: Option<bool>,
 }
 
 impl Comment {
@@ -1093,7 +1279,7 @@ mod tests {
                    "image_versions2":{"candidates":[{"url":"https://x.cdninstagram.com/b.jpg","width":720,"height":1280}]},
                    "video_versions":[{"type":101,"width":720,"height":1280,"url":"https://x.cdninstagram.com/b.mp4"},{"type":102,"width":480,"height":854,"url":"https://x.cdninstagram.com/b-small.mp4"}]}
                 ],"carousel_media_count":2}},
-              {"node":{"pk":"3947056156557494178","code":"DbGwql4IMei","media_type":2,"product_type":"clips",
+              {"node":{"pk":"3900000000000000011","code":"DYflVZABgAL","media_type":2,"product_type":"clips",
                 "taken_at":1790000000,"caption":null,"like_count":206082,"comment_count":552,
                 "like_and_view_counts_disabled":true,"top_likers":["close"],
                 "video_versions":[{"type":101,"url":"https://x.cdninstagram.com/r.mp4"}],
@@ -1250,14 +1436,14 @@ mod tests {
         assert!(!comment(r#"{"pk":"1","child_comment_count":0}"#).replies_missing());
     }
 
-    /// A reels tab page as the capture of 2026-11-14 shapes it: each reel
-    /// under `media`, with no date and no video address, and the cursor; the
-    /// last page has none.
+    /// A reels tab page as the captures of 2026-11-14 and 2026-11-21 shape
+    /// it: each reel under `media` of a node `XDTClipsItemDict`, with no date
+    /// and no video address, and the cursor; the last page has none.
     #[test]
     fn a_reels_tab_reads_its_reels_and_its_cursor() {
         let page: ReelsTabPage = serde_json::from_str(
             r#"{"data":{"fetch__XDTUserDict":{"id":"42","clips_connection":{
-                "edges":[{"__typename":"XDTClipsEdge","node":{"__typename":"XDTClipsNode","media":
+                "edges":[{"cursor":null,"node":{"__typename":"XDTClipsItemDict","media":
                   {"pk":"3807824420233075826","code":"DTYHCKvDNxy","media_type":2,
                    "product_type":"clips","play_count":12,"like_count":3,
                    "like_and_view_counts_disabled":true,"user":{"pk":"42","username":"someone"},
@@ -1363,5 +1549,247 @@ mod tests {
             ["a.b", "c_d", "e", "f"]
         );
         assert!(mentions_in("no names here").is_empty());
+    }
+
+    /// A tagged tab's page as the capture of 2026-11-21 shapes it (#4575): a
+    /// carousel whose items carry `id`, `<item pk>_<owner pk>`, and no `pk`,
+    /// with their own `carousel_media` and `thumbnails` `null`, and the next
+    /// cursor a post's pk.
+    #[test]
+    fn a_tagged_carousel_reads_its_items_pks_from_their_ids() {
+        let page: TaggedTabPage = serde_json::from_str(
+            r#"{"data":{"xdt_api__v1__usertags__user_id__feed_connection":{
+                "edges":[{"cursor":null,"node":{"pk":"3807824420233075826",
+                  "id":"3807824420233075826_2345678901","code":"DTYHCKvDNxy",
+                  "media_type":8,"product_type":"carousel_container","carousel_media_count":2,
+                  "user":{"pk":"2345678901","username":"author"},
+                  "media_notes":{"items":[]},"view_count":null,
+                  "carousel_media":[
+                    {"image_versions2":{"candidates":[{"url":"https://x.cdninstagram.com/a.jpg","width":1080,"height":1350}]},
+                     "id":"3807824420233075827_2345678901","media_type":1,"carousel_media":null,
+                     "thumbnails":null,"usertags":{"in":[{"user":{"pk":"1002","id":"1002"}}]},
+                     "media_overlay_info":null},
+                    {"image_versions2":{"candidates":[{"url":"https://x.cdninstagram.com/b.jpg","width":1080,"height":1350}]},
+                     "id":"3807824420233075828_2345678901","media_type":2,"carousel_media":null,
+                     "thumbnails":null,"usertags":null,"media_overlay_info":null}
+                  ]}}],
+                "page_info":{"end_cursor":"3807824420233075800","has_next_page":true}}}}"#,
+        )
+        .unwrap();
+        let (posts, next) = page.posts();
+        assert_eq!(next.as_deref(), Some("3807824420233075800"));
+        let pks: Vec<u64> = posts[0].items().iter().map(|item| item.pk.get()).collect();
+        assert_eq!(pks, [3_807_824_420_233_075_827, 3_807_824_420_233_075_828]);
+        assert!(posts[0].items()[1].is_video());
+        assert_eq!(
+            posts[0].items()[0].best_url(),
+            Some("https://x.cdninstagram.com/a.jpg")
+        );
+    }
+
+    /// A reposts tab's carousel as the capture of 2026-11-21 shapes it
+    /// (#3088): items of `image_versions2`, `id` and `media_overlay_info`
+    /// alone, read as photos with the pk their id names.
+    #[test]
+    fn a_reposts_carousel_of_ids_alone_reads_as_photos() {
+        let page: RepostsTabPage = serde_json::from_value(serde_json::json!({"data": {
+            "fetch__XDTUserDict": {"id": "42", "user_reposts_timeline": {
+                "repost_grid_items": [{"media": {
+                    "pk": "3807824420233075900", "id": "3807824420233075900_3456789012",
+                    "media_type": 8, "product_type": "carousel_container",
+                    "user": {"pk": "3456789012", "username": "author"},
+                    "media_notes": {"items": []},
+                    "carousel_media": [
+                        {"image_versions2": {"candidates": [{"url": "https://x.cdninstagram.com/a.jpg",
+                                                             "width": 2643, "height": 3200}]},
+                         "id": "3807824420233075901_3456789012", "media_overlay_info": null},
+                        {"image_versions2": {"candidates": []},
+                         "id": "3807824420233075902_3456789012", "media_overlay_info": null}]}}],
+                "repost_more_available": false, "repost_next_max_id": null}}}}))
+        .unwrap();
+        let (posts, _) = page.posts();
+        let items = posts[0].items();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].pk, MediaPk::new(3_807_824_420_233_075_901));
+        assert_eq!(items[1].pk, MediaPk::new(3_807_824_420_233_075_902));
+        assert!(!items[0].is_video());
+    }
+
+    /// An item's own `pk` wins over its id; an item with neither, or with an
+    /// id that names no pk, fails as a post with no pk does; and a post is
+    /// never read by its id alone.
+    #[test]
+    fn only_a_carousel_item_takes_its_pk_from_its_id() {
+        let carousel = |items: serde_json::Value| {
+            serde_json::from_value::<Media>(serde_json::json!({"pk": "1", "carousel_media": items}))
+        };
+        let own = carousel(serde_json::json!([{"pk": "5", "id": "6_7"}])).unwrap();
+        assert_eq!(own.items()[0].pk, MediaPk::new(5));
+        let digits = carousel(serde_json::json!([{"id": "8"}])).unwrap();
+        assert_eq!(digits.items()[0].pk, MediaPk::new(8));
+        for refused in [
+            serde_json::json!([{"media_type": 1}]),
+            serde_json::json!([{"id": "_7"}]),
+            serde_json::json!([{"id": "x_7"}]),
+            serde_json::json!([{"id": ""}]),
+            serde_json::json!([{"id": 6}]),
+            serde_json::json!([{"id": "99999999999999999999999_1"}]),
+            serde_json::json!([{"pk": null, "id": "6_7"}]),
+        ] {
+            assert!(carousel(refused.clone()).is_err(), "{refused}");
+        }
+        assert!(
+            carousel(serde_json::json!(null))
+                .unwrap()
+                .carousel_media
+                .is_empty()
+        );
+        assert!(
+            serde_json::from_value::<Media>(serde_json::json!({"id": "6_7"})).is_err(),
+            "a post needs its pk"
+        );
+    }
+
+    use proptest::prelude::*;
+
+    /// Any JSON value, objects and arrays a few levels deep.
+    fn any_json() -> impl Strategy<Value = serde_json::Value> {
+        let leaf = prop_oneof![
+            Just(serde_json::Value::Null),
+            any::<bool>().prop_map(serde_json::Value::from),
+            any::<i64>().prop_map(serde_json::Value::from),
+            any::<f64>().prop_map(serde_json::Value::from),
+            any::<String>().prop_map(serde_json::Value::from),
+        ];
+        leaf.prop_recursive(3, 16, 4, |inner| {
+            prop_oneof![
+                prop::collection::vec(inner.clone(), 0..4).prop_map(serde_json::Value::from),
+                prop::collection::btree_map("[a-z_]{0,24}", inner, 0..4)
+                    .prop_map(|map| serde_json::Value::Object(map.into_iter().collect())),
+            ]
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(256) })]
+
+        /// Whatever id a carousel item comes with, reading it never panics,
+        /// and a pk taken from it is the digits before its first `_`.
+        #[test]
+        fn a_carousel_items_id_never_panics_the_read(id in prop_oneof![
+            any::<String>(),
+            "[0-9_a-z]{0,40}",
+        ]) {
+            let read = serde_json::from_value::<Media>(
+                serde_json::json!({"pk": "1", "carousel_media": [{"id": id}]}),
+            );
+            if let Ok(media) = read {
+                let digits = id.split('_').next().unwrap_or_default();
+                prop_assert_eq!(Some(media.items()[0].pk.get()), digits.parse::<u64>().ok());
+            }
+        }
+
+        /// Whatever a label or its method is, a string or any other JSON
+        /// value, the post still reads, and what is passed on is a token of
+        /// capitals, digits and `_` that is not `NONE`.
+        #[test]
+        fn an_ai_labels_method_never_costs_the_read(
+            method in any_json(),
+            info in any_json(),
+            text in prop_oneof![any::<String>(), "[A-Z_]{0,60}"],
+        ) {
+            for label in [
+                serde_json::json!({"gen_ai_detection_method": method}),
+                serde_json::json!({"gen_ai_detection_method": text}),
+                info,
+            ] {
+                let read = serde_json::from_value::<Media>(serde_json::json!(
+                    {"pk": "1", "ai_label_info": label}
+                ));
+                prop_assert!(read.is_ok(), "{:?}", read.err());
+                if let Some(label) = read.ok().as_ref().and_then(Media::ai_label) {
+                    prop_assert!(label != "NONE" && label.len() <= MOST_AI_METHOD_BYTES);
+                    prop_assert!(label.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'));
+                }
+            }
+        }
+
+        /// Whatever the likers dialog answers, reading it never panics.
+        #[test]
+        fn the_likers_dialog_never_panics_the_read(body in prop_oneof![
+            any::<String>(),
+            r#"\{"data":\{"fetch__XDTMediaDict":\{"likers_connection":\{"edges":\[\{"node":\{"pk":"[0-9a-z]{0,8}","username":"[a-z]{0,4}"\}\}\]\}\}\}\}"#,
+        ]) {
+            if let Ok(page) = serde_json::from_str::<LikersDialogPage>(&body) {
+                let _ = page.into_page().accounts();
+            }
+        }
+    }
+
+    /// The likers dialog's rows are the REST read's, each with how the viewer
+    /// stands, an edge with no node skipped, and no count of its own.
+    #[test]
+    fn the_likers_dialog_reads_as_the_likers_page() {
+        let dialog: LikersDialogPage = serde_json::from_str(
+            r#"{"data":{"fetch__XDTMediaDict":{"likers_connection":{"fb_like_count":null,"edges":[
+                {"latest_reel_media":0,"node":{"id":"11","pk":"11","username":"one","full_name":"One",
+                  "is_verified":true,"profile_pic_url":"https://x.cdninstagram.com/1.jpg",
+                  "friendship_status":{"following":true,"followed_by":false,"outgoing_request":false,
+                    "blocking":false,"is_bestie":false,"is_feed_favorite":false,
+                    "incoming_request":false,"is_restricted":false}}},
+                {"latest_reel_media":0,"node":null},
+                {"node":{"pk":"12","username":"two","friendship_status":{"followed_by":true}}}]},
+              "id":"3900000000000000011"}},"extensions":{"is_final":true}}"#,
+        )
+        .unwrap();
+        let page = dialog.into_page();
+        assert_eq!(page.user_count, None);
+        let accounts = page.accounts();
+        assert_eq!(accounts.len(), 2);
+        assert_eq!(accounts[0].0.username, "one");
+        assert_eq!(accounts[0].0.is_private, None, "the dialog never says it");
+        assert!(accounts[0].1.as_ref().is_some_and(|s| s.following));
+        assert!(accounts[1].1.as_ref().is_some_and(|s| s.followed_by));
+        let empty: LikersDialogPage =
+            serde_json::from_str(r#"{"data":{"fetch__XDTMediaDict":null}}"#).unwrap();
+        assert!(empty.into_page().users.is_empty());
+    }
+
+    /// A post's AI label is the method its label names, never its texts, and
+    /// none under `NONE` or a method of another shape.
+    #[test]
+    fn an_ai_label_is_its_method_alone() {
+        let labeled = |info: &str| media(&format!(r#"{{"pk":"1","ai_label_info":{info}}}"#));
+        let created = labeled(
+            r#"{"attribution_label_text":"Made with AI","subtitle_text":"x",
+               "gen_ai_detection_method":"AI_CREATED","should_read_attribution_label":true}"#,
+        );
+        assert_eq!(created.ai_label(), Some("AI_CREATED"));
+        assert_eq!(labeled("null").ai_label(), None);
+        assert_eq!(
+            labeled(r#"{"gen_ai_detection_method":"NONE"}"#).ai_label(),
+            None
+        );
+        assert_eq!(
+            labeled(r#"{"gen_ai_detection_method":"ai created"}"#).ai_label(),
+            None
+        );
+        assert_eq!(media(r#"{"pk":"1"}"#).ai_label(), None);
+    }
+
+    /// A reels tab's feed or IGTV video says its views where a reel says its
+    /// plays (capture of 2026-11-21, #4295): two counts, never one for the
+    /// other.
+    #[test]
+    fn a_videos_views_are_told_apart_from_its_plays() {
+        let igtv =
+            media(r#"{"pk":"1","product_type":"igtv","play_count":null,"view_count":1234567}"#);
+        assert_eq!(igtv.plays(), None);
+        assert_eq!(igtv.views(), Some(1_234_567));
+        let reel = media(r#"{"pk":"1","product_type":"clips","play_count":12,"view_count":null}"#);
+        assert_eq!(reel.plays(), Some(12));
+        assert_eq!(reel.views(), None);
+        let unsaid = media(r#"{"pk":"1","view_count":null}"#);
+        assert_eq!((unsaid.plays(), unsaid.views()), (None, None));
     }
 }

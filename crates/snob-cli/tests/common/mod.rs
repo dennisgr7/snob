@@ -170,6 +170,9 @@ pub fn user(pk: u64, name: &str) -> User {
         is_private: None,
         is_verified: None,
         pfp_url: None,
+        pfp_anonymous: None,
+        you_follow: None,
+        you_requested: None,
     }
 }
 
@@ -200,5 +203,40 @@ pub fn remember_doc_ids(root: &Path) {
     ] {
         db.remember(&format!("graphql.doc_id.{name}"), id)
             .expect("the sandbox database is writable");
+    }
+}
+
+/// An ffmpeg of the test's own in `dir`: one that writes its two inputs,
+/// one after the other, where its last argument says, as a join would put
+/// both into one file; or, `failing`, one that says why and exits 1.
+pub fn fake_ffmpeg(dir: &Path, failing: bool) -> std::path::PathBuf {
+    if cfg!(windows) {
+        let path = dir.join("ffmpeg.cmd");
+        // The output is the twentieth argument; cmd reaches past the ninth
+        // only by shifting.
+        let script = if failing {
+            "@echo off\r\necho the input is not a video 1>&2\r\nexit /b 1\r\n".to_string()
+        } else {
+            format!(
+                "@echo off\r\nsetlocal\r\nset \"V=%~7\"\r\nset \"A=%~9\"\r\n{}copy /b \"%V%\"+\"%A%\" \"%~9\" >NUL\r\n",
+                "shift\r\n".repeat(11)
+            )
+        };
+        std::fs::write(&path, script).unwrap();
+        path
+    } else {
+        let path = dir.join("ffmpeg");
+        let script = if failing {
+            "#!/bin/sh\necho the input is not a video >&2\nexit 1\n"
+        } else {
+            "#!/bin/sh\ncat \"$7\" \"$9\" > \"${20}\"\n"
+        };
+        std::fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
     }
 }

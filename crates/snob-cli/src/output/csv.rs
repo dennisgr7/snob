@@ -13,13 +13,16 @@ pub(crate) fn rows(users: &[User]) -> Result<String> {
         .context("could not write the csv header")?;
 
     for user in users {
-        let fields: [String; 6] = [
+        let fields: [String; HEADER.len()] = [
             user.pk.to_string(),
             clean(&user.username),
             optional(user.full_name.as_deref()),
             flag(user.is_private),
             flag(user.is_verified),
             optional(user.pfp_url.as_deref()),
+            flag(user.pfp_anonymous),
+            flag(user.you_follow),
+            flag(user.you_requested),
         ];
         writer
             .write_record(&fields)
@@ -110,6 +113,9 @@ mod tests {
                 is_private: Some(false),
                 is_verified: Some(true),
                 pfp_url: Some("https://example.test/a.jpg".into()),
+                pfp_anonymous: Some(false),
+                you_follow: Some(true),
+                you_requested: Some(false),
             },
             User {
                 pk: Pk::new(2),
@@ -118,6 +124,9 @@ mod tests {
                 is_private: None,
                 is_verified: None,
                 pfp_url: None,
+                pfp_anonymous: None,
+                you_follow: None,
+                you_requested: None,
             },
         ]
     }
@@ -131,19 +140,36 @@ mod tests {
             .collect()
     }
 
+    /// A script reading a column by its position keeps reading the same one.
     #[test]
-    fn the_header_names_the_six_frozen_keys() {
+    fn the_first_six_columns_stay_where_they_were_and_three_follow() {
         let out = rows(&users()).unwrap();
         assert_eq!(
             out.lines().next().unwrap(),
-            "pk,username,full_name,is_private,is_verified,pfp_url"
+            "pk,username,full_name,is_private,is_verified,pfp_url,\
+             pfp_anonymous,you_follow,you_requested"
+        );
+        let records = parse(&out);
+        assert_eq!(
+            records[1],
+            [
+                "1",
+                "one",
+                "One Person",
+                "false",
+                "true",
+                "https://example.test/a.jpg",
+                "false",
+                "true",
+                "false"
+            ]
         );
     }
 
     #[test]
     fn an_unknown_attribute_is_empty_not_false() {
         let records = parse(&rows(&users()).unwrap());
-        assert!(records.iter().all(|r| r.len() == 6), "{records:?}");
+        assert!(records.iter().all(|r| r.len() == 9), "{records:?}");
 
         let known = &records[1];
         assert_eq!(known[3], "false");
@@ -153,6 +179,7 @@ mod tests {
         assert_eq!(unknown[2], "");
         assert_eq!(unknown[3], "");
         assert_eq!(unknown[5], "");
+        assert_eq!(&unknown[6..], ["", "", ""], "how it stands is not known");
     }
 
     /// Commas and quotes are the writer's problem and it handles them. A

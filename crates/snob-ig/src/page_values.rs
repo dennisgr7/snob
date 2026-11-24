@@ -95,6 +95,10 @@ pub struct PageValues {
     pub bloks_version: Option<String>,
     /// `X-Web-Session-ID` / `__s`, from the app's calls on this document.
     pub web_session: Option<String>,
+    /// `navigator.maxTouchPoints`, where the engine reads it from the tab
+    /// ([`touch_points`]): what the app sends as `X-IG-Max-Touch-Points`. No
+    /// document carries it.
+    pub touch_points: Option<String>,
     /// The document says nobody is logged in: `PolarisViewer` is defined
     /// with `id: null`, the marker a logged-out document was recorded with.
     /// A document that does not define it at all says nothing either way.
@@ -135,8 +139,15 @@ impl PageValues {
             bloks_version: defined("WebBloksVersioningID")
                 .and_then(|v| string(v.get("versioningID"))),
             web_session: None,
+            touch_points: None,
         }
     }
+}
+
+/// A count of touch points as the page reports it and the app sends it: one
+/// to three digits. Anything else is not taken.
+pub fn touch_points(value: &str) -> Option<&str> {
+    ((1..=3).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())).then_some(value)
 }
 
 /// A web session id as the app sends it: three segments of letters and
@@ -365,6 +376,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_count_of_touch_points_is_one_to_three_digits() {
+        for right in ["0", "20", "256"] {
+            assert_eq!(touch_points(right), Some(right));
+        }
+        for wrong in ["", "1000", "-1", "2.5", " 20", "twenty", "NaN"] {
+            assert_eq!(touch_points(wrong), None, "{wrong:?}");
+        }
+    }
+
     use proptest::prelude::*;
 
     proptest! {
@@ -381,6 +402,14 @@ mod tests {
             ],
         ) {
             let _ = PageValues::parse(&document);
+        }
+
+        /// Whatever a page reports as its touch points, a count is taken
+        /// only as one to three digits.
+        #[test]
+        fn a_count_of_touch_points_is_taken_only_as_digits(value in any::<String>()) {
+            let taken = touch_points(&value);
+            prop_assert!(taken.is_none_or(|t| (1..=3).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit())));
         }
     }
 }

@@ -3134,6 +3134,7 @@ dependencies = [
  "chrono",
  "fastrand",
  "libc",
+ "proptest",
  "serde",
  "serde_json",
  "sha2",

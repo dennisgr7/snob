@@ -738,6 +738,82 @@ async fn an_interrupted_walk_continues_from_the_cursor_it_stored() {
     assert_eq!(found.len(), 2);
 }
 
+/// A follow or an unfollow made through snob between an interrupted walk
+/// and its resume reaches the rows read before it, on the walk's own result
+/// and on every serve of it after, and not the rows read after it, which
+/// show it; the capture itself stays as walked.
+#[tokio::test]
+async fn a_write_made_while_a_walk_ran_reaches_the_rows_read_before_it() {
+    use snob_store::store::own_writes::{self, Verb};
+    use snob_store::store::snapshots;
+
+    let server = MockServer::start().await;
+    mount_profile(&server, 2).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .and(query_param("max_id", "next"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"{"users":[{"pk":2,"username":"u2"}]}"#),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"users":[{"pk":1,"username":"u1"}],"next_max_id":"next"}"#),
+        )
+        .mount(&server)
+        .await;
+    let tmp = tempfile::tempdir().unwrap();
+
+    let mut capped = args();
+    capped.walk.max_pages = Some(1);
+    execute(&server, tmp.path(), &capped).await.unwrap();
+    // Its first page was read ten minutes ago, and both writes made five
+    // minutes after it: u1's row was read before them, u2's is read after.
+    let now = snob_core::clock::now();
+    let minutes = |n: u64| std::time::Duration::from_secs(60 * n);
+    let db = open_db(tmp.path());
+    db.conn()
+        .execute(
+            "UPDATE snapshot_pages SET read_at = ?1",
+            [(now - minutes(10)).get()],
+        )
+        .unwrap();
+    own_writes::record(db.conn(), Pk::new(1), Verb::Follow, now - minutes(5)).unwrap();
+    own_writes::record(db.conn(), Pk::new(2), Verb::Unfollow, now - minutes(5)).unwrap();
+    drop(db);
+
+    let stands = |users: &[snob_core::model::User], pk: u64| {
+        let user = users.iter().find(|u| u.pk == Pk::new(pk)).unwrap();
+        (user.you_follow, user.you_requested)
+    };
+    let (walked, outcome) = execute(&server, tmp.path(), &args()).await.unwrap();
+    assert!(!outcome.is_stored());
+    assert!(
+        outcome.taken_at > now - minutes(5),
+        "the walk ended after the writes"
+    );
+    assert_eq!(stands(&walked, 1), (Some(true), Some(false)));
+    assert_eq!(stands(&walked, 2), (None, None), "as its page said");
+
+    let mut offline = args();
+    offline.walk.offline = true;
+    let (served, outcome) = execute(&server, tmp.path(), &offline).await.unwrap();
+    assert!(outcome.is_stored());
+    assert_eq!(stands(&served, 1), (Some(true), Some(false)));
+    assert_eq!(stands(&served, 2), (None, None));
+
+    let db = open_db(tmp.path());
+    let as_walked = snapshots::members(db.conn(), outcome.snapshot_id).unwrap();
+    assert_eq!(
+        stands(&as_walked, 1),
+        (None, None),
+        "the capture is as walked"
+    );
+}
+
 /// And `--no-resume` is what starts over.
 ///
 /// Measured in requests rather than in the capture's id: SQLite reuses a rowid

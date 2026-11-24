@@ -22,6 +22,7 @@ use crate::app::App;
 use crate::exit::ExitCode;
 
 pub use crate::facts::Provenance;
+pub use snob_ig::pager::Limited;
 
 #[derive(Debug)]
 pub struct ListOutcome {
@@ -48,6 +49,10 @@ pub struct ListOutcome {
     /// stored list of its own following was walked, which it is handed out with
     /// applied (`serve_stored`).
     pub own_changes: usize,
+    /// **Instagram's own word that it shows only part of this list**, said on
+    /// a page of the walk (`snob_ig::pager::Limited`): `reason` is then
+    /// `Truncated`, and the list is never stored or served as a whole one.
+    pub limited: Option<Limited>,
 }
 
 impl ListOutcome {
@@ -75,6 +80,8 @@ impl ListOutcome {
             resumable: false,
             // `serve_stored` counts them once it has applied them.
             own_changes: 0,
+            // A stored list is a whole one.
+            limited: None,
         }
     }
 
@@ -92,6 +99,19 @@ impl ListOutcome {
     pub fn exit_code(&self) -> ExitCode {
         self.stopped_by
             .unwrap_or_else(|| crate::exit::from_stop_reason(self.reason))
+    }
+
+    /// The refusal of a result that needed this list whole, saying
+    /// `message`: its exit code, and the reason a front keys on when
+    /// Instagram said it shows only part of the list
+    /// ([`crate::sentences::LIMITED_REASON`]). **The one place that rule is
+    /// decided**; the wording is the front's.
+    pub fn refusal(&self, message: impl Into<String>) -> crate::exit::ExitError {
+        let refused = crate::exit::ExitError::new(self.exit_code(), message);
+        match self.limited {
+            Some(_) => refused.with_reason(crate::sentences::LIMITED_REASON),
+            None => refused,
+        }
     }
 
     /// The code for a result that **was printed** out of this list, short or
@@ -118,6 +138,7 @@ impl ListOutcome {
             stopped_by: None,
             resumable: false,
             own_changes: 0,
+            limited: None,
         }
     }
 
@@ -237,7 +258,9 @@ async fn decide(
 /// it made through snob since the walk applied**
 /// (`snob_store::store::own_writes`), and says so, naming them: the list is
 /// still the walk's, of its date and provenance, plus what this computer knows
-/// it changed, having sent it.
+/// it changed, having sent it. **How every row of any stored list stands is
+/// set from the same writes made after the page that read it**
+/// (`own_writes::stand`), unsaid: no row comes or goes.
 pub(super) fn serve_stored(
     app: &App,
     snapshot: &snapshots::Snapshot,
@@ -256,6 +279,12 @@ pub(super) fn serve_stored(
             outcome.own_changes = applied.len();
         }
     }
+    snob_store::store::own_writes::stand(
+        app.db().conn(),
+        &mut members,
+        snapshot.id,
+        outcome.taken_at,
+    )?;
     Ok((members, outcome))
 }
 

@@ -564,14 +564,15 @@ pub async fn walk_named(
                     .map(|held| held.until_ms.to_epoch_not_before()),
                 _ => None,
             };
-            app.progress().served(
-                kind,
-                outcome.provenance.as_str(),
-                outcome.taken_at,
-                lifts,
-                outcome.reason,
-                outcome.own_changes,
-            );
+            app.progress().served(&snob_engine::host::Served {
+                list: kind,
+                from: outcome.provenance.as_str(),
+                taken_at: outcome.taken_at,
+                cooldown_until: lifts,
+                reason: outcome.reason,
+                own_changes: outcome.own_changes,
+                limited: outcome.limited,
+            });
         }
     }
     result
@@ -771,6 +772,9 @@ mod tests {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         };
         snob_store::store::users::upsert(app.db().conn(), &user).unwrap();
         snob_store::store::accounts::upsert(app.db().conn(), them, false).unwrap();

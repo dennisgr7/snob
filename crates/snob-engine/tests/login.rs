@@ -440,9 +440,11 @@ async fn a_look_again_from_the_tab_keeps_a_new_picture_and_asks_instagram_nothin
     let session = sessionid(world::ME, "look-again");
     let account = sandbox.paths.account(Pk::new(world::ME));
     paste(&sandbox, &session).await.unwrap();
-    // The card as a login long ago left it: another picture, and none kept.
+    // The card as a login long ago left it: another picture, none kept, and
+    // an older bio.
     let mut card = Card::load(&account).unwrap();
     card.picture = Some("https://cdn.example.invalid/an-old-picture_n.jpg".into());
+    card.biography = Some("a bio from long ago".into());
     card.save(&account).unwrap();
     let stored = stored_session(&sandbox, world::ME).unwrap();
     let client = |page: bool| {
@@ -482,6 +484,11 @@ async fn a_look_again_from_the_tab_keeps_a_new_picture_and_asks_instagram_nothin
         card.picture.as_deref(),
         Some("https://cdn.example.invalid/an-old-picture_n.jpg"),
         "the tab's picture replaced the old one"
+    );
+    assert_eq!(
+        card.biography.as_deref(),
+        Some("the invented bio of me"),
+        "the document's PolarisViewer carries the bio, as the app's does"
     );
     assert!(
         std::fs::read(account.viewer_picture())

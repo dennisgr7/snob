@@ -5,7 +5,7 @@ use snob_core::model::{ListKind, StopReason, User, printable};
 use snob_engine::app::Viewer;
 use snob_engine::exit::{ExitCode, ExitError};
 use snob_engine::sentences::{acting_as, advice_for, and_list, cooldown_ends_at, stored_on};
-use snob_ig::pager::Warning;
+use snob_ig::pager::{Limited, Warning};
 
 use crate::ui::theme::Role;
 
@@ -205,15 +205,17 @@ pub fn refuse_incomplete(
     outcome: &snob_engine::engine::ListOutcome,
     misreading: &str,
 ) -> anyhow::Error {
-    ExitError::new(
-        outcome.exit_code(),
-        format!(
-            "the {list} list could not be read in full, so the answer would be wrong: \
-             the accounts missing from it would appear as if {misreading}."
-        ),
-    )
-    .with_hint(try_again_advice(outcome.reason, outcome.resumable))
-    .into()
+    outcome
+        .refusal(format!(
+            "the {list} list could not be read in full{}, so the answer would be wrong: \
+             the accounts missing from it would appear as if {misreading}.",
+            match outcome.limited {
+                Some(_) => " (Instagram shows only part of it)",
+                None => "",
+            }
+        ))
+        .with_hint(advice_of(outcome))
+        .into()
 }
 
 /// Said before `snob likers` asks: what it reads, and that it is a list of
@@ -346,6 +348,29 @@ pub fn try_again_advice(reason: StopReason, resumable: bool) -> &'static str {
     }
 }
 
+/// The closing advice for a walk Instagram said it shows only part of.
+pub const LIMITED_ADVICE: &str = "Instagram said it shows only part of this list, so reading it \
+     again is likely to read the same part. What was read is kept, and never taken for the whole \
+     list.";
+
+/// [`why_incomplete`] of a walk's outcome: Instagram's limit when a page
+/// said it ([`snob_engine::engine::ListOutcome::limited`]).
+pub fn why_short(outcome: &snob_engine::engine::ListOutcome) -> Option<&'static str> {
+    match outcome.limited {
+        Some(_) => Some(snob_engine::sentences::LIMITED_BY_INSTAGRAM),
+        None => why_incomplete(outcome.reason),
+    }
+}
+
+/// [`try_again_advice`] of a walk's outcome, [`LIMITED_ADVICE`] when
+/// Instagram said it shows only part of the list.
+pub fn advice_of(outcome: &snob_engine::engine::ListOutcome) -> &'static str {
+    match outcome.limited {
+        Some(_) => LIMITED_ADVICE,
+        None => try_again_advice(outcome.reason, outcome.resumable),
+    }
+}
+
 /// Why a walk did not finish, in the words the summary uses.
 pub fn why_incomplete(reason: StopReason) -> Option<&'static str> {
     match reason {
@@ -384,6 +409,15 @@ pub fn pager_warning(warning: Warning) -> String {
             "walked {walked} accounts while Instagram declared {declared}; \
              the difference is usually deleted accounts"
         ),
+        Warning::Limited(Limited { shown, declared }) => {
+            let of = declared.map_or_else(String::new, |declared| {
+                format!(" of the {declared} it declared")
+            });
+            format!(
+                "Instagram shows only part of this list: it served {shown} accounts{of} and said \
+                 so; the list is incomplete and cannot be compared against"
+            )
+        }
         Warning::Repeated { repeated, received } => format!(
             "{repeated} of the {received} accounts Instagram served were ones it had already \
              served, more than one in twenty; the list may be missing accounts and cannot be \
@@ -592,6 +626,9 @@ mod tests {
                 is_private: None,
                 is_verified: None,
                 pfp_url: None,
+                pfp_anonymous: None,
+                you_follow: None,
+                you_requested: None,
             })
             .collect()
     }

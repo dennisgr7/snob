@@ -8,5 +8,8 @@ expression: "serde_json::to_string_pretty(&user).unwrap()"
   "full_name": "Some One",
   "is_private": true,
   "is_verified": false,
-  "pfp_url": "https://cdn.example/pfp.jpg"
+  "pfp_url": "https://cdn.example/pfp.jpg",
+  "pfp_anonymous": false,
+  "you_follow": true,
+  "you_requested": false
 }

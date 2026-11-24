@@ -101,10 +101,14 @@ pub struct GraphUser {
     /// beside it.
     #[serde(default)]
     pub hd_profile_pic_url_info: Option<PictureVersion>,
-    /// The default avatar, which is not worth downloading.
+    /// The default avatar, which is not worth downloading. **Neither answer
+    /// carries it** (0 of 25 profile queries and of 59 hover cards in the
+    /// captures of 2026-11-13 to 11-21, default avatars among them), so
+    /// [`Self::into_profile`] tells it by the address.
     #[serde(default)]
     pub has_anonymous_profile_picture: Option<bool>,
-    /// When the newest story was posted, `0` with none up.
+    /// When the newest story was posted, `0` with none up, `null` where the
+    /// viewer may not see its stories.
     #[serde(default)]
     pub latest_reel_media: Option<i64>,
     /// `null` on the viewer's own profile.
@@ -174,6 +178,12 @@ impl GraphUser {
                 })
                 .collect(),
         });
+        let anonymous_picture = self.has_anonymous_profile_picture.or_else(|| {
+            self.profile_pic_url
+                .as_deref()
+                .is_some_and(snob_core::filters::is_default_avatar)
+                .then_some(true)
+        });
         Some(WebProfileInfo {
             via: Via::Graph,
             id: self.pk,
@@ -196,7 +206,7 @@ impl GraphUser {
             highlight_reel_count: None,
             is_business_account: self.is_business,
             category_name: self.category,
-            anonymous_picture: self.has_anonymous_profile_picture,
+            anonymous_picture,
             latest_reel_media: self.latest_reel_media,
         })
     }
@@ -304,9 +314,9 @@ impl HighlightsTrayPage {
     }
 }
 
-/// Answer of the reel queries on `/graphql/query` (a gallery, its next
-/// page, and the highlights page): one connection of reels under
-/// `xdt_api__v1__feed__reels_media__connection`.
+/// Answer of the reel queries of the story and highlight viewers (a
+/// gallery, its next page, and the highlights page): one connection of reels
+/// under `xdt_api__v1__feed__reels_media__connection`, a window of them.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReelsPage {
     #[serde(default)]
@@ -346,6 +356,31 @@ impl ReelsPage {
             item.expiring_at = None;
         }
         reels
+    }
+}
+
+/// Answer of the standalone story viewer: the reels asked for under
+/// `xdt_api__v1__feed__reels_media`, in the REST answer's envelope and no
+/// connection (the capture of 2026-11-21).
+#[derive(Debug, Clone, Deserialize)]
+pub struct StandalonePage {
+    #[serde(default)]
+    pub data: Option<StandaloneData>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct StandaloneData {
+    #[serde(default, rename = "xdt_api__v1__feed__reels_media")]
+    pub reels: Option<crate::model::ReelsMedia>,
+}
+
+impl StandalonePage {
+    /// The reels, in the order of the answer.
+    pub fn reels(self) -> Vec<Reel> {
+        self.data
+            .and_then(|d| d.reels)
+            .map(|reels| reels.reels_media)
+            .unwrap_or_default()
     }
 }
 
@@ -441,11 +476,18 @@ pub fn document_pk(html: &str) -> Option<Pk> {
     None
 }
 
-/// The ids of the reels in a stories tray, in the order it lists them:
-/// `tray[].id` of the object after `text`'s first
-/// `"xdt_api__v1__feed__reels_tray"`, as the home document preloads it; a
-/// reel with no id is left out. `None` when there is no tray, or it does
-/// not read whole.
+/// The reels the story gallery opens over, read off a stories tray: the ids
+/// of its leading run of reels not seen (`seen` before `latest_reel_media`),
+/// in the order it lists them, as the app's gallery sends them whichever of
+/// the run it opens at (the captures of 2026-11-13, 2026-11-14 and
+/// 2026-11-21, one opened at the 4th of 18: the seen ones after the run, and
+/// an unseen one after those, left out). The one gallery that sent the whole
+/// tray, on 2026-11-21, opened a reel only the app's own state held as seen,
+/// which snob never has. The tray is the
+/// object after `text`'s first `"xdt_api__v1__feed__reels_tray"`, as the
+/// home document preloads it. A reel with no id is left out; one whose two
+/// times are not both numbers ends the run. `None` when there is no tray, or
+/// it does not read whole.
 pub fn tray_ids(text: &str) -> Option<Vec<String>> {
     const MARKER: &str = r#""xdt_api__v1__feed__reels_tray""#;
     let after = &text[text.find(MARKER)? + MARKER.len()..];
@@ -458,6 +500,7 @@ pub fn tray_ids(text: &str) -> Option<Vec<String>> {
         .get("tray")?
         .as_array()?
         .iter()
+        .take_while(|reel| not_seen(reel))
         .filter_map(|reel| match reel.get("id")? {
             Value::String(id) if !id.is_empty() => Some(id.clone()),
             Value::Number(id) => Some(id.to_string()),
@@ -465,6 +508,13 @@ pub fn tray_ids(text: &str) -> Option<Vec<String>> {
         })
         .collect();
     Some(ids)
+}
+
+/// Whether a tray's reel says it holds a story newer than the last one seen.
+/// Reading the field marks nothing.
+fn not_seen(reel: &Value) -> bool {
+    let time = |key| reel.get(key).and_then(Value::as_i64);
+    matches!((time("seen"), time("latest_reel_media")), (Some(seen), Some(latest)) if seen < latest)
 }
 
 fn props_id(value: &Value) -> Option<Pk> {
@@ -506,15 +556,14 @@ mod tests {
         "follower_count":1200,"following_count":340,"media_count":0,
         "total_clips_count":null,"profile_pic_url":"https://cdn.test/s.jpg",
         "hd_profile_pic_url_info":{"url":"https://cdn.test/full.jpg"},
-        "has_anonymous_profile_picture":false,"latest_reel_media":0,
-        "has_story_archive":null,
+        "latest_reel_media":0,"has_story_archive":null,
         "friendship_status":{"following":false,"followed_by":true,
             "outgoing_request":true,"incoming_request":false,"blocking":false,
-            "muting":false,"is_restricted":false,"is_bestie":false,
-            "is_feed_favorite":false},
+            "muting":false,"is_muting_reel":false,"is_restricted":false,
+            "is_bestie":false,"is_feed_favorite":false},
         "mutual_followers_count":31,
-        "profile_context_links_with_user_ids":[{"start":0,"end":3,"username":"a"},
-            {"start":5,"end":6,"username":"b"}]},
+        "profile_context_links_with_user_ids":[{"username":"a","id":null},
+            {"username":"b","id":null},{"username":null,"id":null}]},
         "viewer":{"user":{"pk":"2000000002","id":"2000000002"}}},
         "extensions":{"is_final":true}}"#;
 
@@ -526,7 +575,10 @@ mod tests {
         let u = page.profile().unwrap();
         assert_eq!(u.via, Via::Graph);
         assert!(u.counters_are_knowable());
-        assert_eq!(u.anonymous_picture, Some(false));
+        assert_eq!(
+            u.anonymous_picture, None,
+            "no flag, and not the default's address"
+        );
         assert_eq!(u.latest_reel_media, Some(0));
         assert!(u.counters_are_knowable());
         assert_eq!(u.id, Pk::new(1_000_000_001));
@@ -544,7 +596,11 @@ mod tests {
         assert_eq!(u.has_requested_viewer, Some(false));
         let mutual = u.mutual.as_ref().unwrap();
         assert_eq!(mutual.count, 31);
-        assert_eq!(mutual.names().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(
+            mutual.names().collect::<Vec<_>>(),
+            ["a", "b"],
+            "a link with no name is no one's"
+        );
         assert_eq!(u.is_business_account, Some(false));
         assert_eq!(u.category_name.as_deref(), Some("Artist"));
         assert_eq!(
@@ -569,6 +625,42 @@ mod tests {
         assert_eq!(u.requested_by_viewer, None);
         assert!(u.mutual.is_none());
         assert_eq!(u.follower_count(), Some(10));
+    }
+
+    /// The profile query and the hover card name no flag for the default
+    /// avatar; its address says it, the small and the full-size one alike,
+    /// as the captures of 2026-11-14 and 11-21 served it.
+    #[test]
+    fn the_default_avatar_is_told_by_its_address_where_no_flag_says_it() {
+        let default = "https://scontent.cdninstagram.com/v/t51.89012-19/573323465_1219825463302212_7278921664109726296_n.png?stp=dst-jpg_tt6";
+        let profile = format!(
+            r#"{{"data":{{"user":{{"pk":"1000000001","username":"faceless",
+            "profile_pic_url":"{default}","hd_profile_pic_url_info":{{"url":"{default}"}},
+            "latest_reel_media":null}},"viewer":{{"user":{{"pk":"2000000002"}}}}}}}}"#
+        );
+        let page: ProfilePage = serde_json::from_str(&profile).unwrap();
+        let u = page.profile().unwrap();
+        assert_eq!(u.anonymous_picture, Some(true));
+        assert_eq!(u.latest_reel_media, None, "a story the viewer may not see");
+
+        let card = format!(
+            r#"{{"data":{{"xig_user_by_igid_v2":{{"user_dict":{{"pk":"1000000001",
+            "username":"faceless","profile_pic_url":"{default}"}}}}}}}}"#
+        );
+        let card: HoverCard = serde_json::from_str(&card).unwrap();
+        let u = card.user().cloned().unwrap().into_profile(false).unwrap();
+        assert_eq!(u.anonymous_picture, Some(true));
+
+        let flagged = PROFILE.replace(
+            r#""latest_reel_media":0"#,
+            r#""has_anonymous_profile_picture":false,"latest_reel_media":0"#,
+        );
+        let page: ProfilePage = serde_json::from_str(&flagged).unwrap();
+        assert_eq!(
+            page.profile().unwrap().anonymous_picture,
+            Some(false),
+            "a flag, where one comes, is believed"
+        );
     }
 
     #[test]
@@ -757,19 +849,35 @@ mod tests {
     }
 
     /// The home document's preload, cut from its marker the way the tab
-    /// hands it over, with invented reels.
+    /// hands it over, with invented reels: the leading run not seen, in its
+    /// order, as the gallery takes it; the seen ones and an unseen one after
+    /// them are left out, as the app leaves them.
     #[test]
-    fn a_tray_lists_its_reels_in_order() {
-        let preload = r#""xdt_api__v1__feed__reels_tray":{"tray":[{"id":"1000000003",
-            "user":{"username":"other"},"seen":0},{"id":1000000001,"latest_reel_media":1700000000},
-            {"user":{}},{"id":"highlight:17900000000000001"}],"broadcasts":[]}},"extensions":{}}]]]}"#;
+    fn a_tray_hands_the_gallery_its_leading_run_of_reels_not_seen() {
+        let preload = r#""xdt_api__v1__feed__reels_tray":{"broadcasts":[],"tray":[
+            {"id":"1000000003","user":{"username":"other"},"latest_reel_media":1700000500,"seen":0},
+            {"id":1000000001,"latest_reel_media":1700000000,"seen":1690000000},
+            {"user":{},"latest_reel_media":1700000000,"seen":0},
+            {"id":"1000000005","latest_reel_media":1700000000,"seen":1700000000},
+            {"id":"1000000007","latest_reel_media":1700000000,"seen":0,"muted":true}]},
+            "extensions":{}}]]]}"#;
         assert_eq!(
             tray_ids(preload),
-            Some(vec![
-                "1000000003".to_string(),
-                "1000000001".to_string(),
-                "highlight:17900000000000001".to_string(),
-            ])
+            Some(vec!["1000000003".to_string(), "1000000001".to_string()])
+        );
+        // A reel that does not say when it was seen ends the run.
+        assert_eq!(
+            tray_ids(
+                r#""xdt_api__v1__feed__reels_tray":{"tray":[{"id":"1","latest_reel_media":5},
+                {"id":"2","latest_reel_media":5,"seen":0}]}"#
+            ),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            tray_ids(
+                r#""xdt_api__v1__feed__reels_tray":{"tray":[{"id":"1","latest_reel_media":"5","seen":0}]}"#
+            ),
+            Some(Vec::new())
         );
         assert_eq!(
             tray_ids(r#"x "xdt_api__v1__feed__reels_tray" : {"tray":[]}"#),
@@ -782,6 +890,62 @@ mod tests {
             "cut short"
         );
         assert_eq!(tray_ids(r#""xdt_api__v1__feed__reels_tray":null"#), None);
+    }
+
+    /// The standalone viewer's answer, shaped like the capture's: the reel
+    /// under `reels_media`, beside the authors it could not show.
+    #[test]
+    fn a_standalone_reel_reads_as_reels() {
+        let page = r#"{"data":{"xdt_api__v1__feed__reels_media":{"reels_media":[
+            {"id":"1000000001","reel_type":"user_reel","seen":0,"latest_reel_media":1700000000,
+            "user":{"pk":"1000000001","id":"1000000001","username":"someone"},
+            "items":[{"pk":"3600000000000000001","id":"3600000000000000001_1000000001",
+                "media_type":1,"taken_at":1700000000,"expiring_at":1700086400,
+                "image_versions2":{"candidates":[{"url":"https://cdn.test/b.jpg","width":1080,"height":1920}]},
+                "video_versions":null}]}],
+            "unviewable_authors_infos":[]},
+            "xdt_viewer":{"user":{"id":"42","pk":"42"}}},"extensions":{"is_final":true}}"#;
+        let page: StandalonePage = serde_json::from_str(page).unwrap();
+        let reels = page.reels();
+        assert_eq!(reels.len(), 1);
+        assert_eq!(reels[0].id.as_deref(), Some("1000000001"));
+        assert_eq!(reels[0].items.len(), 1);
+        assert!(reels[0].items[0].expiring_at.is_some());
+
+        let none: StandalonePage = serde_json::from_str(
+            r#"{"data":{"xdt_api__v1__feed__reels_media":{"reels_media":[],"unviewable_authors_infos":[]}}}"#,
+        )
+        .unwrap();
+        assert!(none.reels().is_empty());
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::tray_ids;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(256) })]
+
+            /// Any document, a tray cut anywhere included, reads without a
+            /// panic, and every id it hands over is one the text holds.
+            #[test]
+            fn a_tray_never_panics_and_names_only_its_own_reels(
+                text in ".{0,200}",
+                cut in 0usize..400,
+            ) {
+                let tray = format!(
+                    r#""xdt_api__v1__feed__reels_tray":{{"tray":[{{"id":"7","seen":0,"latest_reel_media":9}},{text}]}}"#
+                );
+                for text in [text.as_str(), tray.get(..cut.min(tray.len())).unwrap_or(&tray), tray.as_str()] {
+                    if let Some(ids) = tray_ids(text) {
+                        for id in ids {
+                            prop_assert!(text.contains(&id), "{id}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

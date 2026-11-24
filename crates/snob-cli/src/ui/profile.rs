@@ -985,11 +985,12 @@ pub async fn browse(
                                         &stem,
                                         items,
                                         folder.selected,
-                                        &mut folder.opened,
+                                        &folder.opened,
+                                        &snob_engine::media::Videos::Compat { say_how: false },
                                     ),
                                 )
                                 .await;
-                            note = tui::saved_note(result, &mut receipts);
+                            note = tui::kept_note(result, &mut receipts);
                             if let Some(code) = stopped.leave() {
                                 break Ok(code);
                             }
@@ -1213,8 +1214,13 @@ async fn walk_and_open(
         return Ok(After::Leave(ExitCode::Interrupted));
     }
     tui.resume()?;
+    // The walk's own warning went to standard error under the suspended
+    // view, and resuming draws over it.
+    let short = report::why_short(&outcome)
+        .map(|why| format!(" · INCOMPLETE: {why}"))
+        .unwrap_or_default();
     if people.is_empty() {
-        return Ok(After::Stay(format!("The {kind} list is empty")));
+        return Ok(After::Stay(format!("The {kind} list is empty{short}")));
     }
     let shelf = Shelf::flat(
         format!("{kind} of {subject}"),
@@ -1226,7 +1232,7 @@ async fn walk_and_open(
         return Ok(After::Leave(code));
     }
     Ok(After::Stay(format!(
-        "{} · {}",
+        "{} · {}{short}",
         report::accounts(people.len()),
         report::requests(outcome.requests)
     )))
@@ -1247,13 +1253,11 @@ async fn scan_and_open(
     let query = list_query(typed);
 
     let first = common::walk_named(app, &query, ListKind::Followers, &subject, |outcome| {
-        if outcome.is_complete() {
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!(
-                "the followers list came back incomplete, and a crossing built on it would lie"
-            ))
-        }
+        common::require_complete(
+            ListKind::Followers,
+            outcome,
+            crate::commands::scan::NOT_THERE,
+        )
     })
     .await;
     let (followers, followers_outcome) = match first {
@@ -1459,11 +1463,12 @@ async fn story_keep(
                 &profile.username,
                 &media.stories,
                 index,
-                &mut media.stories_opened,
+                &media.stories_opened,
+                &snob_engine::media::Videos::for_the_view(),
             ),
         )
         .await;
-    (tui::saved_note(result, receipts), stopped)
+    (tui::kept_note(result, receipts), stopped)
 }
 
 /// `p` on a story: the file Enter would open, fetched under the box `busy`
@@ -3104,6 +3109,7 @@ mod tests {
             url: None,
             mentions: Vec::new(),
             thumb: None,
+            best: None,
         }
     }
 

@@ -17,7 +17,8 @@ expression: "serde_json::to_string_pretty(&thread).unwrap()"
       "shown_replies": [],
       "pk": "202",
       "author_pk": "55",
-      "more_replies": false
+      "more_replies": false,
+      "edited": true
     }
   ]
 }

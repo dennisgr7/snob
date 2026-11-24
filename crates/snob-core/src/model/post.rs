@@ -32,6 +32,9 @@ pub struct Post {
     pub liked_by: Option<LikedBy>,
     pub comments: Option<u64>,
     pub plays: Option<u64>,
+    /// A video's views where Instagram counts views rather than plays: a
+    /// feed or IGTV video of the reels tab. `plays` is then null.
+    pub views: Option<u64>,
     pub tagged: Vec<String>,
     pub mentions: Vec<String>,
     /// The accounts it was posted with.
@@ -60,7 +63,10 @@ pub struct Post {
     pub music: Option<Music>,
     /// `location` is this place's name alone.
     pub place: Option<Place>,
-    /// Pinned to the top of its owner's grid, or of a co-author's.
+    /// On a post read from the posts grid or the reels tab: pinned by the
+    /// account read to the top of its posts grid (the reels tab's own pin is
+    /// not read). Never on the tagged and reposts tabs. On a post read
+    /// alone: pinned to the top of its owner's grid or a co-author's.
     pub pinned: bool,
     pub paid_partnership: bool,
     pub caption_edited: bool,
@@ -68,6 +74,12 @@ pub struct Post {
     /// reposts tab shows them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// How Instagram labels it as made or changed with AI, as its answer
+    /// names the way it found out: `AI_CREATED`, `AI_EDITED`,
+    /// `CLASSIFIER_SCORE_HIGH`, `SELF_DISCLOSURE_FLOW` as seen. `null` when
+    /// it shows no label, and where the answer it was read from carries none:
+    /// a post read alone by its link may be labeled on its owner's grid.
+    pub ai_label: Option<String>,
 }
 
 /// An account a post names. The pk is `null` where the answer gave a name
@@ -162,6 +174,9 @@ pub struct PostComment {
     /// `null` when its thread was not read; otherwise whether Instagram said
     /// the thread holds replies it did not hand out, which are not read.
     pub more_replies: Option<bool>,
+    /// Whether its author edited it since it was written; `null` where the
+    /// answer did not say.
+    pub edited: Option<bool>,
 }
 
 /// The replies under a comment named by its id (`snob post --replies-of`),
@@ -180,7 +195,12 @@ pub struct RepliesOf {
 }
 
 /// One account that liked a post, and how the viewer stands with it when the
-/// answer said.
+/// answer said. **The account it flattens carries no standing of its own**
+/// (`you_follow` is this one's), or the object would name a key twice.
+/// **`is_private` depends on the route**: the likers dialog's query, read
+/// through the browser, names it on no account (none of 100 on 2026-11-21),
+/// so it is left out; the REST read, without a browser or where the dialog's
+/// query is not served, names it on every one.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Liker {
     #[serde(flatten)]
@@ -223,6 +243,11 @@ mod tests {
             is_private: Some(true),
             is_verified: Some(false),
             pfp_url: Some("https://cdn.example/pfp.jpg".into()),
+            pfp_anonymous: Some(false),
+            // A liker says how the viewer stands on its own and flattens
+            // this account, so the account carries none.
+            you_follow: None,
+            you_requested: None,
         }
     }
 
@@ -245,6 +270,7 @@ mod tests {
             }),
             comments: Some(8),
             plays: Some(100),
+            views: None,
             tagged: vec!["tagged".into()],
             mentions: vec!["friend".into()],
             with: vec!["partner".into()],
@@ -315,6 +341,7 @@ mod tests {
             paid_partnership: true,
             caption_edited: true,
             notes: vec!["worth saving".into()],
+            ai_label: Some("AI_EDITED".into()),
         }
     }
 
@@ -337,6 +364,7 @@ mod tests {
             pk: Some(pk.into()),
             author_pk: Some("55".into()),
             more_replies,
+            edited: Some(true),
         }
     }
 
@@ -386,5 +414,19 @@ mod tests {
             }],
         };
         insta::assert_snapshot!(serde_json::to_string_pretty(&doc).unwrap());
+    }
+
+    #[test]
+    fn a_liker_from_the_dialog_leaves_is_private_out_rather_than_saying_false() {
+        let mut account = sample_user(9, "close");
+        account.is_private = None;
+        let liker = Liker {
+            account,
+            you_follow: Some(true),
+            follows_you: Some(false),
+        };
+        let json = serde_json::to_value(&liker).unwrap();
+        assert!(json.get("is_private").is_none(), "{json}");
+        assert_eq!(json["username"], "close");
     }
 }

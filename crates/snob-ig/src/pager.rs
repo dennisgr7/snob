@@ -130,6 +130,23 @@ pub enum Warning {
         repeated: usize,
         received: usize,
     },
+    /// A page said Instagram shows only part of the list ([`Limited`]).
+    Limited(Limited),
+}
+
+/// **Instagram's own word that it shows only part of the list being walked**
+/// ([`FriendshipsPage::limits`]), whatever its declared size: the walk ends
+/// on that page as [`StopReason::Truncated`], with what it read. The capture
+/// of 2026-11-21 recorded it once, on another account's followers, which
+/// answered one page of 49 to a request for 12, with no cursor and
+/// `has_more` false; whether smaller lists are capped too is not recorded,
+/// so the rule holds for any size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limited {
+    /// The accounts the walk had read when the page said so.
+    pub shown: usize,
+    /// What the profile declared, when it was read.
+    pub declared: Option<u64>,
 }
 
 /// What a walk does when the day's accounts run out before the list does.
@@ -168,6 +185,8 @@ pub struct WalkSummary {
     /// Where it left off, if anything is left.
     pub pending_cursor: Option<String>,
     pub error: Option<IgError>,
+    /// Set when a page said Instagram shows only part of the list.
+    pub limited: Option<Limited>,
 }
 
 impl WalkSummary {
@@ -422,7 +441,7 @@ impl<'a> ListWalker<'a> {
                 sitting,
             });
 
-            if let Some(end) = state.record_page(received, added, &page, &mut observe) {
+            if let Some(end) = state.record_page(&request, received, added, &page, &mut observe) {
                 break end;
             }
         };
@@ -453,6 +472,7 @@ impl<'a> ListWalker<'a> {
                 state.cursor.clone()
             },
             error: state.error,
+            limited: state.limited,
         })
     }
 
@@ -669,6 +689,7 @@ struct WalkState {
     received: usize,
     repeated: usize,
     error: Option<IgError>,
+    limited: Option<Limited>,
 }
 
 impl WalkState {
@@ -683,6 +704,7 @@ impl WalkState {
             received: 0,
             repeated: 0,
             error: None,
+            limited: None,
         }
     }
 
@@ -700,6 +722,7 @@ impl WalkState {
 
     fn record_page<O: FnMut(Event)>(
         &mut self,
+        request: &ListRequest<'_>,
         received: usize,
         added: usize,
         page: &FriendshipsPage,
@@ -710,6 +733,18 @@ impl WalkState {
             if !self.seen.insert(user.pk) {
                 self.repeated += 1;
             }
+        }
+
+        // Before the cursor: a capped page is the end of what is shown,
+        // and no further page is asked for.
+        if page.limits(request.direction) {
+            let limited = Limited {
+                shown: self.users,
+                declared: request.estimated,
+            };
+            self.limited = Some(limited);
+            observe(Event::Warning(Warning::Limited(limited)));
+            return Some(StopReason::Truncated);
         }
 
         let next = page.next_cursor();
@@ -948,6 +983,105 @@ mod tests {
             .unwrap();
 
         (summary, events, seen)
+    }
+
+    /// A page of `n` users from `from`, no cursor, and the followers flag as
+    /// `flag` says, as the capped page of the capture of 2026-11-21 was.
+    fn capped(from: u64, n: u64, flag: &str) -> String {
+        let users: Vec<String> = (from..from + n)
+            .map(|i| format!(r#"{{"pk":{i},"username":"u{i}"}}"#))
+            .collect();
+        format!(
+            r#"{{"users":[{}],"has_more":false,"big_list":false,"page_size":{n},
+                "should_limit_list_of_followers":{flag},
+                "should_limit_list_of_followings":false}}"#,
+            users.join(",")
+        )
+    }
+
+    /// Sixty declared, forty-nine shown: past every guess the completion
+    /// check makes (under half, past the threshold), so only the flag can say
+    /// the list is not whole.
+    #[tokio::test]
+    async fn a_capped_list_of_sixty_declared_is_not_a_whole_list() {
+        let server = server(vec![ok(capped(1, 49, "true"))]).await;
+        let (summary, events, seen) = walk(
+            &server,
+            ListRequest {
+                estimated: Some(60),
+                ..request()
+            },
+        )
+        .await;
+
+        assert_eq!(seen.len(), 49, "what was shown is kept");
+        assert_eq!(summary.reason, StopReason::Truncated);
+        assert!(!summary.is_complete());
+        let limited = Limited {
+            shown: 49,
+            declared: Some(60),
+        };
+        assert_eq!(summary.limited, Some(limited));
+        assert!(
+            events.contains(&Event::Warning(Warning::Limited(limited))),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::Warning(Warning::ShortOfDeclared { .. }))),
+            "the shortfall is Instagram's limit, not deleted accounts: {events:?}"
+        );
+    }
+
+    /// Whatever the size: a list that declares fewer than it shows, or
+    /// declares nothing, is not whole either once the page says it is capped,
+    /// and no page after it is asked for, cursor or not.
+    #[tokio::test]
+    async fn a_page_that_says_the_list_is_capped_ends_the_walk_whatever_the_size() {
+        for declared in [None, Some(12), Some(51_000_000)] {
+            let page = capped(1, 12, "true").replacen(
+                r#""has_more":false"#,
+                r#""next_max_id":"QVFB","has_more":true"#,
+                1,
+            );
+            let server = server(vec![ok(page), ok(body(13, 12, None))]).await;
+            let (summary, _, seen) = walk(
+                &server,
+                ListRequest {
+                    estimated: declared,
+                    ..request()
+                },
+            )
+            .await;
+            assert_eq!(summary.reason, StopReason::Truncated, "{declared:?}");
+            assert!(summary.limited.is_some(), "{declared:?}");
+            assert_eq!(summary.pages, 1, "{declared:?}");
+            assert_eq!(seen.len(), 12, "{declared:?}");
+        }
+    }
+
+    /// The flag `false`, the other list's flag, or no flag: nothing changes,
+    /// as on every page of the viewer's own lists.
+    #[tokio::test]
+    async fn a_flag_that_is_false_or_names_the_other_list_changes_nothing() {
+        let other = capped(1, 20, "false").replace(
+            r#""should_limit_list_of_followings":false"#,
+            r#""should_limit_list_of_followings":true"#,
+        );
+        for page in [capped(1, 20, "false"), other, body(1, 20, None)] {
+            let server = server(vec![ok(page)]).await;
+            let (summary, _, _) = walk(
+                &server,
+                ListRequest {
+                    estimated: Some(20),
+                    ..request()
+                },
+            )
+            .await;
+            assert_eq!(summary.reason, StopReason::Completed);
+            assert_eq!(summary.limited, None);
+        }
     }
 
     /// The one case where a clean ending is not a clean ending.

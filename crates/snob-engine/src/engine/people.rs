@@ -1,12 +1,13 @@
 //! Who you both know.
 //!
-//! Strictly from storage, and strictly from a **complete** snapshot.
+//! Strictly from storage, and strictly from a **complete** snapshot, with
+//! the account's own writes since applied.
 
 use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::model::{ListKind, User};
 use snob_core::sets;
-use snob_store::store::snapshots;
+use snob_store::store::{own_writes, snapshots};
 
 use crate::app::App;
 
@@ -34,13 +35,19 @@ pub fn in_common(app: &App, followers: &[User]) -> Result<Option<InCommon>> {
         return Ok(None);
     };
 
-    let mine = snapshots::members(app.db().conn(), snapshot.id)?;
+    let taken_at = snapshot.taken_at.unwrap_or(snapshot.started_at);
+    let conn = app.db().conn();
+    let mut mine = snapshots::members(conn, snapshot.id)?;
+    // The account's own following, as `serve_stored` hands it out: an
+    // account unfollowed through snob since is not followed any more.
+    own_writes::apply(conn, &mut mine, taken_at)?;
+    own_writes::stand(conn, &mut mine, snapshot.id, taken_at)?;
     Ok(Some(InCommon {
         // Ordered by the list of people you follow rather than by their
         // followers: the names are there to be recognized, and that is the list
         // you know.
         people: sets::intersection(&mine, followers),
-        taken_at: snapshot.taken_at.unwrap_or(snapshot.started_at),
+        taken_at,
     }))
 }
 

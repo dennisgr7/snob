@@ -23,6 +23,25 @@ pub struct User {
     pub is_verified: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pfp_url: Option<String>,
+    /// Instagram's `has_anonymous_profile_picture`, where an answer carried
+    /// it: the account keeps the default picture. Never derived from the
+    /// address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pfp_anonymous: Option<bool>,
+    /// Whether the account the list was read as follows this one, as of the
+    /// walk that read the list. On a list served now (a list or crossing, a
+    /// scan, an agent's page, the app) the follows, unfollows and requests
+    /// sent from this computer since are applied; a capture read as history
+    /// (`snapshots`, `changes`, the monitor's report and webhook) carries the
+    /// value it was walked with. Absent where nothing answered it (no
+    /// browser, no app token, a list stored before). **It is not "friend"**:
+    /// only on the viewer's own followers is a row followed a friend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub you_follow: Option<bool>,
+    /// Whether a request to follow it is pending, the same way. The two are
+    /// known together or not at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub you_requested: Option<bool>,
 }
 
 /// What may sit in a path segment unescaped: RFC 3986's unreserved set, which
@@ -74,6 +93,9 @@ impl User {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }
     }
 
@@ -783,6 +805,9 @@ mod tests {
             is_private: Some(true),
             is_verified: Some(false),
             pfp_url: Some("https://cdn.example/pfp.jpg".into()),
+            pfp_anonymous: Some(false),
+            you_follow: Some(true),
+            you_requested: Some(false),
         };
         insta::assert_snapshot!(serde_json::to_string_pretty(&user).unwrap());
     }

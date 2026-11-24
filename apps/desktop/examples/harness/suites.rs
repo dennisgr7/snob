@@ -6,6 +6,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
+use snob_core::model::ListKind;
 use snob_desktop::control::{Answer, Said};
 use snob_fake_ig::world::{self, World};
 
@@ -257,7 +258,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 38] = [
+const SCREENS: [&str; 39] = [
     "start",
     "paste",
     "failed",
@@ -294,6 +295,7 @@ const SCREENS: [&str; 38] = [
     "people-options",
     "people-selecting",
     "list-question",
+    "people-theirs",
     "automation-suggestions",
     "paste-browsers",
 ];
@@ -571,11 +573,29 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             }
         }
         "people" => {
+            // Read over REST, then stored as a read from the browser stores
+            // it, and opened again: the accounts it follows are friends.
             let app = stage.app()?;
             app.press("escape").await?;
             app.click("profile-followers").await?;
             app.until_screen("people").await?;
             app.until("the list read", scenarios::list_read).await?;
+            scenarios::stood_as_the_browser_reads(
+                &stage.root,
+                &stage.lab.world,
+                world::SOMEONE,
+                world::SOMEONE,
+                ListKind::Followers,
+            )?;
+            let app = stage.app()?;
+            app.click("band-back").await?;
+            app.until("the profile read", scenarios::profile_read)
+                .await?;
+            app.click("profile-followers").await?;
+            app.until("the list read", |seen| {
+                scenarios::list_read(seen) && node(seen, "person-standing#0").is_ok()
+            })
+            .await?;
             pictures_settled(stage).await;
         }
         "people-options" => {
@@ -616,6 +636,39 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until("the profile read", scenarios::profile_read)
                 .await?;
             app.click("profile-followers").await?;
+        }
+        "people-theirs" => {
+            // A yes; their followers read, then stored as a read from the
+            // browser stores them, and asked about and opened again: an
+            // account the viewer follows, one it asked to follow (the
+            // private `ghost`), and the viewer itself, marked nothing.
+            stage.lab.world.person(world::SOMEONE, |someone| {
+                if !someone.requested.contains(&world::GHOST) {
+                    someone.requested.push(world::GHOST);
+                }
+            });
+            let app = stage.app()?;
+            app.click("list-question-confirm").await?;
+            app.until("their followers read", scenarios::list_read)
+                .await?;
+            scenarios::stood_as_the_browser_reads(
+                &stage.root,
+                &stage.lab.world,
+                world::SOMEONE,
+                world::FIRST_USER,
+                ListKind::Followers,
+            )?;
+            let app = stage.app()?;
+            app.click("band-back").await?;
+            app.until("their profile read", scenarios::profile_read)
+                .await?;
+            app.click("profile-followers").await?;
+            app.click("list-question-confirm").await?;
+            app.until("their followers read again", |seen| {
+                scenarios::list_read(seen) && node(seen, "person-standing#0").is_ok()
+            })
+            .await?;
+            pictures_settled(stage).await;
         }
         "automation-suggestions" => {
             // No to the question; back in the editor of the first
@@ -988,6 +1041,35 @@ fn audit(seen: &Answer, whole_window: bool) -> Vec<String> {
         }
         if whole_window && (left < -0.5 || top < -0.5 || left + width > seen.window[0] + 0.5) {
             wrong.push(format!("{} is cut by the window's edge", control.id));
+        }
+    }
+    // A row's marks (verified, private, how the viewer stands with it) are
+    // named and drawn whole inside their row, the larger text included.
+    for mark in visible.iter().filter(|node| {
+        ["person-verified#", "person-private#", "person-standing#"]
+            .iter()
+            .any(|kind| node.id.starts_with(kind))
+    }) {
+        if mark.label.as_deref().unwrap_or_default().is_empty() {
+            wrong.push(format!("the mark {} has no name", mark.id));
+        }
+        let row = mark.inside.iter().rev().find_map(|above| {
+            visible
+                .iter()
+                .find(|node| &node.id == above && node.id.starts_with("person#"))
+        });
+        let Some(row) = row else {
+            wrong.push(format!("the mark {} is in no row", mark.id));
+            continue;
+        };
+        let [left, top, width, height] = mark.bounds;
+        let [row_left, row_top, row_width, row_height] = row.bounds;
+        if left < row_left - 0.5
+            || top < row_top - 0.5
+            || left + width > row_left + row_width + 0.5
+            || top + height > row_top + row_height + 0.5
+        {
+            wrong.push(format!("the mark {} is cut by its row", mark.id));
         }
     }
     for image in visible

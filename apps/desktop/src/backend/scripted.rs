@@ -599,6 +599,7 @@ fn kept(people: Vec<Person>) -> Listed {
         people,
         whole: true,
         taken_at: SCANNED_AT,
+        limited: None,
     }
 }
 
@@ -666,6 +667,8 @@ fn people(size: usize) -> Vec<Person> {
             picture_from: Some(format!(
                 "https://scontent.cdninstagram.com/v/invented/{n}.jpg"
             )),
+            you_follow: Some(n % 4 == 0),
+            you_requested: Some(n % 9 == 5 && n % 4 != 0),
         })
         .collect()
 }
@@ -689,6 +692,7 @@ fn posts(tab: Tab, from: usize, to: usize) -> Vec<Tile> {
             likes: Some(100 + n as u64 * 7),
             comments: Some(n as u64),
             pinned: tab == Tab::Posts && n == 0,
+            ai_label: None,
         })
         .collect()
 }
@@ -1099,6 +1103,7 @@ impl Backend for Scripted {
                 people: all,
                 whole,
                 taken_at: SCANNED_AT,
+                limited: None,
             })
         })
     }

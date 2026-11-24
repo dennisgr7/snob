@@ -16,6 +16,7 @@ expression: "serde_json::to_string_pretty(&doc).unwrap()"
       "is_private": true,
       "is_verified": false,
       "pfp_url": "https://cdn.example/pfp.jpg",
+      "pfp_anonymous": false,
       "you_follow": true,
       "follows_you": false
     }

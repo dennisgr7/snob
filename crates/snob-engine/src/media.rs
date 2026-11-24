@@ -1,13 +1,15 @@
 //! Stories and highlight items once they are read (`stories`, `highlights`),
 //! and how they are kept: the words a listing and a view both use for them,
-//! and the downloads from the CDN (`save`). `profile` and every view share it.
+//! and the downloads from the CDN (`save`), a video at its best from its DASH
+//! manifest where ffmpeg can join its tracks ([`Videos`]). `profile` and
+//! every view share it.
 
 use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::model::printable;
 use snob_ig::client::IgClient;
 use snob_ig::error::IgError;
-use snob_ig::model::{PictureVersion, ReelItem, largest};
+use snob_ig::model::{PictureVersion, ReelItem, dash, largest};
 
 use crate::exit::{ExitCode, ExitError};
 use crate::sentences;
@@ -19,15 +21,16 @@ use snob_ig::model::dash::Track;
 
 mod save;
 pub use save::{
-    Best, Bounds, MAX_BEST_BYTES, Named, Saved, Told, bytes_of, default_name, download_many,
-    download_named, extension_of, save_file, save_file_to, save_story, save_telling, stable_stem,
-    stopped_the_run, was_canceled,
+    Best, Bounds, MAX_BEST_BYTES, Named, Saved, Told, Videos, bytes_of, default_name,
+    download_many, download_named, extension_of, keep_story, save_file, save_file_to, save_story,
+    save_story_to, save_telling, stable_stem, stopped_the_run, story_files, told_files,
+    was_canceled,
 };
 pub(crate) use save::{
     Listed, best_weight, ends_the_run, keep_listed, save_file_saying, save_named,
 };
 #[cfg(test)]
-use save::{joinable, joined, url_of, without_addresses};
+use save::{joinable, joined, without_addresses};
 
 /// Ceiling on one downloaded story.
 ///
@@ -80,6 +83,44 @@ pub struct Story {
     /// A small picture of it for a view to draw: a photo's own, a video's
     /// cover ([`thumb_among`]). Not in the JSON contract.
     pub thumb: Option<String>,
+    /// A video's widest track and its sound, when they are wider than
+    /// [`Self::url`]'s file ([`wider_tracks`]). Not in the JSON contract.
+    pub best: Option<Best>,
+}
+
+impl Story {
+    /// This story as file `number` of a download, saved as `stem` and called
+    /// `what` in a sentence, its best tracks kept for [`Videos::prepare`] to
+    /// keep or drop.
+    pub fn file(&self, number: usize, stem: String, what: String) -> Named {
+        Named {
+            number,
+            stem,
+            url: self.url.clone(),
+            what,
+            cap: MAX_STORY_BYTES,
+            best: self.best.clone(),
+            ffmpeg: None,
+        }
+    }
+}
+
+/// How wide a story's progressive file is when its answer does not say: the
+/// viewers' `video_versions` carry a `type` and an address alone, and that
+/// file was 720 wide on every story video of the capture of 2026-11-21.
+const STORY_FILE_WIDTH: u32 = 720;
+
+/// A video's best tracks, read from its DASH `manifest`, when its widest
+/// video is wider than its progressive file (`width`, unknown read as 0).
+/// `None` with no manifest, one [`dash::tracks`] cannot read, or nothing
+/// wider: the progressive file is then what is saved.
+pub(crate) fn wider_tracks(manifest: Option<&str>, width: Option<u32>) -> Option<Best> {
+    let tracks = dash::tracks(manifest?)?;
+    let wider = tracks.video.width.unwrap_or(0) > width.unwrap_or(0);
+    wider.then_some(Best {
+        video: tracks.video,
+        audio: tracks.audio,
+    })
 }
 
 /// The narrowest picture at least this wide is a thumbnail. The views draw
@@ -102,10 +143,24 @@ pub fn thumb_among(candidates: &[PictureVersion]) -> Option<String> {
         .map(|v| v.url.clone())
 }
 
-/// The wire item, reduced.
+/// The wire item, reduced. A video's best tracks are those of its manifest
+/// wider than its progressive file (VP9 1080 wide on 27 of 33 story videos
+/// of the capture of 2026-11-21, 720 on 5; a highlight's 720 at most).
 pub fn story_from(item: &ReelItem) -> Story {
     let kind = Kind::of(item.media_type);
-    let video = largest(&item.video_versions).map(|v| v.url.clone());
+    let progressive = largest(&item.video_versions);
+    let video = progressive.map(|v| v.url.clone());
+    let best = match kind {
+        Kind::Video => wider_tracks(
+            item.video_dash_manifest.as_deref(),
+            Some(
+                progressive
+                    .and_then(|v| v.width)
+                    .unwrap_or(STORY_FILE_WIDTH),
+            ),
+        ),
+        _ => None,
+    };
     let image = item
         .image_versions2
         .as_ref()
@@ -126,6 +181,7 @@ pub fn story_from(item: &ReelItem) -> Story {
             .image_versions2
             .as_ref()
             .and_then(|c| thumb_among(&c.candidates)),
+        best,
     }
 }
 
@@ -361,6 +417,7 @@ mod tests {
             expiring_at: Some(Epoch::new(2_000)),
             image_versions2: Some(Candidates { candidates: images }),
             video_versions: videos,
+            video_dash_manifest: None,
             reel_mentions: Vec::new(),
             story_bloks_stickers: Vec::new(),
         }
@@ -396,6 +453,98 @@ mod tests {
     fn a_video_with_no_video_falls_back_to_the_poster() {
         let story = story_from(&item(2, vec![version("poster", 1080, 1920)], vec![]));
         assert_eq!(story.url.as_deref(), Some("poster"));
+    }
+
+    /// A manifest shaped as the viewers' of 2026-11-21: VP9 tracks of
+    /// `widths` and one sound track.
+    fn story_manifest(widths: &[u32]) -> String {
+        let videos: String = widths
+            .iter()
+            .map(|w| {
+                format!(
+                    concat!(
+                        r#"<Representation id="{w}v" bandwidth="{w}" codecs="vp09.00.40.08" "#,
+                        r#"mimeType="video/mp4" FBContentLength="{w}0" width="{w}" height="1920">"#,
+                        r#"<BaseURL>https://x.fbcdn.net/{w}.mp4?a=1&amp;b=2</BaseURL></Representation>"#
+                    ),
+                    w = w
+                )
+            })
+            .collect();
+        format!(
+            concat!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><MPD><Period id="0">"#,
+                r#"<AdaptationSet id="0" contentType="video">{}</AdaptationSet>"#,
+                r#"<AdaptationSet id="1" contentType="audio"><Representation id="a" "#,
+                r#"bandwidth="64" codecs="mp4a.40.5" mimeType="audio/mp4" FBContentLength="7">"#,
+                r#"<BaseURL>https://x.fbcdn.net/a.mp4</BaseURL></Representation></AdaptationSet>"#,
+                r#"</Period></MPD>"#
+            ),
+            videos
+        )
+    }
+
+    /// A story video's best tracks are its manifest's widest and its sound
+    /// when they are wider than the 720-wide file the viewers' answer names
+    /// with no width; with none wider, no manifest, or one that does not
+    /// read, it keeps the progressive file alone, as a post does. A photo has
+    /// none.
+    #[test]
+    fn a_story_videos_best_tracks_are_its_manifests_when_wider_than_its_file() {
+        let with = |manifest: Option<String>, media_type: u8| {
+            let mut item = item(
+                media_type,
+                vec![version("poster", 1080, 1920)],
+                vec![PictureVersion {
+                    url: "clip".into(),
+                    width: None,
+                    height: None,
+                }],
+            );
+            item.video_dash_manifest = manifest;
+            story_from(&item)
+        };
+        let story = with(Some(story_manifest(&[360, 720, 1080])), 2);
+        let best = story.best.expect("wider than the file");
+        assert_eq!(best.video.width, Some(1080));
+        assert_eq!(best.video.url, "https://x.fbcdn.net/1080.mp4?a=1&b=2");
+        assert_eq!(
+            best.audio.map(|a| a.url).as_deref(),
+            Some("https://x.fbcdn.net/a.mp4")
+        );
+        assert_eq!(story.url.as_deref(), Some("clip"));
+
+        assert!(with(Some(story_manifest(&[360, 720])), 2).best.is_none());
+        assert!(with(None, 2).best.is_none());
+        assert!(with(Some("<MPD><Representation ".into()), 2).best.is_none());
+        assert!(with(Some(story_manifest(&[1080])), 1).best.is_none());
+    }
+
+    /// The files a download of stories saves keep a video's best tracks only
+    /// when ffmpeg is there to join them; the app's file otherwise, under the
+    /// same names.
+    #[test]
+    fn a_storys_best_tracks_are_kept_only_where_ffmpeg_joins_them() {
+        let mut item = item(2, vec![], vec![version("clip", 720, 1280)]);
+        item.video_dash_manifest = Some(story_manifest(&[1080]));
+        let items = [story_from(&item)];
+        let compat = Videos::Compat { say_how: false };
+        let ffmpeg =
+            std::sync::Arc::new(Ffmpeg::find(Some(&std::env::current_exe().unwrap())).unwrap());
+        let best = Videos::Best(ffmpeg);
+
+        let plain = told_files("a", "story", &items, &[1, 2], &compat);
+        assert_eq!(plain.len(), 1, "a number past the listing is left out");
+        assert_eq!(plain[0].file.stem, "a-story-1");
+        assert!(plain[0].file.best.is_none());
+        let joined = told_files("a", "story", &items, &[1], &best);
+        assert!(joined[0].file.best.is_some() && joined[0].file.ffmpeg.is_some());
+        assert_eq!(joined[0].file.url.as_deref(), Some("clip"));
+
+        let numbered = story_files("a", &items, &[1], &best);
+        assert_eq!(numbered[0].stem, "a-1");
+        assert!(numbered[0].best.is_some());
+        assert!(story_files("a", &items, &[1], &compat)[0].best.is_none());
     }
 
     /// A media type nobody has seen before is downloadable and honestly
@@ -563,6 +712,81 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
 
+    /// A view's key keeps the copy it fetched to look at when that is what
+    /// `-d` would save, and a video kept at its best is never that copy.
+    #[tokio::test]
+    async fn a_kept_story_reuses_the_copy_seen_only_when_it_is_what_would_be_saved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let seen = tmp.path().join("seen.jpg");
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0];
+        std::fs::write(&seen, jpeg).unwrap();
+        let dir = tmp.path().join("here");
+        std::fs::create_dir(&dir).unwrap();
+
+        let session = snob_core::session::Session::from_sessionid(
+            "42%3Aabc%3A1",
+            "Mozilla/5.0",
+            snob_core::session::SessionOrigin::Paste,
+        )
+        .unwrap();
+        let client = IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
+        let photo = Story {
+            pk: "1".into(),
+            kind: Kind::Photo,
+            taken_at: Epoch::default(),
+            expiring_at: None,
+            url: None,
+            mentions: Vec::new(),
+            thumb: None,
+            best: None,
+        };
+        let compat = Videos::Compat { say_how: false };
+        let (path, said) = keep_story(&client, "a", &[photo], 0, Some(&seen), &compat, &dir)
+            .await
+            .unwrap();
+        assert_eq!(path, dir.join("a-1.jpg"));
+        assert_eq!(std::fs::read(&path).unwrap(), jpeg);
+        assert_eq!(said, None);
+
+        // No host of the CDN's, so nothing is sent whatever is tried.
+        let video = Story {
+            pk: "2".into(),
+            kind: Kind::Video,
+            best: Some(Best {
+                video: track("https://cdn.invalid/v", None),
+                audio: None,
+            }),
+            ..photo_like("2")
+        };
+        let ffmpeg =
+            std::sync::Arc::new(Ffmpeg::find(Some(&std::env::current_exe().unwrap())).unwrap());
+        let kept = keep_story(
+            &client,
+            "b",
+            &[video],
+            0,
+            Some(&seen),
+            &Videos::Best(ffmpeg),
+            &dir,
+        )
+        .await;
+        assert!(kept.is_err(), "the copy seen was kept: {kept:?}");
+        assert!(!dir.join("b-1.jpg").exists());
+    }
+
+    fn photo_like(pk: &str) -> Story {
+        Story {
+            pk: pk.into(),
+            kind: Kind::Photo,
+            taken_at: Epoch::default(),
+            expiring_at: None,
+            url: None,
+            mentions: Vec::new(),
+            thumb: None,
+            best: None,
+        }
+    }
+
     /// A story or an item named by a number the listing does not hold is
     /// one with no file, not an index past the end.
     #[test]
@@ -575,11 +799,13 @@ mod tests {
             url: Some("https://x.cdninstagram.com/s.jpg".into()),
             mentions: Vec::new(),
             thumb: None,
+            best: None,
         };
         let items = [story];
-        assert_eq!(url_of(&items, 1), Some("https://x.cdninstagram.com/s.jpg"));
-        assert_eq!(url_of(&items, 0), None);
-        assert_eq!(url_of(&items, 2), None);
+        let files = story_files("a", &items, &[1, 0, 2], &Videos::Compat { say_how: false });
+        let urls: Vec<Option<&str>> = files.iter().map(|f| f.url.as_deref()).collect();
+        assert_eq!(urls, [Some("https://x.cdninstagram.com/s.jpg"), None, None]);
+        assert_eq!(files[0].stem, "a-1");
     }
 
     /// A push-back is not one file that failed: a loop that collects its

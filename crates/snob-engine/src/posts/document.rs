@@ -53,6 +53,7 @@ pub fn post_document(post: &Post, number: Option<usize>) -> document::Post {
         }),
         comments: post.comments,
         plays: post.plays,
+        views: post.views,
         tagged: post.tagged.clone(),
         mentions: post.mentions.clone(),
         with: post.with.clone(),
@@ -74,6 +75,7 @@ pub fn post_document(post: &Post, number: Option<usize>) -> document::Post {
         paid_partnership: post.paid_partnership,
         caption_edited: post.caption_edited,
         notes: post.notes.clone(),
+        ai_label: post.ai_label.clone(),
     }
 }
 
@@ -89,6 +91,7 @@ pub fn comment_document(comment: &CommentLine) -> document::PostComment {
         pk: comment.pk.clone(),
         author_pk: comment.author_pk.clone(),
         more_replies: comment.more_replies,
+        edited: comment.edited,
     }
 }
 

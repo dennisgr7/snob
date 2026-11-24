@@ -34,8 +34,20 @@ pub const APP_HEADER: &str = "X-Test-App";
 /// The CSRF token every document load sets.
 pub const CSRF: &str = "set-by-the-page-load";
 
-/// The claim the first page of a list hands out.
+/// The claim the app's [`CLAIM_CALL`] is handed while it carries none yet.
 pub const CLAIM: &str = "hmac.from-the-server";
+
+/// The call the app makes after every signed-in document load, whose answer
+/// alone hands out the claim (captures of 2026-11-13, 2026-11-14 and
+/// 2026-11-21).
+pub const CLAIM_CALL: &str = "/api/v1/web/fxcal/ig_sso_users/";
+
+/// Whether the [`CLAIM_CALL`] carrying `sent` is handed [`CLAIM`]: while it
+/// carries `0` or nothing, as on a session's first load; once it carries one
+/// it is handed none.
+pub fn hands_out_the_claim(sent: Option<&str>) -> bool {
+    sent.is_none_or(|claim| claim == "0")
+}
 
 /// The device cookie a document load sets, unless the world is told
 /// otherwise.
@@ -49,10 +61,58 @@ pub const GHOST: u64 = 99;
 pub const FIRST_USER: u64 = 1000;
 const USERS: u64 = 30;
 
+/// The file Instagram serves as the default avatar, at every size and on
+/// every route: the captures of 2026-11-13, 11-14 and 11-21 name no other.
+const DEFAULT_AVATAR: &str = "t51.89012-19/573323465_1219825463302212_7278921664109726296_n.png";
+
 /// The Facebook-side id of account `pk`, which Relay sends as `av`.
 pub fn fbid(pk: u64) -> String {
     (17_841_400_000_000_000 + pk).to_string()
 }
+
+/// The `next_max_id` a followers list hands out for the page that starts at
+/// `offset`: opaque, as Instagram's 90 characters of base64url are (the
+/// capture of 2026-11-21), so nothing comes to read a number in it.
+pub fn list_cursor(offset: usize) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(format!("an invented list cursor at {offset:08}"))
+}
+
+/// How far a following list's cursor runs ahead of the rows it served: its
+/// first page of 12 handed out `15`, and each page after it 12 more (the
+/// capture of 2026-11-21), so a cursor is a server's offset and never the
+/// count of rows a reader received.
+const FOLLOWING_CURSOR_AHEAD: usize = 3;
+
+/// The `next_max_id` a following list hands out for the page that starts
+/// at `offset`: a decimal number, as Instagram's are, which is not `offset`.
+pub fn following_cursor(offset: usize) -> String {
+    (offset + FOLLOWING_CURSOR_AHEAD).to_string()
+}
+
+/// The offset a cursor of `kind`'s list was made for.
+fn offset_of(kind: &str, cursor: &str) -> Option<usize> {
+    if kind == "following" {
+        return cursor
+            .parse::<usize>()
+            .ok()?
+            .checked_sub(FOLLOWING_CURSOR_AHEAD);
+    }
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(cursor)
+        .ok()?;
+    String::from_utf8(bytes)
+        .ok()?
+        .strip_prefix("an invented list cursor at ")?
+        .parse()
+        .ok()
+}
+
+/// The most rows a list Instagram limits answers in its one page, whatever
+/// `count` asked: 49 to a request for 12 on the capture of 2026-11-21.
+pub const CAPPED_ROWS: usize = 49;
 
 /// The per-load tokens a document served to `pk` carries.
 pub fn lsd(pk: u64) -> String {
@@ -97,6 +157,12 @@ pub fn app_profile_variables(pk: u64) -> String {
     format!(r#"{{"id":"{pk}","a_flag_the_app_sends":true}}"#)
 }
 
+/// Where a video item's best `track` (`video` or `audio`) is on the fake
+/// ([`World::give_video_stories_their_tracks`]), an MP4 as any other.
+pub fn best_track(pk: &str, track: &str) -> String {
+    format!("/media/{pk}-best-{track}.mp4")
+}
+
 /// One story, or one item of a highlight.
 #[derive(Debug, Clone)]
 pub struct Story {
@@ -130,6 +196,9 @@ pub struct Person {
     pub requested: Vec<u64>,
     pub highlights: Vec<Highlight>,
     pub stories: Vec<Story>,
+    /// Whoever follows it has seen the stories it has up: its reel comes
+    /// after those not seen in their trays, and says so.
+    pub stories_seen: bool,
     /// It keeps the default avatar.
     pub anonymous_picture: bool,
     /// Its profile query names its full-size picture.
@@ -163,6 +232,7 @@ impl Person {
             requested: Vec::new(),
             highlights: Vec::new(),
             stories: Vec::new(),
+            stories_seen: false,
             anonymous_picture: false,
             full_size_picture: true,
             posts: 3,
@@ -181,6 +251,9 @@ const TAB_FROM: u64 = 600;
 
 /// The tabs in the order their posts are numbered.
 const TABS: [&str; 3] = ["reels", "tagged", "reposts"];
+
+/// How many posts the reels tab's first page holds (`ProfileReels`).
+const REELS_FIRST_PAGE: u64 = 12;
 
 /// One document served: whom to, and the per-load values it carried.
 #[derive(Debug, Clone)]
@@ -221,6 +294,15 @@ struct State {
     navigations: Vec<String>,
     /// The `user_ids` of each `show_many` snob sent, in order.
     statuses: Vec<String>,
+    /// The lists Instagram limits, by account and `followers` or
+    /// `following` ([`World::cap_list`]).
+    capped: HashSet<(u64, &'static str)>,
+    /// Whether the likers dialog's query is no longer served
+    /// ([`World::retire_the_likers_query`]).
+    likers_query_retired: bool,
+    /// Whether a video item of a Relay viewer carries its tracks
+    /// ([`World::give_video_stories_their_tracks`]).
+    story_tracks: bool,
     base: String,
 }
 
@@ -310,6 +392,9 @@ impl World {
             app_rest_posts: false,
             navigations: Vec::new(),
             statuses: Vec::new(),
+            capped: HashSet::new(),
+            likers_query_retired: false,
+            story_tracks: false,
             base: String::new(),
         })))
     }
@@ -434,10 +519,10 @@ impl World {
         world
     }
 
-    /// The app sends a REST POST with its REST token as each document
-    /// boots, as it does where a person opens the activity: the one call a
-    /// `show_many` copies its token from. Off by default, as on the
-    /// documents snob loads the app sends none.
+    /// The app also sends the activity's REST POST with its REST token as
+    /// each document boots, as it does where a person opens the activity.
+    /// Off by default: the [`CLAIM_CALL`] of every document carries the
+    /// token already.
     pub fn app_rest_posts(&self, sends: bool) {
         self.state().app_rest_posts = sends;
     }
@@ -470,6 +555,30 @@ impl World {
     /// earlier page listed, as Instagram's lists do.
     pub fn repeat_every(&self, n: Option<usize>) {
         self.state().repeat_every = n;
+    }
+
+    /// Instagram shows only part of `pk`'s list of `kind` (`followers` or
+    /// `following`), as it did another account's followers on the capture
+    /// of 2026-11-21: one page of up to [`CAPPED_ROWS`] rows whatever
+    /// `count` asks, its flag `true`, `has_more` false and no cursor.
+    pub fn cap_list(&self, pk: u64, kind: &'static str) {
+        self.state().capped.insert((pk, kind));
+    }
+
+    /// The likers dialog's query answered as a query Instagram no longer
+    /// serves: a 200 whose `errors` say so, with no `data`. The REST likers
+    /// read still answers.
+    pub fn retire_the_likers_query(&self) {
+        self.state().likers_query_retired = true;
+    }
+
+    /// Every video item the gallery and the viewers answer carries a
+    /// `video_dash_manifest`, a 1080-wide video track and a sound track at
+    /// [`best_track`]'s addresses, as every video item of the viewers'
+    /// answers did on 2026-11-21. Off unless asked, so that a video saved
+    /// with an ffmpeg on the machine stays the one file it was.
+    pub fn give_video_stories_their_tracks(&self) {
+        self.state().story_tracks = true;
     }
 
     /// A session Instagram no longer takes: its documents are logged out,
@@ -609,6 +718,11 @@ impl World {
         Mock::given(method("POST"))
             .and(path("/api/v1/friendships/show_many/"))
             .respond_with(Statuses(self.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(CLAIM_CALL))
+            .respond_with(Claims(self.clone()))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -853,6 +967,7 @@ impl State {
                 "/api/graphql".to_string(),
                 relay_form(&load, NOT_IN_THE_REGISTRY, "1000000000000009", "{}", 3),
             ),
+            (CLAIM_CALL.to_string(), claim_call_form(viewer)),
         ];
         if self.app_rest_posts {
             forms.push(("/api/v1/news/inbox/".to_string(), rest_post_form(viewer)));
@@ -861,12 +976,32 @@ impl State {
         let mut status = 200;
         match profile {
             None => {
-                let tray: Vec<Value> = self
+                // The reels not seen first, as every tray of the captures of
+                // 2026-11-13, 2026-11-14 and 2026-11-21 lists them, each
+                // saying when its newest story was taken and when one was
+                // last seen (0 for never).
+                let mut tray: Vec<(bool, Value)> = self
                     .following(viewer)
                     .into_iter()
                     .filter(|pk| !self.account(*pk).stories.is_empty())
-                    .map(|pk| json!({ "id": pk.to_string(), "user": { "pk": pk.to_string() } }))
+                    .map(|pk| {
+                        let person = self.account(pk);
+                        let latest = person.stories.iter().map(|s| s.taken_at).max();
+                        let seen = if person.stories_seen { latest } else { Some(0) };
+                        (
+                            person.stories_seen,
+                            json!({
+                                "id": pk.to_string(),
+                                "reel_type": "user_reel",
+                                "latest_reel_media": latest,
+                                "seen": seen,
+                                "user": { "pk": pk.to_string() },
+                            }),
+                        )
+                    })
                     .collect();
+                tray.sort_by_key(|(seen, _)| *seen);
+                let tray: Vec<Value> = tray.into_iter().map(|(_, reel)| reel).collect();
                 extra_json = format!(
                     r#"<script type="application/json">{{"require":[["RelayPrefetchedStreamCache","next",[],["adp_PolarisStoriesV3TrayContainerQueryRelayPreloader",{{"__bbox":{{"complete":true,"result":{{"data":{{"xdt_api__v1__feed__reels_tray":{}}}}}}}}}]]]}}</script>"#,
                     json!({ "tray": tray })
@@ -890,11 +1025,12 @@ impl State {
             }
             Some(None) => status = 404,
         }
-        let boot = boot_script(viewer, &forms);
+        let boot = boot_script(viewer, &load.session, &forms);
         let html = shaped(
             Some((
                 &self.account(viewer),
-                self.media(&format!("{viewer}-small")),
+                self.picture(viewer, "small"),
+                self.picture(viewer, "hd"),
             )),
             spin_t,
             &format!("{extra_json}<script>{boot}</script>"),
@@ -912,21 +1048,23 @@ impl State {
 /// read from, `between` (the preloads and the app's boot), then
 /// `extra_script`.
 fn shaped(
-    viewer: Option<(&Person, String)>,
+    viewer: Option<(&Person, String, String)>,
     spin_t: u64,
     between: &str,
     extra_script: &str,
 ) -> String {
     let (polaris, lsd, relay, session) = match viewer {
-        Some((p, picture)) => (
+        Some((p, picture, larger)) => (
             json!({
                 "data": {
-                    "id": p.pk.to_string(),
-                    "username": p.username,
-                    "full_name": p.full_name,
+                    "biography": p.bio,
                     "fbid": fbid(p.pk),
+                    "full_name": p.full_name,
+                    "id": p.pk.to_string(),
                     "is_private": p.private,
                     "profile_pic_url": picture,
+                    "profile_pic_url_hd": larger,
+                    "username": p.username,
                 },
                 "id": p.pk.to_string(),
             }),
@@ -1012,13 +1150,24 @@ fn relay_form(load: &Load, name: &str, doc_id: &str, variables: &str, req: u32) 
 }
 
 /// A REST POST's form of the app's, carrying the REST token: what the app
-/// sends where a person opens the activity, and the one call snob takes the
-/// token of a `show_many` from.
+/// sends where a person opens the activity.
 fn rest_post_form(viewer: u64) -> String {
     let token = rest_token(viewer);
     encode(&[
         ("jazoest", snob_ig::graphql::jazoest(&token)),
         ("fb_dtsg", token),
+    ])
+}
+
+/// The app's form to [`CLAIM_CALL`]: `fb_dtsg`, then the `jazoest` made from
+/// it. The captures' token is redacted, and each `jazoest` there is the one
+/// of the Relay calls of its document; the fake sends its REST token, which
+/// it keeps apart from the page's so a test tells which one snob took.
+fn claim_call_form(viewer: u64) -> String {
+    let token = rest_token(viewer);
+    encode(&[
+        ("fb_dtsg", token.clone()),
+        ("jazoest", snob_ig::graphql::jazoest(&token)),
     ])
 }
 
@@ -1058,24 +1207,55 @@ fn routes_form(load: &Load, req: u32) -> String {
 }
 
 /// The script that sends the app's calls as the document boots, each marked
-/// as the app's.
-fn boot_script(viewer: u64, forms: &[(String, String)]) -> String {
+/// as the app's and carrying the page's `navigator.maxTouchPoints`, as the
+/// app's calls do. The [`CLAIM_CALL`] goes as the app sends it, with the
+/// headers every recorded one carried (13 of 13 in the captures of
+/// 2026-11-13, 2026-11-14 and 2026-11-21): the claim the page keeps, else
+/// `0`, and the one its answer hands out kept for the next; the cookie's CSRF
+/// token, the app's id and `X-ASBD-ID`, the page's revision and its web
+/// session.
+fn boot_script(viewer: u64, session: &str, forms: &[(String, String)]) -> String {
+    const KEPT: &str = "(() => { try { return sessionStorage.getItem('www-claim-v2'); } \
+        catch (e) { return null; } })()";
+    const KEEP: &str = "(r) => { const fresh = r.headers.get('x-ig-set-www-claim'); \
+        if (fresh) { try { sessionStorage.setItem('www-claim-v2', fresh); } catch (e) {} } }";
+    const CSRF_COOKIE: &str =
+        "((document.cookie.match(/(?:^|; )csrftoken=([^;]*)/) || [])[1] || '')";
     let calls: Vec<String> = forms
         .iter()
         .map(|(to, form)| {
             let name = url::form_urlencoded::parse(form.as_bytes())
                 .find(|(n, _)| n == "fb_api_req_friendly_name")
                 .map(|(_, v)| v.into_owned());
+            let claim_call = to == CLAIM_CALL;
             let mut headers = json!({
                 "Content-Type": "application/x-www-form-urlencoded",
-                "X-FB-LSD": lsd(viewer),
                 APP_HEADER: "1",
             });
+            if claim_call {
+                headers["X-Requested-With"] = json!("XMLHttpRequest");
+                headers["X-ASBD-ID"] = json!(snob_ig::client_hints::ASBD_ID);
+                headers["X-IG-App-ID"] = json!(snob_ig::IG_APP_ID);
+                headers["X-Instagram-AJAX"] = json!(REVISION);
+                headers["X-Web-Session-ID"] = json!(session);
+            } else {
+                headers["X-FB-LSD"] = json!(lsd(viewer));
+            }
             if let Some(name) = name {
                 headers["X-FB-Friendly-Name"] = json!(name);
             }
+            let (claim, then) = if claim_call {
+                (
+                    format!(", 'X-IG-WWW-Claim': {KEPT} || '0', 'X-CSRFToken': {CSRF_COOKIE}"),
+                    format!(".then({KEEP})"),
+                )
+            } else {
+                (String::new(), String::new())
+            };
             format!(
-                "fetch({}, {{ method: 'POST', headers: {headers}, body: {} }}).catch(() => {{}});",
+                "fetch({}, {{ method: 'POST', headers: Object.assign({headers}, \
+                 {{ 'X-IG-Max-Touch-Points': String(navigator.maxTouchPoints){claim} }}), \
+                 body: {} }}){then}.catch(() => {{}});",
                 json!(to),
                 json!(form)
             )
@@ -1229,6 +1409,45 @@ fn field<'a>(form: &'a Form, name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+/// Why the variables of a story or highlight viewer's query are not the
+/// app's, written out here from the capture of 2026-11-21 (the gallery's
+/// and the highlights page's the same on 2026-11-13 and 2026-11-14): the
+/// reel opened, the reels opened over, a window of three after and two
+/// before, and the flag; the standalone viewer's one reel and the flag. The
+/// reel opened may be anywhere in the reels opened over.
+/// `None` for any other operation, and for a viewer's query that is the
+/// app's.
+fn viewer_variables_wrong(operation: Operation, variables: Option<&str>) -> Option<String> {
+    let variables = variables.unwrap_or_default();
+    let parsed: Value = serde_json::from_str(variables).unwrap_or(Value::Null);
+    let flag =
+        r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true"#;
+    let reel_ids = parsed.get("reel_ids").cloned().unwrap_or(Value::Null);
+    let expected = match operation {
+        Operation::ReelGallery | Operation::HighlightsPage => format!(
+            r#"{{"initial_reel_id":{},"reel_ids":{reel_ids},"first":3,"last":2,{flag}}}"#,
+            parsed
+                .get("initial_reel_id")
+                .cloned()
+                .unwrap_or(Value::Null)
+        ),
+        Operation::ReelStandalone => {
+            let asked = parsed.get("reel_ids_arr").cloned().unwrap_or(Value::Null);
+            if asked.as_array().is_none_or(|ids| ids.len() != 1) {
+                return Some("the standalone viewer opens one reel".into());
+            }
+            format!(r#"{{"reel_ids_arr":{asked},{flag}}}"#)
+        }
+        _ => return None,
+    };
+    (variables != expected).then(|| {
+        format!(
+            "{}'s variables are not the app's: {variables}",
+            operation.friendly_name()
+        )
+    })
+}
+
 /// The Relay endpoints.
 struct Oracle(World);
 
@@ -1239,10 +1458,12 @@ impl Respond for Oracle {
 }
 
 /// Why the variables of a tab's query are not the app's, written out here
-/// from the captures of 2026-11-13 and 2026-11-14 rather than taken from
-/// `snob_ig::web`, so the fake is an oracle of its own: every key the app
-/// sends, in its order, with the account's pk and the cursor the only
-/// values of the call's. `None` for any other operation, and for a tab's
+/// from the captures of 2026-11-13 and 2026-11-14 (the same keys on
+/// 2026-11-21) rather than taken from `snob_ig::web`, so the fake is an
+/// oracle of its own: every key the app sends, in its order, with the
+/// account's pk and the cursor the only values of the call's, and the five
+/// reels every next page of the evening capture of 2026-11-21 asked (11 of
+/// 11), which snob asks. `None` for any other operation, and for a tab's
 /// query that is the app's.
 fn tab_variables_wrong(operation: Operation, variables: Option<&str>) -> Option<String> {
     let variables = variables.unwrap_or_default();
@@ -1261,7 +1482,7 @@ fn tab_variables_wrong(operation: Operation, variables: Option<&str>) -> Option<
         Operation::ProfileReelsPage => {
             let pk = text("id");
             format!(
-                r#"{{"after":{},"data":{{"include_feed_video":true,"page_size":12,"target_user_id":"{pk}"}},"first":3,"id":"{pk}",{drama}}}"#,
+                r#"{{"after":{},"data":{{"include_feed_video":true,"page_size":12,"target_user_id":"{pk}"}},"first":5,"id":"{pk}",{drama}}}"#,
                 cursor("after")
             )
         }
@@ -1321,6 +1542,13 @@ fn relay_answered(
             .profile_queries
             .push(field(&form, "variables").unwrap_or_default().into());
     }
+    if operation == Operation::PostLikers && state.likers_query_retired {
+        return ResponseTemplate::new(200).set_body_raw(
+            json!({ "errors": [{ "message": "a query this build does not serve", "severity": "CRITICAL" }], "data": null })
+                .to_string(),
+            "text/javascript",
+        );
+    }
     let answer = state.relay_answer(operation, &variables, viewer);
     // Every read answered on either endpoint in the capture of 2026-11-13
     // came as `text/javascript` (176 of 176 on `/api/graphql`); no write was
@@ -1339,6 +1567,23 @@ impl Respond for RestWrites {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         relay_answered(&self.0, request, State::judge_rest_write)
     }
+}
+
+/// The reels a viewer's variable `name` lists, in its order.
+fn reel_ids_in(variables: &Value, name: &str) -> Vec<String> {
+    variables
+        .get(name)
+        .and_then(Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|id| match id {
+                    Value::String(s) => Some(s.clone()),
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A variable that names an account, as a pk.
@@ -1432,6 +1677,37 @@ impl State {
         if let Some(why) = tab_variables_wrong(operation, field(form, "variables")) {
             return Err(why);
         }
+        if let Some(why) = viewer_variables_wrong(operation, field(form, "variables")) {
+            return Err(why);
+        }
+        // The likers dialog's, as the one call of the evening of 2026-11-21
+        // sent them: the post's pk as text and the rings flag, from the
+        // post's page.
+        if operation == Operation::PostLikers {
+            let variables = field(form, "variables").unwrap_or_default();
+            let media = serde_json::from_str::<Value>(variables)
+                .ok()
+                .and_then(|v| {
+                    v.get("media_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .filter(|pk| !pk.is_empty() && pk.bytes().all(|b| b.is_ascii_digit()));
+            let Some(media) = media else {
+                return Err(format!(
+                    "the likers dialog's variables are not the app's: {variables}"
+                ));
+            };
+            if variables != format!(r#"{{"media_id":"{media}","show_story_rings":true}}"#) {
+                return Err(format!(
+                    "the likers dialog's variables are not the app's: {variables}"
+                ));
+            }
+            let from = header(request, "referer").unwrap_or_default();
+            if !(from.contains("/p/") || from.contains("/reel/")) {
+                return Err("the likers dialog asked from another page than a post's".into());
+            }
+        }
         match operation.family() {
             Family::RelayQuery => {
                 if header(request, "x-root-field-name") != Some(operation.root_field()) {
@@ -1444,6 +1720,9 @@ impl State {
             Family::Relay => {
                 if header(request, "x-root-field-name").is_some() {
                     return Err("X-Root-Field-Name on /api/graphql".into());
+                }
+                if header(request, "x-bloks-version-id").is_some() {
+                    return Err("X-Bloks-Version-Id on /api/graphql".into());
                 }
             }
         }
@@ -1535,10 +1814,22 @@ impl State {
                 })
             }
             Operation::HoverCard => {
-                let user = pk_in(variables, "userID")
+                let Some(pk) = pk_in(variables, "userID")
                     .filter(|pk| self.people.contains_key(pk) || *pk == viewer)
-                    .map(|pk| self.graph_user(pk, viewer));
-                json!({ "data": { "xig_user_by_igid_v2": { "user_dict": user } } })
+                else {
+                    return json!({ "data": { "xig_user_by_igid_v2": { "user_dict": null } } });
+                };
+                json!({
+                    "data": {
+                        "xig_user_by_igid_v2": {
+                            "user_dict": self.hover_user(pk, viewer),
+                            "polaris_ordered_timeline_connection": { "edges": [] },
+                            "id": fbid(pk),
+                        },
+                        "viewer": { "user": { "pk": viewer.to_string(), "id": viewer.to_string() } },
+                    },
+                    "extensions": { "is_final": true },
+                })
             }
             Operation::HighlightsTray => {
                 let pk = pk_in(variables, "user_id").unwrap_or_default();
@@ -1564,27 +1855,66 @@ impl State {
                 }}})
             }
             Operation::HighlightsPage | Operation::ReelGallery | Operation::ReelGalleryPage => {
-                let ids: Vec<String> = variables
-                    .get("reel_ids")
-                    .and_then(Value::as_array)
-                    .map(|ids| {
-                        ids.iter()
-                            .filter_map(|id| match id {
-                                Value::String(s) => Some(s.clone()),
-                                Value::Number(n) => Some(n.to_string()),
-                                _ => None,
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let edges: Vec<Value> = ids
+                let ids = reel_ids_in(variables, "reel_ids");
+                // The app's window: up to `last` reels before the one it opens
+                // at and `first` from it; a page after its `after` cursor, or
+                // `last` before its `before` (the capture of 2026-11-21:
+                // opened at the 4th, edges 2nd to 6th; at the 2nd of five,
+                // 1st to 4th; at the 1st, 1st to 3rd; then 2 or 1 a page).
+                let named = |key: &str| {
+                    variables
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .and_then(|id| ids.iter().position(|have| have == id))
+                };
+                let count = |key: &str| {
+                    variables
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+                };
+                let (from, to) = match operation {
+                    Operation::ReelGalleryPage => match named("before") {
+                        Some(before) => (before.saturating_sub(count("last").unwrap_or(2)), before),
+                        None => {
+                            let from = named("after").map_or(0, |at| at + 1);
+                            (from, from.saturating_add(count("first").unwrap_or(2)))
+                        }
+                    },
+                    _ => {
+                        let at = named("initial_reel_id").unwrap_or(0);
+                        (
+                            at.saturating_sub(count("last").unwrap_or(2)),
+                            at.saturating_add(count("first").unwrap_or(3)),
+                        )
+                    }
+                };
+                let to = to.min(ids.len());
+                let window: Vec<&String> = ids.iter().take(to).skip(from).collect();
+                let edges: Vec<Value> = window
                     .iter()
                     .filter_map(|id| self.reel(id, viewer, true))
-                    .map(|node| json!({ "node": node }))
+                    .map(|node| json!({ "node": node, "cursor": null }))
                     .collect();
+                let more = to < ids.len();
                 json!({ "data": { "xdt_api__v1__feed__reels_media__connection": {
                     "edges": edges,
-                    "page_info": { "has_next_page": false, "end_cursor": null },
+                    "page_info": {
+                        "end_cursor": window.last(),
+                        "has_next_page": more,
+                        "has_previous_page": from > 0,
+                        "start_cursor": window.first(),
+                    },
+                }}})
+            }
+            Operation::ReelStandalone => {
+                let reels: Vec<Value> = reel_ids_in(variables, "reel_ids_arr")
+                    .iter()
+                    .filter_map(|id| self.reel(id, viewer, true))
+                    .collect();
+                json!({ "data": { "xdt_api__v1__feed__reels_media": {
+                    "reels_media": reels,
+                    "unviewable_authors_infos": [],
                 }}})
             }
             Operation::StoriesTray => json!({ "data": null }),
@@ -1605,7 +1935,7 @@ impl State {
                             return json!({ "errors": [{ "message": "a next page with no cursor" }] });
                         };
                         let Some(offset) = after
-                            .strip_prefix("posts:")
+                            .strip_prefix("AQHTposts")
                             .and_then(|n| n.parse::<usize>().ok())
                         else {
                             return json!({ "errors": [{ "message": "a cursor this grid never handed out" }] });
@@ -1631,9 +1961,9 @@ impl State {
                 let root = operation.root_field();
                 json!({ "data": {
                     root: {
-                        "edges": page.into_iter().map(|node| json!({ "node": node, "cursor": "" })).collect::<Vec<_>>(),
+                        "edges": page.into_iter().map(|node| json!({ "node": node, "cursor": null })).collect::<Vec<_>>(),
                         "page_info": {
-                            "end_cursor": more.then(|| format!("posts:{next}")),
+                            "end_cursor": more.then(|| format!("AQHTposts{next}")),
                             "has_next_page": more,
                             "has_previous_page": false,
                             "start_cursor": null,
@@ -1642,25 +1972,35 @@ impl State {
                     "xdt_viewer": { "user": { "id": viewer.to_string() } },
                 }, "extensions": { "is_final": true }})
             }
-            // A tab's two queries, by pk, as the captures of 2026-11-13 and
-            // 2026-11-14 shape their answers: twelve reels and then three a
-            // page by an opaque cursor; twelve tagged posts a page by the pk
-            // of the last, the word `None` at the end; twelve reposts a
-            // page by a `max_id`, while more are available.
+            // A tab's two queries, by pk, as the captures of 2026-11-13,
+            // 2026-11-14 and 2026-11-21 shape their answers: twelve reels and
+            // then as many a page as asked (snob asks five) by an opaque
+            // cursor, each edge a node `XDTClipsItemDict` holding the reel and
+            // no `__typename` of its own (67 of 67 on 2026-11-21); twelve
+            // tagged posts a page by the pk of the last, the word `None` at
+            // the end; twelve reposts a page by a `max_id`, while more are
+            // available. An edge's own cursor is `null`.
             Operation::ProfileReels | Operation::ProfileReelsPage => {
                 let pk = pk_in(variables, "user_id")
                     .or_else(|| pk_in(variables, "id"))
                     .unwrap_or_default();
                 let posts = self.tab_of(pk, "reels", viewer);
                 let (offset, size) = match operation {
-                    Operation::ProfileReels => (0, 12),
+                    Operation::ProfileReels => (0, REELS_FIRST_PAGE as usize),
                     _ => {
                         let after = variables.get("after").and_then(Value::as_str);
                         match after
                             .and_then(|a| a.strip_prefix("AQHTreels"))
                             .and_then(|n| n.parse::<usize>().ok())
                         {
-                            Some(offset) => (offset, 3),
+                            Some(offset) => (
+                                offset,
+                                variables
+                                    .get("first")
+                                    .and_then(Value::as_u64)
+                                    .and_then(|n| usize::try_from(n).ok())
+                                    .unwrap_or(0),
+                            ),
                             None => {
                                 return json!({ "errors": [{ "message": "a cursor this tab never handed out" }] });
                             }
@@ -1675,8 +2015,8 @@ impl State {
                         "id": pk.to_string(),
                         "clips_connection": {
                             "edges": page.into_iter().map(|media| json!({
-                                "__typename": "XDTClipsEdge",
-                                "node": { "__typename": "XDTClipsNode", "media": media },
+                                "node": { "media": media, "__typename": "XDTClipsItemDict" },
+                                "cursor": null,
                             })).collect::<Vec<_>>(),
                             "page_info": {
                                 "end_cursor": more.then(|| format!("AQHTreels{next}")),
@@ -1709,7 +2049,7 @@ impl State {
                 };
                 json!({ "data": {
                     "xdt_api__v1__usertags__user_id__feed_connection": {
-                        "edges": page.into_iter().map(|node| json!({ "node": node, "cursor": "" })).collect::<Vec<_>>(),
+                        "edges": page.into_iter().map(|node| json!({ "node": node, "cursor": null })).collect::<Vec<_>>(),
                         "page_info": {
                             "end_cursor": end,
                             "has_next_page": more,
@@ -1753,6 +2093,52 @@ impl State {
                     },
                 }, "extensions": { "is_final": true }})
             }
+            // The likers dialog, as the evening capture of 2026-11-21 shapes
+            // it: the post's REST likers' sample as edges, each account with
+            // the eight keys of how the viewer stands, no `is_private`, no
+            // cursor and no count.
+            Operation::PostLikers => {
+                let media = pk_in(variables, "media_id").unwrap_or_default();
+                if self.post(media, viewer).is_none() {
+                    return json!({ "data": { "fetch__XDTMediaDict": null }, "extensions": { "is_final": true } });
+                }
+                let edges: Vec<Value> = (0..4u64)
+                    .map(|n| {
+                        let pk = (FIRST_USER + n).to_string();
+                        json!({
+                            "latest_reel_media": 0,
+                            "node": {
+                                "id": pk,
+                                "username": format!("user{n}"),
+                                "pk": pk,
+                                "full_name": format!("User {n}"),
+                                "profile_pic_url": self.media(&format!("face{n}")),
+                                "is_verified": false,
+                                "social_context": null,
+                                "friendship_status": {
+                                    "blocking": false,
+                                    "is_feed_favorite": false,
+                                    "following": n == 0,
+                                    "outgoing_request": false,
+                                    "followed_by": n == 1,
+                                    "incoming_request": false,
+                                    "is_restricted": false,
+                                    "is_bestie": false,
+                                },
+                                "supervision_info": null,
+                                "live_broadcast_visibility": null,
+                                "live_broadcast_id": null,
+                                "hd_profile_pic_url_info": { "url": self.media(&format!("face{n}")) },
+                                "is_unpublished": false,
+                            },
+                        })
+                    })
+                    .collect();
+                json!({ "data": { "fetch__XDTMediaDict": {
+                    "likers_connection": { "fb_like_count": null, "edges": edges },
+                    "id": media.to_string(),
+                }}, "extensions": { "is_final": true }})
+            }
             Operation::Follow | Operation::Unfollow => {
                 let target = pk_in(variables, "target_user_id").unwrap_or_default();
                 let follow = operation == Operation::Follow;
@@ -1780,22 +2166,25 @@ impl State {
         }
     }
 
-    /// Account `pk` as the profile query and the hover card describe it to
-    /// `viewer`.
+    /// Account `pk` as the profile query describes it to `viewer`, with the
+    /// keys of the captures of 2026-11-13 to 11-21: no flag for the default
+    /// avatar, whose address says it, and no story time where the viewer may
+    /// not see its stories.
     fn graph_user(&self, pk: u64, viewer: u64) -> Value {
         let person = self.account(pk);
         let own = pk == viewer;
         let relationship = (!own).then(|| {
             json!({
                 "following": self.follows(viewer, pk),
-                "followed_by": self.follows(pk, viewer),
-                "outgoing_request": self.requested(viewer, pk),
-                "incoming_request": self.requested(pk, viewer),
                 "blocking": false,
-                "muting": false,
+                "is_feed_favorite": false,
+                "outgoing_request": self.requested(viewer, pk),
+                "followed_by": self.follows(pk, viewer),
+                "incoming_request": self.requested(pk, viewer),
                 "is_restricted": false,
                 "is_bestie": false,
-                "is_feed_favorite": false,
+                "muting": false,
+                "is_muting_reel": false,
             })
         });
         let mutual: Vec<u64> = if own {
@@ -1810,12 +2199,15 @@ impl State {
         let links: Vec<Value> = mutual
             .iter()
             .take(3)
-            .map(|pk| json!({ "username": self.account(*pk).username }))
+            .map(|pk| json!({ "username": self.account(*pk).username, "id": null }))
             .collect();
-        let latest = person.stories.iter().map(|s| s.taken_at).max().unwrap_or(0);
+        let latest = self
+            .may_see(viewer, pk)
+            .then(|| person.stories.iter().map(|s| s.taken_at).max().unwrap_or(0));
         json!({
             "pk": pk.to_string(),
             "id": pk.to_string(),
+            "fbid_v2": fbid(pk),
             "username": person.username,
             "full_name": person.full_name,
             "biography": person.bio,
@@ -1827,15 +2219,53 @@ impl State {
             "follower_count": self.followers(pk).len(),
             "following_count": self.following(pk).len(),
             "media_count": person.posts + person.newer - person.deleted.len() as u64,
-            "profile_pic_url": self.media(&format!("{pk}-small")),
+            "profile_pic_url": self.picture(pk, "small"),
             "hd_profile_pic_url_info": person
                 .full_size_picture
-                .then(|| json!({ "url": self.media(&format!("{pk}-full")) })),
-            "has_anonymous_profile_picture": person.anonymous_picture,
+                .then(|| json!({ "url": self.picture(pk, "full") })),
             "latest_reel_media": latest,
             "friendship_status": relationship,
             "mutual_followers_count": (!own).then_some(mutual.len()),
             "profile_context_links_with_user_ids": links,
+        })
+    }
+
+    /// Account `pk` as the hover card describes it to `viewer`: narrower
+    /// than the profile query, with the keys of its 59 answers in the
+    /// captures of 2026-11-13 to 11-21 (no bio, links, category, business
+    /// flag, story time, mutual count or default-avatar flag, and no muting
+    /// in the relationship).
+    fn hover_user(&self, pk: u64, viewer: u64) -> Value {
+        let person = self.account(pk);
+        let relationship = (pk != viewer).then(|| {
+            json!({
+                "following": self.follows(viewer, pk),
+                "blocking": false,
+                "is_feed_favorite": false,
+                "outgoing_request": self.requested(viewer, pk),
+                "followed_by": self.follows(pk, viewer),
+                "incoming_request": self.requested(pk, viewer),
+                "is_restricted": false,
+                "is_bestie": false,
+            })
+        });
+        json!({
+            "pk": pk.to_string(),
+            "full_name": person.full_name,
+            "username": person.username,
+            "is_verified": false,
+            "profile_pic_url": self.picture(pk, "small"),
+            "hd_profile_pic_url_info": person
+                .full_size_picture
+                .then(|| json!({ "url": self.picture(pk, "full") })),
+            "is_unpublished": false,
+            "follower_count": self.followers(pk).len(),
+            "following_count": self.following(pk).len(),
+            "media_count": person.posts + person.newer - person.deleted.len() as u64,
+            "is_private": person.private,
+            "friendship_status": relationship,
+            "fbid_v2": fbid(pk),
+            "id": pk.to_string(),
         })
     }
 
@@ -1885,6 +2315,19 @@ impl State {
                     ],
                     "usertags": null,
                     "coauthor_producers": [],
+                    // The third labeled as edited with AI, the rest not, as
+                    // 8 grid items of 142 were in the capture of 2026-11-21;
+                    // its texts the viewer's language, never read.
+                    "ai_label_info": if n == 2 {
+                        json!({
+                            "attribution_label_text": "AI info",
+                            "subtitle_text": "invented",
+                            "gen_ai_detection_method": "AI_EDITED",
+                            "should_read_attribution_label": true,
+                        })
+                    } else {
+                        Value::Null
+                    },
                     "user": { "pk": pk.to_string(), "username": person.username },
                     // By its place, as `Person::pinned` names it and
                     // `grid_of` serves it, so a post keeps its pin only
@@ -1944,14 +2387,25 @@ impl State {
 
     /// Post `k` of tab `tab` of account `pk`, as the tab's answer shapes it
     /// (`whole` false) or as its info does (`whole`), following the captures
-    /// of 2026-11-13 and 2026-11-14: a tab's post carries no date and no
-    /// video's address. A reel is the account's, its first with hidden
-    /// counts (the placeholder 3); a tagged post or a repost is another
-    /// account's, and a repost carries a note.
+    /// of 2026-11-13, 2026-11-14 and 2026-11-21: a tab's post carries no date
+    /// and no `video_versions` key, a reel no caption and no notes either. A
+    /// reel is the account's, its first with hidden counts (the placeholder
+    /// 3); a tagged post or a repost is another account's, its notes an
+    /// object, a repost's with a note in it; and the second of either is a
+    /// carousel whose items carry an `id` and no `pk`, as every one of those
+    /// tabs' items did, a pk only once its info reads it. The reels tab's
+    /// first post past its first page is a feed video, which counts views and
+    /// no plays, as the 2026-11-21 capture's later pages served them (its
+    /// first page held reels alone); every other post says `view_count: null`.
     fn tab_post(&self, pk: u64, tab: &str, k: u64, whole: bool) -> Value {
         let at = TABS.iter().position(|t| *t == tab).unwrap_or_default() as u64;
         let media = post_pk(pk, TAB_FROM + at * 100 + k);
         let author = FIRST_USER + k % USERS;
+        let picture = |name: &str| {
+            json!({ "candidates": [
+                { "url": self.media(name), "width": 1080, "height": 1350 },
+            ]})
+        };
         let mut post = json!({
             "pk": media.to_string(),
             "id": format!("{media}_{pk}"),
@@ -1963,18 +2417,23 @@ impl State {
             "comment_count": 1,
             "like_and_view_counts_disabled": false,
             "user": { "pk": author.to_string(), "username": format!("user{}", k % USERS) },
-            "image_versions2": { "candidates": [
-                { "url": self.media(&media.to_string()), "width": 1080, "height": 1350 },
-            ]},
-            "video_versions": null,
+            "image_versions2": picture(&media.to_string()),
             "carousel_media": null,
-            "media_notes": null,
+            "media_notes": { "items": [] },
+            "view_count": null,
         });
         match tab {
             "reels" => {
                 post["media_type"] = json!(2);
-                post["product_type"] = json!("clips");
-                post["play_count"] = json!(100 + k);
+                if k == REELS_FIRST_PAGE {
+                    // A feed video counts views, said by the tab alone.
+                    if !whole {
+                        post["view_count"] = json!(1000 + k);
+                    }
+                } else {
+                    post["product_type"] = json!("clips");
+                    post["play_count"] = json!(100 + k);
+                }
                 post["user"] =
                     json!({ "pk": pk.to_string(), "username": self.account(pk).username });
                 if k == 0 {
@@ -1985,6 +2444,10 @@ impl State {
                     post["video_versions"] = json!([
                         { "type": 101, "width": 720, "height": 1280, "url": self.video(&media.to_string()) },
                     ]);
+                } else if let Some(fields) = post.as_object_mut() {
+                    fields.remove("caption");
+                    fields.remove("media_notes");
+                    fields.insert("clips_tab_pinned_user_ids".into(), json!([]));
                 }
             }
             "reposts" => {
@@ -1994,8 +2457,38 @@ impl State {
             }
             _ => {}
         }
+        if k == 1 && tab != "reels" {
+            let owner = post["user"]["pk"].as_str().unwrap_or_default().to_string();
+            post["media_type"] = json!(8);
+            post["product_type"] = json!("carousel_container");
+            post["carousel_media_count"] = json!(2);
+            post["carousel_media"] = (1..=2)
+                .map(|n| {
+                    let item = media + n;
+                    let mut item_of = json!({
+                        "image_versions2": picture(&format!("{media}-{n}")),
+                        "id": format!("{item}_{owner}"),
+                        "media_overlay_info": null,
+                    });
+                    if whole {
+                        item_of["pk"] = json!(item.to_string());
+                        item_of["media_type"] = json!(1);
+                        item_of["product_type"] = json!("carousel_item");
+                    } else if tab == "tagged" {
+                        item_of["media_type"] = json!(1);
+                        item_of["carousel_media"] = Value::Null;
+                        item_of["thumbnails"] = Value::Null;
+                        item_of["usertags"] = Value::Null;
+                    }
+                    item_of
+                })
+                .collect();
+        }
         if whole {
             post["taken_at"] = json!(1_790_000_000 - (k as i64) * 3_600);
+            if post.get("video_versions").is_none() {
+                post["video_versions"] = Value::Null;
+            }
         }
         post
     }
@@ -2011,10 +2504,17 @@ impl State {
     }
 
     /// The posts of account `pk` in its grid's order: the ones it pinned
-    /// first, then the rest from the newest.
+    /// first, then the rest from the newest. A reel's plays are its info's
+    /// alone: the grid leaves them out (every post of the captures of
+    /// 2026-11-13 and 2026-11-21).
     fn grid_of(&self, pk: u64) -> Vec<Value> {
         let pinned = self.account(pk).pinned;
-        let posts = self.posts_of(pk);
+        let mut posts = self.posts_of(pk);
+        for post in &mut posts {
+            if let Some(fields) = post.as_object_mut() {
+                fields.remove("play_count");
+            }
+        }
         let at = |n: &u64| posts.get(*n as usize).cloned();
         let rest = (0..posts.len() as u64).filter(|n| !pinned.contains(n));
         pinned
@@ -2052,6 +2552,65 @@ impl State {
     /// A picture's address on the fake.
     fn media(&self, name: &str) -> String {
         format!("{}/media/{name}.jpg", self.base)
+    }
+
+    /// Account `pk` as a row of a list describes it, with the keys of the
+    /// 200 followers rows of the capture of 2026-11-21: every id a string,
+    /// and the default avatar flagged and named by its file, with no
+    /// picture id.
+    fn list_row(&self, pk: u64) -> Value {
+        let p = self.account(pk);
+        let mut row = json!({
+            "strong_id__": pk.to_string(),
+            "pk": pk.to_string(),
+            "pk_id": pk.to_string(),
+            "id": pk.to_string(),
+            "fbid_v2": fbid(pk),
+            "username": p.username,
+            "full_name": p.full_name,
+            "profile_pic_url": self.picture(pk, "small"),
+            "is_private": p.private,
+            "is_verified": false,
+            "account_badges": [],
+            "has_anonymous_profile_picture": p.anonymous_picture,
+            "latest_reel_media": p.stories.iter().map(|s| s.taken_at).max().unwrap_or(0),
+            "third_party_downloads_enabled": 0,
+        });
+        if !p.anonymous_picture {
+            row["profile_pic_id"] = json!(format!("3700000000000000000_{pk}"));
+        }
+        row
+    }
+
+    /// The address of account `pk`'s picture at `size` (`small`, `full`,
+    /// `hd`), or the default avatar's, one unsized file for every size, when
+    /// it keeps that.
+    fn picture(&self, pk: u64, size: &str) -> String {
+        if self.account(pk).anonymous_picture {
+            format!("{}/media/{DEFAULT_AVATAR}?stp=dst-jpg_tt6", self.base)
+        } else {
+            self.media(&format!("{pk}-{size}"))
+        }
+    }
+
+    /// A video item's manifest: its widest track and its sound, each with
+    /// the keys every Representation carried on 2026-11-21 (`mimeType`,
+    /// `width`, `FBContentLength`), wider than its progressive file.
+    fn manifest_of(&self, pk: &str) -> String {
+        let at = |track| format!("{}{}", self.base, best_track(pk, track));
+        format!(
+            concat!(
+                r#"<?xml version="1.0"?><MPD><Period><AdaptationSet contentType="video">"#,
+                r#"<Representation bandwidth="3000" codecs="vp09.00.40.08" mimeType="video/mp4" "#,
+                r#"width="1080" height="1920" FBContentLength="21"><BaseURL>{}</BaseURL>"#,
+                r#"</Representation></AdaptationSet><AdaptationSet contentType="audio">"#,
+                r#"<Representation bandwidth="64" codecs="mp4a.40.5" mimeType="audio/mp4" "#,
+                r#"FBContentLength="21"><BaseURL>{}</BaseURL></Representation></AdaptationSet>"#,
+                r#"</Period></MPD>"#
+            ),
+            at("video"),
+            at("audio")
+        )
     }
 
     /// The reel `id` names, a pk or `highlight:<id>`, when `viewer` may see
@@ -2092,6 +2651,9 @@ impl State {
                         json!([{ "type": 101, "url": self.media(&format!("{}-video", item.pk)) }]);
                 } else if graph {
                     shaped["video_versions"] = Value::Null;
+                }
+                if item.video && graph && self.story_tracks {
+                    shaped["video_dash_manifest"] = json!(self.manifest_of(&item.pk));
                 }
                 if graph || !id.starts_with("highlight:") {
                     shaped["expiring_at"] = json!(item.taken_at + 86_400);
@@ -2251,15 +2813,24 @@ impl Respond for Statuses {
                 pk.to_string(),
                 json!({
                     "following": state.follows(viewer, pk),
-                    "outgoing_request": state.requested(viewer, pk),
+                    "is_bestie": false,
+                    "is_feed_favorite": false,
                     "is_private": state.account(pk).private,
+                    "is_restricted": false,
+                    "text_post_app_pre_following": false,
+                    "incoming_request": state.requested(pk, viewer),
+                    "outgoing_request": state.requested(viewer, pk),
                 }),
             );
         }
         if !is_the_apps(request) {
             state.statuses.push(ids);
         }
-        json_answer(json!({ "friendship_statuses": statuses, "status": "ok" }))
+        json_answer(json!({
+            "friendship_statuses": statuses,
+            "status": "ok",
+            "status_code": "200",
+        }))
     }
 }
 
@@ -2305,10 +2876,15 @@ impl Respond for Lists {
             }
         };
         let size: usize = size.and_then(|s| s.parse().ok()).unwrap_or(12).max(1);
-        let offset: usize = query
-            .get("max_id")
-            .and_then(|m| m.parse().ok())
-            .unwrap_or(0);
+        let capped = state.capped.contains(&(pk, *kind));
+        let size = if capped { CAPPED_ROWS } else { size };
+        let offset = match query.get("max_id") {
+            None => 0,
+            Some(cursor) => match offset_of(kind, cursor) {
+                Some(offset) => offset,
+                None => return wrong("a max_id this list never handed out"),
+            },
+        };
         let first = !query.contains_key("max_id");
         if !first {
             state
@@ -2332,25 +2908,100 @@ impl Respond for Lists {
         }
         let users: Vec<Value> = page
             .iter()
-            .map(|pk| {
-                let p = state.account(*pk);
-                json!({
-                    "pk": p.pk,
-                    "pk_id": p.pk.to_string(),
-                    "username": p.username,
-                    "full_name": p.full_name,
-                    "is_private": p.private,
-                    "is_verified": false,
-                    "profile_pic_url": state.media(&format!("{}-small", p.pk)),
-                })
+            .map(|row| {
+                let mut row = state.list_row(*row);
+                // On 139 following rows of 140 of the capture of 2026-11-21.
+                if *kind == "following" {
+                    row["is_favorite"] = json!(false);
+                }
+                row
             })
             .collect();
-        let mut body = json!({ "users": users, "big_list": next < rows.len(), "status": "ok" });
-        if next < rows.len() {
-            body["next_max_id"] = json!(next.to_string());
+        let more = next < rows.len() && !capped;
+        let mut body = json!({ "users": users, "big_list": more, "status": "ok" });
+        if more {
+            body["next_max_id"] = json!(match *kind {
+                "following" => following_cursor(next),
+                _ => list_cursor(next),
+            });
         }
-        let mut answer = json_answer(body);
-        if first {
+        if *kind != "mutual_followers" {
+            body["has_more"] = json!(more);
+            body["page_size"] = json!(page.len());
+            body["follow_ranking_token"] = json!(format!(
+                "00000000-0000-4000-8000-{viewer:012}|1790000000|abc"
+            ));
+            body["should_limit_list_of_followers"] = json!(capped && *kind == "followers");
+            body["should_limit_list_of_followings"] = json!(capped && *kind == "following");
+            body["use_clickable_see_more"] = json!(false);
+            body["show_spam_follow_request_tab"] = json!(false);
+        }
+        // On every following page of the capture of 2026-11-21.
+        if *kind == "following" {
+            body["hidden_following_account_count"] = json!(0);
+        }
+        if *kind == "followers" && pk == viewer && first {
+            let not_followed: Vec<Value> = rows
+                .iter()
+                .filter(|f| !state.follows(viewer, **f))
+                .take(2)
+                .map(|f| state.list_row(*f))
+                .collect();
+            body["groups"] = json!([{
+                "group": "non_recip_followers",
+                "title": "People you do not follow back",
+                "context": "",
+                "facepile": not_followed,
+                "subtitle": "",
+                "subtitle_button_text": "",
+                "category": "",
+                "actions": ["remove_follower"],
+                "show_hashtag_icon": false,
+            }]);
+            body["more_groups_available"] = json!(false);
+        }
+        json_answer(body)
+    }
+}
+
+/// The app's [`CLAIM_CALL`], answered with the Facebook account linked to
+/// the viewer, its keys as in the capture of 2026-11-21, and [`CLAIM`] while
+/// the call carries none yet ([`hands_out_the_claim`]).
+struct Claims(World);
+
+impl Respond for Claims {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let Some(viewer) = self.0.viewer_of_request(request) else {
+            return login_required();
+        };
+        let form = form_of(request);
+        let token = rest_token(viewer);
+        let names: Vec<&str> = form.iter().map(|(name, _)| name.as_str()).collect();
+        if names != ["fb_dtsg", "jazoest"]
+            || field(&form, "fb_dtsg") != Some(token.as_str())
+            || field(&form, "jazoest") != Some(snob_ig::graphql::jazoest(&token).as_str())
+        {
+            return wrong("not the app's form to the claim call");
+        }
+        if header(request, "x-instagram-ajax") != Some(REVISION)
+            || header(request, "x-ig-app-id") != Some(snob_ig::IG_APP_ID)
+            || header(request, "x-csrftoken").map(str::to_string) != cookie(request, "csrftoken")
+        {
+            return wrong("not the app's headers on the claim call");
+        }
+        let state = self.0.state();
+        let person = state.account(viewer);
+        let mut answer = json_answer(json!({
+            "fbAccount": {
+                "obfuscated_account_id": format!("fb-of-{viewer}"),
+                "profile_pic_url": state.media(&format!("{viewer}-small")),
+                "display_name": person.full_name,
+                "sso_login_available": false,
+                "is_sso_enabled": true,
+            },
+            "status": "ok",
+        }));
+        if hands_out_the_claim(header(request, "x-ig-www-claim")) {
             answer = answer.insert_header("x-ig-set-www-claim", CLAIM);
         }
         answer
@@ -2372,10 +3023,12 @@ const COMMENTS: u64 = 20;
 const COMMENTS_PER_PAGE: u64 = 15;
 
 /// How many replies comment `n` of a post has, as its page counts them: the
-/// first three, one shown under it; the third nine, none shown, as most
-/// comments with replies are in the capture of 2026-11-14. Its thread hands
-/// out two fewer than that, as every thread of that capture handed out
-/// fewer than it counted.
+/// first three, the third nine, none shown under either, as no comment of
+/// the capture of 2026-11-21 showed one (0 of 60). The first's thread hands
+/// out all three and says no more, as the whole threads of the captures of
+/// 2026-11-13 and 2026-11-21 did; the third's two fewer, and says so with a
+/// cursor, as the one short thread of 2026-11-21 did (7 of 12, with
+/// `has_more_head_child_comments` and `next_min_child_cursor`).
 pub fn replies_of(n: u64) -> u64 {
     match n {
         0 => 3,
@@ -2439,11 +3092,11 @@ impl Respond for Posts {
                 "application/json",
             );
         };
-        // A thread's replies, as the capture of 2026-11-14 shapes them:
-        // asked with the app's three keys and an empty cursor, fewer
-        // replies than the comment counts, nothing more to read, and the
-        // comment it is under named with its post. A comment the post does
-        // not hold is a refusal.
+        // A thread's replies, as the captures shape them: asked with the
+        // app's three keys and an empty cursor, as many replies as the
+        // comment counts or fewer (`replies_of`), nothing more to read, and
+        // the comment it is under named with its post. A comment the post
+        // does not hold is a refusal.
         if let Some(&"child_comments") = segments.get(7) {
             let keys: Vec<(&str, &str)> = query
                 .iter()
@@ -2469,7 +3122,12 @@ impl Respond for Posts {
                     "application/json",
                 );
             };
-            let handed = replies_of(n) - 2;
+            let handed = if n == 0 {
+                replies_of(n)
+            } else {
+                replies_of(n) - 2
+            };
+            let short = handed < replies_of(n);
             let replies: Vec<Value> = (0..handed)
                 .map(|r| {
                     json!({
@@ -2484,19 +3142,28 @@ impl Respond for Posts {
                         },
                         "comment_like_count": 0,
                         "child_comment_index": r,
+                        "is_edited": false,
                         "parent_comment_id": comment,
                     })
                 })
                 .collect();
-            return json_answer(json!({
+            let mut body = json!({
                 "child_comment_count": replies_of(n),
                 "child_comments": replies,
-                "has_more_head_child_comments": false,
+                "has_more_head_child_comments": short,
                 "has_more_tail_child_comments": false,
                 "is_ranked_replies": false,
                 "parent_comment": { "pk": comment, "media_id": media.to_string() },
                 "status": "ok",
-            }));
+            });
+            if short {
+                body["next_min_child_cursor"] = json!(format!("AQHT{}", "x".repeat(86)));
+                // 3 where the one short thread of 2026-11-21 counted 12 and
+                // handed 7: how it relates to those is not known, and snob
+                // does not read it.
+                body["num_head_child_comments"] = json!(3);
+            }
+            return json_answer(body);
         }
         if *kind == "info" {
             if !query.is_empty() {
@@ -2562,11 +3229,10 @@ impl Respond for Posts {
                     "user": { "pk": (FIRST_USER + n % USERS).to_string(), "username": format!("user{}", n % USERS) },
                     "comment_like_count": n,
                     "child_comment_count": replies_of(n),
-                    "preview_child_comments": if n == 0 {
-                        json!([{ "pk": "1", "text": "a reply", "user": { "username": "user4" } }])
-                    } else {
-                        json!([])
-                    },
+                    "preview_child_comments": [],
+                    // The second comment was edited, the rest not (`is_edited`
+                    // on 60 comments of 60 in the capture of 2026-11-21).
+                    "is_edited": n == 1,
                 })
             })
             .collect();
@@ -2616,8 +3282,8 @@ impl Respond for Legacy {
                 "username": person.username,
                 "full_name": person.full_name,
                 "biography": person.bio,
-                "profile_pic_url": state.media(&format!("{pk}-small")),
-                "hd_profile_pic_url_info": { "url": state.media(&format!("{pk}-full")), "width": 1080, "height": 1080 },
+                "profile_pic_url": state.picture(pk, "small"),
+                "hd_profile_pic_url_info": { "url": state.picture(pk, "full"), "width": 1080, "height": 1080 },
             }, "status": "ok" }));
         }
         if path.starts_with("/api/v1/highlights/") {
@@ -2676,8 +3342,8 @@ impl State {
             "requested_by_viewer": self.requested(viewer, pk),
             "follows_viewer": self.follows(pk, viewer),
             "has_requested_viewer": self.requested(pk, viewer),
-            "profile_pic_url": self.media(&format!("{pk}-small")),
-            "profile_pic_url_hd": self.media(&format!("{pk}-hd")),
+            "profile_pic_url": self.picture(pk, "small"),
+            "profile_pic_url_hd": self.picture(pk, "hd"),
             "edge_followed_by": { "count": followers.len() },
             "edge_follow": { "count": self.following(pk).len() },
             "edge_owner_to_timeline_media": {

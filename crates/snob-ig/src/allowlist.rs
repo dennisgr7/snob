@@ -36,6 +36,7 @@ pub enum Family {
     /// `POST /api/graphql`.
     Relay,
     /// `POST /graphql/query`, which names the answer's root field in a header.
+    /// None of the registry's goes there since the capture of 2026-11-21.
     RelayQuery,
 }
 
@@ -53,6 +54,9 @@ pub enum Operation {
     /// The stories of the reels in a tray.
     ReelGallery,
     ReelGalleryPage,
+    /// The stories of one account, as the viewer opens them from its
+    /// profile: by pk, with no tray.
+    ReelStandalone,
     /// Which reels there are, in the order the gallery takes them.
     StoriesTray,
     /// The note over a profile's picture: sent with every profile opened
@@ -72,18 +76,22 @@ pub enum Operation {
     /// What a profile reposted, by pk, and its next page.
     ProfileReposts,
     ProfileRepostsPage,
+    /// The accounts that liked a post, by its pk, as the dialog the like
+    /// count opens reads them.
+    PostLikers,
     Follow,
     Unfollow,
 }
 
 impl Operation {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 21] = [
         Self::ProfilePage,
         Self::HoverCard,
         Self::HighlightsTray,
         Self::HighlightsPage,
         Self::ReelGallery,
         Self::ReelGalleryPage,
+        Self::ReelStandalone,
         Self::StoriesTray,
         Self::NoteBubble,
         Self::SchoolPartnerBadge,
@@ -95,6 +103,7 @@ impl Operation {
         Self::ProfileTaggedPage,
         Self::ProfileReposts,
         Self::ProfileRepostsPage,
+        Self::PostLikers,
         Self::Follow,
         Self::Unfollow,
     ];
@@ -113,6 +122,7 @@ impl Operation {
             Self::HighlightsPage => "PolarisStoriesV3HighlightsPageQuery",
             Self::ReelGallery => "PolarisStoriesV3ReelPageGalleryQuery",
             Self::ReelGalleryPage => "PolarisStoriesV3ReelPageGalleryPaginationQuery",
+            Self::ReelStandalone => "PolarisStoriesV3ReelPageStandaloneQuery",
             Self::StoriesTray => "PolarisStoriesV3TrayContainerQuery",
             Self::NoteBubble => "PolarisProfileNoteBubbleQuery",
             Self::SchoolPartnerBadge => "PolarisSchoolPartnerProfileBadgeQuery",
@@ -124,41 +134,53 @@ impl Operation {
             Self::ProfileTaggedPage => "PolarisProfileTaggedTabContentQuery_connection",
             Self::ProfileReposts => "PolarisProfileRepostsTabContentWWWQuery",
             Self::ProfileRepostsPage => "PolarisProfileRepostsTabContentWWWRefetchQuery",
+            Self::PostLikers => "PolarisPostLikedByListDialogQuery",
             Self::Follow => Mutation::Follow.friendly_name(),
             Self::Unfollow => Mutation::Unfollow.friendly_name(),
         }
     }
 
     /// The operation's `doc_id`, as captured: 2026-09-29 (unchanged on
-    /// 2026-10-01), except the profile's header, the stories tray, the
-    /// gallery's two and the grid's two, from 2026-11-13. A write's is the
-    /// seed its discovery starts from.
+    /// 2026-10-01), except the profile's header and the stories tray, from
+    /// 2026-11-13; the reels tab's two, from 2026-11-13 and 2026-11-14
+    /// (unchanged on 2026-11-21); and the grid's two, the tagged and reposts
+    /// tabs' four, the highlights page, the gallery's two and the standalone
+    /// reel, from 2026-11-21 (every call of each), and a post's likers from
+    /// the evening of 2026-11-21 (its one call).
+    /// A write's is the seed its discovery starts from.
     ///
     /// A moved one goes out under the number the app's own call vouches for
-    /// ([`vouched`]). **The grid's next page and the six of the reels, tagged
-    /// and reposts tabs never are**: the app does not send them from a
-    /// document the tab loads, so they go out under these numbers alone
-    /// (captures of 2026-11-13 and 2026-11-14) and stop answering when one
-    /// moves (AGENTS.md, "Open questions").
+    /// ([`vouched`]). **The grid's next page, the six of the reels, tagged
+    /// and reposts tabs, the four of the story and highlight viewers and a
+    /// post's likers never are**: the app sends them only on a person's
+    /// click (a tab, a story ring, a highlight, a like count), never from a
+    /// document the tab loads, so they go out under these numbers alone and
+    /// stop answering when one moves.
+    /// Eight of them had moved by the capture of 2026-11-21: the gallery's two
+    /// and the four of the tagged and reposts tabs since 2026-11-14, the
+    /// grid's next page since 2026-11-13, and the highlights page since
+    /// 2026-09-29 (AGENTS.md, "Open questions").
     pub fn doc_id(self) -> &'static str {
         match self {
             Self::ProfilePage => "40158838120366999",
             Self::HoverCard => "28949219061332276",
             Self::HighlightsTray => "26970053832668570",
-            Self::HighlightsPage => "28325328583775973",
-            Self::ReelGallery => "29088280257466613",
-            Self::ReelGalleryPage => "29455599790792632",
+            Self::HighlightsPage => "29095961123359686",
+            Self::ReelGallery => "30276333305287704",
+            Self::ReelGalleryPage => "41115181571413845",
+            Self::ReelStandalone => "39989351314045574",
             Self::StoriesTray => "38657722893875056",
             Self::NoteBubble => "38260824646898178",
             Self::SchoolPartnerBadge => "28647748031575520",
-            Self::ProfilePosts => "29114630661562380",
-            Self::ProfilePostsPage => "29290744380560118",
+            Self::ProfilePosts => "30543471925243353",
+            Self::ProfilePostsPage => "29597370573235791",
             Self::ProfileReels => "28280418711631396",
             Self::ProfileReelsPage => "28237651492507044",
-            Self::ProfileTagged => "28196060226733657",
-            Self::ProfileTaggedPage => "29256185780680839",
-            Self::ProfileReposts => "29116356611389607",
-            Self::ProfileRepostsPage => "29259241890370275",
+            Self::ProfileTagged => "29179217291735675",
+            Self::ProfileTaggedPage => "28828779876794122",
+            Self::ProfileReposts => "29526776690267830",
+            Self::ProfileRepostsPage => "29382351751449718",
+            Self::PostLikers => "28992206833783970",
             Self::Follow => Mutation::Follow.seed_doc_id(),
             Self::Unfollow => Mutation::Unfollow.seed_doc_id(),
         }
@@ -166,12 +188,16 @@ impl Operation {
 
     /// The endpoint the app sends it to. It moves one now and then: the
     /// grid's two went from `/graphql/query` to `/api/graphql` between the
-    /// captures of 2026-10-01 and 2026-11-13 (13 calls of 13).
+    /// captures of 2026-10-01 and 2026-11-13 (13 calls of 13), and the
+    /// highlights page and the gallery's two between 2026-11-14 and
+    /// 2026-11-21 (5 calls of 5), which left none of the registry's on
+    /// `/graphql/query`.
     pub fn family(self) -> Family {
-        match self {
-            Self::HighlightsPage | Self::ReelGallery | Self::ReelGalleryPage => Family::RelayQuery,
-            _ => Family::Relay,
+        #[cfg(test)]
+        if ON_QUERY.get() == Some(self) {
+            return Family::RelayQuery;
         }
+        Family::Relay
     }
 
     pub fn path(self) -> &'static str {
@@ -191,6 +217,7 @@ impl Operation {
             Self::HighlightsPage | Self::ReelGallery | Self::ReelGalleryPage => {
                 "xdt_api__v1__feed__reels_media__connection"
             }
+            Self::ReelStandalone => "xdt_api__v1__feed__reels_media",
             Self::StoriesTray => "xdt_api__v1__feed__reels_tray",
             Self::NoteBubble => "xdt_get_inbox_tray_items",
             Self::SchoolPartnerBadge => "xig_user_by_igid_v2",
@@ -205,6 +232,7 @@ impl Operation {
             Self::ProfileTagged | Self::ProfileTaggedPage => {
                 "xdt_api__v1__usertags__user_id__feed_connection"
             }
+            Self::PostLikers => "fetch__XDTMediaDict",
             Self::Follow => "xdt_create_friendship",
             Self::Unfollow => "xdt_destroy_friendship",
         }
@@ -245,6 +273,7 @@ impl Operation {
                 "last",
                 "reel_ids",
             ],
+            Self::ReelStandalone => &["reel_ids_arr"],
             Self::StoriesTray => &["data", "suggestedUsersData"],
             Self::ProfilePosts => &["username"],
             Self::ProfilePostsPage => &["after", "before", "first", "last", "username"],
@@ -254,9 +283,19 @@ impl Operation {
             Self::ProfileTaggedPage => &["after", "before", "count", "first", "last", "user_id"],
             Self::ProfileReposts => &["user_id"],
             Self::ProfileRepostsPage => &["max_id", "id"],
+            Self::PostLikers => &["media_id", "show_story_rings"],
             Self::Follow | Self::Unfollow => &["target_user_id"],
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The operation a test of this thread sends to `/graphql/query`, where
+    /// none goes now, so the rules of that endpoint stay held until one goes
+    /// back.
+    pub(crate) static ON_QUERY: std::cell::Cell<Option<Operation>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// Whether the app's own call of the read `operation` under `doc_id` lets
@@ -326,6 +365,10 @@ pub enum Rest {
     /// The accounts that liked a post: no query, one answer of 105 to 125
     /// accounts with no cursor, a sample (captures of 2026-11-13 and
     /// 2026-11-14, where the list scrolled to its end asked for no more).
+    /// **The build of the evening of 2026-11-21 read them with
+    /// [`Operation::PostLikers`] instead** (its one click), so this is sent
+    /// only without a browser, or where that query is not served
+    /// (`IgClient::media_likers`).
     Likers(MediaPk),
     /// The replies under a comment (7 of 7 over the captures of 2026-11-13
     /// and 2026-11-14, always the same three keys). **The first page only**:
@@ -422,7 +465,11 @@ fn navigation(request: &PageRequest) -> bool {
     routes.next().is_none() && route.is_some_and(|(_, route)| list_route(route))
 }
 
-/// More than a list page's twelve, and the fifty a list endpoint serves at most.
+/// More than a list page's twelve, and the fifty a list endpoint serves at
+/// most. The app's own asked more after a post's REST likers (105 and 125 in
+/// the captures of 2026-11-13 and 2026-11-14), which snob neither sends nor
+/// opens in its tab; after the Relay likers of 2026-11-21 it asked none,
+/// their rows carrying how the viewer stands.
 pub const MOST_STATUSES: usize = 50;
 
 /// Whether `request` is `friendships/show_many` as the app sends it after a
@@ -617,9 +664,9 @@ enum Number {
 }
 
 /// The app's own boot reads the tab lets out beyond the registry's: the
-/// promotions, the two unread counts, and what a profile asks about the
-/// account it shows, its posts and suggestions. None writes or says what was
-/// looked at. (Refused, a profile the tab loaded was one whose app never
+/// promotions, the two unread counts, what a profile asks about the account
+/// it shows, its posts and suggestions, and what the viewer's own profile
+/// asks of the viewer's picture. None writes or says what was looked at. (Refused, a profile the tab loaded was one whose app never
 /// asked for its grid, which no person's browser is; decided 2026-10-01.)
 ///
 /// **Vouched, not pinned, where the number moves**: the posts' moved on
@@ -629,7 +676,7 @@ enum Number {
 /// **Left out on purpose**: the inbox and thread reads, the share sheet, the
 /// search boxes, the sync with Facebook, and the beacons (`/ajax/bz`,
 /// `/ajax/qm/`), which batch the app's impressions.
-const APP_READS: [AppRead; 7] = [
+const APP_READS: [AppRead; 8] = [
     AppRead {
         name: "QuickPromotionSupportIGSchemaBatchFetchQuery",
         path: "/api/graphql",
@@ -677,6 +724,13 @@ const APP_READS: [AppRead; 7] = [
             root_field: None,
             asked_key: "username",
         },
+    },
+    // On the viewer's own profile only, with no variables, answered under
+    // `fxim_viewer_identity` (both visits of the capture of 2026-11-21).
+    AppRead {
+        name: "PolarisProfilePicEditRemindersQuery",
+        path: "/api/graphql",
+        number: Number::Pinned("29198279623171971"),
     },
 ];
 
@@ -841,21 +895,27 @@ mod tests {
                 ),
                 (
                     "PolarisStoriesV3HighlightsPageQuery",
-                    "28325328583775973",
-                    "/graphql/query",
+                    "29095961123359686",
+                    "/api/graphql",
                     "xdt_api__v1__feed__reels_media__connection"
                 ),
                 (
                     "PolarisStoriesV3ReelPageGalleryQuery",
-                    "29088280257466613",
-                    "/graphql/query",
+                    "30276333305287704",
+                    "/api/graphql",
                     "xdt_api__v1__feed__reels_media__connection"
                 ),
                 (
                     "PolarisStoriesV3ReelPageGalleryPaginationQuery",
-                    "29455599790792632",
-                    "/graphql/query",
+                    "41115181571413845",
+                    "/api/graphql",
                     "xdt_api__v1__feed__reels_media__connection"
+                ),
+                (
+                    "PolarisStoriesV3ReelPageStandaloneQuery",
+                    "39989351314045574",
+                    "/api/graphql",
+                    "xdt_api__v1__feed__reels_media"
                 ),
                 (
                     "PolarisStoriesV3TrayContainerQuery",
@@ -877,13 +937,13 @@ mod tests {
                 ),
                 (
                     "PolarisProfilePostsQuery",
-                    "29114630661562380",
+                    "30543471925243353",
                     "/api/graphql",
                     "xdt_api__v1__feed__user_timeline_graphql_connection"
                 ),
                 (
                     "PolarisProfilePostsTabContentQuery_connection",
-                    "29290744380560118",
+                    "29597370573235791",
                     "/api/graphql",
                     "xdt_api__v1__feed__user_timeline_graphql_connection"
                 ),
@@ -901,27 +961,33 @@ mod tests {
                 ),
                 (
                     "PolarisProfileTaggedTabContentQuery",
-                    "28196060226733657",
+                    "29179217291735675",
                     "/api/graphql",
                     "xdt_api__v1__usertags__user_id__feed_connection"
                 ),
                 (
                     "PolarisProfileTaggedTabContentQuery_connection",
-                    "29256185780680839",
+                    "28828779876794122",
                     "/api/graphql",
                     "xdt_api__v1__usertags__user_id__feed_connection"
                 ),
                 (
                     "PolarisProfileRepostsTabContentWWWQuery",
-                    "29116356611389607",
+                    "29526776690267830",
                     "/api/graphql",
                     "fetch__XDTUserDict"
                 ),
                 (
                     "PolarisProfileRepostsTabContentWWWRefetchQuery",
-                    "29259241890370275",
+                    "29382351751449718",
                     "/api/graphql",
                     "fetch__XDTUserDict"
+                ),
+                (
+                    "PolarisPostLikedByListDialogQuery",
+                    "28992206833783970",
+                    "/api/graphql",
+                    "fetch__XDTMediaDict"
                 ),
                 (
                     "usePolarisFollowMutation",
@@ -1021,6 +1087,37 @@ mod tests {
             let elsewhere = relay(other, operation.friendly_name(), operation.doc_id());
             assert!(refused(&elsewhere).is_some(), "{operation:?} on {other}");
         }
+    }
+
+    /// An operation sent to `/graphql/query`, as the gallery's were until
+    /// 2026-11-21, goes out there alone, and the app's call vouches for a
+    /// number only when it names the operation's root field.
+    #[test]
+    fn an_operation_on_graphql_query_is_held_to_that_endpoint_and_its_root_field() {
+        let operation = Operation::HighlightsPage;
+        ON_QUERY.set(Some(operation));
+        assert_eq!(operation.family(), Family::RelayQuery);
+        assert_eq!(operation.path(), "/graphql/query");
+        let there = relay(
+            "/graphql/query",
+            operation.friendly_name(),
+            operation.doc_id(),
+        );
+        assert_eq!(refused(&there), None);
+        let elsewhere = relay(
+            "/api/graphql",
+            operation.friendly_name(),
+            operation.doc_id(),
+        );
+        assert!(refused(&elsewhere).is_some());
+        let variables = r#"{"initial_reel_id":"1"}"#;
+        let vouches = |path, root| vouched(operation, path, "1000000000000001", variables, root);
+        assert!(vouches("/graphql/query", Some(operation.root_field())));
+        assert!(!vouches("/graphql/query", None));
+        assert!(!vouches("/graphql/query", Some("another_field")));
+        assert!(!vouches("/api/graphql", Some(operation.root_field())));
+        ON_QUERY.set(None);
+        assert_eq!(operation.family(), Family::Relay);
     }
 
     /// Anything the app sends that is not in the registry, whatever it is
@@ -1534,19 +1631,16 @@ mod tests {
             r#"{"id":"1"}"#,
             Some("user")
         ));
-        // On /graphql/query the root field is the operation's.
+        // The gallery left /graphql/query and its root field with it (the
+        // capture of 2026-11-21): there, root field or not, it vouches for
+        // nothing.
         let gallery = Operation::ReelGallery;
         let variables = r#"{"initial_reel_id":"1"}"#;
         let root = Some(gallery.root_field());
-        assert!(vouch(gallery, "/graphql/query", moved, variables, root));
+        assert!(vouch(gallery, "/api/graphql", moved, variables, None));
+        assert!(!vouch(gallery, "/api/graphql", moved, variables, root));
+        assert!(!vouch(gallery, "/graphql/query", moved, variables, root));
         assert!(!vouch(gallery, "/graphql/query", moved, variables, None));
-        assert!(!vouch(
-            gallery,
-            "/graphql/query",
-            moved,
-            variables,
-            Some("user")
-        ));
         // A write's number is found in the app's code, not here.
         for write in [Operation::Follow, Operation::Unfollow] {
             assert!(!vouch(
@@ -1665,6 +1759,28 @@ mod tests {
         );
     }
 
+    /// The stories ads pool, which tells Instagram the tray and where the
+    /// viewer opened (the capture of 2026-11-21), is refused for snob and
+    /// for the app alike, on its own endpoint and on `/api/graphql`, under
+    /// its number or any other.
+    #[test]
+    fn the_stories_ads_pool_is_refused_wherever_it_is_posted() {
+        // In pieces, since only `no_seen.rs` may spell the call.
+        let name = ["PolarisStoriesV3Ads", "PoolQuery"].concat();
+        let path = ["/ads/igwww", "_ads_graphql/"].concat();
+        let doc_id = ["3978978384", "7335845"].concat();
+        let nobody = Rediscovered::default();
+        for (path, doc_id) in [
+            (path.as_str(), doc_id.as_str()),
+            ("/api/graphql", doc_id.as_str()),
+            (path.as_str(), "1000000000000001"),
+        ] {
+            let sent = relay(path, &name, doc_id);
+            assert!(refused(&sent).is_some(), "{path} {doc_id}");
+            assert!(refused_app(&sent, &nobody).is_some(), "{path} {doc_id}");
+        }
+    }
+
     /// A follow or an unfollow the app sends on its own is refused under any
     /// number, its seed's and a rediscovered one's included, though the same
     /// form is one [`refused`] lets out for snob.
@@ -1687,7 +1803,7 @@ mod tests {
     }
 
     /// The profile's posts go out under whatever number the app sends them,
-    /// the three captured among them included, when the call vouches for it:
+    /// the four captured among them included, when the call vouches for it:
     /// on `/api/graphql`, where the app has sent them since 2026-11-13, with
     /// no root-field header, asking by `username`. Not on `/graphql/query`,
     /// where they were before, not naming a root field, not without the name
@@ -1704,6 +1820,7 @@ mod tests {
             "28570182382647478",
             "28991540097136703",
             "29114630661562380",
+            "30543471925243353",
             "1000000000000777",
         ] {
             let sent = app_sent(posts, doc_id, asks, None);

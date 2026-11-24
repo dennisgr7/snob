@@ -9,7 +9,7 @@ use std::time::Duration;
 use snob_core::Epoch;
 use snob_core::model::{ListKind, StopReason};
 use snob_ig::pace::CancelToken;
-use snob_ig::pager::Event;
+use snob_ig::pager::{Event, Limited};
 
 /// What a wait the engine announces is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +20,23 @@ pub enum Wait {
     LinkToOpen,
     /// The person is logging in, in the browser.
     LogIn,
+}
+
+/// Where a list came from once the engine has answered for it, and how the
+/// walk that made it ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Served<'a> {
+    pub list: ListKind,
+    /// Its provenance, as `Provenance::as_str` spells it.
+    pub from: &'a str,
+    pub taken_at: Epoch,
+    /// When the cooldown it was served in lifts.
+    pub cooldown_until: Option<Epoch>,
+    pub reason: StopReason,
+    /// The follows and unfollows through snob applied to it.
+    pub own_changes: usize,
+    /// Instagram said it shows only part of the list.
+    pub limited: Option<Limited>,
 }
 
 /// Told how the walks of a run go, as they go.
@@ -35,15 +52,7 @@ pub trait Progress: Send + Sync {
     /// The list the walk about to start reads.
     fn walking(&self, list: ListKind);
     /// Where a list came from once the engine has answered for it.
-    fn served(
-        &self,
-        list: ListKind,
-        from: &str,
-        taken_at: Epoch,
-        cooldown_until: Option<Epoch>,
-        reason: StopReason,
-        own_changes: usize,
-    );
+    fn served(&self, served: &Served<'_>);
     /// The run is done reading from Instagram.
     fn finish(&self);
     /// Runs `f` with nothing drawn over what it writes.
@@ -111,7 +120,7 @@ impl Progress for Unwatched {
     fn waiting(&self, _: Wait, _: Duration) {}
     fn begin(&self, _: &str) {}
     fn walking(&self, _: ListKind) {}
-    fn served(&self, _: ListKind, _: &str, _: Epoch, _: Option<Epoch>, _: StopReason, _: usize) {}
+    fn served(&self, _: &Served<'_>) {}
     fn finish(&self) {}
     fn paused(&self, f: &mut dyn FnMut()) {
         f();

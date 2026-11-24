@@ -281,7 +281,7 @@ fn summary_target(typed: Option<&str>, viewer: &snob_engine::app::Viewer) -> Str
 }
 
 /// What an account missing from either list would be made to look like.
-const NOT_THERE: &str = "they were not there at all";
+pub(crate) const NOT_THERE: &str = "they were not there at all";
 
 /// The counts go through the same pipeline as the set commands — cross by pk
 /// first, then filter — so each derived count is exactly what the matching
@@ -580,6 +580,9 @@ mod tests {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }
     }
 

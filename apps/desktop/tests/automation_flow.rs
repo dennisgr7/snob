@@ -1084,6 +1084,8 @@ fn found_lists() -> String {
         }),
         renamed: 0,
         posts: None,
+        limited: Vec::new(),
+        refused_lists: Vec::new(),
     };
     serde_json::to_string(&[said]).unwrap()
 }

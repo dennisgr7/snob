@@ -63,19 +63,21 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
         ui::a_human_would_watch_the_listing_scroll_by(),
     );
 
-    let post = posts::fetch_link(app.client(), &link).await?;
+    // The app never opens a post without its comments, and asks them first,
+    // so neither the view, the printed form nor a download does otherwise;
+    // the printed form reads on when asked to. The view opens on a post whose
+    // comments were refused and says so; the others fail on it.
+    let (post, first) = posts::open_link(app.client(), &link).await?;
     if app.cancel().is_canceled() {
         return Ok(ExitCode::Interrupted);
     }
 
     if browses {
-        return crate::ui::posts::browse_post(app.client(), post, app.viewer(), paths).await;
+        return crate::ui::posts::browse_post(app.client(), post, first, app.viewer(), paths).await;
     }
-    // The app never opens a post without its comments, so neither does the
-    // printed form nor a download; the printed form reads on when asked to.
+    let first = first?;
     let destination = args.action.output.as_deref();
     if let Some(selection) = args.action.selection() {
-        posts::first_comments(app.client(), &post).await?;
         if args.json {
             let bounds = snob_engine::media::Bounds {
                 bytes: args.save_at_most,
@@ -86,7 +88,7 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
         return download_items(&app, &post, selection, destination, &videos).await;
     }
     let Some(mut comments) =
-        posts::comment_pages(app.client(), &post, args.comments.unwrap_or(1)).await?
+        posts::read_on(app.client(), &post, first, args.comments.unwrap_or(1)).await?
     else {
         return Ok(ExitCode::Interrupted);
     };
@@ -266,6 +268,9 @@ pub fn comment_line(comment: &CommentLine) -> String {
             n => format!(" · {} replies", posts::grouped(n)),
         });
     }
+    if comment.edited == Some(true) {
+        line.push_str(" · edited");
+    }
     line
 }
 
@@ -286,6 +291,7 @@ mod tests {
             pk: None,
             author_pk: None,
             more_replies: None,
+            edited: None,
         }
     }
 
@@ -294,6 +300,9 @@ mod tests {
         let line = comment_line(&comment("a", "nice", 3, 1));
         assert!(line.starts_with("@a: nice · "), "{line}");
         assert!(line.ends_with(" · 3 likes · 1 reply"), "{line}");
+        let mut edited = comment("a", "nice", 0, 0);
+        edited.edited = Some(true);
+        assert!(comment_line(&edited).ends_with(" · edited"));
         let quiet = comment_line(&comment("b", "", 0, 0));
         assert!(quiet.starts_with("@b: (a sticker or a GIF) · "), "{quiet}");
         assert!(!quiet.contains("like"), "{quiet}");

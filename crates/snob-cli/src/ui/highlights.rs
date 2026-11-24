@@ -303,11 +303,12 @@ pub async fn browse(
                                     &stem_of(tray, index),
                                     items,
                                     selected,
-                                    &mut folder.opened,
+                                    &folder.opened,
+                                    &snob_engine::media::Videos::Compat { say_how: false },
                                 ),
                             )
                             .await;
-                        note = tui::saved_note(result, &mut receipts);
+                        note = tui::kept_note(result, &mut receipts);
                         if let Some(code) = stopped.leave() {
                             break Ok(code);
                         }
@@ -575,7 +576,17 @@ pub(crate) async fn keep_folder(
             break;
         }
         draw_saving(tui, &tray.username, viewer, index, number, total);
-        match save_story(client, &stem, items, number, std::path::Path::new(".")).await {
+        let videos = snob_engine::media::Videos::Compat { say_how: false };
+        match save_story(
+            client,
+            &stem,
+            items,
+            number,
+            std::path::Path::new("."),
+            &videos,
+        )
+        .await
+        {
             Ok(Saved::Now(_) | Saved::Already(_)) => kept += 1,
             Err(_) => failed += 1,
         }
@@ -851,6 +862,7 @@ mod tests {
                         url: None,
                         mentions: Vec::new(),
                         thumb: None,
+                        best: None,
                     })
                     .collect()
             }),

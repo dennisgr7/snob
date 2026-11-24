@@ -178,6 +178,19 @@ mod tests {
         assert!(ListDiff::between(&before, &after).is_empty());
     }
 
+    #[test]
+    fn a_row_whose_standing_or_picture_flag_moved_is_neither_gained_nor_lost() {
+        let mut before = users(&[7, 8]);
+        before[0].you_follow = Some(false);
+        before[0].you_requested = Some(true);
+        let mut after = users(&[7, 8]);
+        after[0].you_follow = Some(true);
+        after[0].you_requested = Some(false);
+        after[1].pfp_anonymous = Some(true);
+
+        assert!(ListDiff::between(&before, &after).is_empty());
+    }
+
     /// Nothing walked yet, nothing to say — and in particular no baseline to
     /// set, because setting one against a capture that does not exist would
     /// mark a run that never happened.

@@ -259,13 +259,33 @@ async fn every_request_leaves_from_the_browser() {
         );
     }
 
-    // The claim the server handed out comes back on the calls after it.
+    // The app's claim call went through the tab's guard, and the claim its
+    // answer handed out comes back on snob's calls after it.
+    let everything = instagram.received_requests().await.unwrap_or_default();
+    let apps_claim_call = everything
+        .iter()
+        .find(|r| is_the_apps(r) && r.url.path() == ig::CLAIM_CALL)
+        .expect("the app's claim call reached the server");
+    assert_eq!(header(apps_claim_call, "x-ig-www-claim"), Some("0"));
     let claimed = received
         .iter()
         .filter(|r| r.url.path().starts_with("/api/v1/"))
         .skip_while(|r| header(r, "x-ig-www-claim") != Some(ig::CLAIM))
         .count();
     assert!(claimed > 0, "the claim the server set was never sent back");
+
+    // snob's calls carry what the page's own calls say of its touch points.
+    // A headless browser says 0, as a constant would: that the value is the
+    // page's is held by `web::tests::the_touch_points_are_the_apps_else_the_pages_and_never_made_up`.
+    let touch = header(apps_claim_call, "x-ig-max-touch-points").expect("the app's value");
+    for request in received.iter().filter(|r| is_an_api_call(r)) {
+        assert_eq!(
+            header(request, "x-ig-max-touch-points"),
+            Some(touch),
+            "{}",
+            request.url
+        );
+    }
 }
 
 /// Whether `request` asked Instagram's API: REST, Relay or a route call.
@@ -1394,12 +1414,18 @@ async fn profile_and_followers_of_someone_through_the_browser() {
         .filter(|r| r.url.path() == "/api/v1/friendships/9001/followers/")
         .collect();
     assert_eq!(pages.len(), 3, "{asked:?}");
+    let later = |offset| {
+        format!(
+            "count=12&max_id={}&search_surface=follow_list_page",
+            ig::list_cursor(offset)
+        )
+    };
     for (page, query) in pages.iter().zip([
-        "count=12&search_surface=follow_list_page",
-        "count=12&max_id=12&search_surface=follow_list_page",
-        "count=12&max_id=24&search_surface=follow_list_page",
+        "count=12&search_surface=follow_list_page".to_string(),
+        later(12),
+        later(24),
     ]) {
-        assert_eq!(page.url.query(), Some(query));
+        assert_eq!(page.url.query(), Some(query.as_str()));
         assert_eq!(
             header(page, "referer"),
             Some(format!("{}/someone/", instagram.uri()).as_str())
@@ -1495,7 +1521,7 @@ async fn posts_tab_reels_tagged_and_reposts_through_the_browser() {
     };
     let tmp = tempfile::tempdir().unwrap();
     let (world, instagram) = fake_instagram().await;
-    world.person(ig::SOMEONE, |p| p.tab_posts = 16);
+    world.person(ig::SOMEONE, |p| p.tab_posts = 18);
     logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
 
     let out = snob(
@@ -1512,7 +1538,7 @@ async fn posts_tab_reels_tagged_and_reposts_through_the_browser() {
     assert_eq!(reels["tab"], "reels", "{reels}");
     assert_eq!(reels["pages_read"], 2, "{reels}");
     assert_eq!(reels["declared_posts"], serde_json::Value::Null);
-    assert_eq!(reels["posts"].as_array().map(Vec::len), Some(15), "{reels}");
+    assert_eq!(reels["posts"].as_array().map(Vec::len), Some(17), "{reels}");
     assert_eq!(reels["posts"][0]["taken_at"], 0, "a tab says no date");
     assert_eq!(reels["posts"][0]["likes"], serde_json::Value::Null);
 
@@ -1574,6 +1600,217 @@ async fn posts_tab_reels_tagged_and_reposts_through_the_browser() {
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// How each row of `me`'s followers stands, by its pk, as a list command
+/// printed it in JSON.
+fn standing_of(out: &Output) -> Vec<(u64, Option<bool>, Option<bool>)> {
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", said(out)));
+    rows.iter()
+        .map(|row| {
+            (
+                row["pk"].as_u64().unwrap(),
+                row.get("you_follow").and_then(serde_json::Value::as_bool),
+                row.get("you_requested")
+                    .and_then(serde_json::Value::as_bool),
+            )
+        })
+        .collect()
+}
+
+/// The fake's `me` follows `user0` to `user9` and has asked to follow
+/// `user11`, one of its followers; signed in, with its followers walked.
+async fn me_with_my_followers_walked(root: &Path) -> (World, MockServer, Output) {
+    let (world, instagram) = fake_instagram().await;
+    world.person(ig::ME, |me| me.requested.push(ig::FIRST_USER + 11));
+    logged_in(root, &instagram, SESSIONID, "the login failed: ");
+    let out = snob(root, &instagram, &["followers", "--format", "json"], None);
+    assert!(out.status.success(), "{}", told(root, &out));
+    (world, instagram, out)
+}
+
+/// A list's paths among what the server was sent since `since`.
+async fn list_pages_since(instagram: &MockServer, since: usize) -> Vec<String> {
+    api_paths_since(instagram, since)
+        .await
+        .into_iter()
+        .filter(|path| path.ends_with("/followers/") || path.ends_with("/following/"))
+        .collect()
+}
+
+/// A walk through the browser says of each row whether `me` follows it or
+/// asked to, as the app's `show_many` after each page answered.
+#[tokio::test]
+async fn a_list_row_says_how_you_stand_as_show_many_answered() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram, out) = me_with_my_followers_walked(tmp.path()).await;
+    let followed = world.account(ig::ME).following;
+    let rows = standing_of(&out);
+    assert!(!rows.is_empty(), "{}", said(&out));
+    for (pk, follows, requested) in &rows {
+        assert_eq!(*follows, Some(followed.contains(pk)), "{pk}");
+        assert_eq!(*requested, Some(*pk == ig::FIRST_USER + 11), "{pk}");
+    }
+    assert!(rows.iter().any(|(_, follows, _)| *follows == Some(true)));
+    assert!(rows.iter().any(|(_, follows, _)| *follows == Some(false)));
+    let found = world.audit(&instagram, &[]).await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// A list whose counter did not move is served from what is stored, no page
+/// of it asked again, and each row stands as it did when it was walked.
+#[tokio::test]
+async fn a_list_served_from_storage_keeps_how_each_row_stood_when_it_was_walked() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram, walked) = me_with_my_followers_walked(tmp.path()).await;
+    let since = requests_so_far(&instagram).await;
+    let again = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--format", "json"],
+        None,
+    );
+    assert!(again.status.success(), "{}", told(tmp.path(), &again));
+    assert_eq!(
+        list_pages_since(&instagram, since).await,
+        Vec::<String>::new()
+    );
+    assert_eq!(standing_of(&again), standing_of(&walked));
+
+    let offline = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--offline", "--format", "json"],
+        None,
+    );
+    assert!(offline.status.success(), "{}", told(tmp.path(), &offline));
+    assert_eq!(standing_of(&offline), standing_of(&walked));
+}
+
+/// A follow made through snob after the walk reaches the stored list's row,
+/// which says it is followed, with nothing walked again.
+#[tokio::test]
+async fn a_follow_made_since_the_walk_shows_on_the_stored_rows_standing() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram, walked) = me_with_my_followers_walked(tmp.path()).await;
+    let user10 = ig::FIRST_USER + 10;
+    assert!(
+        standing_of(&walked).contains(&(user10, Some(false), Some(false))),
+        "{}",
+        said(&walked)
+    );
+    let out = snob(tmp.path(), &instagram, &["follow", "user10", "-y"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+
+    let since = requests_so_far(&instagram).await;
+    let stored = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--offline", "--format", "json"],
+        None,
+    );
+    assert!(stored.status.success(), "{}", told(tmp.path(), &stored));
+    assert_eq!(requests_so_far(&instagram).await, since, "nothing sent");
+    let rows = standing_of(&stored);
+    assert!(
+        rows.contains(&(user10, Some(true), Some(false))),
+        "{rows:?}"
+    );
+    let others = |rows: &[(u64, Option<bool>, Option<bool>)]| -> Vec<_> {
+        rows.iter()
+            .filter(|(pk, ..)| *pk != user10)
+            .copied()
+            .collect()
+    };
+    assert_eq!(others(&rows), others(&standing_of(&walked)));
+}
+
+/// The csv of a list keeps its six columns where they were and puts the
+/// picture's flag and how each row stands after them, empty where nothing
+/// said.
+#[tokio::test]
+async fn the_csv_of_a_list_carries_three_new_columns_after_the_six() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram, _) = me_with_my_followers_walked(tmp.path()).await;
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--offline", "--format", "csv"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some(
+            "pk,username,full_name,is_private,is_verified,pfp_url,\
+             pfp_anonymous,you_follow,you_requested"
+        ),
+        "{text}"
+    );
+    let row = |name: &str| -> Vec<String> {
+        text.lines()
+            .map(|line| line.split(',').map(str::to_string).collect::<Vec<_>>())
+            .find(|cells| cells.get(1).is_some_and(|cell| cell == name))
+            .unwrap_or_else(|| panic!("no row for {name}: {text}"))
+    };
+    let user0 = row("user0");
+    assert_eq!(user0.len(), 9, "{user0:?}");
+    assert_eq!(user0[0], (ig::FIRST_USER).to_string());
+    assert_eq!(user0[7..], ["true", "false"], "{user0:?}");
+    assert_eq!(row("user11")[7..], ["false", "true"]);
+    assert_eq!(row("user10")[7..], ["false", "false"]);
+}
+
+/// A feed video in a profile's reels tab is counted by views: the JSON says
+/// them as `views` and its `plays` stays null, while a reel keeps its plays.
+#[tokio::test]
+async fn a_feed_video_of_the_reels_tab_says_its_views_and_no_plays() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    world.person(ig::SOMEONE, |p| p.tab_posts = 16);
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &[
+            "posts", "someone", "--tab", "reels", "--pages", "2", "--format", "json",
+        ],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let reels: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    let posts = reels["posts"].as_array().unwrap();
+    let counted_by_views: Vec<&serde_json::Value> =
+        posts.iter().filter(|post| post["views"].is_u64()).collect();
+    assert_eq!(counted_by_views.len(), 1, "{reels}");
+    assert_eq!(counted_by_views[0]["plays"], serde_json::Value::Null);
+    assert_eq!(counted_by_views[0]["kind"], "video", "{reels}");
+    assert!(
+        posts
+            .iter()
+            .filter(|post| !post["views"].is_u64())
+            .all(|post| post["views"].is_null()),
+        "views is always there, null when not known: {reels}"
+    );
+}
+
 /// Another account's highlights through the browser: the tray is the web
 /// client's tray query, whose entries know no count and no dates, and an
 /// entry's items are its highlights query, downloaded from the picture's
@@ -1623,18 +1860,8 @@ async fn highlights_of_someone_through_the_browser() {
     );
     assert!(out.status.success(), "{}", told(tmp.path(), &out));
     assert_eq!(std::fs::read(&saved).unwrap(), b"\xff\xd8\xff\xe0 invented");
-    let asked: Vec<String> = snobs_requests(&instagram)
-        .await
-        .iter()
-        .filter(|r| r.url.path() == "/graphql/query")
-        .filter_map(|r| {
-            url::form_urlencoded::parse(&r.body)
-                .find(|(n, _)| n == "fb_api_req_friendly_name")
-                .map(|(_, v)| v.into_owned())
-        })
-        .collect();
     assert_eq!(
-        asked,
+        viewers_asked(&instagram).await,
         [snob_ig::allowlist::Operation::HighlightsPage.friendly_name()]
     );
 
@@ -1651,9 +1878,40 @@ async fn highlights_of_someone_through_the_browser() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Another account's stories through the browser: the gallery query, over
-/// the tray the home page shows, and a story downloaded from its address;
-/// the tab never loads a story's own page, and `reels_media` is not sent.
+/// The story and highlight viewers' queries snob sent, by name, all on
+/// `/api/graphql`: none goes to `/graphql/query` since the capture of
+/// 2026-11-21.
+async fn viewers_asked(instagram: &MockServer) -> Vec<String> {
+    use snob_ig::allowlist::Operation;
+
+    let viewers = [
+        Operation::HighlightsPage,
+        Operation::ReelGallery,
+        Operation::ReelGalleryPage,
+        Operation::ReelStandalone,
+    ]
+    .map(Operation::friendly_name);
+    let requests = snobs_requests(instagram).await;
+    assert!(
+        requests.iter().all(|r| r.url.path() != "/graphql/query"),
+        "a call on /graphql/query"
+    );
+    requests
+        .iter()
+        .filter(|r| r.url.path() == "/api/graphql")
+        .filter_map(|r| {
+            url::form_urlencoded::parse(&r.body)
+                .find(|(n, _)| n == "fb_api_req_friendly_name")
+                .map(|(_, v)| v.into_owned())
+        })
+        .filter(|name| viewers.contains(&name.as_str()))
+        .collect()
+}
+
+/// Another account's stories through the browser: the standalone viewer, as
+/// the app opens a ring of an account its tray does not hold, and a story
+/// downloaded from its address; the tab never loads a story's own page, and
+/// `reels_media` is not sent.
 #[tokio::test]
 async fn stories_of_someone_through_the_browser() {
     let Some(_alone) = a_browser_alone().await else {
@@ -1691,18 +1949,25 @@ async fn stories_of_someone_through_the_browser() {
     );
     assert!(out.status.success(), "{}", told(tmp.path(), &out));
     assert_eq!(std::fs::read(&saved).unwrap(), b"\xff\xd8\xff\xe0 invented");
-    let asked: Vec<String> = snobs_requests(&instagram)
-        .await
-        .iter()
-        .filter(|r| r.url.path() == "/graphql/query")
-        .filter_map(|r| {
-            url::form_urlencoded::parse(&r.body)
-                .find(|(n, _)| n == "fb_api_req_friendly_name")
-                .map(|(_, v)| v.into_owned())
-        })
-        .collect();
+    let standalone = snob_ig::allowlist::Operation::ReelStandalone.friendly_name();
+    assert_eq!(viewers_asked(&instagram).await, [standalone, standalone]);
+
+    // The first reel of the home page's tray is read through the gallery.
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["stories", "user0", "--format", "json"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let reel: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    assert_eq!(reel["stories"].as_array().map(Vec::len), Some(1), "{reel}");
     let gallery = snob_ig::allowlist::Operation::ReelGallery.friendly_name();
-    assert_eq!(asked, [gallery, gallery]);
+    assert_eq!(
+        viewers_asked(&instagram).await,
+        [standalone, standalone, gallery]
+    );
     let documents: Vec<String> = snobs_requests(&instagram)
         .await
         .iter()
@@ -2695,12 +2960,19 @@ const EXPECTED_DIFFERENCES: &[(&str, &str)] = &[
     ("pfp", "stderr -Full size: "),
 ];
 
+/// The keys of a list row only the browser's path fills, in any command:
+/// how the row stands, which the app's `show_many` after each page answers.
+const ONLY_FROM_THE_BROWSER: [&str; 2] = ["/you_follow: null | ", "/you_requested: null | "];
+
 /// Whether `difference`, in what `command` showed, is one
 /// [`EXPECTED_DIFFERENCES`] lists between the REST path and the browser's.
 fn between_the_paths(command: &str, difference: &str) -> bool {
     EXPECTED_DIFFERENCES.iter().any(|(listed, start)| {
         (*listed == "*" || *listed == command) && difference.starts_with(start)
-    })
+    }) || (difference.starts_with("stdout ")
+        && ONLY_FROM_THE_BROWSER
+            .iter()
+            .any(|key| difference.contains(key)))
 }
 
 /// Every difference between two runs of [`MATRIX`], command by command: the
@@ -2756,6 +3028,15 @@ async fn the_two_paths_show_the_same() {
 
     every_command_worked(&rest);
     every_command_worked(&web);
+    // Without a browser nothing answers how a row stands, so no row says.
+    let followers = |run: &[(&'static str, Shown)]| -> String {
+        run.iter()
+            .find(|(name, _)| *name == "followers")
+            .map(|(_, shown)| shown.stdout.clone())
+            .unwrap()
+    };
+    assert!(!followers(&rest).contains("you_follow"), "{rest:#?}");
+    assert!(followers(&web).contains("\"you_follow\""), "{web:#?}");
     let unexpected: Vec<String> = matrix_differences(&uncounted(&rest), &uncounted(&web))
         .into_iter()
         .filter(|(name, d)| !between_the_paths(name, d))

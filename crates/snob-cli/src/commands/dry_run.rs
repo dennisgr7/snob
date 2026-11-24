@@ -131,6 +131,13 @@ pub fn as_json(estimate: &Estimate) -> Value {
                 "pages": { "least": list.pages.0, "most": list.pages.1 },
                 "requests": { "least": list.requests.0, "most": list.requests.1 },
                 "truncated": list.truncated,
+                // Instagram said, when it was last walked, that it shows only
+                // part of it: priced as the one page it showed then.
+                "limited": list.limited.map(|limited| json!({
+                    "shown": limited.shown,
+                    "declared": limited.declared,
+                    "taken_at": limited.taken_at,
+                })),
             })
         })
         .collect();
@@ -197,6 +204,19 @@ fn as_text(estimate: &Estimate, subject: &str) -> String {
                 format!("{name}: not reached, since the run stops at the list before it.")
             }
         });
+        if let Some(limited) = list.limited
+            && matches!(list.fate, Fate::Walked | Fate::ReusedUnlessMoved)
+        {
+            lines.push(format!(
+                "  {}; it is counted as that one page.",
+                capitalized(&snob_engine::sentences::limited_before(
+                    list.kind,
+                    limited.shown,
+                    limited.declared,
+                    limited.taken_at,
+                ))
+            ));
+        }
         if list.truncated {
             lines.push(format!(
                 "  Past {} pages a walk stops there as truncated, and a list cut short is \
@@ -254,6 +274,13 @@ fn as_text(estimate: &Estimate, subject: &str) -> String {
         ));
     }
     lines.join("\n")
+}
+
+fn capitalized(sentence: &str) -> String {
+    let mut chars = sentence.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 fn requests(n: u64) -> String {

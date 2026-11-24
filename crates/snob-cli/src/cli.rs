@@ -567,7 +567,8 @@ pub enum Command {
 
     /// Show the stories an account has up, and download them
     #[command(
-        after_help = "Listing and downloading a story does not tell the account you looked. \
+        after_help = "A video is saved at its best when ffmpeg is installed, as \"post\" says. \
+                      Listing and downloading a story does not tell the account you looked. \
                       snob has no way of doing that and a test keeps it that way."
     )]
     Stories(StoriesArgs),
@@ -597,7 +598,7 @@ pub enum Command {
                       instead, page by page as the grid; the grid already lists the reels \
                       shared to it, and a profile that says it has no posts can still have \
                       reels, reposts and tagged posts. Each page is one request, and opening a post \
-                      in the view is two more: the post and its comments, as the app asks them. \
+                      in the view is two more: its comments and the post, as the app asks them. \
                       Videos are saved at their best when ffmpeg is installed, as \"post\" says. \
                       Listing and downloading a post does not tell the account you looked."
     )]
@@ -625,11 +626,15 @@ pub enum Command {
 
     /// List the accounts that liked a post, as many as Instagram shows
     #[command(
-        after_help = "The link is read as \"post\" reads it: only the code. Two requests, as \
-                      the app makes them when a post opens and its \"others\" under the likes \
-                      is clicked: the post, then its likers. Instagram shows about a hundred \
-                      of them, the accounts you know first, and never the whole list; the \
-                      count says how many there are, unless the owner hid it. They are other \
+        after_help = "The link is read as \"post\" reads it: only the code. Two requests: the \
+                      post, then its likers, as the app asks for them when the \"others\" under \
+                      the likes is clicked; the page of comments the app reads with the post is \
+                      left out, since nothing here reads it. Where Instagram no longer serves \
+                      that query, its older read is asked once more: three requests in all. \
+                      Instagram shows about a hundred of them, the accounts you know first, \
+                      and never the whole list; the count says how many there are, unless the \
+                      owner hid it. Read through the browser, the default, an account does not \
+                      say whether it is private, and that column stays empty. They are other \
                       people's accounts, so snob asks first, as it asks before reading somebody \
                       else's followers; -y answers in advance. They count toward the accounts \
                       a day may read."
@@ -2358,6 +2363,9 @@ pub struct StoriesArgs {
 
     #[command(flatten)]
     pub tell: SaveTellingArgs,
+
+    #[command(flatten)]
+    pub video: VideoArgs,
 }
 
 #[derive(Args, Debug)]
@@ -2600,7 +2608,7 @@ pub struct LikersArgs {
     pub check_ahead: bool,
 }
 
-/// How a post's videos are saved.
+/// How a post's or a story's videos are saved.
 #[derive(Args, Debug, Default)]
 pub struct VideoArgs {
     /// best: the widest video Instagram has, usually 1080, joined with its

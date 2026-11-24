@@ -363,8 +363,33 @@ impl Grid {
             None | Some(ProfileTab::Reels) => self.username.clone(),
             Some(ProfileTab::Tagged | ProfileTab::Reposts) => String::new(),
         };
-        self.posts
-            .extend(page.posts.iter().map(|m| Post::from_media(m, &owner)));
+        self.posts.extend(page.posts.iter().map(|media| {
+            let mut post = Post::from_media(media, &owner);
+            match self.tab {
+                // **Pinned is to this account's posts grid**: a
+                // collaboration another of its authors pinned comes in date
+                // order (2 of 2 in the capture of 2026-11-21). By the
+                // account's pk where it is known, as a name is a renamed
+                // account's no more. The reels tab's own pin
+                // (`clips_tab_pinned_user_ids`) is not read.
+                None | Some(ProfileTab::Reels) => {
+                    post.pinned = match self.pk {
+                        Some(pk) => media.pinned_for(pk),
+                        None => media.pinned_on(&self.username),
+                    }
+                }
+                // Their pins are their authors' grids' (capture of
+                // 2026-11-21), and nothing is pinned on these tabs.
+                Some(ProfileTab::Tagged | ProfileTab::Reposts) => post.pinned = false,
+            }
+            // A reel opened from the reels tab is asked about from its own
+            // page (2 clips of 2 in the capture of 2026-11-21); a feed or
+            // IGTV video there was never opened, so it keeps its post's page.
+            if self.tab == Some(ProfileTab::Reels) {
+                post.asked_from = post.opens;
+            }
+            post
+        }));
         self.next = page.next;
         self.pages += 1;
     }
@@ -482,5 +507,84 @@ mod tests {
         };
         after.asked_at = long_ago;
         assert!(!after.tab_still_opened());
+    }
+
+    /// The page `json`'s posts, as `tab` of `someone` takes them.
+    fn taken(tab: Option<ProfileTab>, json: &str) -> Vec<Post> {
+        let mut grid = Grid::of("someone", tab, Some(snob_core::Pk::new(2_345_678_901)));
+        grid.take(snob_ig::client::PostsPage {
+            posts: serde_json::from_str(json).unwrap(),
+            next: None,
+        });
+        grid.posts
+    }
+
+    /// Pinned is to the posts grid of the account read, on that grid and on
+    /// its reels tab: its own pin, and not a collaboration another author
+    /// pinned on theirs, as the capture of 2026-11-21 shows both (#3669,
+    /// #3791); nothing on the tagged and reposts tabs, whose pins are their
+    /// authors' grids'.
+    #[test]
+    fn a_post_is_pinned_only_on_the_grid_of_the_account_that_pinned_it() {
+        let page = r#"[
+            {"pk":"1","user":{"pk":"2345678901","username":"someone"},
+             "timeline_pinned_user_ids":["2345678901"]},
+            {"pk":"2","user":{"pk":"3456789012","username":"author.one"},
+             "coauthor_producers":[{"pk":"2345678901","username":"someone"}],
+             "timeline_pinned_user_ids":["3456789012"]},
+            {"pk":"3","user":{"pk":"4567890123","username":"author.two"},
+             "coauthor_producers":[{"pk":"5678901234","username":"author.three"},
+                                   {"pk":"2345678901","username":"SomeOne"}],
+             "timeline_pinned_user_ids":["5678901234","2345678901"]}
+        ]"#;
+        let pinned = |tab| -> Vec<bool> { taken(tab, page).iter().map(|p| p.pinned).collect() };
+        assert_eq!(pinned(None), [true, false, true]);
+        assert_eq!(pinned(Some(ProfileTab::Reels)), [true, false, true]);
+        assert_eq!(pinned(Some(ProfileTab::Tagged)), [false, false, false]);
+        assert_eq!(pinned(Some(ProfileTab::Reposts)), [false, false, false]);
+    }
+
+    /// Where the grid's account is known by its pk, its pin is told by the
+    /// pk, whatever name the answer gives it; by the name otherwise.
+    #[test]
+    fn a_grids_pin_is_told_by_its_accounts_pk_and_by_its_name_only_without_one() {
+        let page = r#"[
+            {"pk":"1","user":{"pk":"2345678901","username":"renamed.since"},
+             "timeline_pinned_user_ids":["2345678901"]},
+            {"pk":"2","user":{"pk":"3456789012","username":"someone"},
+             "timeline_pinned_user_ids":["3456789012"]}
+        ]"#;
+        let pinned = |pk: Option<u64>| -> Vec<bool> {
+            let mut grid = Grid::of("someone", None, pk.map(snob_core::Pk::new));
+            grid.take(snob_ig::client::PostsPage {
+                posts: serde_json::from_str(page).unwrap(),
+                next: None,
+            });
+            grid.posts.iter().map(|p| p.pinned).collect()
+        };
+        assert_eq!(pinned(Some(2_345_678_901)), [true, false]);
+        assert_eq!(pinned(None), [false, true]);
+    }
+
+    /// A reel of the reels tab is asked about from `/reel/<code>/`, as the
+    /// app opens it there (capture of 2026-11-21); one of the grid or the
+    /// tagged and reposts tabs from `/p/<code>/`, and so is a feed or IGTV
+    /// video the reels tab serves, which no capture opened.
+    #[test]
+    fn only_a_reel_of_the_reels_tab_is_asked_about_from_its_own_page() {
+        let reel = r#"[{"pk":"3807824420233075826","product_type":"clips"}]"#;
+        let read = &taken(Some(ProfileTab::Reels), reel)[0];
+        assert_eq!(read.page(), format!("/reel/{}/", read.code));
+        for tab in [None, Some(ProfileTab::Tagged), Some(ProfileTab::Reposts)] {
+            let read = &taken(tab, reel)[0];
+            assert_eq!(read.page(), format!("/p/{}/", read.code), "{tab:?}");
+        }
+        for video in ["feed", "igtv"] {
+            let page = format!(
+                r#"[{{"pk":"3807824420233075827","product_type":"{video}","media_type":2}}]"#
+            );
+            let read = &taken(Some(ProfileTab::Reels), &page)[0];
+            assert_eq!(read.page(), format!("/p/{}/", read.code), "{video}");
+        }
     }
 }

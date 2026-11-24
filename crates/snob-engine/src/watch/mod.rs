@@ -363,6 +363,9 @@ pub enum Skipped {
     /// The walk did not finish, so accounts are missing from it — and every one
     /// of them would be reported as somebody who left.
     Incomplete(StopReason, Option<ExitCode>),
+    /// Instagram said it shows only part of the list
+    /// (`engine::ListOutcome::limited`): never a baseline, whatever its size.
+    Limited(crate::engine::Limited),
 }
 
 /// What a tick did.
@@ -610,6 +613,31 @@ mod tests {
             refusal(&outcome(Provenance::Walked, StopReason::Completed)).is_none(),
             "a complete walk this run made is exactly what may be compared"
         );
+    }
+
+    /// A walk Instagram said it shows only part of is refused as that, never
+    /// as a walk merely cut short, and the run exits as a truncated one does.
+    #[test]
+    fn a_list_instagram_limits_is_refused_as_limited_not_as_incomplete() {
+        let limited = engine::Limited {
+            shown: 49,
+            declared: Some(60),
+        };
+        let capped = ListOutcome {
+            limited: Some(limited),
+            ..outcome(Provenance::Walked, StopReason::Truncated)
+        };
+        assert_eq!(refusal(&capped), Some(Skipped::Limited(limited)));
+
+        let lists = [TickList {
+            kind: ListKind::Followers,
+            skipped: refusal(&capped),
+        }];
+        assert_eq!(
+            refused_outcome(&lists, None),
+            crate::exit::from_stop_reason(StopReason::Truncated)
+        );
+        assert_eq!(refused_outcome(&lists, None), ExitCode::Error);
     }
 
     /// And the run says so in the one place a timer can read without parsing

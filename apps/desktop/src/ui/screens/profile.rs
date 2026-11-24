@@ -1660,6 +1660,9 @@ fn tile_label(tile: &Tile, look: &Look) -> String {
     if tile.pinned {
         label = format!("{label}, {}", look.tr("profile-pinned"));
     }
+    if tile.ai_label.is_some() {
+        label = format!("{label}, {}", look.tr("profile-ai-label"));
+    }
     if let Some(owner) = &tile.owner {
         label = format!("{label}, @{owner}");
     }
@@ -1853,6 +1856,9 @@ fn list(
                                 .child(kind)
                                 .when(tile.pinned, |row| {
                                     row.child("\u{b7}").child(look.tr("profile-pinned"))
+                                })
+                                .when(tile.ai_label.is_some(), |row| {
+                                    row.child("\u{b7}").child(look.tr("profile-ai-label"))
                                 }),
                         )
                         .child(
@@ -2059,10 +2065,20 @@ mod tests {
             likes: None,
             comments: None,
             pinned: true,
+            ai_label: None,
         };
         assert_eq!(
             tile_label(&tile, &look),
             "Carousel of 3, pinned, @user1: at the sea"
+        );
+        let labeled = Tile {
+            ai_label: Some("AI_CREATED".into()),
+            pinned: false,
+            ..tile
+        };
+        assert_eq!(
+            tile_label(&labeled, &look),
+            "Carousel of 3, AI info, @user1: at the sea"
         );
     }
 }

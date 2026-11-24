@@ -10,7 +10,8 @@
 //! Every front names them as `posts::<name>`.
 //!
 //! What is read: a grid is its profile and one read per page of twelve, a
-//! step apart; opening a post is its info and its first page of comments; a
+//! step apart; opening a post is its first page of comments and its info, in
+//! the app's order, from a grid ([`open`]) or a link ([`open_link`]); a
 //! thread of replies is one read ([`read_threads`], at most
 //! [`MOST_THREADS`]); a tab is as the grid, with the app's navigation before
 //! its second page ([`read_tab`]). The files come from the CDN, which is not
@@ -24,7 +25,7 @@ use snob_core::Epoch;
 use snob_core::model::post::{AccountRef, Music, Place};
 use snob_core::model::printable;
 use snob_ig::client::IgClient;
-use snob_ig::model::dash;
+use snob_ig::error::IgError;
 use snob_ig::model::post::{LikedBy, Media, Named as NamedAccount};
 use snob_ig::pace::{PAGES_PER_SITTING, Pace};
 use snob_ig::shortcode::{self, MediaPk, Opens, Shortcode};
@@ -40,7 +41,7 @@ mod save;
 
 pub use comments::{
     CommentLine, Comments, MOST_COMMENT_PAGES, MOST_THREADS, Thread, comment_pages, first_comments,
-    more_comments, read_thread, read_threads, replies_under, threads_to_read,
+    more_comments, read_on, read_thread, read_threads, replies_under, threads_to_read,
 };
 pub use document::{comment_document, comment_json, post_document, post_json, thread_document};
 pub use grid::{
@@ -130,9 +131,11 @@ pub struct Post {
     /// What it is, for its address: a reel's is `/reel/<code>/`.
     pub opens: Opens,
     /// The page it is asked about from, which is not always its address: the
-    /// app opens a post or a reel from a grid over `/p/<code>/` alike (4 reels
-    /// of 4 in the capture of 2026-11-13, their `Referer` `/p/<code>/`), and a
-    /// link from the page the link names.
+    /// app opens a post or a reel from a grid or the tagged and reposts tabs
+    /// over `/p/<code>/` alike (4 reels of 4 in the capture of 2026-11-13,
+    /// their `Referer` `/p/<code>/`), a reel from the reels tab over
+    /// `/reel/<code>/` (2 of 2 in the capture of 2026-11-21, `grid::Grid`
+    /// sets it), and a link from the page the link names.
     pub asked_from: Opens,
     pub kind: PostKind,
     pub taken_at: Epoch,
@@ -144,6 +147,9 @@ pub struct Post {
     pub likes_hidden: bool,
     pub comments: Option<u64>,
     pub plays: Option<u64>,
+    /// A video's views where Instagram counts views rather than plays: a
+    /// feed or IGTV video of the reels tab.
+    pub views: Option<u64>,
     pub tagged: Vec<String>,
     pub mentions: Vec<String>,
     pub with: Vec<String>,
@@ -164,12 +170,20 @@ pub struct Post {
     pub duration: Option<f64>,
     pub music: Option<Music>,
     pub place: Option<Place>,
+    /// On a post read from the posts grid or the reels tab: pinned by the
+    /// account read to the top of its posts grid (the reels tab's own pin is
+    /// not read). Never on the tagged and reposts tabs (`grid::Grid`). On a
+    /// post read alone: pinned to the top of its owner's grid or a
+    /// co-author's.
     pub pinned: bool,
     pub paid_partnership: bool,
     pub caption_edited: bool,
     /// The notes other accounts wrote on it where it was reposted, as a
     /// reposts tab shows them.
     pub notes: Vec<String>,
+    /// How Instagram labels it as made or changed with AI, as the label
+    /// names its method (`snob_ig::model::post::Media::ai_label`).
+    pub ai_label: Option<String>,
 }
 
 impl Post {
@@ -263,6 +277,7 @@ impl Post {
             likes_hidden: media.like_and_view_counts_disabled == Some(true),
             comments: media.comment_count,
             plays: media.plays(),
+            views: media.views(),
             tagged: media.tagged().iter().map(|n| printable(n)).collect(),
             mentions: media.mentioned(),
             with: media.with().iter().map(|n| printable(n)).collect(),
@@ -302,6 +317,7 @@ impl Post {
             paid_partnership: media.is_paid_partnership == Some(true),
             caption_edited: media.caption_is_edited == Some(true),
             notes: media.notes().into_iter().map(printable).collect(),
+            ai_label: media.ai_label().map(str::to_string),
         }
     }
 
@@ -419,12 +435,7 @@ fn thumb_of(item: &Media) -> Option<String> {
 /// is wider than its progressive file (`width`), as it is on 165 of 180
 /// post videos of the capture of 2026-11-13.
 fn best_of(item: &Media, width: Option<u32>) -> Option<Best> {
-    let tracks = dash::tracks(item.video_dash_manifest.as_deref()?)?;
-    let wider = tracks.video.width.unwrap_or(0) > width.unwrap_or(0);
-    wider.then_some(Best {
-        video: tracks.video,
-        audio: tracks.audio,
-    })
+    crate::media::wider_tracks(item.video_dash_manifest.as_deref(), width)
 }
 
 /// `1234567` as `1,234,567`.
@@ -492,6 +503,13 @@ fn account(named: &NamedAccount) -> AccountRef {
 /// `posts`, each read again by its info, a step apart: what a tab's posts take
 /// before they are looked into or saved, since a tab hands out no video's
 /// address and a carousel's items as covers alone.
+///
+/// **Info alone, which the app never sends**: it opens a post with a page of
+/// comments a millisecond ahead (every in-app open of the captures of
+/// 2026-11-13, 2026-11-14 and 2026-11-21), and a document loaded cold asks no
+/// REST read at all (2026-11-21). A page of comments here would charge some
+/// fifteen accounts of the day and a page of the sitting per post for rows
+/// nothing reads, so this keeps the one read the save needs.
 pub async fn filled(client: &IgClient, posts: Vec<Post>) -> Result<Option<Vec<Post>>> {
     let mut filled = Vec::with_capacity(posts.len());
     for post in posts {
@@ -504,6 +522,11 @@ pub async fn filled(client: &IgClient, posts: Vec<Post>) -> Result<Option<Vec<Po
                 let mut fresh = Post::from_media(&media, &post.owner);
                 fresh.opens = post.opens;
                 fresh.asked_from = post.asked_from;
+                fresh.pinned = post.pinned;
+                // The tab says a video's views; its info has said none. Nor
+                // has it carried a label (one answer of 2026-11-21).
+                fresh.views = fresh.views.or(post.views);
+                fresh.ai_label = fresh.ai_label.or(post.ai_label);
                 fresh.notes = post.notes;
                 fresh
             }
@@ -513,10 +536,14 @@ pub async fn filled(client: &IgClient, posts: Vec<Post>) -> Result<Option<Vec<Po
     Ok(Some(filled))
 }
 
-/// A post opened the way the app opens one: its info read again and its first
-/// page of comments, the pair the app sends.
+/// A post opened the way the app opens one: its first page of comments and
+/// its info read again, the pair the app sends, in its order (15 opens of 15
+/// over the captures of 2026-11-13, 2026-11-14 and 2026-11-21, the comments
+/// a millisecond ahead). One after the other, as every request snob sends.
 pub async fn open(client: &IgClient, post: &Post) -> Result<(Post, Comments)> {
     let page = post.page();
+    let mut comments = Comments::default();
+    comments.take(&client.media_comments(post.pk, None, &page).await?);
     let fresh = client.media_info(post.pk, &page).await?;
     let post = fresh
         .as_ref()
@@ -524,17 +551,54 @@ pub async fn open(client: &IgClient, post: &Post) -> Result<(Post, Comments)> {
             let mut fresh = Post::from_media(media, &post.owner);
             fresh.opens = post.opens;
             fresh.asked_from = post.asked_from;
+            fresh.pinned = post.pinned;
+            fresh.views = fresh.views.or(post.views);
+            fresh.ai_label = fresh.ai_label.or_else(|| post.ai_label.clone());
             fresh
         })
         .unwrap_or_else(|| post.clone());
-    let mut comments = Comments::default();
-    comments.take(&client.media_comments(post.pk, None, &page).await?);
     Ok((post, comments))
 }
 
-/// The post `link` names, read the way the app reads one it opens: its info,
-/// from the page it opens on.
+/// The post `link` names, opened as [`open`] opens one: its first page of
+/// comments and then its info, the pair the app sends, from the page the link
+/// names. What `snob post` reads, which reads the comments anyway.
+///
+/// **A page of comments refused as a request** (gone, not shown, a 4xx that
+/// is no push-back) is followed by the info all the same, as the app sends
+/// both: a post that is not there is said so, and one that is comes back
+/// with the comments' refusal beside it, for the front to say or fail on.
+/// Anything else stops before the info.
+pub async fn open_link(client: &IgClient, link: &Shortcode) -> Result<(Post, Result<Comments>)> {
+    let page = link.page();
+    let first = match client.media_comments(link.pk(), None, &page).await {
+        Ok(first) => Ok(first),
+        Err(error) if matches!(error, IgError::NotFound { .. }) || error.worth_a_second_route() => {
+            Err(error)
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let post = post_of_link(client, link).await?;
+    let comments = first.map_err(anyhow::Error::from).map(|first| {
+        let mut comments = Comments::default();
+        comments.take(&first);
+        comments
+    });
+    Ok((post, comments))
+}
+
+/// The post `link` names, read by its info alone, from the page it opens on.
+///
+/// **A shape the app never sends**, kept for the reason [`filled`] gives:
+/// what `snob likers` reads before the likers, the one read their count and
+/// its owner's choice to hide it need. A person reaches the likers dialog
+/// from a post the app opened, which `snob post` reads as the app does
+/// ([`open_link`]).
 pub async fn fetch_link(client: &IgClient, link: &Shortcode) -> Result<Post> {
+    post_of_link(client, link).await
+}
+
+async fn post_of_link(client: &IgClient, link: &Shortcode) -> Result<Post> {
     let media = client.media_info(link.pk(), &link.page()).await?;
     let media = media.ok_or_else(|| {
         ExitError::new(
@@ -701,7 +765,7 @@ mod tests {
     fn a_reel_is_one_file_named_without_a_number() {
         let post = Post::from_media(
             &media(
-                r#"{"pk":"3947056156557494178","product_type":"clips","media_type":2,"like_count":2000,
+                r#"{"pk":"3900000000000000011","product_type":"clips","media_type":2,"like_count":2000,
                 "like_and_view_counts_disabled":false,"play_count":4017638,
                 "user":{"username":"thegrefg"},
                 "video_versions":[{"url":"https://x.cdninstagram.com/r.mp4","width":720,"height":1280}]}"#,
@@ -709,12 +773,12 @@ mod tests {
             "",
         );
         assert_eq!(post.kind, PostKind::Reel);
-        assert_eq!(post.code, "DbGwql4IMei", "made from the pk when absent");
+        assert_eq!(post.code, "DYflVZABgAL", "made from the pk when absent");
         // Asked about from `/p/`, as the app opens a reel from a grid, and
         // still a reel's address when it is printed.
-        assert_eq!(post.page(), "/p/DbGwql4IMei/");
-        assert_eq!(post.link(), "https://www.instagram.com/reel/DbGwql4IMei/");
-        assert_eq!(post.stem(0), "thegrefg-DbGwql4IMei");
+        assert_eq!(post.page(), "/p/DYflVZABgAL/");
+        assert_eq!(post.link(), "https://www.instagram.com/reel/DYflVZABgAL/");
+        assert_eq!(post.stem(0), "thegrefg-DYflVZABgAL");
         assert_eq!(post.liked_line().as_deref(), Some("2,000 likes"));
         assert_eq!(post.plays, Some(4_017_638));
         let json = post_json(&post, Some(3));
@@ -842,6 +906,7 @@ mod tests {
             pk: Some("18000000000000002".into()),
             author_pk: Some("2".into()),
             more_replies: None,
+            edited: None,
         };
         let comment = CommentLine {
             author: "commenter".into(),
@@ -853,6 +918,7 @@ mod tests {
             pk: Some("18000000000000001".into()),
             author_pk: None,
             more_replies: None,
+            edited: Some(true),
         };
         let golden = concat!(
             r#"{"author":"commenter","created_at":1790000005,"likes":7,"replies":3,"#,
@@ -869,6 +935,8 @@ mod tests {
         assert_eq!(printed["pk"], "18000000000000001");
         assert_eq!(printed["author_pk"], Value::Null);
         assert_eq!(printed["shown_replies"][0]["author_pk"], "2");
+        assert_eq!(printed["edited"], true);
+        assert_eq!(printed["shown_replies"][0]["edited"], Value::Null);
     }
 
     /// The line under a post names the likers the viewer knows, up to three,
@@ -940,6 +1008,7 @@ mod tests {
                   "ig_artist":{"username":"owner"}}},
                 "location":{"pk":"77","name":"Somewhere","lat":28.1,"lng":-15.4},
                 "timeline_pinned_user_ids":[42],"is_paid_partnership":true,"caption_is_edited":true,
+                "ai_label_info":{"gen_ai_detection_method":"AI_EDITED","subtitle_text":"x"},
                 "accessibility_caption":"A view",
                 "video_versions":[{"url":"https://x.cdninstagram.com/r.mp4","width":720,"height":1280}]}"#,
             ),
@@ -962,6 +1031,7 @@ mod tests {
         assert_eq!(json["reposts"], 4);
         assert_eq!(json["shares"], 6);
         assert_eq!(json["plays"], 100);
+        assert_eq!(json["views"], Value::Null, "a reel counts plays");
         assert_eq!(json["plays_instagram"], 90);
         assert_eq!(json["plays_facebook"], 10);
         assert_eq!(json["duration"], 42.7);
@@ -973,10 +1043,25 @@ mod tests {
         assert_eq!(json["pinned"], true);
         assert_eq!(json["paid_partnership"], true);
         assert_eq!(json["caption_edited"], true);
+        assert_eq!(json["ai_label"], "AI_EDITED");
+        assert!(!json.to_string().contains("subtitle"), "{json}");
+        assert_eq!(
+            post_json(&Post::from_media(&media(r#"{"pk":"1"}"#), "x"), None)["ai_label"],
+            Value::Null
+        );
         assert_eq!(json["items"][0]["pk"], "5");
         assert_eq!(json["items"][0]["alt"], "A view");
         assert_eq!(json["items"][0]["duration"], 42.7);
         assert_eq!(json["likes_hidden"], false);
+
+        // A feed video of the reels tab counts views, which are not plays.
+        let viewed = Post::from_media(
+            &media(r#"{"pk":"7","product_type":"feed","media_type":2,"view_count":1234}"#),
+            "x",
+        );
+        let viewed = post_json(&viewed, None);
+        assert_eq!(viewed["views"], 1234);
+        assert_eq!(viewed["plays"], Value::Null);
 
         // Shares turned off are no count, and a photo says none.
         let off = Post::from_media(

@@ -453,6 +453,26 @@ pub fn saved_note(result: anyhow::Result<PathBuf>, receipts: &mut Vec<String>) -
     }
 }
 
+/// [`saved_note`] of a file kept with the sentence its save said, when a
+/// video came as the app's file instead of at its best.
+pub fn kept_note(
+    result: anyhow::Result<(PathBuf, Option<String>)>,
+    receipts: &mut Vec<String>,
+) -> String {
+    let (result, said) = match result {
+        Ok((path, said)) => (Ok(path), said),
+        Err(e) => (Err(e), None),
+    };
+    let note = saved_note(result, receipts);
+    match said {
+        Some(said) => {
+            receipts.push(said.clone());
+            format!("{note}; {said}")
+        }
+        None => note,
+    }
+}
+
 /// The public page of an account: what `w` hands to the system's browser.
 pub fn page_of(username: &str) -> String {
     format!(
@@ -853,6 +873,9 @@ mod tests {
                 is_private: None,
                 is_verified: None,
                 pfp_url: None,
+                pfp_anonymous: None,
+                you_follow: None,
+                you_requested: None,
             };
             assert_eq!(page_of(name), user.profile_url(), "{name:?}");
         }

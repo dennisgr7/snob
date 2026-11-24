@@ -5,13 +5,32 @@ use std::collections::HashSet;
 
 use crate::model::User;
 
-/// URL fragments that identify Instagram's default avatar: the only way to
-/// tell that someone has no picture, since the API hands the generic image's
-/// URL back as if it were theirs. When Instagram changes it, add the new one.
-pub const DEFAULT_AVATAR_HASHES: [&str; 2] = [
+/// URL fragments that identify Instagram's default avatar, which the API
+/// hands back as if it were the account's own picture. The address tells it
+/// where no answer flagged it ([`no_pfp`]), a list stored before the flag
+/// was kept included. When Instagram changes it, add the new one.
+///
+/// The third is the file of the captures of 2026-11-13, 11-14 and 11-21,
+/// whatever its size or path: 40 of 40 followers rows that said
+/// `has_anonymous_profile_picture` pointed at it, and none of the 160 that
+/// did not. The two before it are older, and kept for the lists stored then.
+pub const DEFAULT_AVATAR_HASHES: [&str; 3] = [
     "44884218_345707102882519_2446069589734326272_n",
     "464760996_1254146839119862_3605321457742435801_n",
+    "573323465_1219825463302212_7278921664109726296_n",
 ];
+
+/// Whether `url` is the address of Instagram's default avatar.
+pub fn is_default_avatar(url: &str) -> bool {
+    DEFAULT_AVATAR_HASHES.iter().any(|d| url.contains(d))
+}
+
+/// Whether an account keeps Instagram's default picture: its flag where
+/// Instagram said it, its address otherwise.
+pub fn no_pfp(u: &User) -> bool {
+    u.pfp_anonymous
+        .unwrap_or_else(|| u.pfp_url.as_deref().is_some_and(is_default_avatar))
+}
 
 /// Attributes an account can be filtered by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,10 +48,7 @@ impl Attribute {
         match self {
             Self::Verified => u.is_verified.unwrap_or(false),
             Self::Private => u.is_private.unwrap_or(false),
-            Self::NoPfp => u
-                .pfp_url
-                .as_deref()
-                .is_some_and(|url| DEFAULT_AVATAR_HASHES.iter().any(|d| url.contains(d))),
+            Self::NoPfp => no_pfp(u),
         }
     }
 }
@@ -178,6 +194,44 @@ mod tests {
             ..user("has_a_picture")
         };
         assert!(!Attribute::NoPfp.matches(&own_picture));
+    }
+
+    /// The two addresses the captures of 2026-11-13 and 11-21 served it
+    /// under: unsized on a list row and the profile query, sized on explore.
+    #[test]
+    fn todays_default_avatar_is_recognized_whatever_its_size_and_path() {
+        for url in [
+            "https://scontent.cdninstagram.com/v/t51.89012-19/573323465_1219825463302212_7278921664109726296_n.png?stp=dst-jpg_tt6",
+            "https://scontent.cdninstagram.com/v/t51.2885-19/573323465_1219825463302212_7278921664109726296_n.png?stp=dst-jpg_e0_s150x150_tt6",
+        ] {
+            let faceless = User {
+                pfp_url: Some(url.into()),
+                ..user("faceless")
+            };
+            assert!(Attribute::NoPfp.matches(&faceless), "{url}");
+            assert!(is_default_avatar(url));
+        }
+        let own = "https://scontent.cdninstagram.com/v/t51.82787-19/700000001_18000000000000001_1000000000000000001_n.jpg?stp=dst-jpg_s150x150_tt6";
+        assert!(!is_default_avatar(own));
+    }
+
+    #[test]
+    fn the_flag_decides_where_instagram_said_it_and_the_address_where_it_did_not() {
+        let flagged_with_its_own = User {
+            pfp_anonymous: Some(true),
+            pfp_url: Some("https://scontent.cdninstagram.com/v/their_own.jpg".into()),
+            ..user("flagged")
+        };
+        assert!(Attribute::NoPfp.matches(&flagged_with_its_own));
+
+        let unflagged_with_the_default = User {
+            pfp_anonymous: Some(false),
+            ..without_picture()
+        };
+        assert!(!Attribute::NoPfp.matches(&unflagged_with_the_default));
+
+        assert!(without_picture().pfp_anonymous.is_none());
+        assert!(Attribute::NoPfp.matches(&without_picture()));
     }
 
     /// Data we do not have cannot make anyone disappear from the list.

@@ -5,7 +5,7 @@
 //! argument.
 
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use crossterm::event::KeyCode;
@@ -18,7 +18,7 @@ use snob_engine::app::Viewer;
 use snob_engine::exit::ExitCode;
 use snob_engine::files::ABANDONED_AFTER;
 use snob_engine::media::{
-    Stories, Story, bytes_of, default_name, extension_of, left_of, posted_of,
+    Stories, Story, Videos, bytes_of, default_name, extension_of, left_of, posted_of,
 };
 use snob_ig::client::IgClient;
 use snob_store::paths::AppPaths;
@@ -171,11 +171,12 @@ pub async fn browse(
                                 &stories.username,
                                 &stories.items,
                                 selected,
-                                &mut opened,
+                                &opened,
+                                &Videos::for_the_view(),
                             ),
                         )
                         .await;
-                    note = tui::saved_note(result, &mut receipts);
+                    note = tui::kept_note(result, &mut receipts);
                     if let Some(code) = stopped.leave() {
                         break Ok(code);
                     }
@@ -618,28 +619,28 @@ pub(crate) async fn fetched(
 }
 
 /// Saves the story where the user is working, rather than in the scratch
-/// directory that gets deleted.
+/// directory that gets deleted: as `-d` would under `videos`, the copy
+/// already fetched to look at reused when it is what would be saved
+/// (`media::keep_story`).
 pub(crate) async fn keep(
     client: &IgClient,
     stem_base: &str,
     items: &[Story],
     index: usize,
-    cache: &mut [Option<PathBuf>],
-) -> Result<PathBuf> {
-    // Reuse what was already fetched to look at it.
-    let bytes = match cache[index].as_ref().filter(|p| p.is_file()) {
-        Some(path) => std::fs::read(path)?,
-        None => bytes_of(client, &items[index]).await?,
-    };
-
-    let path = default_name(Path::new("."), stem_base, index + 1, extension_of(&bytes))?;
-    // Created, not written over: the name is one this program invented, and
-    // `snob stories --download` refuses to replace a file under such a name,
-    // so this key refuses too.
-    snob_engine::files::create_new(&path)?
-        .write_all(&bytes)
-        .with_context(|| format!("could not write {}", path.display()))?;
-    Ok(path)
+    cache: &[Option<PathBuf>],
+    videos: &Videos,
+) -> Result<(PathBuf, Option<String>)> {
+    let seen = cache.get(index).cloned().flatten();
+    snob_engine::media::keep_story(
+        client,
+        stem_base,
+        items,
+        index,
+        seen.as_deref(),
+        videos,
+        std::path::Path::new("."),
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -660,6 +661,7 @@ mod tests {
             url: None,
             mentions: mentions.iter().map(|m| (*m).to_string()).collect(),
             thumb: None,
+            best: None,
         }
     }
 

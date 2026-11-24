@@ -148,3 +148,45 @@ async fn the_wrong_list_of_mine_does_not_answer() {
         "only my own following list can answer this"
     );
 }
+
+/// An account unfollowed through snob after the capture of my own following
+/// is not one I follow, and one followed since is, as every stored list of
+/// my own following is handed out.
+#[tokio::test]
+async fn my_own_writes_since_the_capture_change_who_i_follow_in_common() {
+    use snob_store::store::own_writes::{self, Verb};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut db = Store::open_at(&tmp.path().join("test.db")).unwrap();
+    let followed = |pk, name| User {
+        you_follow: Some(true),
+        you_requested: Some(false),
+        ..user(pk, name)
+    };
+    store_list(
+        &mut db,
+        ME,
+        ListKind::Following,
+        &[followed(1, "ana"), followed(2, "luis")],
+    );
+    users::upsert(db.conn(), &user(3, "eva")).unwrap();
+    let taken_at = snapshots::latest_complete(db.conn(), ME, ListKind::Following)
+        .unwrap()
+        .unwrap()
+        .taken_at
+        .unwrap();
+    let later = taken_at + std::time::Duration::from_secs(60);
+    own_writes::record(db.conn(), Pk::new(2), Verb::Unfollow, later).unwrap();
+    own_writes::record(db.conn(), Pk::new(3), Verb::Follow, later).unwrap();
+
+    let (server, app) = app_over(db).await;
+    let theirs = vec![user(1, "ana"), user(2, "luis"), user(3, "eva")];
+    let found = people::in_common(&app, &theirs).unwrap().unwrap();
+
+    assert_eq!(names(&found.people), vec!["eva", "ana"]);
+    assert!(
+        found.people.iter().all(|u| u.you_follow == Some(true)),
+        "every account in common is one I follow now"
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}

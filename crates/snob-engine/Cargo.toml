@@ -87,6 +87,8 @@ wiremock.workspace = true
 tempfile.workspace = true
 # The fake Instagram a login is checked against (`tests/login.rs`).
 snob-fake-ig.workspace = true
+# Property tests for the tab's guard, which reads the forms a page posts.
+proptest.workspace = true
 
 [lints]
 workspace = true

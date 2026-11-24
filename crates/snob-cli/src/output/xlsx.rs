@@ -39,13 +39,13 @@ pub(crate) enum Cell {
 }
 
 /// One row per account.
-pub(crate) fn rows(users: &[User]) -> Vec<[Cell; 6]> {
+pub(crate) fn rows(users: &[User]) -> Vec<[Cell; HEADER.len()]> {
     rows_with_url_cap(users, MAX_URLS)
 }
 
 /// Split out from [`rows`] so the hyperlink cap can be exercised without
 /// building sixty-five thousand accounts.
-fn rows_with_url_cap(users: &[User], cap: usize) -> Vec<[Cell; 6]> {
+fn rows_with_url_cap(users: &[User], cap: usize) -> Vec<[Cell; HEADER.len()]> {
     users
         .iter()
         .enumerate()
@@ -72,6 +72,9 @@ fn rows_with_url_cap(users: &[User], cap: usize) -> Vec<[Cell; 6]> {
                 // spending the workbook's hyperlink budget on, and a cell
                 // Excel does not treat as a link cannot surprise anyone.
                 text(user.pfp_url.as_deref()),
+                flag(user.pfp_anonymous),
+                flag(user.you_follow),
+                flag(user.you_requested),
             ]
         })
         .collect()
@@ -219,6 +222,9 @@ mod tests {
                 is_private: Some(false),
                 is_verified: Some(true),
                 pfp_url: Some("https://example.test/a.jpg".into()),
+                pfp_anonymous: Some(false),
+                you_follow: Some(false),
+                you_requested: Some(true),
             },
             User {
                 pk: Pk::new(2),
@@ -227,6 +233,9 @@ mod tests {
                 is_private: None,
                 is_verified: None,
                 pfp_url: None,
+                pfp_anonymous: None,
+                you_follow: None,
+                you_requested: None,
             },
         ]
     }
@@ -255,6 +264,9 @@ mod tests {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }]);
 
         let Cell::Link { url, text } = &rows[0][1] else {
@@ -275,6 +287,34 @@ mod tests {
         assert_eq!(rows[1][2], Cell::Empty);
         assert_eq!(rows[1][3], Cell::Empty);
         assert_eq!(rows[1][5], Cell::Empty);
+        assert_eq!(rows[1][6..], [Cell::Empty, Cell::Empty, Cell::Empty]);
+    }
+
+    /// The three keys added after the six go in after them, so no column a
+    /// sheet already reads moves.
+    #[test]
+    fn the_first_six_columns_stay_where_they_were_and_three_follow() {
+        assert_eq!(
+            &HEADER[..6],
+            [
+                "pk",
+                "username",
+                "full_name",
+                "is_private",
+                "is_verified",
+                "pfp_url"
+            ]
+        );
+        assert_eq!(
+            &HEADER[6..],
+            ["pfp_anonymous", "you_follow", "you_requested"]
+        );
+        let rows = rows(&users());
+        assert_eq!(rows[0][5], Cell::Text("https://example.test/a.jpg".into()));
+        assert_eq!(
+            rows[0][6..],
+            [Cell::Bool(false), Cell::Bool(false), Cell::Bool(true)]
+        );
     }
 
     #[test]

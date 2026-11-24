@@ -155,6 +155,7 @@ pub fn kept_post(post: &Post) -> KeptPost {
         likes: post.likes.filter(|_| !post.likes_hidden),
         comments: post.comments,
         pinned: post.pinned,
+        ai_label: post.ai_label.clone(),
     }
 }
 
@@ -517,6 +518,7 @@ mod tests {
                     likes: None,
                     comments: Some(4),
                     pinned: false,
+                    ai_label: None,
                 }],
                 more: true,
             })

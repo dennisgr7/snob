@@ -38,8 +38,8 @@ pub fn upsert(conn: &Connection, u: &User) -> Result<Option<String>, StoreError>
 
     conn.prepare_cached(
         "INSERT INTO users (pk, username, full_name, is_verified, is_private, pfp_url,
-                            first_seen, last_seen)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+                            pfp_anonymous, first_seen, last_seen)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
          ON CONFLICT(pk) DO UPDATE SET
              username    = excluded.username,
              -- Metadata is only overwritten when the new response carries it: a
@@ -48,6 +48,14 @@ pub fn upsert(conn: &Connection, u: &User) -> Result<Option<String>, StoreError>
              is_verified = coalesce(excluded.is_verified, users.is_verified),
              is_private  = coalesce(excluded.is_private,  users.is_private),
              pfp_url     = coalesce(excluded.pfp_url,     users.pfp_url),
+             -- A flag goes with the address it came with: a new address that
+             -- arrives without one leaves it unknown. SET sees the old row.
+             pfp_anonymous = CASE
+                 WHEN excluded.pfp_anonymous IS NOT NULL THEN excluded.pfp_anonymous
+                 WHEN excluded.pfp_url IS NOT NULL
+                      AND excluded.pfp_url IS NOT users.pfp_url THEN NULL
+                 ELSE users.pfp_anonymous
+             END,
              last_seen   = excluded.last_seen",
     )?
     .execute(params![
@@ -57,6 +65,7 @@ pub fn upsert(conn: &Connection, u: &User) -> Result<Option<String>, StoreError>
         u.is_verified,
         u.is_private,
         u.pfp_url,
+        u.pfp_anonymous,
         now,
     ])?;
 
@@ -137,7 +146,11 @@ const NAMED_FROM: &str = "SELECT username FROM users
 
 /// The columns [`row_to_user`] reads, in its order: `is_private` and
 /// `is_verified` are both `Option<bool>`, so a transposed pair compiles.
-pub(crate) const USER_COLUMNS: &str = "pk, username, full_name, is_private, is_verified, pfp_url";
+pub(crate) const USER_COLUMNS: &str =
+    "pk, username, full_name, is_private, is_verified, pfp_url, pfp_anonymous";
+
+/// How many [`USER_COLUMNS`] names: the index of a column selected after them.
+pub(crate) const USER_COLUMN_COUNT: usize = 7;
 
 pub(crate) fn find(conn: &Connection, pk: Pk) -> Result<Option<User>, StoreError> {
     let u = conn
@@ -158,6 +171,11 @@ pub(crate) fn row_to_user(row: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
         is_private: row.get(3)?,
         is_verified: row.get(4)?,
         pfp_url: row.get(5)?,
+        pfp_anonymous: row.get(6)?,
+        // How a row stands is a capture's (`snapshots::members`), not the
+        // account's.
+        you_follow: None,
+        you_requested: None,
     })
 }
 
@@ -200,6 +218,9 @@ mod tests {
             is_private: Some(false),
             is_verified: Some(false),
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }
     }
 
@@ -294,12 +315,55 @@ mod tests {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         };
         upsert(db.conn(), &sparse).unwrap();
 
         let stored = find(db.conn(), Pk::new(1)).unwrap().unwrap();
         assert_eq!(stored.full_name.as_deref(), Some("Full Name"));
         assert_eq!(stored.is_verified, Some(false));
+    }
+
+    #[test]
+    fn the_column_count_is_the_columns_named() {
+        assert_eq!(USER_COLUMNS.split(',').count(), USER_COLUMN_COUNT);
+    }
+
+    #[test]
+    fn the_default_picture_flag_goes_with_the_address_it_came_with() {
+        let db = Store::in_memory().unwrap();
+        let read = |db: &Store| find(db.conn(), Pk::new(1)).unwrap().unwrap().pfp_anonymous;
+        let at = |address: Option<&str>, flag: Option<bool>| User {
+            pfp_url: address.map(Into::into),
+            pfp_anonymous: flag,
+            ..user(1, "one")
+        };
+
+        upsert(
+            db.conn(),
+            &at(Some("https://cdn.test/default.jpg"), Some(true)),
+        )
+        .unwrap();
+        assert_eq!(read(&db), Some(true));
+
+        upsert(db.conn(), &at(Some("https://cdn.test/default.jpg"), None)).unwrap();
+        assert_eq!(read(&db), Some(true), "the same address keeps its flag");
+        upsert(db.conn(), &at(None, None)).unwrap();
+        assert_eq!(read(&db), Some(true), "no address says nothing of it");
+
+        upsert(db.conn(), &at(Some("https://cdn.test/own.jpg"), None)).unwrap();
+        assert_eq!(read(&db), None, "a new address leaves it unknown");
+
+        upsert(
+            db.conn(),
+            &at(Some("https://cdn.test/own.jpg"), Some(false)),
+        )
+        .unwrap();
+        assert_eq!(read(&db), Some(false));
+        upsert(db.conn(), &at(None, Some(true))).unwrap();
+        assert_eq!(read(&db), Some(true), "a flag said is kept as said");
     }
 
     #[test]

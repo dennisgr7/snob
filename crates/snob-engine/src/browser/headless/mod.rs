@@ -2091,7 +2091,7 @@ mod tests {
             1_790_000_001,
             "relay:one",
             "abc123:def456:ghi789",
-        ) + r#"<script type="application/json">{"preload":{"data":{"xdt_api__v1__feed__reels_tray":{"tray":[{"id":"9001","user":{"username":"someone"}},{"id":"9002"}]}}}}</script>"#;
+        ) + r#"<script type="application/json">{"preload":{"data":{"xdt_api__v1__feed__reels_tray":{"tray":[{"id":"9001","user":{"username":"someone"},"latest_reel_media":1700000000,"seen":0},{"id":"9002","latest_reel_media":1700000000,"seen":0}]}}}}</script>"#;
         Mock::given(method("GET"))
             .and(path("/"))
             .respond_with(html(home))
@@ -3411,27 +3411,30 @@ mod tests {
         headless.release(None).await;
     }
 
-    /// The realtime host is out of reach of the tab and of every worker it
-    /// starts, by WebSocket and by HTTP alike: the browser is started unable
-    /// to resolve it (`cdp`, `--host-resolver-rules`), since a handshake is
-    /// not a request `Fetch` pauses. `edge-chat.localhost` is loopback to
+    /// The realtime hosts, `edge-chat` and the gateway, are out of reach of
+    /// the tab and of every worker it starts, by WebSocket and by HTTP alike:
+    /// the browser is started unable to resolve them (`cdp`,
+    /// `--host-resolver-rules`), since a handshake is not a request `Fetch`
+    /// pauses. `edge-chat.localhost` and `gateway.localhost` are loopback to
     /// Chromium without the rule, so an attempt not refused would reach this
-    /// site; the reads made after each attempt do, so the attempts were made.
+    /// site; the reads made after the attempts do, so the attempts were made.
     #[tokio::test]
     async fn the_realtime_host_is_out_of_reach_of_the_tab_and_its_workers() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, ResponseTemplate};
 
         let page = r#"<!doctype html><title>site</title><script>
-            const realtime = `ws://edge-chat.localhost:${location.port}/realtime`;
-            const fallback = `http://edge-chat.localhost:${location.port}/edge-chat`;
+            const hosts = [['edge-chat', '/realtime', '/edge-chat'], ['gateway', '/ws/realtime', '/gateway']];
             const attempts = (who) => `(async () => {
-                const socket = new WebSocket('${realtime}/' + '${who}');
-                await new Promise((done) => {
-                    socket.onerror = socket.onclose = socket.onopen = done;
-                    setTimeout(done, 2000);
-                });
-                try { await fetch('${fallback}/' + '${who}'); } catch (e) {}
+                for (const [host, socketPath, httpPath] of ${JSON.stringify(hosts)}) {
+                    const name = host + '.localhost:' + '${location.port}';
+                    const socket = new WebSocket('ws://' + name + socketPath + '/' + '${who}');
+                    await new Promise((done) => {
+                        socket.onerror = socket.onclose = socket.onopen = done;
+                        setTimeout(done, 2000);
+                    });
+                    try { await fetch('http://' + name + httpPath + '/' + '${who}'); } catch (e) {}
+                }
                 await fetch('${location.origin}/api/v1/probe/${who}/');
             })()`;
             const code = new Blob([attempts('worker')], { type: 'text/javascript' });
@@ -3468,7 +3471,11 @@ mod tests {
         let sockets: Vec<&str> = received
             .iter()
             .map(|r| r.url.path())
-            .filter(|path| path.starts_with("/realtime/") || path.starts_with("/edge-chat/"))
+            .filter(|path| {
+                ["/realtime/", "/edge-chat/", "/ws/", "/gateway/"]
+                    .iter()
+                    .any(|reached| path.starts_with(reached))
+            })
             .collect();
         assert!(
             sockets.is_empty(),

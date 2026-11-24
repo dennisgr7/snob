@@ -289,7 +289,12 @@ fn print_summary(op: SetOp, crossed: &Crossed, whom: Option<&Viewer>) {
     );
     ui::info(&line);
 
-    if !crossed.base_outcome.is_complete() {
+    if crossed.base_outcome.limited.is_some() {
+        ui::warn(
+            "Instagram shows only part of the starting list, so results are missing. \
+             The ones shown are correct.",
+        );
+    } else if !crossed.base_outcome.is_complete() {
         ui::warn(
             "the starting list is incomplete, so results are missing. \
              The ones shown are correct.",

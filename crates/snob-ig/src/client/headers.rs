@@ -189,12 +189,12 @@ impl IgClient {
     ) -> reqwest::RequestBuilder {
         let mut request = request;
         if style.announces_the_app() {
+            // Without these the API routes answer 403 even with a good session.
+            // No `X-IG-Max-Touch-Points`: it is the page's
+            // `navigator.maxTouchPoints`, and there is no page here.
             request = request
-                // Without these the API routes answer 403 even with a good session.
                 .header("X-IG-App-ID", IG_APP_ID)
-                .header("X-ASBD-ID", client_hints::ASBD_ID)
-                // On every API call of the capture.
-                .header("X-IG-Max-Touch-Points", "0");
+                .header("X-ASBD-ID", client_hints::ASBD_ID);
         }
         // Only on `/api/v1/`, measured in the August 2026 browser capture:
         //     x-ig-www-claim     0/171 on /api/graphql, 97/97 on /api/v1/*
@@ -306,9 +306,10 @@ mod tests {
             "sessionid=42%3AAbCdEfGh%3A20; ds_user_id=42"
         );
         assert_eq!(read("x-requested-with"), "XMLHttpRequest");
-        // What the app's script sets on every API call, with the page's own
-        // web session id on `/api/v1/`: one per client, in the app's shape.
-        assert_eq!(read("x-ig-max-touch-points"), "0");
+        // The page's own web session id on `/api/v1/`: one per client, in
+        // the app's shape. The page's touch points are not known without a
+        // page, and not made up.
+        assert!(headers.get("x-ig-max-touch-points").is_none());
         let session = read("x-web-session-id");
         assert_eq!(
             crate::page_values::web_session_id(&session),
@@ -525,8 +526,9 @@ mod tests {
             write.headers.contains_key("x-ig-app-id"),
             "the app id is on every surface that has an app behind it"
         );
-        assert_eq!(write.headers.get("x-ig-max-touch-points").unwrap(), "0");
-        assert!(!page.headers.contains_key("x-ig-max-touch-points"));
+        for request in [write, page] {
+            assert!(!request.headers.contains_key("x-ig-max-touch-points"));
+        }
         assert_eq!(
             write.headers.get("priority").unwrap(),
             client_hints::FETCH_PRIORITY

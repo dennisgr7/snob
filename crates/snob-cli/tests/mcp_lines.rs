@@ -118,6 +118,10 @@ fn a_trays_download_is_a_line_the_command_line_takes() {
             json!({"account": "someone", "items": [1, 3]}),
         ),
         (
+            "snob_stories_download",
+            json!({"account": "someone", "quality": "best"}),
+        ),
+        (
             "snob_highlights_download",
             json!({"account": "someone", "highlight": 2}),
         ),

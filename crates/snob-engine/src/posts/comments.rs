@@ -28,6 +28,8 @@ pub struct CommentLine {
     /// `None` until its thread is read ([`read_threads`]): `replies` are the
     /// page's previews.
     pub more_replies: Option<bool>,
+    /// Whether its author edited it; `None` where the answer did not say.
+    pub edited: Option<bool>,
 }
 
 impl CommentLine {
@@ -68,6 +70,7 @@ impl CommentLine {
                 .and_then(|u| u.pk.as_deref())
                 .and_then(digits),
             more_replies: None,
+            edited: comment.is_edited,
         }
     }
 }
@@ -85,9 +88,9 @@ pub struct Thread {
     pub comment: CommentPk,
     /// Whether Instagram answered with a thread of a comment on this post.
     pub found: bool,
-    /// How many replies the comment has, as Instagram counts them: more
-    /// than it hands out on every thread seen, so nothing is worked out
-    /// from it.
+    /// How many replies the comment has, as Instagram counts them: as many
+    /// as it hands out on some threads, more on others, so nothing is worked
+    /// out from it.
     pub count: Option<u64>,
     /// Whether Instagram said the thread holds replies it did not hand out.
     pub more: bool,
@@ -259,7 +262,18 @@ pub const MOST_COMMENT_PAGES: u32 = 20;
 /// ([`Pace::for_comments`]), as "load more" is clicked, past any rest the
 /// account's sitting owes.
 pub async fn comment_pages(client: &IgClient, post: &Post, pages: u32) -> Result<Option<Comments>> {
-    let mut comments = first_comments(client, post).await?;
+    let comments = first_comments(client, post).await?;
+    read_on(client, post, comments, pages).await
+}
+
+/// [`comment_pages`] from a first page already read (`comments`, as
+/// [`super::open_link`] reads it): its next pages, up to `pages` in all.
+pub async fn read_on(
+    client: &IgClient,
+    post: &Post,
+    mut comments: Comments,
+    pages: u32,
+) -> Result<Option<Comments>> {
     let pace = Pace::for_comments();
     for _ in 1..pages.min(MOST_COMMENT_PAGES) {
         if comments.next.is_none() {

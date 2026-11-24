@@ -188,7 +188,8 @@ fn served_lines(dir: &Path) -> Vec<Value> {
 ///   reached**, from the estimate it was started with (a list that may be
 ///   reused counts none at least; one of a size not known when it started, at
 ///   least a page, and at most as many as the list under way), each with its
-///   dwell;
+///   dwell; a list Instagram showed only in part when it was last walked,
+///   one page;
 /// - **from where the account's sitting is**, as the newest line says it
 ///   (`sitting`, `rest_until`), not from where the walk began: a walk that
 ///   starts on a sitting earlier work left part full rests sooner;
@@ -237,6 +238,13 @@ pub fn eta(
         .as_u64()
         .map_or(0, |of| of.div_ceil(per_page).min(cap));
     let current = progress["list"].as_str();
+    // A list Instagram showed only in part when it was last walked ends on
+    // its first page (the estimate's `limited`), whatever it declares.
+    let ends_on_one_page = estimate
+        .and_then(|estimate| estimate["lists"].as_array())
+        .into_iter()
+        .flatten()
+        .any(|list| list["list"].as_str() == current && !list["limited"].is_null());
     // The lists of the estimate not yet reached: neither answered with nor the
     // one under way.
     let to_come: Vec<(u64, u64)> = estimate
@@ -275,9 +283,15 @@ pub fn eta(
         let of = progress["of"].as_u64()?;
         let read = progress["accounts"].as_u64().unwrap_or(0);
         // The walk stops at its cap whatever the list's size.
-        of.saturating_sub(read)
+        let left = of
+            .saturating_sub(read)
             .div_ceil(per_page)
-            .min(cap.saturating_sub(page))
+            .min(cap.saturating_sub(page));
+        if ends_on_one_page {
+            left.min(1u64.saturating_sub(page))
+        } else {
+            left
+        }
     };
     let waited = progress["at"]
         .as_i64()
@@ -726,6 +740,28 @@ mod tests {
         assert_eq!(
             eta(&seen, Some(&finished), &served, now, none).unwrap(),
             walking(&[(0, 0), (30, 30)], 20)
+        );
+    }
+
+    /// A list Instagram showed only in part when it was last walked is
+    /// counted as the one page it ends on, whatever it declares, and a
+    /// crossing's second list after it as the estimate priced it.
+    #[test]
+    fn a_list_shown_only_in_part_before_is_counted_as_one_page() {
+        let now = snob_core::clock::now_ms().get();
+        let seen = crossing(json!([
+            {"list": "followers", "fate": "walked", "pages": {"least": 1, "most": 1},
+             "limited": {"shown": 49, "declared": 6000, "taken_at": 1_790_000_000}},
+            {"list": "following", "fate": "walked", "pages": {"least": 3, "most": 3}},
+        ]));
+        let line = json!({
+            "event": "waiting", "kind": "pace", "seconds": 0, "at": now, "page": 0,
+            "accounts": 0, "of": 6000, "list": "followers", "sitting": 12,
+            "rest_until": null,
+        });
+        assert_eq!(
+            eta(&seen, Some(&line), &[], now, none).unwrap(),
+            walking(&[(1, 1), (3, 3)], 12)
         );
     }
 

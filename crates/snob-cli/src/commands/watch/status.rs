@@ -36,7 +36,7 @@ pub fn status(
     let owed = recorded.owed;
 
     let now = snob_core::clock::now();
-    let health = health(
+    let mut health = health(
         config.as_ref(),
         &recorded.runs,
         &recorded.reported,
@@ -44,6 +44,7 @@ pub fn status(
         now,
         waiting_for_power(paths),
     );
+    limited_notes(&mut health, &recorded.limited);
     let next = config
         .as_ref()
         .and_then(|config| next_run(paths, config, now));
@@ -205,6 +206,14 @@ struct Recorded {
     marks: Vec<MarkOf>,
     posts: Vec<PostsOf>,
     reported: Vec<HalfRead>,
+    limited: Vec<LimitedOf>,
+}
+
+/// A watched list whose newest capture Instagram showed only part of.
+struct LimitedOf {
+    who: String,
+    kind: ListKind,
+    capture: snob_store::store::snapshots::LimitedCapture,
 }
 
 /// Reads what every account with a database recorded.
@@ -299,6 +308,21 @@ impl Recorded {
                 owed: snob_store::store::watch_posts::pending_saves(conn, mark.account_pk)?.len(),
                 mark,
             });
+        }
+        // **A list Instagram shows only part of is never reported on**: said
+        // here, of the accounts the configuration watches.
+        for pk in named.iter().flatten() {
+            for kind in [ListKind::Followers, ListKind::Following] {
+                if let Some(capture) =
+                    snob_store::store::snapshots::newest_limited(conn, *pk, kind)?
+                {
+                    self.limited.push(LimitedOf {
+                        who: who(*pk)?,
+                        kind,
+                        capture,
+                    });
+                }
+            }
         }
         for (pk, kinds) in seen {
             self.reported.push(HalfRead {
@@ -412,6 +436,23 @@ impl Recorded {
             }
         }
         lines
+    }
+}
+
+/// Adds to `health` a note for each watched list Instagram showed only part
+/// of when it was last read: the monitor never compares it.
+fn limited_notes(health: &mut Health, limited: &[LimitedOf]) {
+    for LimitedOf { who, kind, capture } in limited {
+        health.verdict = health.verdict.max(Verdict::Warned);
+        let of = capture
+            .declared
+            .map_or_else(String::new, |declared| format!(" of {declared}"));
+        health.notes.push(format!(
+            "{who}: Instagram showed only part of its {kind} list when it was last read, on {} \
+             ({} accounts{of}), so that list is never compared or reported on",
+            snob_engine::sentences::stored_on(capture.taken_at),
+            capture.shown,
+        ));
     }
 }
 
@@ -1548,6 +1589,44 @@ url = \"https://example.com/hook\"
     /// followers completed and following was refused records `ok`. Every run,
     /// forever, on the account AGENTS.md files under "Known walls".
     ///
+    /// A watched list Instagram showed only part of is never reported on,
+    /// and the status says so and why, as a warning.
+    #[test]
+    fn a_list_instagram_shows_only_part_of_is_said_as_why_it_is_never_reported() {
+        let mut health = Health {
+            verdict: Verdict::Ok,
+            notes: Vec::new(),
+        };
+        limited_notes(
+            &mut health,
+            &[LimitedOf {
+                who: "@someone".into(),
+                kind: ListKind::Followers,
+                capture: snob_store::store::snapshots::LimitedCapture {
+                    shown: 49,
+                    declared: Some(60),
+                    taken_at: NOW,
+                },
+            }],
+        );
+        assert_eq!(health.verdict, Verdict::Warned);
+        assert_eq!(health.notes.len(), 1);
+        let note = &health.notes[0];
+        assert!(
+            note.starts_with("@someone: Instagram showed only part of its followers list"),
+            "{note}"
+        );
+        assert!(note.contains("(49 accounts of 60)"), "{note}");
+        assert!(note.contains("never compared or reported on"), "{note}");
+
+        let mut fine = Health {
+            verdict: Verdict::Ok,
+            notes: Vec::new(),
+        };
+        limited_notes(&mut fine, &[]);
+        assert_eq!(fine.verdict, Verdict::Ok);
+    }
+
     /// Asked of the marks, because that is where the durable answer already
     /// is: a mark moves only when a list was actually compared.
     #[test]

@@ -1444,6 +1444,51 @@ Nothing changed.",
     Ok(())
 }
 
+/// The newest whole capture of `owner`'s `kind`, kept again by `viewer` as
+/// a walk read from the browser keeps it: the same rows, in the same order,
+/// each with how `viewer` stands with it as the fake's `show_many` answers
+/// (`following`, `outgoing_request`). A test build reads lists over REST,
+/// where a row says nothing of that, so this is how a picture shows a row's
+/// standing: **through the stored list the app is served, never a row of
+/// the fake's lists**. The counter has not moved, so the list is served
+/// from it.
+pub fn stood_as_the_browser_reads(
+    root: &Path,
+    world: &World,
+    viewer: u64,
+    owner: u64,
+    kind: snob_core::model::ListKind,
+) -> anyhow::Result<()> {
+    use snob_core::Pk;
+    use snob_store::store::{Store, snapshots};
+
+    let paths = snob_store::paths::AppPaths::rooted_at(root).account(Pk::new(viewer));
+    let mut store = Store::open(&paths).map_err(|e| anyhow!("the database did not open: {e}"))?;
+    let walked = snapshots::latest_complete(store.conn(), Pk::new(owner), kind)
+        .map_err(|e| anyhow!("{e}"))?
+        .ok_or_else(|| anyhow!("no whole list of {owner} was stored"))?;
+    let seen = world.account(viewer);
+    let rows: Vec<_> = snapshots::members(store.conn(), walked.id)
+        .map_err(|e| anyhow!("{e}"))?
+        .into_iter()
+        .map(|mut row| {
+            let pk = row.pk.get();
+            row.you_follow = Some(seen.following.contains(&pk));
+            row.you_requested = Some(seen.requested.contains(&pk));
+            row
+        })
+        .collect();
+    let opened = snapshots::begin(store.conn(), Pk::new(owner), kind, walked.declared_count)
+        .map_err(|e| anyhow!("{e}"))?;
+    snapshots::save_page(&mut store, opened.id, &rows, None).map_err(|e| anyhow!("{e}"))?;
+    snapshots::close(
+        store.conn(),
+        opened.id,
+        snob_core::model::StopReason::Completed,
+    )
+    .map_err(|e| anyhow!("{e}"))
+}
+
 /// What the newest seeded run found: two came and one went of 120
 /// followers, and the 98 followed did not change.
 fn seeded_tick() -> snob_engine::automations::said::Said {
@@ -1471,6 +1516,8 @@ fn seeded_tick() -> snob_engine::automations::said::Said {
         following: Some(list("unchanged", 98, &[], &[])),
         renamed: 0,
         posts: None,
+        limited: Vec::new(),
+        refused_lists: Vec::new(),
     }
 }
 
