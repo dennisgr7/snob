@@ -172,7 +172,7 @@ struct RecordedOpen {
 }
 
 struct ScriptedOpener {
-    reels: HashMap<u64, ReelMeta>,
+    reels: Mutex<HashMap<u64, ReelMeta>>,
     audio_durations: Mutex<HashMap<u64, Duration>>,
     opens: Mutex<Vec<RecordedOpen>>,
     live_videos: Arc<AtomicUsize>,
@@ -183,13 +183,20 @@ struct ScriptedOpener {
 impl ScriptedOpener {
     fn new(reels: impl IntoIterator<Item = (u64, ReelMeta)>) -> Arc<Self> {
         Arc::new(Self {
-            reels: reels.into_iter().collect(),
+            reels: Mutex::new(reels.into_iter().collect()),
             audio_durations: Mutex::new(HashMap::new()),
             opens: Mutex::new(Vec::new()),
             live_videos: Arc::new(AtomicUsize::new(0)),
             live_audios: Arc::new(AtomicUsize::new(0)),
             resize_gate: Mutex::new(None),
         })
+    }
+
+    fn set_meta(&self, reel: u64, meta: ReelMeta) {
+        self.reels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(reel, meta);
     }
 
     fn set_audio_duration(&self, reel: u64, duration: Duration) {
@@ -236,13 +243,16 @@ impl ScriptedOpener {
 
 impl MediaOpener for ScriptedOpener {
     fn meta(&self, reel: u64) -> Option<ReelMeta> {
-        self.reels.get(&reel).copied()
+        self.reels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&reel)
+            .copied()
     }
 
     fn open_pair(&self, req: OpenRequest) -> Result<OpenedPair> {
-        let meta = *self
-            .reels
-            .get(&req.reel)
+        let meta = self
+            .meta(req.reel)
             .ok_or_else(|| anyhow!("missing reel {}", req.reel))?;
         self.opens
             .lock()
@@ -291,9 +301,8 @@ impl MediaOpener for ScriptedOpener {
         decode: (u32, u32),
         when: When,
     ) -> Result<OpenedVideo> {
-        let meta = *self
-            .reels
-            .get(&reel)
+        let meta = self
+            .meta(reel)
             .ok_or_else(|| anyhow!("missing reel {reel}"))?;
         self.opens
             .lock()
@@ -327,9 +336,8 @@ impl MediaOpener for ScriptedOpener {
     }
 
     fn open_audio(&self, reel: u64, from: u64, rate: u32) -> Result<AudioStream> {
-        let meta = *self
-            .reels
-            .get(&reel)
+        let meta = self
+            .meta(reel)
             .ok_or_else(|| anyhow!("missing reel {reel}"))?;
         self.opens
             .lock()
@@ -732,6 +740,41 @@ fn resize_keeps_old_frames_until_the_new_videos_first_frame_arrives() {
     assert!(
         !opener.opens().iter().any(|o| o.kind == "audio"),
         "audio stayed untouched across resize"
+    );
+
+    player.shutdown();
+}
+
+#[test]
+fn growing_the_column_upgrades_to_a_larger_source_track() {
+    let sink = SimulatedAudio::new(48_000, Duration::from_millis(15));
+    let opener = ScriptedOpener::new([(1, meta(32, 64, 30, Duration::from_secs(5)))]);
+    let config = Config {
+        column: (32, 64),
+        muted: true,
+        resize_settle: Duration::from_millis(40),
+        ..Config::default()
+    };
+    let (player, mut events) = Player::start(config, opener.clone(), Arc::new(sink));
+    player.play(1, None);
+
+    let _ = wait_frame(&mut events, Duration::from_secs(3), |f| {
+        (f.width, f.height) == (32, 64)
+    })
+    .expect("initial 32x64 frame");
+
+    // A larger DASH track is prepared for the wider column before resize fires.
+    opener.set_meta(1, meta(64, 128, 30, Duration::from_secs(5)));
+    player.resize((64, 128));
+
+    let upgraded = wait_frame(&mut events, Duration::from_secs(2), |f| {
+        (f.width, f.height) == (64, 128)
+    })
+    .expect("growing column must switch to the newly prepared 64x128 track");
+    assert_eq!((upgraded.width, upgraded.height), (64, 128));
+    assert!(
+        !opener.opens().iter().any(|o| o.kind == "audio"),
+        "audio stayed untouched across track upgrade"
     );
 
     player.shutdown();

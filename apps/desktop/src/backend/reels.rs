@@ -42,9 +42,68 @@ pub struct ReelItem {
     pub duration: Option<Duration>,
     pub source_size: Option<(u32, u32)>,
     pub has_audio: bool,
+    pub has_liked: bool,
     pub like_count: Option<u64>,
     pub comment_count: Option<u64>,
     pub counts_disabled: bool,
+}
+
+/// Opaque identifier of a comment on a reel (its comment pk).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CommentId(pub u64);
+
+impl CommentId {
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// One comment or reply shown in the comments panel. Every text field is
+/// already sanitized (`snob_core::model::printable`), and no CDN URL crosses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentItem {
+    pub id: CommentId,
+    pub text: String,
+    pub username: Option<String>,
+    pub is_verified: bool,
+    pub created_at: Option<Epoch>,
+    pub likes: Option<u64>,
+    pub replies: u64,
+    pub edited: bool,
+}
+
+/// A snapshot of loaded comments for one reel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentsPage {
+    pub reel: ReelId,
+    pub count: Option<u64>,
+    pub disabled: bool,
+    pub comments: Vec<CommentItem>,
+    pub ended: bool,
+}
+
+/// Loaded replies for one top-level comment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepliesPage {
+    pub comment: CommentId,
+    pub replies: Vec<CommentItem>,
+    pub more: bool,
+}
+
+/// What Instagram answered after a like or unlike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Liked {
+    pub id: ReelId,
+    pub liked: bool,
+}
+
+/// Outcome of saving a reel into a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Saved {
+    /// Saved as `name` in the chosen folder.
+    Saved { name: String, said: Option<String> },
+    /// Already present in the folder; nothing was overwritten.
+    AlreadySaved { name: String },
 }
 
 /// A feed update returned by entering or paging the Reels feed.
@@ -112,6 +171,27 @@ pub trait Reels: Send + Sync + 'static {
 
     /// Reports one play start for `id` (once per time it became current).
     fn played(&self, id: ReelId, start: PlayStart) -> Answer<Result<(), ReelsError>>;
+
+    /// Sends one like or unlike for `id` on a task of its own (leaving the
+    /// screen does not abandon an in-flight like).
+    fn like(&self, id: ReelId, wanted: bool) -> Answer<Result<Liked, ReelsError>>;
+
+    /// Opens the first page of comments for `id`.
+    fn comments(&self, id: ReelId) -> Answer<Result<CommentsPage, ReelsError>>;
+
+    /// Fetches the next page of comments for `id` when scrolled near index `at`.
+    /// Returns `Ok(None)` when no more page is needed or available.
+    fn more_comments(
+        &self,
+        id: ReelId,
+        at: usize,
+    ) -> Answer<Result<Option<CommentsPage>, ReelsError>>;
+
+    /// Loads replies for `comment` on reel `id`.
+    fn replies(&self, id: ReelId, comment: CommentId) -> Answer<Result<RepliesPage, ReelsError>>;
+
+    /// Saves `id` into `folder`, never overwriting an existing file.
+    fn save(&self, id: ReelId, folder: PathBuf) -> Answer<Result<Saved, ReelsError>>;
 
     /// Stops the visit, cancels in-flight work, and clears every scratch file.
     fn leave(&self);

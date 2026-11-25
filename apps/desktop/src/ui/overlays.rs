@@ -61,6 +61,20 @@ pub fn render(
                 .into_any_element(),
         );
     }
+    if shell.reels_share_is_open() {
+        over.push(
+            div()
+                .id("reels-share-backdrop")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|shell, _, window, cx| shell.reels_close_share(window, cx)),
+                )
+                .into_any_element(),
+        );
+    }
     over.extend(question(shell, look, cx));
     over.extend(scan_question(shell, look, cx));
     over.extend(about(shell, look, cx));

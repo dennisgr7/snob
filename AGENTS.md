@@ -50,10 +50,10 @@ Chromium-based browser installed on the machine, on a profile of its own.
   changing an action means reviewing all three fronts before it lands.
 - **Exceptions are written here, with a reason.** A front leaves an action out
   only when this file says so. Current exceptions:
-  - The app offers no write. No follow or unfollow ("The write regime");
-    and no reel's like yet, which the command line and MCP offer (`snob
-    like`, `snob_like`): the engine's half for a press in the app
-    (`like::Heart`, `like::send`) waits for its Reels screen.
+  - The app offers no follow or unfollow ("The write regime"). Its one write
+    is a reel's like (and taking it back) in the Reels section (`like::Heart`,
+    `like::send`), which the command line and MCP also offer (`snob like`,
+    `snob_like`).
   - **The Reels section is the app's alone** (the engine's `reels/`): the
     feed, the report of each play start and the reels each page names as
     shown, a reel's comments as `/reels/` reads them, and a reel of the feed
@@ -65,8 +65,9 @@ Chromium-based browser installed on the machine, on a profile of its own.
     reels`), its comments through the REST reads, save it as any post (`snob
     post -d`, `snob_post_download`) and like it (`snob like`, `snob_like`).
     The desktop app's Reels screen walks the feed, plays/pauses/mutes video,
-    reports play starts, and names shown reels on each page; liking, comments,
-    and saving a reel from the feed are not wired into the app yet.
+    reports play starts, names shown reels on each page, likes and unlikes
+    reels, reads comments and reply threads, copies a reel's link, and saves
+    a reel into Downloads or a chosen folder.
   - MCP never offers `login`: signing in is the person's, in snob's own
     browser window or with a session they paste.
   - MCP never offers `import dyi`: its argument is a path, and an agent never
@@ -80,20 +81,24 @@ Chromium-based browser installed on the machine, on a profile of its own.
   - The app alone suggests names as one is typed (`Backend::known_accounts`,
     on `snob_engine::cache::known_named`, read from the account's database,
     nothing sent): the command line and MCP take a name as written.
-  - The app alone copies a username, a profile's link or ID, or the
-    usernames of the rows chosen in a list, and shows "About this account",
-    whose rows the engine does not read yet; a view alone (the terminal
-    list's `w`, the app's profile menu) opens a profile in the system's
-    browser. None is an action of the engine and none sends anything: the
-    command line prints the username and pk (the link too in its table, md
-    and xlsx outputs), and MCP answers the username and pk.
+  - The app alone copies a username, a profile's link or ID, a reel's link
+    (`https://www.instagram.com/reel/<code>/`, built locally by
+    `system::reel_address` with nothing sent), or the usernames of the rows
+    chosen in a list, and shows "About this account", whose rows the engine
+    does not read yet; a view alone (the terminal list's `w`, the app's
+    profile menu) opens a profile in the system's browser. None is an action
+    of the engine and none sends anything: the command line prints the
+    username and pk (the link too in its table, md and xlsx outputs), and MCP
+    answers the username and pk.
   - The app's profile page has no reels tab yet, so it shows no reel's
     plays and no video's views: `snob posts --tab reels` and `snob_posts`
     with `tab` read them.
-  - The app opens no post, so it shows no comment, and no comment's
-    `edited`, nor a post's likers: `snob post` and `snob_post` read the
-    comments, `snob likers` and `snob_post_likers` the likers. A post's
-    `ai_label` it shows on the post's row of a profile's page ("AI info").
+  - The app opens no post, so it shows no post's comments, and no post
+    comment's `edited`, nor a post's likers (a reel's comments in the Reels
+    section are read as `/reels/` reads them, with `edited` shown): `snob
+    post` and `snob_post` read a post's comments, `snob likers` and
+    `snob_post_likers` the likers. A post's `ai_label` it shows on the post's
+    row of a profile's page ("AI info").
   - The app opens no story and no highlight, so it saves none, a story's
     video at its best included: its viewer for them is not built yet, and a
     profile's page shows only that a story is up and the highlights' covers
@@ -124,7 +129,7 @@ Each is enforced by code or a test, never by convention alone.
 
 | Rule | Enforced by |
 |---|---|
-| **Three writes, ever: follow, unfollow, and a reel's like (with taking it back).** No block, remove-follower, comment, a comment's like, a post's like, save, message, share. **A like goes out only on a person's act: a typed `snob like`, an agent's call behind `--allow-writes` and its yes, or a press in the app's Reels section once it offers one; never from an automation, the monitor, a webhook or a schedule.** A like names a reel: an item whose `product_type` is `clips`. | `snob_ig::graphql::Mutation` has four variants (`Follow`, `Unfollow`, `LikeReel`, `UnlikeReel`) and no wildcard arm in its matches, so a fifth is a compile error; `the_only_mutations_are_the_four_that_carry_the_three_writes` pins `Mutation::ALL`. `crates/snob-ig/src/client/write.rs` is the only file that writes; each write takes a `Mutation`, never a path. The allowlist admits the like and the unlike only in their recorded form, compared whole (`allowlist::like_variables_hold`; `the_apps_own_like_and_unlike_are_refused_under_any_number`, `a_like_shaped_otherwise_is_refused`). A like is refused before it is sent unless its item is a reel: `like::refuse_ahead` refuses, sending nothing, a link that cannot be a reel's (a `/p/`, `/tv/` or story address, a malformed code), and `like::is_a_reel` an item whose `product_type` is not `clips`, read after its page and before the like is armed (`a_post_link_is_refused_and_nothing_is_sent`, `an_item_that_is_not_a_reel_is_refused_before_the_like_is_armed`). `crates/snob-core/tests/layers.rs` keeps `like` named by no other part of the engine. Agents' likes count in `mcp_acts`. |
+| **Three writes, ever: follow, unfollow, and a reel's like (with taking it back).** No block, remove-follower, comment, a comment's like, a post's like, save, message, share. **A like goes out only on a person's act: a typed `snob like`, an agent's call behind `--allow-writes` and its yes, or a press in the app's Reels section; never from an automation, the monitor, a webhook or a schedule.** A like names a reel: an item whose `product_type` is `clips`. | `snob_ig::graphql::Mutation` has four variants (`Follow`, `Unfollow`, `LikeReel`, `UnlikeReel`) and no wildcard arm in its matches, so a fifth is a compile error; `the_only_mutations_are_the_four_that_carry_the_three_writes` pins `Mutation::ALL`. `crates/snob-ig/src/client/write.rs` is the only file that writes; each write takes a `Mutation`, never a path. The allowlist admits the like and the unlike only in their recorded form, compared whole (`allowlist::like_variables_hold`; `the_apps_own_like_and_unlike_are_refused_under_any_number`, `a_like_shaped_otherwise_is_refused`). A like is refused before it is sent unless its item is a reel: `like::refuse_ahead` refuses, sending nothing, a link that cannot be a reel's (a `/p/`, `/tv/` or story address, a malformed code), and `like::is_a_reel` an item whose `product_type` is not `clips`, read after its page and before the like is armed (`a_post_link_is_refused_and_nothing_is_sent`, `an_item_that_is_not_a_reel_is_refused_before_the_like_is_armed`). `crates/snob-core/tests/layers.rs` keeps `like` named by no other part of the engine. Agents' likes count in `mcp_acts`. |
 | **Nothing ever marks anything as seen but a reel the app's Reels viewer showed**: stories, highlights, posts (a feed's or a profile's video too), the activity feed, threads, comments, search history, time spent, view counts and the event log stay unmarked. A reel the viewer showed is told as instagram.com tells it: one play report per play start (`/video/unified_cvc/`), and the reels made current since the last page in the feed's next page (`seen_reels`). The command line and MCP have no viewer and send neither. | `crates/snob-core/tests/no_seen.rs` fails on any known spelling of such a call in any `.rs` file, but at each opening's one line in its one file (`OPENINGS`: the list and the report in `web.rs`, the like's names and numbers in `graphql.rs`, and its roots in `allowlist.rs`); `snob_ig::allowlist` refuses every call it does not name. `snob_ig::graphql::Report` has one variant (`Play`, `the_one_report_is_a_reels_play`). A report and a page's list of reels shown are built only from a `snob_ig::model::clips::ServedReel`, which only `snob-ig`'s reader of a clips answer mints (compile-fail doc tests in `model/clips.rs`, `a_story_highlight_or_post_video_cannot_be_reported`), and the engine hands one on only as a `reels::ShownReel`, made only when the viewer makes that reel current (`Feed::make_current`; `every_reel_a_page_names_was_made_current_in_the_viewer`). **The app's own feed calls, its navigation to `/reels/` and its play report are refused under any number, as a write is; snob's go out only armed, from the reels tab** (`the_apps_own_clips_pagination_is_refused_under_its_pinned_number`, `the_apps_own_play_report_is_refused`, `a_cold_reels_document_sends_no_clips_call_of_its_own`). The browser's owner lets a page and a report name only reels snob's own pages served on the reels tab's document, a report from its own reel's address, each play id once (`headless::live::Served`). The tab's guard fails every event but snob's armed play report. A source guard keeps the feed and the report out of the command line, MCP and the engine but `reels/` and `browser/` (`the_feed_and_the_report_are_the_apps_alone`). |
 | **The user's own browser is never touched**, its cookie store included. | Login is a window on snob's own profile, a pasted `sessionid`, or `login --remote`, which relays snob's browser; the password reaches snob only as keystrokes relayed there, kept nowhere. Opening a profile in the browser (the terminal list's `w`, the app's "Open in the browser") hands the system's default browser an account's address on instagram.com and nothing else, as any link would, and reads nothing from it; the app refuses any other address (its `system::profile_address` and `opens`, tested). |
 | **A human pace, and a hard stop on the first push-back.** Slower is always acceptable; faster is argued for in the code, next to the number. **The desktop app's Reels section and a reel's like are paced by the person alone, as instagram.com's reels are**: they charge no bucket, count in no sitting and wait for nothing, and stop on the first push-back like everything else. | "Talking to Instagram". `Pacer::clear_for_the_person` checks the cancel and the cooldown and charges nothing; `crates/snob-core/tests/persons_pace.rs` finds it paid only in `ask_page`'s arms of the section's asks, the play report and the like, and before each file of a reel (`reels/fetch.rs`, `reels/save.rs`), and finds `LikeReel` and `UnlikeReel` on no path to the write bucket; `a_like_waits_for_no_write_bucket`. |
@@ -1727,13 +1732,20 @@ its counts and what moved since the scan before, then other accounts'
 newest first, each row opening its profile, a scan going said on its row
 with how far it is and a Stop, and with none how to make the first; search
 is a title until what it shows comes next; reels plays the feed in a fitted
-9:16 video column (`state::reels`, `ui::screens::reels`, `ui::shell::reels`,
-`backend::engine::reels`, `player/`), checking `ffmpeg` upfront before opening
-the feed, starting muted (remembered in `desktop.json`), stepping by keys
-(`j`/`k`, arrows, `PageUp`/`PageDown`, `Space`, `m`) and wheel/touchpad,
+9:16 video column (`state::reels`, `ui::screens::reels`,
+`ui::screens::reels_comments`, `ui::shell::reels`, `backend::engine::reels`,
+`player/`), checking `ffmpeg` upfront before opening the feed, starting muted
+(remembered in `desktop.json`), stepping by keys (`j`/`k`, arrows,
+`PageUp`/`PageDown`, `Space`, `m`, `l`, `c`, `s`) and wheel/touchpad,
 reporting one play start when frame 0 plays visibly, pausing without
-auto-resume on focus loss, hide, sleep, shutdown, rest, or leaving, and
-clearing its scratch directory on exit (like, comments, and share come next);
+auto-resume on focus loss, hide, sleep, shutdown, rest, or leaving, liking
+and unliking with `Heart` coalescing (on its own task so leaving does not
+abandon an in-flight like, disabled in a cooldown), reading comments and
+first-page reply threads in a focus-trapped `SnobComments` side panel with no
+text field, sharing via `reels-share-menu` (copying a clean
+`https://www.instagram.com/reel/<code>/` link via `system::reel_address` and
+saving to Downloads or a chosen folder via `reels::save` without overwriting),
+and clearing its scratch directory on exit;
 automations has an
 introduction shown once an account, a grid of cards with its search (each
 the automation's steps in words and when it runs), an automation's page
@@ -1807,7 +1819,7 @@ its version is the release's ("Release and packaging"). GPUI comes through
   calls what a command calls (`snob_engine::login`, `logout`, `app`,
   `viewer`, `account`, `jobs`, `log`, `browser`, `profile`, `posts`,
   `engine::list`, `cache`, `media`, `files`, `storage`, `automations`,
-  `history`, `reels`, `ffmpeg`, `exit`); **a scan is a job of the `snob` beside the app**
+  `history`, `reels`, `like`, `ffmpeg`, `exit`); **a scan is a job of the `snob` beside the app**
   (`jobs::scan`), its cost the dry run's (`estimate::estimate_for`) and
   what it stored the engine's pair, crossed and filtered there
   (`cross::kept_in`, `Scanned::set`, `tallies`, `people::followed_by`).
@@ -1922,7 +1934,8 @@ its version is the release's ("Release and packaging"). GPUI comes through
   (`IgClient::download_capped`), so the rows of a list looked at, a stored
   one too, can start its browser; only without a browser does a largest
   picture's address cost the by-id request (`profile::picture`). No follow
-  or unfollow is offered: rows chosen are only copied.
+  or unfollow is offered: rows chosen are only copied; the app's one write
+  is a reel's like in the Reels section.
 - **A build without the feature `testing` has no test mode**: no
   `--test-root` or other start flag of a test build, no simulated system,
   no control channel (`src/control.rs`). The harness's privacy suite reads

@@ -32,6 +32,10 @@ struct State {
     /// What a hidden window was asked that would have shown it, kept
     /// instead of done: "minimize", "zoom".
     kept_hidden: Vec<&'static str>,
+    /// Override for [`System::downloads`]; `None` uses the default test folder.
+    downloads: Option<Option<PathBuf>>,
+    /// Folder returned by [`System::choose_folder`] when set.
+    chosen_folder: Option<PathBuf>,
 }
 
 /// The simulated system. Clones are the same system.
@@ -242,13 +246,17 @@ impl System for Simulated {
 
     // A folder of the test's, never the person's.
     fn downloads(&self) -> Option<PathBuf> {
-        Some(std::env::temp_dir().join("snob-test-downloads"))
+        match &self.state().downloads {
+            Some(overridden) => overridden.clone(),
+            None => Some(std::env::temp_dir().join("snob-test-downloads")),
+        }
     }
 
-    // The person always cancels: no dialog is shown in a test.
+    // The person cancels unless the test set a chosen folder: no dialog is shown.
     fn choose_folder(&self, _: &mut App) -> tokio::sync::oneshot::Receiver<Option<PathBuf>> {
+        let chosen = self.state().chosen_folder.clone();
         let (answer, answered) = tokio::sync::oneshot::channel();
-        let _ = answer.send(None);
+        let _ = answer.send(chosen);
         answered
     }
 
@@ -314,6 +322,17 @@ impl Simulated {
     /// Fails the active simulated audio output stream.
     pub fn fail_audio_stream(&self) {
         self.audio.fail_stream();
+    }
+
+    /// Overrides the folder returned by [`System::downloads`] (`None` simulates
+    /// a machine without a Downloads folder).
+    pub fn set_downloads(&self, folder: Option<PathBuf>) {
+        self.state().downloads = Some(folder);
+    }
+
+    /// Sets the folder returned by [`System::choose_folder`].
+    pub fn set_chosen_folder(&self, folder: Option<PathBuf>) {
+        self.state().chosen_folder = folder;
     }
 }
 

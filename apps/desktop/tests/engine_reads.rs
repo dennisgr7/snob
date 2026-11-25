@@ -1236,3 +1236,229 @@ fn reels_backend_enters_pages_reports_play_and_clears_scratch_on_leave() {
     let _ = engine.sign_out(Pk::new(world::ME)).blocking_recv().unwrap();
     assert!(!scratch_dir.exists(), "sign_out clears scratch directory");
 }
+
+#[test]
+fn reels_backend_likes_reads_comments_replies_and_saves_without_overwriting() {
+    use snob_desktop::backend::reels::{Liked, ReelsError, Saved};
+    use snob_fake_ig::clips::{COMMENTS_ON_A_REEL, REPLIES_IN_A_THREAD, reel_pk};
+
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("reels-a4") else {
+        return;
+    };
+    let engine = engine.still_reels();
+    let reels = engine.reels();
+
+    let first = reels.enter().blocking_recv().unwrap().expect("enter reels");
+    let id0 = first.items[0].id;
+    assert_eq!(id0.get(), reel_pk(0));
+    let _ = reels
+        .make_current(0)
+        .blocking_recv()
+        .unwrap()
+        .expect("make_current 0");
+
+    // Like and unlike flow through snob_engine::like on the fake Instagram.
+    let before_likes = fake().world.likes().len();
+    let liked = reels
+        .like(id0, true)
+        .blocking_recv()
+        .unwrap()
+        .expect("like reel");
+    assert_eq!(
+        liked,
+        Liked {
+            id: id0,
+            liked: true
+        }
+    );
+    assert!(fake().world.is_liked(id0.get()));
+    let unliked = reels
+        .like(id0, false)
+        .blocking_recv()
+        .unwrap()
+        .expect("unlike reel");
+    assert_eq!(
+        unliked,
+        Liked {
+            id: id0,
+            liked: false,
+        }
+    );
+    assert!(!fake().world.is_liked(id0.get()));
+    assert_eq!(fake().world.likes().len() - before_likes, 2);
+
+    // Comments: first page (10), more pages up to 25, bidi control chars stripped, replies thread.
+    let page1 = reels
+        .comments(id0)
+        .blocking_recv()
+        .unwrap()
+        .expect("comments page 1");
+    assert_eq!(page1.count, Some(COMMENTS_ON_A_REEL as u64));
+    assert!(!page1.disabled);
+    assert_eq!(page1.comments.len(), 10);
+    assert!(!page1.ended);
+    assert!(
+        !page1.comments[1].text.contains('\u{202e}'),
+        "bidi override stripped by printable"
+    );
+
+    let page2 = reels
+        .more_comments(id0, 8)
+        .blocking_recv()
+        .unwrap()
+        .expect("more comments 2")
+        .expect("page 2 arrived");
+    assert_eq!(page2.comments.len(), 20);
+    assert!(!page2.ended);
+
+    let page3 = reels
+        .more_comments(id0, 18)
+        .blocking_recv()
+        .unwrap()
+        .expect("more comments 3")
+        .expect("page 3 arrived");
+    assert_eq!(page3.comments.len(), COMMENTS_ON_A_REEL);
+    assert!(page3.ended);
+
+    let thread = reels
+        .replies(id0, page1.comments[0].id)
+        .blocking_recv()
+        .unwrap()
+        .expect("replies");
+    assert_eq!(thread.replies.len(), REPLIES_IN_A_THREAD);
+    assert!(thread.more);
+
+    // Save into a temp folder: saves once, never overwrites an existing file.
+    if snob_engine::ffmpeg::Ffmpeg::find(None).is_some() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let saved = reels
+            .save(id0, dir.path().to_path_buf())
+            .blocking_recv()
+            .unwrap()
+            .expect("first save");
+        let name = match saved {
+            Saved::Saved { name, .. } => name,
+            other => panic!("expected Saved::Saved, got {other:?}"),
+        };
+        let path = dir.path().join(&name);
+        assert!(path.exists(), "saved file exists at {}", path.display());
+        let before_bytes = std::fs::read(&path).unwrap();
+
+        let again = reels
+            .save(id0, dir.path().to_path_buf())
+            .blocking_recv()
+            .unwrap()
+            .expect("second save");
+        assert_eq!(again, Saved::AlreadySaved { name });
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before_bytes,
+            "existing file was not overwritten"
+        );
+    }
+
+    // Push-back on likes surfaces as ReelsError::Paused.
+    fake().world.push_back_on_likes(true);
+    let pushed = reels.like(id0, true).blocking_recv().unwrap();
+    fake().world.push_back_on_likes(false);
+    assert!(matches!(pushed, Err(ReelsError::Paused(_))), "{pushed:?}");
+    reels.leave();
+}
+
+#[test]
+fn concurrent_prepare_calls_share_one_fetcher_and_keep_active_files() {
+    use snob_fake_ig::clips::reel_pk;
+
+    let Some((_alone, root, _sandbox, engine)) = signed_in_as_me("reels-concurrent-prepare") else {
+        return;
+    };
+    let engine = engine.still_reels();
+    let reels = engine.reels();
+    let scratch_dir = snob_store::paths::AppPaths::rooted_at(root.path())
+        .stories_root()
+        .join(format!("reels-{}", std::process::id()));
+
+    let first = reels.enter().blocking_recv().unwrap().expect("enter reels");
+    assert!(first.items.len() >= 2);
+    let _ = reels
+        .make_current(0)
+        .blocking_recv()
+        .unwrap()
+        .expect("make_current 0");
+
+    // Fire two prepare calls concurrently (as preprepare_next_reel + user step do).
+    let p0 = reels.prepare(0, (540, 960));
+    let p1 = reels.prepare(1, (540, 960));
+    let _ = p0.blocking_recv().unwrap().expect("prepare 0");
+    let _ = p1.blocking_recv().unwrap().expect("prepare 1");
+
+    let entries: Vec<String> = std::fs::read_dir(&scratch_dir)
+        .expect("scratch dir exists")
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    let pk0 = reel_pk(0).to_string();
+    let pk1 = reel_pk(1).to_string();
+    assert!(
+        entries
+            .iter()
+            .any(|n| n.starts_with(&pk0) && n.contains("-video-")),
+        "reel 0 video file must remain in scratch after concurrent prepare: {entries:?}"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|n| n.starts_with(&pk1) && n.contains("-video-")),
+        "reel 1 video file must remain in scratch after concurrent prepare: {entries:?}"
+    );
+    reels.leave();
+}
+
+#[test]
+fn make_current_records_shown_synchronously_before_played_is_dispatched() {
+    use snob_desktop::backend::reels::PlayStart;
+
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("reels-sync-shown") else {
+        return;
+    };
+    let engine = engine.still_reels();
+    let reels = engine.reels();
+
+    let first = reels.enter().blocking_recv().unwrap().expect("enter reels");
+    let page = reels
+        .make_current(0)
+        .blocking_recv()
+        .unwrap()
+        .expect("make_current 0")
+        .expect("second page loaded");
+    assert!(page.items.len() >= 10, "expected >= 10 reels loaded");
+    let _ = first;
+
+    let before_reports = fake().world.play_reports().len();
+    let start = PlayStart {
+        muted: true,
+        start_ms: 0,
+        played_ms: 0,
+    };
+    // Dispatch make_current(i) and played(id_i) back-to-back across several
+    // reels without waiting between them; every reel must send its play report
+    // even when the 2-thread runtime runs played() in parallel with make_current().
+    let mut pending_mc = Vec::new();
+    let mut pending_pl = Vec::new();
+    for (idx, item) in page.items.iter().enumerate().take(12).skip(1) {
+        pending_mc.push(reels.make_current(idx));
+        pending_pl.push(reels.played(item.id, start));
+    }
+    for pl in pending_pl {
+        pl.blocking_recv().unwrap().expect("played");
+    }
+    for mc in pending_mc {
+        let _ = mc.blocking_recv().unwrap().expect("make_current");
+    }
+    let sent = fake().world.play_reports().len() - before_reports;
+    assert_eq!(
+        sent, 11,
+        "every played() dispatched right after make_current() must send a play report"
+    );
+    reels.leave();
+}

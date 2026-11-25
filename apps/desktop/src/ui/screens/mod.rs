@@ -23,6 +23,7 @@ mod paste;
 pub mod people;
 pub mod profile;
 mod reels;
+mod reels_comments;
 pub mod scanning;
 pub mod settings;
 mod splash;

@@ -16,7 +16,9 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::clock::{AudioSink, WallClock};
 use super::fit_decode_size;
-use super::read::{AudioReader, DecodedFrame, MediaOpener, OpenRequest, Pair, VideoReader};
+use super::read::{
+    AudioReader, DecodedFrame, MediaOpener, OpenRequest, Pair, ReelMeta, VideoReader,
+};
 use crate::system::audio::{Audio, Output, StreamInfo};
 
 /// Lead before a frame's exact timestamp for the channel hop and next
@@ -233,6 +235,7 @@ impl ReapItem {
 
 struct PendingResize {
     reel: u64,
+    meta: ReelMeta,
     decode: (u32, u32),
     video: Option<VideoReader>,
     ready_rx: Option<Receiver<anyhow::Result<VideoReader>>>,
@@ -581,7 +584,8 @@ impl Pacer {
     }
 
     fn fits(&self, pair: &Pair) -> bool {
-        let want_size = fit_decode_size(self.column, (pair.meta.width, pair.meta.height));
+        let meta = self.opener.meta(pair.reel).unwrap_or(pair.meta);
+        let want_size = fit_decode_size(self.column, (meta.width, meta.height));
         let rate_ok = match self.current_rate() {
             Some(rate) => pair.audio_rate() == Some(rate),
             None => pair.audio.is_none(),
@@ -1105,7 +1109,8 @@ impl Pacer {
         let Some(cur) = self.cur.as_ref() else {
             return;
         };
-        let want = fit_decode_size(self.column, (cur.meta.width, cur.meta.height));
+        let meta = self.opener.meta(cur.reel).unwrap_or(cur.meta);
+        let want = fit_decode_size(self.column, (meta.width, meta.height));
         if cur.decode_size() == want {
             return;
         }
@@ -1114,11 +1119,11 @@ impl Pacer {
         } else {
             cur.audio_start
         };
-        let dur = cur.meta.duration.as_secs_f64();
+        let dur = meta.duration.as_secs_f64();
         if dur > 0.0 && target_secs >= dur - 0.1 {
             return;
         }
-        let start_frame = (target_secs * cur.meta.rate.per_second()).floor().max(0.0) as u64;
+        let start_frame = (target_secs * meta.rate.per_second()).floor().max(0.0) as u64;
         let reel = cur.reel;
         self.cancel_resize();
 
@@ -1137,6 +1142,7 @@ impl Pacer {
             .ok();
         self.resize = Some(PendingResize {
             reel,
+            meta,
             decode: want,
             video: None,
             ready_rx: Some(rx),
@@ -1174,12 +1180,14 @@ impl Pacer {
                 let resize = self.resize.take().expect("resize present");
                 let new_video = resize.video.expect("video present");
                 let still_matches = self.cur.as_ref().is_some_and(|c| {
+                    let meta = self.opener.meta(c.reel).unwrap_or(c.meta);
                     c.reel == resize.reel
-                        && fit_decode_size(self.column, (c.meta.width, c.meta.height))
-                            == resize.decode
+                        && fit_decode_size(self.column, (meta.width, meta.height)) == resize.decode
                 });
                 if still_matches {
-                    let old_video = self.cur.as_mut().unwrap().replace_video(new_video);
+                    let cur = self.cur.as_mut().unwrap();
+                    cur.meta = resize.meta;
+                    let old_video = cur.replace_video(new_video);
                     self.send_reap(ReapItem::Video(old_video));
                     self.pending = Some(first_frame);
                     self.video_done = false;

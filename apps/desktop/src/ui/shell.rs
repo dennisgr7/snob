@@ -840,6 +840,7 @@ impl Shell {
             .as_ref()
             .map(|menu| menu.focus.clone())
             .or_else(|| self.pages.popup.as_ref().map(|popup| popup.focus.clone()))
+            .or_else(|| self.reels_share_menu_focus())
         else {
             return;
         };
@@ -906,6 +907,7 @@ impl Shell {
         }
         tracing::info!(action = "open_command_palette", "action");
         self.close_the_menu(window, cx);
+        self.reels_close_share_quiet();
         let placeholder = Look::now(cx).tr("palette-placeholder");
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let watching = cx.subscribe_in(
@@ -988,6 +990,9 @@ impl Shell {
     /// first, then the menu.
     pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_none() && self.dismiss_a_page_overlay(window, cx) {
+            return;
+        }
+        if self.palette.is_none() && self.menu.is_none() && self.dismiss_reels_overlay(window, cx) {
             return;
         }
         if self.palette.is_some() {

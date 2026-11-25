@@ -298,7 +298,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 57] = [
+const SCREENS: [&str; 61] = [
     "start",
     "paste",
     "failed",
@@ -352,10 +352,14 @@ const SCREENS: [&str; 57] = [
     "paste-browsers",
     "reels-paused",
     "reels",
+    "reels-comments",
+    "reels-share",
     "reels-end",
     "reels-failed",
     "reels-paused-until",
     "reels-no-ffmpeg",
+    "reels-no-ffmpeg-es",
+    "reels-loading",
 ];
 
 /// The settings' keys.
@@ -1011,9 +1015,31 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until_screen("paste").await?;
             app.click("paste-browser").await?;
         }
+        "reels-loading" => {
+            // Hold the reels feed's first page so the loading spinner and label
+            // stay visible across every look. Kept last in SCREENS so no later
+            // screen waits on the held browser-owner request.
+            stage.close().await?;
+            stage.lab.world.hold_clips(Some(Duration::from_secs(20)));
+            let start = Start {
+                still_reels: true,
+                through_the_browser: true,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.click("rail-reels").await?;
+            app.until_screen("reels").await?;
+            app.until("reels loading", |seen| {
+                node(seen, "reels-loading-label").is_ok()
+            })
+            .await?;
+        }
         "reels-paused" => {
             // Reels entered under reduce_motion + --still-reels: frame 0 held
             // paused with big play glyph and progress bar at 0.
+            stage.close().await?;
+            stage.lab.world.hold_clips(None);
             let start = Start {
                 still_reels: true,
                 through_the_browser: true,
@@ -1040,9 +1066,40 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             })
             .await?;
         }
-        "reels-end" => {
-            // Walk the fake's 47-reel feed to its end screen.
+        "reels-comments" => {
+            // Open the comments side panel beside the playing reel.
             let app = stage.app()?;
+            app.click("reels-comments").await?;
+            app.until("comments panel loaded", |seen| {
+                node(seen, "reels-comments-panel").is_ok() && node(seen, "reels-comment#0").is_ok()
+            })
+            .await?;
+        }
+        "reels-share" => {
+            // Close comments and open the share menu anchored to Share.
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("comments closed", |seen| {
+                node(seen, "reels-comments-panel").is_err()
+            })
+            .await?;
+            app.click("reels-share").await?;
+            app.until("share menu open", |seen| {
+                node(seen, "reels-share-menu").is_ok() && node(seen, "reels-copy-link").is_ok()
+            })
+            .await?;
+        }
+        "reels-end" => {
+            // Close share menu if open, then walk the fake's 47-reel feed to its end screen.
+            let app = stage.app()?;
+            let seen = app.look().await?;
+            if node(&seen, "reels-share-menu").is_ok() {
+                app.press("escape").await?;
+                app.until("share menu closed", |seen| {
+                    node(seen, "reels-share-menu").is_err()
+                })
+                .await?;
+            }
             for _ in 0..80 {
                 let seen = app.look().await?;
                 if node(&seen, "reels-end-text").is_ok() {
@@ -1111,7 +1168,28 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("rail-reels").await?;
             app.until_screen("reels").await?;
             app.until("no ffmpeg screen", |seen| {
-                node(seen, "reels-ffmpeg-command").is_ok() && node(seen, "reels-look-again").is_ok()
+                node(seen, "reels-no-ffmpeg-text").is_ok() && node(seen, "reels-look-again").is_ok()
+            })
+            .await?;
+        }
+        "reels-no-ffmpeg-es" => {
+            // Same screen in Spanish: one install command with no English prose.
+            stage.close().await?;
+            let start = Start {
+                still_reels: true,
+                through_the_browser: true,
+                no_ffmpeg: true,
+                locale: Some("es".into()),
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.click("rail-reels").await?;
+            app.until_screen("reels").await?;
+            app.until("no ffmpeg screen in Spanish", |seen| {
+                label(seen, "reels-no-ffmpeg-text").is_ok_and(|said| {
+                    said.contains("Instálalo con") && !said.contains(" or ") // i18n-allow
+                }) && label(seen, "reels-look-again").is_ok_and(|said| said == "Buscar de nuevo") // i18n-allow
             })
             .await?;
         }
@@ -1470,6 +1548,7 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             let _ = look_like(app, USUAL).await;
         }
     }
+    lab.world.hold_clips(None);
     let _ = stage.close().await;
     outcomes
 }
@@ -1497,7 +1576,7 @@ fn acted_on(role: Option<&str>) -> bool {
 /// while it is open, and nothing under it. A list of suggestions or a
 /// select's options is no such thing: **the arrows walk them, not Tab**,
 /// and Tab leaves the field they hang from, which closes them.
-const OVER: [&str; 13] = [
+const OVER: [&str; 15] = [
     "account-menu",
     "sign-out",
     "palette",
@@ -1511,6 +1590,8 @@ const OVER: [&str; 13] = [
     "scan-question",
     "step-dialog",
     "node-menu",
+    "reels-comments-panel",
+    "reels-share-menu",
 ];
 
 /// What is wrong with a screen for somebody who does not see it, does not
@@ -1741,6 +1822,7 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             Err(e) => outcome.failed(format!("{e:#}")),
         });
     }
+    lab.world.hold_clips(None);
     let _ = stage.close().await;
     outcomes
 }

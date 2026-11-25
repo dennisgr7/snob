@@ -185,6 +185,18 @@ pub fn how_to_install() -> &'static str {
     }
 }
 
+/// One shell command that installs ffmpeg on this platform, with no
+/// surrounding English prose so localized UI sentences can interpolate it.
+pub fn install_command() -> &'static str {
+    if cfg!(windows) {
+        "winget install Gyan.FFmpeg"
+    } else if cfg!(target_os = "macos") {
+        "brew install ffmpeg"
+    } else {
+        "apt install ffmpeg"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +214,22 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         let none = std::env::join_paths([empty.path()]).unwrap();
         assert_eq!(on_path(&none), None);
+    }
+
+    #[test]
+    fn install_command_is_one_command_without_english_prose() {
+        let cmd = install_command();
+        assert!(!cmd.is_empty());
+        assert!(cmd.to_ascii_lowercase().contains("ffmpeg"), "{cmd}");
+        assert!(
+            !cmd.contains(" or "),
+            "must not contain English prose: {cmd}"
+        );
+        assert!(!cmd.contains(','), "must be one command: {cmd}");
+        assert!(
+            !cmd.contains('('),
+            "must not contain prose parentheticals: {cmd}"
+        );
     }
 
     #[test]

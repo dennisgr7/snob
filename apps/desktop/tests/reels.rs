@@ -388,9 +388,12 @@ async fn no_ffmpeg_shows_install_command_and_sends_nothing(cx: &mut TestAppConte
     let app = open_reels(cx, backend, Settings::default()).await;
 
     app.in_window(cx, |window, _| {
-        assert_eq!(
-            window.find("reels-ffmpeg-command").label(),
-            Some("winget install Gyan.FFmpeg")
+        let text = window.find("reels-no-ffmpeg-text");
+        assert!(
+            text.label()
+                .is_some_and(|s| s.contains("winget install Gyan.FFmpeg")),
+            "expected install command in {:?}",
+            text.label()
         );
         assert_eq!(window.find("reels-look-again").label(), Some("Look again"));
     });
@@ -406,6 +409,85 @@ async fn no_ffmpeg_shows_install_command_and_sends_nothing(cx: &mut TestAppConte
     app.backend.reels_script().with_ffmpeg();
     app.click(cx, "reels-look-again");
     wait_for_reel_author(&app, cx, "@creator_0").await;
+}
+
+#[gpui_kit::test]
+async fn no_ffmpeg_uses_spec_wording_in_english_and_spanish_with_one_command(
+    cx: &mut TestAppContext,
+) {
+    let command = "winget install Gyan.FFmpeg";
+
+    let backend_en = with_reels(4);
+    backend_en.reels_script().no_ffmpeg(command);
+    let app_en = open_reels(cx, backend_en, Settings::default()).await;
+    app_en.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("reels-no-ffmpeg-text").label(),
+            Some("Reels need ffmpeg to play. Install it with winget install Gyan.FFmpeg, then restart snob."),
+        );
+        assert_eq!(window.find("reels-look-again").label(), Some("Look again"));
+    });
+
+    let backend_es = with_reels(4);
+    backend_es.reels_script().no_ffmpeg(command);
+    let settings_es = Settings {
+        locale: "es".into(),
+        ..Settings::default()
+    };
+    let app_es = open_reels(cx, backend_es, settings_es).await;
+    app_es.in_window(cx, |window, _| {
+        let node = window.find("reels-no-ffmpeg-text");
+        let text = node.label().unwrap_or("");
+        assert_eq!(
+            text,
+            "Los reels necesitan ffmpeg para reproducirse. Instálalo con winget install Gyan.FFmpeg y reinicia snob.", // i18n-allow
+        );
+        assert!(!text.contains(" or "), "no English 'or' in Spanish: {text}");
+        assert_eq!(
+            window.find("reels-look-again").label(),
+            Some("Buscar de nuevo"), // i18n-allow
+        );
+    });
+}
+
+#[gpui_kit::test]
+async fn share_menu_opens_beside_share_without_covering_video_or_actions(cx: &mut TestAppContext) {
+    let backend = with_reels(4);
+    let app = open_reels(cx, backend, Settings::default()).await;
+    wait_for_reel_author(&app, cx, "@creator_0").await;
+
+    app.press(cx, "s");
+    app.until(cx, |window, _| {
+        window.try_find("reels-share-menu").is_some()
+    })
+    .await;
+
+    let overlaps = |a: gpui_kit::Bounds<gpui_kit::Pixels>,
+                    b: gpui_kit::Bounds<gpui_kit::Pixels>| {
+        a.left() < b.right() && a.right() > b.left() && a.top() < b.bottom() && a.bottom() > b.top()
+    };
+
+    app.in_window(cx, |window, _| {
+        let menu = window.find("reels-share-menu").bounds();
+        let share = window.find("reels-share").bounds();
+        assert!(
+            menu.left() >= share.right(),
+            "share menu should open to the right of Share: menu={menu:?}, share={share:?}"
+        );
+        for id in [
+            "reels-video",
+            "reels-play-pause",
+            "reels-like",
+            "reels-comments",
+            "reels-share",
+        ] {
+            let other = window.find(id).bounds();
+            assert!(
+                !overlaps(menu, other),
+                "share menu {menu:?} must not cover {id} {other:?}"
+            );
+        }
+    });
 }
 
 #[gpui_kit::test]
@@ -450,4 +532,331 @@ async fn reel_error_end_of_feed_and_push_back_states(cx: &mut TestAppContext) {
     .await;
     let status = cx.update(|cx| app2.shell.read(cx).status().cloned());
     assert_eq!(status, Some(Status::Paused { until }));
+}
+
+#[gpui_kit::test]
+async fn a_held_key_moves_one_reel_and_likes_once(cx: &mut TestAppContext) {
+    let backend = with_reels(12);
+    let app = open_reels(cx, backend, Settings::default()).await;
+    wait_for_reel_author(&app, cx, "@creator_0").await;
+
+    // One normal press of "j" advances to reel 1; auto-repeated held presses move nothing.
+    app.press(cx, "j");
+    wait_for_reel_author(&app, cx, "@creator_1").await;
+    for _ in 0..4 {
+        app.in_window(cx, |window, cx| {
+            window.dispatch_event(
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: Keystroke::parse("j").unwrap(),
+                    is_held: true,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+        });
+    }
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("reels-author").label(), Some("@creator_1"));
+    });
+
+    // One normal press of "l" likes once; auto-repeated held presses send nothing more.
+    app.press(cx, "l");
+    app.until(cx, |window, _| {
+        window.find("reels-like").checked() == Some(true)
+    })
+    .await;
+    for _ in 0..4 {
+        app.in_window(cx, |window, cx| {
+            window.dispatch_event(
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: Keystroke::parse("l").unwrap(),
+                    is_held: true,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+        });
+    }
+    assert_eq!(app.backend.reels_script().likes_asked().len(), 1);
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("reels-like").checked(), Some(true));
+    });
+}
+
+#[gpui_kit::test]
+async fn like_toggles_by_tab_coalesces_reverts_on_failure_and_disables_on_push_back(
+    cx: &mut TestAppContext,
+) {
+    let backend = with_reels(6);
+    let app = open_reels(cx, backend, Settings::default()).await;
+    wait_for_reel_author(&app, cx, "@creator_0").await;
+    wait_for_play_reports(&app, cx, 1).await;
+
+    // Tab to Like and press Space -> likes without pausing the reel.
+    app.in_window(cx, |window, cx| {
+        for _ in 0..30 {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            if window.find("reels-like").focused() == Some(true) {
+                break;
+            }
+        }
+        assert_eq!(
+            window.find("reels-like").focused(),
+            Some(true),
+            "reels-like is reachable by Tab"
+        );
+        window.press("space", cx);
+    });
+    app.until(cx, |window, _| {
+        window.find("reels-like").checked() == Some(true)
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("reels-play-pause").label(),
+            Some("Pause"),
+            "Space on focused Like button does not pause the reel"
+        );
+    });
+    assert_eq!(app.backend.reels_script().likes_asked().len(), 1);
+    assert!(app.backend.reels_script().likes_asked()[0].1);
+
+    // Wait for the first like to finish settling before testing coalescing.
+    app.until(cx, |_, cx| app.shell.read(cx).announced == "Liked")
+        .await;
+
+    // Coalescing while a like is in flight: press unlike (in flight), then like again.
+    // Only the initial unlike is sent until it answers, then one follow-up like goes.
+    app.backend.reels_script().hold_like(true);
+    app.press(cx, "l"); // wants false (sent)
+    app.press(cx, "l"); // wants true (coalesced while false is in flight)
+    assert_eq!(
+        app.backend.reels_script().likes_asked().len(),
+        2,
+        "at most one like in flight"
+    );
+    app.backend.reels_script().hold_like(false);
+    app.backend.reels_script().release();
+    app.until(cx, |_, _| {
+        app.backend.reels_script().likes_asked().len() == 3
+    })
+    .await;
+    app.until(cx, |_, cx| app.shell.read(cx).announced == "Liked")
+        .await;
+    assert_eq!(
+        app.backend
+            .reels_script()
+            .likes_asked()
+            .into_iter()
+            .map(|(_, w)| w)
+            .collect::<Vec<_>>(),
+        vec![true, false, true]
+    );
+
+    // Failure reverts the heart and announces failure.
+    app.backend
+        .reels_script()
+        .like_fails(Some(ReelsError::Failed("E1".into())));
+    app.press(cx, "l");
+    app.until(cx, |window, cx| {
+        window.find("reels-like").checked() == Some(true)
+            && app.shell.read(cx).announced == "The like did not go through."
+    })
+    .await;
+
+    // Push-back reverts and disables the Like button and updates the band.
+    let until = Epoch::new(1_800_000_000);
+    app.backend
+        .reels_script()
+        .like_fails(Some(ReelsError::Paused(Some(until))));
+    app.press(cx, "l");
+    app.until(cx, |window, _| {
+        window.find("reels-like").disabled() == Some(true)
+    })
+    .await;
+    let status = cx.update(|cx| app.shell.read(cx).status().cloned());
+    assert_eq!(status, Some(Status::Paused { until }));
+}
+
+#[gpui_kit::test]
+async fn comments_panel_opens_expands_replies_isolates_input_and_returns_focus(
+    cx: &mut TestAppContext,
+) {
+    let backend = with_reels(6);
+    let app = open_reels(cx, backend, Settings::default()).await;
+    wait_for_reel_author(&app, cx, "@creator_0").await;
+
+    // Press "c" to open comments.
+    app.press(cx, "c");
+    app.until(cx, |window, _| {
+        window.try_find("reels-comments-panel").is_some()
+            && window.try_find(("reels-comment", 0usize)).is_some()
+    })
+    .await;
+
+    // No text field inside comments (snob never comments).
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("reels-comments-panel").role(),
+            Some(Role::Dialog)
+        );
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|n| n.role() == Some(Role::TextInput)),
+            "comments panel has no text field"
+        );
+    });
+
+    // Pressing Down and End inside comments scrolls them (never moves to reel 1)
+    // and triggers loading the next page of comments.
+    app.press(cx, "down");
+    app.press(cx, "end");
+    app.until(cx, |window, _| {
+        window.try_find(("reels-comment", 10usize)).is_some()
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("reels-author").label(),
+            Some("@creator_0"),
+            "Down/End inside comments did not advance the reel"
+        );
+    });
+
+    // Wheel over the comments panel does not advance the reel either.
+    app.in_window(cx, |window, cx| {
+        let bounds = window.find("reels-comments-panel").bounds();
+        let center = bounds.center();
+        window.dispatch_event(
+            PlatformInput::Scroll(ScrollEvent {
+                position: center,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-80.))),
+                modifiers: Modifiers::default(),
+                touch_phase: TouchPhase::Moved,
+                ..ScrollEvent::default()
+            }),
+            cx,
+        );
+    });
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("reels-author").label(), Some("@creator_0"));
+    });
+
+    // Expand replies on comment 0.
+    app.press(cx, "home");
+    app.in_window(cx, |window, cx| {
+        window.click(("reels-comment-replies", 0usize), cx);
+    });
+    app.until(cx, |window, _| {
+        window.try_find(("reels-reply", 0usize)).is_some()
+    })
+    .await;
+
+    // Escape closes comments and returns focus to the Comments button.
+    app.press(cx, "escape");
+    app.until(cx, |window, _| {
+        window.try_find("reels-comments-panel").is_none()
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("reels-comments").focused(),
+            Some(true),
+            "focus returns to Comments button on close"
+        );
+    });
+
+    // Comments off state renders cleanly on next reel.
+    app.backend.reels_script().comments_disabled(true);
+    app.press(cx, "j");
+    wait_for_reel_author(&app, cx, "@creator_1").await;
+    app.press(cx, "c");
+    app.until(cx, |window, _| {
+        window
+            .try_find("reels-comments-off")
+            .and_then(|n| n.label().map(str::to_string))
+            .as_deref()
+            == Some("Comments are off for this reel.")
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn share_menu_copies_clean_link_saves_and_handles_missing_downloads(cx: &mut TestAppContext) {
+    let backend = with_reels(4);
+    let app = open_reels(cx, backend, Settings::default()).await;
+    wait_for_reel_author(&app, cx, "@creator_0").await;
+
+    // Open share menu with "s" and click Copy link.
+    app.press(cx, "s");
+    app.until(cx, |window, _| {
+        window.try_find("reels-share-menu").is_some()
+    })
+    .await;
+    app.click(cx, "reels-copy-link");
+    app.until(cx, |window, _| {
+        window.try_find("reels-share-menu").is_none()
+    })
+    .await;
+    let copied = app.system.clipboard().expect("link on clipboard");
+    assert!(
+        copied.starts_with("https://www.instagram.com/reel/") && copied.ends_with('/'),
+        "unexpected link: {copied}"
+    );
+    assert!(!copied.contains('?'), "no query params in copied link");
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("reels-share").focused(),
+            Some(true),
+            "focus returns to Share button on close"
+        );
+    });
+
+    // Save to Downloads -> Saved, then second save -> Already in Downloads.
+    app.press(cx, "s");
+    app.until(cx, |window, _| window.try_find("reels-download").is_some())
+        .await;
+    app.click(cx, "reels-download");
+    app.until(cx, |_, cx| {
+        app.shell
+            .read(cx)
+            .announced
+            .starts_with("Saved to Downloads as ")
+    })
+    .await;
+    assert_eq!(app.backend.reels_script().saves_asked().len(), 1);
+
+    app.press(cx, "s");
+    app.until(cx, |window, _| window.try_find("reels-download").is_some())
+        .await;
+    app.click(cx, "reels-download");
+    app.until(cx, |_, cx| {
+        app.shell.read(cx).announced == "Already in Downloads"
+    })
+    .await;
+
+    // When System::downloads() is None, shows reels-no-downloads and offers Choose folder.
+    let chosen = std::env::temp_dir().join("snob-chosen-reels-folder");
+    app.system.set_downloads(None);
+    app.system.set_chosen_folder(Some(chosen.clone()));
+    app.press(cx, "s");
+    app.until(cx, |window, _| window.try_find("reels-download").is_some())
+        .await;
+    app.click(cx, "reels-download");
+    app.until(cx, |window, _| {
+        window.try_find("reels-no-downloads-text").is_some()
+            && window.try_find("reels-choose-folder").is_some()
+    })
+    .await;
+    app.click(cx, "reels-choose-folder");
+    app.until(cx, |_, _| {
+        app.backend
+            .reels_script()
+            .saves_asked()
+            .iter()
+            .any(|(_, dir)| dir == &chosen)
+    })
+    .await;
 }

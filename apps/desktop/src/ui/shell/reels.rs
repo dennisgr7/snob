@@ -3,17 +3,27 @@
 //! reporting play starts, pausing on every focus/visibility/sleep/rest/leave
 //! cause, and clearing scratch on exit.
 
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui_kit::{Context, FocusHandle, RenderImage, Window};
+use gpui_kit::{
+    Bounds, Context, FocusHandle, Pixels, RenderImage, ScrollHandle, Window, point, px,
+};
 
 use super::Shell;
-use crate::backend::reels::{FeedUpdate, ReelId, ReelsError};
+use crate::backend::reels::{
+    CommentId, CommentsPage, FeedUpdate, Liked, ReelId, ReelsError, RepliesPage, Saved,
+};
 use crate::player::{Config, Player, PlayerEvent, fit_column};
 use crate::state::flow::Screen;
-use crate::state::reels::{KeyAction, PauseCause, Phase, ReelStatus, ReelsState, Step, WheelDelta};
+use crate::state::reels::{
+    KeyAction, LikeOutcome, PauseCause, Phase, ReelStatus, ReelsState, Step, WheelDelta,
+};
 use crate::state::status::Status;
+use crate::ui::frame::clock;
 use crate::ui::look::Look;
 
 /// How long a resized column must settle before asking the backend for a
@@ -24,6 +34,15 @@ const RESIZE_SETTLE: Duration = Duration::from_millis(500);
 pub(crate) struct ReelsPage {
     pub state: ReelsState,
     pub focus: FocusHandle,
+    pub like_button: FocusHandle,
+    pub comments_button: FocusHandle,
+    pub share_button: FocusHandle,
+    pub share_drawn: Rc<Cell<Bounds<Pixels>>>,
+    pub share_menu_focus: FocusHandle,
+    pub share_menu_since: Option<Instant>,
+    pub comments_focus: FocusHandle,
+    pub comments_close: FocusHandle,
+    pub comments_scroll: ScrollHandle,
     pub frame: Option<Arc<RenderImage>>,
     pub frame_reel: Option<ReelId>,
     /// Last fitted 9:16 column size in whole even physical pixels.
@@ -55,6 +74,15 @@ impl ReelsPage {
         Self {
             state,
             focus: cx.focus_handle(),
+            like_button: cx.focus_handle(),
+            comments_button: cx.focus_handle(),
+            share_button: cx.focus_handle(),
+            share_drawn: Rc::new(Cell::new(Bounds::default())),
+            share_menu_focus: cx.focus_handle(),
+            share_menu_since: None,
+            comments_focus: cx.focus_handle(),
+            comments_close: cx.focus_handle(),
+            comments_scroll: ScrollHandle::new(),
             frame: None,
             frame_reel: None,
             column,
@@ -174,9 +202,9 @@ impl Shell {
         };
         let visit = page.visit;
         page.state.on_ffmpeg_checked(checked);
-        if !matches!(page.state.phase, Phase::Loading) {
+        if let Phase::NoFfmpeg { command } = &page.state.phase {
             // No ffmpeg: announce and stop before touching browser or network.
-            let said = Look::now(cx).tr("reels-no-ffmpeg");
+            let said = Look::now(cx).tr_with("reels-no-ffmpeg", &[("command", command.as_str())]);
             self.announce(said, cx);
             cx.notify();
             return;
@@ -212,6 +240,9 @@ impl Shell {
         let config = Config {
             column: page.column,
             muted: page.state.muted,
+            // `reels_column_measured` already debounces `RESIZE_SETTLE` before
+            // re-preparing tracks and notifying the player.
+            resize_settle: Duration::ZERO,
             ..Config::default()
         };
         let (player, mut events) =
@@ -312,9 +343,6 @@ impl Shell {
             return;
         }
         page.column = column;
-        if let Some(player) = &page.player {
-            player.resize(column);
-        }
         page.resize_gen += 1;
         let resize_gen = page.resize_gen;
         let visit = page.visit;
@@ -748,7 +776,7 @@ impl Shell {
         }
     }
 
-    /// Handles a Reels key action (Space, j/k, arrows, PageUp/PageDown, m).
+    /// Handles a Reels key action (Space, j/k, arrows, PageUp/PageDown, m, l, c, s).
     pub(crate) fn reels_key(
         &mut self,
         action: KeyAction,
@@ -760,7 +788,501 @@ impl Shell {
             KeyAction::Previous => self.reels_step(Step::Previous, window, cx),
             KeyAction::TogglePause => self.reels_toggle_pause(window, cx),
             KeyAction::ToggleMute => self.reels_toggle_mute(window, cx),
+            KeyAction::ToggleLike => self.reels_toggle_like(window, cx),
+            KeyAction::ToggleComments => self.reels_toggle_comments(window, cx),
+            KeyAction::OpenShare => self.reels_toggle_share(window, cx),
         }
+    }
+
+    /// Focus handle for the open Reels share menu, so `SnobMenu` arrows walk it.
+    pub(crate) fn reels_share_menu_focus(&self) -> Option<FocusHandle> {
+        self.reels
+            .as_ref()
+            .filter(|page| page.state.share_open)
+            .map(|page| page.share_menu_focus.clone())
+    }
+
+    /// Whether the Reels share menu is open (so overlays renders its backdrop).
+    pub(crate) fn reels_share_is_open(&self) -> bool {
+        self.reels
+            .as_ref()
+            .is_some_and(|page| page.state.share_open)
+    }
+
+    /// Closes the share menu without moving focus (e.g. when the command palette opens).
+    pub(crate) fn reels_close_share_quiet(&mut self) {
+        if let Some(page) = &mut self.reels {
+            page.state.close_share();
+            page.share_menu_since = None;
+        }
+    }
+
+    /// Dismisses an open Reels overlay (share menu first, then comments panel),
+    /// returning focus to the button that opened it.
+    pub(crate) fn dismiss_reels_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.reels_share_is_open() {
+            self.reels_close_share(window, cx);
+            return true;
+        }
+        if self
+            .reels
+            .as_ref()
+            .is_some_and(|page| page.state.comments.open)
+        {
+            self.reels_close_comments(window, cx);
+            return true;
+        }
+        false
+    }
+
+    /// Likes or takes back the like on the current reel, coalescing presses
+    /// while one request is in flight.
+    pub(crate) fn reels_toggle_like(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        if !page.state.can_like() {
+            return;
+        }
+        let visit = page.visit;
+        let send = page.state.press_like();
+        tracing::info!(action = "reels_toggle_like", "action");
+        if let Some((id, wanted)) = send {
+            self.dispatch_reel_like(visit, id, wanted, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn dispatch_reel_like(
+        &mut self,
+        visit: u64,
+        id: ReelId,
+        wanted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let liking = self.backend.reels().like(id, wanted);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = liking
+                .await
+                .unwrap_or_else(|_| Err(ReelsError::Failed(String::new())));
+            this.update_in(cx, |this, window, cx| {
+                this.on_reel_liked(visit, id, result, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn on_reel_liked(
+        &mut self,
+        visit: u64,
+        id: ReelId,
+        result: Result<Liked, ReelsError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        if page.visit != visit {
+            return;
+        }
+        match page.state.on_liked(id, result) {
+            LikeOutcome::Settled { liked, next } => {
+                if let Some(next_wanted) = next {
+                    self.dispatch_reel_like(visit, id, next_wanted, window, cx);
+                } else {
+                    let key = if liked {
+                        "reels-liked"
+                    } else {
+                        "reels-unliked"
+                    };
+                    let said = Look::now(cx).tr(key);
+                    self.announce(said, cx);
+                }
+            }
+            LikeOutcome::Paused(until) => {
+                let look = Look::now(cx).clone();
+                if let Some(at) = until {
+                    self.say(Status::Paused { until: at }, cx);
+                    self.announce(
+                        look.tr_with("reels-paused-until", &[("time", &clock(at))]),
+                        cx,
+                    );
+                } else {
+                    self.announce(look.tr("reels-paused"), cx);
+                }
+            }
+            LikeOutcome::Failed => {
+                let said = Look::now(cx).tr("reels-like-failed");
+                self.announce(said, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Opens or closes the comments panel beside the current reel.
+    pub(crate) fn reels_toggle_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        let was_open = page.state.comments.open;
+        let fetch_id = page.state.toggle_comments();
+        let now_open = page.state.comments.open;
+        let visit = page.visit;
+        if now_open {
+            page.share_menu_since = None;
+            page.comments_scroll.set_offset(point(px(0.), px(0.)));
+            let close_focus = page.comments_close.clone();
+            window.focus(&close_focus, cx);
+            tracing::info!(action = "reels_open_comments", "action");
+        } else if was_open {
+            let back = page.comments_button.clone();
+            window.focus(&back, cx);
+            tracing::info!(action = "reels_close_comments", "action");
+        }
+        if let Some(id) = fetch_id {
+            let loading = self.backend.reels().comments(id);
+            cx.spawn_in(window, async move |this, cx| {
+                let result = loading
+                    .await
+                    .unwrap_or_else(|_| Err(ReelsError::Failed(String::new())));
+                this.update_in(cx, |this, _, cx| {
+                    this.on_reel_comments(visit, id, result, cx);
+                })
+                .ok();
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Closes the comments panel and returns focus to the Comments button.
+    pub(crate) fn reels_close_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        if page.state.close_comments() {
+            let back = page.comments_button.clone();
+            window.focus(&back, cx);
+            cx.notify();
+        }
+    }
+
+    fn on_reel_comments(
+        &mut self,
+        visit: u64,
+        id: ReelId,
+        result: Result<CommentsPage, ReelsError>,
+        cx: &mut Context<Self>,
+    ) {
+        let pause_notice = match &result {
+            Err(ReelsError::Paused(Some(until))) => Some(*until),
+            _ => None,
+        };
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        if page.visit != visit {
+            return;
+        }
+        page.state.on_comments_loaded(id, result);
+        if let Some(until) = pause_notice {
+            self.say(Status::Paused { until }, cx);
+        }
+        cx.notify();
+    }
+
+    /// Checks whether the comments scroll offset is near the bottom of the
+    /// loaded list and fetches the next page if so.
+    pub(crate) fn reels_comments_check_more(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = &self.reels else {
+            return;
+        };
+        if !page.state.comments.open || page.state.comments.comments.is_empty() {
+            return;
+        }
+        let max_y = f32::from(page.comments_scroll.max_offset().y);
+        let cur_y = -f32::from(page.comments_scroll.offset().y);
+        let near_end = max_y <= 0.0 || cur_y >= (max_y - 240.0);
+        if !near_end {
+            return;
+        }
+        let at = page.state.comments.comments.len().saturating_sub(1);
+        self.reels_comments_nearing(at, window, cx);
+    }
+
+    /// Requests the next comments page when scrolled near comment index `at`.
+    pub(crate) fn reels_comments_nearing(
+        &mut self,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        let visit = page.visit;
+        let Some((id, at)) = page.state.request_more_comments(at) else {
+            return;
+        };
+        let loading = self.backend.reels().more_comments(id, at);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = loading.await.unwrap_or(Ok(None));
+            this.update_in(cx, |this, _, cx| {
+                this.on_reel_more_comments(visit, id, result, cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn on_reel_more_comments(
+        &mut self,
+        visit: u64,
+        id: ReelId,
+        result: Result<Option<CommentsPage>, ReelsError>,
+        cx: &mut Context<Self>,
+    ) {
+        let pause_notice = match &result {
+            Err(ReelsError::Paused(Some(until))) => Some(*until),
+            _ => None,
+        };
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        if page.visit != visit {
+            return;
+        }
+        page.state.on_more_comments(id, result);
+        if let Some(until) = pause_notice {
+            self.say(Status::Paused { until }, cx);
+        }
+        cx.notify();
+    }
+
+    /// Expands or collapses replies under `comment`, fetching the thread's
+    /// first page on first open.
+    pub(crate) fn reels_toggle_replies(
+        &mut self,
+        comment: CommentId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        let visit = page.visit;
+        let fetch = page.state.toggle_replies(comment);
+        if let Some((id, cid)) = fetch {
+            let loading = self.backend.reels().replies(id, cid);
+            cx.spawn_in(window, async move |this, cx| {
+                let result = loading
+                    .await
+                    .unwrap_or_else(|_| Err(ReelsError::Failed(String::new())));
+                this.update_in(cx, |this, _, cx| {
+                    this.on_reel_replies(visit, id, cid, result, cx);
+                })
+                .ok();
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    fn on_reel_replies(
+        &mut self,
+        visit: u64,
+        id: ReelId,
+        comment: CommentId,
+        result: Result<RepliesPage, ReelsError>,
+        cx: &mut Context<Self>,
+    ) {
+        let pause_notice = match &result {
+            Err(ReelsError::Paused(Some(until))) => Some(*until),
+            _ => None,
+        };
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        if page.visit != visit {
+            return;
+        }
+        page.state.on_replies_loaded(id, comment, result);
+        if let Some(until) = pause_notice {
+            self.say(Status::Paused { until }, cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens or closes the share menu anchored to the Share button.
+    pub(crate) fn reels_toggle_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        let opened = page.state.toggle_share();
+        if opened {
+            page.share_menu_since = Some(Instant::now());
+            let focus = page.share_menu_focus.clone();
+            window.focus(&focus, cx);
+            tracing::info!(action = "reels_open_share", "action");
+        } else {
+            page.share_menu_since = None;
+            let back = page.share_button.clone();
+            window.focus(&back, cx);
+            tracing::info!(action = "reels_close_share", "action");
+        }
+        cx.notify();
+    }
+
+    /// Closes the share menu and hands focus back to the Share button.
+    pub(crate) fn reels_close_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        if page.state.close_share() {
+            page.share_menu_since = None;
+            let back = page.share_button.clone();
+            window.focus(&back, cx);
+            cx.notify();
+        }
+    }
+
+    /// Copies the current reel's canonical `https://www.instagram.com/reel/<code>/`
+    /// link to the clipboard without sending any network request.
+    pub(crate) fn reels_copy_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let code = self
+            .reels
+            .as_ref()
+            .and_then(|page| page.state.current().map(|item| item.code.clone()));
+        let Some(code) = code else {
+            return;
+        };
+        let Some(url) = crate::system::reel_address(&code) else {
+            return;
+        };
+        tracing::info!(action = "reels_copy_link", "action");
+        self.system.copy(&url, cx);
+        self.reels_close_share(window, cx);
+        let said = Look::now(cx).tr("reels-link-copied");
+        self.announce(said, cx);
+    }
+
+    /// Saves the current reel into the person's Downloads folder, or asks to
+    /// choose a folder when the machine reports none.
+    pub(crate) fn reels_save_to_downloads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = self.system.downloads() else {
+            if let Some(page) = &mut self.reels {
+                page.state.share_no_downloads = true;
+            }
+            let said = Look::now(cx).tr("reels-no-downloads");
+            self.announce(said, cx);
+            cx.notify();
+            return;
+        };
+        self.reels_close_share(window, cx);
+        self.reels_save_into(folder, window, cx);
+    }
+
+    /// Opens the system folder picker and saves the current reel there.
+    pub(crate) fn reels_choose_save_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let choosing = self.system.choose_folder(cx);
+        let visit = self.reels.as_ref().map(|p| p.visit);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Some(folder)) = choosing.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                if this.reels.as_ref().map(|p| p.visit) == visit {
+                    this.reels_close_share(window, cx);
+                    this.reels_save_into(folder, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn reels_save_into(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = &mut self.reels else {
+            return;
+        };
+        let Some(id) = page.state.current_id() else {
+            return;
+        };
+        if page.state.saving {
+            return;
+        }
+        page.state.saving = true;
+        let visit = page.visit;
+        tracing::info!(action = "reels_save", "action");
+        let saving_msg = Look::now(cx).tr("reels-saving");
+        self.announce(saving_msg, cx);
+        let saving = self.backend.reels().save(id, folder);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = saving
+                .await
+                .unwrap_or_else(|_| Err(ReelsError::Failed(String::new())));
+            this.update_in(cx, |this, _, cx| {
+                this.on_reel_saved(visit, result, cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn on_reel_saved(
+        &mut self,
+        visit: u64,
+        result: Result<Saved, ReelsError>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = &mut self.reels
+            && page.visit == visit
+        {
+            page.state.saving = false;
+        }
+        let look = Look::now(cx).clone();
+        match result {
+            Ok(Saved::Saved { name, .. }) => {
+                self.announce(look.tr_with("reels-saved", &[("name", &name)]), cx);
+            }
+            Ok(Saved::AlreadySaved { .. }) => {
+                self.announce(look.tr("reels-already-saved"), cx);
+            }
+            Err(ReelsError::Paused(until)) => {
+                if let Some(page) = &mut self.reels
+                    && page.visit == visit
+                {
+                    page.state.feed_paused = true;
+                    page.state.feed_paused_until = until;
+                }
+                if let Some(at) = until {
+                    self.say(Status::Paused { until: at }, cx);
+                    self.announce(
+                        look.tr_with("reels-paused-until", &[("time", &clock(at))]),
+                        cx,
+                    );
+                } else {
+                    self.announce(look.tr("reels-paused"), cx);
+                }
+            }
+            Err(_) => {
+                self.announce(look.tr("reels-save-failed"), cx);
+            }
+        }
+        cx.notify();
     }
 
     /// Human-readable label for the current reel ("Reel by @user, 1 of 2").

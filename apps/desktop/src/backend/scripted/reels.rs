@@ -3,18 +3,20 @@
 //! records every call so tests can assert exactly what the screen asked.
 //! **Only a `testing` build has it.**
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use snob_core::Epoch;
 use snob_engine::ffmpeg::play::When;
+use snob_ig::shortcode::{MediaPk, code_of};
 use tokio::sync::oneshot;
 
 use crate::backend::reels::{
-    FeedUpdate, PlayStart, Prepared, ReelId, ReelItem, Reels, ReelsError, StillAudio, StillVideo,
-    synthetic_meta,
+    CommentId, CommentItem, CommentsPage, FeedUpdate, Liked, PlayStart, Prepared, ReelId, ReelItem,
+    Reels, ReelsError, RepliesPage, Saved, StillAudio, StillVideo, synthetic_meta,
 };
 use crate::backend::{Answer, answered};
 use crate::player::{AudioStream, MediaOpener, OpenRequest, OpenedPair, OpenedVideo, ReelMeta};
@@ -27,6 +29,11 @@ pub enum ReelsAsked {
     MakeCurrent(usize),
     Prepare(usize, (u32, u32)),
     Played(ReelId, PlayStart),
+    Like(ReelId, bool),
+    Comments(ReelId),
+    MoreComments(ReelId, usize),
+    Replies(ReelId, CommentId),
+    SaveReel(ReelId, PathBuf),
     Leave,
 }
 
@@ -42,6 +49,15 @@ struct State {
     enter_fails: Option<ReelsError>,
     prepare_fails: HashMap<usize, ReelsError>,
     played_fails: Option<ReelsError>,
+    like_fails: Option<ReelsError>,
+    like_unchanged: bool,
+    holding_like: bool,
+    liked: HashMap<u64, bool>,
+    comments_disabled: bool,
+    comments_fails: Option<ReelsError>,
+    comments_revealed: HashMap<u64, usize>,
+    save_outcome: Option<Result<Saved, ReelsError>>,
+    saved: HashSet<(u64, PathBuf)>,
     paused_until: Option<Epoch>,
     holding_enter: bool,
     holding_prepare: bool,
@@ -61,6 +77,15 @@ impl Default for State {
             enter_fails: None,
             prepare_fails: HashMap::new(),
             played_fails: None,
+            like_fails: None,
+            like_unchanged: false,
+            holding_like: false,
+            liked: HashMap::new(),
+            comments_disabled: false,
+            comments_fails: None,
+            comments_revealed: HashMap::new(),
+            save_outcome: None,
+            saved: HashSet::new(),
             paused_until: None,
             holding_enter: false,
             holding_prepare: false,
@@ -78,18 +103,58 @@ pub fn invented(count: usize) -> Vec<ReelItem> {
             let pk = 3_900_000_000_000_000_000 + (n as u64) * 1_000;
             ReelItem {
                 id: ReelId(pk),
-                code: format!("reel{n:04}"),
+                code: code_of(MediaPk::new(pk)),
                 author: format!("creator_{n}"),
                 caption: Some(format!("Invented reel number {}", n + 1)),
                 duration: Some(Duration::from_secs(10)),
                 source_size: Some((1080, 1920)),
                 has_audio: true,
+                has_liked: false,
                 like_count: Some(120 + n as u64 * 13),
-                comment_count: Some(4 + n as u64),
+                comment_count: Some(25),
                 counts_disabled: false,
             }
         })
         .collect()
+}
+
+/// Deterministic invented comments for one reel (25 total, matching fake IG).
+fn invented_comments(reel: ReelId) -> Vec<CommentItem> {
+    let base = 18_000_000_000_000_000 + (reel.get() % 10_000) * 100;
+    let base_time = 1_760_000_000i64;
+    (0..25u64)
+        .map(|i| CommentItem {
+            id: CommentId(base + i + 1),
+            text: format!("Invented comment number {}", i + 1),
+            username: Some(format!("commenter_{i}")),
+            is_verified: i == 0,
+            created_at: Some(Epoch::new(base_time - (i as i64) * 3600)),
+            likes: Some(i * 3 + 1),
+            replies: if i % 4 == 0 { 3 } else { 0 },
+            edited: i == 2,
+        })
+        .collect()
+}
+
+/// Deterministic invented replies for one top-level comment.
+fn invented_replies(comment: CommentId) -> RepliesPage {
+    let replies = (0..3u64)
+        .map(|i| CommentItem {
+            id: CommentId(comment.get() * 10 + i + 1),
+            text: format!("Reply number {}", i + 1),
+            username: Some(format!("replier_{i}")),
+            is_verified: false,
+            created_at: Some(Epoch::new(1_760_000_000 - (i as i64 + 1) * 600)),
+            likes: Some(i + 1),
+            replies: 0,
+            edited: false,
+        })
+        .collect();
+    RepliesPage {
+        comment,
+        replies,
+        more: comment.get().is_multiple_of(2),
+    }
 }
 
 /// Scripted implementation of [`Reels`]. Clones share the same state.
@@ -149,10 +214,70 @@ impl ScriptedReels {
         self
     }
 
-    /// Makes the feed push back with `Paused(Some(until))` on enter/page.
+    /// Makes `like(..)` fail with `err`.
+    pub fn like_fails(&self, err: Option<ReelsError>) -> &Self {
+        self.state().like_fails = err;
+        self
+    }
+
+    /// Makes `like(..)` answer with the opposite of what was asked (unchanged).
+    pub fn like_unchanged(&self, unchanged: bool) -> &Self {
+        self.state().like_unchanged = unchanged;
+        self
+    }
+
+    /// Holds `like(..)` answers until [`Self::release`].
+    pub fn hold_like(&self, hold: bool) -> &Self {
+        self.state().holding_like = hold;
+        self
+    }
+
+    /// Marks comments as disabled on scripted reels.
+    pub fn comments_disabled(&self, disabled: bool) -> &Self {
+        self.state().comments_disabled = disabled;
+        self
+    }
+
+    /// Makes `comments(..)` fail with `err`.
+    pub fn comments_fails(&self, err: Option<ReelsError>) -> &Self {
+        self.state().comments_fails = err;
+        self
+    }
+
+    /// Overrides the outcome of `save(..)`.
+    pub fn save_outcome(&self, outcome: Option<Result<Saved, ReelsError>>) -> &Self {
+        self.state().save_outcome = outcome;
+        self
+    }
+
+    /// Makes the feed push back with `Paused(Some(until))` on enter/page/actions.
     pub fn paused_until(&self, until: Option<Epoch>) -> &Self {
         self.state().paused_until = until;
         self
+    }
+
+    /// Every `Like` call asked so far.
+    pub fn likes_asked(&self) -> Vec<(ReelId, bool)> {
+        self.state()
+            .asked
+            .iter()
+            .filter_map(|a| match a {
+                ReelsAsked::Like(id, wanted) => Some((*id, *wanted)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Every `SaveReel` call asked so far.
+    pub fn saves_asked(&self) -> Vec<(ReelId, PathBuf)> {
+        self.state()
+            .asked
+            .iter()
+            .filter_map(|a| match a {
+                ReelsAsked::SaveReel(id, folder) => Some((*id, folder.clone())),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Holds `enter()` answers until [`Self::release`].
@@ -358,10 +483,136 @@ impl Reels for ScriptedReels {
         answered(Ok(()))
     }
 
+    fn like(&self, id: ReelId, wanted: bool) -> Answer<Result<Liked, ReelsError>> {
+        let (tx, rx) = oneshot::channel();
+        let this = self.clone();
+        let produce = move || {
+            let mut s = this.state();
+            if let Some(err) = s.like_fails.clone() {
+                let _ = tx.send(Err(err));
+                return;
+            }
+            if let Some(until) = s.paused_until {
+                let _ = tx.send(Err(ReelsError::Paused(Some(until))));
+                return;
+            }
+            let current = s.liked.get(&id.get()).copied().unwrap_or(false);
+            let answered_liked = if s.like_unchanged { current } else { wanted };
+            s.liked.insert(id.get(), answered_liked);
+            let _ = tx.send(Ok(Liked {
+                id,
+                liked: answered_liked,
+            }));
+        };
+        let mut s = self.state();
+        s.asked.push(ReelsAsked::Like(id, wanted));
+        if s.holding_like {
+            s.held.push(Box::new(produce));
+        } else {
+            drop(s);
+            produce();
+        }
+        rx
+    }
+
+    fn comments(&self, id: ReelId) -> Answer<Result<CommentsPage, ReelsError>> {
+        let mut s = self.state();
+        s.asked.push(ReelsAsked::Comments(id));
+        if let Some(err) = s.comments_fails.clone() {
+            return answered(Err(err));
+        }
+        if let Some(until) = s.paused_until {
+            return answered(Err(ReelsError::Paused(Some(until))));
+        }
+        if s.comments_disabled {
+            return answered(Ok(CommentsPage {
+                reel: id,
+                count: Some(0),
+                disabled: true,
+                comments: Vec::new(),
+                ended: true,
+            }));
+        }
+        let all = invented_comments(id);
+        let take = 10.min(all.len());
+        s.comments_revealed.insert(id.get(), take);
+        answered(Ok(CommentsPage {
+            reel: id,
+            count: Some(all.len() as u64),
+            disabled: false,
+            comments: all[..take].to_vec(),
+            ended: take >= all.len(),
+        }))
+    }
+
+    fn more_comments(
+        &self,
+        id: ReelId,
+        at: usize,
+    ) -> Answer<Result<Option<CommentsPage>, ReelsError>> {
+        let mut s = self.state();
+        s.asked.push(ReelsAsked::MoreComments(id, at));
+        if let Some(err) = s.comments_fails.clone() {
+            return answered(Err(err));
+        }
+        if let Some(until) = s.paused_until {
+            return answered(Err(ReelsError::Paused(Some(until))));
+        }
+        let all = invented_comments(id);
+        let revealed = s.comments_revealed.get(&id.get()).copied().unwrap_or(0);
+        if revealed >= all.len() {
+            return answered(Ok(None));
+        }
+        let next = (revealed + 10).min(all.len());
+        s.comments_revealed.insert(id.get(), next);
+        answered(Ok(Some(CommentsPage {
+            reel: id,
+            count: Some(all.len() as u64),
+            disabled: false,
+            comments: all[..next].to_vec(),
+            ended: next >= all.len(),
+        })))
+    }
+
+    fn replies(&self, id: ReelId, comment: CommentId) -> Answer<Result<RepliesPage, ReelsError>> {
+        let mut s = self.state();
+        s.asked.push(ReelsAsked::Replies(id, comment));
+        if let Some(err) = s.comments_fails.clone() {
+            return answered(Err(err));
+        }
+        if let Some(until) = s.paused_until {
+            return answered(Err(ReelsError::Paused(Some(until))));
+        }
+        answered(Ok(invented_replies(comment)))
+    }
+
+    fn save(&self, id: ReelId, folder: PathBuf) -> Answer<Result<Saved, ReelsError>> {
+        let mut s = self.state();
+        s.asked.push(ReelsAsked::SaveReel(id, folder.clone()));
+        if let Some(outcome) = s.save_outcome.clone() {
+            return answered(outcome);
+        }
+        if let Some(until) = s.paused_until {
+            return answered(Err(ReelsError::Paused(Some(until))));
+        }
+        let author = s
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| item.author.clone())
+            .unwrap_or_else(|| "reel".into());
+        let name = format!("{author}-reel-{}.mp4", id.get());
+        if !s.saved.insert((id.get(), folder)) {
+            return answered(Ok(Saved::AlreadySaved { name }));
+        }
+        answered(Ok(Saved::Saved { name, said: None }))
+    }
+
     fn leave(&self) {
         let mut s = self.state();
         s.asked.push(ReelsAsked::Leave);
         s.revealed = 0;
         s.prepared.clear();
+        s.comments_revealed.clear();
     }
 }

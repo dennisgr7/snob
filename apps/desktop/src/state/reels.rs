@@ -4,11 +4,15 @@
 //!
 //! Zero I/O, zero GPUI types: every rule is tested directly here.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use snob_core::Epoch;
 
-use crate::backend::reels::{FeedUpdate, PlayStart, ReelId, ReelItem, ReelsError};
+use crate::backend::reels::{
+    CommentId, CommentItem, CommentsPage, FeedUpdate, Liked, PlayStart, ReelId, ReelItem,
+    ReelsError, RepliesPage,
+};
 
 /// How many logical pixels equal one wheel notch.
 pub const PIXELS_PER_NOTCH: f32 = 50.0;
@@ -19,6 +23,10 @@ pub const WHEEL_QUIET: Duration = Duration::from_millis(200);
 
 /// Number of remaining reels at which the next page should be fetched.
 pub const PAGE_WHEN_LEFT: usize = 2;
+
+/// Number of remaining comments at which the next comments page is requested
+/// (matches `snob_engine::reels::comments::LEFT_WHEN_ASKED`).
+pub const COMMENTS_LEFT_WHEN_ASKED: usize = 5;
 
 /// Direction of a discrete reel move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,9 +42,12 @@ pub enum KeyAction {
     Previous,
     TogglePause,
     ToggleMute,
+    ToggleLike,
+    ToggleComments,
+    OpenShare,
 }
 
-/// The keyboard table for the Reels viewer (A3).
+/// The keyboard table for the Reels viewer (E.3).
 /// Every entry is verified by unit and in-process tests.
 pub const KEYS: &[(&str, KeyAction)] = &[
     ("j", KeyAction::Next),
@@ -47,6 +58,9 @@ pub const KEYS: &[(&str, KeyAction)] = &[
     ("pageup", KeyAction::Previous),
     ("space", KeyAction::TogglePause),
     ("m", KeyAction::ToggleMute),
+    ("l", KeyAction::ToggleLike),
+    ("c", KeyAction::ToggleComments),
+    ("s", KeyAction::OpenShare),
 ];
 
 /// Resolves a key name into a [`KeyAction`], ignoring auto-repeated held keys.
@@ -188,6 +202,133 @@ pub enum Phase {
     NoSession,
 }
 
+/// Per-reel like coalescing state, matching `snob_engine::like::Heart`:
+/// at most one request in flight; presses meanwhile change only `wanted`;
+/// once answered, one more goes only if `wanted` was changed meanwhile and
+/// still differs from what Instagram said; an unchanged answer or refusal
+/// sends nothing more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LikeState {
+    said: bool,
+    wanted: Option<bool>,
+    sent: Option<bool>,
+}
+
+impl LikeState {
+    pub fn new(said: bool) -> Self {
+        Self {
+            said,
+            wanted: None,
+            sent: None,
+        }
+    }
+
+    /// What the heart shows now: the last press, else what Instagram last said.
+    pub fn shows(self) -> bool {
+        self.wanted.unwrap_or(self.said)
+    }
+
+    pub fn said(self) -> bool {
+        self.said
+    }
+
+    pub fn in_flight(self) -> bool {
+        self.sent.is_some()
+    }
+
+    /// Records a press for `liked` and returns the state to send now, if any.
+    pub fn press(&mut self, liked: bool) -> Option<bool> {
+        self.wanted = Some(liked);
+        self.next()
+    }
+
+    /// Applies Instagram's answer to the in-flight like and returns the next
+    /// state to send, if any. A refusal reverts to `said` and sends nothing.
+    pub fn answered(&mut self, answered: Result<bool, ()>) -> Option<bool> {
+        let sent = self.sent.take();
+        match answered {
+            Ok(liked) => {
+                self.said = liked;
+                if self.wanted == sent {
+                    self.wanted = None;
+                }
+                self.next()
+            }
+            Err(()) => {
+                self.wanted = None;
+                None
+            }
+        }
+    }
+
+    fn next(&mut self) -> Option<bool> {
+        let wanted = self.wanted?;
+        if self.sent.is_some() || wanted == self.said {
+            return None;
+        }
+        self.sent = Some(wanted);
+        Some(wanted)
+    }
+}
+
+/// Outcome of handling one like answer in [`ReelsState::on_liked`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LikeOutcome {
+    /// Settled cleanly (or needs one coalesced follow-up press).
+    Settled { liked: bool, next: Option<bool> },
+    /// Push-back received: like reverted and disabled.
+    Paused(Option<Epoch>),
+    /// Refused/failed: like reverted, nothing more sent.
+    Failed,
+}
+
+/// Loaded reply thread for one top-level comment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreadState {
+    pub replies: Vec<CommentItem>,
+    pub more: bool,
+    pub expanded: bool,
+}
+
+/// State of the comments side panel.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommentsPanel {
+    pub open: bool,
+    pub reel: Option<ReelId>,
+    pub count: Option<u64>,
+    pub disabled: bool,
+    pub comments: Vec<CommentItem>,
+    pub threads: HashMap<CommentId, ThreadState>,
+    pub loading: bool,
+    pub loading_more: bool,
+    pub loading_replies: Option<CommentId>,
+    pub ended: bool,
+    pub failed: bool,
+}
+
+/// Compact count for the Reels action rail (`88`, `1.2K`, `3.4M`).
+pub fn compact_count(count: u64) -> String {
+    if count >= 1_000_000 {
+        let m = count as f64 / 1_000_000.0;
+        if m >= 10.0 {
+            format!("{:.0}M", m.floor())
+        } else {
+            let text = format!("{m:.1}");
+            format!("{}M", text.trim_end_matches(".0"))
+        }
+    } else if count >= 1_000 {
+        let k = count as f64 / 1_000.0;
+        if k >= 10.0 {
+            format!("{:.0}K", k.floor())
+        } else {
+            let text = format!("{k:.1}");
+            format!("{}K", text.trim_end_matches(".0"))
+        }
+    } else {
+        count.to_string()
+    }
+}
+
 /// Complete pure state for a visit to the Reels section.
 #[derive(Debug, Clone)]
 pub struct ReelsState {
@@ -203,8 +344,9 @@ pub struct ReelsState {
     /// the person presses Play once during this visit.
     pub reduce_motion: bool,
     pub played_once_under_reduce_motion: bool,
-    /// Push-back received mid-visit: stops further paging/reports while an
-    /// already-fetched reel continues to play.
+    /// Push-back received mid-visit: stops further paging/reports and disables
+    /// liking while an already-fetched reel continues to play.
+    pub feed_paused: bool,
     pub feed_paused_until: Option<Epoch>,
     /// Whether the window is currently visible and in front.
     pub visible: bool,
@@ -215,6 +357,16 @@ pub struct ReelsState {
     pub elapsed: Duration,
     /// Wheel / touchpad gesture state.
     pub wheel: Wheel,
+    /// Per-reel like coalescing state.
+    pub likes: HashMap<ReelId, LikeState>,
+    /// Comments panel state.
+    pub comments: CommentsPanel,
+    /// Share menu open state.
+    pub share_open: bool,
+    /// Whether the machine had no Downloads folder when saving.
+    pub share_no_downloads: bool,
+    /// Whether a save is currently in flight.
+    pub saving: bool,
 }
 
 impl ReelsState {
@@ -229,12 +381,18 @@ impl ReelsState {
             last_pause: reduce_motion.then_some(PauseCause::ReduceMotion),
             reduce_motion,
             played_once_under_reduce_motion: false,
+            feed_paused: false,
             feed_paused_until: None,
             visible: true,
             looked_at: true,
             reported_current: false,
             elapsed: Duration::ZERO,
             wheel: Wheel::default(),
+            likes: HashMap::new(),
+            comments: CommentsPanel::default(),
+            share_open: false,
+            share_no_downloads: false,
+            saving: false,
         }
     }
 
@@ -294,9 +452,283 @@ impl ReelsState {
     /// Whether moving to `at` should trigger fetching the next page.
     pub fn wants_next_page(&self) -> bool {
         !self.ended
-            && self.feed_paused_until.is_none()
+            && !self.feed_paused
             && !self.items.is_empty()
             && self.remaining() <= PAGE_WHEN_LEFT
+    }
+
+    /// Whether the like button is enabled for the current reel.
+    pub fn can_like(&self) -> bool {
+        self.current().is_some() && !self.feed_paused
+    }
+
+    /// Whether reel `id` currently shows as liked.
+    pub fn is_liked(&self, id: ReelId) -> bool {
+        if let Some(like) = self.likes.get(&id) {
+            return like.shows();
+        }
+        self.items
+            .iter()
+            .find(|item| item.id == id)
+            .is_some_and(|item| item.has_liked)
+    }
+
+    /// Displayed like count for `item`, reflecting local optimistic state
+    /// without drifting across rapid presses.
+    pub fn displayed_like_count(&self, item: &ReelItem) -> Option<u64> {
+        if item.counts_disabled {
+            return None;
+        }
+        let base = item.like_count?;
+        let shown = self.is_liked(item.id);
+        match (item.has_liked, shown) {
+            (false, true) => Some(base.saturating_add(1)),
+            (true, false) => Some(base.saturating_sub(1)),
+            _ => Some(base),
+        }
+    }
+
+    /// Toggles like on the current reel using `Heart` coalescing rules.
+    /// Returns `Some((id, wanted))` when a network call should be dispatched
+    /// right now; `None` when disabled, coalesced behind an in-flight call,
+    /// or already matching Instagram's last answer.
+    pub fn press_like(&mut self) -> Option<(ReelId, bool)> {
+        if !self.can_like() {
+            return None;
+        }
+        let item = self.current()?;
+        let id = item.id;
+        let initial = item.has_liked;
+        let entry = self
+            .likes
+            .entry(id)
+            .or_insert_with(|| LikeState::new(initial));
+        let next_wanted = !entry.shows();
+        entry.press(next_wanted).map(|send| (id, send))
+    }
+
+    /// Applies the backend's answer to an in-flight like for `id`.
+    pub fn on_liked(&mut self, id: ReelId, result: Result<Liked, ReelsError>) -> LikeOutcome {
+        let initial = self
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .is_some_and(|item| item.has_liked);
+        let entry = self
+            .likes
+            .entry(id)
+            .or_insert_with(|| LikeState::new(initial));
+        match result {
+            Ok(answered) => {
+                let next = entry.answered(Ok(answered.liked));
+                if self.feed_paused {
+                    entry.wanted = None;
+                    entry.sent = None;
+                    return LikeOutcome::Settled {
+                        liked: answered.liked,
+                        next: None,
+                    };
+                }
+                LikeOutcome::Settled {
+                    liked: answered.liked,
+                    next,
+                }
+            }
+            Err(ReelsError::Paused(until)) => {
+                entry.answered(Err(()));
+                self.feed_paused = true;
+                self.feed_paused_until = until;
+                LikeOutcome::Paused(until)
+            }
+            Err(_) => {
+                entry.answered(Err(()));
+                LikeOutcome::Failed
+            }
+        }
+    }
+
+    /// Opens or closes the comments panel for the current reel.
+    /// Returns `Some(id)` when the backend should fetch the first page now.
+    pub fn toggle_comments(&mut self) -> Option<ReelId> {
+        if self.comments.open {
+            self.comments.open = false;
+            return None;
+        }
+        let item = self.current()?.clone();
+        self.share_open = false;
+        self.share_no_downloads = false;
+        let already_loaded = self.comments.reel == Some(item.id)
+            && (!self.comments.comments.is_empty()
+                || self.comments.disabled
+                || self.comments.ended);
+        if already_loaded {
+            self.comments.open = true;
+            return None;
+        }
+        self.comments = CommentsPanel {
+            open: true,
+            reel: Some(item.id),
+            count: item.comment_count,
+            loading: true,
+            ..CommentsPanel::default()
+        };
+        Some(item.id)
+    }
+
+    pub fn close_comments(&mut self) -> bool {
+        if self.comments.open {
+            self.comments.open = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn on_comments_loaded(&mut self, id: ReelId, result: Result<CommentsPage, ReelsError>) {
+        if self.comments.reel != Some(id) {
+            return;
+        }
+        self.comments.loading = false;
+        self.comments.loading_more = false;
+        match result {
+            Ok(page) => {
+                self.comments.count = page.count.or(self.comments.count);
+                self.comments.disabled = page.disabled;
+                self.comments.comments = page.comments;
+                self.comments.ended = page.ended;
+                self.comments.failed = false;
+            }
+            Err(ReelsError::Paused(until)) => {
+                self.feed_paused = true;
+                self.feed_paused_until = until;
+                self.comments.ended = true;
+                self.comments.failed = self.comments.comments.is_empty();
+            }
+            Err(_) => {
+                self.comments.failed = self.comments.comments.is_empty();
+            }
+        }
+    }
+
+    /// Checks whether scrolling near index `at` should fetch the next page of
+    /// comments.
+    pub fn request_more_comments(&mut self, at: usize) -> Option<(ReelId, usize)> {
+        if !self.comments.open
+            || self.comments.loading
+            || self.comments.loading_more
+            || self.comments.ended
+            || self.comments.disabled
+            || self.feed_paused
+        {
+            return None;
+        }
+        let reel = self.comments.reel?;
+        let left = self.comments.comments.len().saturating_sub(at + 1);
+        if left > COMMENTS_LEFT_WHEN_ASKED {
+            return None;
+        }
+        self.comments.loading_more = true;
+        Some((reel, at))
+    }
+
+    pub fn on_more_comments(
+        &mut self,
+        id: ReelId,
+        result: Result<Option<CommentsPage>, ReelsError>,
+    ) {
+        if self.comments.reel != Some(id) {
+            return;
+        }
+        self.comments.loading_more = false;
+        match result {
+            Ok(Some(page)) => {
+                self.comments.count = page.count.or(self.comments.count);
+                self.comments.comments = page.comments;
+                self.comments.ended = page.ended;
+            }
+            Ok(None) => {
+                self.comments.ended = true;
+            }
+            Err(ReelsError::Paused(until)) => {
+                self.feed_paused = true;
+                self.feed_paused_until = until;
+                self.comments.ended = true;
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// Expands or collapses replies under `comment`. Returns `Some((reel, comment))`
+    /// when the backend needs to load the thread's first page.
+    pub fn toggle_replies(&mut self, comment: CommentId) -> Option<(ReelId, CommentId)> {
+        let reel = self.comments.reel?;
+        if let Some(thread) = self.comments.threads.get_mut(&comment) {
+            thread.expanded = !thread.expanded;
+            return None;
+        }
+        if self.comments.loading_replies.is_some() || self.feed_paused {
+            return None;
+        }
+        self.comments.loading_replies = Some(comment);
+        Some((reel, comment))
+    }
+
+    pub fn on_replies_loaded(
+        &mut self,
+        id: ReelId,
+        comment: CommentId,
+        result: Result<RepliesPage, ReelsError>,
+    ) {
+        if self.comments.reel != Some(id) {
+            return;
+        }
+        if self.comments.loading_replies == Some(comment) {
+            self.comments.loading_replies = None;
+        }
+        match result {
+            Ok(page) => {
+                self.comments.threads.insert(
+                    comment,
+                    ThreadState {
+                        replies: page.replies,
+                        more: page.more,
+                        expanded: true,
+                    },
+                );
+            }
+            Err(ReelsError::Paused(until)) => {
+                self.feed_paused = true;
+                self.feed_paused_until = until;
+                self.comments.ended = true;
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// Opens or closes the share menu.
+    pub fn toggle_share(&mut self) -> bool {
+        if self.share_open {
+            self.share_open = false;
+            self.share_no_downloads = false;
+            return false;
+        }
+        if self.current().is_none() {
+            return false;
+        }
+        self.comments.open = false;
+        self.share_open = true;
+        self.share_no_downloads = false;
+        true
+    }
+
+    pub fn close_share(&mut self) -> bool {
+        if self.share_open {
+            self.share_open = false;
+            self.share_no_downloads = false;
+            true
+        } else {
+            false
+        }
     }
 
     /// Records the result of the upfront `ffmpeg` check.
@@ -329,6 +761,7 @@ impl ReelsState {
                 self.phase = Phase::NoFfmpeg { command };
             }
             Err(ReelsError::Paused(until)) => {
+                self.feed_paused = true;
                 self.feed_paused_until = until;
                 self.phase = Phase::PausedUntil(until);
             }
@@ -356,6 +789,7 @@ impl ReelsState {
             Ok(None) => {}
             Err(ReelsError::Paused(until)) => {
                 // Keep the already-fetched reel playing; only stop paging.
+                self.feed_paused = true;
                 self.feed_paused_until = until;
                 if self.items.is_empty() {
                     self.phase = Phase::PausedUntil(until);
@@ -389,6 +823,7 @@ impl ReelsState {
                 self.phase = Phase::Showing(ReelStatus::Ready { frame_shown: false });
             }
             Err(ReelsError::Paused(until)) => {
+                self.feed_paused = true;
                 self.feed_paused_until = until;
                 self.phase = Phase::PausedUntil(until);
             }
@@ -466,6 +901,9 @@ impl ReelsState {
     fn enter_current_reel(&mut self) {
         self.reported_current = false;
         self.elapsed = Duration::ZERO;
+        self.share_open = false;
+        self.share_no_downloads = false;
+        self.comments.open = false;
         self.paused = self.should_start_paused();
         self.last_pause = if self.paused && self.reduce_motion {
             Some(PauseCause::ReduceMotion)
@@ -581,7 +1019,7 @@ impl ReelsState {
         if self.current_id() != Some(id) || self.reported_current {
             return None;
         }
-        if self.paused || !self.visible || !self.looked_at || self.feed_paused_until.is_some() {
+        if self.paused || !self.visible || !self.looked_at || self.feed_paused {
             return None;
         }
         if !matches!(
@@ -602,6 +1040,7 @@ impl ReelsState {
     /// while leaving the already-fetched reel playing.
     pub fn on_play_report_result(&mut self, result: Result<(), ReelsError>) {
         if let Err(ReelsError::Paused(until)) = result {
+            self.feed_paused = true;
             self.feed_paused_until = until;
         }
     }
@@ -632,6 +1071,7 @@ mod tests {
             duration: Some(Duration::from_secs(10)),
             source_size: Some((1080, 1920)),
             has_audio: true,
+            has_liked: false,
             like_count: Some(10 + n),
             comment_count: Some(2),
             counts_disabled: false,
@@ -931,5 +1371,161 @@ mod tests {
         assert!(s.back_to_first());
         assert_eq!(s.at, 0);
         assert_eq!(s.phase, Phase::Showing(ReelStatus::Loading));
+    }
+
+    #[test]
+    fn a_held_key_moves_one_reel_and_likes_once() {
+        let mut s = loaded_state(4, true);
+        // Holding "j": first press moves once; repeated held presses do nothing.
+        assert_eq!(key_action("j", false), Some(KeyAction::Next));
+        assert!(s.step(Step::Next));
+        for _ in 0..5 {
+            assert_eq!(key_action("j", true), None);
+        }
+        assert_eq!(s.at, 1, "held j moved exactly one reel");
+
+        // Holding "l": first press likes once; repeated held presses do nothing.
+        assert_eq!(key_action("l", false), Some(KeyAction::ToggleLike));
+        let sent = s.press_like();
+        assert_eq!(sent, Some((s.current_id().unwrap(), true)));
+        for _ in 0..5 {
+            assert_eq!(key_action("l", true), None);
+        }
+        assert!(s.is_liked(s.current_id().unwrap()));
+    }
+
+    #[test]
+    fn like_coalescing_follows_heart_rules() {
+        let mut s = loaded_state(2, true);
+        let id = s.current_id().unwrap();
+
+        // First press sends true.
+        assert_eq!(s.press_like(), Some((id, true)));
+        assert!(s.is_liked(id));
+        assert_eq!(s.displayed_like_count(&s.items[0]), Some(11));
+
+        // While in flight: unlike then like again -> coalesced, nothing sent.
+        assert_eq!(s.press_like(), None);
+        assert!(!s.is_liked(id));
+        assert_eq!(s.press_like(), None);
+        assert!(s.is_liked(id));
+        // Answer Ok(true): wanted == sent, so nothing more is sent.
+        assert_eq!(
+            s.on_liked(id, Ok(Liked { id, liked: true })),
+            LikeOutcome::Settled {
+                liked: true,
+                next: None,
+            }
+        );
+
+        // Press unlike (sends false), then press like while in flight:
+        // when false answers, sends one follow-up true.
+        assert_eq!(s.press_like(), Some((id, false)));
+        assert_eq!(s.press_like(), None);
+        assert_eq!(
+            s.on_liked(id, Ok(Liked { id, liked: false })),
+            LikeOutcome::Settled {
+                liked: false,
+                next: Some(true),
+            }
+        );
+        // Answer Ok(false) (unchanged!): does NOT resend, reverts to false.
+        assert_eq!(
+            s.on_liked(id, Ok(Liked { id, liked: false })),
+            LikeOutcome::Settled {
+                liked: false,
+                next: None,
+            }
+        );
+        assert!(!s.is_liked(id));
+
+        // Failure reverts to last known state and sends nothing more.
+        assert_eq!(s.press_like(), Some((id, true)));
+        assert_eq!(s.press_like(), None);
+        assert_eq!(
+            s.on_liked(id, Err(ReelsError::Failed("E1".into()))),
+            LikeOutcome::Failed
+        );
+        assert!(!s.is_liked(id));
+
+        // Push-back reverts and disables liking.
+        let until = Epoch::new(1_800_000_000);
+        assert_eq!(s.press_like(), Some((id, true)));
+        assert_eq!(
+            s.on_liked(id, Err(ReelsError::Paused(Some(until)))),
+            LikeOutcome::Paused(Some(until))
+        );
+        assert!(!s.is_liked(id));
+        assert!(!s.can_like());
+        assert_eq!(s.press_like(), None);
+    }
+
+    #[test]
+    fn comments_panel_opens_pages_loads_replies_and_closes_on_step() {
+        let mut s = loaded_state(2, true);
+        let id = s.current_id().unwrap();
+        assert_eq!(s.toggle_comments(), Some(id));
+        assert!(s.comments.open);
+        assert!(s.comments.loading);
+
+        let first_page: Vec<CommentItem> = (0..10u64)
+            .map(|i| CommentItem {
+                id: CommentId(100 + i),
+                text: format!("c{i}"),
+                username: Some(format!("u{i}")),
+                is_verified: false,
+                created_at: None,
+                likes: Some(i),
+                replies: if i == 0 { 2 } else { 0 },
+                edited: false,
+            })
+            .collect();
+        s.on_comments_loaded(
+            id,
+            Ok(CommentsPage {
+                reel: id,
+                count: Some(15),
+                disabled: false,
+                comments: first_page,
+                ended: false,
+            }),
+        );
+        assert!(!s.comments.loading);
+        assert_eq!(s.comments.comments.len(), 10);
+
+        // Far from end -> no more page yet; near end (index 5 -> 4 left <= 5) -> asks.
+        assert_eq!(s.request_more_comments(2), None);
+        assert_eq!(s.request_more_comments(5), Some((id, 5)));
+        assert_eq!(s.request_more_comments(6), None, "one page in flight");
+
+        // Replies load once, then toggle collapse/expand without re-fetching.
+        let cid = CommentId(100);
+        assert_eq!(s.toggle_replies(cid), Some((id, cid)));
+        s.on_replies_loaded(
+            id,
+            cid,
+            Ok(RepliesPage {
+                comment: cid,
+                replies: vec![],
+                more: true,
+            }),
+        );
+        assert!(s.comments.threads[&cid].expanded);
+        assert_eq!(s.toggle_replies(cid), None);
+        assert!(!s.comments.threads[&cid].expanded);
+
+        // Stepping to next reel closes the panel.
+        assert!(s.step(Step::Next));
+        assert!(!s.comments.open);
+    }
+
+    #[test]
+    fn compact_count_formats_cleanly() {
+        assert_eq!(compact_count(0), "0");
+        assert_eq!(compact_count(88), "88");
+        assert_eq!(compact_count(1_000), "1K");
+        assert_eq!(compact_count(1_240), "1.2K");
+        assert_eq!(compact_count(12_500), "12K");
+        assert_eq!(compact_count(1_500_000), "1.5M");
     }
 }

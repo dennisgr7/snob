@@ -227,7 +227,10 @@ impl TestTab {
             Ask::Write { .. } => {
                 let load = self.on_document(|d| d.load);
                 let made_from = self.asked_document.lock().unwrap().clone();
-                if made_from != Some((load, call.referrer.clone())) {
+                let feed_like = call.ask.tab() == snob_ig::client::page::Tab::Reels
+                    && call.ask.liked().is_some()
+                    && snob_ig::web::reels_address(&call.referrer);
+                if !feed_like && made_from != Some((load, call.referrer.clone())) {
                     return Err(PageError::NotReady(
                         "the profile this write is made from".into(),
                     ));

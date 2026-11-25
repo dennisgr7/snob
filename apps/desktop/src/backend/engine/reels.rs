@@ -14,18 +14,23 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
-use snob_core::Pk;
+use snob_core::{Epoch, Pk};
 use snob_engine::ffmpeg::Ffmpeg;
 use snob_engine::ffmpeg::play::{FrameRate, Source, When};
+use snob_engine::like::{self, Heart};
 use snob_engine::log;
-use snob_engine::reels::{Feed, Reel, ShownReel, fetch};
+use snob_engine::reels::comments::{Comments, ReelComment, Thread};
+use snob_engine::reels::{Feed, Reel, ShownReel, fetch, save};
 use snob_ig::pace::CancelToken;
-use snob_ig::shortcode::MediaPk;
+use snob_ig::shortcode::{CommentPk, MediaPk};
 use snob_store::paths::AppPaths;
 use snob_store::secrets::SecretStore;
 
 use super::{in_use, opened, unread};
-use crate::backend::reels::{FeedUpdate, PlayStart, Prepared, ReelId, ReelItem, Reels, ReelsError};
+use crate::backend::reels::{
+    CommentId, CommentItem, CommentsPage, FeedUpdate, Liked, PlayStart, Prepared, ReelId, ReelItem,
+    Reels, ReelsError, RepliesPage, Saved,
+};
 #[cfg(feature = "testing")]
 use crate::backend::reels::{StillAudio, StillVideo, synthetic_meta};
 use crate::backend::{Answer, Unread};
@@ -174,7 +179,8 @@ struct Visit {
     feed: Feed,
     shown: HashMap<u64, ShownReel>,
     chosen: HashMap<u64, fetch::Chosen>,
-    fetcher: Option<fetch::Fetcher>,
+    hearts: HashMap<u64, Heart>,
+    comments: HashMap<u64, Comments>,
     scratch_dir: PathBuf,
     cancel: CancelToken,
 }
@@ -187,7 +193,8 @@ impl Visit {
             feed: Feed::new(),
             shown: HashMap::new(),
             chosen: HashMap::new(),
-            fetcher: None,
+            hearts: HashMap::new(),
+            comments: HashMap::new(),
             scratch_dir,
             cancel: CancelToken::default(),
         }
@@ -201,9 +208,15 @@ impl Visit {
         self.feed = Feed::new();
         self.shown.clear();
         self.chosen.clear();
-        if let Some(mut fetcher) = self.fetcher.take() {
-            fetcher.clear();
-        }
+        self.hearts.clear();
+        self.comments.clear();
+        let _ = std::fs::remove_dir_all(&self.scratch_dir);
+    }
+}
+
+impl Drop for Visit {
+    fn drop(&mut self) {
+        self.cancel.cancel();
         let _ = std::fs::remove_dir_all(&self.scratch_dir);
     }
 }
@@ -215,6 +228,9 @@ pub(super) struct EngineReels {
     paths: AppPaths,
     secrets: SecretStore,
     visit: Arc<Mutex<Visit>>,
+    /// One fetcher per visit era, serialized across concurrent `prepare` and
+    /// `keep_only` calls so a second fetch never drops the first's scratch files.
+    fetcher: Arc<tokio::sync::Mutex<Option<(u64, fetch::Fetcher)>>>,
     sources: Arc<Mutex<HashMap<u64, PreparedSource>>>,
     #[cfg(feature = "testing")]
     still_reels: bool,
@@ -230,6 +246,7 @@ impl EngineReels {
             paths,
             secrets,
             visit: Arc::new(Mutex::new(Visit::new(scratch_dir))),
+            fetcher: Arc::new(tokio::sync::Mutex::new(None)),
             sources: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(feature = "testing")]
             still_reels: false,
@@ -283,10 +300,49 @@ fn to_item(reel: &Reel) -> ReelItem {
         duration,
         source_size,
         has_audio: media.has_audio.unwrap_or(true),
+        has_liked: reel.has_liked().unwrap_or(false),
         like_count: (!counts_disabled).then_some(media.like_count).flatten(),
         comment_count: media.comment_count,
         counts_disabled,
     }
+}
+
+fn to_comment_item(comment: &ReelComment) -> CommentItem {
+    CommentItem {
+        id: CommentId(comment.pk.get()),
+        text: comment.text.clone(),
+        username: comment.username.clone(),
+        is_verified: comment.is_verified,
+        created_at: comment.created_at.filter(|&s| s > 0).map(Epoch::new),
+        likes: comment.likes,
+        replies: comment.replies,
+        edited: comment.edited,
+    }
+}
+
+fn to_comments_page(id: ReelId, comments: &Comments) -> CommentsPage {
+    CommentsPage {
+        reel: id,
+        count: comments.count(),
+        disabled: comments.disabled(),
+        comments: comments.comments().iter().map(to_comment_item).collect(),
+        ended: comments.ended(),
+    }
+}
+
+fn to_replies_page(comment: CommentId, thread: &Thread) -> RepliesPage {
+    RepliesPage {
+        comment,
+        replies: thread.replies.iter().map(to_comment_item).collect(),
+        more: thread.more,
+    }
+}
+
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 fn from_unread(err: Unread) -> ReelsError {
@@ -325,7 +381,7 @@ impl Reels for EngineReels {
         if self.still_reels && std::env::var_os(snob_engine::ffmpeg::ENV).is_none() {
             return Ok(());
         }
-        Err(snob_engine::ffmpeg::how_to_install().to_string())
+        Err(snob_engine::ffmpeg::install_command().to_string())
     }
 
     fn opener(&self) -> Arc<dyn MediaOpener> {
@@ -340,13 +396,20 @@ impl Reels for EngineReels {
         }
         let this = self.clone();
         self.runtime.run(move || async move {
-            let (era, cancel, want) = {
+            let (era, cancel, want, scratch_dir) = {
                 let mut v = lock(&this.visit);
                 v.reset();
                 lock(&this.sources).clear();
                 let want = v.feed.start();
-                (v.era, v.cancel.clone(), want)
+                (v.era, v.cancel.clone(), want, v.scratch_dir.clone())
             };
+            {
+                let mut guard = this.fetcher.lock().await;
+                if let Some((_, mut old)) = guard.take() {
+                    old.clear();
+                }
+                let _ = std::fs::remove_dir_all(&scratch_dir);
+            }
             let (viewer, app) =
                 opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
             {
@@ -376,28 +439,35 @@ impl Reels for EngineReels {
     }
 
     fn make_current(&self, at: usize) -> Answer<Result<Option<FeedUpdate>, ReelsError>> {
+        // Record `ShownReel` and trim in-memory sources synchronously before
+        // returning so a back-to-back `prepare` or `played` call sees it even
+        // when scheduled on another Tokio worker thread.
+        let (era, viewer, cancel, nearest, want) = {
+            let mut v = lock(&self.visit);
+            let Some((shown, want)) = v.feed.make_current(at) else {
+                return crate::backend::answered(Ok(None));
+            };
+            v.shown.insert(shown.pk().get(), shown);
+            let nearest: Vec<MediaPk> = [at.checked_sub(1), Some(at), at.checked_add(1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|idx| v.feed.loaded().get(idx).map(Reel::pk))
+                .collect();
+            let kept_ids: Vec<u64> = nearest.iter().map(|pk| pk.get()).collect();
+            v.chosen.retain(|id, _| kept_ids.contains(id));
+            lock(&self.sources).retain(|id, _| kept_ids.contains(id));
+            (v.era, v.viewer, v.cancel.clone(), nearest, want)
+        };
         let this = self.clone();
         self.runtime.run(move || async move {
-            let (era, viewer, cancel, want) = {
-                let mut v = lock(&this.visit);
-                let Some((shown, want)) = v.feed.make_current(at) else {
-                    return Ok(None);
-                };
-                v.shown.insert(shown.pk().get(), shown);
-                // Keep only the nearest KEPT reels' scratch files.
-                let nearest: Vec<MediaPk> = [at.checked_sub(1), Some(at), at.checked_add(1)]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|idx| v.feed.loaded().get(idx).map(Reel::pk))
-                    .collect();
-                if let Some(fetcher) = &mut v.fetcher {
+            {
+                let mut guard = this.fetcher.lock().await;
+                if let Some((f_era, fetcher)) = guard.as_mut()
+                    && *f_era == era
+                {
                     fetcher.keep_only(&nearest);
                 }
-                let kept_ids: Vec<u64> = nearest.iter().map(|pk| pk.get()).collect();
-                v.chosen.retain(|id, _| kept_ids.contains(id));
-                lock(&this.sources).retain(|id, _| kept_ids.contains(id));
-                (v.era, v.viewer, v.cancel.clone(), want)
-            };
+            }
             let Some(mut want) = want else {
                 return Ok(None);
             };
@@ -480,29 +550,39 @@ impl Reels for EngineReels {
                     .ok_or_else(|| ReelsError::Failed(log::failed(&anyhow!("no video tracks"))))?,
             };
 
-            // Move the fetcher out across the await so the visit lock is never
-            // held across network I/O.
-            let mut fetcher = {
-                let mut v = lock(&this.visit);
-                if v.era != era {
+            // Serialize downloads through the single per-visit fetcher so two
+            // concurrent `prepare` calls never create a second Fetcher whose
+            // drop would wipe the first reel's scratch files.
+            let fetched = {
+                let mut guard = this.fetcher.lock().await;
+                let scratch_dir = {
+                    let v = lock(&this.visit);
+                    if v.era != era {
+                        return Err(ReelsError::Failed(String::new()));
+                    }
+                    v.scratch_dir.clone()
+                };
+                let same_era = guard.as_ref().is_some_and(|(f_era, _)| *f_era == era);
+                if !same_era {
+                    if let Some((_, mut old)) = guard.take() {
+                        old.clear();
+                    }
+                    let created = fetch::Fetcher::new(app.client(), scratch_dir.clone())
+                        .map_err(|e| ReelsError::Failed(log::failed(&e)))?;
+                    *guard = Some((era, created));
+                }
+                let (_, fetcher) = guard.as_mut().expect("fetcher initialized for era");
+                let fetched = fetcher.fetch(app.client(), &reel, &chosen).await;
+                let still_same = lock(&this.visit).era == era;
+                if !still_same {
+                    if let Some((_, mut old)) = guard.take() {
+                        old.clear();
+                    }
+                    let _ = std::fs::remove_dir_all(&scratch_dir);
                     return Err(ReelsError::Failed(String::new()));
                 }
-                match v.fetcher.take() {
-                    Some(f) => f,
-                    None => fetch::Fetcher::new(app.client(), v.scratch_dir.clone())
-                        .map_err(|e| ReelsError::Failed(log::failed(&e)))?,
-                }
+                fetched
             };
-            let fetched = fetcher.fetch(app.client(), &reel, &chosen).await;
-            {
-                let mut v = lock(&this.visit);
-                if v.era == era {
-                    v.fetcher = Some(fetcher);
-                } else {
-                    fetcher.clear();
-                    return Err(ReelsError::Failed(String::new()));
-                }
-            }
             let files = fetched.map_err(|err| from_anyhow(&this.paths, viewer, err))?;
 
             let has_audio = files.audio.is_some();
@@ -582,23 +662,25 @@ impl Reels for EngineReels {
     }
 
     fn played(&self, id: ReelId, start: PlayStart) -> Answer<Result<(), ReelsError>> {
+        // Mint `Play` synchronously while `id` is still current so a fast step
+        // to the next reel cannot clear `owed` before the async task runs.
+        let (era, cancel, play) = {
+            let mut v = lock(&self.visit);
+            let Some(shown) = v.shown.get(&id.get()).cloned() else {
+                return crate::backend::answered(Ok(()));
+            };
+            let ig_start = snob_ig::web::PlayStart {
+                muted: start.muted,
+                start_ms: start.start_ms,
+                played_ms: start.played_ms,
+            };
+            let Some(play) = v.feed.presented(&shown, ig_start) else {
+                return crate::backend::answered(Ok(()));
+            };
+            (v.era, v.cancel.clone(), play)
+        };
         let this = self.clone();
         self.runtime.run(move || async move {
-            let (era, cancel, play) = {
-                let mut v = lock(&this.visit);
-                let Some(shown) = v.shown.get(&id.get()).cloned() else {
-                    return Ok(());
-                };
-                let ig_start = snob_ig::web::PlayStart {
-                    muted: start.muted,
-                    start_ms: start.start_ms,
-                    played_ms: start.played_ms,
-                };
-                let Some(play) = v.feed.presented(&shown, ig_start) else {
-                    return Ok(());
-                };
-                (v.era, v.cancel.clone(), play)
-            };
             let Some(viewer) = in_use(&this.paths) else {
                 return Err(ReelsError::NoSession);
             };
@@ -616,8 +698,255 @@ impl Reels for EngineReels {
         })
     }
 
+    fn like(&self, id: ReelId, wanted: bool) -> Answer<Result<Liked, ReelsError>> {
+        let this = self.clone();
+        self.runtime.run(move || async move {
+            let (era, press) = {
+                let mut v = lock(&this.visit);
+                let Some(reel) = v
+                    .feed
+                    .loaded()
+                    .iter()
+                    .find(|r| r.pk().get() == id.get())
+                    .cloned()
+                else {
+                    return Err(ReelsError::Failed(String::new()));
+                };
+                let Some(liked_reel) = reel.liked() else {
+                    return Err(ReelsError::Failed(log::failed(&anyhow!(
+                        "reel has no like seed"
+                    ))));
+                };
+                let heart = v
+                    .hearts
+                    .entry(id.get())
+                    .or_insert_with(|| Heart::new(liked_reel, reel.address(), reel.has_liked()));
+                let Some(press) = heart.press(wanted) else {
+                    return Ok(Liked {
+                        id,
+                        liked: heart.shows(),
+                    });
+                };
+                (v.era, press)
+            };
+            // No visit cancel token: leaving the screen never abandons an in-flight like.
+            let (viewer, app) = opened(&this.paths, &this.secrets, None, None).map_err(|err| {
+                let mut v = lock(&this.visit);
+                if v.era == era
+                    && let Some(heart) = v.hearts.get_mut(&id.get())
+                {
+                    heart.refused();
+                }
+                from_unread(err)
+            })?;
+            let rx = match like::send(&app, press).await {
+                Ok(rx) => rx,
+                Err(err) => {
+                    let mut v = lock(&this.visit);
+                    if v.era == era
+                        && let Some(heart) = v.hearts.get_mut(&id.get())
+                    {
+                        heart.refused();
+                    }
+                    return Err(from_anyhow(&this.paths, viewer, err));
+                }
+            };
+            match rx.await {
+                Ok(said) => {
+                    {
+                        let mut v = lock(&this.visit);
+                        if v.era == era
+                            && let Some(heart) = v.hearts.get_mut(&id.get())
+                        {
+                            let _ = heart.answered(&said);
+                        }
+                    }
+                    match said {
+                        Ok(liked) => Ok(Liked { id, liked }),
+                        Err(err) => Err(from_anyhow(&this.paths, viewer, err)),
+                    }
+                }
+                Err(_) => {
+                    let mut v = lock(&this.visit);
+                    if v.era == era
+                        && let Some(heart) = v.hearts.get_mut(&id.get())
+                    {
+                        heart.refused();
+                    }
+                    Err(ReelsError::Failed(String::new()))
+                }
+            }
+        })
+    }
+
+    fn comments(&self, id: ReelId) -> Answer<Result<CommentsPage, ReelsError>> {
+        let this = self.clone();
+        self.runtime.run(move || async move {
+            let (era, cancel, want) = {
+                let mut v = lock(&this.visit);
+                let Some(reel) = v
+                    .feed
+                    .loaded()
+                    .iter()
+                    .find(|r| r.pk().get() == id.get())
+                    .cloned()
+                else {
+                    return Err(ReelsError::Failed(String::new()));
+                };
+                let comments = v
+                    .comments
+                    .entry(id.get())
+                    .or_insert_with(|| Comments::new(&reel));
+                let Some(want) = comments.open() else {
+                    return Ok(to_comments_page(id, comments));
+                };
+                (v.era, v.cancel.clone(), want)
+            };
+            let (viewer, app) =
+                opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
+            let answer = want.send(app.client()).await;
+            let mut v = lock(&this.visit);
+            if v.era != era {
+                return Err(ReelsError::Failed(String::new()));
+            }
+            let Some(comments) = v.comments.get_mut(&id.get()) else {
+                return Err(ReelsError::Failed(String::new()));
+            };
+            match comments.answered(&want, answer) {
+                Ok(()) => Ok(to_comments_page(id, comments)),
+                Err(err) => Err(from_anyhow(&this.paths, viewer, err)),
+            }
+        })
+    }
+
+    fn more_comments(
+        &self,
+        id: ReelId,
+        at: usize,
+    ) -> Answer<Result<Option<CommentsPage>, ReelsError>> {
+        let this = self.clone();
+        self.runtime.run(move || async move {
+            let (era, cancel, want) = {
+                let mut v = lock(&this.visit);
+                let Some(comments) = v.comments.get_mut(&id.get()) else {
+                    return Ok(None);
+                };
+                let Some(want) = comments.nearing(at) else {
+                    return Ok(None);
+                };
+                (v.era, v.cancel.clone(), want)
+            };
+            let (viewer, app) =
+                opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
+            let answer = want.send(app.client()).await;
+            let mut v = lock(&this.visit);
+            if v.era != era {
+                return Ok(None);
+            }
+            let Some(comments) = v.comments.get_mut(&id.get()) else {
+                return Ok(None);
+            };
+            match comments.answered(&want, answer) {
+                Ok(()) => Ok(Some(to_comments_page(id, comments))),
+                Err(err) => Err(from_anyhow(&this.paths, viewer, err)),
+            }
+        })
+    }
+
+    fn replies(&self, id: ReelId, comment: CommentId) -> Answer<Result<RepliesPage, ReelsError>> {
+        let this = self.clone();
+        self.runtime.run(move || async move {
+            let cpk = CommentPk::new(comment.get());
+            let (era, cancel, want) = {
+                let mut v = lock(&this.visit);
+                let Some(comments) = v.comments.get_mut(&id.get()) else {
+                    return Err(ReelsError::Failed(String::new()));
+                };
+                if let Some(thread) = comments.thread(cpk) {
+                    return Ok(to_replies_page(comment, thread));
+                }
+                let Some(want) = comments.replies(cpk) else {
+                    return Ok(RepliesPage {
+                        comment,
+                        replies: Vec::new(),
+                        more: false,
+                    });
+                };
+                (v.era, v.cancel.clone(), want)
+            };
+            let (viewer, app) =
+                opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
+            let answer = want.send(app.client()).await;
+            let mut v = lock(&this.visit);
+            if v.era != era {
+                return Err(ReelsError::Failed(String::new()));
+            }
+            let Some(comments) = v.comments.get_mut(&id.get()) else {
+                return Err(ReelsError::Failed(String::new()));
+            };
+            match comments.answered(&want, answer) {
+                Ok(()) => Ok(comments
+                    .thread(cpk)
+                    .map(|thread| to_replies_page(comment, thread))
+                    .unwrap_or(RepliesPage {
+                        comment,
+                        replies: Vec::new(),
+                        more: false,
+                    })),
+                Err(err) => Err(from_anyhow(&this.paths, viewer, err)),
+            }
+        })
+    }
+
+    fn save(&self, id: ReelId, folder: PathBuf) -> Answer<Result<Saved, ReelsError>> {
+        let this = self.clone();
+        self.runtime.run(move || async move {
+            let Some(ffmpeg) = Ffmpeg::find(None) else {
+                return Err(ReelsError::NoFfmpeg {
+                    command: snob_engine::ffmpeg::install_command().to_string(),
+                });
+            };
+            let (cancel, reel, from) = {
+                let v = lock(&this.visit);
+                let Some(reel) = v
+                    .feed
+                    .loaded()
+                    .iter()
+                    .find(|r| r.pk().get() == id.get())
+                    .cloned()
+                else {
+                    return Err(ReelsError::Failed(String::new()));
+                };
+                let from = v.feed.current_address().unwrap_or_else(|| reel.address());
+                (v.cancel.clone(), reel, from)
+            };
+            let (viewer, app) =
+                opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
+            match save::save(app.client(), &reel, &from, Arc::new(ffmpeg), &folder).await {
+                Ok(save::Outcome::Saved { path, said }) => Ok(Saved::Saved {
+                    name: file_name(&path),
+                    said,
+                }),
+                Ok(save::Outcome::AlreadySaved(path)) => Ok(Saved::AlreadySaved {
+                    name: file_name(&path),
+                }),
+                Err(err) => Err(from_anyhow(&this.paths, viewer, err)),
+            }
+        })
+    }
+
     fn leave(&self) {
-        lock(&self.visit).reset();
+        let scratch_dir = {
+            let mut v = lock(&self.visit);
+            v.reset();
+            v.scratch_dir.clone()
+        };
         lock(&self.sources).clear();
+        if let Ok(mut guard) = self.fetcher.try_lock()
+            && let Some((_, mut old)) = guard.take()
+        {
+            old.clear();
+        }
+        let _ = std::fs::remove_dir_all(&scratch_dir);
     }
 }

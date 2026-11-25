@@ -110,6 +110,7 @@ pub(crate) struct Clips {
     pub(crate) likes: Vec<Like>,
     pub(crate) liked: std::collections::HashSet<u64>,
     pub(crate) posts: std::collections::HashSet<usize>,
+    pub(crate) clips_waits: Option<std::time::Duration>,
     pub(crate) like_waits: Option<std::time::Duration>,
     pub(crate) push_back_on_likes: bool,
     pub(crate) comments: Comments,

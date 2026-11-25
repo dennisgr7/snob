@@ -565,6 +565,12 @@ impl World {
         self.state().clips.posts.insert(n);
     }
 
+    /// How long the reels feed's first page is held back, once judged and
+    /// kept; `None` answers at once.
+    pub fn hold_clips(&self, wait: Option<std::time::Duration>) {
+        self.state().clips.clips_waits = wait;
+    }
+
     /// How long a like's or an unlike's answer is held back, once judged
     /// and kept; `None` answers at once.
     pub fn hold_likes(&self, wait: Option<std::time::Duration>) {
@@ -1768,11 +1774,21 @@ fn relay_answered(
         );
     }
     let answer = state.relay_answer(operation, &variables, viewer);
+    let clips_wait = (operation == Operation::ClipsHome)
+        .then_some(state.clips.clips_waits)
+        .flatten();
     // Every read answered on either endpoint in the capture of 2026-11-13
     // came as `text/javascript` (176 of 176 on `/api/graphql`); no write was
     // in it, so a write keeps the type it had.
     match operation.write() {
-        None => ResponseTemplate::new(200).set_body_raw(answer.to_string(), "text/javascript"),
+        None => {
+            let response =
+                ResponseTemplate::new(200).set_body_raw(answer.to_string(), "text/javascript");
+            match clips_wait {
+                Some(wait) => response.set_delay(wait),
+                None => response,
+            }
+        }
         Some(_) => json_answer(answer),
     }
 }

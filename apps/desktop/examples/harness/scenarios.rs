@@ -264,6 +264,11 @@ pub fn all() -> Vec<Scenario> {
             reels_watch_and_pause
         ),
         scenario!(
+            "liking reels, reading comments, and copying a link by keys",
+            "E.2 E.3 E.4 F",
+            reels_like_comments_and_share
+        ),
+        scenario!(
             "no secret or reel token reaches logs, report, or scratch after leaving",
             "E.6 F",
             reels_privacy_and_scratch
@@ -1282,7 +1287,7 @@ async fn frame_and_sections(stage: &mut Stage<'_>) -> anyhow::Result<()> {
             break;
         }
         pressed += 1;
-        if pressed > 14 {
+        if pressed > 24 {
             bail!("Tab never reached the rail");
         }
     }
@@ -2459,4 +2464,134 @@ async fn reels_privacy_and_scratch(stage: &mut Stage<'_>) -> anyhow::Result<()> 
     expect(reels_scratch().is_empty(), || {
         format!("scratch remained after sign-out: {:?}", reels_scratch())
     })
+}
+
+async fn reels_like_comments_and_share(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    use snob_fake_ig::clips::reel_pk;
+    use snob_ig::shortcode::{MediaPk, code_of};
+
+    let start = Start {
+        reduce_motion: false,
+        still_reels: true,
+        through_the_browser: true,
+        ..stage.start.clone()
+    };
+    stage.open_with(start).await?;
+    stage.sign_in(world::ME, "ReelsA4Behavior").await?;
+
+    let world = stage.lab.world.clone();
+    let likes_before = world.likes().len();
+    let app = stage.app()?;
+    app.until("rail visible", |seen| {
+        node(seen, "rail-reels").is_ok_and(|n| n.visible)
+    })
+    .await?;
+    app.click("rail-reels").await?;
+    app.until_screen("reels").await?;
+    let seen = app
+        .until("first reel playing", |seen| {
+            node(seen, "reels-author").is_ok()
+                && label(seen, "reels-play-pause").is_ok_and(|l| l == "Pause")
+        })
+        .await?;
+    let first_author = label(&seen, "reels-author")?;
+
+    // Tab to Like and press Space: one like seen by fake world, and no pause.
+    tab_to(app, "reels-like").await?;
+    app.press("space").await?;
+    let seen = app
+        .until("first reel liked via Tab+Space", |seen| {
+            node(seen, "reels-like").is_ok_and(|n| n.checked == Some(true))
+                && world.likes().len() == likes_before + 1
+        })
+        .await?;
+    expect_eq(
+        label(&seen, "reels-play-pause")?.as_str(),
+        "Pause",
+        "Space on focused Like button must not pause playback",
+    )?;
+    expect(world.is_liked(reel_pk(0)), || {
+        "fake world should record reel 0 as liked".into()
+    })?;
+
+    // Move to reel 1, press l twice: one like and one unlike recorded.
+    app.press("j").await?;
+    let seen = app
+        .until("second reel shown", |seen| {
+            label(seen, "reels-author").is_ok_and(|a| a != first_author)
+        })
+        .await?;
+    let second_author = label(&seen, "reels-author")?;
+    let likes_before_twice = world.likes().len();
+    app.press("l").await?;
+    app.until("second reel liked", |seen| {
+        node(seen, "reels-like").is_ok_and(|n| n.checked == Some(true))
+            && world.likes().len() == likes_before_twice + 1
+    })
+    .await?;
+    app.press("l").await?;
+    app.until("second reel unliked", |seen| {
+        node(seen, "reels-like").is_ok_and(|n| n.checked == Some(false))
+            && world.likes().len() == likes_before_twice + 2
+    })
+    .await?;
+    let pair = &world.likes()[likes_before_twice..];
+    expect_eq(pair.len(), 2, "one like and one unlike recorded")?;
+    expect(pair[0].like && !pair[1].like, || {
+        format!("expected like then unlike, got {pair:?}")
+    })?;
+
+    // Open comments with c, press Down inside comments (scrolls, stays on same reel), Esc closes.
+    app.press("c").await?;
+    app.until("comments panel opened", |seen| {
+        node(seen, "reels-comments-panel").is_ok() && node(seen, "reels-comment#0").is_ok()
+    })
+    .await?;
+    app.press("down").await?;
+    let seen = app.look().await?;
+    expect_eq(
+        label(&seen, "reels-author")?.as_str(),
+        second_author.as_str(),
+        "Down inside comments must stay on the same reel",
+    )?;
+    app.press("escape").await?;
+    let seen = app
+        .until("comments panel closed", |seen| {
+            node(seen, "reels-comments-panel").is_err()
+        })
+        .await?;
+    expect_eq(
+        node(&seen, "reels-comments")?.focused,
+        Some(true),
+        "Escape returns focus to Comments button",
+    )?;
+
+    // Open share menu with s, Copy link by keyboard -> clean https://www.instagram.com/reel/<code>/.
+    app.press("s").await?;
+    app.until("share menu opened", |seen| {
+        node(seen, "reels-share-menu").is_ok() && node(seen, "reels-copy-link").is_ok()
+    })
+    .await?;
+    down_to(app, "reels-copy-link").await?;
+    app.press("enter").await?;
+    let expected_url = format!(
+        "https://www.instagram.com/reel/{}/",
+        code_of(MediaPk::new(reel_pk(1)))
+    );
+    let seen = app
+        .until("reel link copied", |seen| {
+            node(seen, "reels-share-menu").is_err()
+                && seen.clipboard.as_deref() == Some(expected_url.as_str())
+        })
+        .await?;
+    expect_eq(
+        seen.clipboard.as_deref(),
+        Some(expected_url.as_str()),
+        "clean reel link on clipboard",
+    )?;
+    expect_eq(
+        node(&seen, "reels-share")?.focused,
+        Some(true),
+        "focus returns to Share button after copying link",
+    )
 }

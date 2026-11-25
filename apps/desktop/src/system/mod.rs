@@ -209,6 +209,21 @@ pub fn profile_address(username: &str) -> Option<String> {
     snob_core::model::possible_username(name).then(|| format!("{PROFILES}{name}/"))
 }
 
+/// Where Instagram shows the reel named by `code`:
+/// `https://www.instagram.com/reel/<code>/` and nothing else. Refused for
+/// anything that is not a bare shortcode (`snob_ig::shortcode::Shortcode`).
+pub fn reel_address(code: &str) -> Option<String> {
+    if code.is_empty()
+        || code.contains('/')
+        || code.contains('.')
+        || code.bytes().any(|b| b.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let parsed = snob_ig::shortcode::Shortcode::parse(code).ok()?;
+    (parsed.code() == code).then(|| format!("{PROFILES}reel/{code}/"))
+}
+
 /// What every address the app opens begins with.
 const PROFILES: &str = "https://www.instagram.com/";
 
@@ -285,6 +300,55 @@ mod tests {
             "",
         ] {
             assert!(!opens(refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_reel_address_is_made_of_a_bare_shortcode_alone() {
+        assert_eq!(
+            reel_address("DYflVZABgAL").as_deref(),
+            Some("https://www.instagram.com/reel/DYflVZABgAL/")
+        );
+        assert_eq!(
+            reel_address("DdzEShhEWCRnxelCuqsxG5vhMRx3FuF81XXoEM0").as_deref(),
+            Some("https://www.instagram.com/reel/DdzEShhEWCRnxelCuqsxG5vhMRx3FuF81XXoEM0/")
+        );
+        for wrong in [
+            "",
+            "short",
+            " DYflVZABgAL ",
+            "-YflVZABgAL",
+            "DYflVZABgAL?igsh=abc",
+            "DYflVZABgAL#top",
+            "DYflVZABgAL/extra",
+            "https://www.instagram.com/reel/DYflVZABgAL/",
+            "../DYflVZABgAL",
+            "AAAAAAAAAAA",
+            "zzzzzzzzzzz",
+            &"D".repeat(65),
+        ] {
+            assert_eq!(reel_address(wrong), None, "{wrong:?}");
+        }
+    }
+
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(256) })]
+
+        #[test]
+        fn reel_address_never_panics_and_builds_only_clean_reel_links(
+            input in prop_oneof![
+                any::<String>(),
+                "[A-Za-z0-9_/:.?=&%#-]{0,80}",
+            ],
+        ) {
+            if let Some(url) = reel_address(&input) {
+                assert_eq!(url, format!("https://www.instagram.com/reel/{input}/"));
+                assert!(!url.contains('?'));
+                assert!(!url.contains('#'));
+                assert!(snob_ig::shortcode::Shortcode::parse(&input).is_ok());
+            }
         }
     }
 }
