@@ -64,8 +64,9 @@ Chromium-based browser installed on the machine, on a profile of its own.
     (`snob post`, `snob_post`, and a profile's with `snob posts --tab
     reels`), its comments through the REST reads, save it as any post (`snob
     post -d`, `snob_post_download`) and like it (`snob like`, `snob_like`).
-    **The app's screen for it is not built yet**, so no front calls `reels`
-    today.
+    The desktop app's Reels screen walks the feed, plays/pauses/mutes video,
+    reports play starts, and names shown reels on each page; liking, comments,
+    and saving a reel from the feed are not wired into the app yet.
   - MCP never offers `login`: signing in is the person's, in snob's own
     browser window or with a session they paste.
   - MCP never offers `import dyi`: its argument is a path, and an agent never
@@ -1725,7 +1726,15 @@ the editor and an automation's page first. Home lists the scans stored
 its counts and what moved since the scan before, then other accounts'
 newest first, each row opening its profile, a scan going said on its row
 with how far it is and a Stop, and with none how to make the first; search
-and reels are titles until what they show comes next; automations has an
+is a title until what it shows comes next; reels plays the feed in a fitted
+9:16 video column (`state::reels`, `ui::screens::reels`, `ui::shell::reels`,
+`backend::engine::reels`, `player/`), checking `ffmpeg` upfront before opening
+the feed, starting muted (remembered in `desktop.json`), stepping by keys
+(`j`/`k`, arrows, `PageUp`/`PageDown`, `Space`, `m`) and wheel/touchpad,
+reporting one play start when frame 0 plays visibly, pausing without
+auto-resume on focus loss, hide, sleep, shutdown, rest, or leaving, and
+clearing its scratch directory on exit (like, comments, and share come next);
+automations has an
 introduction shown once an account, a grid of cards with its search (each
 the automation's steps in words and when it runs), an automation's page
 (its runs on the left, each said in the app's language with what it
@@ -1798,7 +1807,7 @@ its version is the release's ("Release and packaging"). GPUI comes through
   calls what a command calls (`snob_engine::login`, `logout`, `app`,
   `viewer`, `account`, `jobs`, `log`, `browser`, `profile`, `posts`,
   `engine::list`, `cache`, `media`, `files`, `storage`, `automations`,
-  `history`, `exit`); **a scan is a job of the `snob` beside the app**
+  `history`, `reels`, `ffmpeg`, `exit`); **a scan is a job of the `snob` beside the app**
   (`jobs::scan`), its cost the dry run's (`estimate::estimate_for`) and
   what it stored the engine's pair, crossed and filtered there
   (`cross::kept_in`, `Scanned::set`, `tallies`, `people::followed_by`).
@@ -1821,7 +1830,8 @@ its version is the release's ("Release and packaging"). GPUI comes through
   (`profile.rs`), which pictures a list asks for and what it copies
   (`people.rs`), a scan's button, question, progress and end (`scan.rs`),
   the filters of its results (`filters.rs`) and its row on Home
-  (`home.rs`), how wide a panel at a view's right is and when a list's is
+  (`home.rs`), the Reels viewer (`reels.rs`, with its wheel accumulator and
+  key table), how wide a panel at a view's right is and when a list's is
   a sheet (`panel.rs`), and how often the window is drawn while something
   moves (`frames.rs`). No window, clock or network there.
 - **A scan going is the shell's, read from its job's files every 2 s
@@ -1969,7 +1979,15 @@ pictures, one of the window when it failed, and the app's log.
 - **A test build says every moment against the now it is told**
   (`--fixed-now`, `ui::now`), so a picture says the same whatever the day
   it is taken; told one, an automation's page does not read its runs
-  again by itself.
+  again by itself, and the Reels progress bar holds at zero.
+- **Reels test seams** (`testing` feature only, guarded by `sandbox.rs` and
+  the privacy suite): `--still-reels` serves deterministic still frames and
+  silent audio through `MediaOpener` without spawning `ffmpeg` while keeping
+  the real engine feed, fetch, play-report, and scratch-cleanup paths active;
+  `--through-the-browser` routes requests to `--instagram` through the
+  headless browser tab (required for `/reels/` against `snob-fake-ig`);
+  `Said::Front(bool)` and `Said::Visible(bool)` drive window activation and
+  visibility transitions.
 - **On Windows the harness hides the app's windows**, whatever the suite:
   `--window shown` (or `SNOB_HARNESS_WINDOW=shown`) shows them, `demo` is
   always shown, elsewhere the choice changes nothing, and the report says
@@ -2018,7 +2036,8 @@ pictures, one of the window when it failed, and the app's log.
 **At rest the app asks for no frame** and holds about 85 MiB. Every frame
 a view asks for is asked through `ui::frames::ask`, and a run of them is
 logged at the debug level under the target `snob_desktop::frames`
-(`state::frames`), at its end or every 2 s while it goes: `frames`,
+(`state::frames`), at its end or every 2 s while it goes: `label` (`"video"`
+while a reel plays), `frames`,
 `mean_ms`, `p95_ms`, `worst_ms`, `hz`, `ended_ms_ago`, the `display`,
 whether the window was `active` and the `power` mode at its last frame,
 and the `thermal` state. **Not looked

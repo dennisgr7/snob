@@ -1135,3 +1135,104 @@ fn a_history_deletion_is_refused_as_busy_while_a_scan_job_runs() {
     );
     drop(lock);
 }
+
+#[test]
+fn reels_backend_enters_pages_reports_play_and_clears_scratch_on_leave() {
+    use snob_desktop::backend::reels::{PlayStart, ReelsError};
+    use snob_desktop::player::OpenRequest;
+    use snob_engine::ffmpeg::play::When;
+    use snob_fake_ig::clips::{FIRST_PAGE, NEXT_PAGE, reel_pk};
+
+    let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("reels-flow") else {
+        return;
+    };
+    let engine = engine.still_reels();
+    let reels = engine.reels();
+    let before_calls = fake().world.clips_calls().len();
+    let before_reports = fake().world.play_reports().len();
+
+    let first = reels.enter().blocking_recv().unwrap().expect("enter reels");
+    assert_eq!(first.items.len(), FIRST_PAGE);
+    assert!(!first.ended);
+    let id0 = first.items[0].id;
+    assert_eq!(id0.get(), reel_pk(0));
+
+    // Making reel 0 current triggers page 2 (with reel 0 marked as shown).
+    let page2 = reels
+        .make_current(0)
+        .blocking_recv()
+        .unwrap()
+        .expect("make_current 0")
+        .expect("second page loaded");
+    assert_eq!(page2.items.len(), FIRST_PAGE + NEXT_PAGE);
+
+    let new_calls = &fake().world.clips_calls()[before_calls..];
+    assert!(new_calls.iter().all(|c| !c.apps));
+    let paged = new_calls.iter().find(|c| !c.first_page).expect("page 2");
+    assert_eq!(paged.shown, vec![reel_pk(0).to_string()]);
+
+    // Preparing reel 0 downloads its tracks into scratch and opens a frame.
+    let prepared = reels
+        .prepare(0, (540, 960))
+        .blocking_recv()
+        .unwrap()
+        .expect("prepare 0");
+    assert_eq!(prepared.id, id0);
+    let scratch_dir = sandbox
+        .paths
+        .stories_root()
+        .join(format!("reels-{}", std::process::id()));
+    assert!(
+        std::fs::read_dir(&scratch_dir)
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(false),
+        "scratch holds the fetched reel files"
+    );
+    let opened = reels
+        .opener()
+        .open_pair(OpenRequest {
+            reel: id0.get(),
+            from: 0,
+            decode: (540, 960),
+            when: When::Now,
+            sound: Some(48_000),
+        })
+        .expect("opener opens prepared reel");
+    assert_eq!(opened.video.reader.picture().width, 540);
+    assert_eq!(opened.video.reader.picture().height, 960);
+
+    // Reporting play start sends once; a second call for the same visit is a no-op.
+    let start = PlayStart {
+        muted: true,
+        start_ms: 0,
+        played_ms: 0,
+    };
+    reels.played(id0, start).blocking_recv().unwrap().unwrap();
+    reels.played(id0, start).blocking_recv().unwrap().unwrap();
+    let new_reports = &fake().world.play_reports()[before_reports..];
+    assert_eq!(new_reports.len(), 1);
+    assert_eq!(new_reports[0].vi, reel_pk(0).to_string());
+    assert!(new_reports[0].muted);
+
+    // Leaving clears every scratch file.
+    reels.leave();
+    assert!(!scratch_dir.exists(), "leave clears scratch directory");
+
+    // Push-back on reports surfaces as Paused, and sign_out also clears scratch.
+    let _ = reels.enter().blocking_recv().unwrap().unwrap();
+    let _ = reels.make_current(0).blocking_recv().unwrap().unwrap();
+    let _ = reels
+        .prepare(0, (540, 960))
+        .blocking_recv()
+        .unwrap()
+        .unwrap();
+    assert!(scratch_dir.exists());
+
+    fake().world.push_back_on_play_reports(true);
+    let pushed = reels.played(id0, start).blocking_recv().unwrap();
+    fake().world.push_back_on_play_reports(false);
+    assert!(matches!(pushed, Err(ReelsError::Paused(_))), "{pushed:?}");
+
+    let _ = engine.sign_out(Pk::new(world::ME)).blocking_recv().unwrap();
+    assert!(!scratch_dir.exists(), "sign_out clears scratch directory");
+}

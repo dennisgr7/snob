@@ -114,7 +114,7 @@ pub fn render(
         Screen::Welcome(account) => welcome::render(shell, account, phase, cx),
         Screen::Home => home::home(shell, phase, cx),
         Screen::Search => home::search(shell, phase, cx),
-        Screen::Reels => reels::render(shell, phase, cx),
+        Screen::Reels => reels::render(shell, phase, window, cx),
         Screen::Automations => automations::render(shell, phase, window, cx),
         Screen::Settings => settings::render(shell, phase, window, cx),
         Screen::Profile(_) => profile::render(shell, phase, window, cx),

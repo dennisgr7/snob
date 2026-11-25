@@ -37,6 +37,7 @@ pub use snob_engine::automations::Next;
 pub use snob_store::store::shared::AutomationRun as Run;
 
 pub mod engine;
+pub mod reels;
 #[cfg(feature = "testing")]
 pub mod scripted;
 
@@ -76,6 +77,8 @@ pub struct Loaded {
     /// Whether a scan's results were last shown with their filters open:
     /// never which subfilter (`state::filters`).
     pub filters_open: bool,
+    /// Whether the Reels section starts muted (`state::prefs`).
+    pub reels_muted: bool,
 }
 
 /// The browsers a pasted session can be said to come from.
@@ -237,6 +240,9 @@ pub trait Backend: Send + Sync + 'static {
     /// Remembers whether a scan's results' filters are open, for the next
     /// results shown: **never which subfilter**.
     fn remember_filters_open(&self, open: bool);
+
+    /// Remembers whether the Reels section is muted across visits and restarts.
+    fn remember_reels_muted(&self, muted: bool);
 
     /// Forgets the history of `only`, or with `None` of every account with
     /// a directory here (`snob_engine::storage::forget_history`): its lists,
@@ -412,6 +418,9 @@ pub trait Backend: Send + Sync + 'static {
     /// use: **its own first**, then the newest (`history::scans`), with the
     /// same counts its profile shows. Nothing sent.
     fn scans(&self) -> Answer<Vec<ScanRow>>;
+
+    /// The Reels section's backend.
+    fn reels(&self) -> std::sync::Arc<dyn reels::Reels>;
 }
 
 /// What a scan would cost, as the engine's estimate says it

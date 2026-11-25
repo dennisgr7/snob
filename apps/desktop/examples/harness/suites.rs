@@ -298,7 +298,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 51] = [
+const SCREENS: [&str; 57] = [
     "start",
     "paste",
     "failed",
@@ -350,6 +350,12 @@ const SCREENS: [&str; 51] = [
     "home-scans",
     "automation-suggestions",
     "paste-browsers",
+    "reels-paused",
+    "reels",
+    "reels-end",
+    "reels-failed",
+    "reels-paused-until",
+    "reels-no-ffmpeg",
 ];
 
 /// The settings' keys.
@@ -1005,10 +1011,145 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until_screen("paste").await?;
             app.click("paste-browser").await?;
         }
+        "reels-paused" => {
+            // Reels entered under reduce_motion + --still-reels: frame 0 held
+            // paused with big play glyph and progress bar at 0.
+            let start = Start {
+                still_reels: true,
+                through_the_browser: true,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.click("rail-reels").await?;
+            app.until_screen("reels").await?;
+            app.until("first reel frame paused", |seen| {
+                node(seen, "reels-author").is_ok() && node(seen, "reels-paused-glyph").is_ok()
+            })
+            .await?;
+        }
+        "reels" => {
+            // Playing state: clicking play/pause removes the play glyph regardless
+            // of where Tab left focus; --fixed-now keeps the progress bar at 0 for
+            // pixel-stable pictures.
+            let app = stage.app()?;
+            app.click("reels-play-pause").await?;
+            app.until("first reel playing", |seen| {
+                node(seen, "reels-paused-glyph").is_err()
+                    && label(seen, "reels-play-pause").is_ok_and(|l| l == "Pause")
+            })
+            .await?;
+        }
+        "reels-end" => {
+            // Walk the fake's 47-reel feed to its end screen.
+            let app = stage.app()?;
+            for _ in 0..80 {
+                let seen = app.look().await?;
+                if node(&seen, "reels-end-text").is_ok() {
+                    break;
+                }
+                if node(&seen, "reels-next").is_ok_and(|n| n.disabled != Some(true)) {
+                    app.press("j").await?;
+                } else {
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                }
+            }
+            app.until("end of feed", |seen| {
+                node(seen, "reels-end-text").is_ok() && node(seen, "reels-back-to-first").is_ok()
+            })
+            .await?;
+        }
+        "reels-failed" => {
+            // Without a browser page attached, entering /reels/ shows the
+            // failure screen cleanly.
+            let start = Start {
+                still_reels: true,
+                through_the_browser: false,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.click("rail-reels").await?;
+            app.until_screen("reels").await?;
+            app.until("reels failed", |seen| {
+                node(seen, "reels-feed-failed-text").is_ok() && node(seen, "reels-retry").is_ok()
+            })
+            .await?;
+        }
+        "reels-paused-until" => {
+            // Seed a deterministic future cooldown (2030-01-01 12:10 UTC) in
+            // the active account's database so the time reads identically.
+            stage.close().await?;
+            seed_reels_cooldown(&stage.root, 1_893_499_800)?;
+            let start = Start {
+                still_reels: true,
+                through_the_browser: true,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.click("rail-reels").await?;
+            app.until_screen("reels").await?;
+            app.until("reels paused until", |seen| {
+                node(seen, "reels-paused-text").is_ok() && node(seen, "reels-retry").is_ok()
+            })
+            .await?;
+        }
+        "reels-no-ffmpeg" => {
+            // Clear the seeded cooldown and start with SNOB_FFMPEG=missing so
+            // the upfront ffmpeg check renders the install command screen.
+            stage.close().await?;
+            clear_reels_cooldown(&stage.root)?;
+            let start = Start {
+                still_reels: true,
+                through_the_browser: true,
+                no_ffmpeg: true,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.click("rail-reels").await?;
+            app.until_screen("reels").await?;
+            app.until("no ffmpeg screen", |seen| {
+                node(seen, "reels-ffmpeg-command").is_ok() && node(seen, "reels-look-again").is_ok()
+            })
+            .await?;
+        }
         other => bail!("no screen is called {other}"),
     }
     // Whatever moves has come to rest.
     tokio::time::sleep(Duration::from_millis(350)).await;
+    Ok(())
+}
+
+/// Writes a deterministic session cooldown into the active account's SQLite
+/// database for the `reels-paused-until` visual baseline.
+fn seed_reels_cooldown(root: &Path, until_secs: i64) -> anyhow::Result<()> {
+    let paths = snob_store::paths::AppPaths::rooted_at(root);
+    let registry = snob_store::registry::Registry::load(&paths)?;
+    let pk = registry
+        .active
+        .context("no active account for reels cooldown")?;
+    let store = snob_store::store::Store::open(&paths.account(pk))?;
+    let until_ms = until_secs * 1_000;
+    let set_at_ms = (until_secs - 3_600) * 1_000;
+    store.conn().execute(
+        "INSERT OR REPLACE INTO cooldowns (scope, until_ms, set_at_ms, reason, strikes) \
+         VALUES ('session', ?1, ?2, 'rate_limited', 1)",
+        [until_ms, set_at_ms],
+    )?;
+    Ok(())
+}
+
+fn clear_reels_cooldown(root: &Path) -> anyhow::Result<()> {
+    let paths = snob_store::paths::AppPaths::rooted_at(root);
+    let registry = snob_store::registry::Registry::load(&paths)?;
+    if let Some(pk) = registry.active {
+        let store = snob_store::store::Store::open(&paths.account(pk))?;
+        store
+            .conn()
+            .execute("DELETE FROM cooldowns WHERE scope = 'session'", [])?;
+    }
     Ok(())
 }
 
@@ -1661,6 +1802,8 @@ fn no_test_mode_in_a_release() -> Outcome {
         "--fixed-storage",
         "--fixed-now",
         "--hidden-window",
+        "--still-reels",
+        "--through-the-browser",
         "desktop-control",
         "--sandbox-root",
         "--ig-base-url",
@@ -1698,7 +1841,7 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
     } else {
         World::new()
     };
-    let server = world.serve_rest().await;
+    let server = world.serve_web().await;
     scenarios::Pictures::serve(&server).await;
     // The demo is for a person to use: always shown.
     let lab = Lab {

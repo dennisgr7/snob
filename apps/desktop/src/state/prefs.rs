@@ -1,8 +1,9 @@
 //! What the app remembers between runs that is the app's alone: where its
 //! window was, the method chosen before a restart for an update, the theme
 //! and language chosen in its settings, which accounts were shown the
-//! automations' introduction (`state::automations::Introduced`), and
-//! whether a scan's filters were open (`state::filters`).
+//! automations' introduction (`state::automations::Introduced`), whether a
+//! scan's filters were open (`state::filters`), and whether the Reels
+//! section is muted (`state::reels`).
 //! `desktop.json` in the data directory. **Nothing of an account's own is
 //! kept here**, only what the app showed it: sessions, lists and budgets are
 //! the engine's, in its own files.
@@ -100,9 +101,13 @@ pub struct Resume {
     pub at: Epoch,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// The file's contents. Every field may be absent: an older or a damaged
 /// file reads as nothing remembered.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Prefs {
     #[serde(default)]
     pub window: Option<Placement>,
@@ -133,6 +138,27 @@ pub struct Prefs {
     /// which subfilter**, which is never remembered.
     #[serde(default)]
     pub filters_open: bool,
+    /// Whether the Reels section starts muted: `true` until unmuted, and
+    /// remembered across visits and restarts.
+    #[serde(default = "default_true")]
+    pub reels_muted: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            window: None,
+            resume: None,
+            expired: None,
+            checked: Vec::new(),
+            browser: None,
+            theme: ThemeChoice::default(),
+            language: None,
+            introduced: Vec::new(),
+            filters_open: false,
+            reels_muted: true,
+        }
+    }
 }
 
 /// An account's session, found to work at a moment.
@@ -282,6 +308,7 @@ mod tests {
             language: Some("es".to_string()),
             introduced: vec![42.into()],
             filters_open: true,
+            reels_muted: false,
         };
         prefs.save(&paths);
         assert_eq!(Prefs::load(&paths), prefs);
@@ -289,9 +316,11 @@ mod tests {
         Prefs::change(&paths, |prefs| prefs.expired = None);
         assert_eq!(Prefs::load(&paths).expired, None);
         assert_eq!(Prefs::load(&paths).window, prefs.window);
+        assert!(!Prefs::load(&paths).reels_muted);
 
         std::fs::write(file(&paths), b"{ not json").unwrap();
         assert_eq!(Prefs::load(&paths), Prefs::default());
+        assert!(Prefs::load(&paths).reels_muted);
     }
 
     #[test]
@@ -308,6 +337,7 @@ mod tests {
         assert_eq!(prefs.browser.as_deref(), Some("Edge"), "the rest is kept");
         assert_eq!(prefs.appearance(), Appearance::default());
         assert!(prefs.introduced.is_empty(), "nobody was introduced yet");
+        assert!(prefs.reels_muted, "reels start muted until unmuted");
 
         Prefs::change(&paths, |prefs| prefs.theme = ThemeChoice::Light);
         let text = std::fs::read_to_string(file(&paths)).unwrap();

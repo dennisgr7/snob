@@ -72,8 +72,12 @@ fn wiring(args: &[String]) -> anyhow::Result<Wiring> {
     if let Some(address) = address {
         globals.extend(["--ig-base-url".into(), address.into()]);
     }
+    let through_the_browser = args.iter().any(|arg| arg == "--through-the-browser");
+    if through_the_browser {
+        globals.push("--through-the-browser".into());
+    }
     snob_engine::system::exe::start_with(globals);
-    let sandbox = snob_engine::sandbox::Sandbox::under(&root, instagram, false)?;
+    let sandbox = snob_engine::sandbox::Sandbox::under(&root, instagram, through_the_browser)?;
     Ok(Wiring {
         secrets: sandbox.secrets(),
         paths: sandbox.paths,
@@ -264,6 +268,9 @@ fn main() -> anyhow::Result<()> {
     // the epoch, so a picture does not change with the calendar.
     #[cfg(feature = "testing")]
     let fixed_now = value_of(&args, "--fixed-now").and_then(|at| at.parse::<i64>().ok());
+    // Deterministic Reels frames without spawning ffmpeg, for visual tests.
+    #[cfg(feature = "testing")]
+    let still_reels = args.iter().any(|arg| arg == "--still-reels");
     // Read once, before the window opens: it is drawn in the theme chosen
     // from its first frame.
     let prefs = Prefs::load(&paths);
@@ -334,6 +341,12 @@ fn main() -> anyhow::Result<()> {
         } else {
             backend
         };
+        #[cfg(feature = "testing")]
+        let backend = if still_reels {
+            backend.still_reels()
+        } else {
+            backend
+        };
         let backend = Arc::new(backend);
         let open = {
             move |placement: Option<Placement>, cx: &mut gpui_kit::App| {
@@ -346,10 +359,16 @@ fn main() -> anyhow::Result<()> {
                     }
                 };
                 if let Some(native) = native.clone() {
+                    let vis = native.clone();
                     let followed = window.update(cx, |_, window, _| {
                         window
                             .observe_window_appearance(move |window, _| {
                                 native.appearance_changed(window.appearance());
+                            })
+                            .detach();
+                        window
+                            .observe_window_visibility(move |visibility, _, _| {
+                                vis.visibility_changed(visibility.is_visible());
                             })
                             .detach();
                     });

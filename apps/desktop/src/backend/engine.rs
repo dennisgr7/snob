@@ -59,6 +59,8 @@ use crate::state::flow::{Found, Method, Named, Update};
 use crate::state::prefs::{Appearance, Placement, Prefs, Resume};
 use crate::state::profile::{Side, Tab};
 
+mod reels;
+
 /// Where an account's largest picture is (`snob_engine::profile::picture`).
 #[derive(Clone)]
 struct Largest {
@@ -176,6 +178,8 @@ pub struct Engine {
     /// The stored scans last crossed, so choosing another set of one reads
     /// its lists again only once a new pair is stored.
     scans: Arc<Mutex<Scans>>,
+    /// The Reels section's backend: feed, scratch files, play reports, opener.
+    reels: Arc<reels::EngineReels>,
     /// How many browsers are listed, whichever machine a test's pictures
     /// are taken on.
     #[cfg(feature = "testing")]
@@ -193,6 +197,11 @@ impl Engine {
         log: (log::Detail, Arc<log::Files>),
         about: String,
     ) -> Self {
+        let reels = Arc::new(reels::EngineReels::new(
+            Arc::clone(&runtime),
+            paths.clone(),
+            secrets.clone(),
+        ));
         Self {
             runtime,
             paths,
@@ -203,11 +212,28 @@ impl Engine {
             addresses: Arc::default(),
             cursors: Arc::default(),
             scans: Arc::default(),
+            reels,
             #[cfg(feature = "testing")]
             listed: None,
             #[cfg(feature = "testing")]
             fixed_storage: false,
         }
+    }
+
+    /// Uses deterministic synthetic video frames and silence instead of
+    /// spawning `ffmpeg`, for visual and behavior harness runs.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn still_reels(mut self) -> Self {
+        self.reels = Arc::new(
+            reels::EngineReels::new(
+                Arc::clone(&self.runtime),
+                self.paths.clone(),
+                self.secrets.clone(),
+            )
+            .still_reels(),
+        );
+        self
     }
 
     /// Lists `count` browsers, whatever is installed: the first ones found,
@@ -1032,6 +1058,7 @@ impl Backend for Engine {
                 resume: prefs.resumed(snob_core::clock::now()),
                 introduced: prefs.introduced,
                 filters_open: prefs.filters_open,
+                reels_muted: prefs.reels_muted,
             }
         })
     }
@@ -1165,7 +1192,9 @@ impl Backend for Engine {
     }
 
     fn sign_out(&self, pk: Pk) -> Answer<Vec<Account>> {
+        use super::reels::Reels as _;
         cursors(&self.cursors).let_go();
+        self.reels.leave();
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
             tracing::info!("signing out");
@@ -1197,7 +1226,9 @@ impl Backend for Engine {
     }
 
     fn switch_to(&self, pk: Pk) -> Answer<Vec<Account>> {
+        use super::reels::Reels as _;
         cursors(&self.cursors).let_go();
+        self.reels.leave();
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             tracing::info!("changing the account in use");
@@ -1328,6 +1359,13 @@ impl Backend for Engine {
         let paths = self.paths.clone();
         drop(self.runtime.run(move || async move {
             Prefs::change(&paths, |prefs| prefs.filters_open = open);
+        }));
+    }
+
+    fn remember_reels_muted(&self, muted: bool) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            Prefs::change(&paths, |prefs| prefs.reels_muted = muted);
         }));
     }
 
@@ -2381,6 +2419,10 @@ impl Backend for Engine {
                 }
             }
         })
+    }
+
+    fn reels(&self) -> Arc<dyn super::reels::Reels> {
+        Arc::clone(&self.reels) as Arc<dyn super::reels::Reels>
     }
 }
 

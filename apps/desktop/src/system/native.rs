@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -48,6 +49,8 @@ fn locale() -> String {
 pub struct Native {
     settings: Arc<Mutex<Settings>>,
     says: Says,
+    /// Whether the window was last reported visible.
+    visible: AtomicBool,
     /// What was said before anybody listened, kept for the first who does.
     first: RefCell<Option<mpsc::UnboundedReceiver<Event>>>,
     _listening: Vec<Subscription>,
@@ -123,6 +126,7 @@ impl Native {
         Self {
             settings,
             says,
+            visible: AtomicBool::new(true),
             first: RefCell::new(Some(heard)),
             _listening: vec![sleeping, waking],
             #[cfg(windows)]
@@ -146,6 +150,13 @@ impl Native {
         };
         if let Some(settings) = changed {
             self.says.say(Event::Settings(settings));
+        }
+    }
+
+    /// The window's visibility changed (minimized, occluded, or restored).
+    pub fn visibility_changed(&self, visible: bool) {
+        if self.visible.swap(visible, Ordering::SeqCst) != visible {
+            self.says.say(Event::Visible(visible));
         }
     }
 }

@@ -977,3 +977,28 @@ schedule-wrong-cron-and-calendar = A cron expression says the whole schedule: le
 schedule-wrong-days-and-weekdays = Days of the week and days of the month are two ways of choosing days; keep one.
 schedule-wrong-cron = “{ $text }” is not a cron expression this can read: five fields, minute hour day month weekday.
 schedule-wrong-never = None of those months has that day, so it would never run.
+
+## Reels
+
+reels-play = Play
+reels-pause = Pause
+reels-mute = Mute
+reels-previous = Previous reel
+reels-next = Next reel
+reels-reel-by = Reel by @{ $user }, { $n } of { $m }
+reels-reel-unnamed = Reel { $n } of { $m }
+reels-loading = Loading reels…
+reels-failed = Could not load this reel.
+reels-feed-failed = Could not load reels.
+reels-try-again = Try again
+reels-paused-until = Instagram asked to pause until { $time }.
+reels-paused = Instagram asked to pause for a while.
+reels-end = That is all for now.
+reels-back-to-first = Back to the first
+reels-no-ffmpeg = Playing reels needs ffmpeg. Install it with:
+reels-look-again = Look again
+reels-no-session = Sign in again to watch reels.
+reels-announced-paused = Paused
+reels-announced-playing = Playing
+reels-announced-muted = Muted
+reels-announced-unmuted = Unmuted

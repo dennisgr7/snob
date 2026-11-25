@@ -41,6 +41,7 @@ use crate::system::{self, System};
 use crate::theme::motion;
 
 mod pages;
+mod reels;
 mod scanning;
 
 pub(crate) use pages::{
@@ -330,6 +331,13 @@ pub struct Shell {
     /// The scan's own button and its Stop, on the profile or Home's row:
     /// focus goes from one to the other as a scan starts and ends.
     pub(crate) scan_focus: scanning::ScanFocus,
+    /// The Reels section while it is shown (`reels`).
+    pub(crate) reels: Option<reels::ReelsPage>,
+    reels_visit: u64,
+    /// Remembered mute state for Reels (`state::prefs::Prefs::reels_muted`).
+    reels_muted: bool,
+    /// Whether the window is currently visible (`system::Event::Visible`).
+    window_visible: bool,
 }
 
 impl Shell {
@@ -501,6 +509,10 @@ impl Shell {
                 button: cx.focus_handle(),
                 stop: cx.focus_handle(),
             },
+            reels: None,
+            reels_visit: 0,
+            reels_muted: true,
+            window_visible: true,
         }
     }
 
@@ -682,11 +694,15 @@ impl Shell {
                 .now()
                 .saturating_duration_since(self.stirred),
         };
+        // Pause a playing reel immediately when this window loses focus (E.5),
+        // without waiting for the 10 s rest threshold.
+        self.reels_window_active(window.is_window_active(), cx);
         loop {
             match self.rest.judge(seen) {
                 rest::Next::Rest => {
                     self.stop_reading_the_runs();
                     self.stop_reading_the_scan();
+                    self.pause_reels(crate::state::reels::PauseCause::Rest, cx);
                     self.system.rest(true);
                 }
                 rest::Next::Wake => {
@@ -1024,6 +1040,7 @@ impl Shell {
         tracing::info!(action = "switch_account", "action");
         self.close_the_menu(window, cx);
         self.forget_reading_on();
+        self.leave_reels(crate::state::reels::PauseCause::SwitchAccount, window, cx);
         let switching = self.backend.switch_to(pk);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(accounts) = switching.await else {
@@ -1107,6 +1124,7 @@ impl Shell {
             return;
         };
         tracing::info!(action = "sign_out", "action");
+        self.leave_reels(crate::state::reels::PauseCause::SignOut, window, cx);
         let signing_out = self.backend.sign_out(asked.account.pk);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(accounts) = signing_out.await else {
@@ -1332,6 +1350,7 @@ impl Shell {
     pub(crate) fn scrolls_itself(&self) -> bool {
         (self.settings.is_some() && self.shown == Screen::Settings)
             || (self.automations.is_some() && self.shown == Screen::Automations)
+            || self.shown == Screen::Reels
             || self.a_page_scrolls_itself()
     }
 
@@ -1488,6 +1507,7 @@ impl Shell {
     fn loaded(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
         self.introduced.merge(&loaded.introduced);
         self.pages.filters_open.set(loaded.filters_open);
+        self.reels_muted = loaded.reels_muted;
         self.accounts = loaded.accounts;
         // Under the splash's way out, so home's first frame has them.
         self.decode_the_pictures(cx);
@@ -1603,6 +1623,7 @@ impl Shell {
         if !self.is_signed_in() {
             return;
         }
+        self.leave_reels(crate::state::reels::PauseCause::SignOut, window, cx);
         self.menu = None;
         self.signing_out = None;
         self.palette = None;
@@ -2035,6 +2056,12 @@ impl Shell {
         if self.automations.is_some() {
             self.load_the_automations(window, cx);
         }
+        if before == Screen::Reels && self.shown != Screen::Reels {
+            self.leave_reels(crate::state::reels::PauseCause::LeaveSection, window, cx);
+        }
+        if self.shown == Screen::Reels {
+            self.enter_reels(window, cx);
+        }
         self.menu = None;
         self.signing_out = None;
         self.settle_the_pages(window, cx);
@@ -2205,9 +2232,13 @@ impl Shell {
                 // is not moved by the system's.
                 let now = Look::now(cx);
                 let (chosen, testing) = (now.chosen.clone(), now.testing);
+                self.reels_reduce_motion_changed(settings.reduce_motion);
                 super::look::wear(Look::chosen(settings, chosen, testing), cx);
             }
-            system::Event::Sleeping => tracing::info!("the system is going to sleep"),
+            system::Event::Sleeping => {
+                tracing::info!("the system is going to sleep");
+                self.pause_reels(crate::state::reels::PauseCause::Sleeping, cx);
+            }
             system::Event::Woke { slept } => {
                 tracing::info!(slept_secs = slept.as_secs(), "the system woke");
                 // What a clock was counted against is read again, not
@@ -2224,7 +2255,10 @@ impl Shell {
                 self.check_the_session(window, cx);
                 self.read_the_scan_anew(window, cx);
             }
-            system::Event::ShuttingDown => tracing::info!("the session is ending"),
+            system::Event::ShuttingDown => {
+                tracing::info!("the session is ending");
+                self.pause_reels(crate::state::reels::PauseCause::ShuttingDown, cx);
+            }
             system::Event::Online(online) => {
                 tracing::info!(online, "the network changed");
                 if online {
@@ -2243,6 +2277,10 @@ impl Shell {
                 tracing::info!(?notice, "a notification was opened");
                 Rc::clone(&self.system).bring_forward(window, cx);
                 cx.activate(true);
+            }
+            system::Event::Visible(visible) => {
+                tracing::info!(visible, "the window's visibility changed");
+                self.reels_window_visible(visible, cx);
             }
         }
         cx.notify();
@@ -2288,13 +2326,15 @@ impl Render for Shell {
             active: window.is_window_active(),
             power: cx.power_mode(),
         };
-        if let Some(run) = self.frames.drew(self.stirred, asked) {
+        let frame_label = self.reels_frame_label();
+        if let Some(run) = self.frames.drew_as(self.stirred, asked, frame_label) {
             let seen = match run.ended {
                 Some(_) => self.drawn_in.unwrap_or(drawn_in),
                 None => drawn_in,
             };
             tracing::debug!(
                 target: "snob_desktop::frames",
+                label = run.label,
                 frames = run.frames,
                 mean_ms = run.mean_ms,
                 p95_ms = run.p95_ms,

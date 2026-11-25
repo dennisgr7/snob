@@ -79,6 +79,10 @@ icons! {
     REDO = "redo.svg";
     CHECK = "check.svg";
     SELECT = "select.svg";
+    PLAY = "play.svg";
+    PAUSE = "pause.svg";
+    SOUND = "sound.svg";
+    MUTED = "muted.svg";
 }
 
 /// The drawing of the browser the engine calls `name`: its own mark, drawn
@@ -118,7 +122,7 @@ mod tests {
 
     #[test]
     fn every_drawing_named_is_built_in_and_is_a_drawing() {
-        assert_eq!(ALL.len(), 59);
+        assert_eq!(ALL.len(), 63);
         for (name, bytes) in ALL {
             let loaded = Assets.load(name).unwrap().expect("built in");
             assert_eq!(&*loaded, *bytes);

@@ -28,6 +28,9 @@ const MOST: usize = 1000;
 /// How a run of frames was drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cadence {
+    /// What the run was drawing, when named (e.g. `"video"` while a reel
+    /// plays); none for ordinary UI motion.
+    pub label: Option<&'static str>,
     /// The frames drawn after the run's first, each with the interval
     /// before it.
     pub frames: usize,
@@ -50,6 +53,7 @@ pub struct FrameMeter {
     gaps: [u32; MOST],
     held: usize,
     span: Duration,
+    label: Option<&'static str>,
 }
 
 impl Default for FrameMeter {
@@ -59,6 +63,7 @@ impl Default for FrameMeter {
             gaps: [0; MOST],
             held: 0,
             span: Duration::ZERO,
+            label: None,
         }
     }
 }
@@ -68,14 +73,39 @@ impl FrameMeter {
     /// ended, or the stretch of a run that went on long enough, summed up
     /// when there was one.
     pub fn drew(&mut self, at: Instant, asked: bool) -> Option<Cadence> {
-        let last = self.last.replace(at)?;
+        self.drew_as(at, asked, None)
+    }
+
+    /// As [`Self::drew`], tagging the run with `label` (such as `"video"`
+    /// while a reel plays). A change of label closes the run before it so
+    /// stretches of different kinds are never averaged together.
+    pub fn drew_as(
+        &mut self,
+        at: Instant,
+        asked: bool,
+        label: Option<&'static str>,
+    ) -> Option<Cadence> {
+        let Some(last) = self.last.replace(at) else {
+            self.label = label;
+            return None;
+        };
         let gap = at.saturating_duration_since(last);
         if !asked || gap >= HELD_BACK {
-            return self.sum_up(Some(gap));
+            let done = self.sum_up(Some(gap));
+            self.label = label;
+            return done;
         }
         // Two draws at one moment are one frame.
         if gap.is_zero() {
             return None;
+        }
+        if self.held > 0 && self.label != label {
+            let done = self.sum_up(Some(gap));
+            self.label = label;
+            return done;
+        }
+        if self.held == 0 {
+            self.label = label;
         }
         self.gaps[self.held] = u32::try_from(gap.as_micros()).unwrap_or(u32::MAX);
         self.held += 1;
@@ -90,6 +120,7 @@ impl FrameMeter {
     fn sum_up(&mut self, ended: Option<Duration>) -> Option<Cadence> {
         let held = std::mem::take(&mut self.held);
         let span = std::mem::take(&mut self.span);
+        let label = self.label;
         if held < FEWEST {
             return None;
         }
@@ -98,6 +129,7 @@ impl FrameMeter {
         let ms = |micros: u32| micros as f32 / 1000.0;
         let mean_ms = span.as_secs_f32() * 1000.0 / held as f32;
         Some(Cadence {
+            label,
             frames: held,
             mean_ms,
             p95_ms: ms(gaps[(held * 95).div_ceil(100) - 1]),
@@ -265,5 +297,21 @@ mod tests {
         for _ in 0..2000 {
             assert_eq!(meter.drew(still, true), None);
         }
+    }
+
+    #[test]
+    fn a_labeled_run_carries_its_label_and_closes_when_the_label_changes() {
+        let mut meter = FrameMeter::default();
+        let every = Duration::from_micros(33_333);
+        let start = Instant::now();
+        let mut at = start;
+        for frame in 0..20 {
+            at = start + every * frame;
+            assert_eq!(meter.drew_as(at, true, Some("video")), None);
+        }
+        let ended = meter.drew_as(at + every, true, None).unwrap();
+        assert_eq!(ended.label, Some("video"));
+        assert_eq!(ended.frames, 19);
+        assert!(ended.ended.is_some());
     }
 }

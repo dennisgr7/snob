@@ -23,6 +23,8 @@ use crate::state::flow::{Found, Method, Named, Update};
 use crate::state::prefs::{Appearance, Placement};
 use crate::state::profile::{Side, Tab};
 
+pub mod reels;
+
 /// What the backend was asked, in order. **Never the session ID itself**:
 /// only that one was handed over, and whether it was the one expected.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +52,7 @@ pub enum Asked {
     ForgetHistory(Option<Pk>),
     RememberIntroduced(Pk),
     RememberFiltersOpen(bool),
+    RememberReelsMuted(bool),
     Profile(Pk),
     Tiles(Pk, Tab),
     /// A page past the first, by its number: the second is 2.
@@ -134,6 +137,10 @@ struct State {
     introduced: Vec<Pk>,
     /// Whether a scan's results' filters were left open.
     filters_open: bool,
+    /// Whether the Reels section starts muted.
+    reels_muted: bool,
+    /// Scripted Reels backend shared with views.
+    reels: Arc<reels::ScriptedReels>,
     /// How many accounts each list holds; the people are invented.
     list_size: usize,
     /// The account whose profile answers as kept from the viewer.
@@ -263,6 +270,8 @@ impl Scripted {
             busy: false,
             introduced: Vec::new(),
             filters_open: false,
+            reels_muted: true,
+            reels: Arc::new(reels::ScriptedReels::default()),
             list_size: 30,
             private: None,
             kept_trays: HashMap::new(),
@@ -321,6 +330,12 @@ impl Scripted {
     /// What it was asked so far.
     pub fn asked(&self) -> Vec<Asked> {
         self.state().asked.clone()
+    }
+
+    /// The scripted Reels backend, so a test can seed reels, failures, or
+    /// inspect recorded Reels calls.
+    pub fn reels_script(&self) -> Arc<reels::ScriptedReels> {
+        Arc::clone(&self.state().reels)
     }
 
     /// From now on an answer waits until [`Self::release`]: what a screen
@@ -1116,6 +1131,7 @@ impl Backend for Scripted {
             resume: state.resume,
             introduced: state.introduced.clone(),
             filters_open: state.filters_open,
+            reels_muted: state.reels_muted,
         })
     }
 
@@ -1149,7 +1165,10 @@ impl Backend for Scripted {
     }
 
     fn sign_out(&self, pk: Pk) -> Answer<Vec<Account>> {
+        use super::reels::Reels as _;
         self.state().cursors.clear();
+        let reels = Arc::clone(&self.state().reels);
+        reels.leave();
         self.answer(Asked::SignOut(pk), move |state| {
             state.accounts.retain(|account| account.named.pk != pk);
             if let Some(first) = state.accounts.first_mut() {
@@ -1160,7 +1179,10 @@ impl Backend for Scripted {
     }
 
     fn switch_to(&self, pk: Pk) -> Answer<Vec<Account>> {
+        use super::reels::Reels as _;
         self.state().cursors.clear();
+        let reels = Arc::clone(&self.state().reels);
+        reels.leave();
         self.answer(Asked::SwitchTo(pk), move |state| {
             if state.accounts.iter().any(|account| account.named.pk == pk) {
                 for account in &mut state.accounts {
@@ -1218,6 +1240,12 @@ impl Backend for Scripted {
         let mut state = self.state();
         state.asked.push(Asked::RememberFiltersOpen(open));
         state.filters_open = open;
+    }
+
+    fn remember_reels_muted(&self, muted: bool) {
+        let mut state = self.state();
+        state.asked.push(Asked::RememberReelsMuted(muted));
+        state.reels_muted = muted;
     }
 
     fn storage(&self) -> Answer<Storage> {
@@ -1765,6 +1793,10 @@ impl Backend for Scripted {
             rows.sort_by_key(|row| (!row.own, row.owner.pk));
             rows
         })
+    }
+
+    fn reels(&self) -> Arc<dyn super::reels::Reels> {
+        Arc::clone(&self.state().reels) as Arc<dyn super::reels::Reels>
     }
 }
 

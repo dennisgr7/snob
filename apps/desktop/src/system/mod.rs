@@ -87,6 +87,8 @@ pub enum Event {
     Activate,
     /// A notification was clicked.
     Opened(Notice),
+    /// The window became visible or hidden (minimized, occluded, or off-screen).
+    Visible(bool),
 }
 
 /// What a notification is about, and so which screen a click on it opens.

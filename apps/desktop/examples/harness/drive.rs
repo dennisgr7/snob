@@ -37,6 +37,14 @@ pub struct Start {
     /// Whether its windows stay off the screen (Windows only): the same
     /// pictures, and nothing taken of the desktop.
     pub hidden: bool,
+    /// Deterministic Reels frames without spawning ffmpeg.
+    pub still_reels: bool,
+    /// Send requests to `--instagram` through the headless browser's page
+    /// (required for Reels feed & play reports against the fake server).
+    pub through_the_browser: bool,
+    /// Hide `ffmpeg` from the app via `SNOB_FFMPEG=missing` to test the
+    /// no-ffmpeg screen.
+    pub no_ffmpeg: bool,
 }
 
 /// The app, running.
@@ -72,6 +80,8 @@ fn arguments(root: &Path, start: &Start) -> Vec<String> {
         (start.reduce_motion, "--reduce-motion"),
         (start.fixed_storage, "--fixed-storage"),
         (start.hidden, "--hidden-window"),
+        (start.still_reels, "--still-reels"),
+        (start.through_the_browser, "--through-the-browser"),
     ] {
         if on {
             args.push(name.to_string());
@@ -91,14 +101,19 @@ fn arguments(root: &Path, start: &Start) -> Vec<String> {
 
 /// Starts the app `exe` in `root` without waiting for it.
 pub fn spawn(exe: &Path, root: &Path, start: &Start) -> anyhow::Result<Child> {
-    Command::new(exe)
-        .args(arguments(root, start))
+    let mut cmd = Command::new(exe);
+    cmd.args(arguments(root, start))
         // Nothing of the developer's own run reaches the app under test.
         .env_remove("SNOB_LOG")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+        .stderr(Stdio::null());
+    if start.no_ffmpeg {
+        cmd.env("SNOB_FFMPEG", "missing");
+    } else {
+        cmd.env_remove("SNOB_FFMPEG");
+    }
+    cmd.spawn()
         .with_context(|| format!("starting {}", exe.display()))
 }
 

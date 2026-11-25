@@ -258,6 +258,16 @@ pub fn all() -> Vec<Scenario> {
             "D.1 D.4",
             a_scan_stopped_and_resumed
         ),
+        scenario!(
+            "watching reels by keys and wheel, pausing when hidden",
+            "E.2 E.3 E.5",
+            reels_watch_and_pause
+        ),
+        scenario!(
+            "no secret or reel token reaches logs, report, or scratch after leaving",
+            "E.6 F",
+            reels_privacy_and_scratch
+        ),
     ]
 }
 
@@ -2172,4 +2182,281 @@ async fn automations_introduced_once(stage: &mut Stage<'_>) -> anyhow::Result<()
     })
     .await
     .map(drop)
+}
+
+async fn reels_watch_and_pause(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    use snob_fake_ig::clips::reel_pk;
+
+    let start = Start {
+        reduce_motion: false,
+        still_reels: true,
+        through_the_browser: true,
+        ..stage.start.clone()
+    };
+    stage.open_with(start).await?;
+    stage.sign_in(world::ME, "reels-watch").await?;
+
+    let world = stage.lab.world.clone();
+    let root = stage.root.clone();
+    let hidden = stage.start.hidden;
+    let before_calls = world.clips_calls().len();
+    let before_reports = world.play_reports().len();
+
+    let app = stage.app()?;
+    app.until("rail visible", |seen| {
+        node(seen, "rail-reels").is_ok_and(|n| n.visible)
+    })
+    .await?;
+    app.click("rail-reels").await?;
+    app.until_screen("reels").await?;
+    let seen = app
+        .until("first reel playing", |seen| {
+            node(seen, "reels-author").is_ok()
+                && label(seen, "reels-play-pause").is_ok_and(|l| l == "Pause")
+                && world.play_reports().len() > before_reports
+        })
+        .await?;
+    let first_author = label(&seen, "reels-author")?;
+    expect_eq(
+        node(&seen, "reels-mute")?.checked,
+        Some(true),
+        "starts muted",
+    )?;
+
+    // Advance with j -> reel 1 plays, page 2 fetched with reel 0 marked shown.
+    app.press("j").await?;
+    let seen = app
+        .until("second reel playing", |seen| {
+            label(seen, "reels-author").is_ok_and(|a| a != first_author)
+                && world.play_reports().len() >= before_reports + 2
+        })
+        .await?;
+    let second_author = label(&seen, "reels-author")?;
+    let new_calls = &world.clips_calls()[before_calls..];
+    expect(
+        new_calls
+            .iter()
+            .any(|c| !c.first_page && !c.apps && c.shown == vec![reel_pk(0).to_string()]),
+        || format!("page 2 did not name reel 0 as shown: {new_calls:?}"),
+    )?;
+
+    // Back with k -> reel 0 plays again (fresh play start reported).
+    app.press("k").await?;
+    app.until("back on first reel", |seen| {
+        label(seen, "reels-author").is_ok_and(|a| a == first_author)
+            && world.play_reports().len() >= before_reports + 3
+    })
+    .await?;
+
+    // Space pauses and resumes without sending another play report.
+    let count_before_pause = world.play_reports().len();
+    app.press("space").await?;
+    app.until("reel paused", |seen| {
+        label(seen, "reels-play-pause").is_ok_and(|l| l == "Play")
+            && node(seen, "reels-paused-glyph").is_ok()
+    })
+    .await?;
+    app.press("space").await?;
+    app.until("reel resumed", |seen| {
+        label(seen, "reels-play-pause").is_ok_and(|l| l == "Pause")
+            && node(seen, "reels-paused-glyph").is_err()
+    })
+    .await?;
+    expect_eq(
+        world.play_reports().len(),
+        count_before_pause,
+        "resume sends no play report",
+    )?;
+
+    // m unmutes and holds across reels.
+    app.press("m").await?;
+    app.until("unmuted", |seen| {
+        node(seen, "reels-mute").is_ok_and(|n| n.checked == Some(false))
+    })
+    .await?;
+    app.press("j").await?;
+    let seen = app
+        .until("second reel unmuted", |seen| {
+            label(seen, "reels-author").is_ok_and(|a| a == second_author)
+                && world.play_reports().len() > count_before_pause
+        })
+        .await?;
+    expect_eq(
+        node(&seen, "reels-mute")?.checked,
+        Some(false),
+        "mute state holds across reels",
+    )?;
+    let last_report = world
+        .play_reports()
+        .last()
+        .cloned()
+        .ok_or_else(|| anyhow!("expected play report"))?;
+    expect(!last_report.muted, || {
+        "unmuted play report should say muted=false".into()
+    })?;
+
+    // Wheel over viewer moves one reel forward.
+    let (left, top, width, height) = bounds(&seen, "reels-viewer")?;
+    app.point(
+        left + width / 2.0,
+        top + height / 2.0,
+        Pointing::Wheel(60.0),
+    )
+    .await?;
+    app.until("third reel after wheel", |seen| {
+        label(seen, "reels-author").is_ok_and(|a| a != first_author && a != second_author)
+    })
+    .await?;
+
+    // Leaving front pauses immediately (hidden run on Windows) and never auto-resumes.
+    if hidden && cfg!(windows) {
+        app.say(Said::Front(false)).await?;
+        app.until("paused when window leaves front", |seen| {
+            label(seen, "reels-play-pause").is_ok_and(|l| l == "Play")
+        })
+        .await?;
+        app.say(Said::Front(true)).await?;
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let seen = app.look().await?;
+        expect_eq(
+            label(&seen, "reels-play-pause")?.as_str(),
+            "Play",
+            "regaining front never auto-resumes",
+        )?;
+    }
+
+    // Leaving Reels clears scratch.
+    app.click("rail-home").await?;
+    app.until_screen("home").await?;
+    let stories = root.join("stories");
+    let remaining_reels_scratch: Vec<PathBuf> = std::fs::read_dir(&stories)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("reels-"))
+        })
+        .collect();
+    expect(remaining_reels_scratch.is_empty(), || {
+        format!("scratch files left after leaving Reels: {remaining_reels_scratch:?}")
+    })
+}
+
+async fn reels_privacy_and_scratch(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let start = Start {
+        reduce_motion: false,
+        still_reels: true,
+        through_the_browser: true,
+        ..stage.start.clone()
+    };
+    stage.open_with(start).await?;
+    stage.sign_in(world::ME, "ReelsPrivacyZq").await?;
+
+    let world = stage.lab.world.clone();
+    let root = stage.root.clone();
+    let before_reports = world.play_reports().len();
+    let app = stage.app()?;
+    app.until("rail visible", |seen| {
+        node(seen, "rail-reels").is_ok_and(|n| n.visible)
+    })
+    .await?;
+    app.click("rail-reels").await?;
+    app.until_screen("reels").await?;
+    app.until("first reel played", |seen| {
+        node(seen, "reels-author").is_ok() && world.play_reports().len() > before_reports
+    })
+    .await?;
+
+    // Scratch exists while watching, and clears when leaving Reels.
+    let reels_scratch = || -> Vec<PathBuf> {
+        std::fs::read_dir(root.join("stories"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("reels-"))
+            })
+            .collect()
+    };
+    expect(!reels_scratch().is_empty(), || {
+        "expected fetched reel scratch while watching".to_string()
+    })?;
+
+    let report_ids: Vec<String> = world.play_reports()[before_reports..]
+        .iter()
+        .map(|r| r.si.clone())
+        .collect();
+    expect(!report_ids.is_empty(), || {
+        "expected at least one play report".into()
+    })?;
+
+    app.click("rail-home").await?;
+    app.until_screen("home").await?;
+    expect(reels_scratch().is_empty(), || {
+        format!(
+            "scratch remained after leaving Reels: {:?}",
+            reels_scratch()
+        )
+    })?;
+
+    // Copy diagnostic report and check log, report, and disk for any leaked play id or video URL.
+    app.click("account").await?;
+    app.click("menu-settings").await?;
+    app.until_screen("settings").await?;
+    app.click("settings-detailed").await?;
+    app.click("settings-copy-report").await?;
+    let seen = app
+        .until("diagnostic report copied", |seen| {
+            seen.clipboard
+                .as_deref()
+                .is_some_and(|text| text.starts_with("snob desktop"))
+        })
+        .await?;
+    let report = seen.clipboard.unwrap_or_default();
+    let log = app.log();
+    for (where_name, text) in [("log", &log), ("diagnostic report", &report)] {
+        for si in &report_ids {
+            expect(!text.contains(si), || {
+                format!("{where_name} leaked play id {si}")
+            })?;
+        }
+        expect(!text.contains(".mp4"), || {
+            format!("{where_name} leaked a video URL")
+        })?;
+        expect(!text.contains("logging_info_token"), || {
+            format!("{where_name} leaked a tracking token")
+        })?;
+    }
+    let prefs_file = root.join("data").join("desktop.json");
+    if let Ok(prefs_text) = std::fs::read_to_string(&prefs_file) {
+        for si in &report_ids {
+            expect(!prefs_text.contains(si), || {
+                format!("desktop.json leaked play id {si}")
+            })?;
+        }
+        expect(!prefs_text.contains(".mp4"), || {
+            "desktop.json leaked a video URL".into()
+        })?;
+    }
+
+    // Re-enter Reels, then sign out -> scratch cleared on sign-out too.
+    app.click("rail-reels").await?;
+    app.until_screen("reels").await?;
+    app.until("reel shown before sign-out", |seen| {
+        node(seen, "reels-author").is_ok()
+    })
+    .await?;
+    app.click("account").await?;
+    app.click("menu-sign-out").await?;
+    app.click("sign-out-confirm").await?;
+    app.until_screen("start").await?;
+    expect(reels_scratch().is_empty(), || {
+        format!("scratch remained after sign-out: {:?}", reels_scratch())
+    })
 }

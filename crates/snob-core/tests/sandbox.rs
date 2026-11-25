@@ -41,8 +41,9 @@ use common::{relative, repo_root, source_files};
 /// engine's module that does all of it for whichever program runs it. And
 /// the desktop app's start flags, which point it at a fake Instagram, a
 /// simulated system, invented browsers, invented sizes, a moment that is
-/// not now and a window never shown, with the functions they call.
-const SEAM: [&str; 21] = [
+/// not now, a window never shown, and deterministic still Reels frames, with
+/// the functions they call.
+const SEAM: [&str; 23] = [
     "point_every_client_at",
     "SANDBOX_BASE",
     "sandbox_root",
@@ -64,6 +65,8 @@ const SEAM: [&str; 21] = [
     "hiding_windows",
     "at_one_scale",
     "pub mod hidden",
+    "--still-reels",
+    "still_reels",
 ];
 
 #[test]

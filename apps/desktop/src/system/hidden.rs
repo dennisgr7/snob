@@ -143,6 +143,16 @@ pub fn bring_forward(window: &Window) {
     }
 }
 
+/// Tells the window whether it is the front window looked at now (`WA_ACTIVE`
+/// or `WA_INACTIVE`), through [`tell`]. Used by a test's `Said::Front`.
+pub fn set_front(window: &Window, front: bool) {
+    match handle_of(window) {
+        Some(hwnd) if front => looked_at(hwnd),
+        Some(hwnd) => tell(LOOKED.with_borrow_mut(|looked| looked.unlook(hwnd))),
+        None => tracing::warn!("the window has no handle: its front state was not changed"),
+    }
+}
+
 fn looked_at(hwnd: isize) {
     tell(LOOKED.with_borrow_mut(|looked| looked.look(hwnd)));
 }
@@ -179,6 +189,13 @@ impl Looked {
             .into_iter()
             .chain([(hwnd, true)])
             .collect()
+    }
+
+    /// `hwnd` is no longer looked at (the person moved to another app): it is
+    /// told it is inactive, and no other window of ours is brought forward.
+    fn unlook(&mut self, hwnd: isize) -> Vec<(isize, bool)> {
+        self.0.retain(|&other| other != hwnd);
+        vec![(hwnd, false)]
     }
 
     /// `hwnd` is gone: when it was the one looked at, the one before it is
@@ -252,5 +269,14 @@ mod tests {
             looked.gone(list).is_empty(),
             "the one gone was not looked at"
         );
+    }
+
+    #[test]
+    fn leaving_the_front_tells_the_window_it_is_inactive() {
+        let main = 1;
+        let mut looked = Looked::default();
+        looked.look(main);
+        assert_eq!(looked.unlook(main), [(main, false)]);
+        assert_eq!(looked.look(main), [(main, true)]);
     }
 }

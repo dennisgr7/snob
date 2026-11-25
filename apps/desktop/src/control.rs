@@ -96,6 +96,10 @@ pub enum Said {
     AudioDeviceChanged(Option<u32>),
     /// The active sound output stream failed.
     AudioStreamError,
+    /// Whether the window is in front (`WA_ACTIVE` / `WA_INACTIVE`).
+    Front(bool),
+    /// Whether the window is visible (shown vs minimized/occluded).
+    Visible(bool),
 }
 
 /// A control, as a screen reader is told it.
@@ -390,6 +394,19 @@ impl Driven {
                         Said::Locale(locale) => system.change(|settings| settings.locale = locale),
                         Said::AudioDeviceChanged(rate) => system.change_audio_device(rate),
                         Said::AudioStreamError => system.fail_audio_stream(),
+                        Said::Visible(visible) => system.say(Event::Visible(visible)),
+                        Said::Front(front) => {
+                            #[cfg(windows)]
+                            {
+                                let _ = self.window.update(cx, |_, window, _| {
+                                    crate::system::hidden::set_front(window, front);
+                                });
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                system.say(Event::Visible(front));
+                            }
+                        }
                     }
                     Ok(())
                 }
@@ -534,6 +551,18 @@ mod tests {
                 r#"{"do":"system","say":"audio_stream_error"}"#,
                 Request::System {
                     say: Said::AudioStreamError,
+                },
+            ),
+            (
+                r#"{"do":"system","say":{"front":false}}"#,
+                Request::System {
+                    say: Said::Front(false),
+                },
+            ),
+            (
+                r#"{"do":"system","say":{"visible":false}}"#,
+                Request::System {
+                    say: Said::Visible(false),
                 },
             ),
         ] {

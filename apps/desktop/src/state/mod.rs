@@ -30,6 +30,7 @@ pub mod paste;
 pub mod people;
 pub mod prefs;
 pub mod profile;
+pub mod reels;
 pub mod rest;
 pub mod scan;
 pub mod schedule;
