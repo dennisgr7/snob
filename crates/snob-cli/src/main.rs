@@ -127,10 +127,10 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
         // `-o` is where the listing goes only when listing; with `-d` it is
         // where the download goes, and names no format.
         Command::Stories(args) => {
-            document(args.list.format.map(Format::from), args.action.listing_to())
+            args.tell.json || document(args.list.format.map(Format::from), args.action.listing_to())
         }
         Command::Highlights(args) => {
-            document(args.list.format.map(Format::from), args.action.listing_to())
+            args.tell.json || document(args.list.format.map(Format::from), args.action.listing_to())
         }
         Command::Posts(args) => {
             document(args.list.format.map(Format::from), args.action.listing_to())
@@ -146,6 +146,7 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
         Command::Whoami(args) => args.output.json,
         Command::Status(args) => args.output.json,
         Command::Account(AccountCommand::List(args)) => args.output.json,
+        Command::Account(AccountCommand::Use(_)) | Command::Purge(_) => cli.stop_when_stdin_closes,
         Command::Follow(args) | Command::Unfollow(args) => args.output.json,
         Command::Like(args) | Command::Unlike(args) => args.output.json,
         // It takes no format flag and answers in JSON down a pipe, the way
@@ -163,15 +164,13 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
             Some(WatchCommand::Automations(listed)) => listed.output.json,
             Some(WatchCommand::Start(start)) => start.output.json,
         },
-        Command::Account(AccountCommand::Use(_))
-        | Command::Login(_)
-        | Command::Purge(_)
-        | Command::Pfp(_)
-        | Command::BrowserOwner => false,
+        Command::Login(_) | Command::BrowserOwner => false,
+        Command::Pfp(args) => args.json,
         Command::Fetch(args) => args.json,
-        // Read by a program only as `snob mcp` runs it (`--only`), which
-        // tells its refusal apart by the reason.
-        Command::Logout(args) => args.only.is_some(),
+        // Read by a program only as `snob mcp` runs it (`--only`, or
+        // `--all` with `--stop-when-stdin-closes`), which tells its refusal
+        // apart by the reason.
+        Command::Logout(args) => args.only.is_some() || (args.all && cli.stop_when_stdin_closes),
         Command::Update(args) => args.json,
         // Detached, with nobody reading: their errors go to the log.
         Command::Updater(_) => false,

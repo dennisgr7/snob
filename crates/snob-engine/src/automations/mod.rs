@@ -179,9 +179,13 @@ pub fn next_run(
         // Finished with no schedule: every trigger it has is manual.
         return Ok((Next::ByHand, None));
     }
-    let shared = Shared::open(paths)?;
-    let last_run = shared.automation_last_started(&automation.id)?;
-    let asked_since = shared.asked_since()?.unwrap_or(now);
+    let (last_run, asked_since) = match Shared::read_existing(paths)? {
+        Some(shared) => (
+            shared.automation_last_started(&automation.id)?,
+            shared.asked_since()?.unwrap_or(now),
+        ),
+        None => (None, now),
+    };
     let mut soonest: Option<Epoch> = None;
     for spec in &program.schedules {
         let Ok(schedule) = spec.build() else {
@@ -391,5 +395,33 @@ mod tests {
             next_run(&paths, &automation, Epoch::new(1_700_000_000)).unwrap(),
             (Next::ByHand, None)
         );
+    }
+
+    #[test]
+    fn next_run_reads_without_creating_shared_db() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(root.path());
+        let mut automation = Automation::new("cd34ef56", "Scheduled");
+        let trigger = automation.insert(
+            Step::Schedule {
+                when: snob_core::watch::schedule::Spec {
+                    every: Some(std::time::Duration::from_secs(3600)),
+                    ..Default::default()
+                },
+            },
+            (0, 0),
+        );
+        let lists = automation.insert(
+            Step::Read {
+                account: Some(Account::own(None)),
+                what: Read::Lists,
+            },
+            (200, 0),
+        );
+        automation.connect(trigger, lists).unwrap();
+
+        let (next, _) = next_run(&paths, &automation, Epoch::new(1_700_000_000)).unwrap();
+        assert_eq!(next, Next::Now);
+        assert!(!paths.shared_db_file().exists());
     }
 }

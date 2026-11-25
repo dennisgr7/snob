@@ -518,8 +518,8 @@ fn opened(
         Ok(None) => return Err(Unread::NoSession),
         Err(e) => return Err(unread(paths, viewer, &e)),
     };
-    if paused(paths, viewer).is_some() {
-        return Err(Unread::Paused(paused(paths, viewer)));
+    if let Some(until) = paused(paths, viewer) {
+        return Err(Unread::Paused(Some(until)));
     }
     Ok((viewer, app))
 }
@@ -2380,10 +2380,7 @@ impl Backend for Engine {
             let users = crossed
                 .scanned
                 .set(set, crossed.followed_by.as_deref(), &filter);
-            let taken_at = newer(
-                crossed.scanned.followers_outcome.taken_at,
-                Some(crossed.scanned.following_outcome.taken_at),
-            );
+            let taken_at = crossed.scanned.at;
             let people = users
                 .iter()
                 .map(|user| person(user, snob_engine::cache::picture(&paths, viewer, user.pk)))

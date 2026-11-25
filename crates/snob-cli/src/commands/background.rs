@@ -89,11 +89,28 @@ fn job_command(command: &str, args: &ListArgs) -> Vec<String> {
     if args.walk.offline {
         line.push("--offline".into());
     }
+    if args.walk.max_age != snob_engine::engine::DEFAULT_MAX_AGE {
+        line.push(format!(
+            "--max-age={}",
+            snob_core::duration::format(args.walk.max_age)
+        ));
+    }
     if let Some(limit) = args.limit {
         line.push(format!("--limit={limit}"));
     }
     if let Some(pages) = args.walk.max_pages {
         line.push(format!("--max-pages={pages}"));
+    }
+    let attr_name = |attr: &crate::cli::Attr| match attr {
+        crate::cli::Attr::Verified => "verified",
+        crate::cli::Attr::Private => "private",
+        crate::cli::Attr::NoPfp => "no-pfp",
+    };
+    for attr in &args.filter.hide {
+        line.push(format!("--hide={}", attr_name(attr)));
+    }
+    for attr in &args.filter.only {
+        line.push(format!("--only={}", attr_name(attr)));
     }
     if args.walk.same_day {
         line.push("--same-day".into());
@@ -122,6 +139,12 @@ mod tests {
             "someone",
             "--background",
             "--refresh",
+            "--max-age",
+            "1h",
+            "--hide",
+            "verified",
+            "--only",
+            "no-pfp",
             "--limit",
             "5",
             "--same-day",
@@ -134,7 +157,10 @@ mod tests {
                 "someone",
                 "-y",
                 "--refresh",
+                "--max-age=1h",
                 "--limit=5",
+                "--hide=verified",
+                "--only=no-pfp",
                 "--same-day"
             ]
         );
@@ -143,7 +169,7 @@ mod tests {
 
     #[test]
     fn a_flag_a_job_would_drop_is_refused_beside_background() {
-        for flag in [&["-o", "out.csv"][..], &["--max-age", "1h"], &["--dry-run"]] {
+        for flag in [&["-o", "out.csv"][..], &["--no-resume"], &["--dry-run"]] {
             let mut line = vec!["snob", "followers", "--background"];
             line.extend_from_slice(flag);
             assert!(Cli::try_parse_from(&line).is_err(), "{flag:?}");

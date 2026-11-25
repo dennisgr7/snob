@@ -1264,13 +1264,14 @@ pub struct ListArgs {
     /// found. One job runs at a time per account. Asks first, as the walk
     /// would, for another account's lists
     // Refused beside every flag a job's command does not take
-    // (`jobs::argv::ALLOWED`), rather than leaving one out quietly: the job
-    // would walk with the default where somebody typed something else.
+    // (`snob_engine::jobs::line::ALLOWED`), rather than leaving one out
+    // quietly: the job would walk with the default where somebody typed
+    // something else.
     #[arg(
         long,
         conflicts_with_all = [
-            "dry_run", "format", "path", "interactive", "hide", "only", "no_verified",
-            "exclude_list", "max_age", "no_resume", "confirmed_via",
+            "dry_run", "format", "path", "interactive", "no_verified",
+            "exclude_list", "no_resume", "confirmed_via",
         ]
     )]
     pub background: bool,

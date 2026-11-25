@@ -420,7 +420,7 @@ pub async fn save_file_to(client: &IgClient, file: &Named, path: &Path) -> Resul
                     anyhow::Error::new(e).context(format!("could not replace {}", path.display()))
                 });
             }
-            Err(e) if was_canceled(&e) => return Err(e),
+            Err(e) if stopped_the_run(&e) => return Err(e),
             Err(e) => host::warn(&smaller(file, &format!("{e:#}"))),
         }
     }
@@ -474,16 +474,21 @@ pub(super) async fn joined(
     let video = dir.join(format!("{stem}.{pid}.v.part"));
     let audio = dir.join(format!("{stem}.{pid}.a.part"));
     let out = dir.join(format!("{stem}.{pid}.part"));
-    let cap = usize::try_from(MAX_BEST_BYTES).unwrap_or(usize::MAX);
     let result = async {
-        fetch_track(client, &best.video.url, cap, &video).await?;
+        let fetched = fetch_track(client, &best.video.url, MAX_BEST_BYTES, &video).await?;
         let (Some(track), Some(ffmpeg)) = (best.audio.as_ref(), ffmpeg) else {
             // A video with no sound is its video track alone.
             std::fs::rename(&video, &out)
                 .with_context(|| format!("could not move {}", video.display()))?;
             return Ok(());
         };
-        fetch_track(client, &track.url, cap, &audio).await?;
+        fetch_track(
+            client,
+            &track.url,
+            MAX_BEST_BYTES.saturating_sub(fetched),
+            &audio,
+        )
+        .await?;
         ffmpeg
             .join(&video, &audio, &out, client.pacer().cancel_token())
             .await
@@ -500,12 +505,14 @@ pub(super) async fn joined(
     }
 }
 
-/// One track from `url` into `part`, a file this creates, synced.
-async fn fetch_track(client: &IgClient, url: &str, cap: usize, part: &Path) -> Result<()> {
+/// One track from `url` into `part`, a file this creates, synced: its byte length.
+async fn fetch_track(client: &IgClient, url: &str, cap: u64, part: &Path) -> Result<u64> {
     let mut file = files::create_new(part)?;
-    client.download_track_to(url, cap, &mut file).await?;
+    let cap = usize::try_from(cap).unwrap_or(usize::MAX);
+    let downloaded = client.download_track_to(url, cap, &mut file).await?;
     file.sync_all()
-        .with_context(|| format!("could not finish writing {}", part.display()))
+        .with_context(|| format!("could not finish writing {}", part.display()))?;
+    Ok(downloaded.len)
 }
 
 /// [`download_many`] for any set of files of the CDN, each under the name it

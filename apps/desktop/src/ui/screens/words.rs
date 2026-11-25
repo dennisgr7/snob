@@ -1123,22 +1123,28 @@ mod tests {
     #[test]
     fn what_an_action_found_is_said_with_its_count_and_whose_it_is() {
         let now = Epoch::new(1_790_000_000);
+        let then = Epoch::new(1_790_000_000 - 86_400);
         let found = Said::Found {
             what: "fans".to_string(),
             account: None,
             count: 1,
             total: 4,
             changes: None,
-            stored_since: Some(Epoch::new(1_790_000_000 - 86_400)),
+            stored_since: Some(then),
             picture: None,
             names: vec!["only_one".to_string()],
         };
+        let clock = on_the_clock(then);
         assert_eq!(
             found_lines(&[found], now, &speaking("en")).unwrap(),
             [
                 "Fans \u{b7} Your account: 1 account.",
                 "  @only_one",
-                "Worked out from lists read earlier (Yesterday at 14:13).",
+                &format!(
+                    "Worked out from lists read earlier (Yesterday at {:02}:{:02}).",
+                    clock.hour(),
+                    clock.minute()
+                ),
             ]
         );
         let failed = Said::Failed {

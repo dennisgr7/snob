@@ -64,36 +64,18 @@ pub fn client(user_agent: &str, url: &url::Url) -> Result<CdnClient> {
 /// whatever is there, never over it**.
 pub async fn into_dir(cdn: &CdnClient, url: &url::Url, dir: &Path) -> Result<PathBuf> {
     let (stem, from_address) = name_of(url);
-    let part = dir.join(format!("{stem}.{}.part", std::process::id()));
-    let mut file = crate::files::create_new(&part)?;
-    let downloaded = match cdn
+    let part_path = dir.join(format!("{stem}.{}.part", std::process::id()));
+    let mut file = crate::files::create_new(&part_path)?;
+    let part = crate::files::Part(part_path);
+    let downloaded = cdn
         .download_to(url.as_str(), MAX_POST_BYTES, &mut file)
         .await
-    {
-        Ok(downloaded) => downloaded,
-        Err(e) => {
-            drop(file);
-            let _ = std::fs::remove_file(&part);
-            return Err(explained(e));
-        }
-    };
-    let synced = file.sync_all();
+        .map_err(explained)?;
+    file.sync_all()
+        .map_err(|e| anyhow!("could not finish writing {}: {e}", part.0.display()))?;
     drop(file);
-    let placed = synced
-        .map_err(|e| anyhow!("could not finish writing {}: {e}", part.display()))
-        .and_then(|()| {
-            let extension = extension_for(&downloaded.head, from_address.as_deref());
-            crate::files::default_path(dir, &stem, extension)
-        })
-        .and_then(|name| {
-            std::fs::rename(&part, &name)
-                .map_err(|e| anyhow!("could not move into place {}: {e}", name.display()))?;
-            Ok(name)
-        });
-    if placed.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    placed
+    let extension = extension_for(&downloaded.head, from_address.as_deref());
+    crate::files::place_new(&part.0, dir, &stem, extension)
 }
 
 /// The file, replacing `path`: the person named it, so replacing what is
@@ -226,5 +208,36 @@ mod tests {
         assert!(checked("https://www.instagram.com/api/v1/users/").is_err());
         assert!(checked("https://example.com/a.jpg").is_err());
         assert!(checked("not an address").is_err());
+    }
+
+    #[tokio::test]
+    async fn into_dir_saves_inside_dir_and_never_overwrites() {
+        use wiremock::{Mock, ResponseTemplate, matchers::any};
+
+        let server = wiremock::MockServer::start().await;
+        Mock::given(any())
+            .respond_with(
+                ResponseTemplate::new(200).set_body_bytes(b"\xff\xd8\xff\xe0jpeg".to_vec()),
+            )
+            .mount(&server)
+            .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("downloads");
+        std::fs::create_dir_all(&dir).unwrap();
+        let url = url::Url::parse(&format!("{}/v/t51/sample_pic.jpg", server.uri())).unwrap();
+        let cdn = CdnClient::new(
+            "Mozilla/5.0",
+            url::Url::parse("https://www.instagram.com").unwrap(),
+            crate::system::interrupt::install(),
+        )
+        .unwrap();
+
+        let saved = into_dir(&cdn, &url, &dir).await.unwrap();
+        assert_eq!(saved, dir.join("sample_pic.jpg"));
+        assert!(saved.is_file());
+
+        // A second download into the same directory refuses to overwrite.
+        assert!(into_dir(&cdn, &url, &dir).await.is_err());
     }
 }

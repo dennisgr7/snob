@@ -2157,11 +2157,6 @@ fn command(name: &str, args: &Map<String, Value>, offer: Offer<'_>) -> Result<Pl
                         .into(),
                 ));
             }
-            if to.is_some() && from.is_none() {
-                return Err(Unplannable::Invalid(
-                    "to needs from beside it: the earlier capture".into(),
-                ));
-            }
             // `=`, so no value can be read as a flag of its own.
             command.extend(since.map(|since| format!("--since={since}")));
             command.extend(from.map(|id| format!("--from={id}")));
@@ -3852,7 +3847,9 @@ mod tests {
         let since = call("snob_changes", json!({"since": "7d"})).unwrap();
         assert_eq!(since.args, ["changes", "--since=7d", "--format", "json"]);
         let dated = call("snob_changes", json!({"since": "2026-11-01"})).unwrap();
-        for plan in [&captures, &changes, &since, &dated] {
+        let up_to = call("snob_changes", json!({"to": 3})).unwrap();
+        assert_eq!(up_to.args, ["changes", "--to=3", "--format", "json"]);
+        for plan in [&captures, &changes, &since, &dated, &up_to] {
             assert!(plan.ask.is_none());
             assert_eq!(plan.spends, Spends::Nothing);
             assert_eq!(plan.command_line(None), plan.args, "no --spend-alone");
@@ -3860,7 +3857,6 @@ mod tests {
         for wrong in [
             json!({"since": "--offline"}),
             json!({"since": "7d", "from": 3}),
-            json!({"to": 3}),
             json!({"from": 0}),
             json!({"list": "fans"}),
             json!({"since": 7}),
