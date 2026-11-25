@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use snob_ig::allowlist::{Operation, Rediscovered};
-use snob_ig::client::page::{PageResponse, PushedBack};
+use snob_ig::client::page::{PageResponse, PushedBack, Tab};
 use snob_ig::error::{IgError, landed_on, push_back};
 use snob_ig::web::AppCalls;
 use snob_store::paths::AccountPaths;
@@ -32,10 +32,10 @@ const FOLLOWED: usize = 512;
 /// How long reading one answer's body may take.
 const BODY_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How many of the tab's documents the app's calls are kept for: the one
+/// How many of each tab's documents the app's calls are kept for: the one
 /// the tab is on, and the few before it whose late calls may still arrive
 /// and must land on their own.
-const KEPT_DOCUMENTS: usize = 4;
+pub(super) const KEPT_DOCUMENTS: usize = 4;
 
 /// The first push-back heard on a browser, and who heard it.
 #[derive(Debug)]
@@ -102,10 +102,11 @@ pub(super) struct Document {
 }
 
 /// The app's calls, kept by the document that sent them: the last
-/// [`KEPT_DOCUMENTS`], most recent first.
+/// [`KEPT_DOCUMENTS`] per tab, most recent first.
 #[derive(Debug, Default)]
 pub(super) struct Documents {
-    kept: VecDeque<Document>,
+    account: VecDeque<Document>,
+    reels: VecDeque<Document>,
     /// The latest `variables` the app sent with each of the registry's reads,
     /// from any document.
     templates: HashMap<Operation, String>,
@@ -120,28 +121,39 @@ pub(super) struct Documents {
 }
 
 impl Documents {
-    /// The document `loader` names, made when it is new; the oldest goes
-    /// when there are more than [`KEPT_DOCUMENTS`].
-    pub(super) fn entry(&mut self, loader: &str) -> &mut Document {
-        let at = match self.kept.iter().position(|d| d.loader == loader) {
+    fn kept_mut(&mut self, tab: Tab) -> &mut VecDeque<Document> {
+        match tab {
+            Tab::Account => &mut self.account,
+            Tab::Reels => &mut self.reels,
+        }
+    }
+
+    /// The document `loader` names on `tab`, made when it is new; that tab's
+    /// oldest goes when it holds more than [`KEPT_DOCUMENTS`].
+    pub(super) fn entry(&mut self, tab: Tab, loader: &str) -> &mut Document {
+        let kept = self.kept_mut(tab);
+        let at = match kept.iter().position(|d| d.loader == loader) {
             Some(at) => at,
             None => {
-                self.kept.push_front(Document {
+                kept.push_front(Document {
                     loader: loader.to_string(),
                     web_session: None,
                     calls: AppCalls::default(),
                     heard: 0,
                 });
-                self.kept.truncate(KEPT_DOCUMENTS);
+                kept.truncate(KEPT_DOCUMENTS);
                 0
             }
         };
-        &mut self.kept[at]
+        &mut kept[at]
     }
 
-    /// The document `loader` names, if its calls are kept.
+    /// The document `loader` names, if its calls are kept on either tab.
     pub(super) fn get(&self, loader: &str) -> Option<&Document> {
-        self.kept.iter().find(|d| d.loader == loader)
+        self.account
+            .iter()
+            .chain(&self.reels)
+            .find(|d| d.loader == loader)
     }
 
     /// The latest `variables` the app sent with `operation`, a read of the
@@ -160,17 +172,19 @@ impl Documents {
         self.rest_token.as_deref()
     }
 
-    /// Takes in one of the app's calls from the document `loader` names: its
-    /// web session id, and its form or query, sent to `path` under `headers`.
+    /// Takes in one of the app's calls from the document `loader` names on
+    /// `tab`: its web session id, and its form or query, sent to `path` under
+    /// `headers`.
     fn saw(
         &mut self,
+        tab: Tab,
         loader: &str,
         session: Option<String>,
         path: &str,
         form: Option<&str>,
         headers: &[(String, String)],
     ) {
-        let document = self.entry(loader);
+        let document = self.entry(tab, loader);
         document.heard += 1;
         if session.is_some() {
             document.web_session = session;
@@ -185,7 +199,7 @@ impl Documents {
         let Some(operation) = operation else {
             return;
         };
-        let document = self.entry(loader);
+        let document = self.entry(tab, loader);
         if operation.write().is_none() {
             let variables = document.calls.variables_sent(operation).map(str::to_string);
             let doc_id = document.calls.doc_id_sent(operation).map(str::to_string);
@@ -237,6 +251,8 @@ enum Heard {
 #[derive(Debug)]
 struct Traffic {
     shared: Arc<Shared>,
+    /// Which tab this listener watches: each keeps its own [`KEPT_DOCUMENTS`].
+    tab: Tab,
     /// The tab's own target, whose address changes are watched.
     tab_target: String,
     followed: HashMap<String, Followed>,
@@ -244,9 +260,10 @@ struct Traffic {
 }
 
 impl Traffic {
-    fn new(shared: Arc<Shared>, tab_target: String) -> Self {
+    fn new(shared: Arc<Shared>, tab: Tab, tab_target: String) -> Self {
         Self {
             shared,
+            tab,
             tab_target,
             followed: HashMap::new(),
             order: VecDeque::new(),
@@ -355,7 +372,7 @@ impl Traffic {
         if (tab_document || !document) && loader.is_empty() {
             tracing::trace!(path = url.path(), "a call with no document to keep it by");
         } else if tab_document {
-            lock(&self.shared.documents).entry(loader);
+            lock(&self.shared.documents).entry(self.tab, loader);
         } else if !document {
             let posted = super::guard::form_of(params.get("request").unwrap_or(&Value::Null))
                 .ok()
@@ -363,7 +380,7 @@ impl Traffic {
             let session = web_session_of(params, posted.as_deref());
             let form = posted.as_deref().or(url.query());
             let headers = headers_of(params);
-            lock(&self.shared.documents).saw(loader, session, url.path(), form, &headers);
+            lock(&self.shared.documents).saw(self.tab, loader, session, url.path(), form, &headers);
         }
         self.follow(
             id,
@@ -528,6 +545,7 @@ fn web_session_of(params: &Value, posted: Option<&str>) -> Option<String> {
 /// push-back it hears.
 pub(super) async fn listen(
     connection: Connection,
+    which: Tab,
     tab: String,
     tab_target: String,
     shared: Arc<Shared>,
@@ -537,7 +555,7 @@ pub(super) async fn listen(
     // them rather than holding up the replies the dispatcher also carries.
     let mut on_tab = connection.subscribe(Some(&tab), 4096);
     let mut on_browser = connection.subscribe(None, 256);
-    let mut traffic = Traffic::new(Arc::clone(&shared), tab_target);
+    let mut traffic = Traffic::new(Arc::clone(&shared), which, tab_target);
     loop {
         let event = tokio::select! {
             event = on_tab.recv() => match event {
@@ -707,7 +725,11 @@ mod tests {
     }
 
     fn traffic() -> Traffic {
-        Traffic::new(Arc::new(Shared::default()), "the-tab".to_string())
+        Traffic::new(
+            Arc::new(Shared::default()),
+            Tab::Account,
+            "the-tab".to_string(),
+        )
     }
 
     fn is_rate_limited(heard: &Heard) -> bool {
@@ -985,6 +1007,87 @@ mod tests {
         assert_eq!(documents.template(hover), Some(r#"{"id":"7"}"#));
     }
 
+    /// Each tab keeps its own [`KEPT_DOCUMENTS`]: loading past that many on
+    /// the account tab never evicts the reels tab's document, loading past
+    /// that many on the reels tab never evicts the account tab's, each tab
+    /// still drops its own oldest, and templates, rediscovered numbers and
+    /// the REST token stay shared across both.
+    #[test]
+    fn browsing_on_the_account_tab_does_not_evict_the_reels_document() {
+        use snob_ig::allowlist::Operation;
+
+        let shared = Arc::new(Shared::default());
+        let mut account =
+            Traffic::new(Arc::clone(&shared), Tab::Account, "account-tab".to_string());
+        let mut reels = Traffic::new(Arc::clone(&shared), Tab::Reels, "reels-tab".to_string());
+        let doc_on = |target: &str, loader: &str, id: &str| {
+            let mut event = sent_from(loader, id, "https://www.instagram.com/", "Document", None);
+            event.params["frameId"] = json!(target);
+            event
+        };
+        let graphql = "https://www.instagram.com/api/graphql";
+        let profile = Operation::ProfilePage;
+        let hover = Operation::HoverCard;
+
+        reels.feed(&doc_on("reels-tab", "R0", "r0"));
+        let reels_form = relay_form(profile.friendly_name(), r#"{"id":"1"}"#, "r:s:0");
+        reels.feed(&sent_from("R0", "r1", graphql, "XHR", Some(&reels_form)));
+        reels.feed(&sent_from(
+            "R0",
+            "r2",
+            "https://www.instagram.com/api/v1/web/accounts/ig_sso_users/",
+            "XHR",
+            Some("fb_dtsg=a&jazoest=297"),
+        ));
+
+        for n in 1..=(KEPT_DOCUMENTS + 2) {
+            let loader = format!("A{n}");
+            account.feed(&doc_on("account-tab", &loader, &format!("a{n}")));
+        }
+        let account_form = relay_form(hover.friendly_name(), r#"{"userID":"2"}"#, "a:s:1");
+        account.feed(&sent_from(
+            &format!("A{}", KEPT_DOCUMENTS + 2),
+            "ax",
+            graphql,
+            "XHR",
+            Some(&account_form),
+        ));
+
+        assert!(
+            kept(&reels, "R0"),
+            "account browsing evicted the reels document"
+        );
+        assert_eq!(web_session(&reels, "R0").as_deref(), Some("r:s:0"));
+        assert!(
+            !kept(&account, "A1") && !kept(&account, "A2"),
+            "account tab bounded its own"
+        );
+        assert!(kept(&account, "A3") && kept(&account, &format!("A{}", KEPT_DOCUMENTS + 2)));
+
+        for n in 1..=KEPT_DOCUMENTS {
+            let loader = format!("R{n}");
+            reels.feed(&doc_on("reels-tab", &loader, &format!("rn{n}")));
+        }
+        assert!(!kept(&reels, "R0"), "reels tab bounded its own");
+        assert!(kept(&reels, "R1") && kept(&reels, &format!("R{KEPT_DOCUMENTS}")));
+        assert!(
+            kept(&account, "A3") && kept(&account, &format!("A{}", KEPT_DOCUMENTS + 2)),
+            "reels loads never evict account documents"
+        );
+        let documents = shared.documents.lock().unwrap();
+        assert_eq!(documents.template(profile), Some(r#"{"id":"1"}"#));
+        assert_eq!(documents.template(hover), Some(r#"{"userID":"2"}"#));
+        assert_eq!(
+            documents.rediscovered().get(profile),
+            Some("1000000000000001")
+        );
+        assert_eq!(
+            documents.rediscovered().get(hover),
+            Some("1000000000000001")
+        );
+        assert_eq!(documents.rest_token(), Some("a"));
+    }
+
     /// The app's route call on a document is what one built like it copies,
     /// with the counter after the app's; another document starts over, and
     /// snob's own calls are not the app's.
@@ -1003,7 +1106,7 @@ mod tests {
             let mut documents = t.shared.documents.lock().unwrap();
             let mut context = Context {
                 page: &page,
-                app: &mut documents.entry(loader).calls,
+                app: &mut documents.entry(Tab::Account, loader).calls,
                 csrf: None,
                 claim: "0",
             };

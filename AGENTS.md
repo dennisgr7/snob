@@ -832,8 +832,9 @@ compile; the session is an explicit header on the one client meant to carry it.
   go on leaving the section, a sign-out and a switch of account. Nothing of
   the feed is stored, and the views' cache is unchanged by it. Saving a reel
   of the feed (`reels::save`) fetches each file after `clear_for_the_person`,
-  with the two best tracks held to `posts::MAX_POST_BYTES` together, falling
-  back to the progressive file, said so, when declared heavier.
+  with the two best tracks held to `media::MAX_BEST_BYTES` together, falling
+  back to the progressive file (`posts::MAX_POST_BYTES`), said so, when
+  declared heavier.
 - **An account's card** (`accounts/<pk>/viewer.json`, `snob_store::viewer`):
   its name, bio and the address of its small picture, kept from what a
   login's check was answered (`login::validate_seeing`), and read again
@@ -1643,12 +1644,10 @@ and one comparison of the REST and Relay tokens' hashes.
     2026-11-21) are never vouched for, so a moved one stops answering until
     re-recorded; whether reading comments sends anything besides the
     event-log impression (blocked by the guard) is unconfirmed;
-  - a reel heavier than `posts::MAX_POST_BYTES` is saved as its smaller
+  - a reel heavier than `media::MAX_BEST_BYTES` is saved as its smaller
     progressive file, said so (`reels::save`);
-  - `headless/listen.rs`'s `KEPT_DOCUMENTS` (4) is shared across both tabs,
-    so browsing on the account tab can evict the reels document and trigger
-    a visit restart; the app's feed like (`like::send`) passes no bundles,
-    so a rotated `doc_id` is rediscovered only by a like by link;
+  - the app's feed like (`like::send`) passes no bundles, so a rotated
+    `doc_id` is rediscovered only by a like by link;
   - the Comet error envelope for a push-back on `/video/unified_cvc/` was
     never recorded (`model/comet.rs` feeds its words to `error::classify`;
     an unrecognized error becomes `Unexpected` and does not stop the feed,

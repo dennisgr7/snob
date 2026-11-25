@@ -152,6 +152,7 @@ pub(super) async fn for_requests(
     let account_paths = paths.account(pk);
     tokio::spawn(listen::listen(
         cdp.connection().clone(),
+        snob_ig::client::page::Tab::Account,
         tab.clone(),
         tab_target,
         Arc::clone(&listened),
@@ -252,6 +253,7 @@ pub(super) async fn open_reels_tab(live: &mut Live) -> Result<()> {
     attentive(&live.cdp, &session).await?;
     tokio::spawn(listen::listen(
         live.cdp.connection().clone(),
+        snob_ig::client::page::Tab::Reels,
         session.clone(),
         target,
         Arc::clone(&live.listened),

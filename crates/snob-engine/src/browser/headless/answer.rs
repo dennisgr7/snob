@@ -220,7 +220,7 @@ async fn from_a_reel(live: &mut Live, session: &Session, call: &Call) -> Result<
     else {
         return Err(visit_over());
     };
-    // The app's calls are kept for the last few documents of both tabs:
+    // The app's calls are kept for the last few documents of each tab:
     // once the reels document's are gone, its token is too.
     if moved != loader || lock(&live.listened.documents).get(&loader).is_none() {
         live.enter(Entered::No);

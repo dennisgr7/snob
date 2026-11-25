@@ -5,10 +5,11 @@
 //!
 //! - **Never over a file**: a name already there is [`Outcome::AlreadySaved`],
 //!   told before anything is sent.
-//! - **`posts::MAX_POST_BYTES` holds**: best tracks said to weigh more are
-//!   not fetched, and the reel is saved as its progressive file, which is
-//!   held to it as a post's is, said so; the two tracks fetched are held to
-//!   it together, whatever they said.
+//! - **`media::MAX_BEST_BYTES` holds for the best tracks, `posts::MAX_POST_BYTES`
+//!   for the progressive file**: best tracks said to weigh more are not
+//!   fetched, and the reel is saved as its progressive file, which is held to
+//!   `posts::MAX_POST_BYTES` as a post's is, said so; the two tracks fetched
+//!   are held to `media::MAX_BEST_BYTES` together, whatever they said.
 //! - **Addresses older than `fetch::REFRESH_AFTER` are read again** first,
 //!   from the reel's own address (`fetch::refreshed`).
 //! - **Each file is preceded by the person's pace**
@@ -27,8 +28,7 @@ use snob_ig::client::IgClient;
 use super::fetch;
 use super::reel::Reel;
 use crate::ffmpeg::Ffmpeg;
-use crate::media::{self, Best, Named, Saved, Videos};
-use crate::posts::MAX_POST_BYTES;
+use crate::media::{self, Best, MAX_BEST_BYTES, Named, Saved, Videos};
 
 /// What a save of a reel came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +64,7 @@ pub async fn save(
         return Ok(Outcome::AlreadySaved(existing));
     }
     let reel = fetch::refreshed(client, reel, from).await?;
-    let (file, mut said) = held_to_a_posts_weight(named(&reel, stem, ffmpeg));
+    let (file, mut said) = held_to_the_best_ceiling(named(&reel, stem, ffmpeg));
     if let (Some(best), Some(ffmpeg)) = (&file.best, &file.ffmpeg) {
         match joined(client, &file.stem, best, ffmpeg, dir).await {
             Ok(part) => {
@@ -99,7 +99,7 @@ pub async fn save(
 }
 
 /// `best`'s tracks fetched into `dir`, the two together held to
-/// [`MAX_POST_BYTES`], and joined by `ffmpeg` into one MP4: the finished
+/// [`MAX_BEST_BYTES`], and joined by `ffmpeg` into one MP4: the finished
 /// `.part` the caller moves into place. Nothing of them is left on a
 /// failure.
 async fn joined(
@@ -113,7 +113,7 @@ async fn joined(
     let video = dir.join(format!("{stem}.{pid}.v.part"));
     let audio = dir.join(format!("{stem}.{pid}.a.part"));
     let out = dir.join(format!("{stem}.{pid}.part"));
-    let most = MAX_POST_BYTES as u64;
+    let most = MAX_BEST_BYTES;
     let result = async {
         let fetched = track(client, &best.video.url, most, &video).await?;
         let Some(sound) = &best.audio else {
@@ -160,9 +160,9 @@ fn named(reel: &Reel, stem: String, ffmpeg: Arc<Ffmpeg>) -> Named {
     file
 }
 
-/// `file` with best tracks said to weigh more than [`MAX_POST_BYTES`]
+/// `file` with best tracks said to weigh more than [`MAX_BEST_BYTES`]
 /// dropped, and the sentence that says so.
-fn held_to_a_posts_weight(file: Named) -> (Named, Option<String>) {
+fn held_to_the_best_ceiling(file: Named) -> (Named, Option<String>) {
     let weight = file.best.as_ref().map_or(0, |best| {
         let sound = best.audio.as_ref().and_then(|audio| audio.bytes);
         best.video
@@ -170,14 +170,14 @@ fn held_to_a_posts_weight(file: Named) -> (Named, Option<String>) {
             .unwrap_or(0)
             .saturating_add(sound.unwrap_or(0))
     });
-    if weight <= MAX_POST_BYTES as u64 {
+    if weight <= MAX_BEST_BYTES {
         return (file, None);
     }
     let said = format!(
         "{} is saved as the app's smaller file: its best tracks weigh {} MB, past {} MB",
         file.what,
         weight / 1_000_000,
-        MAX_POST_BYTES / 1_000_000
+        MAX_BEST_BYTES / 1_000_000
     );
     (Named { best: None, ..file }, Some(said))
 }
@@ -189,6 +189,7 @@ mod tests {
     use snob_ig::model::clips::Connection;
 
     use super::*;
+    use crate::posts::MAX_POST_BYTES;
 
     /// A reel by `owner`, its manifest's best track declared `bytes` long,
     /// every value invented.
@@ -229,22 +230,40 @@ mod tests {
         let file = named(&reel, stem_of(&reel), ffmpeg());
         assert!(file.best.is_some() && file.ffmpeg.is_some());
         assert_eq!(file.cap, MAX_POST_BYTES);
-        assert_eq!(held_to_a_posts_weight(file).1, None);
+        assert_eq!(held_to_the_best_ceiling(file).1, None);
     }
 
-    /// Best tracks said to weigh past a post's ceiling are not fetched: the
-    /// reel is saved as its progressive file, held to that ceiling, and the
-    /// sentence says why.
+    /// Best tracks heavier than a post's progressive ceiling but within the
+    /// best-tracks ceiling are kept at their best, while the progressive
+    /// fallback cap stays a post's.
     #[test]
-    fn a_reel_heavier_than_a_post_is_saved_as_its_smaller_file() {
-        let reel = reel("someone", MAX_POST_BYTES as u64 + 1);
-        let (file, said) = held_to_a_posts_weight(named(&reel, stem_of(&reel), ffmpeg()));
+    fn a_reel_between_a_posts_and_the_best_ceiling_is_kept_at_its_best() {
+        for bytes in [MAX_POST_BYTES as u64 + 1, MAX_BEST_BYTES - 7] {
+            let reel = reel("someone", bytes);
+            let (file, said) = held_to_the_best_ceiling(named(&reel, stem_of(&reel), ffmpeg()));
+            assert!(file.best.is_some(), "kept at {bytes} bytes");
+            assert_eq!(file.cap, MAX_POST_BYTES);
+            assert_eq!(said, None);
+        }
+    }
+
+    /// Best tracks said to weigh past the best-tracks ceiling are not fetched:
+    /// the reel is saved as its progressive file, held to a post's ceiling,
+    /// and the sentence says why.
+    #[test]
+    fn a_reel_past_the_best_ceiling_is_saved_as_its_smaller_file() {
+        // Video plus the 7-byte audio track is one byte past the ceiling.
+        let reel = reel("someone", MAX_BEST_BYTES - 6);
+        let (file, said) = held_to_the_best_ceiling(named(&reel, stem_of(&reel), ffmpeg()));
         assert!(file.best.is_none());
+        assert_eq!(file.cap, MAX_POST_BYTES);
         assert_eq!(
             file.url.as_deref(),
             Some("https://x.cdninstagram.com/p.mp4")
         );
-        assert!(said.unwrap().contains("smaller file"));
+        let said = said.unwrap();
+        assert!(said.contains("smaller file"), "{said}");
+        assert!(said.contains("past 536 MB"), "{said}");
     }
 
     /// A reel already in the folder is told so before anything is sent, and

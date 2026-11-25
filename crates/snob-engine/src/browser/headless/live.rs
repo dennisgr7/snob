@@ -604,7 +604,7 @@ impl Live {
                     .and_then(|operation| documents.rediscovered().get(operation))
                     .map(str::to_string);
                 let rest_token = documents.rest_token().map(str::to_string);
-                let document = documents.entry(&loader);
+                let document = documents.entry(call.ask.tab(), &loader);
                 let token = document.calls.sent_token(&page);
                 let built = snob_ig::web::build_call(
                     &call,

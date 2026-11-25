@@ -3964,10 +3964,11 @@ mod tests {
         headless.release(None).await;
     }
 
-    /// Once the account's tab has loaded enough documents that the reels
-    /// document's app calls are no longer kept, a page of the feed is
-    /// refused at once as a visit that is over, sending nothing, and the
-    /// container asked again starts another.
+    /// Browsing past `KEPT_DOCUMENTS` on the account tab never evicts the
+    /// reels document's app calls, so the feed's visit goes on; once the
+    /// reels tab's own calls for that document are let go of, a page of the
+    /// feed is refused at once as a visit that is over, sending nothing, and
+    /// the container asked again starts another.
     #[tokio::test]
     async fn a_page_whose_document_was_let_go_of_starts_the_visit_over() {
         use snob_ig::allowlist::REELS;
@@ -4009,13 +4010,32 @@ mod tests {
             let live = slot.as_mut().expect("the browser started above");
             let reels = live.on_reels().expect("the reels tab opened").loader();
             let kept = |live: &Live| lock(&live.listened.documents).get(&reels).is_some();
-            for _ in 0..8 {
-                if !kept(&*live) {
-                    break;
-                }
+            for _ in 0..(listen::KEPT_DOCUMENTS + 2) {
                 tab::navigate(live, &format!("{origin}/")).await.unwrap();
             }
-            assert!(!kept(&*live), "the reels document's calls were let go of");
+            assert!(
+                kept(&*live),
+                "account tab browsing evicted the reels document's calls"
+            );
+        }
+        let next = match told(snob_ig::web::clips_page(&after, &[reel.served()]), &from).await {
+            Ok(Told::Answer(answer)) => answer,
+            other => panic!("the visit went on after account tab browsing: {other:?}"),
+        };
+        assert_eq!(next.status, 200);
+        {
+            let account = headless.account(pk);
+            let mut slot = account.live.lock().await;
+            let live = slot.as_mut().expect("the browser started above");
+            let reels = live.on_reels().expect("the reels tab opened").loader();
+            let mut documents = lock(&live.listened.documents);
+            for n in 0..listen::KEPT_DOCUMENTS {
+                documents.entry(Tab::Reels, &format!("evict-{n}"));
+            }
+            assert!(
+                documents.get(&reels).is_none(),
+                "the reels document's calls were let go of"
+            );
         }
         let asked = std::time::Instant::now();
         let page = told(snob_ig::web::clips_page(&after, &[reel.served()]), &from).await;
@@ -4033,6 +4053,7 @@ mod tests {
             [
                 (false, "container", format!("{origin}/")),
                 (false, "navigation", format!("{origin}{REELS}")),
+                (false, "page", format!("{origin}{from}")),
                 (false, "container", format!("{origin}/")),
             ]
         );
