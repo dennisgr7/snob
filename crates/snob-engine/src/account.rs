@@ -4,9 +4,11 @@
 //! order is fixed: `--account`, then `SNOB_ACCOUNT`, then the active account,
 //! then the only one there is.
 
-use snob_core::Pk;
 use snob_core::model::printable;
+use snob_core::{Epoch, Pk};
+use snob_store::paths::AppPaths;
 use snob_store::registry::{Registered, Registry};
+use snob_store::secrets::SecretStore;
 
 use crate::app::Viewer;
 use crate::exit::{ExitCode, ExitError};
@@ -146,6 +148,121 @@ fn shown(name: &str) -> String {
     format!("@{}", printable(name))
 }
 
+/// One account registered on this computer, with its stored session backend
+/// and when its database last changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountRow {
+    pub pk: Pk,
+    pub username: String,
+    pub active: bool,
+    /// Where its session is stored: `keyring`, `file`, `unreadable` when
+    /// something is there that does not read as one, or nothing.
+    pub session: Option<&'static str>,
+    /// When its database last changed.
+    pub last_used: Option<Epoch>,
+}
+
+/// The accounts signed in on this computer, the active one, and the one a
+/// command with these overrides would act as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountList {
+    pub active: Option<Pk>,
+    pub viewer: Option<Viewer>,
+    pub accounts: Vec<AccountRow>,
+}
+
+/// Lists the accounts registered under `paths`, inspecting each account's
+/// stored session backend and database modification timestamp.
+pub fn list_accounts(
+    secrets: &SecretStore,
+    paths: &AppPaths,
+    flag: Option<&str>,
+    env: Option<&str>,
+) -> anyhow::Result<AccountList> {
+    let registry = Registry::load(paths)?;
+    // Several accounts and none chosen is what this command helps with, so
+    // only a name that fits no account, or more than one, is refused.
+    let viewer = match resolve(flag, env, &registry) {
+        Ok(viewer) => Some(viewer),
+        Err(Unresolved::NoAccount | Unresolved::NoneChosen) => None,
+        Err(refused) => return Err(refused.into_error()),
+    };
+
+    let active = registry.active_account().map(|account| account.pk);
+    let accounts = registry
+        .accounts
+        .iter()
+        .map(|account| {
+            let account_paths = paths.account(account.pk);
+            let session = match secrets.session_of(&account_paths).load_located() {
+                Ok(Some((_, backend))) => Some(backend.as_str()),
+                Ok(None) => None,
+                Err(_) => Some("unreadable"),
+            };
+            AccountRow {
+                pk: account.pk,
+                username: account.username.clone(),
+                active: active == Some(account.pk),
+                session,
+                last_used: modified(&account_paths.db_file()),
+            }
+        })
+        .collect();
+
+    Ok(AccountList {
+        active,
+        viewer,
+        accounts,
+    })
+}
+
+/// What switching the active account produced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsedAccount {
+    pub chosen: Viewer,
+    pub previous: Option<Viewer>,
+    pub has_session: bool,
+}
+
+/// Makes the account named by `name` the active account under the registry
+/// lock, returning the chosen account, the previous active one (if any), and
+/// whether a session is stored for it.
+pub fn use_account(
+    name: &str,
+    secrets: &SecretStore,
+    paths: &AppPaths,
+) -> anyhow::Result<UsedAccount> {
+    // Looked up under the registry's lock, so the account made active is one
+    // the file still lists when it is written.
+    let mut outcome = Err(Unresolved::NoAccount);
+    Registry::update(paths, |registry| {
+        outcome = named(name, registry).map(|chosen| {
+            let previous = registry.active_account().map(Viewer::from);
+            registry.active = Some(chosen.pk);
+            (chosen, previous)
+        });
+    })?;
+    let (chosen, previous) = outcome.map_err(Unresolved::into_error)?;
+    let has_session = secrets
+        .session_of(&paths.account(chosen.pk))
+        .something_is_stored();
+
+    Ok(UsedAccount {
+        chosen,
+        previous,
+        has_session,
+    })
+}
+
+/// When a file last changed, if it exists.
+fn modified(file: &std::path::Path) -> Option<Epoch> {
+    let at = std::fs::metadata(file)
+        .and_then(|meta| meta.modified())
+        .ok()?;
+    let seconds = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    i64::try_from(seconds).ok().map(Epoch::new)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,5 +391,50 @@ mod tests {
         let one = registry(&[(A, "alice")], None);
         let refused = resolve_if_any(Some("carol"), None, &one).unwrap_err();
         assert!(refused.to_string().contains("@carol"), "{refused}");
+    }
+
+    #[test]
+    fn list_and_use_inspect_sessions_and_switch_active_account() {
+        use snob_core::session::{Session, SessionOrigin};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        let secrets = SecretStore::new(paths.clone(), true)
+            .with_service(&format!("snob-ig-test-account-{}", std::process::id()));
+
+        Registry::update(&paths, |reg| {
+            reg.upsert(A, "alice", Epoch::new(1_700_000_000));
+            reg.upsert(B, "bob", Epoch::new(1_700_000_100));
+            reg.active = Some(A);
+        })
+        .unwrap();
+
+        let session =
+            Session::from_sessionid("11%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
+        secrets
+            .session_of(&paths.account(A))
+            .save(&session)
+            .unwrap();
+
+        let listed = list_accounts(&secrets, &paths, None, None).unwrap();
+        assert_eq!(listed.active, Some(A));
+        assert_eq!(listed.viewer.as_ref().map(|v| v.pk), Some(A));
+        assert_eq!(listed.accounts.len(), 2);
+        let row_a = listed.accounts.iter().find(|r| r.pk == A).unwrap();
+        let row_b = listed.accounts.iter().find(|r| r.pk == B).unwrap();
+        assert_eq!(row_a.session, Some("file"));
+        assert!(row_a.active);
+        assert_eq!(row_b.session, None);
+        assert!(!row_b.active);
+
+        let used = use_account("bob", &secrets, &paths).unwrap();
+        assert_eq!(used.chosen.pk, B);
+        assert_eq!(used.previous.as_ref().map(|v| v.pk), Some(A));
+        assert!(!used.has_session);
+
+        let listed_after = list_accounts(&secrets, &paths, None, None).unwrap();
+        assert_eq!(listed_after.active, Some(B));
+
+        secrets.session_of(&paths.account(A)).delete().unwrap();
     }
 }

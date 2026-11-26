@@ -29,7 +29,7 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
         )
     })?;
     args.action.refuse_stdout_download_early()?;
-    if args.json
+    if args.tell.json
         && args
             .action
             .output
@@ -78,12 +78,16 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
     let first = first?;
     let destination = args.action.output.as_deref();
     if let Some(selection) = args.action.selection() {
-        if args.json {
-            let bounds = snob_engine::media::Bounds {
-                bytes: args.save_at_most,
-                within: args.save_within,
-            };
-            return save_telling(&app, &post, selection, destination, &videos, bounds).await;
+        if args.tell.json {
+            return save_telling(
+                &app,
+                &post,
+                selection,
+                destination,
+                &videos,
+                args.tell.bounds(),
+            )
+            .await;
         }
         return download_items(&app, &post, selection, destination, &videos).await;
     }

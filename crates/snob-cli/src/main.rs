@@ -140,7 +140,7 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
             document(args.list.format.map(Format::from), args.action.listing_to())
         }
         Command::Post(args) => {
-            args.json || document(args.list.format.map(Format::from), args.action.listing_to())
+            args.tell.json || document(args.list.format.map(Format::from), args.action.listing_to())
         }
         Command::Likers(args) => document(args.output.format, args.output.path.as_deref()),
         Command::Profile(args) => matches!(
@@ -761,34 +761,13 @@ fn mcp_globals(
         args.push("--account".into());
         args.push(account.into());
     }
-    if cli.no_keyring {
-        args.push("--no-keyring".into());
-    }
-    if cli.strict_roots {
-        args.push("--strict-roots".into());
-        for root in &cli.tls_extra_root {
-            args.push("--tls-extra-root".into());
-            args.push(std::path::absolute(root)?.into());
-        }
-    }
+    args.extend(snob_cli::jobs::start::settings(cli)?);
     // Whole seconds, which is all `--max-wait` can be written in. **Zero
     // stays zero**: it means "never wait for the budget", and a floor of one
     // second here would hand every child a wait the person did not allow.
     if let Some(max_wait) = max_wait {
         args.push("--max-wait".into());
         args.push(format!("{}s", max_wait.as_secs()).into());
-    }
-    #[cfg(feature = "testing")]
-    if let Some(root) = &cli.sandbox_root {
-        args.push("--sandbox-root".into());
-        args.push(std::path::absolute(root)?.into());
-        if let Some(base) = &cli.ig_base_url {
-            args.push("--ig-base-url".into());
-            args.push(base.as_str().into());
-        }
-        if cli.through_the_browser {
-            args.push("--through-the-browser".into());
-        }
     }
     Ok(args)
 }

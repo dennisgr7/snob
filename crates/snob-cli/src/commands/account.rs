@@ -2,12 +2,11 @@
 //! when none is named.
 
 use anyhow::Result;
-use snob_core::{Epoch, Pk};
-use snob_engine::account::Unresolved;
+use snob_core::Pk;
+use snob_engine::account::{AccountRow, list_accounts, use_account};
 use snob_engine::app::Viewer;
 use snob_engine::exit::ExitCode;
 use snob_store::paths::AppPaths;
-use snob_store::registry::Registry;
 use snob_store::secrets::SecretStore;
 
 use crate::cli::{AccountCommand, AccountListArgs, AccountUseArgs};
@@ -27,19 +26,6 @@ pub fn run(
     }
 }
 
-/// One account, as `list` shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Row {
-    pk: Pk,
-    username: String,
-    active: bool,
-    /// Where its session is stored: `keyring`, `file`, `unreadable` when
-    /// something is there that does not read as one, or nothing.
-    session: Option<&'static str>,
-    /// When its database last changed.
-    last_used: Option<Epoch>,
-}
-
 fn list(
     args: &AccountListArgs,
     secrets: &SecretStore,
@@ -47,93 +33,50 @@ fn list(
     flag: Option<&str>,
     env: Option<&str>,
 ) -> Result<ExitCode> {
-    let registry = Registry::load(paths)?;
-    // Several accounts and none chosen is what this command helps with, so
-    // only a name that fits no account, or more than one, is refused.
-    let viewer = match snob_engine::account::resolve(flag, env, &registry) {
-        Ok(viewer) => Some(viewer),
-        Err(Unresolved::NoAccount | Unresolved::NoneChosen) => None,
-        Err(refused) => return Err(refused.into_error()),
-    };
-    if let Some(viewer) = &viewer {
+    let listed = list_accounts(secrets, paths, flag, env)?;
+    if let Some(viewer) = &listed.viewer {
         crate::front::act_as(viewer.clone());
     }
-
-    let active = registry.active_account().map(|account| account.pk);
-    let rows: Vec<Row> = registry
-        .accounts
-        .iter()
-        .map(|account| {
-            let paths = paths.account(account.pk);
-            let session = match secrets.session_of(&paths).load_located() {
-                Ok(Some((_, backend))) => Some(backend.as_str()),
-                Ok(None) => None,
-                Err(_) => Some("unreadable"),
-            };
-            Row {
-                pk: account.pk,
-                username: account.username.clone(),
-                active: active == Some(account.pk),
-                session,
-                last_used: modified(&paths.db_file()),
-            }
-        })
-        .collect();
 
     if args.output.json {
         ui::say!(
             "{}",
-            serde_json::to_string_pretty(&json(active, &rows, viewer.as_ref()))?
+            serde_json::to_string_pretty(&json(
+                listed.active,
+                &listed.accounts,
+                listed.viewer.as_ref()
+            ))?
         );
-    } else if rows.is_empty() {
+    } else if listed.accounts.is_empty() {
         ui::say!("No account is signed in here. Run \"snob login\".");
     } else {
-        ui::say!("{}", table(&rows));
+        ui::say!("{}", table(&listed.accounts));
     }
     Ok(ExitCode::Ok)
 }
 
 fn make_active(args: &AccountUseArgs, secrets: &SecretStore, paths: &AppPaths) -> Result<ExitCode> {
-    // Looked up under the registry's lock, so the account made active is one
-    // the file still lists when it is written.
-    let mut outcome = Err(Unresolved::NoAccount);
-    Registry::update(paths, |registry| {
-        outcome = snob_engine::account::named(&args.name, registry).map(|chosen| {
-            let previous = registry.active_account().map(Viewer::from);
-            registry.active = Some(chosen.pk);
-            (chosen, previous)
-        });
-    })?;
-    let (chosen, previous) = outcome.map_err(Unresolved::into_error)?;
+    let used = use_account(&args.name, secrets, paths)?;
 
-    let now = chosen.label();
-    match previous.filter(|previous| previous.pk != chosen.pk) {
+    let now = used.chosen.label();
+    match used
+        .previous
+        .filter(|previous| previous.pk != used.chosen.pk)
+    {
         Some(previous) => ui::say!("Active account: {now} (was {})", previous.label()),
         None => ui::say!("Active account: {now}"),
     }
-    if !secrets
-        .session_of(&paths.account(chosen.pk))
-        .something_is_stored()
-    {
+    if !used.has_session {
         ui::warn(&format!(
             "{now} has no session stored here; sign in as it with \"snob login --account {}\"",
-            chosen.pk
+            used.chosen.pk
         ));
     }
     Ok(ExitCode::Ok)
 }
 
-/// When a file last changed, if it exists.
-fn modified(file: &std::path::Path) -> Option<Epoch> {
-    let at = std::fs::metadata(file)
-        .and_then(|meta| meta.modified())
-        .ok()?;
-    let seconds = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    i64::try_from(seconds).ok().map(Epoch::new)
-}
-
 /// The status object.
-fn json(active: Option<Pk>, rows: &[Row], viewer: Option<&Viewer>) -> serde_json::Value {
+fn json(active: Option<Pk>, rows: &[AccountRow], viewer: Option<&Viewer>) -> serde_json::Value {
     serde_json::json!({
         "active": active,
         "accounts": rows
@@ -151,7 +94,7 @@ fn json(active: Option<Pk>, rows: &[Row], viewer: Option<&Viewer>) -> serde_json
 }
 
 /// The accounts, one a line under a header, the active one marked `*`.
-fn table(rows: &[Row]) -> String {
+fn table(rows: &[AccountRow]) -> String {
     let lines: Vec<[String; 4]> = rows
         .iter()
         .map(|row| {
@@ -201,17 +144,18 @@ fn table(rows: &[Row]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use snob_core::Epoch;
 
-    fn rows() -> Vec<Row> {
+    fn rows() -> Vec<AccountRow> {
         vec![
-            Row {
+            AccountRow {
                 pk: Pk::new(42),
                 username: "me".into(),
                 active: true,
                 session: Some("file"),
                 last_used: Some(Epoch::new(1_790_000_000)),
             },
-            Row {
+            AccountRow {
                 pk: Pk::new(7),
                 username: String::new(),
                 active: false,

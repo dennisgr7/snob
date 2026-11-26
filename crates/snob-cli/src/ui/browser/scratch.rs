@@ -11,6 +11,16 @@ use anyhow::{Context, Result};
 pub struct Scratch(PathBuf);
 
 impl Scratch {
+    /// Sweeps abandoned scratch directories under `paths` and creates a fresh
+    /// one for this browsing session.
+    pub fn open(paths: &snob_store::paths::AppPaths) -> Result<Self> {
+        snob_store::paths::sweep_old_scratch(
+            &paths.stories_root(),
+            snob_engine::files::ABANDONED_AFTER,
+        );
+        Self::new(paths.story_scratch())
+    }
+
     pub fn new(dir: PathBuf) -> Result<Self> {
         // Fresh, not adopted: the name carries the process id, which anybody on
         // the machine can guess ahead of time.

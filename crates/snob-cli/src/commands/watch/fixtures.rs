@@ -1,23 +1,13 @@
-//! What the tests of every file here build their reports out of.
+//! What the tests of `commands::watch` build their reports out of.
 
-use snob_core::Pk;
 use std::time::Duration;
 
-use snob_core::Epoch;
 use snob_core::model::{ListKind, User};
 use snob_core::watch::{Basis, ListDiff, Rename};
+use snob_core::{Epoch, Pk};
+use snob_engine::watch::{ListReport, WatchReport};
 use snob_store::config::{self, WatchConfig};
 use snob_store::store::deliveries;
-use url::Url;
-
-use snob_engine::watch::webhook::{Webhook, WebhookClient};
-use snob_engine::watch::{ListReport, WatchReport};
-
-use super::delivery::Delivery;
-
-pub(in crate::commands::watch) const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-     (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
-pub(in crate::commands::watch) const SID: &str = "42%3AAbCdEfGh%3A20";
 
 pub(in crate::commands::watch) fn user(pk: Pk, name: &str) -> User {
     User {
@@ -107,59 +97,6 @@ pub(in crate::commands::watch) fn known_account(
 ) {
     snob_store::store::users::upsert(db.conn(), &user(pk, name)).unwrap();
     snob_store::store::accounts::upsert(db.conn(), pk, is_self).unwrap();
-}
-
-/// An app and a webhook pointed at the same mock server.
-pub(in crate::commands::watch) fn app_posting_to(
-    server: &wiremock::MockServer,
-) -> (snob_engine::app::App, Delivery) {
-    let db = snob_store::store::Store::in_memory().unwrap();
-    known_account(&db, Pk::new(42), "me", true);
-    (app_on(db, server), delivery_to(server))
-}
-
-/// An app acting as account 42 over `db`, asking `server`.
-pub(in crate::commands::watch) fn app_on(
-    db: snob_store::store::Store,
-    server: &wiremock::MockServer,
-) -> snob_engine::app::App {
-    let session = snob_core::session::Session::from_sessionid(
-        SID,
-        UA,
-        snob_core::session::SessionOrigin::Paste,
-    )
-    .unwrap();
-    let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
-        .unwrap()
-        .with_base_url(Url::parse(&server.uri()).unwrap());
-
-    snob_engine::app::App::for_test(
-        client,
-        db,
-        snob_engine::app::Viewer {
-            pk: Pk::new(42),
-            username: Some("me".into()),
-        },
-    )
-}
-
-/// A webhook pointed at `server`'s `/hook`.
-pub(in crate::commands::watch) fn delivery_to(server: &wiremock::MockServer) -> Delivery {
-    let url = Url::parse(&format!("{}/hook", server.uri())).unwrap();
-    Delivery {
-        destination: super::delivery::destination_of(&url),
-        signed: false,
-        client: WebhookClient::new(Webhook {
-            url,
-            headers: vec![],
-            key: None,
-            token: None,
-        })
-        .unwrap(),
-        heartbeat: false,
-        format: snob_store::config::WebhookFormat::Json,
-        undelivered: Default::default(),
-    }
 }
 
 /// A `watch.toml` as the tool would read one.

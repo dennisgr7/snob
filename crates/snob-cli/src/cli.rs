@@ -1100,38 +1100,7 @@ pub struct StatusArgs {
     pub output: StatusOutputArgs,
 }
 
-/// Which parts of `snob status` a run asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StatusSections {
-    pub session: bool,
-    pub budget: bool,
-    pub answers: bool,
-    pub cooldown: bool,
-    pub lists: bool,
-    pub watch: bool,
-    pub agents: bool,
-    pub jobs: bool,
-}
-
-impl StatusSections {
-    /// The JSON keys of the sections this run shows, in the order it shows
-    /// them.
-    pub fn names(&self) -> Vec<&'static str> {
-        [
-            (self.session, "session"),
-            (self.budget, "budget"),
-            (self.answers, "answers"),
-            (self.cooldown, "cooldown"),
-            (self.lists, "lists"),
-            (self.watch, "watch"),
-            (self.agents, "agents"),
-            (self.jobs, "jobs"),
-        ]
-        .into_iter()
-        .filter_map(|(shown, name)| shown.then_some(name))
-        .collect()
-    }
-}
+pub use snob_engine::status::Sections as StatusSections;
 
 impl StatusArgs {
     /// The sections named, or every one when none was.
@@ -2595,32 +2564,8 @@ pub struct PostArgs {
     )]
     pub replies_of: Vec<snob_ig::shortcode::CommentPk>,
 
-    /// With -d, print what was saved as one JSON document on standard
-    /// output: each file's name and size, what failed, and where they are.
-    /// -o is then a directory, made when it is not there
-    // For a caller that reads the answer rather than the directory: a
-    // script, and `snob mcp`, which runs a download for an agent this way
-    // (`posts::save_telling`). The files go in one after another.
-    #[arg(long, requires = "download")]
-    pub json: bool,
-
-    /// Start no further file once this many bytes were fetched
-    // Hidden: plumbing for `snob mcp`, which bounds what one call of an agent's
-    // may fetch (`snob_mcp::tools::SAVE_AT_MOST`).
-    #[arg(long, hide = true, requires = "json", value_name = "BYTES")]
-    pub save_at_most: Option<u64>,
-
-    /// Start no further file once the downloads have taken this long
-    // Hidden: plumbing for `snob mcp`, as `--save-at-most`
-    // (`snob_mcp::tools::SAVE_WITHIN`).
-    #[arg(
-        long,
-        hide = true,
-        requires = "json",
-        value_name = "DURATION",
-        value_parser = duration
-    )]
-    pub save_within: Option<std::time::Duration>,
+    #[command(flatten)]
+    pub tell: SaveTellingArgs,
 
     #[command(flatten)]
     pub action: MediaActionArgs,

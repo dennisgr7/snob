@@ -10,10 +10,20 @@
 //! **The lists know nothing of the monitor**: `engine` names nothing here.
 
 pub mod check;
+pub mod delivery;
 pub mod posts;
+pub mod preflight;
+pub mod run;
+pub mod schedule;
+pub mod scheduled;
+pub mod status;
 mod stored;
+#[cfg(test)]
+mod test_fixtures;
 mod tick;
+pub mod watched;
 pub mod webhook;
+pub mod wire;
 
 use anyhow::Result;
 use snob_core::model::{ListKind, StopReason};

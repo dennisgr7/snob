@@ -20,7 +20,6 @@ use snob_core::model::User;
 use snob_core::sets::ScanSet;
 use snob_engine::app::{App, Viewer};
 use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::files::ABANDONED_AFTER;
 use snob_store::paths::AppPaths;
 use snob_store::secrets::SecretStore;
 
@@ -178,8 +177,7 @@ pub async fn browse(
     note: String,
 ) -> Result<Browsed> {
     // Where the card of an account opens its picture and its stories from.
-    snob_store::paths::sweep_old_scratch(&rewalk.paths.stories_root(), ABANDONED_AFTER);
-    let scratch = Scratch::new(rewalk.paths.story_scratch())?;
+    let scratch = Scratch::open(rewalk.paths)?;
 
     let mut tui =
         tui::claim_fullscreen("--no-interactive prints the listing; --format and -o shape it")?;

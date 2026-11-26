@@ -21,7 +21,6 @@ use snob_core::model::{ListKind, User, printable};
 use snob_engine::app::{App, Viewer};
 use snob_engine::engine;
 use snob_engine::exit::ExitCode;
-use snob_engine::files::ABANDONED_AFTER;
 use snob_engine::highlights::{Highlight, Tray};
 use snob_engine::media::Story;
 use snob_engine::posts::Fetched;
@@ -313,8 +312,7 @@ pub async fn browse(
     secrets: &SecretStore,
     mut note: String,
 ) -> Result<Browsed> {
-    snob_store::paths::sweep_old_scratch(&paths.stories_root(), ABANDONED_AFTER);
-    let scratch = Scratch::new(paths.story_scratch())?;
+    let scratch = Scratch::open(paths)?;
 
     let mut tui =
         tui::claim_fullscreen("--no-interactive prints the profile; --format and -o shape it")?;

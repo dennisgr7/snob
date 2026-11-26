@@ -47,7 +47,7 @@ pub async fn run(args: LikersArgs, store: SecretStore, paths: &AccountPaths) -> 
     // Costs nothing to know, so it is known before the question.
     refuse_short_day(u64::from(app.client().pacer().accounts_left()?))?;
 
-    ask(&app, args.consent.yes, ui::can_be_asked(), link.code()).await?;
+    ask(&app, args.consent.yes, link.code()).await?;
     common::record_agent_act(&mut app, &args.agent, "likers", Some(link.code()), None)?;
 
     let post = posts::fetch_link(app.client(), &link).await?;
@@ -88,35 +88,39 @@ pub async fn run(args: LikersArgs, store: SecretStore, paths: &AccountPaths) -> 
 /// writing nothing**.
 fn check_ahead(store: &SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
     let now = snob_core::clock::now_ms();
-    common::alone_ahead(&store.session_of(paths), paths, now)?;
-    let (_store, budget) = snob_engine::app::standing(paths, now)?;
-    if let Some(held) = snob_engine::app::held_in(&budget, paths, now) {
-        return Err(common::in_cooldown(&held, "nothing can be sent"));
-    }
-    refuse_short_day(budget.accounts_left())?;
+    let ahead = snob_engine::mcp_acts::check_ahead(
+        &store.session_of(paths),
+        paths,
+        now,
+        snob_engine::mcp_acts::AheadOptions {
+            cooldown_doing: "nothing can be sent",
+            write_cap: None,
+            wait: snob_engine::mcp_acts::WaitKind::None,
+            max_wait: None,
+        },
+        |_| Ok(()),
+    )?;
+    refuse_short_day(ahead.budget.accounts_left())?;
     ui::say!("{}", serde_json::json!({ "would": "send" }));
     Ok(ExitCode::Ok)
 }
 
 /// Asks before the likers of `code` are read, as a walk of somebody else's list
 /// asks.
-async fn ask(app: &App, yes: bool, someone_is_there: bool, code: &str) -> Result<()> {
+async fn ask(app: &App, yes: bool, code: &str) -> Result<()> {
     if yes {
         return Ok(());
     }
-    if !someone_is_there {
+    if !app.can_ask() {
         return Err(snob_engine::sentences::refuse_unattended(
             format!("reading the likers of {code} needs confirmation"),
             "Pass -y to confirm in advance.".to_string(),
         ));
     }
     app.warn(crate::report::READING_A_POSTS_LIKERS);
-    if !ui::confirm_off_thread(
-        app.progress(),
-        format!("Read the accounts that liked {code}?"),
-        false,
-    )
-    .await?
+    if !app
+        .confirm(format!("Read the accounts that liked {code}?"))
+        .await?
     {
         return Err(ExitError::new(
             ExitCode::Interrupted,
@@ -188,5 +192,93 @@ mod tests {
             "{line}"
         );
         assert!(!line.contains(" of "), "{line}");
+    }
+
+    #[tokio::test]
+    async fn ask_uses_app_confirm_and_preserves_refusals() {
+        use snob_core::Pk;
+        use snob_core::session::{Session, SessionOrigin};
+        use snob_engine::host::{Ask, Front};
+        use snob_store::paths::AppPaths;
+        use std::sync::{Arc, Mutex};
+
+        struct StubAsk {
+            can: bool,
+            answer: bool,
+            seen: Mutex<Vec<String>>,
+        }
+
+        impl Ask for StubAsk {
+            fn can_ask(&self) -> bool {
+                self.can
+            }
+            fn confirm(&self, question: &str) -> anyhow::Result<bool> {
+                self.seen.lock().unwrap().push(question.to_string());
+                Ok(self.answer)
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = AppPaths::rooted_at(tmp.path());
+        let secrets = SecretStore::new(root.clone(), true)
+            .with_service(&format!("snob-ig-test-likers-ask-{}", std::process::id()));
+        let account = root.account(Pk::new(42));
+        let session =
+            Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
+        account.admit_session(session.created_at).unwrap();
+        secrets.session_of(&account).save(&session).unwrap();
+
+        let open_with = |can: bool, answer: bool| {
+            let ask = Arc::new(StubAsk {
+                can,
+                answer,
+                seen: Mutex::new(Vec::new()),
+            });
+            let ask_trait: Arc<dyn Ask> = ask.clone();
+            let app = App::open(&secrets.session_of(&account), &account, || Front {
+                ask: ask_trait,
+                ..Front::quiet()
+            })
+            .unwrap()
+            .unwrap();
+            (app, ask)
+        };
+
+        let (unattended, _) = open_with(false, false);
+        let err = ask(&unattended, false, "DYflVZABgAL").await.unwrap_err();
+        assert_eq!(
+            snob_engine::exit::from_chain(&err),
+            Some(ExitCode::Interrupted)
+        );
+        assert!(err.to_string().contains("no terminal"), "{err}");
+        assert!(err.to_string().contains("-y"), "{err}");
+
+        let (declining, seen_no) = open_with(true, false);
+        let err = ask(&declining, false, "DYflVZABgAL").await.unwrap_err();
+        assert_eq!(
+            snob_engine::exit::from_chain(&err),
+            Some(ExitCode::Interrupted)
+        );
+        assert_eq!(
+            err.downcast_ref::<ExitError>().and_then(ExitError::reason),
+            Some("declined")
+        );
+        assert_eq!(
+            *seen_no.seen.lock().unwrap(),
+            vec!["Read the accounts that liked DYflVZABgAL?"]
+        );
+
+        let (accepting, seen_yes) = open_with(true, true);
+        ask(&accepting, false, "DYflVZABgAL").await.unwrap();
+        assert_eq!(
+            *seen_yes.seen.lock().unwrap(),
+            vec!["Read the accounts that liked DYflVZABgAL?"]
+        );
+
+        let (preset, seen_preset) = open_with(false, false);
+        ask(&preset, true, "DYflVZABgAL").await.unwrap();
+        assert!(seen_preset.seen.lock().unwrap().is_empty());
+
+        secrets.session_of(&account).delete().unwrap();
     }
 }

@@ -1,9 +1,7 @@
-//! A run of an automation kept as a file (`snob watch once --automation`,
-//! and the due ones a scheduled run or a timer finds): its lists and posts
-//! through the monitor's run ([`super::run::run_viewers`]), its other actions
-//! through `snob_engine::automations::read`, its report to its own webhook,
-//! and a row in its history, as `watch.toml`'s runs leave one ([`Recorded`]),
-//! with a sign of life while it goes and what it found as data once it ends.
+//! Running automations kept as files: lists and posts through the monitor's
+//! runner (`watch::run`), other actions through `automations::read`, reports
+//! to their own webhooks, and a row in their history ([`Recorded`]) with a
+//! heartbeat while they go.
 
 use std::sync::mpsc;
 use std::thread::JoinHandle;
@@ -13,26 +11,99 @@ use anyhow::Result;
 use snob_core::automation::{Automation, Planned, Read, Started, Step, WATCH_TOML};
 use snob_core::model::printable;
 use snob_core::{Epoch, Pk};
-use snob_engine::app::App;
-use snob_engine::automations;
-use snob_engine::automations::said::{self, Said};
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::watch::RunTiming;
 use snob_store::paths::AppPaths;
 use snob_store::secrets::SecretStore;
+use snob_store::store::deliveries;
 use snob_store::store::shared::{RUN_BEAT, Shared};
 
-use crate::ui;
+use super::read::{self, Found};
+use super::said::{self, Said};
+use super::wire::{found_event, found_payload};
+use super::{Next, all, find, next_run, problems, watched};
+use crate::app::{App, OpenConfig, Viewer};
+use crate::exit::{ExitCode, ExitError, exit_code_for, from_chain};
+use crate::host::Front;
+use crate::watch::RunTiming;
+use crate::watch::delivery::{Delivery, delivery_of, run_id, send_one};
+use crate::watch::posts::refuse_what_cannot_be_saved;
+use crate::watch::run::{RunItem, RunObserver, drain_all, run_viewers};
+use crate::watch::wire::outgoing;
 
-use super::delivery::{Delivery, deliver_found, delivery_of};
-use super::run::{Printing, RunSummary, drain_all, run_viewers};
-use super::say::found_lines;
-use super::wire::{found_event, found_payload, json_line};
+/// What a front does with an automation's findings during a run.
+pub trait AutomationObserver: RunObserver {
+    /// Builds the plain-text summary lines for `found`, used for webhook
+    /// formatting and [`RunSummary::said`].
+    fn describe_found(&self, _found: &Found) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Emits or records one finding from an action other than lists and posts.
+    fn on_found(
+        &mut self,
+        _automation: &Automation,
+        _found: &Found,
+        _viewer: &Viewer,
+        _lines: &[String],
+    ) {
+    }
+}
+
+/// An [`AutomationObserver`] that emits nothing to a terminal and leaves
+/// summaries empty.
+pub struct QuietAutomationObserver;
+
+impl RunObserver for QuietAutomationObserver {}
+
+impl AutomationObserver for QuietAutomationObserver {}
+
+/// What a run over an automation's actions came to.
+pub struct RunSummary {
+    pub spent: u32,
+    pub code: ExitCode,
+    pub failed: Option<anyhow::Error>,
+    pub failed_viewer: Option<Viewer>,
+    pub said: Vec<String>,
+    pub found: Vec<Said>,
+}
+
+impl RunSummary {
+    /// The run as a result: its unprinted failure, if it had one.
+    pub fn into_result(self) -> Result<()> {
+        match self.failed {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Converts a `watch::run::RunSummary` into an automation `RunSummary`, turning
+/// each `RunItem` into `Said`.
+pub fn summary_from_watch(watch: crate::watch::run::RunSummary) -> RunSummary {
+    let found = watch
+        .outcomes
+        .into_iter()
+        .map(|item| match item {
+            RunItem::Tick(tick) => said::of_tick(&tick),
+            RunItem::Failed { code, reason } => Said::Failed {
+                code: code.as_str().to_string(),
+                reason,
+            },
+        })
+        .collect();
+    RunSummary {
+        spent: watch.spent,
+        code: watch.code,
+        failed: watch.failed,
+        failed_viewer: watch.failed_viewer,
+        said: watch.said,
+        found,
+    }
+}
 
 /// A run being written into an automation's history: started before its
 /// work, so it counts from its start, beating while it goes, so a front tells
 /// it from one that was killed, and finished with what it came to.
-pub(super) struct Recorded {
+pub struct Recorded {
     shared: Shared,
     row: i64,
     /// What stops the beat: the sender dropped, the thread joined.
@@ -42,7 +113,7 @@ pub(super) struct Recorded {
 impl Recorded {
     /// Writes down that a run of `id` starts at `at`; `None`, said in the
     /// log, when `shared.db` cannot be written, which is no reason not to run.
-    pub(super) fn start(paths: &AppPaths, id: &str, at: Epoch) -> Option<Self> {
+    pub fn start(paths: &AppPaths, id: &str, at: Epoch) -> Option<Self> {
         Self::beating_every(paths, id, at, RUN_BEAT)
     }
 
@@ -67,22 +138,45 @@ impl Recorded {
         }
     }
 
+    /// What a `watch.toml` run came to, recorded in `shared.db`.
+    pub fn finish_watch(self, summary: &crate::watch::run::RunSummary) {
+        let found: Vec<Said> = summary
+            .outcomes
+            .iter()
+            .map(|item| match item {
+                RunItem::Tick(tick) => said::of_tick(tick),
+                RunItem::Failed { code, reason } => Said::Failed {
+                    code: code.as_str().to_string(),
+                    reason: reason.clone(),
+                },
+            })
+            .collect();
+        let outcome = match &summary.failed {
+            Some(e) if summary.code == ExitCode::Ok => from_chain(e).unwrap_or(ExitCode::Error),
+            _ => summary.code,
+        };
+        let said = summary.said.join("\n");
+        self.write_finish(outcome, summary.spent, &said, &found);
+    }
+
     /// What the run came to. The beat stops first, so none lands after.
-    pub(super) fn finish(mut self, summary: &RunSummary) {
+    pub fn finish(self, summary: &RunSummary) {
+        let outcome = match &summary.failed {
+            Some(e) if summary.code == ExitCode::Ok => from_chain(e).unwrap_or(ExitCode::Error),
+            _ => summary.code,
+        };
+        let said = summary.said.join("\n");
+        self.write_finish(outcome, summary.spent, &said, &summary.found);
+    }
+
+    fn write_finish(mut self, outcome: ExitCode, spent: u32, said: &str, found_items: &[Said]) {
         if let Some((stop, beating)) = self.beat.take() {
             drop(stop);
             if beating.join().is_err() {
                 tracing::debug!("the run's beat stopped on a panic");
             }
         }
-        let outcome = match &summary.failed {
-            Some(e) if summary.code == ExitCode::Ok => {
-                snob_engine::exit::from_chain(e).unwrap_or(ExitCode::Error)
-            }
-            _ => summary.code,
-        };
-        let said = summary.said.join("\n");
-        let found = match serde_json::to_string(&summary.found) {
+        let found = match serde_json::to_string(found_items) {
             Ok(found) => Some(found),
             Err(e) => {
                 tracing::debug!(error = %e, "could not write down what the run found");
@@ -93,8 +187,8 @@ impl Recorded {
             self.row,
             snob_core::clock::now(),
             outcome.as_str(),
-            summary.spent,
-            &said,
+            spent,
+            said,
             found.as_deref(),
         ) {
             tracing::debug!(error = %e, "could not write down what the run came to");
@@ -137,15 +231,16 @@ fn beat(paths: &AppPaths, row: i64, every: Duration) -> Option<(mpsc::Sender<()>
     clippy::too_many_arguments,
     reason = "what a run is handed, each from its own place"
 )]
-pub(super) async fn run_automation(
+pub async fn run_automation(
     paths: &AppPaths,
     secrets: &SecretStore,
     automation: &Automation,
     started: Started,
-    printing: Printing,
-    with_progress: bool,
     timing: RunTiming,
     in_use: Option<Pk>,
+    open_config: OpenConfig,
+    make_front: &mut dyn FnMut() -> Front,
+    observer: &mut dyn AutomationObserver,
 ) -> RunSummary {
     let recorded = Recorded::start(paths, &automation.id, timing.began_at);
     let summary = run_program(
@@ -153,10 +248,11 @@ pub(super) async fn run_automation(
         secrets,
         automation,
         started,
-        printing,
-        with_progress,
         timing,
         in_use,
+        open_config,
+        make_front,
+        observer,
     )
     .await;
     if let Some(recorded) = recorded {
@@ -176,12 +272,13 @@ async fn run_program(
     secrets: &SecretStore,
     automation: &Automation,
     started: Started,
-    printing: Printing,
-    with_progress: bool,
     timing: RunTiming,
     in_use: Option<Pk>,
+    open_config: OpenConfig,
+    make_front: &mut dyn FnMut() -> Front,
+    observer: &mut dyn AutomationObserver,
 ) -> RunSummary {
-    let problems = automations::problems(paths, automation);
+    let problems = problems(paths, automation);
     if !problems.is_empty() {
         let said: Vec<String> = problems.iter().map(ToString::to_string).collect();
         return cannot_run(
@@ -213,29 +310,31 @@ async fn run_program(
         spent: 0,
         code: ExitCode::Ok,
         failed: None,
+        failed_viewer: None,
         said: Vec::new(),
         found: Vec::new(),
     };
     for (delivered, to) in [(true, delivery.as_ref()), (false, None)] {
-        let watched = automations::watched(&monitor(delivered), in_use);
-        if watched.is_empty() {
+        let entries = watched(&monitor(delivered), in_use);
+        if entries.is_empty() {
             continue;
         }
-        if let Err(e) = super::posts::refuse_what_cannot_be_saved(&watched) {
-            fold(&mut summary, failed(e));
+        if let Err(e) = refuse_what_cannot_be_saved(&entries) {
+            fold(&mut summary, failed(e), observer);
             continue;
         }
         let ran = run_viewers(
             paths,
             secrets,
-            &watched,
+            &entries,
             to.filter(|_| delivered),
-            printing,
-            with_progress,
             timing,
+            open_config.clone(),
+            &mut *make_front,
+            observer,
         )
         .await;
-        fold(&mut summary, ran);
+        fold(&mut summary, summary_from_watch(ran), observer);
     }
 
     let others: Vec<&Planned> = reads
@@ -249,14 +348,15 @@ async fn run_program(
             automation,
             &others,
             delivery.as_ref(),
-            printing,
-            with_progress,
             in_use,
+            open_config,
+            make_front,
+            observer,
         )
         .await;
-        fold(&mut summary, found);
+        fold(&mut summary, found, observer);
         if let Some(delivery) = delivery.as_ref() {
-            let cancel = snob_engine::system::interrupt::install();
+            let cancel = crate::system::interrupt::install();
             drain_all(paths, &cancel, delivery, false).await;
         }
     }
@@ -265,35 +365,42 @@ async fn run_program(
 
 /// Adds what a part of the run came to, its first reason and its last
 /// failure kept, as a run over several accounts keeps them.
-fn fold(into: &mut RunSummary, part: RunSummary) {
+fn fold(into: &mut RunSummary, part: RunSummary, observer: &mut dyn AutomationObserver) {
     into.spent += part.spent;
     if into.code == ExitCode::Ok {
         into.code = part.code;
     }
     if let Some(earlier) = into.failed.take() {
-        crate::report::print_error(&earlier, crate::report::Wording::Prose);
+        let earlier_viewer = into.failed_viewer.take();
+        observer.on_earlier_error(earlier_viewer.as_ref(), &earlier);
     }
     into.failed = part.failed;
+    into.failed_viewer = part.failed_viewer;
     into.said.extend(part.said);
     into.found.extend(part.found);
 }
 
 /// The actions the monitor does not read, each as the viewer it names.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what a batch of non-monitor actions needs"
+)]
 async fn read_others(
     paths: &AppPaths,
     secrets: &SecretStore,
     automation: &Automation,
     reads: &[&Planned],
     delivery: Option<&Delivery>,
-    printing: Printing,
-    with_progress: bool,
     in_use: Option<Pk>,
+    open_config: OpenConfig,
+    make_front: &mut dyn FnMut() -> Front,
+    observer: &mut dyn AutomationObserver,
 ) -> RunSummary {
     let mut summary = RunSummary {
         spent: 0,
         code: ExitCode::Ok,
         failed: None,
+        failed_viewer: None,
         said: Vec::new(),
         found: Vec::new(),
     };
@@ -304,26 +411,26 @@ async fn read_others(
             viewers.push(viewer);
         }
     }
-    let cancel = snob_engine::system::interrupt::install();
+    let cancel = crate::system::interrupt::install();
     for viewer in viewers {
         if cancel.is_canceled() {
             break;
         }
         let Some(pk) = viewer else {
-            let e = snob_engine::sentences::no_session();
-            fold(&mut summary, failed(e));
+            let e = crate::sentences::no_session();
+            fold(&mut summary, failed(e), observer);
             continue;
         };
         let account = paths.account(pk);
         let opened = App::open_with(
             &secrets.session_of(&account),
             &account,
-            || crate::front::front(with_progress),
-            crate::front::open_config(),
+            &mut *make_front,
+            open_config.clone(),
         );
         let mut app = match opened {
             Ok(Some(app)) => {
-                crate::front::act_as(app.viewer().clone());
+                observer.viewer_opened(app.viewer());
                 app
             }
             Ok(None) => {
@@ -337,16 +444,17 @@ async fn read_others(
                         .with_hint(format!("run \"snob login --account {pk}\""))
                         .into(),
                     ),
+                    observer,
                 );
                 continue;
             }
             Err(e) => {
-                fold(&mut summary, failed(e));
+                fold(&mut summary, failed(e), observer);
                 continue;
             }
         };
         app.consent_comes_from_the_config();
-        app.stops_on_a_critical_battery(snob_engine::system::power::battery::critical);
+        app.stops_on_a_critical_battery(crate::system::power::battery::critical);
         for (index, read) in reads
             .iter()
             .filter(|read| read.account.viewer.or(in_use) == viewer)
@@ -364,9 +472,17 @@ async fn read_others(
                 break;
             }
             let before = app.client().pacer().spent();
-            let part = read_one(&mut app, automation, read, delivery, printing).await;
+            let part = read_one(&mut app, automation, read, delivery, observer).await;
             let spent = app.client().pacer().spent().saturating_sub(before);
-            fold(&mut summary, RunSummary { spent, ..part });
+            fold(
+                &mut summary,
+                RunSummary {
+                    spent,
+                    failed_viewer: part.failed.as_ref().map(|_| app.viewer().clone()),
+                    ..part
+                },
+                observer,
+            );
         }
     }
     summary
@@ -385,10 +501,11 @@ fn cannot_run(e: anyhow::Error) -> RunSummary {
 fn refusal(e: anyhow::Error, found: Said) -> RunSummary {
     RunSummary {
         spent: 0,
-        code: snob_engine::exit::exit_code_for(&e),
+        code: exit_code_for(&e),
         said: vec![format!("{e:#}")],
         found: vec![found],
         failed: Some(e),
+        failed_viewer: None,
     }
 }
 
@@ -398,57 +515,102 @@ async fn read_one(
     automation: &Automation,
     read: &Planned,
     delivery: Option<&Delivery>,
-    printing: Printing,
+    observer: &mut dyn AutomationObserver,
 ) -> RunSummary {
-    let found = automations::read::read(app, &automation.id, read).await;
+    let found = read::read(app, &automation.id, read).await;
     app.progress().finish();
     let found = match found {
         Ok(found) => found,
         Err(e) => return failed(e),
     };
-    let lines = found_lines(&found);
-    if printing.json() {
-        let at = snob_core::clock::now();
-        let line = found_payload(
-            automation,
-            &found,
-            app.viewer(),
-            "",
-            found_event(found.has_news()),
-            at,
-        );
-        ui::say!("{}", json_line(&line));
-    } else {
-        for line in &lines {
-            ui::say!("{line}");
-        }
-    }
+    let lines = observer.describe_found(&found);
+    observer.on_found(automation, &found, app.viewer(), &lines);
     let to = delivery.filter(|_| read.delivered);
-    if let Err(e) = deliver_found(app, automation, &found, to).await {
+    let summary = lines.join("\n");
+    if let Err(e) = deliver_found(app, automation, &found, to, &summary).await {
         return failed(e);
     }
     RunSummary {
         spent: 0,
         code: ExitCode::Ok,
         failed: None,
+        failed_viewer: None,
         said: lines,
         found: vec![said::of_found(&found)],
     }
 }
 
+/// Queues what an automation's action found, moves its mark in the same
+/// transaction (`automations::read::commit`), and only then sends it: silence
+/// when nothing is new, unless the webhook asks for a heartbeat.
+pub async fn deliver_found(
+    app: &mut App,
+    automation: &Automation,
+    found: &Found,
+    delivery: Option<&Delivery>,
+    summary: &str,
+) -> Result<()> {
+    let at = snob_core::clock::now();
+    let news = found.has_news();
+    let made = delivery
+        .filter(|delivery| news || delivery.heartbeat)
+        .map(|delivery| {
+            let event = found_event(news);
+            let run_id = run_id(at, app.viewer().pk);
+            let body = found_payload(automation, found, app.viewer(), &run_id, event, at);
+            let made = outgoing(delivery.format, body, summary);
+            let form = deliveries::Form {
+                event: event.to_string(),
+                content_type: made.content_type.to_string(),
+            };
+            (delivery, run_id, made.body, form)
+        });
+
+    let queued = {
+        let conn = app.db().conn();
+        let transaction = conn.unchecked_transaction()?;
+        let queued = match &made {
+            Some((delivery, run_id, body, form)) => {
+                let viewer = app.viewer().pk;
+                snob_store::store::users::ensure(&transaction, viewer)?;
+                snob_store::store::accounts::upsert(&transaction, viewer, true)?;
+                Some(deliveries::enqueue_as(
+                    &transaction,
+                    run_id,
+                    viewer,
+                    body,
+                    at,
+                    &delivery.destination,
+                    Some(form),
+                )?)
+            }
+            None => None,
+        };
+        read::commit(app, &automation.id, found, at)?;
+        transaction.commit()?;
+        queued
+    };
+
+    if let (Some(id), Some((delivery, run_id, body, form))) = (queued, made.as_ref()) {
+        send_one(app.db(), delivery, id, run_id, body, Some(form), 1).await;
+    }
+    Ok(())
+}
+
 /// The stored automations a scheduled run or a timer finds due at `now`,
 /// each run in its turn: `watch.toml`'s is not among them, its schedule
 /// being the run's own.
-pub(super) async fn run_due(
+pub async fn run_due(
     paths: &AppPaths,
     secrets: &SecretStore,
-    printing: Printing,
-    with_progress: bool,
     in_use: Option<Pk>,
+    open_config: OpenConfig,
+    make_front: &mut dyn FnMut() -> Front,
+    observer: &mut dyn AutomationObserver,
 ) -> Vec<RunSummary> {
-    let kept = automations::all(paths);
+    let kept = all(paths);
     for unreadable in &kept.unreadable {
-        ui::warn(unreadable);
+        crate::host::warn(unreadable);
     }
     let mut ran = Vec::new();
     for automation in kept
@@ -457,28 +619,29 @@ pub(super) async fn run_due(
         .filter(|automation| automation.id != WATCH_TOML)
     {
         let now = snob_core::clock::now();
-        let due_at = match automations::next_run(paths, automation, now) {
-            Ok((automations::Next::Now, due_at)) => due_at,
+        let due_at = match next_run(paths, automation, now) {
+            Ok((Next::Now, due_at)) => due_at,
             Ok(_) => continue,
             Err(e) => {
                 tracing::debug!(error = %e, id = %automation.id, "could not tell whether it is due");
                 continue;
             }
         };
-        ui::info(&format!(
+        crate::host::info(&format!(
             "Running \"{}\", which is due.",
             printable(&automation.name)
         ));
-        let timing = RunTiming::due(due_at, now, std::time::Duration::ZERO);
+        let timing = RunTiming::due(due_at, now, Duration::ZERO);
         let summary = run_automation(
             paths,
             secrets,
             automation,
             Started::BySchedule,
-            printing,
-            with_progress,
             timing,
             in_use,
+            open_config.clone(),
+            make_front,
+            observer,
         )
         .await;
         ran.push(summary);
@@ -488,8 +651,8 @@ pub(super) async fn run_due(
 
 /// Whether any automation kept as a file has a schedule: one only ever run
 /// by hand gives a scheduled run or a timer nothing to wait for.
-pub(super) fn any_on_a_schedule(paths: &AppPaths) -> bool {
-    automations::all(paths)
+pub fn any_on_a_schedule(paths: &AppPaths) -> bool {
+    all(paths)
         .automations
         .iter()
         .filter(|automation| automation.id != WATCH_TOML)
@@ -498,8 +661,8 @@ pub(super) fn any_on_a_schedule(paths: &AppPaths) -> bool {
 }
 
 /// The automation `id`, or why there is none to run.
-pub(super) fn named(paths: &AppPaths, id: &str) -> Result<Automation> {
-    automations::find(paths, id)?.ok_or_else(|| {
+pub fn named(paths: &AppPaths, id: &str) -> Result<Automation> {
+    find(paths, id)?.ok_or_else(|| {
         ExitError::new(
             ExitCode::Error,
             format!("there is no automation \"{}\"", printable(id)),
@@ -549,11 +712,12 @@ mod tests {
             spent: 2,
             code: ExitCode::Ok,
             failed: None,
+            failed_viewer: None,
             said: vec!["Your fans: 1 account.".into()],
             found: vec![Said::CannotRun],
         });
         let now = snob_core::clock::now();
-        let runs = automations::runs(&paths, "abcd1234", 1, now).unwrap();
+        let runs = super::super::runs(&paths, "abcd1234", 1, now).unwrap();
         assert!(!runs[0].running && runs[0].ended_at.is_some());
         assert_eq!(
             runs[0].found.as_deref().and_then(said::read),

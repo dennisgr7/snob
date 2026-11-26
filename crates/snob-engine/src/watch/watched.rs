@@ -1,12 +1,61 @@
 //! Which accounts a run watches, and on whose say-so.
 
 use snob_core::Pk;
+use snob_core::automation::{Planned, Read};
 use snob_store::config::{AccountConfig, WatchConfig};
 
-use snob_engine::watch::{PostsWatch, Watched};
+use super::{Consent, PostsWatch, Watched};
+
+/// The monitor's entries for the lists and posts `reads` asks for, one per
+/// account and viewer as `watch.toml` has them, the account in use standing
+/// for a viewer not named.
+pub fn watched_of_reads(reads: &[Planned], in_use: Option<Pk>) -> Vec<Watched> {
+    let mut entries: Vec<(Option<Pk>, Option<String>, Watched)> = Vec::new();
+    for read in reads {
+        let viewer = read.account.viewer.or(in_use);
+        let name = read
+            .account
+            .name()
+            .map(|name| crate::engine::target::clean(name).to_string());
+        let (lists, posts) = match &read.what {
+            Read::Lists => (true, None),
+            Read::Posts { save_to, quality } => (
+                false,
+                Some(PostsWatch {
+                    save_to: save_to.clone(),
+                    quality: *quality,
+                }),
+            ),
+            _ => continue,
+        };
+        let same = |(v, n, _): &&mut (Option<Pk>, Option<String>, Watched)| {
+            *v == viewer
+                && match (n, &name) {
+                    (Some(one), Some(two)) => one.eq_ignore_ascii_case(two),
+                    (None, None) => true,
+                    _ => false,
+                }
+        };
+        if let Some((_, _, entry)) = entries.iter_mut().find(|e| same(e)) {
+            let lists = lists || entry.lists();
+            let posts = posts.or_else(|| entry.posts().cloned());
+            *entry = entry.clone().watching(lists, posts);
+            continue;
+        }
+        let entry = match &name {
+            None => Watched::own(),
+            Some(name) if read.account.consent.is_some() => {
+                Watched::consented(name.clone(), Consent)
+            }
+            Some(name) => Watched::asking(name.clone()),
+        };
+        entries.push((viewer, name, entry.watching(lists, posts).read_as(viewer)));
+    }
+    entries.into_iter().map(|(_, _, entry)| entry).collect()
+}
 
 /// Which account a scheduled run watches, as whom, and whether it may.
-pub(super) fn watched_from(
+pub fn watched_from(
     target: Option<String>,
     configured: Option<&WatchConfig>,
     in_use: Option<Pk>,
@@ -21,12 +70,11 @@ pub(super) fn watched_from(
     }
 
     // Through the automation the file is, as the app reads it: one model
-    // for both (`snob_engine::automations`). Its own entry for each, not the
-    // first of a name: two viewers can watch one account, and one's consent
-    // is not the other's.
+    // for both. Its own entry for each, not the first of a name: two viewers
+    // can watch one account, and one's consent is not the other's.
     let listed: Vec<Watched> = configured
         .map(|config| {
-            snob_engine::automations::watched(
+            watched_of_reads(
                 &snob_store::automations::from_watch(config).planned_reads(),
                 in_use,
             )
@@ -52,12 +100,12 @@ pub(super) fn watched_from(
 /// file is where somebody said to watch an account's posts and where to save
 /// them, and an argument says neither.
 fn from_entry(name: &str, entry: Option<&AccountConfig>) -> Watched {
-    let name = snob_engine::engine::target::clean(name);
+    let name = crate::engine::target::clean(name);
     let recorded = entry.and_then(|account| account.consent);
 
     let watched = if recorded.is_some() {
         // The table is what matters, not what is in it.
-        Watched::consented(name.to_string(), snob_engine::watch::Consent)
+        Watched::consented(name.to_string(), Consent)
     } else {
         Watched::asking(name.to_string())
     };
@@ -70,13 +118,13 @@ fn from_entry(name: &str, entry: Option<&AccountConfig>) -> Watched {
 /// The first entry for somebody else's account named `name`, the at sign off
 /// both sides.
 fn entry_named<'a>(name: &str, configured: Option<&'a WatchConfig>) -> Option<&'a AccountConfig> {
-    let name = snob_engine::engine::target::clean(name);
+    let name = crate::engine::target::clean(name);
     configured
         .into_iter()
         .flat_map(|c| c.accounts.iter())
         .find(|account| {
             !account.is_own()
-                && snob_engine::engine::target::clean(&account.target).eq_ignore_ascii_case(name)
+                && crate::engine::target::clean(&account.target).eq_ignore_ascii_case(name)
         })
 }
 
@@ -90,25 +138,65 @@ fn posts_of(account: &AccountConfig) -> Option<PostsWatch> {
 
 /// What the opening line names, so somebody starting the service can see that
 /// it understood which accounts it is for.
-pub(super) fn watching_label(watched: &[Watched]) -> String {
+pub fn watching_label(watched: &[Watched]) -> String {
     let names: Vec<String> = watched
         .iter()
-        .map(|w| snob_engine::sentences::target_label(w.name()))
+        .map(|w| crate::sentences::target_label(w.name()))
         .collect();
 
-    snob_engine::sentences::and_list(&names).unwrap_or_else(|| "nothing".to_string())
+    crate::sentences::and_list(&names).unwrap_or_else(|| "nothing".to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::watch::fixtures::watch_toml;
-    use snob_engine::watch::group_by_viewer;
+    use crate::watch::group_by_viewer;
+    use crate::watch::test_fixtures::watch_toml;
+    use snob_core::Epoch;
+    use snob_core::automation::{Account, Filters};
+
+    fn reading(what: Read, name: Option<&str>, viewer: u64) -> Planned {
+        Planned {
+            node: 1,
+            account: Account {
+                username: name.map(str::to_string),
+                viewer: Some(Pk::new(viewer)),
+                consent: name.map(|_| Epoch::new(1)),
+            },
+            what,
+            only: Filters::default(),
+            delivered: false,
+        }
+    }
+
+    #[test]
+    fn the_lists_and_posts_of_one_account_are_one_entry_of_the_monitor() {
+        let posts = Read::Posts {
+            save_to: None,
+            quality: None,
+        };
+        let entries = watched_of_reads(
+            &[
+                reading(Read::Lists, Some("@Friend"), 1),
+                reading(posts.clone(), Some("friend"), 1),
+                reading(posts, Some("friend"), 2),
+                reading(Read::Fans, None, 1),
+                reading(Read::Lists, None, 1),
+            ],
+            None,
+        );
+        assert_eq!(entries.len(), 3, "the fans are not the monitor's");
+        assert!(entries[0].lists() && entries[0].posts().is_some());
+        assert_eq!(entries[0].name(), Some("Friend"));
+        assert!(entries[0].may_run_unattended());
+        assert!(!entries[1].lists() && entries[1].viewer() == Some(Pk::new(2)));
+        assert_eq!(entries[2].name(), None);
+    }
 
     /// The opening line names what it watches as a sentence would.
     #[test]
     fn the_opening_line_names_what_it_watches() {
-        let friend = |name: &str| Watched::consented(name.into(), snob_engine::watch::Consent);
+        let friend = |name: &str| Watched::consented(name.into(), Consent);
         assert_eq!(watching_label(&[]), "nothing");
         assert_eq!(watching_label(&[Watched::own()]), "your account");
         assert_eq!(
@@ -118,12 +206,6 @@ mod tests {
     }
 
     /// A stranger is asked unless the file records that somebody answered.
-    ///
-    /// `with_recorded_consent` is the only thing standing between `--target`
-    /// and a scheduled run enumerating somebody else's lists: make its `None`
-    /// arm hand back a `Watched::consented` and an unattended run reads a
-    /// stranger on nobody's say-so. A test of `may_run_unattended` on values
-    /// built by hand never reaches the function that decides which you get.
     #[test]
     fn a_stranger_is_asked_unless_the_file_says_somebody_answered() {
         let file = watch_toml(
@@ -175,9 +257,6 @@ target = "acquaintance"
     }
 
     /// The at sign a person types does not change which account is watched.
-    ///
-    /// Both spellings mean the same account and README.md says so without
-    /// qualification.
     #[test]
     fn an_at_sign_does_not_change_which_account_is_watched() {
         let file = watch_toml(
@@ -202,8 +281,6 @@ consent = { agreed_at = 1700 }
             "the file records an answer for this account, however it was spelled"
         );
 
-        // And from the other side: the file is documented as safe to hand-edit,
-        // so the sign can be in it instead.
         let edited = watch_toml(
             r#"
 every = "6h"
@@ -220,9 +297,6 @@ consent = { agreed_at = 1700 }
         );
         assert!(listed[0].may_run_unattended());
 
-        // `@self` is the same line as `self`, and it is your own account. Read
-        // as a stranger it would send a scheduled run looking for confirmation
-        // to read an account it owns.
         let own = watch_toml("every = \"6h\"\n\n[[account]]\ntarget = \"@self\"\n");
         let listed = watched_from(None, Some(&own), None);
         assert_eq!(listed.len(), 1);
@@ -252,7 +326,6 @@ consent = { agreed_at = 1700 }
         assert_eq!(names, [None, Some("friend")]);
         assert!(watched.iter().all(|w| w.may_run_unattended()));
 
-        // A schedule with no `[[account]]` at all means the obvious thing.
         let bare = watch_toml("every = \"6h\"\n");
         let watched = watched_from(None, Some(&bare), None);
         assert_eq!(watched.len(), 1);
@@ -298,7 +371,6 @@ viewer = 2
         let bare = watch_toml("every = \"6h\"\n");
         assert_eq!(watched_from(None, Some(&bare), in_use)[0].viewer(), in_use);
 
-        // Nobody signed in: nothing to fill in, and the file's own still count.
         let alone = watched_from(None, Some(&file), None);
         assert_eq!(alone[1].viewer(), None);
         assert_eq!(alone[0].viewer(), Some(Pk::new(1)));
@@ -347,9 +419,7 @@ consent = { agreed_at = 1700 }
         );
     }
 
-    /// Reading somebody's posts asks for no consent, as `snob posts` does not:
-    /// an entry that leaves their lists alone may run on a timer without one.
-    /// One that also reads their lists still needs it.
+    /// Reading somebody's posts asks for no consent, as `snob posts` does not.
     #[test]
     fn a_posts_only_entry_may_run_unattended_without_a_consent() {
         let file = watch_toml(

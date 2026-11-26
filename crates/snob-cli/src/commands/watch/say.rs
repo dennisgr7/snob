@@ -143,29 +143,7 @@ pub(super) fn problem_line(problem: &Problem) -> String {
     }
 }
 
-/// Says that reports were abandoned, because nothing else will.
-pub(super) fn say_what_was_given_up(given_up: usize) {
-    if given_up == 0 {
-        return;
-    }
-    crate::ui::warn(&given_up_sentence(given_up));
-}
-
-/// The abandoned-reports sentence, plural tuple and all, written once.
-pub(super) fn given_up_sentence(given_up: usize) -> String {
-    let (subject, what) = if given_up == 1 {
-        ("report was", "what it said is")
-    } else {
-        ("reports were", "what they said is")
-    };
-    // Every way a report is settled without arriving (`deliveries::GaveUp`):
-    // too old, out of attempts, or no request to send.
-    format!(
-        "{given_up} {subject} given up on, for being too old to be news, for running out of \
-         attempts, or for having no request that could be sent; {what} not reported a second \
-         time."
-    )
-}
+pub(super) use snob_engine::watch::run::given_up_sentence;
 
 /// What a tick found, as a person reads it: [`describe`], with what is owed
 /// to the posts when they were watched and not looked at.

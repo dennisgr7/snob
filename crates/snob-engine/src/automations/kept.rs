@@ -1,0 +1,181 @@
+//! Listing stored automations and starting one on demand.
+
+use std::ffi::OsString;
+
+use anyhow::Result;
+use serde_json::{Value, json};
+use snob_core::Epoch;
+use snob_core::automation::Automation;
+use snob_core::model::printable;
+use snob_core::watch::schedule::Spec;
+use snob_store::paths::AppPaths;
+use snob_store::store::shared::AutomationRun;
+
+use super::run::named;
+use super::{Next, all, next_run, problems, run_now, runs, said};
+use crate::exit::{ExitCode, ExitError};
+
+/// How many of each automation's newest runs are listed.
+pub const NEWEST_RUNS: usize = 5;
+
+/// Every stored automation together with any unreadable entries.
+pub struct AutomationsSnapshot {
+    pub automations: Vec<Listed>,
+    pub unreadable: Vec<String>,
+}
+
+/// One automation as listed.
+pub struct Listed {
+    pub id: String,
+    pub name: String,
+    /// Its enabled triggers' schedules, as written.
+    pub schedules: Vec<Spec>,
+    pub problems: Vec<String>,
+    pub next: Next,
+    pub runs: Vec<AutomationRun>,
+}
+
+/// Reads every stored automation, its next due time, problems, and newest runs.
+pub fn list(paths: &AppPaths, now: Epoch) -> Result<AutomationsSnapshot> {
+    let kept = all(paths);
+    let mut automations = Vec::with_capacity(kept.automations.len());
+    for automation in &kept.automations {
+        automations.push(Listed::of(paths, automation, now)?);
+    }
+    let unreadable = kept.unreadable.iter().map(|e| printable(e)).collect();
+    Ok(AutomationsSnapshot {
+        automations,
+        unreadable,
+    })
+}
+
+/// Validates and starts an out-of-process run of `id` now, returning its
+/// sanitized id.
+pub fn start_automation(paths: &AppPaths, id: &str, globals: &[OsString]) -> Result<String> {
+    let automation = named(paths, id)?;
+    // Refused here, where the caller reads it, rather than in the run's log.
+    if let Some(problem) = problems(paths, &automation).first() {
+        return Err(ExitError::new(
+            ExitCode::Error,
+            format!(
+                "\"{}\" cannot run: {}",
+                printable(&automation.id),
+                printable(&problem.to_string())
+            ),
+        )
+        .into());
+    }
+    run_now(paths, &automation.id, globals)?;
+    Ok(printable(&automation.id))
+}
+
+impl Listed {
+    pub fn of(paths: &AppPaths, automation: &Automation, now: Epoch) -> Result<Self> {
+        let problems = problems(paths, automation)
+            .iter()
+            .map(|problem| printable(&problem.to_string()))
+            .collect();
+        let (next, _) = next_run(paths, automation, now)?;
+        Ok(Self {
+            id: printable(&automation.id),
+            name: printable(&automation.name),
+            schedules: automation.schedules().into_iter().map(shown).collect(),
+            problems,
+            next,
+            runs: runs(paths, &automation.id, NEWEST_RUNS, now)?,
+        })
+    }
+
+    pub fn json(&self) -> Value {
+        let (when, at) = match self.next {
+            Next::Now => ("now", None),
+            Next::At(at) => ("at", Some(at)),
+            Next::ByHand => ("by_hand", None),
+            Next::Never => ("never", None),
+        };
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "schedules": self.schedules,
+            "problems": self.problems,
+            "next": { "when": when, "at": at },
+            "runs": self.runs.iter().map(|run| json!({
+                "started_at": run.started_at,
+                "ended_at": run.ended_at,
+                "outcome": run.outcome.as_deref().map(printable),
+                "requests": run.requests,
+                "summary": printable(&run.summary),
+                "running": run.running,
+                "found": run.found.as_deref().and_then(said::read),
+            })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// A schedule as written by a person, each word made printable.
+pub fn shown(when: &Spec) -> Spec {
+    let all = |words: &[String]| words.iter().map(|word| printable(word)).collect();
+    Spec {
+        on: all(&when.on),
+        at: all(&when.at),
+        months: all(&when.months),
+        days: all(&when.days),
+        cron: when.cron.as_deref().map(printable),
+        ..when.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listed(schedules: Vec<Spec>) -> Listed {
+        Listed {
+            id: "watch".into(),
+            name: String::new(),
+            schedules,
+            problems: Vec::new(),
+            next: Next::ByHand,
+            runs: Vec::new(),
+        }
+    }
+
+    fn run(running: bool, outcome: Option<&str>) -> AutomationRun {
+        AutomationRun {
+            id: 1,
+            automation: "watch".into(),
+            started_at: Epoch::new(1_000),
+            ended_at: outcome.map(|_| Epoch::new(1_060)),
+            outcome: outcome.map(str::to_string),
+            requests: 3,
+            summary: String::new(),
+            running,
+            found: None,
+        }
+    }
+
+    #[test]
+    fn a_run_that_went_quiet_is_listed_as_unfinished_in_json() {
+        let mut listed = listed(Vec::new());
+        listed.runs = vec![run(false, None)];
+        let json = listed.json();
+        assert_eq!(json["runs"][0]["running"], false);
+        assert!(json["runs"][0]["found"].is_null());
+    }
+
+    #[test]
+    fn what_a_run_found_is_listed_as_data_and_a_kind_unknown_as_null() {
+        let found = |found: &str| {
+            let mut listed = listed(Vec::new());
+            let mut run = run(false, Some("ok"));
+            run.found = Some(found.to_string());
+            listed.runs = vec![run];
+            listed.json()["runs"][0]["found"].clone()
+        };
+        let known = found(r#"[{"kind":"cannot_run"},{"kind":"failed","code":"error"}]"#);
+        assert_eq!(known[0]["kind"], "cannot_run");
+        assert_eq!(known[1]["kind"], "failed");
+        assert_eq!(known[1]["code"], "error");
+        assert!(found(r#"[{"kind":"from_a_newer_snob"}]"#).is_null());
+    }
+}

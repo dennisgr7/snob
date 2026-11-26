@@ -56,12 +56,7 @@ pub async fn run(
     let profile = follow::profile_of(&app, &args.target).await?;
     // Named by its pk as soon as it is known, so an act whose write then
     // fails is audited by the account it was about.
-    if let Some(id) = act
-        && let Err(e) = snob_store::store::mcp_acts::resolved(app.db().conn(), id, profile.id)
-    {
-        // The act stays recorded by the name it was asked about.
-        tracing::debug!(error = %e, "the account an act was about could not be stored");
-    }
+    snob_engine::mcp_acts::resolved(&app, act, profile.id);
     let done = follow::write(&mut app, verb, profile, args.consent.yes).await?;
 
     let name = printable(&done.profile.username);
@@ -108,36 +103,30 @@ fn check_ahead(
     paths: &AccountPaths,
 ) -> Result<ExitCode> {
     let now = snob_core::clock::now_ms();
-    let session = common::alone_ahead(secrets, paths, now)?;
-    if session.csrftoken.is_none() && !snob_ig::client::page::a_client_would_use_a_page() {
-        return Err(follow::cannot_write(verb));
-    }
-    let (store, budget) = snob_engine::app::standing(paths, now)?;
-    if let Some(held) = snob_engine::app::held_in(&budget, paths, now) {
-        return Err(common::in_cooldown(&held, follow::NOTHING_SENT));
-    }
-    let cap = args
-        .mcp_write_cap
-        .unwrap_or(snob_store::store::mcp_acts::WRITES_A_DAY);
-    if let Some(snob_store::store::mcp_acts::Recorded::Capped { writes, free_at }) =
-        snob_store::store::mcp_acts::over_the_cap(store.conn(), cap, now)?
-    {
-        return Err(common::write_cap_reached(writes, free_at));
-    }
-    // The write pays the pace and the day as the profile before it does, and
-    // the write bucket on top, so its wait is the longest of the run's.
-    let owed = budget.next_write_at.get().saturating_sub(now.get());
-    let wait = std::time::Duration::from_millis(u64::try_from(owed).unwrap_or(0));
-    if let Some(limit) = crate::front::open_config().max_wait
-        && wait > limit
-    {
-        return Err(snob_ig::error::IgError::WaitTooLong { wait, limit }.into());
-    }
+    let ahead = snob_engine::mcp_acts::check_ahead(
+        secrets,
+        paths,
+        now,
+        snob_engine::mcp_acts::AheadOptions {
+            cooldown_doing: follow::NOTHING_SENT,
+            write_cap: Some(args.mcp_write_cap),
+            // The write pays the pace and the day as the profile before it does, and
+            // the write bucket on top, so its wait is the longest of the run's.
+            wait: snob_engine::mcp_acts::WaitKind::Write,
+            max_wait: crate::front::open_config().max_wait,
+        },
+        |session| {
+            if session.csrftoken.is_none() && !snob_ig::client::page::a_client_would_use_a_page() {
+                return Err(follow::cannot_write(verb));
+            }
+            Ok(())
+        },
+    )?;
     // A follow of an account a just-walked following list holds would change
     // nothing, and is answered as such rather than put to the person.
     if verb == Verb::Follow
         && let Some((user, taken_at)) =
-            follow::followed_as_stored(&store, paths.pk(), &args.target, now.to_epoch())?
+            follow::followed_as_stored(&ahead.store, paths.pk(), &args.target, now.to_epoch())?
     {
         crate::ui::say!(
             "{}",

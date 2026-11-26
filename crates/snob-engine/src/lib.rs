@@ -55,14 +55,17 @@ pub mod like;
 pub mod log;
 pub mod login;
 pub mod logout;
+pub mod mcp_acts;
 pub mod media;
 pub mod posts;
 pub mod profile;
+pub mod purge;
 pub mod reels;
 pub mod relay;
 #[cfg(feature = "testing")]
 pub mod sandbox;
 pub mod sentences;
+pub mod status;
 pub mod storage;
 pub mod stories;
 pub mod system;

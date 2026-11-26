@@ -12,7 +12,6 @@ use ratatui::widgets::{Cell, Row, TableState};
 use snob_core::model::printable;
 use snob_engine::app::Viewer;
 use snob_engine::exit::ExitCode;
-use snob_engine::files::ABANDONED_AFTER;
 use snob_engine::highlights::{self, Highlight, Tray};
 use snob_engine::media::{Saved, Story, save_story};
 use snob_ig::client::IgClient;
@@ -67,8 +66,7 @@ pub async fn browse(
     secrets: &SecretStore,
     mut note: String,
 ) -> Result<Browsed> {
-    snob_store::paths::sweep_old_scratch(&paths.stories_root(), ABANDONED_AFTER);
-    let scratch = Scratch::new(paths.story_scratch())?;
+    let scratch = Scratch::open(paths)?;
 
     let mut tui =
         tui::claim_fullscreen("--no-interactive prints the listing; --download saves without one")?;

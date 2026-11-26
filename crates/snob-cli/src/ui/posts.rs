@@ -32,8 +32,6 @@ use snob_store::paths::AppPaths;
 use crate::commands::post::{MORE_NOT_SHOWN, comment_line};
 use crate::commands::posts::{about, headline_cell, size_of};
 
-use snob_engine::files::ABANDONED_AFTER;
-
 use crate::ui::browser::busy::Busy;
 use crate::ui::browser::input::{self, Action, Raw, page};
 use crate::ui::browser::scratch::Scratch;
@@ -330,8 +328,7 @@ impl<'a> Session<'a> {
 
     /// The session on a terminal and a scratch directory of its own.
     async fn run(mut self, viewer: &Viewer, paths: &AppPaths) -> Result<ExitCode> {
-        snob_store::paths::sweep_old_scratch(&paths.stories_root(), ABANDONED_AFTER);
-        let scratch = Scratch::new(paths.story_scratch())?;
+        let scratch = Scratch::open(paths)?;
         let mut tui = tui::claim_fullscreen(
             "--no-interactive prints the listing; --download saves without one",
         )?;

@@ -568,7 +568,7 @@ mod tests {
     #[test]
     fn a_refusal_by_the_write_cap_says_when_it_frees_in_its_json() {
         let free_at = EpochMs::new(1_700_000_000_500);
-        let refused = crate::commands::common::write_cap_reached(10, free_at);
+        let refused = snob_engine::mcp_acts::write_cap_reached(10, free_at);
         let json = error_json_for(&refused, None);
         assert_eq!(
             json["error"]["retry_at"],

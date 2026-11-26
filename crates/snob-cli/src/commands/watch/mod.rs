@@ -5,9 +5,7 @@ use snob_engine::exit::ExitCode;
 use snob_store::paths::{AccountPaths, AppPaths};
 use snob_store::secrets::SecretStore;
 
-use crate::cli::{WatchArgs, WatchCommand};
-
-pub(super) mod delivery;
+use crate::cli::{WatchArgs, WatchCommand, WebhookArgs};
 
 pub(super) mod setup;
 pub(super) mod status;
@@ -15,7 +13,6 @@ pub(super) mod status;
 pub(super) mod say;
 pub(super) mod wire;
 
-mod automation;
 mod check;
 mod deliver;
 mod diff;
@@ -29,7 +26,6 @@ pub mod posts;
 
 mod preflight;
 mod schedule;
-mod watched;
 
 #[cfg(test)]
 mod fixtures;
@@ -41,6 +37,17 @@ pub use kept::start;
 use once::once;
 use scheduled::scheduled;
 use unit::unit;
+
+/// Converts CLI webhook flags into the engine's webhook input struct.
+pub(super) fn webhook_given(args: &WebhookArgs) -> snob_engine::watch::webhook::Given {
+    snob_engine::watch::webhook::Given {
+        webhook: args.webhook.clone(),
+        header: args.header.clone(),
+        sign_with: args.sign_with.clone(),
+        heartbeat: args.heartbeat,
+        format: args.webhook_format,
+    }
+}
 
 /// Runs the monitor. `account` is the account resolved for this run, when any
 /// is signed in; a watched entry that names no viewer is read as it.

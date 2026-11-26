@@ -16,7 +16,7 @@ use snob_core::model::{ListKind, User};
 use snob_engine::app::{App, Viewer};
 use snob_engine::engine::{self, ListOutcome};
 use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::sentences::{no_session, signed_out_here};
+use snob_engine::sentences::no_session;
 use snob_store::paths::{AccountPaths, AppPaths};
 use snob_store::secrets::{SecretStore, SessionStore};
 
@@ -139,54 +139,19 @@ pub fn record_agent_act(
     target: Option<&str>,
     write_cap: Option<u32>,
 ) -> Result<Option<i64>> {
-    use snob_store::store::mcp_acts::{self, NewAct, Recorded};
-    let Some(via) = agent.confirmed_via else {
-        return Ok(None);
-    };
-    // A walk in a cooldown reads nothing of the account: `engine::list` serves
-    // what is stored, or refuses, so there is no act to record, and recording
-    // one would show the person a walk that never ran.
-    if !mcp_acts::is_write(action) && app.held()?.is_some() {
-        return Ok(None);
-    }
-    let cap = mcp_acts::is_write(action).then(|| write_cap.unwrap_or(mcp_acts::WRITES_A_DAY));
-    let act = NewAct {
-        action,
-        target: target.map(engine::target::clean),
-        via,
-        client: agent
-            .confirmed_for
-            .as_deref()
-            .filter(|client| !client.is_empty()),
-    };
-    match mcp_acts::record(app.db_mut(), &act, cap, snob_core::clock::now_ms())? {
-        Recorded::Done(id) => Ok(Some(id)),
-        Recorded::Capped { writes, free_at } => Err(write_cap_reached(writes, free_at)),
-    }
+    let confirmation = agent
+        .confirmed_via
+        .map(|via| snob_engine::mcp_acts::Confirmation {
+            via,
+            client: agent.confirmed_for.as_deref(),
+        });
+    snob_engine::mcp_acts::record(app, confirmation, action, target, write_cap)
 }
 
 /// The refusal of a write an agent asked for once `writes` of them in the last
 /// day reach the cap; the next is free at `free_at`.
 pub fn write_cap_reached(writes: u32, free_at: snob_core::EpochMs) -> anyhow::Error {
-    ExitError::new(
-        ExitCode::Error,
-        format!(
-            "agents made {writes} writes (follows, unfollows and likes) through snob mcp \
-             in the last 24 hours, as many as it allows in a day; nothing was sent"
-        ),
-    )
-    // A token a program tells this refusal apart by: the MCP server hands
-    // it to the agent as the error's code.
-    .with_reason("mcp_write_cap")
-    // The moment as data, `retry_at`: the hint says it in this machine's
-    // local time with no zone, and an agent over a tunnel may be in another.
-    .with_retry_at(free_at)
-    .with_hint(format!(
-        "the next is allowed {}; the person can still follow, unfollow and like in their \
-         own terminal, or start the server with a higher --max-writes-per-day",
-        snob_engine::sentences::stored_on(free_at.to_epoch_not_before())
-    ))
-    .into()
+    snob_engine::mcp_acts::write_cap_reached(writes, free_at)
 }
 
 /// The half of a check made before `snob mcp` asks the person for a yes
@@ -200,47 +165,7 @@ pub fn alone_ahead(
     paths: &AccountPaths,
     now: snob_core::EpochMs,
 ) -> Result<snob_core::session::Session> {
-    let Some(session) = secrets.load()? else {
-        return Err(no_session());
-    };
-    if session.ds_user_id != paths.pk() {
-        anyhow::bail!(
-            "the session stored for account {} is account {}'s; log in again with \
-             \"snob login\"",
-            paths.pk(),
-            session.ds_user_id
-        );
-    }
-    // As the run refuses it at its start (`App::open`).
-    if snob_engine::browser::owner::signed_out(paths, &session) {
-        return Err(signed_out_here());
-    }
-    // A job's walk holds the account for as long as it walks, from before
-    // its walk takes `spend.lock` (queued) to its end.
-    if let Some(going) = snob_engine::jobs::all(paths, now.get())?
-        .into_iter()
-        .find(|seen| !seen.status.is_over())
-    {
-        return Err(ExitError::new(
-            ExitCode::Error,
-            format!(
-                "{} of this account is walking a list, and only one run started by an agent \
-                 may use the account on Instagram at a time; nothing was sent",
-                going.id
-            ),
-        )
-        .with_reason("busy")
-        .with_hint(format!(
-            "ask again once it has ended, which \"snob jobs show {id}\" tells, or stop it \
-             with \"snob jobs cancel {id}\"",
-            id = going.id
-        ))
-        .into());
-    }
-    if snob_store::paths::lock_is_held(&paths.spend_lock())?.unwrap_or(false) {
-        return Err(snob_engine::app::held_elsewhere());
-    }
-    Ok(session)
+    snob_engine::mcp_acts::alone_ahead(secrets, paths, now)
 }
 
 /// The part of the command line the engine is asked with.

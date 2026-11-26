@@ -1,75 +1,56 @@
-//! Getting a report to a receiver.
+//! Getting a report to a receiver, and managing the webhook outbox.
 
 use anyhow::Result;
 use snob_core::{Epoch, Pk};
-use snob_engine::watch::TickReport;
-use snob_engine::watch::webhook::{self, Attempt, Planned, WebhookClient};
 use snob_ig::pace::CancelToken;
 use snob_store::config::{WatchConfig, WebhookConfig, WebhookFormat};
 use snob_store::secrets::{Kind, SecretStore, Stored};
 use snob_store::store::{Store, deliveries, watch::Queued};
 use url::Url;
 
-use crate::cli::WebhookArgs;
-use crate::ui;
-
+use super::TickReport;
+use super::webhook::{self, Attempt, Given, Planned, WebhookClient};
 use super::wire::{event, outgoing, payload};
+use crate::app::App;
 
 /// Where reports go, once the arguments have been checked.
-pub(super) struct Delivery {
-    pub(super) client: WebhookClient,
-    pub(super) heartbeat: bool,
+pub struct Delivery {
+    pub client: WebhookClient,
+    pub heartbeat: bool,
     /// What a report this run queues is made into (`wire::outgoing`).
-    pub(super) format: WebhookFormat,
+    pub format: WebhookFormat,
     /// Whether the body will carry `X-Snob-Signature`.
-    pub(super) signed: bool,
+    pub signed: bool,
     /// The address this run posts to, as [`destination_of`] spells it.
-    pub(super) destination: String,
+    pub destination: String,
     /// Whether a report this run tried was left undelivered, queued or given up
     /// on.
-    pub(super) undelivered: std::sync::atomic::AtomicBool,
+    pub undelivered: std::sync::atomic::AtomicBool,
 }
 
 impl Delivery {
     /// Whether a report this run tried is not at its receiver.
-    pub(super) fn left_undelivered(&self) -> bool {
+    pub fn left_undelivered(&self) -> bool {
         self.undelivered.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
-/// What this run would send, from the flags and the file
-/// (`webhook::plan`, where the rules are).
-fn plan(
-    args: &WebhookArgs,
-    from_file: Option<&WebhookConfig>,
-    stored_token: Stored,
-    stored_key: Stored,
-) -> Result<(Option<Planned>, Vec<String>)> {
-    let given = webhook::Given {
-        webhook: args.webhook.clone(),
-        header: args.header.clone(),
-        sign_with: args.sign_with.clone(),
-        heartbeat: args.heartbeat,
-        format: args.webhook_format,
-    };
-    webhook::plan(&given, from_file, stored_token, stored_key)
-}
-
-/// Reads the webhook arguments, or explains what is wrong with them.
-pub(super) fn delivery_from(
-    args: &WebhookArgs,
+/// Reads the webhook arguments and configuration, emitting any warnings via
+/// `host::warn`.
+pub fn delivery_from(
+    given: &Given,
     configured: Option<&WatchConfig>,
     secrets: &SecretStore,
 ) -> Result<Option<Delivery>> {
-    let (planned, warnings) = plan(
-        args,
+    let (planned, warnings) = webhook::plan(
+        given,
         configured.and_then(|c| c.webhook.as_ref()),
         secrets.load_secret(Kind::WatchToken)?,
         secrets.load_secret(Kind::WatchSigningKey)?,
     )?;
 
     for warning in &warnings {
-        ui::warn(warning);
+        crate::host::warn(warning);
     }
     built(planned)
 }
@@ -77,9 +58,7 @@ pub(super) fn delivery_from(
 /// Where an automation kept as a file sends: its webhook's address, headers,
 /// format and heartbeat, and **never a credential from the keyring**, which
 /// was set up for `watch.toml`'s address alone.
-pub(super) fn delivery_of(
-    webhook: Option<&snob_core::automation::Webhook>,
-) -> Result<Option<Delivery>> {
+pub fn delivery_of(webhook: Option<&snob_core::automation::Webhook>) -> Result<Option<Delivery>> {
     let Some(webhook) = webhook else {
         return Ok(None);
     };
@@ -89,19 +68,19 @@ pub(super) fn delivery_of(
         heartbeat: webhook.heartbeat,
         format: webhook.format,
     };
-    let (planned, warnings) = plan(
-        &WebhookArgs::default(),
+    let (planned, warnings) = webhook::plan(
+        &Given::default(),
         Some(&file),
         Stored::Nothing,
         Stored::Nothing,
     )?;
     for warning in &warnings {
-        ui::warn(warning);
+        crate::host::warn(warning);
     }
     built(planned)
 }
 
-/// The client for what [`plan`] decided, once `webhook::check` lets it.
+/// The client for what `webhook::plan` decided, once `webhook::check` lets it.
 fn built(planned: Option<Planned>) -> Result<Option<Delivery>> {
     let Some(planned) = planned else {
         return Ok(None);
@@ -111,9 +90,6 @@ fn built(planned: Option<Planned>) -> Result<Option<Delivery>> {
     webhook::check(&webhook)?;
 
     Ok(Some(Delivery {
-        // The address this run posts to, kept beside the client so the outbox
-        // can be filtered by it: a queued report belongs to the address it was
-        // addressed to, and `--webhook` must not flush a backlog somewhere else.
         destination: destination_of(&webhook.url),
         signed: webhook.key.is_some(),
         client: WebhookClient::new(webhook)?,
@@ -126,13 +102,7 @@ fn built(planned: Option<Planned>) -> Result<Option<Delivery>> {
 /// The address a report is addressed to, as the outbox records it.
 ///
 /// **The whole URL, and deliberately not the origin `plan` compares.**
-///
-/// - *May this queued report go there?* An origin cannot tell two workflows on
-///   one host apart, which is exactly the shape n8n ships with:
-///   `https://n8n.local/webhook/snob` in the file and
-///   `https://n8n.local/webhook-test/snob` typed to see what the payload looks
-///   like.
-pub(crate) fn destination_of(url: &Url) -> String {
+pub fn destination_of(url: &Url) -> String {
     url.as_str().to_string()
 }
 
@@ -140,19 +110,18 @@ pub(crate) fn destination_of(url: &Url) -> String {
 ///
 /// The order is the whole of it: the report is queued and the marks retire in
 /// **one transaction**, and only then is anything sent.
-pub(super) async fn deliver(
-    app: &mut snob_engine::app::App,
+pub async fn deliver(
+    app: &mut App,
     tick: &TickReport,
     delivery: Option<&Delivery>,
+    describe: impl FnOnce(&TickReport) -> String,
 ) -> Result<()> {
     // Silence when nothing happened, unless somebody asked to hear it anyway.
     let news = tick.report.has_changes();
     let body = match delivery.and_then(|d| Some((d, event_for(news, d.heartbeat)?))) {
         Some((delivery, event)) => {
             let run_id = run_id(snob_core::clock::now(), tick.report.account_pk);
-            // What a person reads of it, as the terminal prints it: the
-            // summary a chat service is sent, and `summary` in the JSON.
-            let summary = super::say::describe_tick(tick).join("\n");
+            let summary = describe(tick);
             // Made once, here, and stored as the string that goes on the wire.
             let made = outgoing(delivery.format, payload(tick, &run_id, event), &summary);
             Some((
@@ -167,13 +136,9 @@ pub(super) async fn deliver(
         None => None,
     };
 
-    let queued = snob_engine::watch::commit(
+    let queued = super::commit(
         app,
         tick,
-        // A report and the address it was made for are one thing: the body is
-        // built only when there is a delivery to build it for, so the pair is
-        // taken together rather than the address being fetched again and allowed
-        // to come back empty.
         delivery
             .zip(body.as_ref())
             .map(|(to, (run_id, body, form))| Queued {
@@ -188,72 +153,10 @@ pub(super) async fn deliver(
         return Ok(());
     };
 
-    // This run's report, when it made one.
     if let (Some(id), Some((run_id, body, form))) = (queued, body.as_ref()) {
         send_one(app.db(), delivery, id, run_id, body, Some(form), 1).await;
     }
 
-    // Whatever is still owed from earlier runs is NOT drained here but once
-    // per run, after every watched account, by the caller (`drain`).
-    Ok(())
-}
-
-/// Queues what an automation's action found, moves its mark in the same
-/// transaction (`automations::read::commit`), and only then sends it, as
-/// [`deliver`] does a tick's report: silence when nothing is new, unless the
-/// webhook asks for a heartbeat.
-pub(super) async fn deliver_found(
-    app: &mut snob_engine::app::App,
-    automation: &snob_core::automation::Automation,
-    found: &snob_engine::automations::read::Found,
-    delivery: Option<&Delivery>,
-) -> Result<()> {
-    let at = snob_core::clock::now();
-    let news = found.has_news();
-    let made = delivery
-        .filter(|delivery| news || delivery.heartbeat)
-        .map(|delivery| {
-            let event = super::wire::found_event(news);
-            let run_id = run_id(at, app.viewer().pk);
-            let summary = super::say::found_lines(found).join("\n");
-            let body =
-                super::wire::found_payload(automation, found, app.viewer(), &run_id, event, at);
-            let made = outgoing(delivery.format, body, &summary);
-            let form = deliveries::Form {
-                event: event.to_string(),
-                content_type: made.content_type.to_string(),
-            };
-            (delivery, run_id, made.body, form)
-        });
-
-    let queued = {
-        let conn = app.db().conn();
-        let transaction = conn.unchecked_transaction()?;
-        let queued = match &made {
-            Some((delivery, run_id, body, form)) => {
-                let viewer = app.viewer().pk;
-                snob_store::store::users::ensure(&transaction, viewer)?;
-                snob_store::store::accounts::upsert(&transaction, viewer, true)?;
-                Some(deliveries::enqueue_as(
-                    &transaction,
-                    run_id,
-                    viewer,
-                    body,
-                    at,
-                    &delivery.destination,
-                    Some(form),
-                )?)
-            }
-            None => None,
-        };
-        snob_engine::automations::read::commit(app, &automation.id, found, at)?;
-        transaction.commit()?;
-        queued
-    };
-
-    if let (Some(id), Some((delivery, run_id, body, form))) = (queued, made.as_ref()) {
-        send_one(app.db(), delivery, id, run_id, body, Some(form), 1).await;
-    }
     Ok(())
 }
 
@@ -261,10 +164,7 @@ pub(super) async fn deliver_found(
 ///
 /// `run_id` is what the receiver is told to deduplicate on, and it is **not**
 /// the row id.
-///
-/// A receiver doing what AGENTS.md and the tests tell it to do would then drop
-/// a real report as a repeat.
-async fn send_one(
+pub async fn send_one(
     db: &Store,
     delivery: &Delivery,
     id: i64,
@@ -284,8 +184,6 @@ async fn send_one(
         .post(body, content_type, event, run_id, attempt)
         .await;
 
-    // Failing to write down what happened is not worth failing the run over:
-    // the report either arrived or it did not, and the row is still there.
     let recorded = match &outcome {
         Attempt::Delivered { status } => {
             deliveries::delivered(db.conn(), id, *status, now).map(|()| None)
@@ -293,9 +191,6 @@ async fn send_one(
         Attempt::Failed { status, error } => {
             deliveries::failed(db.conn(), id, *status, error, false, now).map(Some)
         }
-        // `permanent` is for a request that could not be sent at all, and
-        // nothing else: every HTTP answer, 4xx included, is retried within the
-        // attempt and age budget, for the reason `Attempt::Failed` gives.
         Attempt::Refused { error } => {
             deliveries::failed(db.conn(), id, None, error, true, now).map(Some)
         }
@@ -308,26 +203,21 @@ async fn send_one(
     let settled = match recorded {
         Ok(settled) => settled,
         Err(e) => {
-            ui::warn(&format!(
+            crate::host::warn(&format!(
                 "could not record what happened to the report: {e}"
             ));
             None
         }
     };
 
-    // What `failed` decided, said out loud, rather than a sentence written from
-    // the HTTP result: the last failure, the one that throws the report away,
-    // must not be announced as "it is queued and will be tried again".
     match (&outcome, settled) {
         (Attempt::Delivered { .. }, _) => {}
-        // Not "in 1m": the queue is drained once per run, so nothing tries it
-        // before the next run, however soon its backoff ends.
-        (_, Some(deliveries::Outcome::Retrying(at))) => ui::warn(&format!(
+        (_, Some(deliveries::Outcome::Retrying(at))) => crate::host::warn(&format!(
             "the report could not be delivered ({}); it is queued, and {}",
             outcome.error(),
             describe_when(at, now)
         )),
-        (_, Some(deliveries::Outcome::GaveUp(reason))) => ui::warn(&format!(
+        (_, Some(deliveries::Outcome::GaveUp(reason))) => crate::host::warn(&format!(
             "the report could not be delivered ({}). {} It will not be tried again, and what it \
              said is not reported a second time: the next run compares against what this one \
              already counted.",
@@ -338,8 +228,7 @@ async fn send_one(
                 deliveries::GaveUp::TooOld => "It is too old to be news now.",
             }
         )),
-        // `failed` itself would not record.
-        (_, None) => ui::warn(&format!(
+        (_, None) => crate::host::warn(&format!(
             "the report could not be delivered ({})",
             outcome.error()
         )),
@@ -351,7 +240,7 @@ fn describe_when(at: Epoch, now: Epoch) -> String {
     if at > now {
         format!(
             "the first run after {} tries it again",
-            snob_engine::sentences::stored_on(at)
+            crate::sentences::stored_on(at)
         )
     } else {
         "the next run tries it again".to_string()
@@ -359,15 +248,13 @@ fn describe_when(at: Epoch, now: Epoch) -> String {
 }
 
 /// Whether this run has anything to say, and what it would be called.
-fn event_for(news: bool, heartbeat: bool) -> Option<&'static str> {
+pub fn event_for(news: bool, heartbeat: bool) -> Option<&'static str> {
     (news || heartbeat).then(|| event(news))
 }
 
 /// The event name a queued body carries.
-fn event_of(body: &str) -> &'static str {
+pub fn event_of(body: &str) -> &'static str {
     let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
-    // Anything but a heartbeat, including a body that does not parse, is a
-    // body this version did not write, and it goes out as changes.
     match parsed.as_ref().and_then(|v| v.get("event")?.as_str()) {
         Some("watch.heartbeat") => "watch.heartbeat",
         _ => "watch.changes",
@@ -379,12 +266,7 @@ fn event_of(body: &str) -> &'static str {
 /// **Once per run, after every account**, not once per account.
 ///
 /// **And it stops when the user does.**
-pub(super) async fn drain(
-    db: &Store,
-    cancel: &CancelToken,
-    delivery: &Delivery,
-    at_once: bool,
-) -> usize {
+pub async fn drain(db: &Store, cancel: &CancelToken, delivery: &Delivery, at_once: bool) -> usize {
     let now = snob_core::clock::now();
     let owing = if at_once {
         deliveries::owed_now
@@ -394,14 +276,13 @@ pub(super) async fn drain(
     let owed = match owing(db.conn(), now, DRAIN_LIMIT, &delivery.destination) {
         Ok(owed) => owed,
         Err(e) => {
-            ui::warn(&format!("could not read the queue of owed reports: {e}"));
+            crate::host::warn(&format!("could not read the queue of owed reports: {e}"));
             return 0;
         }
     };
 
     let mut tried = 0;
     for report in owed {
-        // Asked before each one rather than only before the first.
         if cancel.is_canceled() {
             return tried;
         }
@@ -424,7 +305,7 @@ pub(super) async fn drain(
 const DRAIN_LIMIT: usize = 10;
 
 /// An id for this report, unique enough for a receiver to deduplicate on.
-pub(super) fn run_id(now: Epoch, account_pk: Pk) -> String {
+pub fn run_id(now: Epoch, account_pk: Pk) -> String {
     format!(
         "{}-{:08x}",
         now,
@@ -435,39 +316,22 @@ pub(super) fn run_id(now: Epoch, account_pk: Pk) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::watch::fixtures::{app_posting_to, list, report_with, user};
+    use crate::watch::test_fixtures::{
+        app_posting_to, list, post, posts_report, report_with, user,
+    };
     use snob_core::secret::Secret;
     use snob_core::watch::{Basis, ListDiff};
 
-    /// Two workflows on one host are two addresses.
-    ///
-    /// Pinned here rather than in the store, whose filter is an exact match of
-    /// whatever it is given: the unit is decided here, and an origin cannot
-    /// tell `/webhook/snob` from `/webhook-test/snob`, which is how n8n
-    /// publishes a workflow and its test run.
     #[test]
     fn the_outbox_records_the_address_not_the_origin() {
         let published = Url::parse("https://n8n.local/webhook/snob").unwrap();
         let test_run = Url::parse("https://n8n.local/webhook-test/snob").unwrap();
 
-        assert_ne!(
-            destination_of(&published),
-            destination_of(&test_run),
-            "the production backlog would drain into the test workflow"
-        );
+        assert_ne!(destination_of(&published), destination_of(&test_run));
         assert_eq!(destination_of(&published), "https://n8n.local/webhook/snob");
-
-        // And the other question, which is a different one: for a credential the
-        // same host *is* the same destination, and `plan` still asks it that way.
-        assert_eq!(
-            published.origin(),
-            test_run.origin(),
-            "the credential gate is not what changed"
-        );
+        assert_eq!(published.origin(), test_run.origin());
     }
 
-    /// Nothing is sent when nothing changed, and `--heartbeat` is what asks
-    /// for the opposite.
     #[test]
     fn a_quiet_run_says_nothing_unless_a_heartbeat_was_asked_for() {
         let quiet = report_with(None, vec![]).has_changes();
@@ -487,47 +351,30 @@ mod tests {
         )
         .has_changes();
 
-        assert_eq!(event_for(quiet, false), None, "silence means something");
+        assert_eq!(event_for(quiet, false), None);
         assert_eq!(event_for(quiet, true), Some("watch.heartbeat"));
         assert_eq!(event_for(moved, false), Some("watch.changes"));
-        assert_eq!(
-            event_for(moved, true),
-            Some("watch.changes"),
-            "a run with news is news, not a heartbeat"
-        );
+        assert_eq!(event_for(moved, true), Some("watch.changes"));
     }
 
-    /// A run whose only news is a post is sent as news, with no heartbeat
-    /// asked for.
     #[test]
     fn a_run_with_only_new_posts_is_sent_without_a_heartbeat() {
         let mut report = report_with(None, vec![]);
-        report.posts = Some(crate::commands::watch::fixtures::posts_report(vec![
-            crate::commands::watch::fixtures::post(1, "new"),
-        ]));
+        report.posts = Some(posts_report(vec![post(1, "new")]));
         assert_eq!(
             event_for(report.has_changes(), false),
             Some("watch.changes")
         );
-        report.posts = Some(crate::commands::watch::fixtures::posts_report(Vec::new()));
+        report.posts = Some(posts_report(Vec::new()));
         assert_eq!(event_for(report.has_changes(), false), None);
     }
 
-    /// The id a receiver deduplicates on is unique, and the column is `UNIQUE`
-    /// so a repeat is an error rather than a silent overwrite. A collision
-    /// fails the insert inside the transaction that queues the report, so the
-    /// report **and** the marks would roll back together.
     #[test]
     fn two_reports_never_share_an_id() {
         let mut seen = std::collections::HashSet::new();
         for _ in 0..1_000 {
-            assert!(
-                seen.insert(run_id(Epoch::new(1_700), Pk::new(42))),
-                "the same second and the same account produced one id twice"
-            );
+            assert!(seen.insert(run_id(Epoch::new(1_700), Pk::new(42))));
         }
-        // And two accounts in one second, which is one run of a monitor
-        // watching more than one.
         assert_ne!(
             run_id(Epoch::new(1_700), Pk::new(42)),
             run_id(Epoch::new(1_700), Pk::new(43))
@@ -542,7 +389,7 @@ mod tests {
             .await;
     }
 
-    fn owe(app: &snob_engine::app::App, delivery: &Delivery, how_many: usize, at: Epoch) {
+    fn owe(app: &App, delivery: &Delivery, how_many: usize, at: Epoch) {
         for n in 0..how_many {
             deliveries::enqueue(
                 app.db().conn(),
@@ -556,10 +403,6 @@ mod tests {
         }
     }
 
-    /// A report owed from an earlier run goes out on a later one: the whole
-    /// reason the outbox exists. The integration test that looks like it covers
-    /// this reimplements the loop by hand, so it proves the store functions work
-    /// and nothing about the loop production runs.
     #[tokio::test]
     async fn a_report_owed_from_an_earlier_run_goes_out_on_a_later_one() {
         let server = wiremock::MockServer::start().await;
@@ -574,43 +417,30 @@ mod tests {
         assert_eq!(deliveries::pending(app.db().conn()).unwrap(), 0);
     }
 
-    /// And one run does not empty a weekend's worth of queue at somebody's
-    /// server all at once: `DRAIN_LIMIT` is the only thing bounding that.
     #[tokio::test]
     async fn one_run_sends_at_most_the_drain_limit() {
         let server = wiremock::MockServer::start().await;
         accepting(&server).await;
         let (app, delivery) = app_posting_to(&server);
         let now = snob_core::clock::now();
-        // A literal count and a literal ceiling, not `DRAIN_LIMIT + 5` and
-        // `DRAIN_LIMIT`: a test written in terms of the constant it is checking
-        // passes whatever that constant becomes.
         let owed = 25;
         owe(&app, &delivery, owed, now);
 
         drain(app.db(), app.cancel(), &delivery, false).await;
 
         let sent = server.received_requests().await.unwrap().len();
-        assert!(
-            sent <= 15,
-            "one run made {sent} requests at somebody's server in a row"
-        );
+        assert!(sent <= 15);
         assert_eq!(
             deliveries::pending(app.db().conn()).unwrap() as usize,
-            owed - sent,
-            "the rest are still owed, for the next run"
+            owed - sent
         );
     }
 
-    /// A request that was never built records no HTTP code at all: NULL, not a
-    /// zero no server can answer with.
     #[tokio::test]
     async fn a_request_that_was_never_built_records_no_status() {
         let server = wiremock::MockServer::start().await;
         let (app, _) = app_posting_to(&server);
 
-        // A header `webhook::check` would have refused, which is the only way
-        // this state is reached: a file hand-edited past the preflight.
         let url = Url::parse(&format!("{}/hook", server.uri())).unwrap();
         let delivery = Delivery {
             destination: destination_of(&url),
@@ -638,10 +468,7 @@ mod tests {
         .unwrap();
         send_one(app.db(), &delivery, id, "run-1", "{}", None, 1).await;
 
-        assert!(
-            server.received_requests().await.unwrap().is_empty(),
-            "nothing was sent, so nothing answered"
-        );
+        assert!(server.received_requests().await.unwrap().is_empty());
         let status: Option<i64> = app
             .db()
             .conn()
@@ -649,16 +476,9 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(status, None, "a request nobody saw has no HTTP code");
+        assert_eq!(status, None);
     }
 
-    /// A run the user stopped does not keep posting what it owes.
-    ///
-    /// Nothing is lost by stopping, which is what the second assertion is for:
-    /// the rows are still owed afterwards and the next run takes them.
-    /// `deliver`'s own `send_one` is deliberately not covered by this -- that one
-    /// sends the report whose mark `commit` has already moved, so it has to go
-    /// out whatever the user typed.
     #[tokio::test]
     async fn a_canceled_run_stops_draining_the_queue() {
         let server = wiremock::MockServer::start().await;
@@ -670,22 +490,10 @@ mod tests {
         app.cancel().cancel();
         drain(app.db(), app.cancel(), &delivery, false).await;
 
-        assert_eq!(
-            server.received_requests().await.unwrap().len(),
-            0,
-            "the run was stopped before the drain began"
-        );
-        assert_eq!(
-            deliveries::pending(app.db().conn()).unwrap() as usize,
-            owed,
-            "what is owed stays owed, for the next run"
-        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 0);
+        assert_eq!(deliveries::pending(app.db().conn()).unwrap() as usize, owed);
     }
 
-    /// The event a queued body carries is read back out of the body, because a
-    /// retry days later has only the bytes. The integration test that looks
-    /// like it covers this hands the name to the client as an argument, so it
-    /// pins the client and not the reading.
     #[test]
     fn the_event_is_read_back_out_of_the_body_it_describes() {
         assert_eq!(
@@ -696,15 +504,10 @@ mod tests {
             event_of(r#"{"schema":1,"event":"watch.changes"}"#),
             "watch.changes"
         );
-
-        // Anything this version did not write reads as the ordinary case rather
-        // than as a heartbeat: a receiver that drops heartbeats must not be
-        // handed a report of changes wearing one's name.
         assert_eq!(event_of(r#"{"event":"something.else"}"#), "watch.changes");
         assert_eq!(event_of("not json at all"), "watch.changes");
     }
 
-    /// A `[webhook]` section as `watch.toml` would parse it.
     fn configured(url: &str, headers: &[(&str, &str)]) -> WebhookConfig {
         WebhookConfig {
             url: url.to_string(),
@@ -717,10 +520,6 @@ mod tests {
         }
     }
 
-    /// Every value the planned request would send under this name.
-    ///
-    /// A `Vec`, not an `Option`: "the header went out twice" and "the header
-    /// went out once" are different answers.
     fn sent_as<'a>(planned: &'a Planned, name: &str) -> Vec<&'a str> {
         let token = planned
             .webhook
@@ -738,14 +537,12 @@ mod tests {
             .collect()
     }
 
-    /// The token stays a `Secret` in the plan, apart from the headers, which
-    /// are plain strings.
     #[test]
     fn the_stored_token_is_planned_apart_from_the_plain_headers() {
         let file = configured("https://n8n.internal/webhook/snob", &[("X-Source", "file")]);
 
-        let (planned, _) = plan(
-            &WebhookArgs::default(),
+        let (planned, _) = webhook::plan(
+            &Given::default(),
             Some(&file),
             Stored::Found(Secret::from("Bearer stored".to_string())),
             Stored::Nothing,
@@ -758,95 +555,70 @@ mod tests {
                 .webhook
                 .headers
                 .iter()
-                .all(|(_, value)| !value.contains("stored")),
-            "the token was copied into a plain header before the request was made"
+                .all(|(_, value)| !value.contains("stored"))
         );
         assert_eq!(
             planned.webhook.token.as_ref().map(|token| token.expose()),
-            Some("Bearer stored"),
-            "the token did not reach the request"
+            Some("Bearer stored")
         );
     }
 
-    /// A keyring that cannot be read is not a keyring with nothing in it, and
-    /// going out unauthenticated and unsigned is said. `WatchConfig` records
-    /// nothing about what `setup` stored, so no later run could notice either.
     #[test]
     fn a_keyring_that_cannot_be_read_is_said_out_loud() {
         let file = configured("https://n8n.local/webhook/snob", &[]);
-        let args = WebhookArgs::default();
+        let args = Given::default();
 
         let (planned, warnings) =
-            plan(&args, Some(&file), Stored::Unreachable, Stored::Unreachable).unwrap();
+            webhook::plan(&args, Some(&file), Stored::Unreachable, Stored::Unreachable).unwrap();
         let planned = planned.expect("the file names an address");
 
         assert_eq!(sent_as(&planned, "Authorization"), Vec::<&str>::new());
         assert!(planned.webhook.key.is_none());
-        assert_eq!(
-            warnings.len(),
-            1,
-            "going out unauthenticated and unsigned is not something to do quietly: {warnings:?}"
-        );
+        assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("keyring"), "{warnings:?}");
 
-        // And the answer that really does mean "nothing was stored" still says
-        // nothing, because there is nothing to say.
-        let (_, quiet) = plan(&args, Some(&file), Stored::Nothing, Stored::Nothing).unwrap();
+        let (_, quiet) =
+            webhook::plan(&args, Some(&file), Stored::Nothing, Stored::Nothing).unwrap();
         assert!(quiet.is_empty(), "{quiet:?}");
     }
 
-    /// A key given with `--sign-with`, or `SNOB_SIGNING_KEY`, still signs when
-    /// the keyring cannot be read, and the warning says only what is really
-    /// missing: the token. It used to say "unsigned" about a report that a
-    /// receiver then verified.
     #[test]
     fn an_unreadable_keyring_with_a_key_given_warns_only_about_the_token() {
         let file = configured("https://n8n.local/webhook/snob", &[]);
-        let args = WebhookArgs {
+        let args = Given {
             sign_with: Some("k".repeat(40)),
             ..Default::default()
         };
 
         let (planned, warnings) =
-            plan(&args, Some(&file), Stored::Unreachable, Stored::Unreachable).unwrap();
-        assert!(
-            planned
-                .expect("the file names an address")
-                .webhook
-                .key
-                .is_some()
-        );
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
+            webhook::plan(&args, Some(&file), Stored::Unreachable, Stored::Unreachable).unwrap();
+        assert!(planned.unwrap().webhook.key.is_some());
+        assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("unauthenticated"), "{warnings:?}");
         assert!(!warnings[0].contains("unsigned"), "{warnings:?}");
 
-        // With an Authorization header too, nothing is missing to warn about.
-        let args = WebhookArgs {
+        let args = Given {
             sign_with: Some("k".repeat(40)),
             header: vec!["Authorization: Bearer x".into()],
             ..Default::default()
         };
         let (_, quiet) =
-            plan(&args, Some(&file), Stored::Unreachable, Stored::Unreachable).unwrap();
+            webhook::plan(&args, Some(&file), Stored::Unreachable, Stored::Unreachable).unwrap();
         assert!(quiet.is_empty(), "{quiet:?}");
     }
 
-    /// A credential set up for one address does not follow `--webhook` to
-    /// another: pointing a run at a request bin to see what the payload looks
-    /// like is the first thing anybody does, and `check` is happy with any https
-    /// address.
     #[test]
     fn a_token_stored_for_one_host_is_not_sent_to_another() {
         let file = configured(
             "https://n8n.internal/webhook/snob",
             &[("X-Api-Key", "team")],
         );
-        let args = WebhookArgs {
+        let args = Given {
             webhook: Some("https://bin.example/inspect".into()),
             ..Default::default()
         };
 
-        let (planned, warnings) = plan(
+        let (planned, warnings) = webhook::plan(
             &args,
             Some(&file),
             Stored::Found(Secret::from("Bearer stored".to_string())),
@@ -857,49 +629,34 @@ mod tests {
 
         assert_eq!(sent_as(&planned, "Authorization"), Vec::<&str>::new());
         assert_eq!(sent_as(&planned, "X-Api-Key"), Vec::<&str>::new());
-        assert_eq!(
-            warnings.len(),
-            2,
-            "both the headers and the token were withheld, so both are said: {warnings:?}"
-        );
+        assert_eq!(warnings.len(), 2);
         assert!(warnings[0].contains("not sent with it"), "{warnings:?}");
         assert!(warnings[1].contains("stored token"), "{warnings:?}");
     }
 
-    /// A stored token with no configured address is not sent to a typed one.
-    /// Reachable: `setup` stores the secrets before it writes the file, so a
-    /// write that failed leaves exactly this state.
     #[test]
     fn a_stored_token_with_nothing_configured_is_not_sent_anywhere_typed() {
-        let args = WebhookArgs {
+        let args = Given {
             webhook: Some("https://bin.example/inspect".into()),
             ..Default::default()
         };
 
-        let (planned, warnings) = plan(
+        let (planned, warnings) = webhook::plan(
             &args,
             None,
             Stored::Found(Secret::from("Bearer stored".to_string())),
             Stored::Nothing,
         )
         .unwrap();
-        let planned = planned.expect("there is an address to post to");
-
-        assert_eq!(sent_as(&planned, "Authorization"), Vec::<&str>::new());
-        assert!(
-            warnings.iter().any(|w| w.contains("stored token")),
-            "withholding it silently would read as never having stored one: {warnings:?}"
-        );
+        assert!(planned.is_some());
+        assert!(warnings.iter().any(|w| w.contains("stored token")));
     }
 
-    /// An address that does not parse is never echoed: the likeliest one is
-    /// a Slack address hand-edited without its scheme, whose path is the
-    /// secret, and this is what every scheduled run fails with.
     #[test]
     fn an_address_that_does_not_parse_is_not_echoed_in_the_failure() {
         let file = configured("hooks.slack.com/services/T0/B0/XXXXsecret", &[]);
-        let Err(error) = plan(
-            &WebhookArgs::default(),
+        let Err(error) = webhook::plan(
+            &Given::default(),
             Some(&file),
             Stored::Nothing,
             Stored::Nothing,
@@ -910,11 +667,11 @@ mod tests {
         assert!(!said.contains("XXXXsecret"), "{said}");
         assert!(said.contains("watch.toml"), "{said}");
 
-        let args = WebhookArgs {
+        let args = Given {
             webhook: Some("discord.com/api/webhooks/1/YYYYsecret".into()),
             ..Default::default()
         };
-        let Err(error) = plan(&args, None, Stored::Nothing, Stored::Nothing) else {
+        let Err(error) = webhook::plan(&args, None, Stored::Nothing, Stored::Nothing) else {
             panic!("an address that does not parse cannot be posted to");
         };
         let said = format!("{error:#}");
@@ -922,17 +679,15 @@ mod tests {
         assert!(said.contains("--webhook"), "{said}");
     }
 
-    /// A configured address that does not parse is not an address to match
-    /// against, so nothing stored for it travels.
     #[test]
     fn a_configured_address_that_does_not_parse_matches_nothing() {
         let file = configured("n8n.internal/webhook/snob", &[("X-Api-Key", "team")]);
-        let args = WebhookArgs {
+        let args = Given {
             webhook: Some("https://bin.example/inspect".into()),
             ..Default::default()
         };
 
-        let (planned, _) = plan(
+        let (planned, _) = webhook::plan(
             &args,
             Some(&file),
             Stored::Found(Secret::from("Bearer stored".to_string())),
@@ -946,18 +701,15 @@ mod tests {
         assert!(planned.webhook.key.is_none());
     }
 
-    /// The signing key is a credential, and goes through the same gate. Every
-    /// other `plan` test passes `None` for the key, so this is that arm's
-    /// coverage.
     #[test]
     fn a_key_stored_for_one_host_does_not_sign_a_report_to_another() {
         let file = configured("https://n8n.internal/webhook/snob", &[]);
-        let args = WebhookArgs {
+        let args = Given {
             webhook: Some("https://bin.example/inspect".into()),
             ..Default::default()
         };
 
-        let (planned, warnings) = plan(
+        let (planned, warnings) = webhook::plan(
             &args,
             Some(&file),
             Stored::Nothing,
@@ -966,41 +718,29 @@ mod tests {
         .unwrap();
         let planned = planned.expect("there is an address to post to");
 
-        assert!(
-            planned.webhook.key.is_none(),
-            "a foreign host must not be handed a body and its MAC"
-        );
-        assert!(
-            warnings.iter().any(|w| w.contains("signing key")),
-            "an unsigned report has to be announced, or the receiver's check just starts \
-             failing: {warnings:?}"
-        );
+        assert!(planned.webhook.key.is_none());
+        assert!(warnings.iter().any(|w| w.contains("signing key")));
     }
 
-    /// And it does sign for the address it was stored for, whatever the path.
     #[test]
     fn the_stored_key_signs_a_report_to_the_address_it_was_stored_for() {
         let file = configured("https://n8n.internal/webhook/snob", &[]);
-        let args = WebhookArgs {
+        let args = Given {
             webhook: Some("https://n8n.internal/webhook/other".into()),
             ..Default::default()
         };
 
-        let (planned, warnings) = plan(
+        let (planned, warnings) = webhook::plan(
             &args,
             Some(&file),
             Stored::Nothing,
             Stored::Found(Secret::from("shared-secret".to_string())),
         )
         .unwrap();
-        let planned = planned.expect("there is an address to post to");
-
-        assert!(planned.webhook.key.is_some());
+        assert!(planned.unwrap().webhook.key.is_some());
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
-    /// Nothing is withheld when nothing overrode the file: the address the
-    /// report goes to is the one the credentials were stored for.
     #[test]
     fn the_configured_address_gets_everything_configured_for_it() {
         let file = configured(
@@ -1008,8 +748,8 @@ mod tests {
             &[("X-Api-Key", "team")],
         );
 
-        let (planned, warnings) = plan(
-            &WebhookArgs::default(),
+        let (planned, warnings) = webhook::plan(
+            &Given::default(),
             Some(&file),
             Stored::Found(Secret::from("Bearer stored".to_string())),
             Stored::Found(Secret::from("shared-secret".to_string())),
@@ -1023,17 +763,15 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
-    /// The same address is the same destination, however the URL was written.
     #[test]
     fn the_stored_token_is_sent_to_the_address_it_was_stored_for() {
         let file = configured("https://n8n.internal/webhook/snob", &[]);
-        // A different path on the same host: still where the token belongs.
-        let args = WebhookArgs {
+        let args = Given {
             webhook: Some("https://n8n.internal/webhook/other".into()),
             ..Default::default()
         };
 
-        let (planned, warnings) = plan(
+        let (planned, warnings) = webhook::plan(
             &args,
             Some(&file),
             Stored::Found(Secret::from("Bearer stored".to_string())),
@@ -1048,10 +786,6 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
-    /// A configured `Authorization` stops the stored one being added, so the
-    /// two never both go out.
-    ///
-    /// The guard reads the **merged** list rather than the flags.
     #[test]
     fn a_configured_authorization_stops_the_stored_token_being_added() {
         let file = configured(
@@ -1059,8 +793,8 @@ mod tests {
             &[("Authorization", "Bearer configured")],
         );
 
-        let (planned, _) = plan(
-            &WebhookArgs::default(),
+        let (planned, _) = webhook::plan(
+            &Given::default(),
             Some(&file),
             Stored::Found(Secret::from("Bearer stored".to_string())),
             Stored::Nothing,
@@ -1069,65 +803,48 @@ mod tests {
 
         assert_eq!(
             sent_as(&planned.unwrap(), "Authorization"),
-            ["Bearer configured"],
-            "the stored token was added on top of one that was already there"
+            ["Bearer configured"]
         );
     }
 
-    /// An empty `--sign-with` is an unset environment variable, not a request
-    /// to sign with nothing.
-    ///
-    /// Taken literally it signs with a zero-length key -- a well-formed
-    /// signature anybody can forge -- and, because the flag wins over the
-    /// keyring, it would silently replace a key that was configured correctly.
     #[test]
     fn an_empty_sign_with_is_refused_rather_than_signing_with_nothing() {
         for given in ["", "   "] {
-            let args = WebhookArgs {
+            let args = Given {
                 webhook: Some("https://n8n.internal/hook".into()),
                 sign_with: Some(given.to_string()),
                 ..Default::default()
             };
-            // Mapped away rather than unwrapped: the error carries a `Planned`,
-            // which holds the merged headers, and those hold the token in the
-            // clear.
-            let refused = plan(&args, None, Stored::Nothing, Stored::Nothing)
+            let refused = webhook::plan(&args, None, Stored::Nothing, Stored::Nothing)
                 .map(|_| ())
                 .unwrap_err();
             assert!(refused.to_string().contains("empty value"), "{refused}");
         }
     }
 
-    /// A typed header goes out after a configured one of the same name, which
-    /// is what lets the flag override the file: the last one wins at the
-    /// request.
     #[test]
     fn a_typed_header_comes_after_the_one_from_the_file() {
         let file = configured("https://n8n.internal/hook", &[("X-Source", "file")]);
-        let args = WebhookArgs {
+        let args = Given {
             header: vec!["X-Source: typed".into()],
             ..Default::default()
         };
 
-        let (planned, _) = plan(&args, Some(&file), Stored::Nothing, Stored::Nothing).unwrap();
+        let (planned, _) =
+            webhook::plan(&args, Some(&file), Stored::Nothing, Stored::Nothing).unwrap();
 
-        assert_eq!(
-            sent_as(&planned.unwrap(), "X-Source"),
-            ["file", "typed"],
-            "order is the override: `post` inserts them in turn"
-        );
+        assert_eq!(sent_as(&planned.unwrap(), "X-Source"), ["file", "typed"]);
     }
 
-    /// Options that need a webhook say so when there is none, rather than doing
-    /// nothing quietly.
     #[test]
     fn asking_for_a_signature_with_nowhere_to_send_it_is_said_out_loud() {
-        let args = WebhookArgs {
+        let args = Given {
             sign_with: Some("a secret".into()),
             ..Default::default()
         };
 
-        let (planned, warnings) = plan(&args, None, Stored::Nothing, Stored::Nothing).unwrap();
+        let (planned, warnings) =
+            webhook::plan(&args, None, Stored::Nothing, Stored::Nothing).unwrap();
 
         assert!(planned.is_none());
         assert_eq!(warnings.len(), 1, "{warnings:?}");

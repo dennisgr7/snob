@@ -16,13 +16,16 @@
 //!   (`Shared::record_automation_run`), and keeps what it found as data
 //!   beside its sentences ([`said`]).
 
+pub mod kept;
 pub mod read;
+pub mod run;
 pub mod said;
+pub mod wire;
 
 use std::ffi::OsString;
 
 use anyhow::{Context, Result};
-use snob_core::automation::{Automation, Planned, Problem, Read, WATCH_TOML};
+use snob_core::automation::{Automation, Planned, Problem, WATCH_TOML};
 use snob_core::watch::schedule::{self, Due};
 use snob_core::{Epoch, Pk};
 use snob_store::automations as files;
@@ -32,7 +35,7 @@ use snob_store::registry::Registry;
 use snob_store::secrets::{Kind, SecretStore};
 use snob_store::store::shared::{AutomationRun, Shared};
 
-use crate::watch::{Consent, PostsWatch, Watched};
+use crate::watch::Watched;
 
 pub use snob_core::automation;
 
@@ -213,48 +216,7 @@ pub fn next_run(
 /// account and viewer as `watch.toml` has them, the account in use standing
 /// for a viewer not named: what a tick reads ([`crate::watch::tick`]).
 pub fn watched(reads: &[Planned], in_use: Option<Pk>) -> Vec<Watched> {
-    let mut entries: Vec<(Option<Pk>, Option<String>, Watched)> = Vec::new();
-    for read in reads {
-        let viewer = read.account.viewer.or(in_use);
-        let name = read
-            .account
-            .name()
-            .map(|name| crate::engine::target::clean(name).to_string());
-        let (lists, posts) = match &read.what {
-            Read::Lists => (true, None),
-            Read::Posts { save_to, quality } => (
-                false,
-                Some(PostsWatch {
-                    save_to: save_to.clone(),
-                    quality: *quality,
-                }),
-            ),
-            _ => continue,
-        };
-        let same = |(v, n, _): &&mut (Option<Pk>, Option<String>, Watched)| {
-            *v == viewer
-                && match (n, &name) {
-                    (Some(one), Some(two)) => one.eq_ignore_ascii_case(two),
-                    (None, None) => true,
-                    _ => false,
-                }
-        };
-        if let Some((_, _, entry)) = entries.iter_mut().find(|e| same(e)) {
-            let lists = lists || entry.lists();
-            let posts = posts.or_else(|| entry.posts().cloned());
-            *entry = entry.clone().watching(lists, posts);
-            continue;
-        }
-        let entry = match &name {
-            None => Watched::own(),
-            Some(name) if read.account.consent.is_some() => {
-                Watched::consented(name.clone(), Consent)
-            }
-            Some(name) => Watched::asking(name.clone()),
-        };
-        entries.push((viewer, name, entry.watching(lists, posts).read_as(viewer)));
-    }
-    entries.into_iter().map(|(_, _, entry)| entry).collect()
+    crate::watch::watched::watched_of_reads(reads, in_use)
 }
 
 /// Starts a run of the automation `id` now, apart from the program asking:
@@ -293,7 +255,7 @@ fn run_now_line(id: &str, globals: &[OsString]) -> Vec<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snob_core::automation::{Account, Step};
+    use snob_core::automation::{Account, Read, Step};
 
     fn reading(what: Read, name: Option<&str>, viewer: u64) -> Planned {
         Planned {

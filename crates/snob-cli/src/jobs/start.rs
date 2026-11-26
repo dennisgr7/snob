@@ -38,6 +38,11 @@ use crate::cli::{Cli, JobStartArgs};
 /// before it exits anyway; the job stops on its own either way.
 const STOPPED_WITHIN: Duration = Duration::from_secs(10);
 
+/// Re-exports [`argv::settings`] for the binary crate's `mcp_globals`.
+pub fn settings(cli: &Cli) -> std::io::Result<Vec<OsString>> {
+    argv::settings(cli)
+}
+
 /// What the jobs lock was taken for.
 enum Made {
     New(JobId),
@@ -89,21 +94,7 @@ pub async fn start(
             .ok_or_else(|| refused("--arguments is not a JSON object".into()))?,
     };
     let secrets = store.session_of(account);
-    match secrets.load()? {
-        None => return Err(snob_engine::sentences::no_session()),
-        Some(session) if session.ds_user_id != account.pk() => anyhow::bail!(
-            "the session stored for account {} is account {}'s; log in again with \
-             \"snob login\"",
-            account.pk(),
-            session.ds_user_id
-        ),
-        // Refused as the walk would refuse it at its start (`App::open`),
-        // the check ahead of an agent's question included.
-        Some(session) if snob_engine::browser::owner::signed_out(account, &session) => {
-            return Err(snob_engine::sentences::signed_out_here());
-        }
-        Some(_) => {}
-    }
+    snob_engine::mcp_acts::session_ahead(&secrets, account)?;
     if args.check {
         let account = account.clone();
         let found = tokio::task::spawn_blocking(move || {

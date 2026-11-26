@@ -72,31 +72,25 @@ fn check_ahead(
     paths: &AccountPaths,
 ) -> Result<ExitCode> {
     let now = snob_core::clock::now_ms();
-    common::alone_ahead(secrets, paths, now)?;
-    if !snob_ig::client::page::a_client_would_use_a_page() {
-        return Err(like::no_browser(verb));
-    }
-    let (store, budget) = snob_engine::app::standing(paths, now)?;
-    if let Some(held) = snob_engine::app::held_in(&budget, paths, now) {
-        return Err(common::in_cooldown(&held, like::NOTHING_SENT));
-    }
-    let cap = args
-        .mcp_write_cap
-        .unwrap_or(snob_store::store::mcp_acts::WRITES_A_DAY);
-    if let Some(snob_store::store::mcp_acts::Recorded::Capped { writes, free_at }) =
-        snob_store::store::mcp_acts::over_the_cap(store.conn(), cap, now)?
-    {
-        return Err(common::write_cap_reached(writes, free_at));
-    }
-    // The reel's page pays the pace and the day; the like pays neither
-    // bucket on top, so the page's wait is the run's.
-    let owed = budget.next_request_at().get().saturating_sub(now.get());
-    let wait = std::time::Duration::from_millis(u64::try_from(owed).unwrap_or(0));
-    if let Some(limit) = crate::front::open_config().max_wait
-        && wait > limit
-    {
-        return Err(snob_ig::error::IgError::WaitTooLong { wait, limit }.into());
-    }
+    snob_engine::mcp_acts::check_ahead(
+        secrets,
+        paths,
+        now,
+        snob_engine::mcp_acts::AheadOptions {
+            cooldown_doing: like::NOTHING_SENT,
+            write_cap: Some(args.mcp_write_cap),
+            // The reel's page pays the pace and the day; the like pays neither
+            // bucket on top, so the page's wait is the run's.
+            wait: snob_engine::mcp_acts::WaitKind::Request,
+            max_wait: crate::front::open_config().max_wait,
+        },
+        |_| {
+            if !snob_ig::client::page::a_client_would_use_a_page() {
+                return Err(like::no_browser(verb));
+            }
+            Ok(())
+        },
+    )?;
     crate::ui::say!("{}", serde_json::json!({ "would": "send" }));
     Ok(ExitCode::Ok)
 }

@@ -4,6 +4,8 @@
 
 use anyhow::Result;
 use snob_engine::exit::{ExitCode, ExitError};
+use snob_engine::watch::delivery::delivery_from;
+use snob_engine::watch::run::{drain_all, owed_all, settle_all};
 use snob_store::config;
 use snob_store::paths::AppPaths;
 use snob_store::secrets::SecretStore;
@@ -11,8 +13,7 @@ use snob_store::secrets::SecretStore;
 use crate::cli::WatchDeliverArgs;
 use crate::ui;
 
-use super::delivery::delivery_from;
-use super::run::{drain_all, owed_all, settle_all};
+use super::webhook_given;
 use super::wire::deliver_json;
 
 pub(super) async fn deliver(
@@ -20,12 +21,8 @@ pub(super) async fn deliver(
     secrets: SecretStore,
     paths: &AppPaths,
 ) -> Result<ExitCode> {
-    // What has aged past being news is given up on first, as every run does,
-    // so it is neither sent nor counted as owed.
     settle_all(paths);
 
-    // Shared with the runs, and meaningless here: what is owed goes in the
-    // shape and the event it was queued as.
     if args.delivery.heartbeat || args.delivery.webhook_format.is_some() {
         ui::warn(
             "--heartbeat and --webhook-format change what a run makes, and a delivery sends \
@@ -34,7 +31,12 @@ pub(super) async fn deliver(
     }
 
     let configured = config::load(paths)?;
-    let Some(delivery) = delivery_from(&args.delivery, configured.as_ref(), &secrets)? else {
+    let Some(delivery) = delivery_from(
+        &webhook_given(&args.delivery),
+        configured.as_ref(),
+        &secrets,
+    )?
+    else {
         return Err(ExitError::new(
             ExitCode::Error,
             "there is no webhook, so there is nowhere to deliver to",

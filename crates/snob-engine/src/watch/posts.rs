@@ -396,6 +396,144 @@ async fn read(
     })
 }
 
+/// The most one run fetches into an account's directory: 1 GiB, the ceiling one
+/// call of an agent has (`snob_mcp::tools::SAVE_AT_MOST`, kept apart
+/// because that module is behind the `mcp` feature).
+pub const SAVE_AT_MOST: u64 = 1 << 30;
+
+/// How long one run goes on starting files for an account: 10 minutes, under
+/// the 15 between two looks of the timer `watch unit` prints, so a run that
+/// saves is over before the next one asks.
+pub const SAVE_WITHIN: Duration = Duration::from_secs(10 * 60);
+
+/// What a video is saved as for `watched`, asked before anything is sent: a
+/// `quality = "best"` with no ffmpeg on this machine is refused as a webhook
+/// address that could never work is, costing nothing.
+pub fn videos_for(watched: &Watched) -> Result<Option<posts::Videos>> {
+    let Some(entry) = watched.posts() else {
+        return Ok(None);
+    };
+    if entry.save_to.is_none() {
+        return Ok(None);
+    }
+    posts::Videos::resolve(entry.quality, None).map(Some)
+}
+
+/// Refuses a run whose entries ask for what this machine cannot save, before
+/// it spends anything. What `once` and the scheduled mode ask first.
+pub fn refuse_what_cannot_be_saved(watched: &[Watched]) -> Result<()> {
+    for entry in watched {
+        videos_for(entry)?;
+    }
+    Ok(())
+}
+
+/// Saves the files the posts of `tick` owe, as its entry says, and writes on
+/// the tick what became of them.
+pub async fn save_new(app: &App, tick: &mut super::TickReport, watched: &Watched) -> Result<()> {
+    let Some(dir) = watched.posts().and_then(|entry| entry.save_to.clone()) else {
+        return Ok(());
+    };
+    let Some(report) = tick.report.posts.as_ref() else {
+        return Ok(());
+    };
+    let Some(videos) = videos_for(watched)? else {
+        return Ok(());
+    };
+
+    // The new posts first, then those an earlier run left owing a file that
+    // are still on the pages read, newest first.
+    let owed: Vec<u64> = watch_posts::pending_saves(app.db().conn(), tick.report.account_pk)?
+        .into_iter()
+        .map(|(pk, _)| pk)
+        .collect();
+    let mut to_save: Vec<(Post, bool)> = report
+        .news
+        .iter()
+        .map(|post| (post.clone(), true))
+        .collect();
+    to_save.extend(
+        tick.read_posts
+            .iter()
+            .filter(|post| owed.contains(&post.pk.get()))
+            .filter(|post| !report.news.iter().any(|new| new.pk == post.pk))
+            .map(|post| (post.clone(), false)),
+    );
+
+    let started = std::time::Instant::now();
+    let mut fetched: u64 = 0;
+    let mut done = Vec::new();
+    let mut said = Vec::new();
+    for (post, new) in to_save {
+        let bounds = crate::media::Bounds {
+            bytes: Some(SAVE_AT_MOST.saturating_sub(fetched)),
+            within: Some(SAVE_WITHIN.saturating_sub(started.elapsed())),
+        };
+        let files = videos.prepare(posts::files_of(&[&post]));
+        let item_count = files.len();
+        match posts::save_telling(app.client(), &post, files, &dir, bounds).await {
+            Ok((document, failed)) => {
+                fetched = fetched.saturating_add(document["bytes"].as_u64().unwrap_or(0));
+                let left = document["left"].as_array().map_or(0, Vec::len);
+                let names: Vec<String> = document["saved"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|saved| saved["file"].as_str().map(str::to_string))
+                    .collect();
+                if failed == 0 && left == 0 {
+                    done.push(post.pk);
+                }
+                if new {
+                    said.push(SavedPost {
+                        pk: post.pk,
+                        directory: document["directory"]
+                            .as_str()
+                            .map_or_else(|| dir.to_string_lossy().into_owned(), str::to_string),
+                        files: names,
+                        failed,
+                        left,
+                    });
+                }
+            }
+            // Ctrl+C: the tick ends, and nothing of it is committed.
+            Err(e) if crate::exit::exit_code_for(&e) == ExitCode::Interrupted => {
+                return Err(e);
+            }
+            // A push-back, or the cooldown it started: no further file is
+            // asked for, and the report still goes out.
+            Err(e) if crate::media::stopped_the_run(&e) => {
+                crate::host::warn(&format!(
+                    "saving the new posts stopped: {e:#}. What was not saved is owed to a later \
+                     run."
+                ));
+                break;
+            }
+            // The directory could not be made or written: every file of the
+            // post is owed, and so is every post after it, which would meet
+            // the same directory.
+            Err(e) => {
+                crate::host::warn(&format!(
+                    "the new posts could not be saved to {}: {e:#}",
+                    snob_core::model::printable(&dir.to_string_lossy())
+                ));
+                if new {
+                    said.push(SavedPost {
+                        pk: post.pk,
+                        directory: dir.to_string_lossy().into_owned(),
+                        files: Vec::new(),
+                        failed: item_count,
+                        left: 0,
+                    });
+                }
+                break;
+            }
+        }
+    }
+    tick.record_saves(done, said);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -563,5 +701,13 @@ mod tests {
     fn the_posts_of_an_account_are_read_at_most_once_an_hour() {
         assert_eq!(READ_AT_MOST_EVERY, Duration::from_secs(3_600));
         assert_eq!(KNOWN_TO_STOP_AT, 12);
+    }
+
+    /// The two bounds, as their comments say.
+    #[test]
+    fn a_run_saves_at_most_a_gibibyte_within_ten_minutes() {
+        assert_eq!(SAVE_AT_MOST, 1_073_741_824);
+        assert_eq!(SAVE_WITHIN, Duration::from_secs(600));
+        const _: () = assert!(SAVE_WITHIN.as_secs() < 15 * 60);
     }
 }
