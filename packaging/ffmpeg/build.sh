@@ -15,19 +15,19 @@
 #
 # Every command line snob gives ffmpeg (all of which this build must run):
 #
-#   1. Joining a video's best tracks (`crates/snob-engine/src/ffmpeg/mod.rs`):
+#   1. Joining a video's best tracks (`crates/snob-engine/src/platform/ffmpeg/mod.rs`):
 #      ffmpeg -nostdin -hide_banner -loglevel error -y \
 #        -i <video> -i <audio> \
 #        -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart -f mp4 <out.part>
 #
-#   2. Decoding a reel's video (`crates/snob-engine/src/ffmpeg/play.rs`):
+#   2. Decoding a reel's video (`crates/snob-engine/src/platform/ffmpeg/play.rs`):
 #      ffmpeg -nostdin -hide_banner -loglevel error -protocol_whitelist file,pipe \
 #        [-hwaccel dxva2] [-ss <seconds>] -i <video> -an \
 #        [-vf scale=<w>:<h>:flags=bilinear] \
 #        -pix_fmt <yuv420p|nv12> -fps_mode cfr -r <rate> \
 #        -avioflags direct -f rawvideo pipe:1
 #
-#   3. Decoding a reel's sound (`crates/snob-engine/src/ffmpeg/play.rs`):
+#   3. Decoding a reel's sound (`crates/snob-engine/src/platform/ffmpeg/play.rs`):
 #      ffmpeg -nostdin -hide_banner -loglevel error -protocol_whitelist file,pipe \
 #        -i <audio> [-ss <seconds>] \
 #        -vn -ac 2 -ar <rate> -f f32le pipe:1

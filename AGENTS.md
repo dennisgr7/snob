@@ -46,14 +46,14 @@ Chromium-based browser installed on the machine, on a profile of its own.
   of its own, and never reaches Instagram or a database another way.
 - **Every action reaches every front.** A new command, action or capability is
   built in the engine first, then offered on each front: a CLI command, an MCP
-  tool (`crates/snob-mcp/src/tools.rs`), and a control in the app. Adding or
+  tool (`crates/snob-mcp/src/tools/`), and a control in the app. Adding or
   changing an action means reviewing all three fronts before it lands.
 - **Exceptions are written here, with a reason.** A front leaves an action out
   only when this file says so. Current exceptions:
   - The app offers no follow or unfollow ("The write regime"). Its one write
-    is a reel's like (and taking it back) in the Reels section (`like::Heart`,
-    `like::send`), which the command line and MCP also offer (`snob like`,
-    `snob_like`).
+    is a reel's like (and taking it back) in the Reels section
+    (`actions::writes::like::Heart`, `actions::writes::like::send`), which the
+    command line and MCP also offer (`snob like`, `snob_like`).
   - **The Reels section is the app's alone** (the engine's `reels/`): the
     feed, the report of each play start and the reels each page names as
     shown, a reel's comments as `/reels/` reads them, and a reel of the feed
@@ -78,14 +78,14 @@ Chromium-based browser installed on the machine, on a profile of its own.
   - MCP never takes a path or file name as an argument, nor sets up or
     changes an automation (`watch setup`, the app's editor): it lists them and
     starts a run.
-  - The app alone suggests names as one is typed (`Backend::known_accounts`,
-    on `snob_engine::cache::known_named`, read from the account's database,
-    nothing sent): the command line and MCP take a name as written.
+  - The app alone suggests names as one is typed (`ProfileBackend::known_accounts`,
+    on `snob_engine::runtime::cache::known_named`, read from the account's
+    database, nothing sent): the command line and MCP take a name as written.
   - The app alone copies a username, a profile's link or ID, a reel's link
     (`https://www.instagram.com/reel/<code>/`, built locally by
-    `system::reel_address` with nothing sent), or the usernames of the rows
-    chosen in a list, and shows "About this account", whose rows the engine
-    does not read yet; a view alone (the terminal list's `w`, the app's
+    `platform::system::reel_address` with nothing sent), or the usernames of
+    the rows chosen in a list, and shows "About this account", whose rows the
+    engine does not read yet; a view alone (the terminal list's `w`, the app's
     profile menu) opens a profile in the system's browser. None is an action
     of the engine and none sends anything: the command line prints the
     username and pk (the link too in its table, md and xlsx outputs), and MCP
@@ -105,7 +105,7 @@ Chromium-based browser installed on the machine, on a profile of its own.
     ("What it never does"). `snob stories`, `snob highlights` and their MCP
     tools read and save them.
   - The app lists no capture and names nobody who came or went: Home says
-    how many moved of each list since the scan before (`history::scans`),
+    how many moved of each list since the scan before (`actions::history::scans`),
     and `snob snapshots`, `snob changes` and their MCP tools list the
     captures and name who.
   - The app's scan never reads past the day's accounts: it waits for them,
@@ -129,11 +129,11 @@ Each is enforced by code or a test, never by convention alone.
 
 | Rule | Enforced by |
 |---|---|
-| **Three writes, ever: follow, unfollow, and a reel's like (with taking it back).** No block, remove-follower, comment, a comment's like, a post's like, save, message, share. **A like goes out only on a person's act: a typed `snob like`, an agent's call behind `--allow-writes` and its yes, or a press in the app's Reels section; never from an automation, the monitor, a webhook or a schedule.** A like names a reel: an item whose `product_type` is `clips`. | `snob_ig::graphql::Mutation` has four variants (`Follow`, `Unfollow`, `LikeReel`, `UnlikeReel`) and no wildcard arm in its matches, so a fifth is a compile error; `the_only_mutations_are_the_four_that_carry_the_three_writes` pins `Mutation::ALL`. `crates/snob-ig/src/client/write.rs` is the only file that writes; each write takes a `Mutation`, never a path. The allowlist admits the like and the unlike only in their recorded form, compared whole (`allowlist::like_variables_hold`; `the_apps_own_like_and_unlike_are_refused_under_any_number`, `a_like_shaped_otherwise_is_refused`). A like is refused before it is sent unless its item is a reel: `like::refuse_ahead` refuses, sending nothing, a link that cannot be a reel's (a `/p/`, `/tv/` or story address, a malformed code), and `like::is_a_reel` an item whose `product_type` is not `clips`, read after its page and before the like is armed (`a_post_link_is_refused_and_nothing_is_sent`, `an_item_that_is_not_a_reel_is_refused_before_the_like_is_armed`). `crates/snob-core/tests/layers.rs` keeps `like` named by no other part of the engine. Agents' likes count in `mcp_acts`. |
-| **Nothing ever marks anything as seen but a reel the app's Reels viewer showed**: stories, highlights, posts (a feed's or a profile's video too), the activity feed, threads, comments, search history, time spent, view counts and the event log stay unmarked. A reel the viewer showed is told as instagram.com tells it: one play report per play start (`/video/unified_cvc/`), and the reels made current since the last page in the feed's next page (`seen_reels`). The command line and MCP have no viewer and send neither. | `crates/snob-core/tests/no_seen.rs` fails on any known spelling of such a call in any `.rs` file, but at each opening's one line in its one file (`OPENINGS`: the list and the report in `web.rs`, the like's names and numbers in `graphql.rs`, and its roots in `allowlist.rs`); `snob_ig::allowlist` refuses every call it does not name. `snob_ig::graphql::Report` has one variant (`Play`, `the_one_report_is_a_reels_play`). A report and a page's list of reels shown are built only from a `snob_ig::model::clips::ServedReel`, which only `snob-ig`'s reader of a clips answer mints (compile-fail doc tests in `model/clips.rs`, `a_story_highlight_or_post_video_cannot_be_reported`), and the engine hands one on only as a `reels::ShownReel`, made only when the viewer makes that reel current (`Feed::make_current`; `every_reel_a_page_names_was_made_current_in_the_viewer`). **The app's own feed calls, its navigation to `/reels/` and its play report are refused under any number, as a write is; snob's go out only armed, from the reels tab** (`the_apps_own_clips_pagination_is_refused_under_its_pinned_number`, `the_apps_own_play_report_is_refused`, `a_cold_reels_document_sends_no_clips_call_of_its_own`). The browser's owner lets a page and a report name only reels snob's own pages served on the reels tab's document, a report from its own reel's address, each play id once (`headless::live::Served`). The tab's guard fails every event but snob's armed play report. A source guard keeps the feed and the report out of the command line, MCP and the engine but `reels/` and `browser/` (`the_feed_and_the_report_are_the_apps_alone`). |
-| **The user's own browser is never touched**, its cookie store included. | Login is a window on snob's own profile, a pasted `sessionid`, or `login --remote`, which relays snob's browser; the password reaches snob only as keystrokes relayed there, kept nowhere. Opening a profile in the browser (the terminal list's `w`, the app's "Open in the browser") hands the system's default browser an account's address on instagram.com and nothing else, as any link would, and reads nothing from it; the app refuses any other address (its `system::profile_address` and `opens`, tested). |
+| **Three writes, ever: follow, unfollow, and a reel's like (with taking it back).** No block, remove-follower, comment, a comment's like, a post's like, save, message, share. **A like goes out only on a person's act: a typed `snob like`, an agent's call behind `--allow-writes` and its yes, or a press in the app's Reels section; never from an automation, the monitor, a webhook or a schedule.** A like names a reel: an item whose `product_type` is `clips`. | `snob_ig::graphql::Mutation` has four variants (`Follow`, `Unfollow`, `LikeReel`, `UnlikeReel`) and no wildcard arm in its matches, so a fifth is a compile error; `the_only_mutations_are_the_four_that_carry_the_three_writes` pins `Mutation::ALL`. `crates/snob-ig/src/client/write.rs` is the only file that writes; each write takes a `Mutation`, never a path. The allowlist admits the like and the unlike only in their recorded form, compared whole (`allowlist::like_variables_hold`; `the_apps_own_like_and_unlike_are_refused_under_any_number`, `a_like_shaped_otherwise_is_refused`). A like is refused before it is sent unless its item is a reel: `actions::writes::like::refuse_ahead` refuses, sending nothing, a link that cannot be a reel's (a `/p/`, `/tv/` or story address, a malformed code), and `actions::writes::like::is_a_reel` an item whose `product_type` is not `clips`, read after its page and before the like is armed (`a_post_link_is_refused_and_nothing_is_sent`, `an_item_that_is_not_a_reel_is_refused_before_the_like_is_armed`). `crates/snob-core/tests/layers.rs` keeps `actions::writes::like` named by no other part of the engine. Agents' likes count in `mcp_acts`. |
+| **Nothing ever marks anything as seen but a reel the app's Reels viewer showed**: stories, highlights, posts (a feed's or a profile's video too), the activity feed, threads, comments, search history, time spent, view counts and the event log stay unmarked. A reel the viewer showed is told as instagram.com tells it: one play report per play start (`/video/unified_cvc/`), and the reels made current since the last page in the feed's next page (`seen_reels`). The command line and MCP have no viewer and send neither. | `crates/snob-core/tests/no_seen.rs` fails on any known spelling of such a call in any `.rs` file, but at each opening's one line in its one file (`OPENINGS`: the list and the report in `web/reels.rs` and `web/play.rs`, the like's names and numbers in `graphql.rs`, and its roots in `allowlist/ops.rs`); `snob_ig::allowlist` refuses every call it does not name. `snob_ig::graphql::Report` has one variant (`Play`, `the_one_report_is_a_reels_play`). A report and a page's list of reels shown are built only from a `snob_ig::model::clips::ServedReel`, which only `snob-ig`'s reader of a clips answer mints (compile-fail doc tests in `model/clips.rs`, `a_story_highlight_or_post_video_cannot_be_reported`), and the engine hands one on only as a `reels::ShownReel`, made only when the viewer makes that reel current (`Feed::make_current`; `every_reel_a_page_names_was_made_current_in_the_viewer`). **The app's own feed calls, its navigation to `/reels/` and its play report are refused under any number, as a write is; snob's go out only armed, from the reels tab** (`the_apps_own_clips_pagination_is_refused_under_its_pinned_number`, `the_apps_own_play_report_is_refused`, `a_cold_reels_document_sends_no_clips_call_of_its_own`). The browser's owner lets a page and a report name only reels snob's own pages served on the reels tab's document, a report from its own reel's address, each play id once (`headless::live::Served`). The tab's guard fails every event but snob's armed play report. A source guard keeps the feed and the report out of the command line, MCP and the engine but `reels/` and `browser/` (`the_feed_and_the_report_are_the_apps_alone`). |
+| **The user's own browser is never touched**, its cookie store included. | Login is a window on snob's own profile, a pasted `sessionid`, or `login --remote`, which relays snob's browser; the password reaches snob only as keystrokes relayed there, kept nowhere. Opening a profile in the browser (the terminal list's `w`, the app's "Open in the browser") hands the system's default browser an account's address on instagram.com and nothing else, as any link would, and reads nothing from it; the app refuses any other address (its `platform::system::profile_address` and `opens`, tested). |
 | **A human pace, and a hard stop on the first push-back.** Slower is always acceptable; faster is argued for in the code, next to the number. **The desktop app's Reels section and a reel's like are paced by the person alone, as instagram.com's reels are**: they charge no bucket, count in no sitting and wait for nothing, and stop on the first push-back like everything else. | "Talking to Instagram". `Pacer::clear_for_the_person` checks the cancel and the cooldown and charges nothing; `crates/snob-core/tests/persons_pace.rs` finds it paid only in `ask_page`'s arms of the section's asks, the play report and the like, and before each file of a reel (`reels/fetch.rs`, `reels/save.rs`), and finds `LikeReel` and `UnlikeReel` on no path to the write bucket; `a_like_waits_for_no_write_bucket`. |
-| **Consent before enumerating someone else's lists**, asked before the account is resolved. | `engine::list`; `crates/snob-cli/tests/consent.rs`. |
+| **Consent before enumerating someone else's lists**, asked before the account is resolved. | `actions::lists::list`; `crates/snob-cli/tests/consent.rs`. |
 
 The writes claim is stated in five places that move together: the `.deb`
 `extended-description` in `crates/snob-cli/Cargo.toml`, the winget locale
@@ -144,75 +144,91 @@ writes until the release after 0.9.0** ("Release and packaging").
 ## Workspace map
 
 Rust 2024, resolver 3. Dependencies point one way:
-`snob-cli -> snob-mcp -> snob-engine -> snob-store, snob-ig -> snob-core`;
-`snob-ig` never depends on `snob-store`, and `snob-engine` on no terminal crate
-(`crates/snob-core/tests/layers.rs` reads the manifests).
+`snob-cli -> snob-mcp -> snob-engine -> snob-ig -> snob-core` (and
+`apps/desktop`, an independent GPUI workspace, links `snob-engine` and
+`snob-core` in-process). **`snob-engine` is the sole public door for all three
+fronts**: `snob-cli`, `snob-mcp`, and `apps/desktop` depend only on
+`snob-engine` and `snob-core`, never naming `snob-store`, `snob-ig`,
+`rusqlite`, or `keyring-core` (`FORBIDDEN_IN_FRONTS`) nor `reqwest` in builds
+(`FORBIDDEN_IN_FRONT_BUILDS`); `snob-ig` never depends on `snob-engine`,
+`snob-mcp`, `snob-cli`, `rusqlite`, or `keyring-core`; and `snob-engine`
+depends on no terminal crate (`crates/snob-core/tests/layers.rs` reads the
+manifests).
 
 | Crate | Holds | Must not |
 |---|---|---|
-| `snob-core` | The domain: `Pk`, the models (the JSON contract), set arithmetic, an automation (`automation.rs`), the monitor's diff and schedule, webhook signing and the one constant-time comparison (`watch::sign::same`), `Secret`, `Session`, the `RateBudget` trait and cooldown policy, `clock`. | Do I/O: no file, database, network or directory (`clock` excepted). |
-| `snob-ig` | The Instagram web client: `client/` (the Reels section's reads, `reels.rs`), `web.rs`, `allowlist.rs`, `pager.rs`, `pace.rs`, `graphql.rs`, `error.rs` (classifying answers), `http.rs` (the only place `reqwest` is configured), and the readers of what Instagram answers (`model/`: a clips connection, the reel it served and the like's seed, `clips.rs`; a Comet answer, `comet.rs`; a reel's comments as the reels surface reads them, `comments.rs`). | Touch SQLite or the keyring, or drive a browser (it only defines the page's request shapes). |
-| `snob-store` | SQLite (`store/`, migrations in `store/sql/`), paths, the secret store, `accounts.toml`, `watch.toml`, the automations' files (`automations.rs`), the layout's migration, the views' cache (`cache.rs`) and what files weigh (`disk.rs`). | Hold domain logic. |
-| `snob-engine` | What a desktop app links in process: `app.rs` (`App`), the lists (`engine/`: consent, cooldown, freshness, walks, estimates, `estimate::estimate_for`, which the command line's dry run and job start and the app's scan read, retention, and their crossings and the scan, `cross.rs`, with the stored scan `kept`, its sets and tallies, and who of the viewer's following follow an account, `people::followed_by`), what is stored of them, read without sending (`history.rs`, with every account's stored scan, `scans` and `scan_of`, and why a stored scan's latest did not finish, `unfinished_after`), Instagram's data export (`import.rs`, the archive under the feature `dyi-zip`), one file from the CDN (`fetch.rs`), the monitor (`watch/`: a run (`tick.rs`), the comparison of what is stored (`stored.rs`), its posts, its check, its webhook), the browser (`browser/`: the one installed, `cdp/`, `headless/`, `owner/`), what is asked of the operating system (`system/`: `pipe.rs`, `child.rs`, `detach.rs`, `interrupt.rs`, `parent.rs`, `local_socket.rs`, `power/`, `exe.rs`, `seat.rs`, `env.rs`, `random.rs`), jobs' state and supervisor (`jobs/`; a stored line read without clap, `line.rs`, and a scan as a front starts, finds and reads one, and how it ended, `scan.rs`'s `End`), signing in (`login.rs`, which hands back a `Stored` and tells a failure apart with `failure_of`) and out (`logout.rs`), the account's card (`viewer.rs`), what a view shows at once (`cache.rs`) and what is kept on disk (`storage.rs`), `relay/`, `update/`, the automations every front reads, keeps and runs (`automations/`), an account's page and its picture as every front reads them (`profile.rs`), the stories it has up and the highlights it kept (`stories.rs`, `highlights.rs`), the three writes (follow and unfollow, `follow.rs`; a reel's like, `like.rs`), the Reels section for the app's viewer (`reels/`: the feed, `feed.rs`, a reel as it was served, `reel.rs`, the token of one made current, `shown.rs`, its files, `fetch.rs`, the report of a play start, `played.rs`, its comments, `comments.rs`, and its save, `save.rs`), reading posts and saving them and stories (`posts/`: a post, `grid.rs`, `comments.rs`, `likers.rs`, `save.rs`, `document.rs`; `media/` (a story, `save.rs`), `files.rs`), `ffmpeg/` (a join, and a reel played for the app, `play.rs`), `exit.rs`, `log.rs` (the filter every program logs through, and an app's log in files), `sentences.rs` (the plain sentences of its refusals), and `facts.rs` (what a run knows of itself and of a list, as data the words can name: `Viewer`, `Held`, `ConsentInAdvance`, `Provenance`, handed out by `app` and `engine`). `host.rs` is what it is handed: a `Progress` and an `Ask` per run (`host::Front`, given to `App::open`), and a sink for notices. | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, or on `snob-mcp`/`snob-cli`; ask anybody anything itself; decide how anything looks. |
-| `snob-mcp` | `snob mcp`: the server over stdio and, with its `http` feature, over HTTP (`http.rs`); its key (`key.rs`), `snob mcp config` (`config.rs`), its arguments (`args.rs`). | Build an Instagram client or open a database; depend on `snob-cli`, its tests included (the lines it builds are parsed in `crates/snob-cli/tests/mcp_lines.rs`). |
-| `snob-cli` | The `snob` binary and its library: `cli.rs`, `main.rs`, `commands/` (the writes: `follow.rs`, `like.rs`), `output/`, `report.rs`, `progress.rs` (the bars), `front.rs` (what it hands the engine), `ui/`, and the clap-tied half of jobs (`jobs/argv.rs`, `jobs/start.rs`). It names what it uses of the engine and of the server by their own crates (`snob_engine::`, `snob_mcp::`). | |
-| `snob-fake-ig` | The fake Instagram the tests talk to (`world.rs`; its reels feed, documents, play report, like and comments, `clips.rs`) and a tab on it with no browser (`tab.rs`). Never published. | Depend on anything above `snob-ig`; be named outside `[dev-dependencies]` by a crate that ships (`layers.rs`). |
+| `snob-core` | The domain: `Pk`, the models (the JSON contract), set arithmetic, filters (`filters.rs`), an automation (`automation.rs`), the monitor's diff and schedule (`watch/`), webhook signing and the one constant-time comparison (`watch::sign::same`), `Secret`, `Session`, the `RateBudget` trait and cooldown policy, `clock`, and pure `watch.toml` parsing/rendering (`watch::config` under optional feature `watch-config`, `dep:toml`, for `snob-engine` and `fuzz/`). | Do I/O: no file, database, network or directory (`clock` excepted). |
+| `snob-ig` | The Instagram web client (hidden from all three fronts): `client/` (the Reels section's reads, `reels.rs`), `web/` (`mod.rs`, `ask.rs`, `comments.rs`, `play.rs`, `reels.rs`, `relay.rs`, `vars.rs`), `allowlist/` (`mod.rs`, `ops.rs`, `validate.rs`), `pager.rs`, `pace.rs`, `graphql.rs`, `error.rs` (classifying answers), `http.rs` (the only place `reqwest` is configured), `client_hints.rs`, `page_values.rs`, `shortcode.rs`, `awake.rs`, `login/`, and the readers of what Instagram answers (`model/`: a clips connection, the reel it served and the like's seed, `clips.rs`; a Comet answer, `comet.rs`; a reel's comments as the reels surface reads them, `comments.rs`). | Touch SQLite or the keyring, or drive a browser (it only defines the page's request shapes). |
+| `snob-engine` | The sole public door for all three fronts (`crates/snob-engine/src/lib.rs`), organized into six blocks plus the isolated Reels section, test sandbox, and hidden test fixtures: **`platform/`** (`system/`: `pipe.rs`, `child.rs`, `detach.rs`, `interrupt.rs`, `parent.rs`, `local_socket.rs`, `power/`, `exe.rs`, `seat.rs`, `env.rs`, `random.rs`, `sync.rs`; `files.rs`; `ffmpeg/` join and reel playback `play.rs`; `log.rs` filter and file logger; `update/`); private **`store/`** (absorbed from former `snob-store`: SQLite `db/` and migrations in `db/sql/`, `paths.rs`, `fs_security.rs`, `secrets.rs`, `registry.rs` `accounts.toml`, `config.rs` `watch.toml`, `automations.rs`, `layout.rs`, `cache.rs`, `disk.rs`, `viewer.rs`, `windows_user.rs`); **`browser/`** (`installed.rs`, `cdp/`, `headless/`, `owner/`); **`runtime/`** (`app.rs` `App` with injected `OpenConfig` and no mutable engine process globals; `host.rs` `Front` with `Progress`, `Ask`, and task-local `Notices` via `with_notices`; `account.rs`, `login.rs` with `failure_of`, `logout.rs`, `viewer.rs`, `cache.rs`, `storage.rs`, `status.rs`, `purge.rs`, `mcp_acts.rs`, `relay/`, `exit.rs`, `sentences.rs`, `facts.rs` with `Viewer`, `Held`, `ConsentInAdvance`, `Provenance`, plus safe value/config/path/secret/TLS/pacing facades); **`actions/`** (`lists/` with consent, cooldown, freshness, walks, estimates `estimate::estimate_for`, retention, crossings and scan `cross.rs` `kept`, `Scanned::tallies`, `people::followed_by`; `profile.rs`; `posts/` `grid.rs`, `comments.rs`, `likers.rs`, `save.rs`, `document.rs`; `stories.rs`; `highlights.rs`; `media/` `story.rs`, `save.rs`; `fetch.rs`; `history.rs` `scans`, `scan_of`, `unfinished_after`; `import.rs` with `dyi-zip`; `writes/` `follow.rs`, `like.rs`); **`reels/`** (the desktop app's isolated Reels feed `feed.rs`, `reel.rs`, `shown.rs`, `fetch.rs`, `played.rs`, `comments.rs`, `save.rs`); **`automation/`** (`watch/` runner, delivery, status, tick, stored, posts, check, preflight, schedule, webhook, wire; `automations/`; `jobs/` with clap-free `line.rs` and `scan.rs`'s `End`); **`sandbox`** (`testing` feature); and `#[doc(hidden)] pub mod fixtures`. | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, or on `snob-mcp`/`snob-cli`; ask anybody anything itself; decide how anything looks. |
+| `snob-mcp` | `snob mcp`: the server over stdio and, with its `http` feature, over HTTP (`http.rs`); domain-split `tools/` (`accounts.rs`, `automations.rs`, `content.rs`, `jobs.rs`, `lists.rs`, `writes.rs`), typed `answer.rs`, `front.rs` (`ServerEnv`, `McpFront`), `key.rs`, `config.rs`, `args.rs`. Calls `snob-engine` **in-process** via `front.rs` for all inline tools and pre-flight checks, spawning child processes only for long background walk jobs (`snob __job start`, `automations::run_now`) and engine-managed `browser-owner`. | Build an Instagram client or open a database directly; depend on `snob-cli`, its tests included (the lines it builds are parsed in `crates/snob-cli/tests/mcp_lines.rs`). |
+| `snob-cli` | The `snob` binary and its library: thin CLI/TUI/exporters (`cli.rs`, `main.rs`, `commands/` including `follow.rs` and `like.rs`, `output/`, `report.rs`, `progress.rs`, `front.rs`, `ui/`, and the clap-tied half of jobs `jobs/argv.rs`, `jobs/start.rs`, `jobs/dispatch.rs`), `snob mcp`, and internal detached workers (`__browser-owner`, `__job start|run`, `__update`, `watch once --automation`). Inline-only hidden MCP flags (`--check-ahead`) were removed. Names what it uses of the engine and of the server by their own crates (`snob_engine::`, `snob_mcp::`). | |
+| `apps/desktop` | Independent GPUI workspace linking `snob-engine` in-process: `Backend` split into 6 domain sub-traits (`AuthBackend`, `ProfileBackend`, `ScansBackend`, `AutomationsBackend`, `StorageBackend`, `ReelsBackend`) with parallel `engine/` and `scripted/` modules; `Shell` decomposed into GPUI `Entity<T>` section views (`ReelsPage`, `ScanTracker`, `SettingsPage`, `AutomationsPage`, `ProfilePage`, `PeopleList`). | Depend on `snob-store`, `snob-ig`, `rusqlite`, `keyring-core`, `reqwest` in builds, terminal crates, `snob-mcp`, or `snob-cli` (`layers.rs`). |
+| `snob-fake-ig` | `testing/fake-ig`: the fake Instagram the tests talk to (`world.rs`; its reels feed, documents, play report, like and comments, `clips.rs`) and a tab on it with no browser (`tab.rs`). Never published. | Depend on anything above `snob-ig`; be named outside `[dev-dependencies]` by any crate (`layers.rs`). |
 
 Inside `snob-cli` and `snob-engine`:
 
 - **A command reaches Instagram and the account's database through an `App`**
-  (`App::open`, with the front `front::front` makes), never by building a
-  client or opening a store itself. The exceptions say so in their header:
-  `status`, `--dry-run`, `fetch`, `update`, `whoami`, `snapshots`, `changes`,
-  `scans`.
-- **`engine` returns data and where it came from, never how it looks**; the
-  sentences it returns are `sentences.rs`, plain text, and the commands'
-  wording and printing live in `commands` and `report.rs`. Every list comes
-  out of `engine::list`, its checks in a fixed order (cooldown, `--offline`,
-  consent, cooldown again, counter poll, freshness, walk); it knows nothing of
-  delivery. **But a stored scan, `cross::kept`**: the newest pair of whole
-  captures of one moment, served as `serve_stored` serves a list, sending
-  nothing (`scan --offline`); its sets and their counts under each narrowing
-  are `cross::set` and `Scanned::tallies`, never a front's.
-- **The engine is handed what it needs from the command line**, never reaches
-  for it: who watches a walk and who answers the consent question
-  (`host::Front`), where a notice goes (`host::tell_notices_to`), what to undo
-  before a forced exit (`interrupt::before_a_forced_exit`), how a job's stored
-  command line reads (`jobs::Check`, the command line's `jobs::argv::walk_of`;
-  **a front that runs no job reads one with `jobs::line::read`**, the
-  clap-free reader `argv::check` shares its flags with, and a test holds the
-  two to one answer), and the binary to start for its own processes
-  (`exe::start_as`, this binary unless told).
-- **Every process the engine starts takes `exe::globals()` first** (the
-  owner, an automation's run, a scan's job): empty but in a test app, where
+  (`App::open` / `App::open_with`, with the front `front::front` makes and
+  injected `OpenConfig`), never by building a client or opening a store itself.
+  The exceptions say so in their header: `status`, `--dry-run`, `fetch`,
+  `update`, `whoami`, `snapshots`, `changes`, `scans`.
+- **`actions::lists` returns data and where it came from, never how it looks**;
+  the sentences it returns are `runtime::sentences`, plain text, and the
+  commands' wording and printing live in `commands` and `report.rs`. Every list
+  comes out of `actions::lists::list`, its checks in a fixed order (cooldown,
+  `--offline`, consent, cooldown again, counter poll, freshness, walk); it knows
+  nothing of delivery. **But a stored scan, `actions::lists::cross::kept`**: the
+  newest pair of whole captures of one moment, served as `serve_stored` serves
+  a list, sending nothing (`scan --offline`); its sets and their counts under
+  each narrowing are `cross::set` and `Scanned::tallies`, never a front's.
+- **The engine is handed what it needs from the front**, never reaches for it:
+  who watches a walk and who answers the consent question
+  (`runtime::host::Front`), where a notice goes (`runtime::host::with_notices`
+  per task, and `tell_notices_to` as fallback), what to undo before a forced
+  exit (`platform::system::interrupt::before_a_forced_exit`), how a job's stored
+  command line reads (`automation::jobs::Check`, the command line's
+  `jobs::argv::walk_of`; **a front that runs no job reads one with
+  `automation::jobs::line::read`**, the clap-free reader `argv::check` shares
+  its flags with, and a test holds the two to one answer), and the binary to
+  start for its own processes (`platform::system::exe::start_as`, this binary
+  unless told).
+- **Every process the engine starts takes `platform::system::exe::globals()` first**
+  (the owner, an automation's run, a scan's job): empty but in a test app, where
   they are its sandbox (`exe::start_with`); the command line passes its own
   and sets none. A test build logs each process it starts, which the
   harness's privacy suite holds to the sandbox.
 - **The engine's parts stand on each other one way**, held by
-  `crates/snob-core/tests/layers.rs`, which reads its sources: `system/`
-  names nothing of snob's but `host`; `browser/` nothing but `system/` and
-  what it says (`host`, `sentences`); `sentences` nothing but `exit`,
-  `facts` and `system`; `facts` nothing; `files` and `ffmpeg` nothing above
-  `host` and `system`; the lists (`engine/`) nothing of the monitor, an
-  automation, a post or a profile; `media/` no post; the monitor (`watch/`)
-  is named by the automations alone, and an automation, the Reels section
-  (`reels/`) and a reel's like (`like`) by no other part. A
-  part held to such parts alone reaches nothing else through them either.
-  **And nothing of the feed or the play report is named outside `reels/`
-  and `browser/`**: not by the command line, MCP, the monitor, an
-  automation or any other part (`FEED_AND_REPORT`, read by
+  `crates/snob-core/tests/layers.rs`, which reads its sources: `store`,
+  `runtime::host`, `runtime::exit` and `runtime::facts` name nothing else in the
+  engine; `platform::system` names only `runtime::host` and `store`;
+  `platform::files` only `runtime::host`; `platform::ffmpeg` only
+  `platform::system`; `platform::log` only `platform::system` and `store`;
+  `platform::update` only `platform::files`, `platform::system`,
+  `runtime::exit`, `runtime::host` and `store`; `runtime::sentences` only
+  `runtime::exit`, `runtime::facts` and `store`; `browser` only
+  `platform::system`, `runtime::host`, `runtime::sentences` and `store`;
+  `actions::lists` nothing of `automation::watch`, `automation::automations`,
+  `actions::posts`, `actions::media` or `actions::profile`; `actions::media` no
+  post; `automation::watch` is named by `automation::automations` alone, and
+  `automation::automations`, `reels`, `actions::writes` and
+  `actions::writes::like` by no other part (`ENGINE_MAY_NAME` and
+  `ENGINE_NAMED_ONLY_BY`). A part held to such parts alone reaches nothing else
+  through them either. **And nothing of the feed or the play report is named
+  outside `reels/` and `browser/`**: not by the command line, MCP, the monitor,
+  an automation or any other part (`FEED_AND_REPORT`, read by
   `the_feed_and_the_report_are_the_apps_alone` and
   `the_feed_is_kept_out_of_the_engine_but_the_section_and_its_browser`), so
-  nothing of theirs can name a reel as shown. The command line's like
-  reaches the reels tab through `like` alone.
+  nothing of theirs can name a reel as shown. The command line's like reaches
+  the reels tab through `actions::writes::like` alone.
   A name that points up fails there: move what is shared down, as
-  `system::sync::lock`, `system::env::flag`, `sentences::label`,
-  `engine::retention`, `media::Bounds` and the `facts` were. **A log line's target is its
-  module**: moving one changes what a saved `SNOB_LOG` selects, so it gets a
-  row in `log::MOVED_IN_THE_ENGINE`.
-- `commands/watch/say.rs` is prose (rewording is free); `wire.rs` is protocol
-  (`SENT_SCHEMA = 1`, `PRINTED_SCHEMA = 2`): an edit there is an integration
-  change.
+  `platform::system::sync::lock`, `platform::system::env::flag`,
+  `runtime::sentences::label`, `actions::lists::retention`,
+  `actions::media::Bounds` and `runtime::facts` were. **A log line's target is
+  its module**: moving one changes what a saved `SNOB_LOG` selects, so it gets
+  a row in `platform::log::MOVED_IN_THE_ENGINE`.
+- `commands/watch/say.rs` is prose (rewording is free);
+  `automation/watch/wire.rs` is protocol (`SENT_SCHEMA = 1`, `PRINTED_SCHEMA = 2`):
+  an edit there is an integration change.
 
 ## Build, lint, test: what CI runs
 
@@ -279,7 +295,7 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   (`only_a_walk_against_a_test_server_skips_the_waits`).
 - **No test reaches Instagram; never walk a real account's lists without the
   limiter.** HTTP is mocked with `wiremock` or served by the fake Instagram in
-  `crates/snob-fake-ig` (`world.rs`). `IgClient::is_live` decides by address:
+  `testing/fake-ig` (`world.rs`). `IgClient::is_live` decides by address:
   waits are off against a local server and on against instagram.com, and no
   caller can choose otherwise.
 - **No test touches the real keyring** (service `snob-ig`): every
@@ -322,7 +338,10 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   arms of the section's asks, the play report and the like alone, and
   before each file of a reel in `reels/fetch.rs` and `reels/save.rs`; a
   reel's like on no path to the write bucket), `layers.rs` (which crate may
-  depend on which, from the manifests, which part of the engine may name
+  depend on which, from the manifests, that fronts depend only on `snob-engine`
+  and `snob-core` and never name `snob-store`, `snob-ig`, `rusqlite`,
+  `keyring-core` (`FORBIDDEN_IN_FRONTS`) or `reqwest` in builds
+  (`FORBIDDEN_IN_FRONT_BUILDS`), which part of the engine may name
   which, from its sources, that nothing outside `reels/` and `browser/`
   names the feed or the play report, and that `apps/desktop/src` names no
   crossing or filter of its own), and `language.rs`, which scans
@@ -372,14 +391,15 @@ documented reason in the same place.
 
 - **By default every request leaves from a tab on instagram.com** in the
   headless browser, sent with `fetch()`: handshake, HTTP/2, cookies, client
-  hints and `Referer` are the browser's (`headless/`, `snob_ig::client::page`).
-  `SNOB_NO_BROWSER=1` sends with `reqwest`, and Instagram can tell.
-- **The engine hands itself its browsers** (`owner::ensure`, at `App::open`
-  and a login's check), so a program running it, the desktop app included,
-  has nothing to remember; **a client pointed at Instagram without a page
-  refuses to send** unless `SNOB_NO_BROWSER` chose that (`IgError::NoBrowser`,
-  `transport.rs`).
-- One browser per account, run by the owner process (`owner/`, hidden
+  hints and `Referer` are the browser's (`browser::headless`,
+  `snob_ig::client::page`). `SNOB_NO_BROWSER=1` sends with `reqwest`, and
+  Instagram can tell.
+- **The engine hands itself its browsers** (`browser::owner::ensure`, at
+  `App::open` and a login's check), so a program running it, the desktop app
+  included, has nothing to remember; **a client pointed at Instagram without
+  a page refuses to send** unless `SNOB_NO_BROWSER` chose that
+  (`IgError::NoBrowser`, `client/transport.rs`).
+- One browser per account, run by the owner process (`browser::owner`, hidden
   `__browser-owner`), closed `headless::IDLE` (5 min) after its last request;
   a browser that shows no tab within `launch::TAB_WAIT` (5 s) is started once
   more, and the owner's log says why a start failed. `SNOB_NO_OWNER=1` makes
@@ -480,7 +500,7 @@ documented reason in the same place.
   up (`client/ask.rs`'s `in_the_window`).
 - Cursors and pages go out only in the shapes Instagram hands out (comments,
   a profile's tabs, threads of replies, the reels feed and a reel's
-  comments: `allowlist.rs` has each), handed back as they came. The Reels
+  comments: `allowlist/` has each), handed back as they came. The Reels
   section reads a thread's first page of replies alone: its next page's
   shape was never recorded ("Open questions").
 
@@ -516,7 +536,7 @@ is left out without a browser.
 - `--max-wait` refuses a wait for the budget before anything is charged; it
   never cuts a sitting's rest.
 
-The persistent budget under the pace (GCRA, `store/rate_budget.rs`):
+The persistent budget under the pace (GCRA, `store/db/rate_budget.rs`):
 
 | Bucket | Allows | Where |
 |---|---|---|
@@ -526,7 +546,7 @@ The persistent budget under the pace (GCRA, `store/rate_budget.rs`):
 | Accounts read off lists | 2,000 in any 24 h; 1,000 for a week after a push-back | `budget::accounts_per_day` |
 
 `--same-day` reads past the day's accounts on purpose; an agent gets it only
-on a yes, asked even for the account's own lists (`tools::same_day`).
+on a yes, asked even for the account's own lists (`tools/lists.rs`'s `same_day`).
 
 **The Reels section and a reel's like are paced by the person alone**, as
 instagram.com's reels are. `Pacer::clear_for_the_person` checks the cancel
@@ -615,11 +635,11 @@ out of the help and out of an MCP child's environment.
 
 Three writes, and `client/write.rs` is the only file that sends one.
 
-**Follow and unfollow.** `snob_engine::follow` performs them;
+**Follow and unfollow.** `snob_engine::actions::writes::follow` performs them;
 `commands/follow.rs` asks, unless it was already told yes, and
 prints. One account per invocation and no flag that batches; asked before the
 request (`-y` answers in advance, and `snob mcp` asks in its own confirmation
-and then runs the command with that yes, so the engine does not ask again);
+and then runs with that yes, so the engine does not ask again);
 paid from the write bucket on top of the read buckets; refused without a CSRF
 token; sends `Origin`; follows no redirect; and **once in flight it is not
 abandoned on Ctrl+C**, the one exception to "Ctrl+C cancels at once". A front
@@ -629,13 +649,14 @@ the lookup and the write, as the command line names an agent's act by its pk;
 one that has already asked passes that yes and is not asked again. The app
 offers neither ("Desktop app").
 
-**A reel's like and its undo.** `snob_engine::like` performs them;
+**A reel's like and its undo.** `snob_engine::actions::writes::like` performs them;
 `commands/like.rs` (`snob like`, `snob unlike`) asks unless told yes,
 records an agent's act and prints. One reel per invocation, by its link or
 its code, and no flag that batches. **A reel alone**: the web's like is one
 mutation for a post and a reel, so a link that cannot be a reel's (`/p/`,
 `/tv/`, a story's, another site's, a malformed code) is refused before
-anything is read (`like::refuse_ahead`, which `--check-ahead` runs), and an
+anything is read (`like::refuse_ahead`, which `snob mcp` also runs in-process
+before asking), and an
 item whose `product_type` is not `clips` after its page is read and before
 the like is armed (`like::is_a_reel`, reason `not_a_reel`). **The reel's
 page is read first**: the reels tab loads `/reels/<code>/` and takes the
@@ -662,7 +683,7 @@ task of its own, so **leaving the screen does not abandon it**.
 
 - **An account is its numeric `pk`, never its username.** `snob_core::Pk` has
   no `Deref`, no arithmetic and no `ToSql`/`FromSql`; SQLite goes through
-  `store::pk_to_sql`/`pk_from_sql`. Crossings are by pk; a test asserts
+  `store::db::pk_to_sql`/`pk_from_sql`. Crossings are by pk; a test asserts
   unfollowers + friends = following and fans + friends = followers.
 - A name that cannot be a username (`model::possible_username`: 1 to 30 of
   `[A-Za-z0-9._]`, one leading at sign dropped, never `.` or `..`) is refused by
@@ -670,7 +691,7 @@ task of its own, so **leaving the screen does not abandon it**.
 
 ### Stored lists
 
-- A list's counter is polled before any walk (`engine::freshness`); nothing
+- A list's counter is polled before any walk (`actions::lists::freshness`); nothing
   moved, nothing walked.
 - Each walked page commits in its own transaction: stopping is saving.
 - **The account's own writes reach its stored lists**: its following gains
@@ -700,9 +721,10 @@ task of its own, so **leaving the screen does not abandon it**.
   023, or an answer with no flag; a profile read through the browser, whose
   answer carries no flag, is told by its address (`GraphUser::into_profile`).
 - **A stored scan is a pair, not two lists**: the newest pair of whole
-  captures of one moment (`cross::kept`, `snapshots::pairs`,
-  `cooldown::same_moment`), so a list read alone after a scan leaves it as
-  it was, dated; what moved of it (`history::scans`, `snob scans`, Home) is
+  captures of one moment (`actions::lists::cross::kept`,
+  `store::db::snapshots::pairs`, `actions::lists::cooldown::same_moment`), so a
+  list read alone after a scan leaves it as it was, dated; what moved of it
+  (`actions::history::scans`, `snob scans`, Home) is
   between two such pairs, captures as they were. **Two lists a scan or a
   crossing read as one moment are a pair however far apart their captures
   were taken** (`cross`'s `record`, table `scan_pairs`), when that run
@@ -710,7 +732,7 @@ task of its own, so **leaving the screen does not abandon it**.
   (`Pair::at`, `crossed_at` in `snob scans`): a scan that walks nothing is
   stored as the scan it showed, and a crossing served from storage crosses
   such a pair.
-- **Old captures are swept by one rule** (`store::snapshots::prune`), after a
+- **Old captures are swept by one rule** (`store::db::snapshots::prune`), after a
   walk that finished whole, the monitor's or not: whole captures older than 30
   days go, except the one each `watch_marks` row points at, each list's two
   newest whole captures (the pair `snob changes` compares by default), and every
@@ -719,13 +741,13 @@ task of its own, so **leaving the screen does not abandon it**.
 ### A run nobody is left to want stops
 
 A process a program drives (a pipe or socket on standard input or output)
-watches its parent and stops, as on `SIGTERM`, when it goes (`parent.rs`). Not
+watches its parent and stops, as on `SIGTERM`, when it goes (`platform/system/parent.rs`). Not
 at a terminal, into a file, under `nohup` or `setsid`, under pid 1, or in the
 processes snob detaches. `SNOB_NO_PARENT_WATCH` turns it off, out of the help.
 
 ### The monitor's posts
 
-`watch::posts`: an entry with `[account.posts]` has its profile and one
+`automation::watch::posts`: an entry with `[account.posts]` has its profile and one
 page of its grid read after its lists (up to `posts::UNTIL_PAGES`, 3, while
 nothing seen before turns up), from the browser only. **At most once an hour per
 account** (`READ_AT_MOST_EVERY`), nothing in a cooldown, no retry. Files go to
@@ -741,7 +763,7 @@ file started after ten minutes).
   `--no-keyring` a `0600` file in a `0700` directory (DPAPI-sealed on Windows).
   One per account. A stored session that does not parse, or that holds what
   no login can have stored (`held_to_shape`), is reported naming the field and
-  never quoting it (`secrets.rs`); `session.json` is read up to 64 KiB.
+  never quoting it (`store/secrets.rs`); `session.json` is read up to 64 KiB.
 - **Credentials are `Secret`**: `Debug` prints `<hidden>`, zeroized on drop, read
   only through `expose()` (keep it greppable), `==` in constant time. Never log
   or print a token. The headers that carry one (`Cookie`, `X-CSRFToken`,
@@ -751,10 +773,10 @@ file started after ten minutes).
   says; where there is none, `SNOB_MCP_KEY` in the server's environment, which
   wins wherever it is set. Clients read theirs from `SNOB_MCP_TOKEN`. Printed
   only to a terminal unless `--print`, otherwise named by a 12-digit
-  fingerprint. Neither variable reaches a child (`jobs::NEVER_INHERITED`).
+  fingerprint. Neither variable reaches a child (`automation::jobs::NEVER_INHERITED`).
 - The webhook's token and signing key live in the keyring, never in
   `watch.toml`, and stay `Secret` until the request is made
-  (`webhook::Webhook`).
+  (`automation::watch::webhook::Webhook`).
 
 ### Network clients
 
@@ -766,14 +788,14 @@ compile; the session is an explicit header on the one client meant to carry it.
 |---|---|
 | Instagram API | carries the session; redirects followed by the transport, inside instagram.com |
 | CDN (`client/cdn.rs`, `http::plain`) | HTTPS, CDN hosts only, never instagram.com; no credential argument exists |
-| Webhook (`watch/webhook.rs`, `http::plain`) | no redirect; `User-Agent: snob/<version>`; `http://` only to private networks; `X-Snob-Signature: sha256=<hex>` over the exact bytes; retried, since it is the user's server |
-| Updater (`update/github.rs`, `http::plain_download`) | HTTPS to GitHub's release hosts only, every redirect held to them |
+| Webhook (`automation/watch/webhook.rs`, `http::plain`) | no redirect; `User-Agent: snob/<version>`; `http://` only to private networks; `X-Snob-Signature: sha256=<hex>` over the exact bytes; retried, since it is the user's server |
+| Updater (`platform/update/github.rs`, `http::plain_download`) | HTTPS to GitHub's release hosts only, every redirect held to them |
 
 - A webhook body is `format` under `[webhook]` or `--webhook-format`
-  (`wire::outgoing`): snob's JSON, or the summary alone for Slack, Discord, ntfy
-  or text (Discord's with its link syntax escaped: the words are another
-  person's). A queued row keeps its content type, so a retry goes out as
-  queued.
+  (`automation::watch::wire::outgoing`): snob's JSON, or the summary alone for
+  Slack, Discord, ntfy or text (Discord's with its link syntax escaped: the
+  words are another person's). A queued row keeps its content type, so a retry
+  goes out as queued.
 - **TLS**: rustls (`prefer-post-quantum`) on four targets, schannel on Windows
   ARM64, where rustls does not build without LLVM. HTTP/2 is required (HTTP/1.1
   draws 429s). The platform's roots by default; `--strict-roots` narrows to
@@ -783,41 +805,41 @@ compile; the session is an explicit header on the one client meant to carry it.
 
 ### Local processes
 
-- **The browser's DevTools protocol is on a pipe** (`pipe.rs`), never a port: a
+- **The browser's DevTools protocol is on a pipe** (`platform/system/pipe.rs`), never a port: a
   port hands the session to any local process.
-- The owner's socket admits the same user only (`local_socket.rs`; Unix:
+- The owner's socket admits the same user only (`platform/system/local_socket.rs`; Unix:
   `0600` and `peer_cred`; Windows: a named pipe with a DACL for this user),
   and a connection that does not say who it is within 10 s is let go
-  (`owner/server.rs`).
+  (`browser/owner/server.rs`).
 - `login --remote`'s relay page gets JPEG frames and posts input, behind a
   one-visit token and a key in the URL fragment; the protocol never crosses the
   tunnel. It listens on a `0600` Unix socket, on a loopback port only where
-  `ssh -L` cannot forward one (`relay::can_be_forwarded`).
+  `ssh -L` cannot forward one (`runtime::relay::can_be_forwarded`).
 - Rotated cookies are written back from the browser when a command leaves it
-  (`headless/write_back.rs`); a login is authoritative.
+  (`browser/headless/write_back.rs`); a login is authoritative.
 
 ### Local data
 
-- **Per user, never per directory** (`snob-store/src/paths.rs`, app name
-  `snob-ig`). On Windows the Local directory, not Roaming (WAL on a synced
-  folder corrupts SQLite), with a user-only DACL written once a process per
-  directory and read back after (`windows_acl`).
+- **Per user, never per directory** (`crates/snob-engine/src/store/paths.rs`
+  and `fs_security.rs`, app name `snob-ig`). On Windows the Local directory, not
+  Roaming (WAL on a synced folder corrupts SQLite), with a user-only DACL
+  written once a process per directory and read back after (`windows_acl`).
 - Per account under `accounts/<pk>/`; `shared.db` for what accounts share.
   Kept a week: `answers` (`snob status --answers`, by call name, never path)
   and `mcp_acts` (`snob status --agents`). `watch_posts`, written only by
   `watch::commit_report`: thirty days, and each account's newest 36.
 - Jobs under `accounts/<pk>/jobs/<id>/`, `0600` on Unix: a result kept a day,
   a job a week, at most 50.
-- **Automations** (`snob_store::automations`): one JSON file each in the
-  configuration directory's `automations/`, written whole under a lock and
-  named by its id; their runs in `shared.db` (`automation_runs`, the newest
-  100 each, each with what it found in sentences and as data,
-  `automations::said`, and a sign of life every 20 s while it goes, which
-  tells a run going from one killed: `AutomationRun::running`), what each
+- **Automations** (`store::automations`, exposed via `automation::automations`):
+  one JSON file each in the configuration directory's `automations/`, written
+  whole under a lock and named by its id; their runs in `shared.db`
+  (`automation_runs`, the newest 100 each, each with what it found in sentences
+  and as data, `automations::said`, and a sign of life every 20 s while it goes,
+  which tells a run going from one killed: `AutomationRun::running`), what each
   action found last in the reading account's database
   (`automation_marks`). Removing one forgets its runs.
-- **An app's log** (`logs/`, `snob_engine::log`): one JSON object a line,
-  five files of 1 MiB, nothing older than fourteen days; a command still
+- **An app's log** (`logs/`, `snob_engine::platform::log`): one JSON object a
+  line, five files of 1 MiB, nothing older than fourteen days; a command still
   writes its lines to standard error. Every string of a line goes through
   `log::scrub`, the second net under `Secret`, which also hides a reel's
   tracking values, a play's id and the CDN's query keys
@@ -835,21 +857,21 @@ compile; the session is an explicit header on the one client meant to carry it.
   with the two best tracks held to `media::MAX_BEST_BYTES` together, falling
   back to the progressive file (`posts::MAX_POST_BYTES`), said so, when
   declared heavier.
-- **An account's card** (`accounts/<pk>/viewer.json`, `snob_store::viewer`):
+- **An account's card** (`accounts/<pk>/viewer.json`, `store::viewer`):
   its name, bio and the address of its small picture, kept from what a
   login's check was answered (`login::validate_seeing`), and read again
   from the browser's tab after the app's login and its day's check of the
-  session, which sends nothing (`snob_engine::viewer::look_again`). **Asked
+  session, which sends nothing (`snob_engine::runtime::viewer::look_again`). **Asked
   for once only: right after the app's login**, the account's own profile
-  (`snob_engine::viewer::read_after_login`, one request), which fills the
+  (`snob_engine::runtime::viewer::read_after_login`, one request), which fills the
   card and the cache with its counters and downloads its small and largest
   pictures, so the welcome, the menu and its own page draw at once. The
   picture (the cache's `pictures/<pk>.jpg`) is one download from the CDN
-  when its address changes (`snob_engine::viewer::picture`). The app draws
+  when its address changes (`snob_engine::runtime::viewer::picture`). The app draws
   the kept one at once, and a new one comes in once read. Both go on a
   sign-out.
-- **The views' cache** (`accounts/<pk>/cache/`, `snob_store::cache`,
-  `snob_engine::cache`): what the account was last shown of each account,
+- **The views' cache** (`accounts/<pk>/cache/`, `store::cache`,
+  `runtime::cache`): what the account was last shown of each account,
   by pk (`profiles/<pk>.json`: names, bio, counts, how the two stand), its
   highlights (`trays/<pk>.json`) and the first page of each of its tabs
   (`grids/<pk>-<tab>.json`), the small pictures it was shown
@@ -860,32 +882,32 @@ compile; the session is an explicit header on the one client meant to carry it.
   picture already kept**, which is not downloaded again: a post's
   thumbnail, which never changes (`Keeper::fetch_thumb`), and the small
   and the largest picture the app draws of an account (the app's
-  `Backend::profile`, `pictures` and `full_picture`), so a changed one is
+  `ProfileBackend::profile`, `pictures` and `full_picture`), so a changed one is
   shown once the kept one is swept; a highlight's cover is downloaded
   again, as it can change. Without a browser (`SNOB_NO_BROWSER`) a kept
   largest picture also spares the by-id request that names its address.
   It is filled only where an answer already arrives (`App::profile_named`,
   which a list's resolve, a profile read and the monitor read through; the
-  tray `profile::read` asks for; the first page `posts::first_page` reads;
-  the counter poll; a picture a view downloads from the CDN,
-  `Keeper::fetch_picture`, `fetch_drawing` and `fetch_thumb`, the small
-  pictures of a list's rows looked at and the thumbnails of a tab's later
-  pages included), and **but for those pictures it is never read to
-  decide whether to ask**, so it has no refresh rule but the sweep.
-  **Kept by the account that saw it**, so what a private account showed
+  tray `actions::profile::read` asks for; the first page
+  `actions::posts::first_page` reads; the counter poll; a picture a view
+  downloads from the CDN, `Keeper::fetch_picture`, `fetch_drawing` and
+  `fetch_thumb`, the small pictures of a list's rows looked at and the
+  thumbnails of a tab's later pages included), and **but for those pictures it
+  is never read to decide whether to ask**, so it has no refresh rule but the
+  sweep. **Kept by the account that saw it**, so what a private account showed
   one account is never another's; nothing is kept once the session is
   signed out, and the directory is never made where the account's is
   not. One sweep: 30 days unrenewed, then the oldest past 32 MiB
   (`cache::KEPT_FOR`, `AT_MOST`). It goes whole on a sign-out and a `purge`.
-- **What is kept, measured** (`snob_engine::storage::measure`): by kind
+- **What is kept, measured** (`snob_engine::runtime::storage::measure`): by kind
   (databases, cache, browser profiles, jobs, logs, update, scratch, other)
   and per account, **from metadata only**, no database opened.
   `storage::clear_cache` removes the cache and nothing else: never a
   session, a stored list or capture, `watch.toml`, `accounts.toml`, a job or
   its result, a log, a browser profile (each holds a session) or a
   downloaded update. The disk it is all on is asked its size and free room
-  (`snob_store::disk::volume`).
-- **Forgetting an account's history** (`snob_engine::storage::forget_history`)
+  (`runtime::disk::volume`).
+- **Forgetting an account's history** (`snob_engine::runtime::storage::forget_history`)
   deletes from its database what it walked and what the monitor made of it
   (`snapshot_members`, `snapshot_pages`, `scan_pairs`, `snapshots`,
   `watch_marks`, `watch_runs`, `watch_deliveries`, `watch_renames`,
@@ -894,15 +916,15 @@ compile; the session is an explicit header on the one client meant to carry it.
   its cache, then `VACUUM`s. **It keeps everything a rule reads
   before sending**: `rate_budget`, `sitting`, `cooldowns`, `account_reads`,
   `answers`, `mcp_acts`, `watch_post_marks` (and the account rows it names),
-  `watch_state` and `meta` (`snob_store::store::forget`, whose test fails on a
+  `watch_state` and `meta` (`store::db::forget`, whose test fails on a
   table in neither list), and the session, the browser profile, the card,
   `accounts.toml`, `watch.toml` and `shared.db`. Refused while a job runs or
   its `spend.lock` or jobs lock is held; it holds both while it works.
 - **One writer at a time**: `session.json` and `watch.toml` are replaced under a
-  lock on `<temporary>.lock` (`paths::replace_private_alone`); `accounts.toml`
-  changes only through `Registry::update`, under `accounts.toml.lock`.
-  `watch.toml` and `accounts.toml` are written from a template, tested to
-  round-trip.
+  lock on `<temporary>.lock` (`fs_security::replace_private_alone`);
+  `accounts.toml` changes only through `Registry::update`, under
+  `accounts.toml.lock`. `watch.toml` and `accounts.toml` are written from a
+  template, tested to round-trip.
 - **`save_to` is written by the person only**, in `watch.toml`, never a flag;
   snob never writes over a file already there.
 - **Reading for a report writes nothing of the account's**: `status`,
@@ -918,7 +940,7 @@ compile; the session is an explicit header on the one client meant to carry it.
 
 1. Stop the account's jobs and **hold its jobs lock until the session is
    gone**.
-2. **Sign it out for every other process** (`owner::sign_out`): its
+2. **Sign it out for every other process** (`browser::owner::sign_out`): its
    `signed-in` list is emptied, under `signed-in.lock`, and a killed save's
    `.session.json.tmp` removed. A walk, the monitor or an agent still holding
    the session is refused its next request with exit 3,
@@ -927,7 +949,7 @@ compile; the session is an explicit header on the one client meant to carry it.
 
 - **A sign-out holds through any later login**, which admits its own session
   only (`AccountPaths::admit_session`). A stored session signed out of is
-  refused by every command at its start (`report::SIGNED_OUT_HERE`).
+  refused by every command at its start (`runtime::sentences::SIGNED_OUT_HERE`).
 - **An account directory never exists without its `signed-in` list**: a new one
   is built as `accounts/<pk>.making-<pid>-<n>` with the empty list inside and
   renamed into place (`paths::make_signed_out`), so it starts with nobody
@@ -937,11 +959,12 @@ compile; the session is an explicit header on the one client meant to carry it.
 ### Migrations
 
 A published migration is never edited; add the next numbered file in
-`store/sql/` (`store/sql/shared/` for `shared.db`). No `PRAGMA foreign_keys` in
-a migration; rebuild a table by create, copy, drop, rename
-(`SQLITE_DBCONFIG_DEFENSIVE` forbids `writable_schema`). Counts are not `u64`
-columns (`fallible_uint` is off on purpose): they go through
-`store::count_to_sql`/`count_from_sql`, and a negative one reads as not known.
+`store/db/sql/` (`store/db/sql/shared/` for `shared.db`). No
+`PRAGMA foreign_keys` in a migration; rebuild a table by create, copy, drop,
+rename (`SQLITE_DBCONFIG_DEFENSIVE` forbids `writable_schema`). Counts are not
+`u64` columns (`fallible_uint` is off on purpose): they go through
+`store::db::count_to_sql`/`count_from_sql`, and a negative one reads as not
+known.
 
 ## The MCP server
 
@@ -951,41 +974,52 @@ server an agent's client starts, or with `--listen` (feature `mcp-http`) the
 same over HTTP on loopback (`snob-mcp`'s feature `http`), behind the MCP key. `snob mcp config <client>`
 prints a client's snippet and never writes it.
 
-### Every call is a child
+### In-process calls and background jobs
 
-- **A tool call runs one `snob` command** with the arguments a person would type
-  (`tools.rs`, `child.rs`), so every rule above holds for an agent through the
-  same code path.
-- **The server never builds an Instagram client, opens a database or reads a
-  job's file**; it reads only the MCP key. Job I/O goes through `snob __job`.
-- Children get the server's globals, `--max-wait` (5 min, `snob_mcp::MAX_WAIT`, when
-  the server has none; an hour, `JOB_MAX_WAIT`, for a job's walk),
-  `--stop-when-stdin-closes`, and `--spend-alone` when they may reach
-  Instagram, which takes `accounts/<pk>/spend.lock` before any request (held:
-  `busy`).
-- **A child runs in its own process group** (`child::Launch`): closing its
+- **Reads, writes, pre-flight checks, automation listing/starting, job
+  status/canceling, and stored lookups run in-process against `snob-engine`**
+  via `front.rs` (`ServerEnv`, `McpFront` with task-local notices via
+  `runtime::host::with_notices`), under the same rules, pacing, and
+  `spend.lock` (`OpenConfig`) as the terminal (`tools/`, `answer.rs`).
+- **Child processes are spawned only for long background walks and
+  engine-managed workers**: `snob_list` and `snob_scan` when walking spawn
+  `snob __job start` (`child.rs`), `snob_automation_run` calls
+  `automations::run_now` (spawning `snob watch once --automation`), and the
+  engine manages `browser-owner` (`__browser-owner`) lazily.
+- Background walk jobs (`child::Launch`) get the server's globals,
+  `--max-wait` (5 min, `snob_mcp::MAX_WAIT`, when the server has none; an
+  hour, `JOB_MAX_WAIT`, for a job's walk), `--stop-when-stdin-closes`, and
+  `--spend-alone`, which takes `accounts/<pk>/spend.lock` before any request
+  (held: `busy`); inline calls take the same `spend.lock` in-process via
+  `OpenConfig`.
+- **A child job runs in its own process group** (`child::Launch`): closing its
   input is its stop, and it is killed only after `child::GRACE`.
 - Arguments are checked, never passed through, and a refusal says back at most
   40 characters of what it refused (`tools::echoed`). A tool not offered is
-  JSON-RPC -32602. Everything a child prints goes through `printable`, and is
-  read without assuming its shape (one panic is the server gone) and up to a
-  bound: past it the child is stopped and the call fails.
+  JSON-RPC -32602. Everything handed back goes through `printable` and is
+  typed/bounded (`answer.rs`); a child job's output is read up to
+  `MOST_OUTPUT` / `MOST_SAID`, and past that the child is stopped and the call
+  fails.
 
 ### Tools
 
-| Tool | Runs | Asks a yes | Offered |
+Inline tools execute directly on `snob-engine` (matching the command line's
+engine actions); walking `snob_list` / `snob_scan` calls run `snob __job
+start`, and `snob_automation_run` starts `snob watch once --automation`.
+
+| Tool | Matches | Asks a yes | Offered |
 |---|---|---|---|
 | `snob_status` | `status` | no | always |
 | `snob_list` | a list or crossing, filtered by `--hide`/`--only` (`verified`, `private`, `no-pfp`), with `--max-age` (a minute to a year, only in mode `auto`); a walk runs as a job (all three are the job's allowed flags too) | another account's lists | always |
-| `snob_scan` | `scan`: the five counts of both lists and `followed_by` (cut to one answer, `answer::bounded_scan`), filtered by `hide`/`only` (`verified`, `private`, `no-pfp`); a walk runs as a job, `dry_run` and `stored` inline (`stored` is the stored scan, `cross::kept`) | another account's lists | always |
+| `snob_scan` | `scan`: the five counts of both lists and `followed_by` (cut to one answer, `answer::bounded_scan`), filtered by `hide`/`only` (`verified`, `private`, `no-pfp`); a walk runs as a job, `dry_run` and `stored` inline (`stored` is the stored scan, `actions::lists::cross::kept`) | another account's lists | always |
 | `snob_whoami` | `whoami --json`, `--offline` sends nothing; a dead session is an answer (exit 3, 4, 5 too), `storage_path` left out | no | always |
-| `snob_job`, `snob_jobs`, `snob_job_cancel` | `__job show`, `list`, `cancel` | no | always |
+| `snob_job`, `snob_jobs`, `snob_job_cancel` | job status, listing, and cancel (`jobs::show_doc`, `list_jobs`, `cancel_doc` in-process) | no | always |
 | `snob_profile` | `profile`, inline | no | always |
 | `snob_posts` | a grid or tab, at most 3 pages | no | always |
 | `snob_post` | a post, its comments and replies | no | always |
 | `snob_post_likers` | `likers` | yes | always |
 | `snob_stories`, `snob_highlights` | `stories`, `highlights` | no | always |
-| `snob_pfp` | `pfp --json --embed`, and `--output=<downloads dir>` with `save` | no | always (`save` with `--downloads-dir`) |
+| `snob_pfp` | `pfp --json --embed`, and saved into `--downloads-dir` with `save` | no | always (`save` with `--downloads-dir`) |
 | `snob_snapshots`, `snob_changes` | stored captures; nothing sent | no | always |
 | `snob_scans` | `scans --format json`: each stored scan, own account first, its counts with own writes standing and what moved since the scan before, paged as the captures are; nothing sent | no | always |
 | `snob_post_download` | `post --download` into `--downloads-dir` | no (the client's prompt) | with `--downloads-dir` |
@@ -997,7 +1031,7 @@ prints a client's snippet and never writes it.
 | `snob_accounts` | `account list --json` | no | with `--any-account` |
 | `snob_account_use`, `snob_logout_all`, `snob_purge` | `account use <name>`, `logout --all`, `purge --yes` (one account's as its `--account`); none takes `as_account` | yes (`About::Accounts`) | with `--any-account` |
 | `snob_automations` | `watch automations --json`: each automation, its schedules as `watch.toml` writes them, its problems, its next run and newest runs (whether each is still running, what it found as data); nothing sent | no | always |
-| `snob_automation_run` | `watch start <id> --json`: a run started now, apart from the call, which reads what the automation's steps lead to | yes (`About::Automation`) | always |
+| `snob_automation_run` | `watch start <id> --json`: a run started now (`automations::run_now`), apart from the call, which reads what the automation's steps lead to | yes (`About::Automation`) | always |
 
 `snob_list` and `snob_scan` take `same_day` (`--same-day`), always on a yes.
 
@@ -1017,17 +1051,17 @@ front" says why). The list depends on the server's flags alone.
 - **The yes comes from the client, not provably from the person**, so the gate
   on a write is the client's own prompt: keep the writes on "ask". **The
   question is snob's words and the validated username or reel code only**
-  (`tools::Question`; a like's is `like::question`), never text another
-  person wrote, a reel's author or caption included.
+  (`tools::Question`; a like's is `actions::writes::like::question`), never
+  text another person wrote, a reel's author or caption included.
 - **A yes counts once, for the command it was given for** (`seal.rs`): an HMAC
   ticket over its kind, a nonce, a deadline (10 min) and the command with its
   account (`Plan::binding`); a nonce is spent once (4,096 kept, full refuses).
   Bound to the MCP session where a request has one; a stateless HTTP call has
   none.
 - **What can be refused for nothing is refused before asking**
-  (`Server::refused_ahead`), through children that send nothing (`__job start
-  --check`, `follow --check-ahead`, `like --check-ahead`, `likers
-  --check-ahead`).
+  (`Server::refused_ahead`), **in-process**, via `tools::refused_ahead`
+  (which delegates to `runtime::mcp_acts::check_ahead` and list/content
+  pre-flight checks), sending nothing.
 - **Every act on a yes is recorded** in `mcp_acts` before its first request.
   Agents' writes (follows, unfollows, likes and their undoing) past
   `--max-writes-per-day` are refused with nothing sent (exit 1, `mcp_write_cap`, `retry_at`); attempts count, and what a
@@ -1046,7 +1080,7 @@ front" says why). The list depends on the server's flags alone.
 | Posts named in `until` | 24 | `tools::MOST_UNTIL` |
 | One download call | 1 GiB or 2 min, then no new file | `tools::SAVE_AT_MOST`, `SAVE_WITHIN` |
 | Items named in a post's download; in a tray's | 20; 100 | `tools::MOST_ITEMS`, `MOST_TRAY_ITEMS` |
-| Small pictures | 512 KiB each, 4 MiB a listing | `media::MAX_SMALL_PICTURE`, `MOST_SMALL_PICTURES` |
+| Small pictures | 512 KiB each, 4 MiB a listing | `actions::media::MAX_SMALL_PICTURE`, `MOST_SMALL_PICTURES` |
 | Agents' writes on an account | 10 in any 24 h by default, at most 99 | `mcp_acts::WRITES_A_DAY`, `MOST_WRITES_A_DAY` |
 
 Permits are **taken before anything is asked and never queued**: past a limit a
@@ -1069,44 +1103,45 @@ runs nothing, takes no permit and is not counted.
   both lists as its claim), though a person has no `--background` for it.
 - **A finished job's list is held by the server that handed back a page of it**
   (`pages.rs`, under the job and the account the call acts as), so the
-  `snob_job` pages after it start no child; a server that signs an account out
-  forgets every list it holds.
-- **Jobs** (`jobs/mod.rs`): the supervisor runs this binary (`exe::program`),
-  never a path from disk, and checks the stored command line again
-  (`jobs::argv`, handed in as `jobs::Check`). **Stopping is
-  a `stop` file, never a signal.** An account sees only its own jobs.
+  `snob_job` pages after it do not re-read the job file; a server that signs an
+  account out forgets every list it holds.
+- **Jobs** (`automation/jobs/mod.rs`): the supervisor runs this binary
+  (`platform::system::exe::program`), never a path from disk, and checks the
+  stored command line again (`snob-cli`'s `jobs::argv`, handed in as
+  `jobs::Check`). **Stopping is a `stop` file, never a signal.** An account
+  sees only its own jobs.
 - **No media address reaches an agent** (`answer::without_media_addresses` for
   posts, stories and highlights; `pfp_url` is left out of every account,
   `answer::LEFT_OUT`).
   Pictures asked for (`pictures: true`) come back as MCP image content, never a
-  video; `snob_pfp` hands back the profile picture the same way (`pfp --json
-  --embed`: a picture over `MAX_SMALL_PICTURE` is a `missing` entry), saved into
-  `--downloads-dir` as `<user>-<digest>` (`media::short_digest`) only with
+  video; `snob_pfp` hands back the profile picture the same way (a picture over
+  `MAX_SMALL_PICTURE` is a `missing` entry), saved into
+  `--downloads-dir` as `<user>-<digest>` (`actions::media::short_digest`) only with
   `save`, so a changed picture is a new file and the same one is not written
   again.
 - **Files only into the directory the person named** (`--downloads-dir`, which
   must exist), under the names every download gets, and **none written over**
-  (`media::save_named`). A push-back ends the run (`media::ends_the_run`).
+  (`actions::media::save_named`). A push-back ends the run (`actions::media::ends_the_run`).
   **Stories and highlights are saved by their ids**: `stories -d --json` and
   `highlights <n> -d --json` (`output::media::Telling`,
-  `media::save_telling`) name a file `<user>-story-<pk>` or
-  `<user>-highlight-<pk>` (`media::stable_stem`), never by a tray position,
+  `actions::media::save_telling`) name a file `<user>-story-<pk>` or
+  `<user>-highlight-<pk>` (`actions::media::stable_stem`), never by a tray position,
   which moves as stories come and go and would make a name another story's. The
   command line's own `-d` keeps `<user>-<number>`. A highlight is one number a
   call: a whole tray is not a document of items.
 - A post is told apart by `pk` and `code`; `until` stops a grid at the first
-  page holding a post the reader has (`posts::reached`, never a pinned one).
+  page holding a post the reader has (`actions::posts::reached`, never a pinned one).
   Comments, replies and changes come back bounded, with what was left out
   counted.
 
 ### Accounts and hints
 
 - A server acts as `--account` or `SNOB_ACCOUNT`, else the active account; **a
-  call that names none acts as whichever is active when its child starts**.
+  call that names none acts as whichever is active when it runs**.
 - `--any-account` (refused beside `--account` and `SNOB_ACCOUNT`) offers
   `snob_accounts` and `as_account` on every other tool but `snob_logout`,
-  passed as the child's own
-  `--account`. Budget, cooldown, `spend.lock`, `mcp_acts` and jobs stay per
+  passed as `acting_as` to the engine (and `--account` to any background job).
+  Budget, cooldown, `spend.lock`, `mcp_acts` and jobs stay per
   account; a yes is bound to its account; the server's limits stay the server's.
 - `snob_logout` always names the account; `logout --only` refuses
   (`not_this_account`) unless the run resolved it.
@@ -1146,19 +1181,20 @@ runs nothing, takes no permit and is not counted.
 ### Upgrades
 
 `snob mcp config` prints a path that outlives an upgrade (`config::stable_exe`).
-**A server whose binary changed refuses every call that would run a child**
-(`upgraded`); the client restarts it. Codex's snippet carries
-`tool_timeout_sec` from `snob_mcp::longest_call`.
+**A server whose binary changed refuses every call (`upgraded`)**; the client
+restarts it. Codex's snippet carries `tool_timeout_sec` from
+`snob_mcp::longest_call`.
 
 ## Updates
 
-- **How snob was installed decides how it is updated** (`update/how.rs`):
+- **How snob was installed decides how it is updated** (`platform/update/how.rs`):
   Homebrew, Scoop, WinGet and Cargo by their own command; a script install by
   replacing itself; the `.deb` only by `apt` as root (run on a terminal, printed
   otherwise). A build in a Cargo `target` directory never updates.
-- **Every command takes part first** (`update::at_start`): it applies a staged
-  version when no other snob runs (`running.lock`) and starts the day's check
-  detached (`__update fetch`). `snob mcp`, the owner and jobs take no part.
+- **Every command takes part first** (`platform::update::at_start`): it applies
+  a staged version when no other snob runs (`running.lock`) and starts the
+  day's check detached (`__update fetch`). `snob mcp`, the owner and jobs take
+  no part.
 - **Checked against the release's `SHA256SUMS`** on download and before it is
   applied; unpacked by the system's `tar`. Never backward, never a
   pre-release.
@@ -1166,7 +1202,7 @@ runs nothing, takes no permit and is not counted.
   --json`), with `--auto off|notify|download|apply` (default `apply`).
 - **Never** in a sandbox (but a `testing` build with `SNOB_TEST_UPDATE_ORIGIN`),
   with `CI` or `SNOB_NO_UPDATE_CHECK` set, or on a pre-release build. No retry.
-- **An install is updated as the edition it is** (`update/edition.rs`): the
+- **An install is updated as the edition it is** (`platform/update/edition.rs`): the
   app's file beside `snob` is the desktop edition, never a setting. Its three
   binaries (`ffmpeg`, `snob-desktop`, `snob`) come from one archive, are
   written whole beside theirs before any is swapped (`apply::replace_all`),
@@ -1225,7 +1261,7 @@ runs nothing, takes no permit and is not counted.
 | 5 | `rate_limited` | throttled or in cooldown (`snob status` exits 5 in cooldown whatever was asked) |
 | 130 | `interrupted` | Ctrl+C, a confirmation not given, a wait past `--max-wait`, standard input closing under `--stop-when-stdin-closes`, the driving program gone |
 
-One vocabulary for `exit.rs`, `snob_core::watch::RunOutcome`,
+One vocabulary for `runtime/exit.rs`, `snob_core::watch::RunOutcome`,
 `watch_runs.outcome` and the `--json` `outcome`.
 
 - **Every string another person wrote goes through
@@ -1266,7 +1302,7 @@ English, **US spelling**. A test enforces it (`language.rs`).
   body says why); everything in `snob_ig::model` but `pk` is optional.
 - Lints: `undocumented_unsafe_blocks` and `return_self_not_must_use`, added one
   at a time, each for a defect this codebase had; no `pedantic` or `nursery`.
-  The one `unsafe fn` is `snob_store::windows_user::User::of`.
+  The one `unsafe fn` is `snob_engine::store::windows_user::User::of`.
 - Every dependency and feature in a `Cargo.toml` says why it is there and why
   its features are what they are; features are narrowed to what is used. No
   OpenSSL and no `ring` on any target; `aws-lc-rs` only as the provider under
@@ -1345,18 +1381,19 @@ draw pixels it gets kitty's protocol, iTerm2's images or sixel
 joined by arrows (`snob_core::automation`), triggers to actions to filters to
 one webhook (`can_join`), a disabled step left out of a run.
 
-- **`watch.toml` is the automation `watch`** (`snob_store::automations::
-  from_watch`), and `snob watch` builds its entries from it
-  (`snob_engine::automations::watched`); the app writes it back only when
-  the file can hold it (`to_watch`, else `Problem::NotInWatchToml`). The
-  others are JSON files under the configuration directory's `automations/`,
-  no secret in them.
+- **`watch.toml` is the automation `watch`** (`store::automations::from_watch`),
+  and `snob watch` builds its entries from it
+  (`snob_engine::automation::automations::watched`); the app writes it back
+  only when the file can hold it (`to_watch`, else `Problem::NotInWatchToml`).
+  The others are JSON files under the configuration directory's
+  `automations/`, no secret in them.
 - **What an action reads**: lists and posts are the monitor's tick; the rest
-  (`automations::read`: unfollowers, fans, friends, the friends two accounts
-  have in common, who of the people you follow follow an account, a profile
-  picture) read every list through `engine::list`. **Nothing writes to
-  Instagram.** An account's lists or posts are read by one automation at most
-  (`clashes_with`), since what has been reported of them is kept once.
+  (`automation::automations::read`: unfollowers, fans, friends, the friends
+  two accounts have in common, who of the people you follow follow an account,
+  a profile picture) read every list through `actions::lists::list`.
+  **Nothing writes to Instagram.** An account's lists or posts are read by one
+  automation at most (`clashes_with`), since what has been reported of them is
+  kept once.
 - **Filters**: verified, unverified, public, private (`filters::Filter`), and
   "changes": what came and went since the last report, against the mark
   `automation_marks` keeps in the reading account's database, moved in the
@@ -1366,13 +1403,14 @@ one webhook (`can_join`), a disabled step left out of a run.
   --when-due` run every automation that is due, from its last start in
   `shared.db`'s `automation_runs` (its history, the newest 100); `watch once
   --automation <id>` runs one now, which the app starts
-  (`automations::run_now`). **A manual trigger** (`Step::Manual`) is never
-  due: a scheduled run reads only what a schedule leads to, a run by hand
-  what every trigger does (`Automation::reads_when`), and one with no
+  (`automation::automations::run_now`). **A manual trigger** (`Step::Manual`)
+  is never due: a scheduled run reads only what a schedule leads to, a run by
+  hand what every trigger does (`Automation::reads_when`), and one with no
   schedule is `Next::ByHand`, which neither the scheduled mode nor a timer
   waits for. An app automation's webhook gets its own headers
   and **never the keyring's token or signing key**, set up for `watch.toml`'s
-  address; its report is event `automation.found` (`wire::found_payload`).
+  address; its report is event `automation.found`
+  (`automation::automations::wire::found_payload`).
 
 ## Platforms
 
@@ -1382,27 +1420,28 @@ Releases: `x86_64-pc-windows-msvc` (`x86-64-v2`, Windows 11 only),
 The five triples appear in `ci.yml`, `release.yml`, `deny.toml` and
 `packaging/render.sh`: a new target touches all four. The desktop edition
 adds `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` for the app
-alone (`release.yml`'s job `desktop`, `update::edition::APP_TARGET`,
-`install.sh`).
+alone (`release.yml`'s job `desktop`,
+`platform::update::edition::APP_TARGET`, `install.sh`).
 
 Platform code compiles only on that OS's CI job. The engine's is under
-`system/`, but for what a browser alone needs (`browser/`) and the relay:
+`platform/system/`, but for what a browser alone needs (`browser/`) and the
+relay (`runtime/relay/`):
 
 | File | Windows (`windows-sys`) | Unix (`libc`) |
 |---|---|---|
-| `system/pipe.rs` | handle list and job object | CDP pipe on fds 3 and 4, own process group |
-| `system/child.rs` | a job each, joined suspended; `CREATE_NO_WINDOW`; a pipe one frame large | own process group; `F_SETPIPE_SZ` (Linux) |
-| `system/detach.rs` | own handle list, out of the job | `setsid` |
-| `system/local_socket.rs` | named pipe, user DACL (`windows_user.rs`) | `0600` socket, `peer_cred` |
+| `platform/system/pipe.rs` | handle list and job object | CDP pipe on fds 3 and 4, own process group |
+| `platform/system/child.rs` | a job each, joined suspended; `CREATE_NO_WINDOW`; a pipe one frame large | own process group; `F_SETPIPE_SZ` (Linux) |
+| `platform/system/detach.rs` | own handle list, out of the job | `setsid` |
+| `platform/system/local_socket.rs` | named pipe, user DACL (`store/windows_user.rs`) | `0600` socket, `peer_cred` |
 | `browser/owner/end_of_session.rs` | hidden window hearing the session end | |
-| `system/parent.rs` | ToolHelp, `OpenProcess`, `WaitForSingleObject` | `pidfd` (Linux), `kqueue` (macOS), `getppid` |
+| `platform/system/parent.rs` | ToolHelp, `OpenProcess`, `WaitForSingleObject` | `pidfd` (Linux), `kqueue` (macOS), `getppid` |
 | `browser/headless/`, `browser/cdp/` | | `kill(pid, 0)`, `gethostname`, refusing root |
-| `relay/`, `snob-mcp`'s `http/socket.rs` | | `peer_cred` against `geteuid` |
-| `system/power/` | power requests, EcoQoS | logind inhibitor, `SCHED_BATCH` (Linux); `caffeinate` (macOS) |
-| `snob-store/src/paths.rs` | the data directory's DACL | scratch root opened with `O_NOFOLLOW`, `0700` |
-| `snob-store/src/disk.rs` | `GetDiskFreeSpaceExW` | `statvfs` |
+| `runtime/relay/`, `snob-mcp`'s `http/socket.rs` | | `peer_cred` against `geteuid` |
+| `platform/system/power/` | power requests, EcoQoS | logind inhibitor, `SCHED_BATCH` (Linux); `caffeinate` (macOS) |
+| `store/paths.rs`, `store/fs_security.rs` | the data directory's DACL | scratch root opened with `O_NOFOLLOW`, `0700` |
+| `store/disk.rs` | `GetDiskFreeSpaceExW` | `statvfs` |
 | `snob_ig::awake` | `QueryUnbiasedInterruptTime` | |
-| `update/` | | `access(W_OK)`, `exec` |
+| `platform/update/` | | `access(W_OK)`, `exec` |
 
 Static CRT and `/Brepro` on Windows come from `.cargo/config.toml`.
 
@@ -1495,7 +1534,7 @@ and one comparison of the REST and Relay tokens' hashes.
   following list's last page has no `next_max_id` and says `has_more` and
   `big_list` false, and its cursors are decimal offsets (2026-11-21, which
   the fake follows). `mutual_followers`' own page keys were never read; the
-  fake gives them as the followers' (`snob-fake-ig`'s `world.rs`). A
+  fake gives them as the followers' (`testing/fake-ig/src/world.rs`). A
   truncated list should be looked at for the first page's
   `self_deactivated_followers` group, which snob does not read (`model.rs`'s
   `FriendshipsPage`);
@@ -1630,7 +1669,7 @@ and one comparison of the REST and Relay tokens' hashes.
     with a read of recent searches (`PolarisSearchNullStateQuery`) and a
     click on a result sends the register-in-recent-searches write, both
     history calls snob must not send, so a suggestion stays
-    `cache::known_named`'s;
+    `runtime::cache::known_named`'s;
 - **the Reels section and a reel's like** (built on the 2026-11-21 and
   2026-11-22 recordings; awaiting a second recording):
   - a thread of replies' next page in the reels surface is not built
@@ -1639,15 +1678,15 @@ and one comparison of the REST and Relay tokens' hashes.
   - how near its end each panel asks for more: `feed::LEFT_WHEN_ASKED` is 2
     (recorded 2026-11-22), while `comments::LEFT_WHEN_ASKED` is 5 (an
     unmeasured guess); the fake serves 10 comments on a first page against
-    15 recorded (`snob-fake-ig`'s `clips.rs`);
+    15 recorded (`testing/fake-ig/src/clips.rs`);
   - the four comment `doc_id`s (`Operation::of_reel_comments`, seeds from
     2026-11-21) are never vouched for, so a moved one stops answering until
     re-recorded; whether reading comments sends anything besides the
     event-log impression (blocked by the guard) is unconfirmed;
   - a reel heavier than `media::MAX_BEST_BYTES` is saved as its smaller
     progressive file, said so (`reels::save`);
-  - the app's feed like (`like::send`) passes no bundles, so a rotated
-    `doc_id` is rediscovered only by a like by link;
+  - the app's feed like (`actions::writes::like::send`) passes no bundles, so
+    a rotated `doc_id` is rediscovered only by a like by link;
   - the Comet error envelope for a push-back on `/video/unified_cvc/` was
     never recorded (`model/comet.rs` feeds its words to `error::classify`;
     an unrecognized error becomes `Unexpected` and does not stop the feed,
@@ -1674,8 +1713,9 @@ and one comparison of the REST and Relay tokens' hashes.
     `seen_reels` or the cursor keeps a reel from repeating within a visit;
     whether `has_liked` is fresh when the "for you" feed serves a reel
     again; and whether `so` ever differs from `inline::inline`;
-- keys the fake Instagram sends that captures never showed (`snob-fake-ig`'s
-  drift test lists them): the highlights tray's `node.user.pk` (`{username,
+- keys the fake Instagram sends that captures never showed
+  (`testing/fake-ig`'s drift test lists them): the highlights tray's
+  `node.user.pk` (`{username,
   id}` alone in every tray call of 2026-11-21), and a story item's
   `video_versions` in the standalone viewer's answer (one recorded, a
   picture). Where snob reads one it is optional, so a test may pass on a key
@@ -1742,9 +1782,9 @@ and unliking with `Heart` coalescing (on its own task so leaving does not
 abandon an in-flight like, disabled in a cooldown), reading comments and
 first-page reply threads in a focus-trapped `SnobComments` side panel with no
 text field, sharing via `reels-share-menu` (copying a clean
-`https://www.instagram.com/reel/<code>/` link via `system::reel_address` and
-saving to Downloads or a chosen folder via `reels::save` without overwriting),
-and clearing its scratch directory on exit;
+`https://www.instagram.com/reel/<code>/` link via
+`platform::system::reel_address` and saving to Downloads or a chosen folder via
+`reels::save` without overwriting), and clearing its scratch directory on exit;
 automations has an
 introduction shown once an account, a grid of cards with its search (each
 the automation's steps in words and when it runs), an automation's page
@@ -1773,9 +1813,9 @@ open the two lists, the highlights, and three tabs whose posts read on
 as their end nears (a post Instagram labels for AI, made or edited with
 it or detected, marked "AI info"), laid out with the card above the posts or beside them.
 The profile's **Scan** reads both lists once, as a job of the `snob`
-beside the app (`jobs::scan::start`; without one it is disabled and says
-so), after the app's question has said what it costs (accounts, time, how
-many days it waits for the day's accounts, what is left of them, and for
+beside the app (`automation::jobs::scan::start`; without one it is disabled
+and says so), after the app's question has said what it costs (accounts, time,
+how many days it waits for the day's accounts, what is left of them, and for
 another account the consent), and offers no yes for a list past one
 walk's cap, a list another snob reads or a pause; it goes on when the
 page is left or the app closed, says its list, how far and a rest on the
@@ -1792,7 +1832,7 @@ the walk read it and snob's own writes since left it (Friend on its own
 followers, You follow them on another's, Requested on either, nothing on
 its own following; `state::people::row_mark`), the usernames of the rows chosen are copied, and a list
 can move out to a window of its own. Once the two lists of an account are
-stored whole of one moment, a scan whoever made it (`engine::cross::kept`),
+stored whole of one moment, a scan whoever made it (`actions::lists::cross::kept`),
 its profile's counters open the scan's **results** instead, read from what
 is stored with nothing sent (`Backend::scan_set`): the list screen on that
 set, whose **Filters** button opens at the list's right the sets with the
@@ -1814,19 +1854,29 @@ its version is the release's ("Release and packaging"). GPUI comes through
 ### How it is put together
 
 - **Every rule of this file holds there through the engine.** It builds no
-  Instagram client and opens no database of its own: `backend/engine.rs`
-  calls what a command calls (`snob_engine::login`, `logout`, `app`,
-  `viewer`, `account`, `jobs`, `log`, `browser`, `profile`, `posts`,
-  `engine::list`, `cache`, `media`, `files`, `storage`, `automations`,
-  `history`, `reels`, `like`, `ffmpeg`, `exit`); **a scan is a job of the `snob` beside the app**
-  (`jobs::scan`), its cost the dry run's (`estimate::estimate_for`) and
-  what it stored the engine's pair, crossed and filtered there
-  (`cross::kept_in`, `Scanned::set`, `tallies`, `people::followed_by`).
+  Instagram client and opens no database of its own: `backend/engine/`
+  (`auth.rs`, `automations.rs`, `profile.rs`, `reels.rs`, `scans.rs`,
+  `storage.rs`) calls what a command calls (`snob_engine::{actions::{fetch,
+  history, lists, media, posts, profile, writes}, automation::{automations,
+  jobs}, browser, platform::{ffmpeg, files, log, system}, reels,
+  runtime::{account, app, cache, exit, login, logout, storage, viewer}}`);
+  **a scan is a job of the `snob` beside the app** (`automation::jobs::scan`),
+  its cost the dry run's (`actions::lists::estimate::estimate_for`) and what
+  it stored the engine's pair, crossed and filtered there
+  (`actions::lists::cross::kept_in`, `Scanned::set`, `tallies`,
+  `actions::lists::people::followed_by`).
 - **A view never waits on the engine**, which runs on a tokio runtime of two
   threads of the app's own (`runtime.rs`). A view asks through
-  `backend::Backend` and is answered on a channel; the trait is the engine
-  (`backend/engine.rs`) and, in a test build, a script
-  (`backend/scripted.rs`).
+  `backend::Backend` — composed of six domain sub-traits (`AuthBackend`,
+  `ProfileBackend`, `ScansBackend`, `AutomationsBackend`, `StorageBackend`,
+  `ReelsBackend` in `backend/mod.rs`) — and is answered on a channel; the
+  parallel implementations are the engine (`backend/engine/`) and, in a test
+  build, a script (`backend/scripted/`).
+- **`Shell` (`ui/shell.rs`) holds GPUI `Entity<T>` section views** rather than
+  monolithic state: `ReelsPage` (`ui/shell/reels.rs`), `ScanTracker`
+  (`ui/shell/scanning.rs`), `SettingsPage` (`ui/shell/settings.rs`),
+  `AutomationsPage` (`ui/automations.rs`), plus `ProfilePage` and
+  `PeopleList` (`ui/shell/pages.rs`).
 - **What is shown is decided apart from how it is drawn** (`state/`): the
   screen and why (`flow.rs`), the frame's shape and its way between them
   (`frame.rs`), what the band says (`status.rs`), what a pasted ID is
@@ -1861,7 +1911,7 @@ its version is the release's ("Release and packaging"). GPUI comes through
 - **A theme or a language chosen holds whatever the system says**; the
   contrast is always the system's (`ui/look.rs`). **What is kept is measured
   from the files' sizes** and clearing it removes the cache alone
-  (`snob_engine::storage`), never a session, a list or a log.
+  (`snob_engine::runtime::storage`), never a session, a list or a log.
 - **A view never calls an operating system** (`system/`): it reads `Settings`
   and takes `Event`s from one trait, which GPUI and Windows answer
   (`native.rs`, `windows.rs`) and a test speaks for (`simulated.rs`). One
@@ -1872,8 +1922,8 @@ its version is the release's ("Release and packaging"). GPUI comes through
   (`browser::refresh_user_agent`). The marks beside the names are the app's
   own plain drawings, not the browsers' artwork.
 - **The processes the engine starts are the command line's**
-  (`exe::start_as`): the app points the engine at the `snob` beside it and
-  logs when there is none.
+  (`platform::system::exe::start_as`): the app points the engine at the `snob`
+  beside it and logs when there is none.
 - **Every word is in `locales/en/snob.ftl` and `locales/es/snob.ftl`**, chosen
   by the system's language unless one is chosen in the settings, and held to
   the same messages by a test. Spanish belongs there; `language.rs` does not
@@ -1887,18 +1937,18 @@ its version is the release's ("Release and packaging"). GPUI comes through
   from files. The same files are read again when the window is looked at
   again, which is how what the command line did meanwhile is seen.
 - **The session of the account in use is asked about once a day at most,
-  never in a cooldown** (`Backend::expired_session`); a login counts.
+  never in a cooldown** (`AuthBackend::expired_session`); a login counts.
 - **Nothing is sent to find a network**: the app follows what the system
   says, and where it does not say, assumes one.
 - **No secret reaches the log, the diagnostic report or a file of the
   app's.** The report makes accounts anonymous and is copied by the person,
   never sent.
 - **A profile page reads what `snob profile` reads, less the stories**
-  (`Backend::profile`, `tiles`, `list`), **and a tab's next page only as
+  (`ProfileBackend::profile`, `tiles`, `list`), **and a tab's next page only as
   the person nears its end** (`more_tiles`: one at a time, from the
   engine's cursor, at the engine's pace and past any sitting's rest, which
-  the page shows, at most `posts::MOST_PAGES`, stopped when the page is
-  left; one that failed is asked again only by the person). It shows what
+  the page shows, at most `actions::posts::MOST_PAGES`, stopped when the page
+  is left; one that failed is asked again only by the person). It shows what
   the cache kept of it, its highlights and its tabs' first pages at once
   while those reads run (`profile_kept`, `tiles_kept`, and a list's
   `list_kept`, the engine's list served from what is stored; none sends
@@ -1906,11 +1956,11 @@ its version is the release's ("Release and packaging"). GPUI comes through
   story is up and its menu's "Open story" opens nothing, reads nothing and
   marks nothing as seen. **Another account's list is asked about in the
   app's own question before anything of it is shown or sent**, and only a
-  yes opens it and calls `engine::list` (`state::profile::asks_first`);
+  yes opens it and calls `actions::lists::list` (`state::profile::asks_first`);
   shown again any other way, it shows what is stored and is not read. **A
   stored scan of another account, made after a yes on any front, is shown
   again without asking** (its counts on its profile and on Home, and its
-  sets), and sends nothing; **Home reads only files** (`Backend::scans`,
+  sets), and sends nothing; **Home reads only files** (`ScansBackend::scans`,
   `scan_going`), when it is shown and when the window is looked at again,
   and draws a picture only of an account signed in here, as the app keeps
   it. **Nothing of a scan is sent before its question's yes**
@@ -1928,13 +1978,13 @@ its version is the release's ("Release and packaging"). GPUI comes through
   the cache holds or one downloaded from the CDN at the address its list
   answered, none in a pause and none for an account that keeps Instagram's
   default picture (`filters::no_pfp`), which draws its initial
-  (`Backend::pictures`, `backend::engine::person`). Every picture comes
+  (`ProfileBackend::pictures`, `backend::engine::profile`). Every picture comes
   from the CDN, fetched through the account's tab
   (`IgClient::download_capped`), so the rows of a list looked at, a stored
   one too, can start its browser; only without a browser does a largest
-  picture's address cost the by-id request (`profile::picture`). No follow
-  or unfollow is offered: rows chosen are only copied; the app's one write
-  is a reel's like in the Reels section.
+  picture's address cost the by-id request (`actions::profile::picture`). No
+  follow or unfollow is offered: rows chosen are only copied; the app's one
+  write is a reel's like in the Reels section.
 - **A build without the feature `testing` has no test mode**: no
   `--test-root` or other start flag of a test build, no simulated system,
   no control channel (`src/control.rs`). The harness's privacy suite reads
@@ -1997,7 +2047,7 @@ pictures, one of the window when it failed, and the app's log.
   silent audio through `MediaOpener` without spawning `ffmpeg` while keeping
   the real engine feed, fetch, play-report, and scratch-cleanup paths active;
   `--through-the-browser` routes requests to `--instagram` through the
-  headless browser tab (required for `/reels/` against `snob-fake-ig`);
+  headless browser tab (required for `/reels/` against `testing/fake-ig`);
   `Said::Front(bool)` and `Said::Visible(bool)` drive window activation and
   visibility transitions.
 - **On Windows the harness hides the app's windows**, whatever the suite:

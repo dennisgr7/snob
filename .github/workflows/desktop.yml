@@ -15,12 +15,14 @@ on:
     paths:
       - apps/desktop/**
       - crates/**
+      - testing/**
       - tools/ci/desktop*
       - .github/workflows/desktop.yml
   pull_request:
     paths:
       - apps/desktop/**
       - crates/**
+      - testing/**
       - tools/ci/desktop*
       - .github/workflows/desktop.yml
   schedule:

@@ -51,7 +51,7 @@ ads pool alone goes to `/graphql/query` and adds `x-bloks-version-id` and
 | Reels tab, "for you" (`/reels/`) | `PolarisClipsTabDesktopContainerQuery`, then `PolarisClipsTabDesktopPaginationQuery` | `/api/graphql` | 29389886087287073; 40197976026515010 | `data.xdt_api__v1__clips__home__connection_v2` | `data.container_module`, `first:2`, `useChannelsPagination:false`, 3 flags | `after`, `before`, `data.container_module`, **`data.seen_reels`**, `first:10`, `last`, 3 flags | asked 2, got 2; asked 10, got 15 (unconfirmed: one call each) |
 | Reels tab, following (`/reels/?tab=following`) | `PolarisClipsTabDesktopNonProfiledContainerQuery`, then `...NonProfiledPaginationQuery` | `/api/graphql` | 28911978341830874; 30100147269586766 | `data.xdt_api__v1__clips__connected__connection_v2` | as "for you", other `container_module`, no `useChannelsPagination` | as "for you", with **`seen_reels`** | asked 2, got 5; asked 10, got 10 of which 5 new (unconfirmed: one call each) |
 | A reel opened from the home feed ("chained") | `PolarisImmersiveFeedPostModalChainedClipsQuery`, then `...PaginationQuery` | `/api/graphql` | 29198214223166733; 28873010442398334 | `data.xdt_api__v1__clips__home__connection_v2` (the same as "for you") | `data.chaining_media_id`, `data.container_module`, `data.should_refetch_chaining_media`, `first:10`, 3 flags | `after`, `before`, the same `data`, `first:10`, `last`, 3 flags; **no seen field** | asked 10, got 4; asked 10, got 15, the first the chaining reel again (unconfirmed: one call each) |
-| Profile reels tab (`/<user>/reels/`) | `PolarisProfileReelsTabContentQuery`, then `..._connection` | `/api/graphql` | 28280418711631396; 28237651492507044 (both already pinned in `allowlist.rs`) | `data.fetch__XDTUserDict.clips_connection`, plus `data.xdt_viewer.user` | `data{include_feed_video:true, page_size:12, target_user_id}`, `user_id` (the profile's pk), ShortDrama flag | `after`, `data` (the same), `first:5`, `id` (the profile's pk), ShortDrama flag | 12; then 5 on 8 of 8 pages |
+| Profile reels tab (`/<user>/reels/`) | `PolarisProfileReelsTabContentQuery`, then `..._connection` | `/api/graphql` | 28280418711631396; 28237651492507044 (both already pinned in `allowlist/`) | `data.fetch__XDTUserDict.clips_connection`, plus `data.xdt_viewer.user` | `data{include_feed_video:true, page_size:12, target_user_id}`, `user_id` (the profile's pk), ShortDrama flag | `after`, `data` (the same), `first:5`, `id` (the profile's pk), ShortDrama flag | 12; then 5 on 8 of 8 pages |
 | A reel opened from the profile tab (`/reel/<code>/`) | REST | `GET /api/v1/media/<pk>/info/` | | `items[]` | none | | 1 (61 KB, 59 KB) |
 | Comments of a reel on `/reels/` | `PolarisClipsDesktopCommentsPopoverQuery`; `PolarisPostCommentsContainerQuery`; `PolarisPostCommentsPaginationQuery`; `PolarisPostChildCommentsQuery` | `/api/graphql` | 39609627958651343; 28967752479583802; 29250323357962155; 29474154138887404 | `data.fetch__XDTMediaDict` (header only, 470 B); `data.comments_media.comments_connection`; the same; `data.fetch__XIGComment.child_comments_connection` | `media_id` (+ flags) | `after`, `first:10`, `media_id`, `sort_order:"popular"`, `is_mobile_web:false`, `liked_by_author_badge_enabled:false` | 15 (14 once); then 10, 10, 10, 9; replies 5 (evening: 12, `has_next_page` true and a 90-character `AQHT...` `end_cursor`) |
 | Audio page (`/reels/audio/<id>/`) | REST read sent as a POST | `POST /api/v1/clips/music/` | | `payload.items[].media` | form `audio_cluster_id`, `original_sound_audio_asset_id`, `max_id=""` | `max_id` (never sent) | 12 (unconfirmed: one call) |
@@ -104,7 +104,7 @@ ads pool alone goes to `/graphql/query` and adds `x-bloks-version-id` and
   No `RegisterInRecentSearches` went with this page (it went at 3604, 8870,
   9717, 19230).
 - The reel page from the profile tab reads REST only, the shapes
-  `allowlist.rs` already names (`Rest::MediaInfo`, comments, replies): `GET
+  `allowlist/` already names (`Rest::MediaInfo`, comments, replies): `GET
   /api/v1/media/<pk>/info/`; `GET /api/v1/media/<pk>/comments/?can_support_threading=true&permalink_enabled=false`,
   then `?can_support_threading=true&min_id=<cursor>&sort_order=popular`;
   `/comments/<comment pk>/child_comments/?min_id=&is_chronological=true&paging_direction=view_more`;
@@ -125,9 +125,9 @@ ads pool alone goes to `/graphql/query` and adds `x-bloks-version-id` and
   What a cold bare `/reels/` embeds is not known.
 - **Outside reels, from the same recording**: the stories gallery ran under
   `PolarisStoriesV3ReelPageGalleryQuery` 30276333305287704 and its
-  `PaginationQuery` 41115181571413845, where `allowlist.rs` had pinned
+  `PaginationQuery` 41115181571413845, where `allowlist/` had pinned
   29088280257466613 and 29455599790792632 (`ReelGallery`,
-  `ReelGalleryPage`); `allowlist.rs` pins the new ones.
+  `ReelGalleryPage`); `allowlist/` pins the new ones.
 
 ## 3. Paging and cursors
 
@@ -182,7 +182,7 @@ PolarisProfileReelsTabContentQuery_connection (28237651492507044)
   exactly (3 of 3). The profile tab's edges have `cursor:null`, its
   `end_cursor` is 90 chars, and each `after` equals the previous `end_cursor`.
 - **The profile reels tab's next page asked `first:5` on 8 of 8 (2026-11-21)**,
-  as on 2026-11-13, and on 11 of 11 that evening; snob sends 5 (`web.rs`
+  as on 2026-11-13, and on 11 of 11 that evening; snob sends 5 (`web/vars.rs`
   `REELS_PER_NEXT_PAGE`, 3 from 2026-11-14 until then).
 - **`first` does not set the page size**: 2 got 2 and 5; 10 got 15, 10, 4
   and 15.
@@ -260,7 +260,7 @@ needed to read or play.
 | `POST /video/unified_cvc/` | once per play **start** of any inline video: 45 in the session, 30 on `/reels/<code>/` (the ad's included), 2 on `/reel/<code>/`, 5 home-feed autoplays (muted on most), 5 stories, 3 highlights; again when a reel is returned to; a median 44 ms after the address moves (-70 to +976 ms) | form `d` = `{pps:null, ps:{m:<muted>, pf, s:"playing", sa:<nonzero on a resumed play>}, si:<17-char per-play id>, so:"inline::inline", vi:<media pk>}` beside the usual form fields; headers add `x-ig-d`; answer `for (;;);{__ar, rid, payload:{vi, si, d:{c:0}, a:{t:"s"}}, lid}`, 169 bytes | `guard.rs` `EVENTS` (`/video/`, any host, any method) in `judge`; `no_seen.rs` (`unified_cvc`) | none known. The audio page, the keyword grid and explore sent none |
 | `graph.instagram.com/logging_client_events` | a ~10 s timer, 46 in the session | form `access_token`, `message` = `{app_id, app_uid, app_ver, claims[], data[{name, time, extra}]}`. Between seq 7000 and 16700: `video_should_start` 43, `video_started_playing` 43, `video_paused` 40, `video_buffering_started`/`_finished` 33 each, `video_audio_enabled` 32, `video_exited` 29, `video_viewed_time` 1, `video_format_changed` 1, `similar_user_impression` 18, `comment_impression` 8, `recommended_user_impression` 5, `instagram_organic_comment_like` 1. Extra fields: `m_pk`, `a_pk`, `a_i`, `pk`, `time_spent_id`, `tracking_token`, `loop_count`, `duration`, `time`, `timeAsPercent`, `lsp`, `playing_audio`, `follow_status`, `nav_chain`, `representation_id`, `playback_format`, `start_delay` | `guard.rs` `EVENTS` (`/logging_client_events`) | none known |
 | `/ajax/bz` | 34 in the session, 7 during reels | multipart; body not recorded | `guard.rs` `EVENTS` (`/ajax/bz`) | content unknown |
-| `/ajax/bulk-route-definitions/` | as things are shown | `route_urls[]` of what is on screen: 54 `/reels/audio/<id>/` and 39 `/<user>/reels/` in the session; within 7227-16640, 82 `/explore/tags/` routes, 41 audio routes and 139 profile routes | **not refused**: `allowlist.rs` `posted()` admits `BULK_ROUTE_DEFINITIONS` with any form | an existing gap, not reels-only; snob's tab never renders reels, so it sends routes only of what its own page shows |
+| `/ajax/bulk-route-definitions/` | as things are shown | `route_urls[]` of what is on screen: 54 `/reels/audio/<id>/` and 39 `/<user>/reels/` in the session; within 7227-16640, 82 `/explore/tags/` routes, 41 audio routes and 139 profile routes | **not refused**: `allowlist/validate.rs` `posted()` admits `BULK_ROUTE_DEFINITIONS` with any form | an existing gap, not reels-only; snob's tab never renders reels, so it sends routes only of what its own page shows |
 | `gateway.instagram.com/ws/realtime` (also `/ws/rpsignaling`, `/ws/lightspeed`, `/ws/streamcontroller`, query `x-dgw-*`) | open on every screen, opened 3 times | send-heavy, one tiny answer a frame: 2,229 frames up, ~5.36 MB up against ~31 KB down over the session; during reels 1.82 MB up in 646 frames (max 12,933 bytes), 8.9 KB down in frames of at most 20 bytes; 3.5 MB up outside reels. Frame payloads not recorded that morning; the evening's show the app's Falco telemetry going up (impressions, time spent, playback, page views) and nothing but acks and keepalives coming down | the guard cannot see sockets (`guard.rs` header); `cdp/mod.rs` `REALTIME_HOSTS` (`*edge-chat*`, `gateway.*`) keeps every browser snob starts from resolving the host | none in snob's browsers; what the app does when the host does not resolve is not recorded |
 | `/ajax/navigation/` | once per entry to a reels screen | `route_url` `/reels/` or `/reels/?tab=following` | `refused_app`: `navigation()` admits `list_route` alone, which takes `/<name>/reels/` and not `/reels/` | none |
 | likes, a save, a comment like | `usePolarisLikeMediaXIGLikeMutation` (27182485238052618) 8 times during reels, `usePolarisSaveMediaSaveMutation` (27365486596441074) once after `PolarisSavedCollectionPickerQuery` (29115677831365401), `PolarisCommentActionsLikeMutation` (27184292767848867) once | writes | `snob_ig::graphql::Mutation` has two variants; `refused_app` fails every other write | none. They show up later as `has_liked:true` |
@@ -448,7 +448,7 @@ Y on all, some = present on some and null on others, null = always null, - = key
   Representations, at most 19.2 KB, one attribute-less `BaseURL` with
   `&amp;`, against its 32 and 256 KiB). `ReelsTabPage` models the profile tab.
 - **Missing**: the two clips connections and the edge's `node.media`; the
-  clips and chained operations (none is in `allowlist.rs`);
+  clips and chained operations (none is in `allowlist/`);
   `Media.view_count`; `video_versions[].type`, `bandwidth`, `id`;
   `number_of_qualities`, `is_dash_eligible`; `first_frame` and the scrubber
   sprites; `fb_like_count`, `fb_comment_count`; `has_liked`; `owner_id`;
@@ -672,7 +672,7 @@ A checklist from this file's rules, not a design.
 
 - [ ] **An engine action first** ("One engine, every front"): a reels read
   in `snob-engine`, then a `snob` command, an MCP tool in
-  `crates/snob-mcp/src/tools.rs` and a control in the app, or an exception
+  `crates/snob-mcp/src/tools/` and a control in the app, or an exception
   written in AGENTS.md with its reason, in the same change.
 - [ ] **Which surfaces**: the profile tab and `/reel/<code>/` need no new
   call; the chained feed needs two; "for you" and following past their
@@ -719,7 +719,7 @@ A checklist from this file's rules, not a design.
 - [ ] **The views' cache**: filled only where an answer already arrives;
   keep a poster (`Keeper::fetch_thumb`), never a video address, which lives
   1.4 to 4.4 days.
-- [ ] **The fake Instagram** (`crates/snob-fake-ig/src/world.rs`) has no
+- [ ] **The fake Instagram** (`testing/fake-ig/src/world.rs`) has no
   clips home, connected or chained connection and no manifest anywhere; its
   profile reels tab is all `clips` with `play_count` and a caption (the real
   one mixes clips, feed and igtv, with `view_count` on feed and igtv and no
@@ -727,7 +727,7 @@ A checklist from this file's rules, not a design.
   as `first` asks (snob asks 5) with cursors `AQHTreels<n>` (the real ones:
   90 chars); its `video_versions`
   has 1-2 entries (101/102) where the real ones have 3 with one URL. The
-  drift test (`crates/snob-fake-ig/tests/drift.rs`) compares it against
+  drift test (`testing/fake-ig/tests/drift.rs`) compares it against
   captures.
 - [ ] **Contract snapshots**: one fully populated value of each new JSON
   shape (`insta`).

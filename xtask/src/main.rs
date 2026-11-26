@@ -24,6 +24,10 @@ const BUILD_WIDE_FILES: [&str; 5] = [
 /// Directory prefixes whose changes invalidate the whole workspace.
 const BUILD_WIDE_PREFIXES: [&str; 2] = [".cargo/", "xtask/"];
 
+/// Workspace directories that hold member crates (`crates/<dir>/` and
+/// `testing/<dir>/`).
+const PACKAGE_ROOTS: [&str; 2] = ["crates/", "testing/"];
+
 struct AffectedArgs {
     base: Option<String>,
     print: bool,
@@ -163,33 +167,36 @@ fn format_command(filter: &str, extra: &[String]) -> String {
     parts.join(" ")
 }
 
-/// Reads `crates/<dir>/Cargo.toml` for each workspace crate directory to map
-/// `<dir>` -> `[package].name` without assuming directory and package names match.
+/// Reads `Cargo.toml` under each workspace package root (`crates/<dir>/` and
+/// `testing/<dir>/`) to map `<root><dir>` -> `[package].name` without assuming
+/// directory and package names match.
 fn crate_packages(root: &Path) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
-    let crates_dir = root.join("crates");
-    let entries = fs::read_dir(&crates_dir)
-        .map_err(|e| format!("cannot read {}: {e}", crates_dir.display()))?;
+    for prefix in PACKAGE_ROOTS {
+        let dir_path = root.join(prefix.trim_end_matches('/'));
+        let entries = fs::read_dir(&dir_path)
+            .map_err(|e| format!("cannot read {}: {e}", dir_path.display()))?;
 
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("reading crates dir: {e}"))?;
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("reading {prefix} dir: {e}"))?;
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let manifest_path = path.join("Cargo.toml");
+            if !manifest_path.is_file() {
+                continue;
+            }
+            let dir = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| format!("non-UTF8 directory under {prefix}"))?;
+            let manifest = fs::read_to_string(&manifest_path)
+                .map_err(|e| format!("cannot read {}: {e}", manifest_path.display()))?;
+            let name = package_name(&manifest)
+                .ok_or_else(|| format!("missing [package].name in {}", manifest_path.display()))?;
+            map.insert(format!("{prefix}{dir}"), name);
         }
-        let manifest_path = path.join("Cargo.toml");
-        if !manifest_path.is_file() {
-            continue;
-        }
-        let dir = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| "non-UTF8 directory under crates/".to_string())?;
-        let manifest = fs::read_to_string(&manifest_path)
-            .map_err(|e| format!("cannot read {}: {e}", manifest_path.display()))?;
-        let name = package_name(&manifest)
-            .ok_or_else(|| format!("missing [package].name in {}", manifest_path.display()))?;
-        map.insert(dir, name);
     }
     Ok(map)
 }
@@ -300,17 +307,21 @@ fn filter_for(paths: &[&str], packages: &BTreeMap<String, String>) -> Option<Str
         // A test in snob-cli reads the README (the monitor's payload it
         // publishes).
         if path == "README.md"
-            && let Some(cli) = packages.get("snob-cli")
+            && let Some(cli) = packages.get("crates/snob-cli")
         {
             affected.insert(cli.as_str());
             continue;
         }
-        if let Some(rest) = path.strip_prefix("crates/") {
+        if let Some((prefix, rest)) = PACKAGE_ROOTS
+            .iter()
+            .find_map(|prefix| path.strip_prefix(prefix).map(|rest| (*prefix, rest)))
+        {
             let Some((dir, _)) = rest.split_once('/') else {
-                // Top-level files inside crates/ do not belong to a known crate.
+                // Top-level files inside a package root do not belong to a known crate.
                 return Some("all()".to_string());
             };
-            let Some(pkg) = packages.get(dir) else {
+            let key = &path[..prefix.len() + dir.len()];
+            let Some(pkg) = packages.get(key) else {
                 // Unknown or removed crate directory: fall back safely.
                 return Some("all()".to_string());
             };
@@ -336,10 +347,11 @@ mod tests {
 
     fn sample_packages() -> BTreeMap<String, String> {
         BTreeMap::from([
-            ("snob-core".into(), "snob-core".into()),
-            ("snob-ig".into(), "snob-ig".into()),
-            ("snob-cli".into(), "snob-cli".into()),
-            ("dir-alias".into(), "renamed-pkg".into()),
+            ("crates/snob-core".into(), "snob-core".into()),
+            ("crates/snob-ig".into(), "snob-ig".into()),
+            ("crates/snob-cli".into(), "snob-cli".into()),
+            ("crates/dir-alias".into(), "renamed-pkg".into()),
+            ("testing/fake-ig".into(), "snob-fake-ig".into()),
         ])
     }
 
@@ -374,6 +386,15 @@ mod tests {
     }
 
     #[test]
+    fn testing_crate_changes_select_reverse_dependencies_and_source_guards() {
+        let pkgs = sample_packages();
+        assert_eq!(
+            filter_for(&["testing/fake-ig/src/world.rs"], &pkgs).as_deref(),
+            Some("rdeps(snob-fake-ig) | (package(snob-core) & kind(test))")
+        );
+    }
+
+    #[test]
     fn directory_maps_to_declared_package_name() {
         let pkgs = sample_packages();
         assert_eq!(
@@ -388,6 +409,28 @@ mod tests {
         assert_eq!(
             filter_for(&["crates/deleted-crate/src/lib.rs"], &pkgs).as_deref(),
             Some("all()")
+        );
+        assert_eq!(
+            filter_for(&["testing/deleted-helper/src/lib.rs"], &pkgs).as_deref(),
+            Some("all()")
+        );
+    }
+
+    #[test]
+    fn crate_packages_discovers_crates_and_testing_members() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let pkgs = crate_packages(root).unwrap();
+        assert_eq!(
+            pkgs.get("crates/snob-core").map(String::as_str),
+            Some("snob-core")
+        );
+        assert_eq!(
+            pkgs.get("crates/snob-cli").map(String::as_str),
+            Some("snob-cli")
+        );
+        assert_eq!(
+            pkgs.get("testing/fake-ig").map(String::as_str),
+            Some("snob-fake-ig")
         );
     }
 
