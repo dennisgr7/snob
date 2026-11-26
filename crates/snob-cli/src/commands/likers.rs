@@ -1,5 +1,5 @@
 //! `snob likers LINK`: the accounts that liked a post, as many as Instagram
-//! shows the web app (`snob_engine::posts::likers`, which says how many that
+//! shows the web app (`snob_engine::actions::posts::likers`, which says how many that
 //! is); snob says it is a sample, beside the count when the owner did not
 //! hide it.
 //!
@@ -10,12 +10,14 @@
 
 use anyhow::Result;
 use snob_core::model::post::Likers;
-use snob_engine::app::App;
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::posts::{self, refuse_short_day};
-use snob_ig::shortcode::Shortcode;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::actions::posts::{self, refuse_short_day};
+use snob_engine::runtime::app::App;
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::mcp_acts;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
+use snob_engine::runtime::shortcode::Shortcode;
 
 use crate::cli::{Format, LikersArgs};
 use crate::commands::common;
@@ -88,14 +90,14 @@ pub async fn run(args: LikersArgs, store: SecretStore, paths: &AccountPaths) -> 
 /// writing nothing**.
 fn check_ahead(store: &SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
     let now = snob_core::clock::now_ms();
-    let ahead = snob_engine::mcp_acts::check_ahead(
+    let ahead = mcp_acts::check_ahead(
         &store.session_of(paths),
         paths,
         now,
-        snob_engine::mcp_acts::AheadOptions {
+        mcp_acts::AheadOptions {
             cooldown_doing: "nothing can be sent",
             write_cap: None,
-            wait: snob_engine::mcp_acts::WaitKind::None,
+            wait: mcp_acts::WaitKind::None,
             max_wait: None,
         },
         |_| Ok(()),
@@ -112,7 +114,7 @@ async fn ask(app: &App, yes: bool, code: &str) -> Result<()> {
         return Ok(());
     }
     if !app.can_ask() {
-        return Err(snob_engine::sentences::refuse_unattended(
+        return Err(sentences::refuse_unattended(
             format!("reading the likers of {code} needs confirmation"),
             "Pass -y to confirm in advance.".to_string(),
         ));
@@ -198,8 +200,9 @@ mod tests {
     async fn ask_uses_app_confirm_and_preserves_refusals() {
         use snob_core::Pk;
         use snob_core::session::{Session, SessionOrigin};
-        use snob_engine::host::{Ask, Front};
-        use snob_store::paths::AppPaths;
+        use snob_engine::runtime::exit;
+        use snob_engine::runtime::host::{Ask, Front};
+        use snob_engine::runtime::paths::AppPaths;
         use std::sync::{Arc, Mutex};
 
         struct StubAsk {
@@ -246,19 +249,13 @@ mod tests {
 
         let (unattended, _) = open_with(false, false);
         let err = ask(&unattended, false, "DYflVZABgAL").await.unwrap_err();
-        assert_eq!(
-            snob_engine::exit::from_chain(&err),
-            Some(ExitCode::Interrupted)
-        );
+        assert_eq!(exit::from_chain(&err), Some(ExitCode::Interrupted));
         assert!(err.to_string().contains("no terminal"), "{err}");
         assert!(err.to_string().contains("-y"), "{err}");
 
         let (declining, seen_no) = open_with(true, false);
         let err = ask(&declining, false, "DYflVZABgAL").await.unwrap_err();
-        assert_eq!(
-            snob_engine::exit::from_chain(&err),
-            Some(ExitCode::Interrupted)
-        );
+        assert_eq!(exit::from_chain(&err), Some(ExitCode::Interrupted));
         assert_eq!(
             err.downcast_ref::<ExitError>().and_then(ExitError::reason),
             Some("declined")

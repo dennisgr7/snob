@@ -10,15 +10,19 @@
 use std::sync::OnceLock;
 
 use snob_core::Pk;
+use snob_engine::automation::jobs;
 use snob_engine::browser::{self, cdp};
-use snob_engine::login::{self, Agent, ByBrowser, Check, Failure, Method, Opened};
-use snob_engine::logout::{self, Who};
+use snob_engine::platform::system;
+use snob_engine::runtime::account::Registry;
+use snob_engine::runtime::app;
+use snob_engine::runtime::host;
+use snob_engine::runtime::ig::{BrowserCookies, IgClient};
+use snob_engine::runtime::login::{self, Agent, ByBrowser, Check, Failure, Method, Opened};
+use snob_engine::runtime::logout::{self, Who};
+use snob_engine::runtime::pace::CancelToken;
+use snob_engine::runtime::viewer::{self, Card};
 use snob_engine::sandbox::Sandbox;
 use snob_fake_ig::world::{self, World};
-use snob_ig::login::BrowserCookies;
-use snob_ig::pace::CancelToken;
-use snob_store::registry::Registry;
-use snob_store::viewer::Card;
 use tempfile::TempDir;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
@@ -48,7 +52,7 @@ fn served() -> &'static (World, wiremock::MockServer) {
             });
         });
         let (world, server) = heard.recv().expect("the fake Instagram started");
-        snob_ig::client::point_every_client_at(server.uri().parse().expect("an address"))
+        snob_engine::runtime::ig::point_every_client_at(server.uri().parse().expect("an address"))
             .expect("pointed once");
         (world, server)
     })
@@ -217,7 +221,7 @@ fn every_way_a_browser_login_ends_without_a_session_is_told_apart() {
 fn a_browser() -> Option<browser::Browser> {
     let found = browser::detect();
     if found.is_none() {
-        let required = snob_engine::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
+        let required = system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
         assert!(!required, "no browser is installed, and one is required");
         eprintln!("no browser is installed; skipping");
     }
@@ -339,7 +343,7 @@ async fn two_signed_in(sandbox: &Sandbox, tag: &str) {
 }
 
 async fn signed_out(sandbox: &Sandbox, who: &Who) -> logout::Left {
-    let (stopping, settled) = snob_engine::jobs::stop_every_job(who.accounts(&sandbox.paths))
+    let (stopping, settled) = jobs::stop_every_job(who.accounts(&sandbox.paths))
         .await
         .unwrap();
     assert!(settled, "there is no job to wait for");
@@ -448,13 +452,13 @@ async fn a_look_again_from_the_tab_keeps_a_new_picture_and_asks_instagram_nothin
     card.save(&account).unwrap();
     let stored = stored_session(&sandbox, world::ME).unwrap();
     let client = |page: bool| {
-        let client = snob_ig::client::IgClient::new(
+        let client = IgClient::new(
             stored.clone(),
-            snob_engine::app::pacer_saying_a_line(
+            app::pacer_saying_a_line(
                 &account,
                 CancelToken::default(),
                 None,
-                snob_engine::host::stderr_notices(),
+                host::stderr_notices(),
             )
             .unwrap(),
         )
@@ -477,14 +481,14 @@ async fn a_look_again_from_the_tab_keeps_a_new_picture_and_asks_instagram_nothin
     };
     let before = asked_instagram().await;
 
-    assert!(!snob_engine::viewer::look_again(&client(false), &account).await);
+    assert!(!viewer::look_again(&client(false), &account).await);
     assert_eq!(
         Card::load(&account).unwrap().picture.as_deref(),
         Some("https://cdn.example.invalid/an-old-picture_n.jpg"),
         "without a browser it would cost a request: the card stays"
     );
 
-    assert!(snob_engine::viewer::look_again(&client(true), &account).await);
+    assert!(viewer::look_again(&client(true), &account).await);
     let card = Card::load(&account).unwrap();
     assert_ne!(
         card.picture.as_deref(),
@@ -502,7 +506,7 @@ async fn a_look_again_from_the_tab_keeps_a_new_picture_and_asks_instagram_nothin
             .starts_with(b"\xff\xd8\xff")
     );
     assert!(
-        !snob_engine::viewer::look_again(&client(true), &account).await,
+        !viewer::look_again(&client(true), &account).await,
         "the same picture is not fetched again"
     );
     assert_eq!(asked_instagram().await, before, "the document said it all");
@@ -515,20 +519,20 @@ async fn the_picture_is_fetched_once_and_goes_with_the_session() {
     let account = sandbox.paths.account(Pk::new(world::ME));
     paste(&sandbox, &session).await.unwrap();
     let client = || {
-        snob_ig::client::IgClient::new(
+        IgClient::new(
             stored_session(&sandbox, world::ME).unwrap(),
-            snob_engine::app::pacer_saying_a_line(
+            app::pacer_saying_a_line(
                 &account,
                 CancelToken::default(),
                 None,
-                snob_engine::host::stderr_notices(),
+                host::stderr_notices(),
             )
             .unwrap(),
         )
         .unwrap()
     };
 
-    let picture = snob_engine::viewer::picture(&client(), &account)
+    let picture = viewer::picture(&client(), &account)
         .await
         .expect("the picture is kept");
     assert_eq!(picture, account.viewer_picture());
@@ -546,11 +550,7 @@ async fn the_picture_is_fetched_once_and_goes_with_the_session() {
     };
     let once = fetches().await;
 
-    assert!(
-        snob_engine::viewer::picture(&client(), &account)
-            .await
-            .is_some()
-    );
+    assert!(viewer::picture(&client(), &account).await.is_some());
     assert_eq!(
         fetches().await,
         once,

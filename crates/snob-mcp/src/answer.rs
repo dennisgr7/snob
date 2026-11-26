@@ -118,8 +118,8 @@ fn agent_hint(reason: &str) -> Option<&'static str> {
 }
 
 /// The finer code of a list Instagram said it shows only part of
-/// (`snob_ig::pager::Limited`), printed or refused.
-const LIMITED: &str = snob_engine::sentences::LIMITED_REASON;
+/// (`snob_engine::runtime::pager::Limited`), printed or refused.
+const LIMITED: &str = snob_engine::runtime::sentences::LIMITED_REASON;
 
 const LIMITED_HINT: &str = "Instagram said it shows only part of this list: what was read is \
      not the whole list, and reading it again is likely to read the same part, so do not call \

@@ -16,7 +16,7 @@
 //!   never jobs**.
 
 use serde_json::{Map, Value, json};
-use snob_store::paths::JobId;
+use snob_engine::runtime::paths::JobId;
 
 use crate::args::ConfirmedVia;
 use crate::exit::ExitCode;
@@ -1864,7 +1864,7 @@ pub struct Confirmed<'a> {
 
 /// How a client is named, from its one home: a job records its client the
 /// same way, and jobs build without this crate.
-pub(crate) use snob_engine::app::client_label;
+pub(crate) use snob_engine::runtime::app::client_label;
 
 /// What a command may send to Instagram.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2321,16 +2321,16 @@ fn command(name: &str, args: &Map<String, Value>, offer: Offer<'_>) -> Result<Pl
         "snob_like" | "snob_unlike" if writes => {
             no_more(args, &["reel"])?;
             let verb = if name == "snob_like" {
-                snob_engine::like::Verb::Like
+                snob_engine::actions::writes::like::Verb::Like
             } else {
-                snob_engine::like::Verb::Unlike
+                snob_engine::actions::writes::like::Verb::Unlike
             };
             let code = reel(args)?;
             Ok(Plan {
                 // The question is snob's words and the code as checked
                 // above, never the reel's caption or its author's name.
                 ask: Some(Question {
-                    text: snob_engine::like::question(verb, &code),
+                    text: snob_engine::actions::writes::like::question(verb, &code),
                     about: About::Write,
                 }),
                 args: vec![verb.present().into(), code, "-y".into(), "--json".into()],
@@ -2929,17 +2929,17 @@ fn threads(args: &Map<String, Value>) -> Result<Vec<String>, String> {
             );
         }
     };
-    let mut pks: Vec<snob_ig::shortcode::CommentPk> = Vec::with_capacity(named.len());
+    let mut pks: Vec<snob_engine::runtime::shortcode::CommentPk> = Vec::with_capacity(named.len());
     for one in named {
         let pk = one
             .as_str()
-            .and_then(snob_ig::shortcode::CommentPk::parse)
+            .and_then(snob_engine::runtime::shortcode::CommentPk::parse)
             .ok_or_else(|| {
                 format!(
                     "\"replies_of\" names {}, which is no comment's pk: one to {} digits, \
                      as text",
                     echoed(one),
-                    snob_ig::shortcode::MOST_COMMENT_PK_DIGITS
+                    snob_engine::runtime::shortcode::MOST_COMMENT_PK_DIGITS
                 )
             })?;
         if !pks.contains(&pk) {
@@ -2989,10 +2989,10 @@ fn until(args: &Map<String, Value>) -> Result<Vec<String>, String> {
     for one in given {
         let link = one
             .as_str()
-            .and_then(|text| snob_ig::shortcode::Shortcode::parse(text).ok())
+            .and_then(|text| snob_engine::runtime::shortcode::Shortcode::parse(text).ok())
             .ok_or_else(refused)?;
         // By what the code names, so a link and its code are one post.
-        let code = snob_ig::shortcode::code_of(link.pk());
+        let code = snob_engine::runtime::shortcode::code_of(link.pk());
         if !codes.contains(&code) {
             codes.push(code);
         }
@@ -3046,16 +3046,21 @@ fn flag(args: &Map<String, Value>, key: &str) -> Result<bool, String> {
 /// sends nothing**: the run it starts does, apart from the call, so the plan
 /// spends nothing here and takes no permit to reach Instagram. Of our words
 /// and the id, which can only be one an automation could have.
+/// Whether `id` can name an automation: `watch` (`watch.toml`), or 1 to 40 of
+/// `[a-z0-9-]`.
+fn is_automation_id(id: &str) -> bool {
+    id == snob_core::automation::WATCH_TOML
+        || ((1..=40).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+}
+
 fn automation_run(args: &Map<String, Value>) -> Result<Plan, String> {
     no_more(args, &["id", "confirmation"])?;
     let id = match args.get("id") {
         None | Some(Value::Null) => return Err("\"id\" is required".into()),
-        Some(Value::String(id))
-            if id == snob_core::automation::WATCH_TOML
-                || snob_store::automations::possible_id(id) =>
-        {
-            id.clone()
-        }
+        Some(Value::String(id)) if is_automation_id(id) => id.clone(),
         Some(other) => {
             return Err(format!(
                 "id {} is not an automation's id, as snob_automations lists it",
@@ -3242,7 +3247,7 @@ fn fetch(args: &Map<String, Value>, directory: &str) -> Result<Plan, String> {
         Some(other) => return Err(format!("address {} is not a string", echoed(other))),
         None => return Err("address is required".into()),
     };
-    let url = snob_engine::fetch::checked(address).map_err(|_| {
+    let url = snob_engine::actions::fetch::checked(address).map_err(|_| {
         format!(
             "address {} is not a file on Instagram's CDN",
             echoed(address)
@@ -3366,19 +3371,19 @@ fn link(args: &Map<String, Value>) -> Result<(String, String), String> {
         Some(Value::String(given)) => given,
         Some(_) => return Err(refused()),
     };
-    let link = snob_ig::shortcode::Shortcode::parse(given).map_err(|_| refused())?;
+    let link = snob_engine::runtime::shortcode::Shortcode::parse(given).map_err(|_| refused())?;
     Ok((
         format!("https://www.instagram.com{}", link.page()),
         link.code().to_string(),
     ))
 }
 
-/// The `reel` argument of a like, as its code (`snob_engine::like::reel_code`).
+/// The `reel` argument of a like, as its code (`snob_engine::actions::writes::like::reel_code`).
 /// **Not repeated in a refusal**, as a link's: it can carry a share token.
 fn reel(args: &Map<String, Value>) -> Result<String, String> {
     match args.get("reel") {
         None | Some(Value::Null) => Err("\"reel\" is required".into()),
-        Some(Value::String(given)) => snob_engine::like::reel_code(given),
+        Some(Value::String(given)) => snob_engine::actions::writes::like::reel_code(given),
         Some(_) => Err("\"reel\" is not a reel's link nor its code".into()),
     }
 }
@@ -5771,10 +5776,10 @@ mod tests {
         // gives for the pages 2,000 accounts take, as the fewest and the
         // most accounts a page can hold.
         let pages = (
-            snob_engine::engine::walk::pages_to_walk(2_000),
-            snob_engine::engine::walk::pages_to_walk_at_most(2_000),
+            snob_engine::actions::lists::walk::pages_to_walk(2_000),
+            snob_engine::actions::lists::walk::pages_to_walk_at_most(2_000),
         );
-        let (least, most) = snob_engine::engine::estimate::walks_seconds(&[pages], 0, 0);
+        let (least, most) = snob_engine::actions::lists::estimate::walks_seconds(&[pages], 0, 0);
         assert!(least <= 3600 && 3600 <= most, "{least} to {most}");
         let list = specs(READS)
             .into_iter()
@@ -5788,8 +5793,11 @@ mod tests {
             list.description
                 .contains("rest of 5 to 15 minutes every 40 pages")
         );
-        assert_eq!(snob_ig::pace::PAGES_PER_SITTING, 40);
-        assert_eq!(snob_ig::pace::SITTING_PAUSE_MS, (5 * 60_000, 15 * 60_000));
+        assert_eq!(snob_engine::runtime::pace::PAGES_PER_SITTING, 40);
+        assert_eq!(
+            snob_engine::runtime::pace::SITTING_PAUSE_MS,
+            (5 * 60_000, 15 * 60_000)
+        );
     }
 
     #[test]

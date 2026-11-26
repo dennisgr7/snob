@@ -8,10 +8,13 @@ license.workspace = true
 repository.workspace = true
 
 # **No I/O crate belongs in this list**, and that is the whole point of the
-# split: `snob-ig` depends on this crate and on nothing under it, so an HTTP
-# client does not compile SQLite, three keyring backends and a TOML parser it
-# never calls. Anything that opens a file, a database or a credential store goes
-# in `snob-store`.
+# split: `snob-ig` depends on this crate with default features and on nothing
+# under it, so an HTTP client does not compile SQLite, three keyring backends
+# or the optional TOML parser it never calls.
+[features]
+# Pure `watch.toml` TOML parsing and rendering for `snob-engine` and `fuzz/`.
+watch-config = ["dep:toml"]
+
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true
@@ -35,6 +38,9 @@ percent-encoding.workspace = true
 hmac.workspace = true
 # Also the hash `Session::fingerprint` takes of a session id.
 sha2.workspace = true
+# Pure `watch.toml` parsing (`watch::config`), only compiled when `watch-config`
+# is turned on so `snob-ig` stays free of it.
+toml = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Only to assert the wire form of what `serde` derives here: a model whose JSON

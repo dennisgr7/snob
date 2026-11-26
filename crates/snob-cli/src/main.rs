@@ -8,11 +8,11 @@ use snob_cli::cli::{Cli, Command};
 use snob_cli::commands;
 use snob_cli::commands::sets::SetOp;
 use snob_core::model::ListKind;
-use snob_engine::account::Unresolved;
-use snob_engine::exit::ExitCode;
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::registry::Registry;
-use snob_store::secrets::SecretStore;
+use snob_engine::runtime::account::Registry;
+use snob_engine::runtime::account::Unresolved;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::{AccountPaths, AppPaths};
+use snob_engine::runtime::secrets::SecretStore;
 
 /// Two workers, always two, whatever the machine has.
 ///
@@ -40,17 +40,17 @@ async fn main() -> std::process::ExitCode {
     // own, which a debug build copies from frame to frame on its way into
     // the runtime (`boxed`, below, has the numbers).
     let code = match boxed(|| {
-        snob_engine::host::with_notices(snob_cli::front::notices(), boxed(|| run(cli)))
+        snob_engine::runtime::host::with_notices(snob_cli::front::notices(), boxed(|| run(cli)))
     })
     .await
     {
         Ok(code) => code,
         Err(e) => {
             snob_cli::report::print_error(&e, wording);
-            snob_engine::exit::exit_code_for(&e)
+            snob_engine::runtime::exit::exit_code_for(&e)
         }
     };
-    std::process::ExitCode::from(snob_engine::exit::code(code))
+    std::process::ExitCode::from(snob_engine::runtime::exit::code(code))
 }
 
 /// Makes a future in a frame of its own and hands it back on the heap.
@@ -104,9 +104,9 @@ fn no_command() -> std::process::ExitCode {
     });
     let code = shown.unwrap_or_else(|e| {
         snob_cli::report::print_error(&e, snob_cli::report::Wording::Prose);
-        snob_engine::exit::exit_code_for(&e)
+        snob_engine::runtime::exit::exit_code_for(&e)
     });
-    std::process::ExitCode::from(snob_engine::exit::code(code))
+    std::process::ExitCode::from(snob_engine::runtime::exit::code(code))
 }
 
 /// Whether a failure is told in JSON: when the answer was going to be.
@@ -200,18 +200,14 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
 /// **Emptiness is the case that matters**, and it is why this is not a bare
 /// `is_err()`.
 fn holds_a_certificate(pem: &[u8]) -> anyhow::Result<()> {
-    match snob_ig::http::reqwest::Certificate::from_pem_bundle(pem) {
-        Ok(found) if !found.is_empty() => Ok(()),
-        Ok(_) => anyhow::bail!("it holds no PEM certificates"),
-        Err(e) => Err(anyhow::anyhow!("{e}")),
-    }
+    snob_engine::runtime::tls::holds_pem_certificates(pem)
 }
 
-fn trust_from(cli: &Cli) -> anyhow::Result<snob_ig::http::Trust> {
+fn trust_from(cli: &Cli) -> anyhow::Result<snob_engine::runtime::tls::Trust> {
     if !cli.strict_roots {
-        return Ok(snob_ig::http::Trust::Platform);
+        return Ok(snob_engine::runtime::tls::Trust::Platform);
     }
-    if !snob_ig::http::CAN_NARROW {
+    if !snob_engine::runtime::tls::CAN_NARROW {
         anyhow::bail!(
             "--strict-roots does nothing on this build, so it is refused rather than \
              ignored.\n\
@@ -232,7 +228,7 @@ fn trust_from(cli: &Cli) -> anyhow::Result<snob_ig::http::Trust> {
             .with_context(|| format!("{} is not usable as an extra root", path.display()))?;
         extra.push(pem);
     }
-    Ok(snob_ig::http::Trust::Narrow { extra })
+    Ok(snob_engine::runtime::tls::Trust::Narrow { extra })
 }
 
 /// Where this run keeps its files, whether the keyring is off, and — for a
@@ -243,7 +239,7 @@ fn wiring(cli: &Cli) -> anyhow::Result<(AppPaths, bool, Option<String>)> {
     // Before any client exists, which is what `use_trust` requires: a run
     // cannot change what it trusts halfway through.
     let trust = trust_from(cli)?;
-    if let Err(already) = snob_ig::http::use_trust(trust.clone())
+    if let Err(already) = snob_engine::runtime::tls::use_trust(trust.clone())
         && already != trust
     {
         anyhow::bail!("the trust store was already decided for this run");
@@ -263,7 +259,7 @@ fn wiring(cli: &Cli) -> anyhow::Result<(AppPaths, bool, Option<String>)> {
 
 async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let (paths, no_keyring, keyring_namespace) = wiring(&cli)?;
-    snob_cli::front::set_open_config(snob_engine::app::OpenConfig {
+    snob_cli::front::set_open_config(snob_engine::runtime::app::OpenConfig {
         max_wait: cli.max_wait,
         spend_alone: cli.spend_alone,
     });
@@ -274,11 +270,11 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     // this command again from the new binary.
     match &cli.command {
         Command::Updater(snob_cli::cli::UpdaterCommand::Fetch) => {
-            boxed(|| snob_engine::update::fetch(&paths)).await?;
+            boxed(|| snob_engine::platform::update::fetch(&paths)).await?;
             return Ok(ExitCode::Ok);
         }
         Command::Updater(snob_cli::cli::UpdaterCommand::Apply(apply)) => {
-            snob_engine::update::apply_detached(&paths, &apply.exe)?;
+            snob_engine::platform::update::apply_detached(&paths, &apply.exe)?;
             return Ok(ExitCode::Ok);
         }
         _ => {}
@@ -290,12 +286,14 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::BrowserOwner | Command::Updater(_) | Command::Update(_) => None,
         #[cfg(feature = "mcp")]
         Command::Mcp(_) => None,
-        Command::Job(snob_cli::cli::JobCommand::Run(_)) => Some(snob_engine::update::Role::Counted),
+        Command::Job(snob_cli::cli::JobCommand::Run(_)) => {
+            Some(snob_engine::platform::update::Role::Counted)
+        }
         Command::Job(_) => None,
-        _ => Some(snob_engine::update::Role::Command),
+        _ => Some(snob_engine::platform::update::Role::Command),
     };
     let _updating = match role {
-        Some(role) => Some(snob_engine::update::at_start(
+        Some(role) => Some(snob_engine::platform::update::at_start(
             &paths,
             sandboxed,
             role,
@@ -304,12 +302,12 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         None => None,
     };
     if cli.stop_when_stdin_closes {
-        snob_engine::app::stop_when_stdin_closes();
+        snob_engine::runtime::app::stop_when_stdin_closes();
     }
     // The owner of the browsers and a job's supervisor are started to
     // outlive the command that started them (`detach`); everything else stops
     // with a program that drove it and went (`parent`).
-    snob_engine::app::stop_when_parent_exits(matches!(
+    snob_engine::runtime::app::stop_when_parent_exits(matches!(
         cli.command,
         Command::BrowserOwner
             | Command::Job(snob_cli::cli::JobCommand::Run(_))
@@ -344,16 +342,17 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 // `--max-wait` is the server's to hand each child, which
                 // waits as long as what it runs allows (`mcp::Waits`).
                 let launch = snob_mcp::child::Launch::new(
-                    snob_engine::system::exe::program()?,
+                    snob_engine::platform::system::exe::program()?,
                     mcp_globals(&cli, None)?,
                 );
                 // The account the server is held to, by a flag or by the
                 // environment its children inherit; a server for any account
                 // is held to none, so the two are refused together.
                 let env = std::env::var("SNOB_ACCOUNT").ok();
-                let pinned = snob_engine::account::given(cli.account.as_deref(), env.as_deref());
+                let pinned =
+                    snob_engine::runtime::account::given(cli.account.as_deref(), env.as_deref());
                 if args.any_account && pinned.is_some() {
-                    return Err(snob_engine::exit::ExitError::new(
+                    return Err(snob_engine::runtime::exit::ExitError::new(
                         ExitCode::Error,
                         "--any-account lets a call say which account it acts as, and \
                          SNOB_ACCOUNT holds this server to one",
@@ -410,10 +409,10 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     if !matches!(
         cli.command,
         Command::Purge(_) | Command::Import(_) | Command::Fetch(_)
-    ) && snob_store::layout::pending(&paths)
+    ) && snob_engine::runtime::layout::pending(&paths)
     {
         boxed(|| snob_engine::browser::owner::quit(&paths)).await;
-        let settled = snob_store::layout::settle(&paths, &store)?;
+        let settled = snob_engine::runtime::layout::settle(&paths, &store)?;
         if let Some(parked) = settled.parked {
             snob_cli::ui::warn(&format!(
                 "a database from before several accounts could be signed in was set aside \
@@ -438,8 +437,8 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
 
     // Every request to Instagram goes out from a browser from here on, unless
     // this run was told not to — see `headless/`.
-    if !snob_engine::system::env::flag("SNOB_NO_BROWSER") {
-        let start = if snob_engine::system::env::flag("SNOB_NO_OWNER") {
+    if !snob_engine::platform::system::env::flag("SNOB_NO_BROWSER") {
+        let start = if snob_engine::platform::system::env::flag("SNOB_NO_OWNER") {
             None
         } else {
             Some(owner_args(&cli)?)
@@ -480,7 +479,7 @@ async fn dispatch(
     // not stop `purge` from removing it.
     let resolved = || {
         let registry = Registry::load(paths)?;
-        let found = snob_engine::account::resolve_if_any(
+        let found = snob_engine::runtime::account::resolve_if_any(
             cli.account.as_deref(),
             env.as_deref(),
             &registry,
@@ -493,13 +492,14 @@ async fn dispatch(
     // A command that has nothing to do without an account refuses as every
     // command does with no session.
     let required = || -> anyhow::Result<AccountPaths> {
-        resolved()?.ok_or_else(snob_engine::sentences::no_session)
+        resolved()?.ok_or_else(snob_engine::runtime::sentences::no_session)
     };
     let session = |account: &AccountPaths| store.session_of(account);
 
     // Whether this run was told which account, rather than left to the
     // registry.
-    let named = snob_engine::account::given(cli.account.as_deref(), env.as_deref()).is_some();
+    let named =
+        snob_engine::runtime::account::given(cli.account.as_deref(), env.as_deref()).is_some();
 
     // A list walk asked for in the background is a job's to run, and needs
     // the whole command line (`jobs::argv::globals`), which the match below
@@ -532,7 +532,7 @@ async fn dispatch(
                 None
             } else {
                 let registry = Registry::load(paths)?;
-                match snob_engine::account::resolve(
+                match snob_engine::runtime::account::resolve(
                     cli.account.as_deref(),
                     env.as_deref(),
                     &registry,
@@ -558,12 +558,12 @@ async fn dispatch(
             // the one named, or nothing is signed out.
             if let Some(only) = &args.only {
                 let registry = Registry::load(paths)?;
-                let named = snob_engine::account::named(only, &registry)
+                let named = snob_engine::runtime::account::named(only, &registry)
                     .ok()
                     .map(|named| named.pk);
                 let acting = account.as_ref().map(AccountPaths::pk);
                 if named.is_none() || named != acting {
-                    return Err(snob_engine::exit::ExitError::new(
+                    return Err(snob_engine::runtime::exit::ExitError::new(
                         ExitCode::Error,
                         "This run acts as another account than the one it was asked to sign \
                          out, or the account is not one signed in here. Nothing was signed out.",
@@ -788,7 +788,7 @@ fn init_tracing(verbose: bool, owner: bool) {
     use tracing_subscriber::util::SubscriberInitExt as _;
 
     let spec = std::env::var("SNOB_LOG").ok();
-    let (filter, ignored) = snob_engine::log::filter(verbose, spec.as_deref(), owner);
+    let (filter, ignored) = snob_engine::platform::log::filter(verbose, spec.as_deref(), owner);
     if let Some(why) = ignored {
         eprintln!("warning: SNOB_LOG was ignored: {why}");
     }
@@ -904,9 +904,11 @@ not base64
         );
 
         // One of Mozilla's own, so the accepting half is exercised too.
-        let real = snob_ig::http::reqwest::Certificate::from_der(
-            &webpki_root_certs::TLS_SERVER_ROOT_CERTS[0],
+        assert!(
+            snob_engine::runtime::tls::is_der_certificate(
+                &webpki_root_certs::TLS_SERVER_ROOT_CERTS[0]
+            ),
+            "the bundled roots are certificates"
         );
-        assert!(real.is_ok(), "the bundled roots are certificates");
     }
 }

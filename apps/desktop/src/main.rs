@@ -22,9 +22,9 @@ use snob_desktop::system::native::Native;
 use snob_desktop::system::{Event, Settings, System};
 use snob_desktop::ui::assets::Assets;
 use snob_desktop::{front, ui};
-use snob_engine::log;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::platform::log;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
@@ -76,7 +76,7 @@ fn wiring(args: &[String]) -> anyhow::Result<Wiring> {
     if through_the_browser {
         globals.push("--through-the-browser".into());
     }
-    snob_engine::system::exe::start_with(globals);
+    snob_engine::platform::system::exe::start_with(globals);
     let sandbox = snob_engine::sandbox::Sandbox::under(&root, instagram, through_the_browser)?;
     Ok(Wiring {
         secrets: sandbox.secrets(),
@@ -256,9 +256,13 @@ fn main() -> anyhow::Result<()> {
     tracing::info!(about = about(), testing, snob_found, "the app started");
     // Held until the process ends: while the app is open no command applies
     // an update under it, and the app and the `snob` beside it stay one
-    // version (`snob_engine::update::edition`).
-    let _running =
-        snob_engine::update::at_start(&paths, testing, snob_engine::update::Role::Counted, &[]);
+    // version (`snob_engine::platform::update::edition`).
+    let _running = snob_engine::platform::update::at_start(
+        &paths,
+        testing,
+        snob_engine::platform::update::Role::Counted,
+        &[],
+    );
 
     #[cfg(feature = "testing")]
     let listed = value_of(&args, "--browsers").and_then(|count| count.parse().ok());

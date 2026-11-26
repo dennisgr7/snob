@@ -9,11 +9,12 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use snob_cli::cli::ListArgs;
-use snob_engine::engine::cooldown::check_same_moment;
-use snob_engine::engine::{self, ListOutcome, ListQuery, Provenance};
+use snob_engine::actions::lists::cooldown::check_same_moment;
+use snob_engine::actions::lists::{self as engine, ListOutcome, ListQuery, Provenance};
+use snob_engine::fixtures::{self, OwnWriteVerb};
 
 mod common;
-use common::{app, args, args_for, open_db, requests};
+use common::{app, args, args_for, db_path, requests};
 
 /// A profile with whatever follower count is asked for.
 async fn mount_profile(server: &MockServer, followers: u64) {
@@ -68,7 +69,7 @@ async fn execute(
     root: &std::path::Path,
     args: &ListArgs,
 ) -> anyhow::Result<(Vec<snob_core::model::User>, ListOutcome)> {
-    let mut app = app(server, open_db(root));
+    let mut app = app(server, root);
     engine::list(&mut app, &ListQuery::from(args), ListKind::Followers).await
 }
 
@@ -147,7 +148,7 @@ async fn a_cached_crossing_asks_about_the_account_once() {
     // Populate both lists, in runs of their own.
     execute(&server, tmp.path(), &args).await.unwrap();
     {
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         engine::list(&mut app, &query, ListKind::Following)
             .await
             .unwrap();
@@ -155,7 +156,7 @@ async fn a_cached_crossing_asks_about_the_account_once() {
     let before = requests(&server).await;
 
     // Now the crossing, in one run, with both lists already stored.
-    let mut app = app(&server, open_db(tmp.path()));
+    let mut app = app(&server, tmp.path());
     let (_, followers) = engine::list(&mut app, &query, ListKind::Followers)
         .await
         .unwrap();
@@ -188,7 +189,7 @@ async fn a_walk_invalidates_the_counters_it_was_started_with() {
 
     let query = ListQuery::from(&args);
 
-    let mut app = app(&server, open_db(tmp.path()));
+    let mut app = app(&server, tmp.path());
     // Nothing stored, so this one walks.
     engine::list(&mut app, &query, ListKind::Followers)
         .await
@@ -329,10 +330,7 @@ async fn an_old_snapshot_is_walked_again() {
     execute(&server, tmp.path(), &args()).await.unwrap();
 
     // Age the snapshot past the limit.
-    open_db(tmp.path())
-        .conn()
-        .execute("UPDATE snapshots SET taken_at = taken_at - 100000", [])
-        .unwrap();
+    fixtures::shift_snapshot_times_at(&db_path(tmp.path()), None, None, 100_000).unwrap();
 
     let (_, outcome) = execute(&server, tmp.path(), &args()).await.unwrap();
     assert!(
@@ -414,8 +412,8 @@ async fn cache_with_an_unknown_target_fails_without_the_network() {
         "{error}"
     );
     assert_eq!(
-        snob_engine::exit::from_chain(&error),
-        Some(snob_engine::exit::ExitCode::Error),
+        snob_engine::runtime::exit::from_chain(&error),
+        Some(snob_engine::runtime::exit::ExitCode::Error),
         "and it carries the code and the advice its four siblings carry"
     );
     assert_eq!(requests(&server).await, 0);
@@ -446,8 +444,8 @@ async fn the_page_cap_leaves_the_list_marked_incomplete() {
 
     // And it is not available to compare against.
     assert!(
-        snob_store::store::snapshots::latest_complete(
-            open_db(tmp.path()).conn(),
+        fixtures::latest_complete_snapshot_at(
+            &db_path(tmp.path()),
             Pk::new(42),
             ListKind::Followers
         )
@@ -491,14 +489,7 @@ async fn an_interrupted_walk_is_left_unclaimed_for_the_next_run() {
         "it stopped with a cursor, inside the window"
     );
 
-    let holder: Option<String> = open_db(tmp.path())
-        .conn()
-        .query_row(
-            "SELECT claimed_by FROM snapshots WHERE complete = 0",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
+    let holder = fixtures::incomplete_snapshot_holder_at(&db_path(tmp.path())).unwrap();
     assert_eq!(
         holder, None,
         "the process that stopped must not still hold the walk it stopped"
@@ -525,14 +516,12 @@ async fn a_list_another_snob_is_walking_is_not_begun_again() {
     let mut first = args();
     first.walk.max_pages = Some(1);
     execute(&server, tmp.path(), &first).await.unwrap();
-    open_db(tmp.path())
-        .conn()
-        .execute(
-            "UPDATE snapshots SET claimed_by = 'another-process', claimed_at = ?1
-             WHERE complete = 0",
-            [snob_core::clock::now().get()],
-        )
-        .unwrap();
+    fixtures::claim_incomplete_snapshot_at(
+        &db_path(tmp.path()),
+        "another-process",
+        snob_core::clock::now(),
+    )
+    .unwrap();
     let before = requests(&server).await;
 
     let error = execute(&server, tmp.path(), &args()).await.unwrap_err();
@@ -613,7 +602,7 @@ async fn a_pair_walked_in_one_run_can_be_crossed_from_the_cache_afterwards() {
     let tmp = tempfile::tempdir().unwrap();
     execute(&server, tmp.path(), &args()).await.unwrap();
     {
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         engine::list(&mut app, &ListQuery::from(&args()), ListKind::Following)
             .await
             .unwrap();
@@ -623,26 +612,28 @@ async fn a_pair_walked_in_one_run_can_be_crossed_from_the_cache_afterwards() {
     // +1600. Nothing happened in between, and the finishing times are 1200
     // seconds apart.
     {
-        let db = open_db(tmp.path());
-        db.conn()
-            .execute(
-                "UPDATE snapshots SET started_at = 1000, taken_at = 1400 WHERE kind = 'followers'",
-                [],
-            )
-            .unwrap();
-        db.conn()
-            .execute(
-                "UPDATE snapshots SET started_at = 1400, taken_at = 2600 WHERE kind = 'following'",
-                [],
-            )
-            .unwrap();
+        let db = db_path(tmp.path());
+        fixtures::set_snapshot_window_at(
+            &db,
+            ListKind::Followers,
+            snob_core::Epoch::new(1000),
+            snob_core::Epoch::new(1400),
+        )
+        .unwrap();
+        fixtures::set_snapshot_window_at(
+            &db,
+            ListKind::Following,
+            snob_core::Epoch::new(1400),
+            snob_core::Epoch::new(2600),
+        )
+        .unwrap();
     }
 
     let mut cached = args();
     cached.walk.offline = true;
     let (_, followers) = execute(&server, tmp.path(), &cached).await.unwrap();
     let following = {
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         engine::list(&mut app, &ListQuery::from(&cached), ListKind::Following)
             .await
             .unwrap()
@@ -698,12 +689,7 @@ async fn an_interrupted_walk_continues_from_the_cursor_it_stored() {
     capped.walk.max_pages = Some(1);
     execute(&server, tmp.path(), &capped).await.unwrap();
 
-    let partial: i64 = open_db(tmp.path())
-        .conn()
-        .query_row("SELECT id FROM snapshots WHERE complete = 0", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
+    let partial = fixtures::incomplete_snapshot_id_at(&db_path(tmp.path())).unwrap();
 
     // And the run after it, with no cap, which has to pick that one up.
     let (found, _) = execute(&server, tmp.path(), &args()).await.unwrap();
@@ -721,14 +707,8 @@ async fn an_interrupted_walk_continues_from_the_cursor_it_stored() {
          {asked:?}"
     );
 
-    let (id, members, resumes): (i64, i64, i64) = open_db(tmp.path())
-        .conn()
-        .query_row(
-            "SELECT id, member_count, resumes FROM snapshots WHERE complete = 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
+    let (id, members, resumes) =
+        fixtures::complete_snapshot_stats_at(&db_path(tmp.path())).unwrap();
     assert_eq!(
         id, partial,
         "it continued the capture rather than opening one"
@@ -744,9 +724,6 @@ async fn an_interrupted_walk_continues_from_the_cursor_it_stored() {
 /// show it; the capture itself stays as walked.
 #[tokio::test]
 async fn a_write_made_while_a_walk_ran_reaches_the_rows_read_before_it() {
-    use snob_store::store::own_writes::{self, Verb};
-    use snob_store::store::snapshots;
-
     let server = MockServer::start().await;
     mount_profile(&server, 2).await;
     Mock::given(method("GET"))
@@ -774,16 +751,11 @@ async fn a_write_made_while_a_walk_ran_reaches_the_rows_read_before_it() {
     // minutes after it: u1's row was read before them, u2's is read after.
     let now = snob_core::clock::now();
     let minutes = |n: u64| std::time::Duration::from_secs(60 * n);
-    let db = open_db(tmp.path());
-    db.conn()
-        .execute(
-            "UPDATE snapshot_pages SET read_at = ?1",
-            [(now - minutes(10)).get()],
-        )
+    let db = db_path(tmp.path());
+    fixtures::set_snapshot_pages_read_at(&db, now - minutes(10)).unwrap();
+    fixtures::record_own_write_at(&db, Pk::new(1), OwnWriteVerb::Follow, now - minutes(5)).unwrap();
+    fixtures::record_own_write_at(&db, Pk::new(2), OwnWriteVerb::Unfollow, now - minutes(5))
         .unwrap();
-    own_writes::record(db.conn(), Pk::new(1), Verb::Follow, now - minutes(5)).unwrap();
-    own_writes::record(db.conn(), Pk::new(2), Verb::Unfollow, now - minutes(5)).unwrap();
-    drop(db);
 
     let stands = |users: &[snob_core::model::User], pk: u64| {
         let user = users.iter().find(|u| u.pk == Pk::new(pk)).unwrap();
@@ -805,8 +777,7 @@ async fn a_write_made_while_a_walk_ran_reaches_the_rows_read_before_it() {
     assert_eq!(stands(&served, 1), (Some(true), Some(false)));
     assert_eq!(stands(&served, 2), (None, None));
 
-    let db = open_db(tmp.path());
-    let as_walked = snapshots::members(db.conn(), outcome.snapshot_id).unwrap();
+    let as_walked = fixtures::snapshot_members_at(&db, outcome.snapshot_id).unwrap();
     assert_eq!(
         stands(&as_walked, 1),
         (None, None),
@@ -851,14 +822,7 @@ async fn no_resume_walks_the_list_again_from_the_first_page() {
     fresh.walk.no_resume = true;
     execute(&server, tmp.path(), &fresh).await.unwrap();
 
-    let resumes: i64 = open_db(tmp.path())
-        .conn()
-        .query_row(
-            "SELECT resumes FROM snapshots WHERE complete = 1",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
+    let (_, _, resumes) = fixtures::complete_snapshot_stats_at(&db_path(tmp.path())).unwrap();
     assert_eq!(resumes, 0, "--no-resume continues nothing");
     assert_eq!(
         requests(&server).await - after_the_first,

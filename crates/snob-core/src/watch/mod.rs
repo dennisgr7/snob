@@ -3,6 +3,8 @@
 //! Lists and moments in, changes out; no database, no request, no clock. Going
 //! and looking, and telling somebody, is `snob-cli`'s.
 
+#[cfg(feature = "watch-config")]
+pub mod config;
 pub mod diff;
 pub mod outcome;
 pub mod posts;

@@ -8,15 +8,19 @@ use std::sync::OnceLock;
 
 use snob_core::Pk;
 use snob_core::model::ListKind;
-use snob_engine::app::App;
-use snob_engine::cache;
-use snob_engine::engine::{self, ListQuery};
-use snob_engine::host::Front;
-use snob_engine::login::{self, Agent};
-use snob_engine::logout::{self, Who};
+use snob_engine::actions::lists::{self, ListQuery};
+use snob_engine::actions::profile::{self, MutualPolicy, Reads};
+use snob_engine::automation::jobs;
+use snob_engine::runtime::app::App;
+use snob_engine::runtime::cache;
+use snob_engine::runtime::host::Front;
+use snob_engine::runtime::ig;
+use snob_engine::runtime::login::{self, Agent};
+use snob_engine::runtime::logout::{self, Who};
+use snob_engine::runtime::pace::CancelToken;
+use snob_engine::runtime::viewer;
 use snob_engine::sandbox::Sandbox;
 use snob_fake_ig::world::{self, World};
-use snob_ig::pace::CancelToken;
 use tempfile::TempDir;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
@@ -41,8 +45,7 @@ fn served() -> &'static (World, wiremock::MockServer) {
             });
         });
         let (world, server) = heard.recv().expect("the fake Instagram started");
-        snob_ig::client::point_every_client_at(server.uri().parse().expect("an address"))
-            .expect("pointed once");
+        ig::point_every_client_at(server.uri().parse().expect("an address")).expect("pointed once");
         (world, server)
     })
 }
@@ -147,7 +150,6 @@ async fn a_profile_read_sends_the_same_requests_with_the_cache_as_without() {
 
 #[tokio::test]
 async fn a_tray_is_kept_with_the_same_requests_as_without() {
-    use snob_engine::profile::{self, MutualPolicy, Reads};
     let (_root, sandbox) = sandbox();
     let (app, session) = signed_in(&sandbox, world::ME, "kept-lists").await;
     let me = Pk::new(world::ME);
@@ -226,7 +228,7 @@ async fn the_counter_poll_keeps_the_accounts_own_counts() {
         over_budget: None,
         walk_at_most_every: None,
     };
-    engine::list(&mut app, &query, ListKind::Followers)
+    lists::list(&mut app, &query, ListKind::Followers)
         .await
         .unwrap();
 
@@ -247,7 +249,7 @@ async fn a_login_reads_the_accounts_own_profile_once_and_keeps_its_counts() {
     let account = sandbox.paths.account(me);
 
     let sent = sent_by(&session, async {
-        snob_engine::viewer::read_after_login(&app, &account, "me").await;
+        viewer::read_after_login(&app, &account, "me").await;
     })
     .await;
     assert_eq!(sent.len(), 1, "the profile alone: {sent:?}");
@@ -267,7 +269,7 @@ async fn a_sign_out_takes_the_accounts_cache() {
     drop(app);
 
     let who = Who::of(&sandbox.paths, Some(Pk::new(world::ME)), false);
-    let (stopping, _) = snob_engine::jobs::stop_every_job(who.accounts(&sandbox.paths))
+    let (stopping, _) = jobs::stop_every_job(who.accounts(&sandbox.paths))
         .await
         .unwrap();
     logout::sign_out(&sandbox.secrets(), &sandbox.paths, &who, &stopping).await;

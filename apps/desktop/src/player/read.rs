@@ -15,8 +15,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use snob_engine::ffmpeg::Ffmpeg;
-use snob_engine::ffmpeg::play::{Audio, FrameRate, Frames, Picture, Source, Video, When};
+use snob_engine::platform::ffmpeg::Ffmpeg;
+use snob_engine::platform::ffmpeg::play::{Audio, FrameRate, Frames, Picture, Source, Video, When};
 
 use super::clock::AudioTrack;
 use super::yuv::{self, Matrix};

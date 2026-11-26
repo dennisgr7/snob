@@ -3,17 +3,18 @@
 use anyhow::Result;
 use snob_core::Pk;
 use snob_core::automation::{Started, WATCH_TOML};
-use snob_engine::automations::run::{Recorded, any_on_a_schedule, named};
-use snob_engine::exit::ExitCode;
-use snob_engine::watch::RunTiming;
-use snob_engine::watch::delivery::delivery_from;
-use snob_engine::watch::posts::refuse_what_cannot_be_saved;
-use snob_engine::watch::run::{power_is_back, settle_all, waits_for_power};
-use snob_engine::watch::scheduled::{DueCheck, due_for as engine_due_for};
-use snob_engine::watch::watched::watched_from;
-use snob_store::config;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::automation::automations::run::{Recorded, any_on_a_schedule, named};
+use snob_engine::automation::watch::RunTiming;
+use snob_engine::automation::watch::delivery::delivery_from;
+use snob_engine::automation::watch::posts::refuse_what_cannot_be_saved;
+use snob_engine::automation::watch::run::{power_is_back, settle_all, waits_for_power};
+use snob_engine::automation::watch::scheduled::{DueCheck, due_for as engine_due_for};
+use snob_engine::automation::watch::watched::watched_from;
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
+use snob_engine::runtime::watch_config::{self, WatchConfig};
 
 use crate::cli::WatchOnceArgs;
 use crate::report;
@@ -36,7 +37,7 @@ pub(super) async fn once(
         return by_id(args, &secrets, paths, in_use, &id).await;
     }
 
-    let configured = config::load(paths)?;
+    let configured = watch_config::load(paths)?;
     let began = snob_core::clock::now();
     let every_due = args.when_due && args.automation.is_none();
     let timing = if args.when_due {
@@ -109,7 +110,7 @@ pub(super) async fn once(
 
     ui::info(&format!(
         "{} - {}",
-        snob_engine::sentences::stored_on(snob_core::clock::now()),
+        sentences::stored_on(snob_core::clock::now()),
         report::requests(outcome.spent)
     ));
 
@@ -117,7 +118,7 @@ pub(super) async fn once(
         return Err(e);
     }
     if outcome.code == ExitCode::Ok && delivery.as_ref().is_some_and(|d| d.left_undelivered()) {
-        return Err(snob_engine::exit::ExitError::new(
+        return Err(ExitError::new(
             ExitCode::Error,
             "the run went through, but a report did not reach the webhook; it stays queued \
              for the next run, unless it was given up on as said above",
@@ -143,7 +144,7 @@ async fn by_id(
     in_use: Option<Pk>,
     id: &str,
 ) -> Result<ExitCode> {
-    use snob_engine::automations::{Next, next_run};
+    use snob_engine::automation::automations::{Next, next_run};
 
     let automation = named(paths, id)?;
     if args.delivery.webhook.is_some()
@@ -162,7 +163,7 @@ async fn by_id(
             (Next::At(at), _) => {
                 tracing::debug!(
                     "not due yet: the next run is on {}",
-                    snob_engine::sentences::stored_on(at)
+                    sentences::stored_on(at)
                 );
                 return Ok(ExitCode::Ok);
             }
@@ -203,7 +204,7 @@ async fn by_id(
     .await;
     ui::info(&format!(
         "{} - {}",
-        snob_engine::sentences::stored_on(snob_core::clock::now()),
+        sentences::stored_on(snob_core::clock::now()),
         report::requests(summary.spent)
     ));
     if let Some(e) = summary.failed {
@@ -240,7 +241,7 @@ async fn due_elsewhere(
 
 fn due_for(
     paths: &AppPaths,
-    configured: Option<&config::WatchConfig>,
+    configured: Option<&WatchConfig>,
     now: snob_core::Epoch,
 ) -> Result<Option<Option<snob_core::Epoch>>> {
     match engine_due_for(paths, configured, now)? {
@@ -249,7 +250,7 @@ fn due_for(
             use std::io::IsTerminal as _;
             let said = format!(
                 "Not due yet: the next run is on {}.",
-                snob_engine::sentences::stored_on(next_at)
+                sentences::stored_on(next_at)
             );
             if std::io::stderr().is_terminal() {
                 ui::info(&said);
@@ -264,19 +265,19 @@ fn due_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::watch::fixtures::owed_long_ago;
-    use snob_store::config::WatchConfig;
-    use snob_store::store::deliveries;
+    use crate::commands::watch::fixtures::{owed_long_ago, test_app};
+    use snob_engine::fixtures;
+    use snob_engine::runtime::watch_config::{AccountConfig, ConsentConfig};
 
     #[tokio::test]
     async fn a_webhook_the_run_refuses_still_lets_the_queue_settle() {
         let tmp = tempfile::tempdir().unwrap();
-        let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+        let paths = AppPaths::rooted_at(tmp.path());
         let account = paths.account(snob_core::Pk::new(42));
         let now = snob_core::clock::now();
         let id = owed_long_ago(&account, now);
 
-        let secrets = snob_store::secrets::SecretStore::new(paths.clone(), true)
+        let secrets = SecretStore::new(paths.clone(), true)
             .with_service(&format!("snob-ig-test-refused-{}", std::process::id()));
         let args = WatchOnceArgs {
             delivery: crate::cli::WebhookArgs {
@@ -296,9 +297,9 @@ mod tests {
         let refused = once(args, secrets, &paths, Some(account.pk())).await;
         assert!(refused.is_err());
 
-        let db = snob_store::store::Store::open(&account).unwrap();
+        let app = test_app(&account, snob_core::Pk::new(42), "me");
         assert_eq!(
-            deliveries::state(db.conn(), id).unwrap().as_deref(),
+            fixtures::delivery_state(&app, id).unwrap().as_deref(),
             Some("expired")
         );
     }
@@ -309,11 +310,11 @@ mod tests {
             schema: 1,
             every: Some(std::time::Duration::from_secs(6 * 3600)),
             accounts: vec![
-                snob_store::config::AccountConfig::lists_of("self".to_string(), None, None),
-                snob_store::config::AccountConfig::lists_of(
+                AccountConfig::lists_of("self".to_string(), None, None),
+                AccountConfig::lists_of(
                     "friend".to_string(),
                     None,
-                    Some(snob_store::config::ConsentConfig {
+                    Some(ConsentConfig {
                         agreed_at: snob_core::Epoch::new(1_700_000_000),
                     }),
                 ),

@@ -2,10 +2,11 @@
 //! sentences the engine returns are its own (`sentences`), named here too.
 
 use snob_core::model::{ListKind, StopReason, User, printable};
-use snob_engine::app::Viewer;
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::sentences::{advice_for, and_list, cooldown_ends_at, stored_on};
-use snob_ig::pager::{Limited, Warning};
+use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::ig::IgError;
+use snob_engine::runtime::pager::{Limited, Warning};
+use snob_engine::runtime::sentences::{advice_for, and_list, cooldown_ends_at, stored_on};
 
 use crate::front::acting_as;
 use crate::ui::theme::Role;
@@ -43,7 +44,7 @@ pub enum Wording {
 
 /// The failure as one JSON object, for a caller that asked for JSON.
 fn error_json_for(error: &anyhow::Error, viewer: Option<&Viewer>) -> serde_json::Value {
-    let code = snob_engine::exit::exit_code_for(error);
+    let code = snob_engine::runtime::exit::exit_code_for(error);
     let mut chain = error
         .chain()
         .map(|cause| filtered(&cause.to_string(), "\n"));
@@ -57,7 +58,7 @@ fn error_json_for(error: &anyhow::Error, viewer: Option<&Viewer>) -> serde_json:
         .and_then(ExitError::cooldown_until)
         .or_else(|| {
             instagram.and_then(|e| match e {
-                snob_ig::error::IgError::InCooldown { until_ms } => Some(*until_ms),
+                IgError::InCooldown { until_ms } => Some(*until_ms),
                 _ => None,
             })
         })
@@ -68,8 +69,8 @@ fn error_json_for(error: &anyhow::Error, viewer: Option<&Viewer>) -> serde_json:
     // A wait past `--max-wait` exits as a stop does (130), and is told apart
     // from one by this: it is the one worth trying again later.
     let reason = ours.and_then(ExitError::reason).or(match instagram {
-        Some(snob_ig::error::IgError::WaitTooLong { .. }) => Some("budget_wait"),
-        Some(snob_ig::error::IgError::NotFound { what: Some(_) }) => Some("no_such_account"),
+        Some(IgError::WaitTooLong { .. }) => Some("budget_wait"),
+        Some(IgError::NotFound { what: Some(_) }) => Some("no_such_account"),
         _ => None,
     });
 
@@ -77,7 +78,7 @@ fn error_json_for(error: &anyhow::Error, viewer: Option<&Viewer>) -> serde_json:
         "viewer": viewer.map(Viewer::json),
         "error": {
             "code": code.as_str(),
-            "exit": snob_engine::exit::code(code),
+            "exit": snob_engine::runtime::exit::code(code),
             "message": message,
             "causes": causes,
             "hint": hint,
@@ -100,7 +101,7 @@ fn hint_label() -> console::StyledObject<&'static str> {
 /// The block `print_error` writes, built rather than printed, so a test can
 /// assert on every branch of it, the filter included, from inside the process.
 fn rendered(error: &anyhow::Error) -> String {
-    let code = snob_engine::exit::from_chain(error);
+    let code = snob_engine::runtime::exit::from_chain(error);
     if code == Some(ExitCode::Interrupted) {
         // No label, so nothing to indent under — but the filter is not the
         // label's business.
@@ -128,7 +129,7 @@ fn rendered(error: &anyhow::Error) -> String {
     // The backstop in `Pacer::clear` answers with the epoch and no wording,
     // because when a cooldown lifts is a date and `snob-ig` has no business
     // formatting one.
-    if let Some(snob_ig::error::IgError::InCooldown { until_ms }) = instagram_in(error) {
+    if let Some(IgError::InCooldown { until_ms }) = instagram_in(error) {
         let label = hint_label();
         out.push_str(&format!(
             "{label}  {}\n",
@@ -140,7 +141,7 @@ fn rendered(error: &anyhow::Error) -> String {
 }
 
 /// The first thing Instagram's client said, anywhere in the chain.
-fn instagram_in(error: &anyhow::Error) -> Option<&snob_ig::error::IgError> {
+fn instagram_in(error: &anyhow::Error) -> Option<&IgError> {
     error.chain().find_map(|c| c.downcast_ref())
 }
 
@@ -203,7 +204,7 @@ pub fn stored_on_the_older_of(a: snob_core::Epoch, b: snob_core::Epoch) -> Strin
 /// The refusal shared by the crossings and the summary.
 pub fn refuse_incomplete(
     list: ListKind,
-    outcome: &snob_engine::engine::ListOutcome,
+    outcome: &snob_engine::actions::lists::ListOutcome,
     misreading: &str,
 ) -> anyhow::Error {
     outcome
@@ -244,8 +245,8 @@ pub fn paused_for_the_day(wait: std::time::Duration) -> String {
 pub fn sent_to(name: &str, destination: &str) -> String {
     format!(
         "What changes in @{}'s lists is sent to {}.",
-        printable(snob_engine::engine::target::clean(name)),
-        snob_engine::watch::webhook::shown(destination)
+        printable(snob_engine::actions::lists::target::clean(name)),
+        snob_engine::automation::watch::webhook::shown(destination)
     )
 }
 
@@ -355,17 +356,17 @@ pub const LIMITED_ADVICE: &str = "Instagram said it shows only part of this list
      list.";
 
 /// [`why_incomplete`] of a walk's outcome: Instagram's limit when a page
-/// said it ([`snob_engine::engine::ListOutcome::limited`]).
-pub fn why_short(outcome: &snob_engine::engine::ListOutcome) -> Option<&'static str> {
+/// said it ([`snob_engine::actions::lists::ListOutcome::limited`]).
+pub fn why_short(outcome: &snob_engine::actions::lists::ListOutcome) -> Option<&'static str> {
     match outcome.limited {
-        Some(_) => Some(snob_engine::sentences::LIMITED_BY_INSTAGRAM),
+        Some(_) => Some(snob_engine::runtime::sentences::LIMITED_BY_INSTAGRAM),
         None => why_incomplete(outcome.reason),
     }
 }
 
 /// [`try_again_advice`] of a walk's outcome, [`LIMITED_ADVICE`] when
 /// Instagram said it shows only part of the list.
-pub fn advice_of(outcome: &snob_engine::engine::ListOutcome) -> &'static str {
+pub fn advice_of(outcome: &snob_engine::actions::lists::ListOutcome) -> &'static str {
     match outcome.limited {
         Some(_) => LIMITED_ADVICE,
         None => try_again_advice(outcome.reason, outcome.resumable),
@@ -498,9 +499,9 @@ mod tests {
     use super::*;
     use snob_core::Pk;
     use snob_core::{Epoch, EpochMs};
-    use snob_engine::app::Held;
-    use snob_engine::engine::{ListOutcome, Provenance};
-    use snob_engine::sentences::{
+    use snob_engine::actions::lists::{ListOutcome, Provenance};
+    use snob_engine::runtime::app::Held;
+    use snob_engine::runtime::sentences::{
         Blocked, refuse_cooldown_mid_walk, refuse_different_moments, refuse_in_cooldown,
         refuse_nothing_stored, what_instagram_said,
     };
@@ -568,7 +569,7 @@ mod tests {
     #[test]
     fn a_refusal_by_the_write_cap_says_when_it_frees_in_its_json() {
         let free_at = EpochMs::new(1_700_000_000_500);
-        let refused = snob_engine::mcp_acts::write_cap_reached(10, free_at);
+        let refused = snob_engine::runtime::mcp_acts::write_cap_reached(10, free_at);
         let json = error_json_for(&refused, None);
         assert_eq!(
             json["error"]["retry_at"],
@@ -583,7 +584,7 @@ mod tests {
     /// told apart by its reason.
     #[test]
     fn a_wait_past_the_limit_has_a_reason_of_its_own() {
-        let error = anyhow::Error::new(snob_ig::error::IgError::WaitTooLong {
+        let error = anyhow::Error::new(IgError::WaitTooLong {
             wait: std::time::Duration::from_secs(900),
             limit: std::time::Duration::from_secs(300),
         });
@@ -757,7 +758,7 @@ mod tests {
     #[test]
     fn a_failure_in_json_carries_the_code_the_hint_and_the_address() {
         let hostile = "gh\u{1b}[2K";
-        let error: anyhow::Error = anyhow::Error::new(snob_ig::error::IgError::Challenge {
+        let error: anyhow::Error = anyhow::Error::new(IgError::Challenge {
             url: Some("https://www.instagram.com/challenge/".into()),
         })
         .context(format!("could not read @{hostile}'s followers list"));
@@ -822,7 +823,7 @@ mod tests {
         assert!(hint_of(&error).unwrap().contains("starts over"));
 
         assert_eq!(
-            snob_engine::exit::from_chain(&error),
+            snob_engine::runtime::exit::from_chain(&error),
             Some(ExitCode::RateLimited)
         );
     }
@@ -839,7 +840,7 @@ mod tests {
             // the reason — which is `ListOutcome::exit_code`'s fallback.
             let error = refuse_incomplete(ListKind::Following, &stopped(reason, None), "whatever");
             assert_eq!(
-                snob_engine::exit::from_chain(&error),
+                snob_engine::runtime::exit::from_chain(&error),
                 Some(expected),
                 "{reason:?}"
             );
@@ -857,7 +858,7 @@ mod tests {
             "whatever",
         );
         assert_eq!(
-            snob_engine::exit::from_chain(&error),
+            snob_engine::runtime::exit::from_chain(&error),
             Some(ExitCode::Challenge)
         );
     }
@@ -913,7 +914,7 @@ mod tests {
         );
         assert!(hint_of(&throttled).unwrap().contains("cooldown lifts"));
         assert_eq!(
-            snob_engine::exit::from_chain(&throttled),
+            snob_engine::runtime::exit::from_chain(&throttled),
             Some(ExitCode::RateLimited)
         );
 
@@ -927,7 +928,7 @@ mod tests {
         assert!(hint.contains("--offline"), "{hint}");
         assert!(!hint.contains("cooldown"), "{hint}");
         assert_eq!(
-            snob_engine::exit::from_chain(&asked_for),
+            snob_engine::runtime::exit::from_chain(&asked_for),
             Some(ExitCode::Error)
         );
         // A reason of its own, so an agent, whose server passed the flag, is
@@ -957,7 +958,7 @@ mod tests {
         assert!(!hint.contains("--offline"), "{hint}");
         assert!(!hint.contains("cooldown"), "{hint}");
         assert_eq!(
-            snob_engine::exit::from_chain(&nobody_could_check),
+            snob_engine::runtime::exit::from_chain(&nobody_could_check),
             Some(ExitCode::Error)
         );
 
@@ -983,7 +984,7 @@ mod tests {
             assert!(text.contains(expected), "{text}");
             assert!(text.contains("in cooldown until"), "{text}");
             assert_eq!(
-                snob_engine::exit::from_chain(&error),
+                snob_engine::runtime::exit::from_chain(&error),
                 Some(ExitCode::RateLimited)
             );
         }
@@ -1138,8 +1139,6 @@ third",
     /// the JSON shape, and the two places that print an `IgError` as one line.
     #[test]
     fn the_advice_an_ig_error_carried_still_reaches_the_reader() {
-        use snob_ig::error::IgError;
-
         for (error, advice) in [
             (IgError::SessionExpired, "run \"snob login\" again"),
             (IgError::SignedOutHere, "run \"snob login\""),
@@ -1181,7 +1180,7 @@ third",
     #[test]
     fn a_cooldown_from_the_client_says_when_it_lifts() {
         let until_ms = EpochMs::new(1_700_000_000_000);
-        let error = anyhow::Error::new(snob_ig::error::IgError::InCooldown { until_ms });
+        let error = anyhow::Error::new(IgError::InCooldown { until_ms });
 
         let out = rendered(&error);
         assert!(out.contains("hint:"), "{out}");
@@ -1198,8 +1197,7 @@ third",
     /// answers to that is worse than either of them alone.
     #[test]
     fn a_failure_carries_one_piece_of_advice() {
-        let from_the_client: anyhow::Error =
-            anyhow::Error::new(snob_ig::error::IgError::SessionExpired);
+        let from_the_client: anyhow::Error = anyhow::Error::new(IgError::SessionExpired);
         assert_eq!(rendered(&from_the_client).matches("hint:").count(), 1);
 
         // A command's own advice is the one that shows, and the client's is

@@ -1,10 +1,10 @@
 //! The session the browser kept current, written back where it is stored.
 
+use crate::store::paths::AppPaths;
+use crate::store::secrets::SecretStore;
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::login::BrowserCookies;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
 
 use super::profile::ProfileMark;
 

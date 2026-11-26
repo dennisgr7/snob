@@ -55,7 +55,7 @@ pub fn hold(path: &Path) -> Result<Held> {
         .into());
     }
     let lock_path = path.with_file_name(LOCK);
-    let lock = snob_store::paths::try_lock_file(&lock_path)
+    let lock = snob_engine::runtime::fs_security::try_lock_file(&lock_path)
         .with_context(|| format!("could not open {}", lock_path.display()))?;
     let Some(lock) = lock else {
         return Err(ExitError::new(

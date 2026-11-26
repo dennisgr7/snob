@@ -262,7 +262,7 @@ impl Armed {
     /// The state, whether or not a thread panicked holding it: the guard is
     /// fed by a browser and never panics.
     fn lock(&self) -> std::sync::MutexGuard<'_, Held> {
-        crate::system::sync::lock(&self.0)
+        crate::platform::system::sync::lock(&self.0)
     }
 }
 

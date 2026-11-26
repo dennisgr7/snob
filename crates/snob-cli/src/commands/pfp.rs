@@ -1,14 +1,16 @@
 //! `snob pfp`: saves an account's profile picture at the best size Instagram serves over the web
-//! (`snob_engine::profile::picture`).
+//! (`snob_engine::actions::profile::picture`).
 
 use anyhow::Result;
 use snob_core::model::printable;
-use snob_engine::app::{App, Viewer};
-use snob_engine::engine::target;
-use snob_engine::exit::ExitCode;
-pub use snob_engine::profile::{Picture, Source, picture_named as fetch};
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::actions::lists::target;
+use snob_engine::actions::media;
+pub use snob_engine::actions::profile::{Picture, Source, picture_named as fetch};
+use snob_engine::platform::files;
+use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
 
 use crate::cli::PfpArgs;
 use crate::commands::common::{self, Switched};
@@ -20,7 +22,7 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
     let browses = args.browses(crate::ui::a_human_would_watch_the_listing_scroll_by());
     // `-o -` on a terminal is refused before the profile is read and the
     // picture fetched, not after.
-    snob_engine::files::stdout_download_ahead(args.output.as_deref(), Some(1))?;
+    files::stdout_download_ahead(args.output.as_deref(), Some(1))?;
     if args.json {
         common::refuse_json_to_stdout(args.output.as_deref())?;
     }
@@ -59,16 +61,14 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
 
     match args.output {
         // `-o -`: standard output, said, and refused on a terminal.
-        Some(path) if snob_engine::files::is_stdout(&path) => {
-            snob_engine::files::one_file_to_stdout(1)?;
+        Some(path) if files::is_stdout(&path) => {
+            files::one_file_to_stdout(1)?;
             output::write_rendered(&rendered, None)?;
         }
         // A directory that is there already: the picture goes into it under the
         // name it would get in the working directory, never replacing one.
         Some(dir) if dir.is_dir() => {
-            let path = dir.join(snob_engine::files::default_path(
-                &dir, &username, extension,
-            )?);
+            let path = dir.join(files::default_path(&dir, &username, extension)?);
             output::write_new(&rendered, &path)?;
         }
         // The user named it, so replacing what is there is their call.
@@ -77,8 +77,7 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
         // it gets a name of its own — created exclusively, because that name
         // came off a server rather than out of anybody's keyboard.
         None if output::Presentation::detect(None).interactive => {
-            let path =
-                snob_engine::files::default_path(std::path::Path::new("."), &username, extension)?;
+            let path = files::default_path(std::path::Path::new("."), &username, extension)?;
             output::write_new(&rendered, &path)?;
         }
         None => output::write_rendered(&rendered, None)?,
@@ -98,7 +97,7 @@ fn tell(picture: &Picture, directory: Option<&std::path::Path>, embed: bool) -> 
 }
 
 /// The document `--json` prints: `pictures` holds the picture itself only
-/// with `embed` ([`snob_engine::media::picture_entry`]).
+/// with `embed` ([`snob_engine::actions::media::picture_entry`]).
 fn document(picture: &Picture, saved: Option<serde_json::Value>, embed: bool) -> serde_json::Value {
     let (width, height) = match &picture.source {
         Source::FullSize { size: Some((w, h)) } => (Some(*w), Some(*h)),
@@ -113,8 +112,7 @@ fn document(picture: &Picture, saved: Option<serde_json::Value>, embed: bool) ->
         "saved": saved,
     });
     if embed {
-        document["pictures"] =
-            serde_json::json!([snob_engine::media::picture_entry(1, &picture.bytes)]);
+        document["pictures"] = serde_json::json!([media::picture_entry(1, &picture.bytes)]);
     }
     document
 }
@@ -131,12 +129,12 @@ fn save_named(picture: &Picture, dir: &std::path::Path) -> Result<serde_json::Va
     let stem = format!(
         "{}-{}",
         printable(&picture.username),
-        snob_engine::media::short_digest(&picture.bytes)
+        media::short_digest(&picture.bytes)
     );
     let name = format!("{stem}.{}", picture.extension());
     let already = directory.join(&name).is_file();
     if !already {
-        let name = snob_engine::files::default_path(&directory, &stem, picture.extension())?;
+        let name = files::default_path(&directory, &stem, picture.extension())?;
         output::write_new(
             &Rendered::Bytes(picture.bytes.clone()),
             &directory.join(name),
@@ -251,8 +249,8 @@ fn announce(source: &Source) {
 mod tests {
     use snob_core::budget::{RateBudget, RateBudgetError};
     use snob_core::session::{Session, SessionOrigin};
-    use snob_ig::client::IgClient;
-    use snob_ig::pace::Pacer;
+    use snob_engine::runtime::ig::IgClient;
+    use snob_engine::runtime::pace::Pacer;
     use url::Url;
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};

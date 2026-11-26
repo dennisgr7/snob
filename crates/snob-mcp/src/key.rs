@@ -18,7 +18,7 @@ use std::io::IsTerminal;
 use anyhow::Result;
 use base64::Engine as _;
 use snob_core::secret::Secret;
-use snob_store::secrets::{Kind, SecretStore, Stored};
+use snob_engine::runtime::secrets::{Kind, SecretStore, Stored};
 use zeroize::Zeroize as _;
 
 use crate::args::{McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs};

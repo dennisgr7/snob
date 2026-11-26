@@ -5,12 +5,15 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use snob_core::EpochMs;
 use snob_core::model::{ListKind, printable};
-use snob_engine::exit::ExitCode;
-use snob_engine::status::{Answered, Snapshot, Status};
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::secrets::SecretStore;
-use snob_store::store::mcp_acts;
-use snob_store::store::rate_budget::BucketState;
+use snob_engine::automation::jobs::show;
+use snob_engine::runtime::app::Held;
+use snob_engine::runtime::budget::BucketState;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::mcp_acts::{self, Via};
+use snob_engine::runtime::paths::{AccountPaths, AppPaths};
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
+use snob_engine::runtime::status::{self, Answered, Snapshot, Status};
 
 use crate::cli::StatusArgs;
 use crate::report;
@@ -26,7 +29,7 @@ pub fn run(
     sandboxed: bool,
 ) -> Result<ExitCode> {
     let viewer = crate::front::acting_as().map(|viewer| viewer.json());
-    let status = snob_engine::status::read(
+    let status = status::read(
         secrets,
         paths,
         account.as_ref(),
@@ -271,11 +274,7 @@ fn format_json(snapshot: &Snapshot) -> Value {
             .jobs
             .iter()
             .map(|seen| {
-                let record = snob_engine::jobs::show::record(
-                    seen,
-                    snapshot.now.get(),
-                    crate::jobs::argv::walk_of,
-                );
+                let record = show::record(seen, snapshot.now.get(), crate::jobs::argv::walk_of);
                 let mut kept = serde_json::Map::new();
                 for key in [
                     "job_id",
@@ -306,7 +305,7 @@ fn format_text(snapshot: &Snapshot) -> String {
             None => s.ds_user_id.to_string(),
         };
         let checked = match s.validated_at {
-            Some(at) => format!("last checked {}", snob_engine::sentences::stored_on(at)),
+            Some(at) => format!("last checked {}", sentences::stored_on(at)),
             None => "never checked".to_string(),
         };
         blocks.push(vec![
@@ -394,7 +393,7 @@ fn format_text(snapshot: &Snapshot) -> String {
         let mut lines = vec!["Cooldown".to_string()];
         match snapshot.held {
             Some(until) => {
-                let said = snob_engine::sentences::held_until(&snob_engine::app::Held {
+                let said = sentences::held_until(&Held {
                     until_ms: until,
                     braked: snapshot.braked.clone(),
                 });
@@ -408,14 +407,14 @@ fn format_text(snapshot: &Snapshot) -> String {
                 &format!(
                     "{} on {}, strike {}",
                     printable(&last.reason),
-                    snob_engine::sentences::stored_on(last.set_at.to_epoch()),
+                    sentences::stored_on(last.set_at.to_epoch()),
                     last.strikes
                 ),
             ));
             if snapshot.now < last.escalates_until() {
                 lines.push(format!(
                     "  Another push-back before {} would be longer",
-                    snob_engine::sentences::stored_on(last.escalates_until().to_epoch())
+                    sentences::stored_on(last.escalates_until().to_epoch())
                 ));
             }
         }
@@ -433,16 +432,13 @@ fn format_text(snapshot: &Snapshot) -> String {
                     "{} stored {}",
                     s.member_count,
                     s.taken_at
-                        .map_or("earlier".to_string(), snob_engine::sentences::stored_on)
+                        .map_or("earlier".to_string(), sentences::stored_on)
                 ),
                 None => "none stored".to_string(),
             };
             let counter = match (list.counter, list.polled_at) {
                 (Some(n), Some(at)) => {
-                    format!(
-                        "; the counter said {n} {}",
-                        snob_engine::sentences::stored_on(at)
-                    )
+                    format!("; the counter said {n} {}", sentences::stored_on(at))
                 }
                 _ => String::new(),
             };
@@ -464,8 +460,8 @@ fn format_text(snapshot: &Snapshot) -> String {
             let outcome = run.outcome.as_ref().map_or("unfinished", |o| o.as_str());
             lines.push(format!(
                 "  {}  {outcome} {}, {} requests, {} changes",
-                snob_engine::sentences::label(run.account_pk, name.as_deref()),
-                snob_engine::sentences::stored_on(run.started_at),
+                sentences::label(run.account_pk, name.as_deref()),
+                sentences::stored_on(run.started_at),
                 run.requests,
                 run.changes
             ));
@@ -485,7 +481,7 @@ fn format_text(snapshot: &Snapshot) -> String {
         for act in &snapshot.acts {
             lines.push(format!(
                 "  {}  {}",
-                snob_engine::sentences::stored_on(act.at.to_epoch()),
+                sentences::stored_on(act.at.to_epoch()),
                 told_yes(act)
             ));
         }
@@ -499,7 +495,7 @@ fn format_text(snapshot: &Snapshot) -> String {
         for seen in &snapshot.jobs {
             lines.push(format!(
                 "  {}",
-                snob_engine::jobs::show::line(seen, snapshot.now.get(), crate::jobs::argv::walk_of)
+                show::line(seen, snapshot.now.get(), crate::jobs::argv::walk_of)
             ));
         }
         blocks.push(lines);
@@ -544,7 +540,7 @@ fn answers_text(answered: &Answered) -> Vec<String> {
             &format!(
                 "{} {}",
                 printable(load),
-                snob_engine::sentences::stored_on(at.to_epoch())
+                sentences::stored_on(at.to_epoch())
             ),
         ));
     }
@@ -575,7 +571,7 @@ fn when(now: EpochMs, at: EpochMs) -> String {
     if at <= now {
         "now".to_string()
     } else {
-        snob_engine::sentences::stored_on(at.to_epoch_not_before())
+        sentences::stored_on(at.to_epoch_not_before())
     }
 }
 
@@ -592,7 +588,6 @@ fn told_yes(act: &mcp_acts::Act) -> String {
         (list, Some(who), None) => format!("read {who}'s {}", printable(list)),
         (list, None, None) => format!("read your {}", printable(list)),
     };
-    use snob_store::store::mcp_acts::Via;
     let how = match Via::parse(&act.via) {
         Some(Via::Form | Via::Elicitation) => "yes given in a form".to_string(),
         Some(Via::Chat) => "yes given in the chat".to_string(),
@@ -616,12 +611,11 @@ fn reel_of(act: &mcp_acts::Act) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::cli::StatusSections;
-    use snob_core::Epoch;
-    use snob_engine::status::{StoredList, slowing};
-    use snob_store::store::Store;
-    use snob_store::store::answers::AnswersDay;
-    use snob_store::store::rate_budget::{self, BudgetState};
-    use snob_store::store::{snapshots, watch as watch_store};
+    use snob_core::{Epoch, Pk};
+    use snob_engine::actions::history::Snapshot as ListSnapshot;
+    use snob_engine::fixtures::WatchRun;
+    use snob_engine::runtime::budget::{AnswersDay, BudgetState};
+    use snob_engine::runtime::status::{StoredList, slowing};
 
     fn args(flags: &[&str]) -> StatusArgs {
         use clap::Parser;
@@ -640,8 +634,12 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let store = Store::in_memory().unwrap();
-        let budget = rate_budget::state(store.conn(), None, now).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let budget = snob_engine::runtime::budget::state_of(
+            &AppPaths::rooted_at(tmp.path()).account(Pk::new(42)),
+            now,
+        )
+        .unwrap();
         Snapshot {
             sections,
             session,
@@ -799,9 +797,9 @@ mod tests {
         use snob_core::Pk;
         use snob_core::budget::{Brake, Via};
         use snob_core::watch::{RecordedOutcome, RunOutcome};
-        use snob_engine::jobs::{Detached, Job, Seen, State, Status as JobStatus};
-        use snob_store::paths::JobId;
-        use snob_store::store::rate_budget::CooldownRecord;
+        use snob_engine::automation::jobs::{Detached, Job, Seen, State, Status as JobStatus};
+        use snob_engine::runtime::budget::CooldownRecord;
+        use snob_engine::runtime::paths::JobId;
         use std::time::Duration;
 
         let now = EpochMs::new(1_773_576_000_000);
@@ -860,7 +858,7 @@ mod tests {
         };
         let lists = vec![StoredList {
             kind: ListKind::Followers,
-            latest: Some(snapshots::Snapshot {
+            latest: Some(ListSnapshot {
                 id: 1,
                 account_pk: Pk::new(42),
                 kind: ListKind::Followers,
@@ -875,7 +873,7 @@ mod tests {
             polled_at: Some(Epoch::new(1_773_575_000)),
         }];
         let runs = vec![(
-            watch_store::Run {
+            WatchRun {
                 account_pk: Pk::new(7),
                 started_at: Epoch::new(1_773_572_000),
                 finished_at: Some(Epoch::new(1_773_572_020)),

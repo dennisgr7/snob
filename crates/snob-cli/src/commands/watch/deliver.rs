@@ -3,12 +3,14 @@
 //! **No request to Instagram, and no session.**
 
 use anyhow::Result;
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::watch::delivery::delivery_from;
-use snob_engine::watch::run::{drain_all, owed_all, settle_all};
-use snob_store::config;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::automation::watch::delivery::delivery_from;
+use snob_engine::automation::watch::run::{drain_all, owed_all, settle_all};
+use snob_engine::automation::watch::webhook;
+use snob_engine::platform::system::interrupt;
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::watch_config;
 
 use crate::cli::WatchDeliverArgs;
 use crate::ui;
@@ -30,7 +32,7 @@ pub(super) async fn deliver(
         );
     }
 
-    let configured = config::load(paths)?;
+    let configured = watch_config::load(paths)?;
     let Some(delivery) = delivery_from(
         &webhook_given(&args.delivery),
         configured.as_ref(),
@@ -44,9 +46,9 @@ pub(super) async fn deliver(
         .with_hint("\"snob watch setup\" configures one, or pass --webhook <url>")
         .into());
     };
-    let shown = snob_engine::watch::webhook::shown(&delivery.destination);
+    let shown = webhook::shown(&delivery.destination);
 
-    let cancel = snob_engine::system::interrupt::install();
+    let cancel = interrupt::install();
     let tried = drain_all(paths, &cancel, &delivery, true).await;
 
     let left = owed_all(paths, &delivery.destination);

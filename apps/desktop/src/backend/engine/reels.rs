@@ -15,16 +15,16 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use snob_core::{Epoch, Pk};
-use snob_engine::ffmpeg::Ffmpeg;
-use snob_engine::ffmpeg::play::{FrameRate, Source, When};
-use snob_engine::like::{self, Heart};
-use snob_engine::log;
+use snob_engine::actions::writes::like::{self, Heart};
+use snob_engine::platform::ffmpeg::play::{FrameRate, Source, When};
+use snob_engine::platform::ffmpeg::{self, Ffmpeg};
+use snob_engine::platform::log;
 use snob_engine::reels::comments::{Comments, ReelComment, Thread};
 use snob_engine::reels::{Feed, Reel, ShownReel, fetch, save};
-use snob_ig::pace::CancelToken;
-use snob_ig::shortcode::{CommentPk, MediaPk};
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::runtime::CancelToken;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::shortcode::{CommentPk, MediaPk};
 
 use super::{in_use, opened, unread};
 use crate::backend::reels::{
@@ -378,10 +378,10 @@ impl Reels for EngineReels {
             return Ok(());
         }
         #[cfg(feature = "testing")]
-        if self.still_reels && std::env::var_os(snob_engine::ffmpeg::ENV).is_none() {
+        if self.still_reels && std::env::var_os(ffmpeg::ENV).is_none() {
             return Ok(());
         }
-        Err(snob_engine::ffmpeg::install_command().to_string())
+        Err(ffmpeg::install_command().to_string())
     }
 
     fn opener(&self) -> Arc<dyn MediaOpener> {
@@ -669,7 +669,7 @@ impl Reels for EngineReels {
             let Some(shown) = v.shown.get(&id.get()).cloned() else {
                 return crate::backend::answered(Ok(()));
             };
-            let ig_start = snob_ig::web::PlayStart {
+            let ig_start = snob_engine::reels::PlayStart {
                 muted: start.muted,
                 start_ms: start.start_ms,
                 played_ms: start.played_ms,
@@ -903,7 +903,7 @@ impl Reels for EngineReels {
         self.runtime.run(move || async move {
             let Some(ffmpeg) = Ffmpeg::find(None) else {
                 return Err(ReelsError::NoFfmpeg {
-                    command: snob_engine::ffmpeg::install_command().to_string(),
+                    command: ffmpeg::install_command().to_string(),
                 });
             };
             let (cancel, reel, from) = {

@@ -3,11 +3,12 @@
 
 use anyhow::Result;
 use snob_core::Pk;
-use snob_engine::account::{AccountRow, list_accounts, use_account};
-use snob_engine::app::Viewer;
-use snob_engine::exit::ExitCode;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::runtime::account::{AccountRow, list_accounts, use_account};
+use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
 
 use crate::cli::{AccountCommand, AccountListArgs, AccountUseArgs};
 use crate::ui;
@@ -99,14 +100,14 @@ fn table(rows: &[AccountRow]) -> String {
         .iter()
         .map(|row| {
             [
-                snob_engine::sentences::label(
+                sentences::label(
                     row.pk,
                     Some(row.username.as_str()).filter(|name| !name.is_empty()),
                 ),
                 row.pk.to_string(),
                 row.session.unwrap_or("no session").to_string(),
                 row.last_used
-                    .map_or_else(|| "never".to_string(), snob_engine::sentences::dated),
+                    .map_or_else(|| "never".to_string(), sentences::dated),
             ]
         })
         .collect();

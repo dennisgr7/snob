@@ -1,15 +1,15 @@
 //! CLI JSON adapters and contract snapshot test for `watch::wire`.
 
-use snob_engine::app::Viewer;
-use snob_engine::watch::check::CheckReport;
+use snob_engine::automation::watch::check::CheckReport;
+use snob_engine::runtime::app::Viewer;
 
-pub(super) use snob_engine::watch::wire::{
+pub(super) use snob_engine::automation::watch::wire::{
     deliver_json, failed_tick_json, json_line, status_json, stored_json, tick_json,
 };
 
 /// `viewer` is the account the check was run as, when one was chosen.
 pub(super) fn check_json(report: &CheckReport, viewer: Option<&Viewer>) -> serde_json::Value {
-    snob_engine::watch::wire::check_json(report, viewer, super::say::problem_line)
+    snob_engine::automation::watch::wire::check_json(report, viewer, super::say::problem_line)
 }
 
 #[cfg(test)]
@@ -18,9 +18,10 @@ mod tests {
     use snob_core::model::{ListKind, User};
     use snob_core::watch::{Basis, ListDiff, Rename};
     use snob_core::{Epoch, Pk};
-    use snob_engine::watch::posts::SavedPost;
-    use snob_engine::watch::wire::payload;
-    use snob_engine::watch::{RunTiming, Skipped, TickReport};
+    use snob_engine::actions::lists::Provenance;
+    use snob_engine::automation::watch::posts::SavedPost;
+    use snob_engine::automation::watch::wire::payload;
+    use snob_engine::automation::watch::{RunTiming, Skipped, TickList, TickPosts, TickReport};
 
     #[test]
     fn a_populated_watch_payload_serializes_to_the_contract_shape() {
@@ -83,18 +84,16 @@ mod tests {
 
         let mut tick = TickReport::for_test(report, 14, Epoch::new(1_700_000_000));
         tick.lists = vec![
-            snob_engine::watch::TickList {
+            TickList {
                 kind: ListKind::Followers,
                 skipped: None,
             },
-            snob_engine::watch::TickList {
+            TickList {
                 kind: ListKind::Following,
-                skipped: Some(Skipped::NobodyLooked(
-                    snob_engine::engine::Provenance::Cooldown,
-                )),
+                skipped: Some(Skipped::NobodyLooked(Provenance::Cooldown)),
             },
         ];
-        tick.posts = Some(snob_engine::watch::TickPosts { skipped: None });
+        tick.posts = Some(TickPosts { skipped: None });
         tick.timing = Some(RunTiming {
             due_at: Some(Epoch::new(1_699_999_800)),
             began_at: Epoch::new(1_699_999_900),

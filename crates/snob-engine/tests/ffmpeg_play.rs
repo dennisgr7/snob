@@ -12,8 +12,11 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use snob_engine::ffmpeg::Ffmpeg;
-use snob_engine::ffmpeg::play::{Audio, CHANNELS, FrameRate, Layout, Source, Video, When};
+use snob_engine::platform::ffmpeg::Ffmpeg;
+use snob_engine::platform::ffmpeg::play::{
+    Audio, CHANNELS, FrameRate, Layout, Source, Video, When,
+};
+use snob_engine::platform::system;
 
 /// What the app's player is measured to need: every process gone within
 /// 1.5 s of the app or its pipe (2026-11-22); more here for a loaded runner.
@@ -398,7 +401,7 @@ fn a_player_killed_leaves_no_ffmpeg() {
 }
 
 /// A long-lived program started as a browser is, through the protocol's pipe.
-fn a_browser() -> snob_engine::system::pipe::BrowserProcess {
+fn a_browser() -> system::pipe::BrowserProcess {
     let (program, args): (PathBuf, Vec<String>) = if cfg!(windows) {
         let shell = std::env::var_os("ComSpec")
             .map(PathBuf::from)
@@ -410,7 +413,7 @@ fn a_browser() -> snob_engine::system::pipe::BrowserProcess {
             vec!["-c".into(), "sleep 60".into()],
         )
     };
-    snob_engine::system::pipe::spawn(&program, &args).unwrap().0
+    system::pipe::spawn(&program, &args).unwrap().0
 }
 
 /// Browsers started on another thread while pairs start: every frame pipe

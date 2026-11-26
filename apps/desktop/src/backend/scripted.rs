@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
-use snob_ig::pace::CancelToken;
+use snob_engine::runtime::CancelToken;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::{
@@ -524,11 +524,15 @@ impl Script<'_> {
     /// a thousand times what is kept, half of it free. Clearing the cache
     /// empties its kind and the accounts' cache; forgetting empties their
     /// history too.
-    pub fn storage(&mut self, kinds: &[(snob_engine::storage::Kind, u64)], each: u64) -> &mut Self {
-        let size = |bytes: u64| snob_store::disk::Size { bytes, files: 1 };
+    pub fn storage(
+        &mut self,
+        kinds: &[(snob_engine::runtime::storage::Kind, u64)],
+        each: u64,
+    ) -> &mut Self {
+        let size = |bytes: u64| snob_engine::runtime::disk::Size { bytes, files: 1 };
         let kept: u64 = kinds.iter().map(|(_, bytes)| bytes).sum();
         self.0.storage = Storage {
-            disk: Some(snob_store::disk::Volume {
+            disk: Some(snob_engine::runtime::disk::Volume {
                 total: kept * 1000,
                 free: kept * 500,
             }),
@@ -554,7 +558,7 @@ impl Script<'_> {
 
     /// An account no longer signed in whose files are still here.
     pub fn left_behind(&mut self, pk: u64, username: &str, each: u64) -> &mut Self {
-        let size = |bytes: u64| snob_store::disk::Size { bytes, files: 1 };
+        let size = |bytes: u64| snob_engine::runtime::disk::Size { bytes, files: 1 };
         self.0.storage.accounts.push(AccountStorage {
             pk: pk.into(),
             username: Some(username.to_string()),
@@ -1254,7 +1258,7 @@ impl Backend for Scripted {
 
     fn clear_cache(&self, only: Option<Pk>) -> Answer<Cleared> {
         self.answer(Asked::ClearCache(only), move |state| {
-            let mut freed = snob_store::disk::Size::default();
+            let mut freed = snob_engine::runtime::disk::Size::default();
             for account in &mut state.storage.accounts {
                 if only.is_none_or(|pk| pk == account.pk) {
                     freed += std::mem::take(&mut account.cache);
@@ -1291,9 +1295,9 @@ impl Backend for Scripted {
             for (kind, size) in &mut state.storage.kinds {
                 if matches!(
                     kind,
-                    snob_engine::storage::Kind::Databases
-                        | snob_engine::storage::Kind::Jobs
-                        | snob_engine::storage::Kind::Cache
+                    snob_engine::runtime::storage::Kind::Databases
+                        | snob_engine::runtime::storage::Kind::Jobs
+                        | snob_engine::runtime::storage::Kind::Cache
                 ) {
                     size.bytes = size.bytes.saturating_sub(forgotten.freed.bytes);
                 }
@@ -1816,7 +1820,7 @@ fn scripted_name(pk: Pk, accounts: &[Account]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snob_engine::login::Failure;
+    use snob_engine::runtime::login::Failure;
 
     #[test]
     fn it_answers_what_it_was_told_to_and_remembers_what_it_was_asked() {

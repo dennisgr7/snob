@@ -3,14 +3,15 @@
 //! Checked end to end because what matters is *when* it happens: before any
 //! walk, so no request is spent on lists Instagram would never serve.
 
+use std::path::Path;
+
 use snob_core::Pk;
 use snob_core::model::ListKind;
-use snob_store::store::Store;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use snob_cli::cli::ListArgs;
-use snob_engine::engine::{self, ListOutcome};
+use snob_engine::actions::lists::{self as engine, ListOutcome};
 
 mod common;
 use common::requests;
@@ -43,10 +44,10 @@ async fn mount_list(server: &MockServer, pk: Pk) {
 
 async fn execute_with(
     server: &MockServer,
-    db: Store,
+    root: &Path,
     args: &ListArgs,
 ) -> anyhow::Result<(Vec<snob_core::model::User>, ListOutcome)> {
-    let mut app = common::app(server, db);
+    let mut app = common::app(server, root);
     engine::list(
         &mut app,
         &engine::ListQuery::from(args),
@@ -59,8 +60,7 @@ async fn execute(
     server: &MockServer,
 ) -> anyhow::Result<(Vec<snob_core::model::User>, ListOutcome)> {
     let tmp = tempfile::tempdir().unwrap();
-    let db = Store::open_at(&tmp.path().join("test.db")).unwrap();
-    execute_with(server, db, &args()).await
+    execute_with(server, tmp.path(), &args()).await
 }
 
 #[tokio::test]
@@ -137,7 +137,6 @@ async fn a_private_account_you_follow_is_walked() {
 #[tokio::test]
 async fn with_cache_the_stored_snapshot_is_still_served() {
     let tmp = tempfile::tempdir().unwrap();
-    let db = || Store::open_at(&tmp.path().join("test.db")).unwrap();
 
     // Seed the snapshot while the account was public.
     let public = MockServer::start().await;
@@ -147,7 +146,7 @@ async fn with_cache_the_stored_snapshot_is_still_served() {
     )
     .await;
     mount_list(&public, Pk::new(99)).await;
-    execute_with(&public, db(), &args()).await.unwrap();
+    execute_with(&public, tmp.path(), &args()).await.unwrap();
 
     // Now the account is private and unfollowed, and only stored data is
     // asked for.
@@ -159,7 +158,7 @@ async fn with_cache_the_stored_snapshot_is_still_served() {
     .await;
     let mut cached = args();
     cached.walk.offline = true;
-    let (found, outcome) = execute_with(&private, db(), &cached).await.unwrap();
+    let (found, outcome) = execute_with(&private, tmp.path(), &cached).await.unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(outcome.requests, 0);
 }

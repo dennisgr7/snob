@@ -4,11 +4,11 @@ use anyhow::Result;
 use snob_core::filters::Filter;
 use snob_core::model::{ListKind, User};
 use snob_core::sets::Crossing;
-use snob_engine::app::{App, Viewer};
-use snob_engine::engine::{self, ListOutcome};
-use snob_engine::exit::ExitCode;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::actions::lists::{self as engine, ListOutcome};
+use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
 
 use crate::cli::ListArgs;
 use crate::commands::common;
@@ -357,6 +357,7 @@ mod tests {
     use super::*;
     use snob_core::Epoch;
     use snob_core::model::StopReason;
+    use snob_engine::runtime::sentences;
 
     fn outcome(reason: StopReason) -> ListOutcome {
         ListOutcome::for_test(engine::Provenance::Walked, reason)
@@ -392,7 +393,7 @@ mod tests {
         );
 
         assert!(
-            line.contains(&snob_engine::sentences::stored_on(older)),
+            line.contains(&sentences::stored_on(older)),
             "a crossing is only as recent as its staler half: {line}"
         );
         assert!(

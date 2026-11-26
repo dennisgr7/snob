@@ -38,7 +38,7 @@ use ratatui::layout::{Constraint, Rect};
 use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph};
-use snob_engine::media::Kind;
+use snob_engine::actions::media::{self, Kind};
 
 use crate::ui::browser::input::{self, Raw};
 use crate::ui::graphics;
@@ -50,7 +50,7 @@ use crate::ui::tui::{self, Tui};
 pub const AVAILABLE: bool = cfg!(feature = "preview");
 
 /// The most bytes of a file that are decoded: the cap the CDN client puts on a
-/// picture it downloads (`snob_ig::client::cdn`, `MAX_ASSET_BYTES`).
+/// picture it downloads (`MAX_ASSET_BYTES`).
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// The most pixels a side. A bound on memory and not a claim about what
@@ -375,7 +375,7 @@ pub fn show_file(
 
 /// What the bytes are, for the sentence that says they are no JPEG.
 fn named(bytes: &[u8]) -> &'static str {
-    match snob_engine::media::extension_of(bytes) {
+    match self::media::extension_of(bytes) {
         "mp4" => "a video",
         "webp" => "a WebP",
         "png" => "a PNG",

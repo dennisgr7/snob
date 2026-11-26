@@ -44,13 +44,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use crate::store::paths::AppPaths;
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::client::page::{PageError, PushedBack, Tab};
 use snob_ig::web::{Call, Told};
-use snob_store::paths::AppPaths;
 
-use crate::system::sync::lock;
+use crate::platform::system::sync::lock;
 
 mod answer;
 mod guard;
@@ -124,7 +124,8 @@ const APP_CALLS_QUIET: Duration = Duration::from_secs(1);
 /// The most a page may hand back, measured the way it travels: as a protocol
 /// message on the pipe, where every character outside printable ASCII is six
 /// bytes (`\uXXXX`) and a quote or backslash two.
-const PAGE_WIRE_CAP: u64 = (crate::system::pipe::MAX_MESSAGE_BYTES - 2 * 1024 * 1024) as u64;
+const PAGE_WIRE_CAP: u64 =
+    (crate::platform::system::pipe::MAX_MESSAGE_BYTES - 2 * 1024 * 1024) as u64;
 
 /// The browsers of this process, once something has asked for them.
 static HEADLESS: OnceLock<Arc<Headless>> = OnceLock::new();
@@ -184,10 +185,10 @@ pub(crate) fn attended_here(attended: bool) {
 /// A mode forced from the environment, `SNOB_TEST_QOS=eco` or `normal`, for the
 /// measurement in `tests/headless.rs` that compares the two.
 #[cfg(feature = "testing")]
-fn forced_mode() -> Option<crate::system::power::qos::Mode> {
+fn forced_mode() -> Option<crate::platform::system::power::qos::Mode> {
     match std::env::var("SNOB_TEST_QOS").ok()?.as_str() {
-        "eco" => Some(crate::system::power::qos::Mode::Eco),
-        "normal" => Some(crate::system::power::qos::Mode::Normal),
+        "eco" => Some(crate::platform::system::power::qos::Mode::Eco),
+        "normal" => Some(crate::platform::system::power::qos::Mode::Normal),
         _ => None,
     }
 }
@@ -350,7 +351,7 @@ impl Headless {
     }
 
     /// What the account's browser runs as now (`power::qos`).
-    pub(crate) fn mode_of(&self, pk: Pk) -> crate::system::power::qos::Mode {
+    pub(crate) fn mode_of(&self, pk: Pk) -> crate::platform::system::power::qos::Mode {
         #[cfg(feature = "testing")]
         if let Some(forced) = forced_mode() {
             return forced;
@@ -359,7 +360,7 @@ impl Headless {
             .get(&pk)
             .copied()
             .unwrap_or_else(|| self.attended_otherwise.load(Ordering::SeqCst));
-        crate::system::power::qos::Mode::for_attention(attended)
+        crate::platform::system::power::qos::Mode::for_attention(attended)
     }
 
     /// Moves `live` to the mode the account calls for, when it is not in it
@@ -372,7 +373,7 @@ impl Headless {
             None => true,
             Some((mode, _)) if mode != wanted => true,
             Some((mode, at)) => {
-                mode == crate::system::power::qos::Mode::Eco && at.elapsed() >= MODE_AGAIN
+                mode == crate::platform::system::power::qos::Mode::Eco && at.elapsed() >= MODE_AGAIN
             }
         };
         if due {
@@ -709,13 +710,16 @@ impl Headless {
                 continue;
             }
             if !told {
-                crate::host::info(&format!(
+                crate::runtime::host::info(&format!(
                     "Another snob is using {}'s browser; waiting for it to finish (Ctrl+C to stop)",
-                    crate::sentences::label(session.ds_user_id, session.username.as_deref())
+                    crate::runtime::sentences::label(
+                        session.ds_user_id,
+                        session.username.as_deref()
+                    )
                 ));
                 told = true;
             }
-            if crate::system::interrupt::install()
+            if crate::platform::system::interrupt::install()
                 .sleep_or_cancel(PROFILE_RETRY)
                 .await
             {
@@ -770,11 +774,11 @@ fn newer_login(held_since: Option<snob_core::Epoch>, session: &Session) -> bool 
 
 #[cfg(test)]
 mod tests {
+    use crate::store::paths::AccountPaths;
     use serde_json::json;
     use snob_ig::allowlist::Operation;
     use snob_ig::model::web::RouteAnswer;
     use snob_ig::web::Ask;
-    use snob_store::paths::AccountPaths;
 
     use super::*;
 
@@ -784,7 +788,8 @@ mod tests {
     fn never_signed_out(root: &std::path::Path) -> AppPaths {
         let paths = AppPaths::rooted_at(root);
         for pk in [42, 43] {
-            snob_store::paths::create_private_dir(&paths.account(Pk::new(pk)).dir()).unwrap();
+            crate::store::fs_security::create_private_dir(&paths.account(Pk::new(pk)).dir())
+                .unwrap();
         }
         paths
     }
@@ -917,7 +922,7 @@ mod tests {
     /// one is required, as the browser tests under `tests/` do.
     fn skip(why: &str) {
         assert!(
-            !crate::system::env::flag("SNOB_TEST_REQUIRE_BROWSER"),
+            !crate::platform::system::env::flag("SNOB_TEST_REQUIRE_BROWSER"),
             "{why}, and SNOB_TEST_REQUIRE_BROWSER needs one"
         );
         eprintln!("{why}; skipping");
@@ -1105,7 +1110,7 @@ mod tests {
             .await;
         let tmp = tempfile::tempdir().unwrap();
         let (paths, headless) = two_accounts(tmp.path());
-        let secrets = snob_store::secrets::SecretStore::new(paths.clone(), true)
+        let secrets = crate::store::secrets::SecretStore::new(paths.clone(), true)
             .with_service(&format!("snob-ig-test-rotating-{}", std::process::id()));
         let sessions = [
             made("42%3Ahanded%3A1", 1_000),
@@ -1194,7 +1199,7 @@ mod tests {
     fn two_accounts(root: &std::path::Path) -> (AppPaths, Headless) {
         let paths = never_signed_out(root);
         for pk in [42, 43] {
-            snob_store::store::Store::open(&paths.account(Pk::new(pk))).unwrap();
+            crate::store::db::Store::open(&paths.account(Pk::new(pk))).unwrap();
         }
         (paths.clone(), Headless::new(paths))
     }
@@ -1202,7 +1207,7 @@ mod tests {
     /// How long the account's cooldown has left, if it has one.
     fn cooldown_left(paths: &AccountPaths) -> Option<Duration> {
         use snob_core::budget::RateBudget;
-        let budget = snob_store::store::rate_budget::SqliteRateBudget::open(paths).unwrap();
+        let budget = crate::store::db::rate_budget::SqliteRateBudget::open(paths).unwrap();
         let until = budget.cooldown().unwrap()?;
         let left = until.get() - snob_core::clock::now_ms().get();
         Some(Duration::from_millis(u64::try_from(left).unwrap_or(0)))

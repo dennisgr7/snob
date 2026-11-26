@@ -5,61 +5,66 @@
 //! `following` list, with no request spent. A unit test over two vectors would
 //! prove the intersection and miss that entirely.
 
+use std::path::Path;
 use std::time::Duration;
 
 use snob_core::Pk;
 use snob_core::model::{ListKind, StopReason, User};
-use snob_store::store::{Store, accounts, snapshots, users};
 use wiremock::MockServer;
 
-use snob_engine::app::App;
-use snob_engine::engine::people::{self, FollowedBy};
+use snob_engine::actions::lists::people::{self, FollowedBy};
+use snob_engine::fixtures::{self, OwnWriteVerb, SnapshotSeed};
+use snob_engine::runtime::app::App;
 
 mod common;
 use common::{ME, user};
 
 /// Stores a complete list for an account, the way a finished walk would.
-fn store_list(db: &mut Store, account: Pk, kind: ListKind, members: &[User]) {
-    users::upsert(
-        db.conn(),
-        &user(account.get(), &format!("account{account}")),
+fn store_list(app: &mut App, account: Pk, kind: ListKind, members: &[User]) {
+    fixtures::upsert_user(app, &user(account.get(), &format!("account{account}"))).unwrap();
+    fixtures::seed_snapshot(
+        app,
+        &SnapshotSeed {
+            account,
+            is_self: account == ME,
+            kind,
+            declared: Some(members.len() as u64),
+            members,
+            cursor: None,
+            reason: StopReason::Completed,
+        },
     )
     .unwrap();
-    accounts::upsert(db.conn(), account, account == ME).unwrap();
-
-    let id = snapshots::begin(db.conn(), account, kind, Some(members.len() as u64))
-        .unwrap()
-        .id;
-    snapshots::save_page(db, id, members, None).unwrap();
-    snapshots::close(db.conn(), id, StopReason::Completed).unwrap();
 }
 
 /// Stores a list and leaves it half-finished, which is what an interrupted
 /// walk produces.
-fn store_partial(db: &mut Store, account: Pk, kind: ListKind, members: &[User]) {
-    users::upsert(
-        db.conn(),
-        &user(account.get(), &format!("account{account}")),
+fn store_partial(app: &mut App, account: Pk, kind: ListKind, members: &[User]) {
+    fixtures::upsert_user(app, &user(account.get(), &format!("account{account}"))).unwrap();
+    fixtures::seed_snapshot(
+        app,
+        &SnapshotSeed {
+            account,
+            is_self: account == ME,
+            kind,
+            declared: Some(999),
+            members,
+            cursor: Some("more"),
+            reason: StopReason::Canceled,
+        },
     )
     .unwrap();
-    accounts::upsert(db.conn(), account, account == ME).unwrap();
-
-    let id = snapshots::begin(db.conn(), account, kind, Some(999))
-        .unwrap()
-        .id;
-    snapshots::save_page(db, id, members, Some("more")).unwrap();
-    snapshots::close(db.conn(), id, StopReason::Canceled).unwrap();
 }
 
-async fn app_over(db: Store) -> (MockServer, App) {
+async fn app_over(root: &Path) -> (MockServer, App) {
     let server = MockServer::start().await;
-    let app = common::app(&server, db);
+    let app = common::app(&server, root);
     (server, app)
 }
 
 fn followed_by(app: &App, theirs: &[User]) -> FollowedBy {
     people::followed_by(
-        app.db(),
+        app,
         ME,
         theirs,
         false,
@@ -79,16 +84,15 @@ fn names(people: &[User]) -> Vec<&str> {
 #[tokio::test]
 async fn it_names_the_accounts_you_follow_who_follow_them_too() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut db = Store::open_at(&tmp.path().join("test.db")).unwrap();
+    let (server, mut app) = app_over(tmp.path()).await;
 
     store_list(
-        &mut db,
+        &mut app,
         ME,
         ListKind::Following,
         &[user(1, "ana"), user(2, "luis"), user(3, "eva")],
     );
 
-    let (server, app) = app_over(db).await;
     // Their followers: two people I follow, one I do not.
     let theirs = vec![user(2, "luis"), user(9, "stranger"), user(1, "ana")];
 
@@ -111,10 +115,9 @@ async fn it_names_the_accounts_you_follow_who_follow_them_too() {
 #[tokio::test]
 async fn nobody_in_common_is_not_the_same_as_nothing_stored() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut db = Store::open_at(&tmp.path().join("test.db")).unwrap();
-    store_list(&mut db, ME, ListKind::Following, &[user(1, "ana")]);
+    let (_server, mut app) = app_over(tmp.path()).await;
+    store_list(&mut app, ME, ListKind::Following, &[user(1, "ana")]);
 
-    let (_server, app) = app_over(db).await;
     let strangers = vec![user(9, "stranger")];
     assert!(
         matches!(followed_by(&app, &strangers), FollowedBy::Current(f) if f.people.is_empty()),
@@ -123,7 +126,7 @@ async fn nobody_in_common_is_not_the_same_as_nothing_stored() {
 
     // A second database, with no list of my own in it at all.
     let empty = tempfile::tempdir().unwrap();
-    let (_server, app) = app_over(Store::open_at(&empty.path().join("test.db")).unwrap()).await;
+    let (_server, app) = app_over(empty.path()).await;
     assert!(
         matches!(followed_by(&app, &strangers), FollowedBy::NothingStored),
         "with nothing stored there is no answer to give"
@@ -135,10 +138,9 @@ async fn nobody_in_common_is_not_the_same_as_nothing_stored() {
 #[tokio::test]
 async fn a_half_finished_list_of_my_own_is_not_used() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut db = Store::open_at(&tmp.path().join("test.db")).unwrap();
-    store_partial(&mut db, ME, ListKind::Following, &[user(1, "ana")]);
+    let (_server, mut app) = app_over(tmp.path()).await;
+    store_partial(&mut app, ME, ListKind::Following, &[user(1, "ana")]);
 
-    let (_server, app) = app_over(db).await;
     let theirs = vec![user(1, "ana")];
 
     assert!(
@@ -152,10 +154,9 @@ async fn a_half_finished_list_of_my_own_is_not_used() {
 #[tokio::test]
 async fn the_wrong_list_of_mine_does_not_answer() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut db = Store::open_at(&tmp.path().join("test.db")).unwrap();
-    store_list(&mut db, ME, ListKind::Followers, &[user(1, "ana")]);
+    let (_server, mut app) = app_over(tmp.path()).await;
+    store_list(&mut app, ME, ListKind::Followers, &[user(1, "ana")]);
 
-    let (_server, app) = app_over(db).await;
     assert!(
         matches!(
             followed_by(&app, &[user(1, "ana")]),
@@ -170,32 +171,29 @@ async fn the_wrong_list_of_mine_does_not_answer() {
 /// my own following is handed out.
 #[tokio::test]
 async fn my_own_writes_since_the_capture_change_who_i_follow_in_common() {
-    use snob_store::store::own_writes::{self, Verb};
-
     let tmp = tempfile::tempdir().unwrap();
-    let mut db = Store::open_at(&tmp.path().join("test.db")).unwrap();
+    let (server, mut app) = app_over(tmp.path()).await;
     let followed = |pk, name| User {
         you_follow: Some(true),
         you_requested: Some(false),
         ..user(pk, name)
     };
     store_list(
-        &mut db,
+        &mut app,
         ME,
         ListKind::Following,
         &[followed(1, "ana"), followed(2, "luis")],
     );
-    users::upsert(db.conn(), &user(3, "eva")).unwrap();
-    let taken_at = snapshots::latest_complete(db.conn(), ME, ListKind::Following)
+    fixtures::upsert_user(&app, &user(3, "eva")).unwrap();
+    let taken_at = fixtures::latest_complete_snapshot(&app, ME, ListKind::Following)
         .unwrap()
         .unwrap()
         .taken_at
         .unwrap();
     let later = taken_at + std::time::Duration::from_secs(60);
-    own_writes::record(db.conn(), Pk::new(2), Verb::Unfollow, later).unwrap();
-    own_writes::record(db.conn(), Pk::new(3), Verb::Follow, later).unwrap();
+    fixtures::record_own_write(&app, Pk::new(2), OwnWriteVerb::Unfollow, later).unwrap();
+    fixtures::record_own_write(&app, Pk::new(3), OwnWriteVerb::Follow, later).unwrap();
 
-    let (server, app) = app_over(db).await;
     let theirs = vec![user(1, "ana"), user(2, "luis"), user(3, "eva")];
     let FollowedBy::Current(found) = followed_by(&app, &theirs) else {
         panic!("expected a current overlap");

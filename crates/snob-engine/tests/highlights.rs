@@ -10,9 +10,9 @@ use std::sync::Arc;
 use snob_core::Pk;
 use snob_core::budget::UnlimitedRateBudget;
 use snob_core::session::{Session, SessionOrigin};
-use snob_engine::highlights::{self, Fetched};
-use snob_ig::client::IgClient;
-use snob_ig::pace::Pacer;
+use snob_engine::actions::highlights::{self, Fetched};
+use snob_engine::runtime::ig::IgClient;
+use snob_engine::runtime::pace::Pacer;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

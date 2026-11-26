@@ -17,10 +17,11 @@ use snob_desktop::backend::{Account, Backend, SignIn, Storage};
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::{Found, Update};
 use snob_desktop::state::prefs::Prefs;
-use snob_engine::login::Failure;
+use snob_engine::browser;
+use snob_engine::platform::log;
+use snob_engine::runtime::login::Failure;
+use snob_engine::runtime::storage::Kind;
 use snob_engine::sandbox::Sandbox;
-use snob_engine::storage::Kind;
-use snob_engine::{browser, log};
 use snob_fake_ig::world::{self, World};
 use tempfile::TempDir;
 
@@ -44,7 +45,7 @@ fn world() -> &'static World {
             });
         });
         let (world, address) = heard.recv().expect("the fake Instagram started");
-        snob_ig::client::point_every_client_at(address.parse().expect("an address"))
+        snob_engine::runtime::ig::point_every_client_at(address.parse().expect("an address"))
             .expect("pointed once");
         world
     })
@@ -59,7 +60,7 @@ fn logged() -> &'static (TempDir, log::Detail, Arc<log::Files>) {
         use tracing_subscriber::util::SubscriberInitExt as _;
 
         let root = tempfile::tempdir().unwrap();
-        let paths = snob_store::paths::AppPaths::rooted_at(root.path());
+        let paths = snob_engine::runtime::paths::AppPaths::rooted_at(root.path());
         let started = log::start(&paths, None).unwrap();
         let files = started.layer.files();
         tracing_subscriber::registry().with(started.layer).init();
@@ -72,7 +73,7 @@ fn logged() -> &'static (TempDir, log::Detail, Arc<log::Files>) {
 fn backend() -> Option<(TempDir, Sandbox, Engine)> {
     world();
     if browser::detect().is_none() {
-        let required = snob_engine::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
+        let required = snob_engine::platform::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
         assert!(!required, "no browser is installed, and one is required");
         eprintln!("no browser is installed; skipping");
         return None;
@@ -226,8 +227,6 @@ fn accounts_are_changed_between_and_signed_out_one_at_a_time() {
 /// skipped, comes back the same way, and is how it is made here.
 #[test]
 fn a_sign_in_whose_check_read_no_name_is_named_as_the_list_of_accounts_names_it() {
-    use snob_core::budget::RateBudget as _;
-
     let Some((_root, sandbox, engine)) = backend() else {
         return;
     };
@@ -235,11 +234,12 @@ fn a_sign_in_whose_check_read_no_name_is_named_as_the_list_of_accounts_names_it(
     engine.sign_out(Pk::new(world::ME)).blocking_recv().unwrap();
 
     let account = sandbox.paths.account(Pk::new(world::ME));
-    let _schema = snob_store::store::Store::open(&account).unwrap();
-    snob_store::store::rate_budget::SqliteRateBudget::open(&account)
-        .unwrap()
-        .start_cooldown("rate_limit", std::time::Duration::from_secs(3600))
-        .unwrap();
+    snob_engine::runtime::budget::start_cooldown_for_test(
+        &account,
+        "rate_limit",
+        std::time::Duration::from_secs(3600),
+    )
+    .unwrap();
 
     let again = signed_in(&engine, &session_id(world::ME, "named-again"));
 

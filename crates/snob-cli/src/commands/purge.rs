@@ -1,12 +1,17 @@
 //! Removes everything the tool has stored on this computer, confirming first
-//! and formatting the outcome from [`snob_engine::purge`].
+//! and formatting the outcome from [`snob_engine::runtime::purge`].
 
 use anyhow::Result;
-use snob_engine::exit::{ExitCode, ExitError};
-pub use snob_engine::purge::{Failure, Outcome, Plan, execute, survey, survey_account};
-use snob_store::paths::AppPaths;
-use snob_store::registry::Registry;
-use snob_store::secrets::SecretStore;
+use snob_engine::platform::system;
+use snob_engine::runtime::account::{self, Registry, Unresolved};
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::purge::{
+    Outcome, Plan, execute, purge_account, purge_everything, survey, survey_account,
+    watch_references,
+};
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
 
 use crate::cli::PurgeArgs;
 use crate::ui;
@@ -41,9 +46,9 @@ pub async fn run_for_account(
     app_paths: &AppPaths,
     name: &str,
 ) -> Result<ExitCode> {
-    let account = snob_engine::account::named(name, &Registry::load(app_paths)?)
-        .map_err(snob_engine::account::Unresolved::into_error)?;
-    if let Some(refs) = snob_engine::purge::watch_references(app_paths, account.pk) {
+    let account =
+        account::named(name, &Registry::load(app_paths)?).map_err(Unresolved::into_error)?;
+    if let Some(refs) = watch_references(app_paths, account.pk) {
         ui::warn(&format!(
             "{} of the accounts watch.toml watches name {} as their viewer; give them \
              another, or remove them, in {}",
@@ -57,7 +62,7 @@ pub async fn run_for_account(
     if let Some(code) = ask(&args, &plan, ui::can_be_asked())? {
         return Ok(code);
     }
-    let outcome = snob_engine::purge::purge_account(&plan, &store, app_paths, pk).await?;
+    let outcome = purge_account(&plan, &store, app_paths, pk).await?;
     finish_outcome(&plan, outcome)
 }
 
@@ -73,7 +78,7 @@ pub async fn run_everything(
     if let Some(code) = ask(&args, &plan, ui::can_be_asked())? {
         return Ok(code);
     }
-    let outcome = snob_engine::purge::purge_everything(&plan, &store, app_paths).await?;
+    let outcome = purge_everything(&plan, &store, app_paths).await?;
     finish_outcome(&plan, outcome)
 }
 
@@ -122,7 +127,7 @@ fn ask(args: &PurgeArgs, plan: &Plan, someone_is_there: bool) -> Result<Option<E
     if !args.consent.yes && !someone_is_there {
         // The shared refusal, which is where the exit code and the "advice in
         // the message, never on a hint" rule live.
-        return Err(snob_engine::sentences::refuse_unattended(
+        return Err(sentences::refuse_unattended(
             "nothing was deleted: it needs confirmation".to_string(),
             match &plan.only {
                 Some(account) => format!(
@@ -216,7 +221,7 @@ fn finish_outcome(plan: &Plan, outcome: Outcome) -> Result<ExitCode> {
 
 /// Says where the executable is, since this command deliberately leaves it.
 fn report_the_binary() {
-    let location = match snob_engine::system::exe::program() {
+    let location = match system::exe::program() {
         Ok(path) => format!(
             "\nThe binary itself is still installed, at {}.",
             path.display()

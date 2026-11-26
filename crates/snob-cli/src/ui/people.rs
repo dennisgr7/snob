@@ -18,10 +18,11 @@ use ratatui::widgets::{Cell, Paragraph, Row, TableState};
 use snob_core::filters::Filter;
 use snob_core::model::User;
 use snob_core::sets::ScanSet;
-use snob_engine::app::{App, Viewer};
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::actions::profile::{self as profile_read, MutualPolicy, Reads};
+use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
 
 use crate::report;
 use crate::ui::accounts::{self, Browsed, Picked};
@@ -32,7 +33,6 @@ use crate::ui::browser::scratch::Scratch;
 use crate::ui::help;
 use crate::ui::profile::{self, Answer, answer, question_modal};
 use crate::ui::tui::{self, Tui};
-use snob_engine::profile::{self as profile_read, MutualPolicy, Reads};
 
 /// What the browser shows: one list, or a tray of them.
 pub struct Shelf<'a> {
@@ -96,7 +96,7 @@ pub fn scan_sets(
     .map(|set| {
         (
             set.as_str(),
-            snob_engine::engine::cross::set(followers, following, set, None, filter),
+            snob_engine::actions::lists::cross::set(followers, following, set, None, filter),
         )
     })
 }

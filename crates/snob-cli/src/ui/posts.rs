@@ -2,8 +2,8 @@
 //! post what it says, its items and its comments.
 //!
 //! **A post is opened with the two reads the app opens it with** (its first
-//! page of comments and its info, [`snob_engine::posts::open`], or
-//! [`snob_engine::posts::open_link`] before the view for `snob post`), once a
+//! page of comments and its info, [`snob_engine::actions::posts::open`], or
+//! [`snob_engine::actions::posts::open_link`] before the view for `snob post`), once a
 //! session: walking out and back in costs nothing.
 //!
 //! **Every wait is under a box that says what it is** (`ui::browser::busy`):
@@ -22,12 +22,12 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Padding, Paragraph, Row, TableState};
 use snob_core::model::printable;
-use snob_engine::app::Viewer;
-use snob_engine::exit::ExitCode;
-use snob_engine::media::Kind;
-use snob_engine::posts::{self, Comments, Grid, Opened, Post};
-use snob_ig::client::IgClient;
-use snob_store::paths::AppPaths;
+use snob_engine::actions::media::Kind;
+use snob_engine::actions::posts::{self, Comments, Grid, Opened, Post};
+use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::ig::IgClient;
+use snob_engine::runtime::paths::AppPaths;
 
 use crate::commands::post::{MORE_NOT_SHOWN, comment_line};
 use crate::commands::posts::{about, headline_cell, size_of};
@@ -1457,10 +1457,10 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use snob_core::Epoch;
-    use snob_ig::model::post::Media;
+    use snob_engine::actions::posts::CommentLine;
+    use snob_engine::runtime::ig::PostMedia as Media;
 
     use super::*;
-    use snob_engine::posts::CommentLine;
 
     fn post() -> Post {
         let media: Media = serde_json::from_str(

@@ -3,11 +3,18 @@
 use std::time::Duration;
 
 use snob_core::model::{ListKind, User};
+use snob_core::session::{Session, SessionOrigin};
 use snob_core::watch::{Basis, ListDiff, Rename};
 use snob_core::{Epoch, Pk};
-use snob_engine::watch::{ListReport, WatchReport};
-use snob_store::config::{self, WatchConfig};
-use snob_store::store::deliveries;
+use snob_engine::actions::posts::Post;
+use snob_engine::automation::watch::posts::PostsReport;
+use snob_engine::automation::watch::{ListReport, WatchReport};
+use snob_engine::fixtures;
+use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::ig::{IgClient, PostMedia};
+use snob_engine::runtime::pace::Pacer;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::watch_config::{self, WatchConfig};
 
 pub(in crate::commands::watch) fn user(pk: Pk, name: &str) -> User {
     User {
@@ -55,7 +62,7 @@ pub(in crate::commands::watch) fn list(
 
 /// Post `n` of `someone`, a photo taken `n` seconds after 1,790,000,000 and
 /// captioned `caption`, as the grid would describe it.
-pub(in crate::commands::watch) fn post(n: u64, caption: &str) -> snob_engine::posts::Post {
+pub(in crate::commands::watch) fn post(n: u64, caption: &str) -> Post {
     let media = serde_json::json!({
         "pk": (3_800_000_000_000_000_000u64 + n).to_string(),
         "media_type": 1,
@@ -66,17 +73,15 @@ pub(in crate::commands::watch) fn post(n: u64, caption: &str) -> snob_engine::po
             { "url": format!("https://x.cdninstagram.com/{n}.jpg"), "width": 1080, "height": 1350 },
         ]},
     });
-    snob_engine::posts::Post::from_media(
-        &serde_json::from_value::<snob_ig::model::post::Media>(media).unwrap(),
+    Post::from_media(
+        &serde_json::from_value::<PostMedia>(media).unwrap(),
         "someone",
     )
 }
 
 /// A comparison of an account's posts that found `news`, read in one page.
-pub(in crate::commands::watch) fn posts_report(
-    news: Vec<snob_engine::posts::Post>,
-) -> snob_engine::watch::posts::PostsReport {
-    snob_engine::watch::posts::PostsReport {
+pub(in crate::commands::watch) fn posts_report(news: Vec<Post>) -> PostsReport {
+    PostsReport {
         basis: snob_core::watch::posts::Basis::Compared,
         since: Some(Epoch::new(1_699_913_600)),
         until: Epoch::new(1_700_000_000),
@@ -87,36 +92,39 @@ pub(in crate::commands::watch) fn posts_report(
     }
 }
 
-/// `pk` known in `db` as `name`, so rows that point at the account have
-/// something to point at.
-pub(in crate::commands::watch) fn known_account(
-    db: &snob_store::store::Store,
-    pk: Pk,
-    name: &str,
-    is_self: bool,
-) {
-    snob_store::store::users::upsert(db.conn(), &user(pk, name)).unwrap();
-    snob_store::store::accounts::upsert(db.conn(), pk, is_self).unwrap();
+/// Opens an in-process test [`App`] on `paths`'s database with a dummy client.
+pub(in crate::commands::watch) fn test_app(paths: &AccountPaths, pk: Pk, name: &str) -> App {
+    let session =
+        Session::from_sessionid("42%3AAbCdEfGh%3A20", "Mozilla/5.0", SessionOrigin::Paste)
+            .expect("valid test session");
+    let client = IgClient::new(session, Pacer::unlimited()).expect("valid test client");
+    App::for_test_account(
+        client,
+        paths,
+        Viewer {
+            pk,
+            username: Some(name.into()),
+        },
+    )
+    .expect("test account app opens")
 }
 
 /// A `watch.toml` as the tool would read one.
 pub(in crate::commands::watch) fn watch_toml(body: &str) -> WatchConfig {
-    config::parse(body, std::path::Path::new("watch.toml")).expect("the fixture parses")
+    watch_config::parse(body, std::path::Path::new("watch.toml")).expect("the fixture parses")
 }
 
 /// A report queued longer ago than it can be news for, in a store at `paths`.
-pub(in crate::commands::watch) fn owed_long_ago(
-    paths: &snob_store::paths::AccountPaths,
-    now: Epoch,
-) -> i64 {
-    let db = snob_store::store::Store::open(paths).unwrap();
-    known_account(&db, Pk::new(42), "me", true);
-    deliveries::enqueue(
-        db.conn(),
+pub(in crate::commands::watch) fn owed_long_ago(paths: &AccountPaths, now: Epoch) -> i64 {
+    let app = test_app(paths, Pk::new(42), "me");
+    fixtures::upsert_user(&app, &user(Pk::new(42), "me")).unwrap();
+    fixtures::upsert_account(&app, Pk::new(42), true).unwrap();
+    fixtures::enqueue_delivery(
+        &app,
         "run-old",
         Pk::new(42),
         "{}",
-        now - Duration::from_secs(deliveries::MAX_AGE_SECS as u64 + 1),
+        now - Duration::from_secs(fixtures::DELIVERY_MAX_AGE_SECS as u64 + 1),
         "https://receiver.example",
     )
     .unwrap()

@@ -212,7 +212,7 @@ impl System for Native {
     }
 
     fn rest(&self, resting: bool) {
-        use snob_engine::system::power::qos::{Mode, this_program};
+        use snob_engine::platform::system::power::qos::{Mode, this_program};
         tracing::debug!(resting, "the app rests");
         this_program(if resting { Mode::Eco } else { Mode::Normal });
     }
@@ -231,7 +231,7 @@ impl System for Native {
 
     fn copy_image(&self, bytes: Vec<u8>, cx: &mut App) {
         use gpui_kit::{Image, ImageFormat};
-        let format = match snob_engine::media::picture_type(&bytes) {
+        let format = match snob_engine::actions::media::picture_type(&bytes) {
             Some("image/png") => ImageFormat::Png,
             Some("image/webp") => ImageFormat::Webp,
             _ => ImageFormat::Jpeg,

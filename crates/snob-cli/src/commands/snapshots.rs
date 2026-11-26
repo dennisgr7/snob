@@ -1,12 +1,12 @@
 //! `snob snapshots`: the captures of an account's lists stored here.
 //!
-//! **Sends nothing and writes nothing** (`snob_engine::history`).
+//! **Sends nothing and writes nothing** (`snob_engine::actions::history`).
 
 use anyhow::Result;
 use snob_core::model::ListKind;
-use snob_engine::exit::ExitCode;
-use snob_engine::history::{self, Listed};
-use snob_store::paths::AccountPaths;
+use snob_engine::actions::history::{self, Listed};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AccountPaths;
 
 use crate::cli::SnapshotsArgs;
 use crate::output::grid::{Grid, Value};

@@ -26,12 +26,13 @@ use snob_desktop::backend::{
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::Named;
 use snob_desktop::state::profile::{Side, Tab};
+use snob_engine::browser;
+use snob_engine::platform::log;
+use snob_engine::runtime::CancelToken;
+use snob_engine::runtime::ig::Page;
 use snob_engine::sandbox::Sandbox;
-use snob_engine::{browser, log};
 use snob_fake_ig::tab::TestTab;
 use snob_fake_ig::world::{self, World};
-use snob_ig::client::page::Page;
-use snob_ig::pace::CancelToken;
 use tempfile::TempDir;
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -90,15 +91,15 @@ fn fake() -> &'static Fake {
             });
         });
         let (world, address, asking) = heard.recv().expect("the fake Instagram started");
-        snob_ig::client::point_every_client_at(address.parse().expect("an address"))
+        snob_engine::runtime::ig::point_every_client_at(address.parse().expect("an address"))
             .expect("pointed once");
-        snob_ig::client::page::use_the_page_off_instagram();
+        snob_engine::runtime::ig::use_the_page_off_instagram();
         let tabs_of = world.clone();
-        let factory: snob_ig::client::page::PageFactory = Arc::new(move |session: &Session| {
+        let factory: snob_engine::runtime::ig::PageFactory = Arc::new(move |session: &Session| {
             Arc::new(TestTab::new(&tabs_of, session)) as Arc<dyn Page>
         });
         assert!(
-            snob_ig::client::page::send_every_request_from(factory).is_ok(),
+            snob_engine::runtime::ig::send_every_request_from(factory).is_ok(),
             "the first page set"
         );
         Fake { world, asking }
@@ -134,7 +135,7 @@ fn logged() -> &'static (TempDir, log::Detail, Arc<log::Files>) {
         use tracing_subscriber::util::SubscriberInitExt as _;
 
         let root = tempfile::tempdir().unwrap();
-        let paths = snob_store::paths::AppPaths::rooted_at(root.path());
+        let paths = snob_engine::runtime::paths::AppPaths::rooted_at(root.path());
         let started = log::start(&paths, None).unwrap();
         let files = started.layer.files();
         tracing_subscriber::registry().with(started.layer).init();
@@ -151,7 +152,7 @@ fn signed_in_as_me(tag: &str) -> Option<(MutexGuard<'static, ()>, TempDir, Sandb
     let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     fake();
     if browser::detect().is_none() {
-        let required = snob_engine::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
+        let required = snob_engine::platform::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
         assert!(!required, "no browser is installed, and one is required");
         eprintln!("no browser is installed; skipping");
         return None;
@@ -626,15 +627,14 @@ fn scanned(engine: &Engine, owner: &Named) -> (Listed, Listed) {
 /// Moves the captures of `of`'s lists stored for `me`, of `kind` or of both,
 /// `seconds` into the past, as if they were walked then.
 fn read_earlier(sandbox: &Sandbox, of: u64, kind: Option<&str>, seconds: i64) {
-    let store = snob_store::store::Store::open(&sandbox.paths.account(Pk::new(world::ME))).unwrap();
-    store
-        .conn()
-        .execute(
-            "UPDATE snapshots SET started_at = started_at - ?2, taken_at = taken_at - ?2
-             WHERE account_pk = ?1 AND (?3 IS NULL OR kind = ?3)",
-            (i64::try_from(of).unwrap(), seconds, kind),
-        )
-        .unwrap();
+    let kind = kind.map(|name| name.parse::<snob_core::model::ListKind>().unwrap());
+    snob_engine::actions::history::shift_snapshot_times_for_test(
+        &sandbox.paths.account(Pk::new(world::ME)),
+        Some(Pk::new(of)),
+        kind,
+        seconds,
+    )
+    .unwrap();
 }
 
 fn kept_scan(engine: &Engine, owner: &Named) -> Option<Scan> {
@@ -982,7 +982,7 @@ fn followed_by_comes_from_the_own_following_stored_and_sends_nothing() {
 fn a_scan_going(
     sandbox: &Sandbox,
     lines: &[serde_json::Value],
-) -> (snob_store::paths::JobId, std::fs::File) {
+) -> (snob_engine::runtime::paths::JobId, std::fs::File) {
     a_job_going(sandbox, &["scan", "--format", "json"], lines)
 }
 
@@ -991,13 +991,13 @@ fn a_job_going(
     sandbox: &Sandbox,
     argv: &[&str],
     lines: &[serde_json::Value],
-) -> (snob_store::paths::JobId, std::fs::File) {
-    use snob_engine::jobs;
+) -> (snob_engine::runtime::paths::JobId, std::fs::File) {
+    use snob_engine::automation::jobs;
     let account = sandbox.paths.account(Pk::new(world::ME));
     let now = snob_core::clock::now_ms().get();
     let id = jobs::id::new(u64::try_from(now).unwrap()).unwrap();
     let dir = account.job_dir(&id);
-    snob_store::paths::create_private_dir(&dir).unwrap();
+    snob_engine::runtime::fs_security::create_private_dir(&dir).unwrap();
     let job = jobs::Job {
         schema: jobs::SCHEMA,
         id: id.to_string(),
@@ -1018,7 +1018,7 @@ fn a_job_going(
         .map(|line| format!("{}\n", serde_json::json!({ "progress": line })))
         .collect();
     std::fs::write(jobs::file(&dir, "err.log"), log).unwrap();
-    let lock = snob_store::paths::try_lock_file(&jobs::file(&dir, "lock"))
+    let lock = snob_engine::runtime::fs_security::try_lock_file(&jobs::file(&dir, "lock"))
         .unwrap()
         .expect("the lock taken");
     (id, lock)
@@ -1026,7 +1026,7 @@ fn a_job_going(
 
 #[test]
 fn a_scan_job_s_progress_and_end_are_read_from_its_files() {
-    use snob_engine::jobs;
+    use snob_engine::automation::jobs;
     let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("job") else {
         return;
     };
@@ -1140,7 +1140,7 @@ fn a_history_deletion_is_refused_as_busy_while_a_scan_job_runs() {
 fn reels_backend_enters_pages_reports_play_and_clears_scratch_on_leave() {
     use snob_desktop::backend::reels::{PlayStart, ReelsError};
     use snob_desktop::player::OpenRequest;
-    use snob_engine::ffmpeg::play::When;
+    use snob_engine::platform::ffmpeg::play::When;
     use snob_fake_ig::clips::{FIRST_PAGE, NEXT_PAGE, reel_pk};
 
     let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("reels-flow") else {
@@ -1329,7 +1329,7 @@ fn reels_backend_likes_reads_comments_replies_and_saves_without_overwriting() {
     assert!(thread.more);
 
     // Save into a temp folder: saves once, never overwrites an existing file.
-    if snob_engine::ffmpeg::Ffmpeg::find(None).is_some() {
+    if snob_engine::platform::ffmpeg::Ffmpeg::find(None).is_some() {
         let dir = tempfile::tempdir().expect("temp dir");
         let saved = reels
             .save(id0, dir.path().to_path_buf())
@@ -1374,7 +1374,7 @@ fn concurrent_prepare_calls_share_one_fetcher_and_keep_active_files() {
     };
     let engine = engine.still_reels();
     let reels = engine.reels();
-    let scratch_dir = snob_store::paths::AppPaths::rooted_at(root.path())
+    let scratch_dir = snob_engine::runtime::paths::AppPaths::rooted_at(root.path())
         .stories_root()
         .join(format!("reels-{}", std::process::id()));
 

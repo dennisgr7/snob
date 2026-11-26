@@ -5,11 +5,13 @@ use snob_core::Epoch;
 use snob_core::filters::Filter;
 use snob_core::model::{ListKind, User, printable};
 use snob_core::sets::ScanSet;
-use snob_engine::app::{App, Viewer};
-use snob_engine::engine::{self, ListOutcome, people};
-use snob_engine::exit::ExitCode;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::actions::lists::{self as engine, ListOutcome, people};
+use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::facts::Held;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences::{self, Blocked};
 
 use crate::cli::{Format, ScanArgs};
 use crate::commands::common::{self, Destination};
@@ -93,7 +95,7 @@ pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Re
     // about yourself is the whole of `snob friends`.
     // Held to the same age bound as every other stored answer in this object.
     let found = people::followed_by(
-        app.db(),
+        &app,
         viewer.pk,
         followers,
         followers_outcome.is_own(&viewer),
@@ -218,13 +220,13 @@ fn kept(app: &mut App, typed: Option<String>, target: String) -> Result<Scanned>
     } else {
         engine::Provenance::CacheFlag
     };
-    let scanned = match engine::cross::kept_in(app.db(), viewer, found.pk)? {
+    let scanned = match engine::cross::kept_for_app(app, viewer, found.pk)? {
         engine::cross::Kept::Pair(scanned) => scanned,
         engine::cross::Kept::Apart {
             followers,
             following,
         } => {
-            let refused = snob_engine::sentences::refuse_different_moments(
+            let refused = sentences::refuse_different_moments(
                 served_for,
                 served_for,
                 followers.taken_at.unwrap_or_default(),
@@ -237,11 +239,8 @@ fn kept(app: &mut App, typed: Option<String>, target: String) -> Result<Scanned>
         }
         engine::cross::Kept::Missing(kind) => {
             return Err(match &held {
-                Some(held) => snob_engine::sentences::refuse_in_cooldown(
-                    held,
-                    snob_engine::sentences::Blocked::NothingStored(kind),
-                ),
-                None => snob_engine::sentences::refuse_nothing_stored(kind, typed.as_deref()),
+                Some(held) => sentences::refuse_in_cooldown(held, Blocked::NothingStored(kind)),
+                None => sentences::refuse_nothing_stored(kind, typed.as_deref()),
             });
         }
     };
@@ -254,7 +253,7 @@ fn kept(app: &mut App, typed: Option<String>, target: String) -> Result<Scanned>
         ..
     } = scanned;
     if !own_writes.is_empty() {
-        app.warn(&snob_engine::sentences::own_writes_applied(
+        app.warn(&sentences::own_writes_applied(
             following_outcome.taken_at,
             &own_writes,
         ));
@@ -265,7 +264,7 @@ fn kept(app: &mut App, typed: Option<String>, target: String) -> Result<Scanned>
     ] {
         if let Some(held) = &held {
             outcome.provenance = engine::Provenance::Cooldown;
-            app.warn(&snob_engine::sentences::serving_stored_in_cooldown(
+            app.warn(&sentences::serving_stored_in_cooldown(
                 held,
                 kind,
                 outcome.taken_at,
@@ -286,8 +285,8 @@ fn kept(app: &mut App, typed: Option<String>, target: String) -> Result<Scanned>
 
 /// A refusal a cooldown is behind, dated by when it lifts, as every such
 /// refusal is (`ExitError::with_cooldown_until`).
-fn dated(refused: anyhow::Error, held: &snob_engine::facts::Held) -> anyhow::Error {
-    match refused.downcast::<snob_engine::exit::ExitError>() {
+fn dated(refused: anyhow::Error, held: &Held) -> anyhow::Error {
+    match refused.downcast::<ExitError>() {
         Ok(refused) => refused.with_cooldown_until(held.until_ms).into(),
         Err(refused) => refused,
     }
@@ -375,7 +374,7 @@ fn closing_line(scanned: &Scanned, filtered: bool, whom: Option<&Viewer>) {
 }
 
 /// How this summary names the account it is about.
-fn summary_target(typed: Option<&str>, viewer: &snob_engine::app::Viewer) -> String {
+fn summary_target(typed: Option<&str>, viewer: &Viewer) -> String {
     match typed {
         Some(raw) => printable(engine::target::clean(raw)),
         None => viewer
@@ -482,7 +481,7 @@ fn followed_by_line(summary: &Summary<'_>) -> Option<String> {
     Some(match summary.followed_by_at {
         Some(taken_at) => format!(
             "Followed by {names}, as of {}",
-            snob_engine::sentences::stored_on(taken_at)
+            sentences::stored_on(taken_at)
         ),
         None => format!("Followed by {names}"),
     })
@@ -660,7 +659,7 @@ mod tests {
     /// where a character below 0x20 is illegal XML rather than invisible.
     #[test]
     fn the_heading_is_filtered_whoever_the_name_came_from() {
-        let viewer = snob_engine::app::Viewer {
+        let viewer = Viewer {
             pk: Pk::new(7),
             username: Some("me\u{1b}[2K".into()),
         };
@@ -669,7 +668,7 @@ mod tests {
         assert_eq!(summary_target(None, &viewer), "me[2K");
 
         // No name learned yet, so the id stands in for one.
-        let nameless = snob_engine::app::Viewer {
+        let nameless = Viewer {
             pk: Pk::new(7),
             username: None,
         };
@@ -985,7 +984,7 @@ mod tests {
         assert!(
             text.starts_with(&format!(
                 "Followed by @ana and @luis, as of {}\n",
-                snob_engine::sentences::stored_on(Epoch::new(1_720_360_320))
+                sentences::stored_on(Epoch::new(1_720_360_320))
             )),
             "{text}"
         );
@@ -1038,7 +1037,7 @@ mod tests {
             outcome(),
         );
         let text = rendered_text(&summary(counts(), false, &stored), Format::Table, false);
-        let when = snob_engine::sentences::stored_on(Epoch::new(1_722_700_000));
+        let when = sentences::stored_on(Epoch::new(1_722_700_000));
         assert!(text.contains(&format!("Stored on:    {when}")), "{text}");
 
         let json: serde_json::Value = serde_json::from_str(&rendered_text(

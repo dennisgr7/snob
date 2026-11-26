@@ -26,8 +26,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use snob_engine::browser::{self, cdp};
-use snob_ig::pace::CancelToken;
-use snob_store::paths::AppPaths;
+use snob_engine::fixtures;
+use snob_engine::runtime::budget;
+use snob_engine::runtime::fs_security::{remove_tree_patiently, rename_patiently};
+use snob_engine::runtime::ig::allowlist::Operation;
+use snob_engine::runtime::pace::CancelToken;
+use snob_engine::runtime::paths::AppPaths;
 use wiremock::matchers::{method, path as url_path, path_regex};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -63,7 +67,7 @@ fn a_browser_starts() -> bool {
     match answer {
         Ok(()) => true,
         Err(why) => {
-            let required = snob_engine::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
+            let required = snob_engine::platform::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
             assert!(!required, "{why}, and SNOB_TEST_REQUIRE_BROWSER needs one");
             eprintln!("{why}; skipping");
             false
@@ -558,7 +562,7 @@ async fn a_profile_holding_another_account_is_emptied_first() {
 
     let paths = AppPaths::rooted_at(tmp.path());
     owner_gone(&paths).await;
-    snob_store::paths::rename_patiently(
+    rename_patiently(
         &paths.browser_profile_for(snob_core::Pk::new(42)),
         &paths.browser_profile_for(snob_core::Pk::new(43)),
     )
@@ -950,9 +954,9 @@ async fn a_profile_from_before_moves_under_its_account() {
     let aside = tmp.path().join("old-layout");
     // Patiently, as snob itself moves a profile: on Windows a browser that
     // has just closed takes a moment to let go of its files.
-    snob_store::paths::rename_patiently(&account, &aside).unwrap();
-    snob_store::paths::remove_tree_patiently(&root).unwrap();
-    snob_store::paths::rename_patiently(&aside, &root).unwrap();
+    rename_patiently(&account, &aside).unwrap();
+    remove_tree_patiently(&root).unwrap();
+    rename_patiently(&aside, &root).unwrap();
     assert!(root.join("snob-profile.json").is_file());
 
     let seen = requests_so_far(&instagram).await;
@@ -1010,7 +1014,7 @@ async fn a_session_the_browser_rotated_survives_losing_the_profile() {
     );
 
     let profile = AppPaths::rooted_at(tmp.path()).browser_profile_for(snob_core::Pk::new(42));
-    snob_store::paths::remove_tree_patiently(&profile).unwrap();
+    remove_tree_patiently(&profile).unwrap();
 
     let seen = requests_so_far(&instagram).await;
     let out = snob(tmp.path(), &instagram, &["whoami"], None);
@@ -1037,10 +1041,8 @@ fn refused() -> ResponseTemplate {
 
 /// How long the cooldown the sandbox's store holds has left to run.
 fn cooldown_left(root: &Path) -> Option<std::time::Duration> {
-    use snob_core::budget::RateBudget;
     let paths = AppPaths::rooted_at(root).account(snob_core::Pk::new(42));
-    let budget = snob_store::store::rate_budget::SqliteRateBudget::open(&paths).ok()?;
-    let until = budget.cooldown().ok()??;
+    let until = budget::cooldown_for_test(&paths).ok()??;
     let now = snob_core::clock::now_ms();
     Some(std::time::Duration::from_millis(
         u64::try_from(until.get() - now.get()).unwrap_or(0),
@@ -1489,8 +1491,7 @@ async fn a_grid_is_listed_through_the_browser() {
         .iter()
         .filter(|r| {
             url::form_urlencoded::parse(&r.body).any(|(n, v)| {
-                n == "fb_api_req_friendly_name"
-                    && v == snob_ig::allowlist::Operation::ProfilePosts.friendly_name()
+                n == "fb_api_req_friendly_name" && v == Operation::ProfilePosts.friendly_name()
             })
         })
         .collect();
@@ -1863,7 +1864,7 @@ async fn highlights_of_someone_through_the_browser() {
     assert_eq!(std::fs::read(&saved).unwrap(), b"\xff\xd8\xff\xe0 invented");
     assert_eq!(
         viewers_asked(&instagram).await,
-        [snob_ig::allowlist::Operation::HighlightsPage.friendly_name()]
+        [Operation::HighlightsPage.friendly_name()]
     );
 
     let found = world
@@ -1883,8 +1884,6 @@ async fn highlights_of_someone_through_the_browser() {
 /// `/api/graphql`: none goes to `/graphql/query` since the capture of
 /// 2026-11-21.
 async fn viewers_asked(instagram: &MockServer) -> Vec<String> {
-    use snob_ig::allowlist::Operation;
-
     let viewers = [
         Operation::HighlightsPage,
         Operation::ReelGallery,
@@ -1950,7 +1949,7 @@ async fn stories_of_someone_through_the_browser() {
     );
     assert!(out.status.success(), "{}", told(tmp.path(), &out));
     assert_eq!(std::fs::read(&saved).unwrap(), b"\xff\xd8\xff\xe0 invented");
-    let standalone = snob_ig::allowlist::Operation::ReelStandalone.friendly_name();
+    let standalone = Operation::ReelStandalone.friendly_name();
     assert_eq!(viewers_asked(&instagram).await, [standalone, standalone]);
 
     // The first reel of the home page's tray is read through the gallery.
@@ -1964,7 +1963,7 @@ async fn stories_of_someone_through_the_browser() {
     let reel: serde_json::Value = serde_json::from_slice(&out.stdout)
         .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
     assert_eq!(reel["stories"].as_array().map(Vec::len), Some(1), "{reel}");
-    let gallery = snob_ig::allowlist::Operation::ReelGallery.friendly_name();
+    let gallery = Operation::ReelGallery.friendly_name();
     assert_eq!(
         viewers_asked(&instagram).await,
         [standalone, standalone, gallery]
@@ -2064,7 +2063,7 @@ async fn the_own_counters_come_from_the_hover_card_through_the_browser() {
     );
     assert!(out.status.success(), "{}", told(tmp.path(), &out));
     assert!(said(&out).contains("user14"), "{}", said(&out));
-    let hover = snob_ig::allowlist::Operation::HoverCard.friendly_name();
+    let hover = Operation::HoverCard.friendly_name();
     assert_eq!(relay_since(&instagram, 0).await, [hover]);
 
     let config = tmp.path().join("config");
@@ -2128,12 +2127,12 @@ async fn watch_once_reports_a_new_post_to_the_webhook() {
 
     world.person(ig::SOMEONE, |p| p.newer = 1);
     // An hour goes by for the posts, so the next run may read them again.
-    snob_store::store::Store::open(
-        &AppPaths::rooted_at(tmp.path()).account(snob_core::Pk::new(42)),
+    fixtures::shift_watch_post_marks_at(
+        &AppPaths::rooted_at(tmp.path())
+            .account(snob_core::Pk::new(42))
+            .db_file(),
+        3_660,
     )
-    .unwrap()
-    .conn()
-    .execute("UPDATE watch_post_marks SET read_at = read_at - 3660", [])
     .unwrap();
     let out = snob(tmp.path(), &instagram, &["watch", "once", "--json"], None);
     assert!(out.status.success(), "{}", told(tmp.path(), &out));

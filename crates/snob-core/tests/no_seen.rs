@@ -49,11 +49,11 @@
 //! story like. Each is a write about the person running the tool, or about
 //! the person whose content it is, and none is anything snob does. Their
 //! spellings are here too. What holds the line for the page is the allowlist
-//! in `snob-ig` (`allowlist.rs`), which lets out only the calls it names.
+//! in `snob-ig` (`allowlist/`), which lets out only the calls it names.
 //!
 //! **This file is exempt from itself.** It names every spelling in the list
 //! below, which is the whole point of it. The one other place a spelling
-//! may stand is a test that such a call is refused (`allowlist.rs`,
+//! may stand is a test that such a call is refused (`allowlist/validate.rs`,
 //! `headless/guard.rs`): built from pieces, said so beside it, and **in test
 //! code only**, never in a request snob builds.
 //!
@@ -192,11 +192,12 @@ const THIS_FILE: &str = "crates/snob-core/tests/no_seen.rs";
 /// - A reel's like and its undo: their names and numbers,
 ///   `graphql::Mutation::LikeReel`'s and `UnlikeReel`'s accessors, and
 ///   their answers' roots, `allowlist::Operation::LikeReel.root_field()`
-///   and `UnlikeReel`'s. Sent for a reel alone, which `snob_engine::like`
-///   tells from a post before the like is armed.
+///   and `UnlikeReel`'s. Sent for a reel alone, which
+///   `snob_engine::actions::writes::like` tells from a post before the like is
+///   armed.
 const OPENINGS: [(&str, &str); 8] = [
-    ("crates/snob-ig/src/web.rs", "seen_reels"),
-    ("crates/snob-ig/src/web.rs", "unified_cvc"),
+    ("crates/snob-ig/src/web/reels.rs", "seen_reels"),
+    ("crates/snob-ig/src/web/play.rs", "unified_cvc"),
     (
         "crates/snob-ig/src/graphql.rs",
         "usePolarisLikeMediaXIGLikeMutation",
@@ -207,8 +208,8 @@ const OPENINGS: [(&str, &str); 8] = [
     ),
     ("crates/snob-ig/src/graphql.rs", "27182485238052618"),
     ("crates/snob-ig/src/graphql.rs", "27345296031770102"),
-    ("crates/snob-ig/src/allowlist.rs", "xig_media_like"),
-    ("crates/snob-ig/src/allowlist.rs", "xig_media_unlike"),
+    ("crates/snob-ig/src/allowlist/ops.rs", "xig_media_like"),
+    ("crates/snob-ig/src/allowlist/ops.rs", "xig_media_unlike"),
 ];
 
 /// The spellings no opening will ever let out: a story, a highlight or a
@@ -458,23 +459,27 @@ fn an_opening_spelled_in_another_file_fails() {
                 format!(r#"    let url = base.join("/x/{spelling}/")?;"#),
             ),
             (
-                "crates/snob-fake-ig/src/world.rs",
+                "testing/fake-ig/src/world.rs",
                 format!(r#"    let list = data.get("{spelling}");"#),
             ),
             (
-                "crates/snob-fake-ig/src/clips.rs",
+                "testing/fake-ig/src/clips.rs",
                 format!(r#"        .and(path("/video/{spelling}/"))"#),
             ),
             (
                 "crates/snob-engine/src/reels/played.rs",
                 format!(r#"    const REPORT: &str = "{spelling}";"#),
             ),
-            ("crates/snob-ig/src/web.rs", constant.clone()),
+            ("crates/snob-ig/src/web/reels.rs", constant.clone()),
+            ("crates/snob-ig/src/web/play.rs", constant.clone()),
             ("crates/snob-ig/src/graphql.rs", constant.clone()),
-            ("crates/snob-ig/src/allowlist.rs", constant.clone()),
+            ("crates/snob-ig/src/allowlist/ops.rs", constant.clone()),
             ("crates/snob-ig/src/client/write.rs", constant.clone()),
             ("crates/snob-cli/src/commands/like.rs", constant.clone()),
-            ("crates/snob-engine/src/like.rs", constant.clone()),
+            (
+                "crates/snob-engine/src/actions/writes/like.rs",
+                constant.clone(),
+            ),
         ] {
             if elsewhere == file {
                 continue;
@@ -489,7 +494,7 @@ fn an_opening_spelled_in_another_file_fails() {
     // A spelling with no opening is caught in the openings' own file too.
     assert_eq!(
         mentions_in(
-            "crates/snob-ig/src/web.rs",
+            "crates/snob-ig/src/web/reels.rs",
             r#"pub const STORY_SEEN: &str = "/api/v1/media/seen/";"#
         )
         .len(),

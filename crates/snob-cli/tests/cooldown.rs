@@ -4,27 +4,22 @@
 //! complete list is served with a warning; with nothing stored the command
 //! refuses with the throttling exit code and names when the cooldown ends.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use snob_core::Pk;
 use snob_core::budget::{RateBudget, RateBudgetError, UnlimitedRateBudget};
 use snob_core::model::ListKind;
-use snob_store::store::Store;
+use snob_engine::fixtures;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use snob_cli::cli::ListArgs;
-use snob_engine::engine::{self, ListOutcome, Provenance};
-use snob_engine::exit::ExitCode;
+use snob_engine::actions::lists::{self as engine, ListOutcome, Provenance};
+use snob_engine::runtime::exit::{self, ExitCode};
 
 mod common;
-use common::{HOUR, account_at, args, budget_at, requests, start_cooldown};
-
-/// Reopens the database so each invocation is a separate run, the way two
-/// consecutive commands really are.
-fn reopen(root: &std::path::Path) -> Store {
-    Store::open(&account_at(root)).unwrap()
-}
+use common::{HOUR, account_at, app_account_with, args, budget_at, requests, start_cooldown};
 
 async fn mount_profile(server: &MockServer, user: &str) {
     Mock::given(method("GET"))
@@ -52,11 +47,11 @@ async fn mount_list(server: &MockServer, pk: Pk, how_many: u64) {
 
 async fn execute_with(
     server: &MockServer,
-    db: Store,
+    root: &Path,
     budget: Arc<dyn RateBudget>,
     args: &ListArgs,
 ) -> anyhow::Result<(Vec<snob_core::model::User>, ListOutcome)> {
-    let mut app = common::app_with(server, db, budget);
+    let mut app = app_account_with(server, &account_at(root), budget);
     engine::list(
         &mut app,
         &engine::ListQuery::from(args),
@@ -106,10 +101,7 @@ impl RateBudget for LateCooldown {
 }
 
 fn assert_rate_limited(error: &anyhow::Error) {
-    assert_eq!(
-        snob_engine::exit::from_chain(error),
-        Some(ExitCode::RateLimited)
-    );
+    assert_eq!(exit::from_chain(error), Some(ExitCode::RateLimited));
 }
 
 #[tokio::test]
@@ -125,18 +117,13 @@ async fn during_a_cooldown_the_stored_list_is_served_without_requests() {
     let tmp = tempfile::tempdir().unwrap();
     let (_, budget) = budget_at(tmp.path());
 
-    execute_with(
-        &server,
-        reopen(tmp.path()),
-        Arc::new(UnlimitedRateBudget),
-        &args(),
-    )
-    .await
-    .unwrap();
+    execute_with(&server, tmp.path(), Arc::new(UnlimitedRateBudget), &args())
+        .await
+        .unwrap();
     let seeded = requests(&server).await;
 
     start_cooldown(&budget, 2 * HOUR);
-    let (found, outcome) = execute_with(&server, reopen(tmp.path()), budget.clone(), &args())
+    let (found, outcome) = execute_with(&server, tmp.path(), budget.clone(), &args())
         .await
         .unwrap();
 
@@ -166,23 +153,16 @@ async fn an_old_snapshot_is_still_served_during_the_cooldown() {
     let tmp = tempfile::tempdir().unwrap();
     let (_, budget) = budget_at(tmp.path());
 
-    execute_with(
-        &server,
-        reopen(tmp.path()),
-        Arc::new(UnlimitedRateBudget),
-        &args(),
-    )
-    .await
-    .unwrap();
+    execute_with(&server, tmp.path(), Arc::new(UnlimitedRateBudget), &args())
+        .await
+        .unwrap();
 
     // Age the snapshot far past the default --max-age of a day.
-    reopen(tmp.path())
-        .conn()
-        .execute("UPDATE snapshots SET taken_at = taken_at - 1000000", [])
+    fixtures::shift_snapshot_times_at(&account_at(tmp.path()).db_file(), None, None, 1_000_000)
         .unwrap();
 
     start_cooldown(&budget, 2 * HOUR);
-    let (found, outcome) = execute_with(&server, reopen(tmp.path()), budget.clone(), &args())
+    let (found, outcome) = execute_with(&server, tmp.path(), budget.clone(), &args())
         .await
         .unwrap();
 
@@ -199,7 +179,7 @@ async fn with_nothing_stored_a_cooldown_refuses_with_the_rate_limited_code() {
     let (_, budget) = budget_at(tmp.path());
     start_cooldown(&budget, 2 * HOUR);
 
-    let error = execute_with(&server, reopen(tmp.path()), budget.clone(), &args())
+    let error = execute_with(&server, tmp.path(), budget.clone(), &args())
         .await
         .unwrap_err();
 
@@ -218,7 +198,7 @@ async fn refresh_is_refused_while_the_cooldown_lasts() {
 
     let mut args = args();
     args.walk.refresh = true;
-    let error = execute_with(&server, reopen(tmp.path()), budget.clone(), &args)
+    let error = execute_with(&server, tmp.path(), budget.clone(), &args)
         .await
         .unwrap_err();
 
@@ -242,14 +222,9 @@ async fn a_named_target_is_resolved_locally_and_case_insensitively() {
 
     let mut named = args();
     named.target = Some("@ghost".into());
-    execute_with(
-        &seed,
-        reopen(tmp.path()),
-        Arc::new(UnlimitedRateBudget),
-        &named,
-    )
-    .await
-    .unwrap();
+    execute_with(&seed, tmp.path(), Arc::new(UnlimitedRateBudget), &named)
+        .await
+        .unwrap();
 
     start_cooldown(&budget, 2 * HOUR);
 
@@ -257,7 +232,7 @@ async fn a_named_target_is_resolved_locally_and_case_insensitively() {
     let empty = MockServer::start().await;
     let mut cased = args();
     cased.target = Some("@Ghost".into());
-    let (found, outcome) = execute_with(&empty, reopen(tmp.path()), budget.clone(), &cased)
+    let (found, outcome) = execute_with(&empty, tmp.path(), budget.clone(), &cased)
         .await
         .unwrap();
 
@@ -276,7 +251,7 @@ async fn a_named_target_never_walked_is_refused() {
 
     let mut named = args();
     named.target = Some("@ghost".into());
-    let error = execute_with(&server, reopen(tmp.path()), budget.clone(), &named)
+    let error = execute_with(&server, tmp.path(), budget.clone(), &named)
         .await
         .unwrap_err();
 
@@ -292,11 +267,11 @@ async fn a_cooldown_landing_after_the_entry_check_still_stops_the_poll() {
     let server = MockServer::start().await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let _schema = Store::open(&account_at(tmp.path())).unwrap();
+    let _ = budget_at(tmp.path());
 
     // Visible at the second look (before the poll), not at the entry check.
     let budget: Arc<dyn RateBudget> = Arc::new(LateCooldown::after(1));
-    let error = execute_with(&server, reopen(tmp.path()), budget.clone(), &args())
+    let error = execute_with(&server, tmp.path(), budget.clone(), &args())
         .await
         .unwrap_err();
 
@@ -316,7 +291,7 @@ async fn a_cooldown_landing_after_the_poll_still_exits_throttled() {
     .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let _schema = Store::open(&account_at(tmp.path())).unwrap();
+    let _ = budget_at(tmp.path());
 
     // Visible only at the fourth look: entry check, pre-poll check, **the
     // pacer's own**, walker.
@@ -328,7 +303,7 @@ async fn a_cooldown_landing_after_the_poll_still_exits_throttled() {
     // walk stopping after a request that had already left, so the fixture has
     // to let that request leave.
     let budget: Arc<dyn RateBudget> = Arc::new(LateCooldown::after(3));
-    let error = execute_with(&server, reopen(tmp.path()), budget.clone(), &args())
+    let error = execute_with(&server, tmp.path(), budget.clone(), &args())
         .await
         .unwrap_err();
 
@@ -357,14 +332,9 @@ async fn cache_during_a_cooldown_skips_the_resolve_request() {
 
     let mut named = args();
     named.target = Some("@ghost".into());
-    execute_with(
-        &seed,
-        reopen(tmp.path()),
-        Arc::new(UnlimitedRateBudget),
-        &named,
-    )
-    .await
-    .unwrap();
+    execute_with(&seed, tmp.path(), Arc::new(UnlimitedRateBudget), &named)
+        .await
+        .unwrap();
 
     start_cooldown(&budget, 2 * HOUR);
 
@@ -372,7 +342,7 @@ async fn cache_during_a_cooldown_skips_the_resolve_request() {
     let mut cached = args();
     cached.target = Some("@ghost".into());
     cached.walk.offline = true;
-    let (found, outcome) = execute_with(&empty, reopen(tmp.path()), budget.clone(), &cached)
+    let (found, outcome) = execute_with(&empty, tmp.path(), budget.clone(), &cached)
         .await
         .unwrap();
 
@@ -401,14 +371,14 @@ async fn a_cooldown_landing_before_the_resolve_spends_nothing() {
     .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let _schema = Store::open(&account_at(tmp.path())).unwrap();
+    let _ = budget_at(tmp.path());
 
     let named = ListArgs {
         target: Some("someone".to_string()),
         ..args()
     };
     let budget: Arc<dyn RateBudget> = Arc::new(LateCooldown::after(1));
-    let error = execute_with(&server, reopen(tmp.path()), budget, &named)
+    let error = execute_with(&server, tmp.path(), budget, &named)
         .await
         .unwrap_err();
 
@@ -444,14 +414,9 @@ async fn a_challenge_on_the_counter_poll_is_reported_as_one() {
             mount_list(&server, Pk::new(42), 30).await;
             let tmp = tempfile::tempdir().unwrap();
             if stored {
-                execute_with(
-                    &server,
-                    reopen(tmp.path()),
-                    Arc::new(UnlimitedRateBudget),
-                    &args(),
-                )
-                .await
-                .unwrap();
+                execute_with(&server, tmp.path(), Arc::new(UnlimitedRateBudget), &args())
+                    .await
+                    .unwrap();
             }
 
             server.reset().await;
@@ -463,11 +428,11 @@ async fn a_challenge_on_the_counter_poll_is_reported_as_one() {
             mount_list(&server, Pk::new(42), 30).await;
 
             let (_, budget) = budget_at(tmp.path());
-            let error = execute_with(&server, reopen(tmp.path()), budget, &args())
+            let error = execute_with(&server, tmp.path(), budget, &args())
                 .await
                 .unwrap_err();
             assert_eq!(
-                snob_engine::exit::exit_code_for(&error),
+                exit::exit_code_for(&error),
                 ExitCode::Challenge,
                 "{check}, stored: {stored}: {error:#}"
             );
@@ -505,14 +470,9 @@ async fn an_expired_session_on_the_counter_poll_is_reported_as_one() {
             mount_list(&server, Pk::new(42), 30).await;
             let tmp = tempfile::tempdir().unwrap();
             if stored {
-                execute_with(
-                    &server,
-                    reopen(tmp.path()),
-                    Arc::new(UnlimitedRateBudget),
-                    &args(),
-                )
-                .await
-                .unwrap();
+                execute_with(&server, tmp.path(), Arc::new(UnlimitedRateBudget), &args())
+                    .await
+                    .unwrap();
             }
 
             server.reset().await;
@@ -524,11 +484,11 @@ async fn an_expired_session_on_the_counter_poll_is_reported_as_one() {
             mount_list(&server, Pk::new(42), 30).await;
 
             let (_, budget) = budget_at(tmp.path());
-            let error = execute_with(&server, reopen(tmp.path()), budget, &args())
+            let error = execute_with(&server, tmp.path(), budget, &args())
                 .await
                 .unwrap_err();
             assert_eq!(
-                snob_engine::exit::exit_code_for(&error),
+                exit::exit_code_for(&error),
                 ExitCode::NoSession,
                 "{status}, stored: {stored}: {error:#}"
             );

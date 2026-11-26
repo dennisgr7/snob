@@ -8,15 +8,15 @@
 use snob_core::Pk;
 use snob_core::secret::Secret;
 use snob_core::watch::sign;
-use snob_store::store::deliveries;
+use snob_engine::fixtures;
 use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use snob_engine::watch::webhook::{self, Attempt, Webhook, WebhookClient};
+use snob_engine::automation::watch::webhook::{self, Attempt, Webhook, WebhookClient};
 
 mod common;
-use common::{app, open_db};
+use common::app;
 
 /// A client posting to `/hook` under `base`.
 fn client_at(base: &str, key: Option<&str>, headers: Vec<(String, String)>) -> WebhookClient {
@@ -353,17 +353,16 @@ async fn an_unreachable_address_is_a_temporary_failure() {
 async fn a_failed_report_is_queued_and_the_same_bytes_go_out_next_time() {
     let tmp = tempfile::tempdir().unwrap();
     let ig = MockServer::start().await;
-    let db = open_db(tmp.path());
-    let app = app(&ig, db);
+    let app = app(&ig, tmp.path());
 
-    snob_store::store::users::ensure(app.db().conn(), Pk::new(42)).unwrap();
-    snob_store::store::accounts::upsert(app.db().conn(), Pk::new(42), true).unwrap();
+    fixtures::ensure_user(&app, Pk::new(42)).unwrap();
+    fixtures::upsert_account(&app, Pk::new(42), true).unwrap();
     // A moment the report is still young at. The queue refuses to hand back a
     // report older than `MAX_AGE_SECS` — news about last Tuesday is not news —
     // so a synthetic timestamp from 1970 would simply never be due.
     let queued_at = snob_core::Epoch::new(1_000_000);
-    let id = deliveries::enqueue(
-        app.db().conn(),
+    let id = fixtures::enqueue_delivery(
+        &app,
         "run-1",
         Pk::new(42),
         BODY,
@@ -379,11 +378,11 @@ async fn a_failed_report_is_queued_and_the_same_bytes_go_out_next_time() {
         .post(BODY, webhook::JSON, "watch.changes", &id.to_string(), 1)
         .await;
     assert!(matches!(outcome, Attempt::Failed { .. }));
-    deliveries::failed(app.db().conn(), id, Some(503), "busy", false, queued_at).unwrap();
+    fixtures::delivery_failed(&app, id, Some(503), "busy", false, queued_at).unwrap();
 
     // Still owed, and the bytes are the ones that were signed.
-    let owed = deliveries::due(
-        app.db().conn(),
+    let owed = fixtures::due_deliveries(
+        &app,
         queued_at + std::time::Duration::from_secs(3_600),
         10,
         "https://receiver.example",
@@ -405,15 +404,15 @@ async fn a_failed_report_is_queued_and_the_same_bytes_go_out_next_time() {
         )
         .await;
     assert_eq!(outcome, Attempt::Delivered { status: 200 });
-    deliveries::delivered(
-        app.db().conn(),
+    fixtures::delivery_delivered(
+        &app,
         id,
         200,
         queued_at + std::time::Duration::from_secs(3_600),
     )
     .unwrap();
 
-    assert_eq!(deliveries::pending(app.db().conn()).unwrap(), 0);
+    assert_eq!(fixtures::pending_deliveries(&app).unwrap(), 0);
     let requests = up.received_requests().await.unwrap();
     assert_eq!(std::str::from_utf8(&last(&requests).body).unwrap(), BODY);
     assert_eq!(last(&requests).headers.get("x-snob-attempt").unwrap(), "2");
@@ -434,7 +433,7 @@ async fn a_failed_report_is_queued_and_the_same_bytes_go_out_next_time() {
 /// here to retry or deduplicate.
 #[tokio::test]
 async fn the_preflight_posts_a_signed_message_and_reports_the_answer() {
-    use snob_engine::watch::check::{Verdict, What};
+    use snob_engine::automation::watch::check::{Verdict, What};
 
     let receiver = MockServer::start().await;
     Mock::given(method("POST"))
@@ -451,7 +450,7 @@ async fn the_preflight_posts_a_signed_message_and_reports_the_answer() {
     );
 
     let body = r#"{"event":"watch.preflight"}"#;
-    let checked = snob_engine::watch::check::webhook_of(
+    let checked = snob_engine::automation::watch::check::webhook_of(
         &client,
         "https://receiver.example".to_string(),
         true,
@@ -504,7 +503,7 @@ async fn the_preflight_posts_a_signed_message_and_reports_the_answer() {
 /// A receiver that is not there is a failure worth a red line, not a warning.
 #[tokio::test]
 async fn a_webhook_that_answers_404_reports_the_code_it_answered() {
-    use snob_engine::watch::check::{Problem, Verdict, What};
+    use snob_engine::automation::watch::check::{Problem, Verdict, What};
 
     let server = MockServer::start().await;
     Mock::given(wiremock::matchers::method("POST"))
@@ -517,7 +516,7 @@ async fn a_webhook_that_answers_404_reports_the_code_it_answered() {
 
     let client = client_at(&server.uri(), None, vec![]);
 
-    let checked = snob_engine::watch::check::webhook_of(
+    let checked = snob_engine::automation::watch::check::webhook_of(
         &client,
         server.uri(),
         false,
@@ -555,9 +554,9 @@ async fn a_webhook_that_answers_404_reports_the_code_it_answered() {
 
 #[tokio::test]
 async fn a_preflight_that_cannot_be_delivered_fails_the_check() {
-    use snob_engine::watch::check::Verdict;
+    use snob_engine::automation::watch::check::Verdict;
 
-    let checked = snob_engine::watch::check::webhook_of(
+    let checked = snob_engine::automation::watch::check::webhook_of(
         &client_at(UNREACHABLE, None, vec![]),
         UNREACHABLE.to_string(),
         false,

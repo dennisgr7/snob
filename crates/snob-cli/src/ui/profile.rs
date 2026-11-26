@@ -18,15 +18,17 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Cell, Padding, Paragraph, Row, Table, TableState, Wrap};
 use snob_core::model::{ListKind, User, printable};
-use snob_engine::app::{App, Viewer};
-use snob_engine::engine;
-use snob_engine::exit::ExitCode;
-use snob_engine::highlights::{Highlight, Tray};
-use snob_engine::media::Story;
-use snob_engine::posts::Fetched;
-use snob_ig::client::IgClient;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::actions::highlights::{Highlight, Tray};
+use snob_engine::actions::lists::{self as engine};
+use snob_engine::actions::media::{self, Story};
+use snob_engine::actions::posts::Fetched;
+use snob_engine::actions::profile::{self, Picture};
+use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::ig::IgClient;
+use snob_engine::runtime::pager;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
 
 use crate::commands::common;
 use crate::commands::profile::{Profile, Visibility, badges};
@@ -43,7 +45,6 @@ use crate::ui::people::Shelf;
 use crate::ui::preview;
 use crate::ui::theme::Role;
 use crate::ui::tui::{self, Tui};
-use snob_engine::profile::Picture;
 
 /// How long a stored list may serve a click without a question: the default
 /// `--max-age` gives the list commands.
@@ -192,7 +193,7 @@ impl Media {
             picture: self.side.as_ref(),
             cover: self
                 .item_under_the_cursor(state)
-                .is_some_and(|item| item.kind == snob_engine::media::Kind::Video),
+                .is_some_and(|item| item.kind == media::Kind::Video),
         }
     }
 }
@@ -601,7 +602,7 @@ pub async fn browse(
                                         .run(
                                             &mut tui,
                                             app.client().pacer().cancel_token(),
-                                            snob_engine::posts::fetch_grid(
+                                            snob_engine::actions::posts::fetch_grid(
                                                 app.client(),
                                                 &profile.username,
                                                 viewer.pk,
@@ -984,7 +985,7 @@ pub async fn browse(
                                         items,
                                         folder.selected,
                                         &folder.opened,
-                                        &snob_engine::media::Videos::Compat { say_how: false },
+                                        &media::Videos::Compat { say_how: false },
                                     ),
                                 )
                                 .await;
@@ -1140,7 +1141,7 @@ fn list_query(typed: Option<&str>) -> engine::ListQuery {
         max_pages: None,
         // Pause without the warning: from inside a drawn screen it would draw
         // over it. Pause never goes past the day's ceiling.
-        over_budget: Some(snob_ig::pager::OverBudget::Pause),
+        over_budget: Some(pager::OverBudget::Pause),
         walk_at_most_every: None,
     }
 }
@@ -1313,7 +1314,7 @@ async fn followed_by_open(
             "Walking the accounts you follow that follow @{}...",
             printable(&profile.username)
         );
-        let walked = snob_engine::profile::mutuals(
+        let walked = profile::mutuals(
             app.client(),
             profile.pk,
             &profile.username,
@@ -1395,10 +1396,10 @@ async fn pfp_keep(
 async fn ensure_pfp(app: &App, profile: &Profile, media: &mut Media) -> Result<()> {
     if media.pfp.is_none() {
         if profile.pfp_anonymous {
-            return Err(snob_engine::profile::no_picture(&profile.username));
+            return Err(profile::no_picture(&profile.username));
         }
         media.pfp = Some(
-            snob_engine::profile::picture(
+            profile::picture(
                 app.client(),
                 profile.pk,
                 &profile.username,
@@ -1462,7 +1463,7 @@ async fn story_keep(
                 &media.stories,
                 index,
                 &media.stories_opened,
-                &snob_engine::media::Videos::for_the_view(),
+                &media::Videos::for_the_view(),
             ),
         )
         .await;
@@ -3033,13 +3034,13 @@ mod tests {
             followers: Some(1234),
             following: Some(567),
             posts: Some(128),
-            relation: Some(snob_engine::profile::Relation {
+            relation: Some(profile::Relation {
                 you_follow: true,
                 follows_you: false,
                 you_requested: false,
                 they_requested: true,
             }),
-            mutual: Some(snob_engine::profile::Mutual {
+            mutual: Some(profile::Mutual {
                 count: 33,
                 preview: vec!["ana".to_string()],
                 people: Vec::new(),
@@ -3101,7 +3102,7 @@ mod tests {
     fn story() -> Story {
         Story {
             pk: "1".into(),
-            kind: snob_engine::media::Kind::Photo,
+            kind: media::Kind::Photo,
             taken_at: Epoch::new(0),
             expiring_at: None,
             url: None,

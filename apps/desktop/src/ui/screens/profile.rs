@@ -2277,7 +2277,10 @@ fn ending(
             "profile-most-pages",
             look.tr_with(
                 "profile-most-pages",
-                &[("count", &snob_engine::posts::MOST_PAGES.to_string())],
+                &[(
+                    "count",
+                    &snob_engine::actions::posts::MOST_PAGES.to_string(),
+                )],
             ),
         )
         .into_any_element(),

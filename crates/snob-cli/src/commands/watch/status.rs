@@ -4,12 +4,16 @@
 use anyhow::Result;
 use snob_core::model::printable;
 use snob_core::watch::RunOutcome;
-use snob_engine::exit::ExitCode;
-use snob_engine::watch::Watched;
-use snob_engine::watch::status::{MarkOf, NextRun, PostsOf, Recorded, RunOf, snapshot, timing_of};
-use snob_engine::watch::watched::watched_from;
-use snob_store::config::WatchConfig;
-use snob_store::paths::{AccountPaths, AppPaths};
+use snob_engine::automation::watch::Watched;
+use snob_engine::automation::watch::status::{
+    MarkOf, NextRun, PostsOf, Recorded, RunOf, snapshot, timing_of,
+};
+use snob_engine::automation::watch::watched::watched_from;
+use snob_engine::automation::watch::webhook;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::{AccountPaths, AppPaths};
+use snob_engine::runtime::sentences;
+use snob_engine::runtime::watch_config::WatchConfig;
 
 use crate::cli::WatchStatusArgs;
 use crate::report;
@@ -63,7 +67,10 @@ pub fn status(
         crate::ui::say!();
     }
     if owed.given_up > 0 {
-        crate::ui::say!("{}", super::say::given_up_sentence(owed.given_up));
+        crate::ui::say!(
+            "{}",
+            snob_engine::automation::watch::run::given_up_sentence(owed.given_up)
+        );
     }
     if owed.waiting > 0 {
         let (subject, it) = if owed.waiting == 1 {
@@ -114,7 +121,7 @@ fn recorded_lines(recorded: &Recorded) -> Vec<String> {
             ran = true;
             let mut line = format!(
                 "  {who} last ran on {}",
-                snob_engine::sentences::stored_on(run.started_at)
+                sentences::stored_on(run.started_at)
             );
             if let Some(outcome) = &run.outcome
                 && *outcome != RunOutcome::Ok
@@ -145,8 +152,8 @@ fn recorded_lines(recorded: &Recorded) -> Vec<String> {
                     .unwrap_or_default();
                 lines.push(format!(
                     "    It was due on {} and began on {}{late}.",
-                    snob_engine::sentences::stored_on(run.due_at.unwrap_or_default()),
-                    snob_engine::sentences::stored_on(timing.began_at),
+                    sentences::stored_on(run.due_at.unwrap_or_default()),
+                    sentences::stored_on(timing.began_at),
                 ));
             }
         }
@@ -161,7 +168,7 @@ fn recorded_lines(recorded: &Recorded) -> Vec<String> {
             lines.push(format!(
                 "  {who}: {} last reported on {}",
                 mark.kind,
-                snob_engine::sentences::stored_on(mark.compared_at)
+                sentences::stored_on(mark.compared_at)
             ));
         }
         for PostsOf {
@@ -170,16 +177,13 @@ fn recorded_lines(recorded: &Recorded) -> Vec<String> {
         {
             reported = true;
             let last = match mark.reported_at {
-                Some(at) => format!(
-                    "a new one last reported on {}",
-                    snob_engine::sentences::stored_on(at)
-                ),
+                Some(at) => format!("a new one last reported on {}", sentences::stored_on(at)),
                 None => "none new reported yet".to_string(),
             };
             let mut line = format!(
                 "  {who}: posts seen since {}, last read on {}, {last}",
-                snob_engine::sentences::stored_on(mark.baseline_at),
-                snob_engine::sentences::stored_on(mark.read_at),
+                sentences::stored_on(mark.baseline_at),
+                sentences::stored_on(mark.read_at),
             );
             if *owed > 0 {
                 line.push_str(&format!(
@@ -199,7 +203,7 @@ fn recorded_lines(recorded: &Recorded) -> Vec<String> {
 
 fn next_line(next: NextRun) -> String {
     match next {
-        NextRun::At(at) => format!("Next run: {}.", snob_engine::sentences::stored_on(at)),
+        NextRun::At(at) => format!("Next run: {}.", sentences::stored_on(at)),
         NextRun::Now => {
             "Next run: due now, at the next start of the monitor or of its timer.".to_string()
         }
@@ -231,7 +235,7 @@ pub(super) fn describe_config(config: &WatchConfig) -> Vec<String> {
     let address = config
         .webhook
         .as_ref()
-        .map(|webhook| printable(&snob_engine::watch::webhook::shown(&webhook.url)));
+        .map(|webhook| printable(&webhook::shown(&webhook.url)));
 
     match (&config.webhook, &address) {
         (Some(webhook), Some(address)) => {
@@ -294,17 +298,18 @@ pub(super) fn plural(n: usize) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::watch::fixtures::{known_account, watch_toml};
+    use crate::commands::watch::fixtures::{test_app, user, watch_toml};
     use snob_core::{Epoch, Pk};
-    use snob_engine::app::Viewer;
-    use snob_engine::watch::status::{health, recorded};
-    use snob_store::store::{Store, deliveries, watch as watch_store};
+    use snob_engine::automation::watch::status::{health, recorded};
+    use snob_engine::automation::watch::{TickReport, WatchReport};
+    use snob_engine::fixtures::{self, WatchRun};
+    use snob_engine::runtime::app::Viewer;
     use std::time::Duration;
 
     const NOW: Epoch = Epoch::new(1_700_000_000);
 
-    fn ran(outcome: ExitCode) -> watch_store::Run {
-        watch_store::Run {
+    fn ran(outcome: ExitCode) -> WatchRun {
+        WatchRun {
             account_pk: Pk::new(42),
             started_at: NOW - Duration::from_secs(60),
             finished_at: Some(NOW - Duration::from_secs(60)),
@@ -317,7 +322,7 @@ mod tests {
         }
     }
 
-    fn of(run: &watch_store::Run) -> RunOf {
+    fn of(run: &WatchRun) -> RunOf {
         RunOf {
             run: run.clone(),
             who: "@me".to_string(),
@@ -477,18 +482,14 @@ viewer = 2
 
     #[test]
     fn both_probes_say_the_same_thing_about_an_unconfigured_machine() {
+        let empty = tempfile::tempdir().unwrap();
+        let empty_owed =
+            snob_engine::automation::watch::run::owed_all(&AppPaths::rooted_at(empty.path()), "");
         let ok = ran(ExitCode::Ok);
-        let status = health(
-            None,
-            &[of(&ok)],
-            &[],
-            deliveries::Owed::default(),
-            NOW,
-            None,
-        );
+        let status = health(None, &[of(&ok)], &[], empty_owed, NOW, None);
         assert_eq!(status.notes.len(), 1, "{:?}", status.notes);
 
-        let check = snob_engine::watch::check::without_a_session(None, None, NOW);
+        let check = snob_engine::automation::watch::check::without_a_session(None, None, NOW);
         assert_eq!(check.checked.len(), 1, "{:?}", check.checked);
 
         assert_eq!(
@@ -519,16 +520,21 @@ viewer = 2
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(tmp.path());
         for (pk, name) in [(1, "one"), (2, "two")] {
-            let db = Store::open(&paths.account(Pk::new(pk))).unwrap();
-            known_account(&db, Pk::new(pk), name, true);
-            watch_store::record_run(
-                db.conn(),
-                &watch_store::Run {
-                    account_pk: Pk::new(pk),
-                    ..ran(ExitCode::Ok)
-                },
-            )
-            .unwrap();
+            let account = paths.account(Pk::new(pk));
+            let mut app = test_app(&account, Pk::new(pk), name);
+            fixtures::upsert_user(&app, &user(Pk::new(pk), name)).unwrap();
+            fixtures::upsert_account(&app, Pk::new(pk), true).unwrap();
+            let report = WatchReport {
+                account_pk: Pk::new(pk),
+                username: Some(name.into()),
+                is_self: true,
+                followers: None,
+                following: None,
+                renamed: Vec::new(),
+                posts: None,
+            };
+            let tick = TickReport::for_test(report, 1, NOW - Duration::from_secs(60));
+            snob_engine::automation::watch::commit(&mut app, &tick, None).unwrap();
         }
         let file = watch_toml(
             "schema = 2\nevery = \"6h\"\n\n[[account]]\ntarget = \"self\"\nviewer = 1\n\n\

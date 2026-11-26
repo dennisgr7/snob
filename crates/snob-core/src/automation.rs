@@ -1,6 +1,6 @@
 //! An automation: steps on a canvas joined by arrows, and what running it
 //! comes to. One shape for every automation, the one `watch.toml` describes
-//! (`snob_store::automations::from_watch`) and the ones the app draws.
+//! (`snob_engine::automation::automations`) and the ones the app draws.
 //!
 //! **A flow goes one way**: a trigger starts actions, an action's accounts go
 //! through filters to an output ([`can_join`]). **Nothing here writes to

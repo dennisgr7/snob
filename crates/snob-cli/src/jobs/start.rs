@@ -26,10 +26,14 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{Value, json};
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::jobs::{COMMAND, Detached, Job, SCHEMA, SUPERVISOR_WITHIN, Status, show};
-use snob_store::paths::{self, AccountPaths, JobId};
-use snob_store::secrets::SecretStore;
+use snob_engine::automation::jobs::{
+    self, COMMAND, Detached, Job, SCHEMA, SUPERVISOR_WITHIN, Status, show,
+};
+use snob_engine::platform::system;
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::paths::{AccountPaths, JobId};
+use snob_engine::runtime::secrets::{SecretStore, SessionStore};
+use snob_engine::runtime::sentences;
 
 use super::argv;
 use crate::cli::{Cli, JobStartArgs};
@@ -94,16 +98,12 @@ pub async fn start(
             .ok_or_else(|| refused("--arguments is not a JSON object".into()))?,
     };
     let secrets = store.session_of(account);
-    snob_engine::mcp_acts::session_ahead(&secrets, account)?;
+    snob_engine::runtime::mcp_acts::session_ahead(&secrets, account)?;
     if args.check {
         let account = account.clone();
         let found = tokio::task::spawn_blocking(move || {
             let now = snob_core::clock::now_ms();
-            let found = vet(
-                &snob_engine::jobs::all(&account, now.get())?,
-                &checked,
-                now.get(),
-            )?;
+            let found = vet(&jobs::all(&account, now.get())?, &checked, now.get())?;
             refused_in_cooldown(&account, &checked, now)?;
             Ok::<_, anyhow::Error>(found)
         })
@@ -115,12 +115,12 @@ pub async fn start(
     }
     // What it would cost, said with the job; nothing is sent to know it, and
     // a job is still started when it cannot be told.
-    let estimate = snob_engine::engine::estimate::estimate_for(
+    let estimate = snob_engine::actions::lists::estimate::estimate_for(
         &secrets,
         account,
         &crate::commands::common::query(&checked.typed, &checked.walk),
         checked.kinds,
-        snob_ig::client::page::a_client_would_use_a_page(),
+        snob_engine::runtime::ig::a_client_would_use_a_page(),
     )
     .ok()
     .map(|(_, estimate)| crate::commands::dry_run::as_json(&estimate));
@@ -147,7 +147,7 @@ pub async fn start(
         started_by: args
             .started_by
             .as_deref()
-            .and_then(|by| snob_engine::app::client_label(by, "")),
+            .and_then(|by| snob_engine::runtime::app::client_label(by, "")),
         max_wait_seconds: cli.max_wait.map(|wait| wait.as_secs()),
     };
     let supervisor = argv::supervisor(cli, account.pk())?;
@@ -161,9 +161,9 @@ pub async fn start(
         Made::Reused(id) => (id, false),
     };
 
-    let token = snob_engine::system::interrupt::install();
-    let look = || -> Result<snob_engine::jobs::Seen> {
-        snob_engine::jobs::look(account, &id, snob_core::clock::now_ms().get())?
+    let token = system::interrupt::install();
+    let look = || -> Result<jobs::Seen> {
+        jobs::look(account, &id, snob_core::clock::now_ms().get())?
             .ok_or_else(|| show::no_such_job(id.as_str()))
     };
     let mut seen = look()?;
@@ -175,7 +175,7 @@ pub async fn start(
         if canceled {
             if ours {
                 // Not handed over yet: nobody would ever ask for it.
-                snob_engine::jobs::ask_to_stop(&seen)?;
+                jobs::ask_to_stop(&seen)?;
                 // Waited for without the token, which is canceled now and
                 // would end every wait at once.
                 let until = tokio::time::Instant::now() + STOPPED_WITHIN;
@@ -197,7 +197,7 @@ pub async fn start(
 /// `now`: the job already running it, to reuse; or a refusal, for another job
 /// running, one asked to stop that has not stopped yet, or a lost job's claim
 /// on a list it walks.
-fn vet(jobs: &[snob_engine::jobs::Seen], checked: &argv::Checked, now: i64) -> Result<Found> {
+fn vet(jobs: &[jobs::Seen], checked: &argv::Checked, now: i64) -> Result<Found> {
     if let Some(running) = jobs.iter().find(|seen| !seen.status.is_over()) {
         // On its way out: reused, it would hand this start a walk about to
         // end `canceled`, and another may not start beside it.
@@ -257,7 +257,7 @@ fn vet(jobs: &[snob_engine::jobs::Seen], checked: &argv::Checked, now: i64) -> R
                  {}; nothing was started",
                 lost.id,
                 show::walks(lost, argv::walk_of),
-                snob_engine::sentences::stored_on(frees)
+                sentences::stored_on(frees)
             ),
         )
         .with_reason("walked_elsewhere")
@@ -273,21 +273,14 @@ fn vet(jobs: &[snob_engine::jobs::Seen], checked: &argv::Checked, now: i64) -> R
 /// For `--check`: the refusal the walk `checked` would meet now in a cooldown,
 /// **reading only**: a refresh, an account never resolved here, or a list with
 /// nothing stored, each refused as the walk's own run refuses it
-/// (`engine::cooldown::stored`).
+/// (`actions::lists::cooldown::stored`).
 fn refused_in_cooldown(
     account: &AccountPaths,
     checked: &argv::Checked,
     now: snob_core::EpochMs,
 ) -> Result<()> {
-    let (store, budget) = snob_engine::app::standing(account, now)?;
-    let Some(held) = snob_engine::app::held_in(&budget, account, now) else {
-        return Ok(());
-    };
     let query = crate::commands::common::query(&checked.typed, &checked.walk);
-    for &kind in checked.kinds {
-        snob_engine::engine::cooldown::stored(&store, account.pk(), &query, kind, &held)?;
-    }
-    Ok(())
+    snob_engine::actions::lists::cooldown::refused_if_held(account, checked.kinds, &query, now)
 }
 
 /// Whether two command lines walk the same list in the same way: the same but
@@ -316,65 +309,60 @@ fn same_walk(one: &[String], other: &[String]) -> bool {
 /// refuse ([`vet`]), or makes the job and starts its supervisor.
 ///
 /// **The session is asked about again under the lock**, which a purge or a
-/// logout holds while it deletes the session (`snob_engine::jobs::Stopping`): a start that
+/// logout holds while it deletes the session (`snob_engine::automation::jobs::Stopping`): a start that
 /// passed the first check and then waited on the lock finds the session gone
 /// and makes nothing (exit 3), rather than a job in what is being removed.
 fn make(
     account: &AccountPaths,
-    secrets: &snob_store::secrets::SessionStore,
+    secrets: &SessionStore,
     mut job: Job,
     checked: &argv::Checked,
     supervisor_globals: Vec<OsString>,
 ) -> Result<Made> {
-    let Some(_lock) = snob_engine::jobs::lock_jobs(account)? else {
-        return Err(snob_engine::sentences::no_session());
+    let Some(_lock) = jobs::lock_jobs(account)? else {
+        return Err(sentences::no_session());
     };
     let Some(session) = secrets
         .load()?
         .filter(|session| session.ds_user_id == account.pk())
     else {
-        return Err(snob_engine::sentences::no_session());
+        return Err(sentences::no_session());
     };
     // Asked again under the lock, as the session is: a logout may have
     // signed it out while this waited on it.
     if snob_engine::browser::owner::signed_out(account, &session) {
-        return Err(snob_engine::sentences::signed_out_here());
+        return Err(sentences::signed_out_here());
     }
     let now = snob_core::clock::now_ms().get();
-    snob_engine::jobs::sweep(account, now);
-    if let Found::Reuse(id) = vet(&snob_engine::jobs::all(account, now)?, checked, now)? {
+    jobs::sweep(account, now);
+    if let Found::Reuse(id) = vet(&jobs::all(account, now)?, checked, now)? {
         return Ok(Made::Reused(id));
     }
 
-    let id = snob_engine::jobs::id::new(u64::try_from(now).unwrap_or(0))?;
+    let id = jobs::id::new(u64::try_from(now).unwrap_or(0))?;
     let dir = account.job_dir(&id);
-    paths::create_private_dir(&dir)?;
+    snob_engine::runtime::fs_security::create_private_dir(&dir)?;
     // The lock the supervisor holds, there before it is: a job whose lock
     // file is missing reads as nobody running it.
-    snob_engine::jobs::private_marker(&snob_engine::jobs::file(&dir, "lock"))?;
+    jobs::private_marker(&jobs::file(&dir, "lock"))?;
     job.id = id.to_string();
-    snob_engine::jobs::write(&dir, "job.json", &job)?;
+    jobs::write(&dir, "job.json", &job)?;
 
     let mut args = supervisor_globals;
     args.extend([COMMAND.into(), "run".into(), id.as_str().into()]);
     // The program is this one, never a path read from anywhere (AGENTS.md,
     // "The MCP server": a supervisor runs itself).
-    let exe = snob_engine::system::exe::program()?;
-    let started = snob_engine::system::detach::spawn(
-        &exe,
-        &args,
-        None,
-        &snob_engine::jobs::file(&dir, "supervisor.log"),
-    );
+    let exe = system::exe::program()?;
+    let started = system::detach::spawn(&exe, &args, None, &jobs::file(&dir, "supervisor.log"));
     let started = match started {
         Ok(started) => started,
         Err(e) => {
             // Nobody will run it, so its ending is written here: the one
             // state.json no supervisor writes.
-            let _ = snob_engine::jobs::write(
+            let _ = jobs::write(
                 &dir,
                 "state.json",
-                &snob_engine::jobs::State {
+                &jobs::State {
                     status: Status::Failed,
                     started_at: now,
                     updated_at: now,
@@ -394,7 +382,7 @@ fn make(
     } else {
         Detached::InClientJob
     });
-    snob_engine::jobs::write(&dir, "job.json", &job)?;
+    jobs::write(&dir, "job.json", &job)?;
     Ok(Made::New(id))
 }
 
@@ -410,9 +398,9 @@ mod tests {
     }
 
     /// A job of the account, read as `status`, running `line`.
-    fn seen(status: Status, stop_asked: bool, line: &[&str]) -> snob_engine::jobs::Seen {
-        let id = snob_engine::jobs::id::new(1).unwrap();
-        snob_engine::jobs::Seen {
+    fn seen(status: Status, stop_asked: bool, line: &[&str]) -> jobs::Seen {
+        let id = jobs::id::new(1).unwrap();
+        jobs::Seen {
             id: id.clone(),
             dir: std::path::PathBuf::new(),
             job: Some(Job {
@@ -516,7 +504,7 @@ mod tests {
     /// than refused for the claim's 45 minutes over a walk that never was.
     #[test]
     fn a_lost_job_that_never_walked_holds_no_list() {
-        let state = |child_pid| snob_engine::jobs::State {
+        let state = |child_pid| jobs::State {
             status: Status::Lost,
             started_at: 1,
             updated_at: 1,

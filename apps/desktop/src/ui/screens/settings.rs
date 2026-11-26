@@ -21,7 +21,7 @@ use gpui_kit::{
     Stateful, Toggled, Window, deferred, div, px, relative,
 };
 use snob_core::Pk;
-use snob_engine::storage::Kind;
+use snob_engine::runtime::storage::Kind;
 
 use super::home;
 use crate::backend::{AccountStorage, Storage};

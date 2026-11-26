@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use gpui_kit::RenderImage;
-use snob_engine::ffmpeg::play::When;
+use snob_engine::platform::ffmpeg::play::When;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::clock::{AudioSink, WallClock};
@@ -1341,7 +1341,7 @@ mod tests {
     use super::*;
     use crate::player::read::{AudioStream, FrameReader, OpenedPair, OpenedVideo, ReelMeta};
     use crate::system::audio::SimulatedAudio;
-    use snob_engine::ffmpeg::play::{FrameRate, Layout, Picture};
+    use snob_engine::platform::ffmpeg::play::{FrameRate, Layout, Picture};
 
     struct DummyVideo {
         picture: Picture,

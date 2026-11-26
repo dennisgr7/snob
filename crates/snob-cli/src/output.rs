@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
 use snob_core::model::User;
-use snob_engine::files::{create_new, file_named, write_bytes};
+use snob_engine::platform::files::{create_new, file_named, write_bytes};
 
 use crate::cli::Format;
 use crate::ui;

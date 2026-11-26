@@ -40,7 +40,7 @@ impl PlayStarted {
     /// random bytes for its id: nothing is sent rather than an id made up.
     pub(super) fn new(reel: &ShownReel, start: PlayStart, from: String) -> Option<Self> {
         let mut bytes = [0; 8];
-        if let Err(error) = crate::system::random::fill_random(&mut bytes) {
+        if let Err(error) = crate::platform::system::random::fill_random(&mut bytes) {
             tracing::warn!(%error, "no id for a play start: its report is not sent");
             return None;
         }

@@ -6,22 +6,25 @@
 //! that a burst is what strains a service, not a daily total — so the shape of
 //! this command is the safeguard, not a limit inside it.
 //!
-//! The write is [`snob_engine::follow`]. This command asks only by handing the
+//! The write is [`snob_engine::actions::writes::follow`]. This command asks only by handing the
 //! engine a front, records an agent's yes, and says what happened.
 
 use anyhow::Result;
 use snob_core::model::printable;
-use snob_engine::exit::ExitCode;
-use snob_engine::follow::{self, Outcome};
-use snob_ig::model::FriendshipStatus;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SessionStore;
+use snob_engine::actions::writes::follow::{self, Outcome};
+use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::ig::{FriendshipStatus, WebProfileInfo, a_client_would_use_a_page};
+use snob_engine::runtime::mcp_acts;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SessionStore;
+use snob_engine::runtime::sentences;
 
 use crate::cli::FollowArgs;
 use crate::commands::common;
 use crate::ui;
 
-pub use snob_engine::follow::Verb;
+pub use snob_engine::actions::writes::follow::Verb;
 
 pub async fn run(
     args: FollowArgs,
@@ -56,7 +59,7 @@ pub async fn run(
     let profile = follow::profile_of(&app, &args.target).await?;
     // Named by its pk as soon as it is known, so an act whose write then
     // fails is audited by the account it was about.
-    snob_engine::mcp_acts::resolved(&app, act, profile.id);
+    mcp_acts::resolved(&app, act, profile.id);
     let done = follow::write(&mut app, verb, profile, args.consent.yes).await?;
 
     let name = printable(&done.profile.username);
@@ -103,20 +106,20 @@ fn check_ahead(
     paths: &AccountPaths,
 ) -> Result<ExitCode> {
     let now = snob_core::clock::now_ms();
-    let ahead = snob_engine::mcp_acts::check_ahead(
+    let ahead = mcp_acts::check_ahead(
         secrets,
         paths,
         now,
-        snob_engine::mcp_acts::AheadOptions {
+        mcp_acts::AheadOptions {
             cooldown_doing: follow::NOTHING_SENT,
             write_cap: Some(args.mcp_write_cap),
             // The write pays the pace and the day as the profile before it does, and
             // the write bucket on top, so its wait is the longest of the run's.
-            wait: snob_engine::mcp_acts::WaitKind::Write,
+            wait: mcp_acts::WaitKind::Write,
             max_wait: crate::front::open_config().max_wait,
         },
         |session| {
-            if session.csrftoken.is_none() && !snob_ig::client::page::a_client_would_use_a_page() {
+            if session.csrftoken.is_none() && !a_client_would_use_a_page() {
                 return Err(follow::cannot_write(verb));
             }
             Ok(())
@@ -126,7 +129,7 @@ fn check_ahead(
     // nothing, and is answered as such rather than put to the person.
     if verb == Verb::Follow
         && let Some((user, taken_at)) =
-            follow::followed_as_stored(&ahead.store, paths.pk(), &args.target, now.to_epoch())?
+            follow::followed_ahead(&ahead, paths.pk(), &args.target, now.to_epoch())?
     {
         crate::ui::say!(
             "{}",
@@ -148,7 +151,7 @@ fn check_ahead(
                     "nothing was asked or sent: the following list read at {} (as_stored) \
                      already has this account. If that has changed since, a walk of the \
                      following list reads it again.",
-                    snob_engine::sentences::stored_on(taken_at)
+                    sentences::stored_on(taken_at)
                 ),
             })
         );
@@ -163,8 +166,8 @@ fn check_ahead(
 fn tell(
     args: &FollowArgs,
     verb: Verb,
-    viewer: &snob_engine::app::Viewer,
-    profile: &snob_ig::model::WebProfileInfo,
+    viewer: &Viewer,
+    profile: &WebProfileInfo,
     name: &str,
     outcome: Outcome,
     status: Option<&FriendshipStatus>,

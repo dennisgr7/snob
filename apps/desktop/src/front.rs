@@ -1,4 +1,4 @@
-//! What the app hands the engine (`snob_engine::host`): where its notices go,
+//! What the app hands the engine (`snob_engine::runtime::host`): where its notices go,
 //! and the binary it starts for its own processes. **The engine asks nobody
 //! and draws nothing itself**; a run's progress and its consent question are
 //! handed in per run (`host::Front`), which no view does yet.
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use snob_core::model::printable;
-use snob_engine::host::Notices;
+use snob_engine::runtime::host::Notices;
 
 /// The engine's notices, kept for a view to show. Newest last.
 #[derive(Clone, Default)]
@@ -59,10 +59,10 @@ pub fn snob_beside_the_app() -> Option<PathBuf> {
 /// Returns the notices and whether a `snob` to start was found.
 pub fn hand_over() -> (Lines, bool) {
     let lines = Lines::default();
-    snob_engine::host::tell_notices_to(Arc::new(lines.clone()));
+    snob_engine::runtime::host::tell_notices_to(Arc::new(lines.clone()));
     let found = match snob_beside_the_app() {
         Some(program) => {
-            snob_engine::system::exe::start_as(program);
+            snob_engine::platform::system::exe::start_as(program);
             true
         }
         None => false,

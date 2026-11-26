@@ -1,16 +1,17 @@
 //! `snob changes`: who joined, left or was renamed between two stored captures
 //! of a list.
 //!
-//! **Sends nothing and writes nothing** (`snob_engine::history`): no request,
+//! **Sends nothing and writes nothing** (`snob_engine::actions::history`): no request,
 //! so it answers in a cooldown too, and no mark moved, so it is not the
 //! monitor and asking twice gets one answer.
 
 use anyhow::Result;
 use serde_json::{Value as Json, json};
 use snob_core::model::{ListKind, User};
-use snob_engine::exit::ExitCode;
-use snob_engine::history::{self, Compared, Missing, Pick, Snapshot};
-use snob_store::paths::AccountPaths;
+use snob_engine::actions::history::{self, Compared, Missing, Pick, Snapshot};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::sentences;
 
 use crate::cli::{ChangesArgs, Format};
 use crate::output::grid::{Grid, Value};
@@ -42,7 +43,7 @@ pub fn run(args: ChangesArgs, account: &AccountPaths) -> Result<ExitCode> {
             crate::ui::warn(&format!(
                 "no {} capture is that old; compared from the oldest one stored, of {}",
                 one.kind,
-                snob_engine::sentences::stored_on(oldest.taken_at.unwrap_or_default())
+                sentences::stored_on(oldest.taken_at.unwrap_or_default())
             ));
         }
     }
@@ -69,14 +70,14 @@ fn said(whose: &str, one: &Compared) -> String {
                 "{whose}'s {} list has no whole capture newer than the one of {} ({}), so \
                  there is nothing to compare it with yet; a later walk gives one.",
                 one.kind,
-                snob_engine::sentences::stored_on(capture.taken_at.unwrap_or_default()),
+                sentences::stored_on(capture.taken_at.unwrap_or_default()),
                 capture.id,
             ),
             Some((capture, Missing::Earlier)) => format!(
                 "{whose}'s {} list has no whole capture older than the one of {} ({}), so \
                  there is nothing to compare it with.",
                 one.kind,
-                snob_engine::sentences::stored_on(capture.taken_at.unwrap_or_default()),
+                sentences::stored_on(capture.taken_at.unwrap_or_default()),
                 capture.id,
             ),
             None => format!(
@@ -93,9 +94,9 @@ fn said(whose: &str, one: &Compared) -> String {
         one.diff.gained.len(),
         one.diff.lost.len(),
         one.renamed.len(),
-        snob_engine::sentences::stored_on(before.taken_at.unwrap_or_default()),
+        sentences::stored_on(before.taken_at.unwrap_or_default()),
         before.id,
-        snob_engine::sentences::stored_on(after.taken_at.unwrap_or_default()),
+        sentences::stored_on(after.taken_at.unwrap_or_default()),
         after.id,
     )
 }

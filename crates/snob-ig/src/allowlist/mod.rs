@@ -1,0 +1,49 @@
+//! The calls snob may send from the page, and the check that refuses the rest
+//! before they leave. See "Talking to Instagram" in `AGENTS.md`.
+//!
+//! **An allowlist, because the app's own writes cannot be listed**: its seen
+//! signals, view counts and search history go out under names and numbers
+//! that change. The registry is [`Operation`], [`Rest`], the route
+//! definitions, [`crate::web::NAVIGATION`] and [`crate::web::SHOW_MANY`]; call
+//! sites pass these values, never a path or a name.
+//!
+//! - [`refused`] reads a request itself: a registry POST on its own endpoint
+//!   under its own `doc_id` (a write by name and endpoint alone, since its
+//!   number rotates); a GET of a [`Rest`] read; a navigation to the home page
+//!   or a profile, never to one of the app's screens.
+//! - [`refused_ask`] holds an intent ([`crate::web::Ask`]) to the same
+//!   registry before it is handed over and again where it is built.
+//! - **A read's `doc_id` is pinned and follows the app when it moves**:
+//!   [`vouched`] checks the app's own call and [`Rediscovered`] holds its
+//!   number, which [`refused_with`] then lets out.
+//! - [`refused_app`] is for the app's own traffic in the tab: the reads of
+//!   `APP_READS` beyond the registry's, and **never a write (a follow, an
+//!   unfollow, a like or its undo), nor a call of the reels feed, under any
+//!   number** ([`Operation::armed_only`]).
+//! - **A reel's like is the reels tab's alone**, in its recorded form
+//!   ([`like_variables_hold`]), under the reels feed's route, from a reel's
+//!   address; the tab may load a reel's document (`/reels/<code>/`) for it
+//!   ([`document_of`]).
+//! - **The reels feed is the reels tab's alone** ([`Tab::Reels`]): its
+//!   container, its pages, the navigation to `/reels/` and the play report
+//!   are refused from the account's tab ([`refused_from`]), and go out only
+//!   as snob's own. The report goes only in its recorded form
+//!   ([`play_holds`]), under the reels feed's route.
+
+mod ops;
+mod validate;
+
+#[cfg(doc)]
+use crate::client::page::Tab;
+
+#[cfg(test)]
+pub(crate) use ops::ON_QUERY;
+pub use ops::{
+    CLIPS_FLAGS, CLIPS_MODULE, COMMENTS_FLAGS, COMMENTS_HEADER_FLAGS, Family, MOST_SHOWN,
+    MOST_STATUSES, Operation, PROFILE_TABS, REELS, REPLIES_FLAGS, Rediscovered, Rest, vouched,
+};
+pub use validate::{
+    clips_variables_hold, document, document_of, held_in_a_get, like_variables_hold, list_route,
+    play_holds, profile_name, refused, refused_app, refused_app_from, refused_ask, refused_asset,
+    refused_from, refused_with,
+};

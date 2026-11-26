@@ -8,10 +8,14 @@
 
 use anyhow::Result;
 use snob_core::Epoch;
-use snob_engine::exit::ExitCode;
-use snob_ig::client::IgClient;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::browser::owner;
+use snob_engine::platform::system::interrupt;
+use snob_engine::runtime::app;
+use snob_engine::runtime::exit::{self, ExitCode};
+use snob_engine::runtime::ig::IgClient;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
 
 use crate::cli::WhoamiArgs;
 use crate::report;
@@ -77,43 +81,43 @@ pub async fn run(
     // not checked with Instagram, `--offline` or not: it is said as what it
     // is, with the code of having none, which every command refuses it with
     // at its start (`App::open`).
-    let signed_out = snob_engine::browser::owner::signed_out(paths, &session);
+    let signed_out = owner::signed_out(paths, &session);
     if signed_out {
         alive = Some(false);
         code = ExitCode::NoSession;
         failure = Some(serde_json::json!({
             "code": code.as_str(),
             "url": serde_json::Value::Null,
-            "message": snob_engine::sentences::SIGNED_OUT_HERE,
+            "message": sentences::SIGNED_OUT_HERE,
         }));
         eprintln!(
             "{}. Run \"snob login\".",
-            report::opening(snob_engine::sentences::SIGNED_OUT_HERE)
+            report::opening(sentences::SIGNED_OUT_HERE)
         );
     } else if !args.offline {
         // Through `app::pacer_saying_a_line`, so Ctrl+C reaches the request
         // and a wait the budget imposes is announced.
         let config = crate::front::open_config();
-        let pacer = snob_engine::app::pacer_saying_a_line(
+        let pacer = app::pacer_saying_a_line(
             paths,
-            snob_engine::system::interrupt::install(),
+            interrupt::install(),
             config.max_wait,
             crate::front::notices(),
         )?;
 
         // A cooldown means nothing is spent, and checking a session is a
         // request like any other.
-        if let Some(held) = snob_engine::app::held(&pacer, Some(paths))? {
+        if let Some(held) = app::held(&pacer, Some(paths))? {
             // Seconds, like `created_at` and `validated_at` in the same object.
             cooldown_until = Some(held.until_ms.to_epoch());
             eprintln!(
                 "{}, so the session was not checked.",
-                report::opening(&snob_engine::sentences::held_until(&held))
+                report::opening(&sentences::held_until(&held))
             );
         } else {
             // Under `--spend-alone`, as every command that sends is: this one
             // builds no `App` to take it.
-            let _alone = snob_engine::app::hold_alone(paths, config.spend_alone)?;
+            let _alone = app::hold_alone(paths, config.spend_alone)?;
             let client = IgClient::new(session.clone(), pacer)?;
             match client.whoami().await {
                 Ok(identity) => {
@@ -138,12 +142,12 @@ pub async fn run(
                 }
                 Err(e) => {
                     alive = Some(false);
-                    code = snob_engine::exit::from_ig_error(&e);
+                    code = exit::from_ig_error(&e);
                     // Through `report`, in both shapes: the advice naming a
                     // `snob` subcommand lives there, and a dead session, which
                     // is the whole reason somebody runs this command, is one
                     // of the failures that carries it.
-                    let said = snob_engine::sentences::what_instagram_said(&e);
+                    let said = sentences::what_instagram_said(&e);
                     failure = Some(serde_json::json!({
                         "code": code.as_str(),
                         // Validated against instagram.com before it ever reached

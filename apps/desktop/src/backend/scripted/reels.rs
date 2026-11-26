@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use snob_core::Epoch;
-use snob_engine::ffmpeg::play::When;
-use snob_ig::shortcode::{MediaPk, code_of};
+use snob_engine::platform::ffmpeg::play::When;
+use snob_engine::runtime::shortcode::{MediaPk, code_of};
 use tokio::sync::oneshot;
 
 use crate::backend::reels::{

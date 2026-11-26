@@ -1,12 +1,13 @@
 //! `snob watch automations` and `snob watch start`: CLI listing and launch
-//! wrappers over `snob_engine::automations::kept`.
+//! wrappers over `snob_engine::automation::automations::kept`.
 
 use anyhow::Result;
 use serde_json::json;
-use snob_engine::automations::Next;
-use snob_engine::automations::kept::{Listed, list, start_automation};
-use snob_engine::exit::ExitCode;
-use snob_store::paths::{AccountPaths, AppPaths};
+use snob_engine::automation::automations::Next;
+use snob_engine::automation::automations::kept::{Listed, list, start_automation};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::{AccountPaths, AppPaths};
+use snob_engine::runtime::sentences;
 
 use crate::cli::{Cli, WatchAutomationsArgs, WatchStartArgs};
 use crate::ui;
@@ -81,7 +82,7 @@ fn lines(listed: &Listed) -> Vec<String> {
         "  Next run: {}.",
         match listed.next {
             Next::Now => "due now".to_string(),
-            Next::At(at) => snob_engine::sentences::stored_on(at),
+            Next::At(at) => sentences::stored_on(at),
             Next::ByHand => "only when started by hand".to_string(),
             Next::Never => "never".to_string(),
         }
@@ -100,7 +101,7 @@ fn lines(listed: &Listed) -> Vec<String> {
         };
         lines.push(format!(
             "  Last run: {}, {how}.",
-            snob_engine::sentences::stored_on(run.started_at),
+            sentences::stored_on(run.started_at),
         ));
     }
     lines
@@ -111,7 +112,7 @@ mod tests {
     use super::*;
     use snob_core::Epoch;
     use snob_core::watch::schedule::Spec;
-    use snob_store::store::shared::AutomationRun;
+    use snob_engine::automation::AutomationRun;
 
     fn listed(schedules: Vec<Spec>) -> Listed {
         Listed {

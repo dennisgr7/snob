@@ -21,20 +21,16 @@ description = "snob as a desktop app: the same engine as the command line, in a 
 # here is a git dependency. GPUI is before 1.0 and breaks between releases;
 # the pin moves on purpose, never by `cargo update`.
 gpui-kit = "=0.9.1"
-# The engine, the store and the domain, as the command line links them. They
-# take their own dependencies from the root workspace.
+# The engine and the domain, as the command line links them. They take their
+# own dependencies from the root workspace.
 snob-engine = { path = "../../crates/snob-engine" }
-snob-store = { path = "../../crates/snob-store" }
 snob-core = { path = "../../crates/snob-core" }
-# For one type: the token that stops a run (`snob_ig::pace::CancelToken`),
-# which the engine's calls take. Nothing here builds a client.
-snob-ig = { path = "../../crates/snob-ig" }
 # The engine's errors, which a failed call is logged as.
 anyhow = "1"
 # The engine's runtime, started by the app on threads of its own
 # (`runtime.rs`), with the features the engine already turns on.
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "io-util", "macros"] }
-# The same log, filter and layers as the command line (`snob_engine::log`).
+# The same log, filter and layers as the command line (`snob_engine::platform::log`).
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 # What is remembered between runs (`state/prefs.rs`) is a small JSON file.
@@ -52,7 +48,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # (`system/native.rs`): one call per platform, and nothing else of it used.
 sys-locale = "0.3"
 # The person's downloads folder, where a picture is saved without asking
-# (`system/native.rs`): the version the store already links.
+# (`system/native.rs`): the version the engine already links.
 directories = "6"
 # Audio output for the Reels player (`system/audio.rs`): WASAPI on Windows,
 # ALSA on Linux (linking `libasound.so.2`), CoreAudio on macOS. Pinned
@@ -84,7 +80,7 @@ raw-window-handle = { version = "0.6", optional = true, default-features = false
 tempfile = "3"
 # The fake Instagram the backend is driven against (`tests/engine.rs`), and
 # the one the harness serves to the app it drives.
-snob-fake-ig = { path = "../../crates/snob-fake-ig" }
+snob-fake-ig = { path = "../../testing/fake-ig" }
 # A page of the fake failing once (`tests/engine_reads.rs`), on the server
 # the fake already runs on: the version it locks here.
 wiremock = "0.6"

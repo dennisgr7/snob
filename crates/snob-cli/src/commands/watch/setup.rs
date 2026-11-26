@@ -5,12 +5,18 @@ use snob_core::model::printable;
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
 use snob_core::{duration, watch::schedule};
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::watch::check::Verdict;
-use snob_store::config::{self, WatchConfig};
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::registry::Registry;
-use snob_store::secrets::{Kind, SecretStore};
+use snob_engine::actions::lists::{target, walk};
+use snob_engine::automation::watch::check::{CheckReport, Verdict, What};
+use snob_engine::automation::watch::webhook::{self, Webhook};
+use snob_engine::runtime::account::{self, Registry};
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::ig::a_client_would_use_a_page;
+use snob_engine::runtime::pace::{ACCOUNTS_PER_PAGE, PAGES_PER_SITTING};
+use snob_engine::runtime::paths::{AccountPaths, AppPaths};
+use snob_engine::runtime::secrets::{Kind, SecretStore};
+use snob_engine::runtime::watch_config::{
+    self, AccountConfig, ConsentConfig, PostsConfig, WatchConfig, WebhookConfig,
+};
 
 use crate::cli::WatchSetupArgs;
 use crate::ui;
@@ -43,7 +49,7 @@ pub async fn setup(
     if let Some(existing) = &existing {
         ui::info(&format!(
             "There is already a configuration at {}.",
-            config::path(paths).display()
+            watch_config::path(paths).display()
         ));
         describe_config(existing)
             .iter()
@@ -57,20 +63,19 @@ pub async fn setup(
 
     // The configuration is built up rather than rendered piece by piece: each
     // question puts back the fields it validated, and the file is written from
-    // the same type a run reads. `config::template` says why.
+    // the same type a run reads. `watch_config::template` says why.
     let mut config = ask_schedule()?;
     let answers = ask_webhook()?;
     // The address goes down with it.
     let own = account.and_then(|a| {
-        snob_engine::account::username(&Registry::load(paths).unwrap_or_default(), a.pk())
-            .map(str::to_string)
+        account::username(&Registry::load(paths).unwrap_or_default(), a.pk()).map(str::to_string)
     });
     let accounts = ask_accounts(answers.url.as_deref(), own.as_deref())?;
 
     // A dry run did not read the file to replace it; what it prints still
     // keeps the entries and the format a real run would.
-    let replaced = existing.or_else(|| config::load(paths).ok().flatten());
-    config.webhook = answers.url.as_ref().map(|url| config::WebhookConfig {
+    let replaced = existing.or_else(|| watch_config::load(paths).ok().flatten());
+    config.webhook = answers.url.as_ref().map(|url| WebhookConfig {
         url: url.clone(),
         headers: answers.headers.iter().cloned().collect(),
         heartbeat: answers.heartbeat,
@@ -85,12 +90,12 @@ pub async fn setup(
     config.accounts = entries_to_write(accounts, account.map(|a| a.pk()), replaced.as_ref());
 
     let registry = Registry::load(paths).unwrap_or_default();
-    let text = config::template(&config, answers.signing_key.is_some(), |pk| {
-        snob_engine::account::username(&registry, pk).map(str::to_string)
+    let text = watch_config::template(&config, answers.signing_key.is_some(), |pk| {
+        account::username(&registry, pk).map(str::to_string)
     });
 
     // Parsed before it is written, and before any secret is stored.
-    config::parse(&text, &config::path(paths))
+    watch_config::parse(&text, &watch_config::path(paths))
         .context("the configuration this produced could not be read back; this is a bug")?;
 
     if args.dry_run {
@@ -99,10 +104,10 @@ pub async fn setup(
         return Ok(ExitCode::Ok);
     }
 
-    // The file first, then the secrets: `config::write` can fail on a read-only
+    // The file first, then the secrets: `watch_config::write` can fail on a read-only
     // or full disk, and a credential belonging to no configured address is the
     // worse half to be left holding.
-    let written = config::write(paths, &text)?;
+    let written = watch_config::write(paths, &text)?;
     answers.store_secrets(&secrets)?;
 
     ui::info(&format!("Written to {}.", written.display()));
@@ -126,7 +131,7 @@ fn existing_to_replace(paths: &AppPaths, dry_run: bool) -> Result<Option<WatchCo
     if dry_run {
         return Ok(None);
     }
-    Ok(config::load(paths)?)
+    Ok(watch_config::load(paths)?)
 }
 
 /// The `[[account]]` entries to write: those just answered for, read as the
@@ -135,7 +140,7 @@ fn entries_to_write(
     answered: Vec<Answered>,
     in_use: Option<Pk>,
     replaced: Option<&WatchConfig>,
-) -> Vec<config::AccountConfig> {
+) -> Vec<AccountConfig> {
     let others = replaced
         .into_iter()
         .flat_map(|config| &config.accounts)
@@ -143,15 +148,13 @@ fn entries_to_write(
             in_use.is_some() && entry.viewer.is_some_and(|viewer| Some(viewer) != in_use)
         })
         .cloned();
-    let answered = answered.into_iter().map(|answer| config::AccountConfig {
+    let answered = answered.into_iter().map(|answer| AccountConfig {
         lists: answer.lists,
         posts: answer.posts,
-        ..config::AccountConfig::lists_of(
+        ..AccountConfig::lists_of(
             answer.target,
             in_use,
-            answer
-                .consent
-                .map(|agreed_at| config::ConsentConfig { agreed_at }),
+            answer.consent.map(|agreed_at| ConsentConfig { agreed_at }),
         )
     });
     others.chain(answered).collect()
@@ -166,7 +169,7 @@ struct Answered {
     /// account and for one whose lists are not watched.
     consent: Option<Epoch>,
     lists: bool,
-    posts: Option<config::PostsConfig>,
+    posts: Option<PostsConfig>,
 }
 
 impl Answered {
@@ -237,8 +240,6 @@ impl BaselineCost {
     /// sitting's rests past it (`pace::PAGES_PER_SITTING`), and more than a day
     /// past the day's accounts (`budget::accounts_per_day`).
     fn how_long(&self) -> String {
-        use snob_ig::pace::{ACCOUNTS_PER_PAGE, PAGES_PER_SITTING};
-
         let per_sitting = u64::from(PAGES_PER_SITTING);
         if self.pages <= per_sitting {
             return "a few minutes".to_string();
@@ -266,9 +267,7 @@ impl BaselineCost {
 /// Adds up what the preflight learned about every account it checked, its
 /// requests as they go out from the browser or, with `browser` false,
 /// directly.
-fn baseline_cost(report: &snob_engine::watch::check::CheckReport, browser: bool) -> BaselineCost {
-    use snob_engine::watch::check::What;
-
+fn baseline_cost(report: &CheckReport, browser: bool) -> BaselineCost {
     let mut cost = BaselineCost {
         accounts: 0,
         followers: 0,
@@ -303,9 +302,9 @@ fn baseline_cost(report: &snob_engine::watch::check::CheckReport, browser: bool)
             (Some(a), Some(b)) => {
                 cost.followers += a;
                 cost.following += b;
-                use snob_engine::engine::walk::{pages_to_walk, requests_to_walk};
-                cost.pages += pages_to_walk(*a) + pages_to_walk(*b);
-                cost.requests += requests_to_walk(*a, browser) + requests_to_walk(*b, browser);
+                cost.pages += walk::pages_to_walk(*a) + walk::pages_to_walk(*b);
+                cost.requests +=
+                    walk::requests_to_walk(*a, browser) + walk::requests_to_walk(*b, browser);
             }
             _ => cost.uncounted += 1,
         }
@@ -315,7 +314,7 @@ fn baseline_cost(report: &snob_engine::watch::check::CheckReport, browser: bool)
 
 /// Offers to take the first capture, saying what it costs.
 async fn offer_the_baseline(
-    report: &snob_engine::watch::check::CheckReport,
+    report: &CheckReport,
     secrets: &SecretStore,
     paths: &AppPaths,
     account: Option<&AccountPaths>,
@@ -335,14 +334,14 @@ async fn offer_the_baseline(
          will lay one down and report nothing.\n{}",
         // From the browser unless this run says otherwise, as the monitor's
         // own runs will send them.
-        baseline_cost(report, snob_ig::client::page::a_client_would_use_a_page()).sentence()
+        baseline_cost(report, a_client_would_use_a_page()).sentence()
     ));
     if !ui::confirm("Take the first capture now?", false)? {
         ui::info("Left for the first scheduled run, which will report nothing and say so.");
         return Ok(());
     }
 
-    let configured = config::load(paths)?;
+    let configured = watch_config::load(paths)?;
     baseline_now(paths, configured.as_ref(), secrets, account).await
 }
 
@@ -648,7 +647,7 @@ fn ask_webhook() -> Result<WebhookAnswers> {
     let headers = last_of_each(typed);
 
     // Checked while the person is still here, address and headers together.
-    snob_engine::watch::webhook::check(&snob_engine::watch::webhook::Webhook {
+    webhook::check(&Webhook {
         url: parsed,
         headers: headers.clone(),
         key: None,
@@ -746,7 +745,7 @@ fn ask_accounts(webhook: Option<&str>, own_name: Option<&str>) -> Result<Vec<Ans
     if ui::confirm("Also watch somebody else's account?", false)? {
         loop {
             let name = ui::prompt_line("Whose? (their username, or blank to stop)")?;
-            let name = snob_engine::engine::target::clean(name.trim());
+            let name = target::clean(name.trim());
             if name.is_empty() {
                 break;
             }
@@ -791,7 +790,7 @@ fn ask_accounts(webhook: Option<&str>, own_name: Option<&str>) -> Result<Vec<Ans
 /// Where an account's new posts are saved, asked until the answer is blank
 /// (nothing saved) or a whole path: a run on a timer starts in a directory of
 /// its own, so a relative one would land wherever that is.
-fn ask_posts() -> Result<config::PostsConfig> {
+fn ask_posts() -> Result<PostsConfig> {
     loop {
         let answer = ui::prompt_line(
             "Save their photos and videos in which directory? (a whole path, or blank to \
@@ -799,7 +798,7 @@ fn ask_posts() -> Result<config::PostsConfig> {
         )?;
         match save_to_of(&answer) {
             Ok(save_to) => {
-                return Ok(config::PostsConfig {
+                return Ok(PostsConfig {
                     save_to,
                     quality: None,
                 });
@@ -842,7 +841,7 @@ fn consent_question(name: &str, webhook: Option<&str>) -> String {
             "Record that you agreed to read @{}'s lists, and to have what changes in them sent \
              to {}?",
             printable(name),
-            snob_engine::watch::webhook::shown(url)
+            webhook::shown(url)
         ),
         None => format!(
             "Record that you agreed to read @{}'s lists?",
@@ -853,8 +852,8 @@ fn consent_question(name: &str, webhook: Option<&str>) -> String {
 
 /// The format an address's host is known to take: Slack's and Discord's
 /// incoming webhooks refuse snob's JSON, and ntfy.sh shows it as braces.
-fn format_for(url: &str) -> config::WebhookFormat {
-    use config::WebhookFormat;
+fn format_for(url: &str) -> snob_engine::runtime::watch_config::WebhookFormat {
+    use snob_engine::runtime::watch_config::WebhookFormat;
     let Ok(url) = url::Url::parse(url) else {
         return WebhookFormat::Json;
     };
@@ -872,6 +871,7 @@ fn format_for(url: &str) -> config::WebhookFormat {
 mod tests {
     use super::*;
     use crate::commands::watch::fixtures::watch_toml;
+    use snob_engine::automation::watch::check::Checked;
 
     /// `--dry-run` does not read the file it has already decided not to touch.
     ///
@@ -887,7 +887,7 @@ mod tests {
     fn a_dry_run_does_not_read_the_file_it_will_not_touch() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(tmp.path());
-        config::write(
+        watch_config::write(
             &paths,
             "schema = 1
 evry = \"6h\"
@@ -917,8 +917,6 @@ evry = \"6h\"
     /// and prompts, and returns before the sentence without a terminal.
     #[test]
     fn the_offer_describes_the_walk_it_is_about_to_make() {
-        use snob_engine::watch::check::{CheckReport, Checked, What};
-
         let account = |followers, following| Checked {
             what: What::Account {
                 target: None,
@@ -987,10 +985,9 @@ evry = \"6h\"
             accounts: 1,
             followers,
             following,
-            pages: snob_engine::engine::walk::pages_to_walk(followers)
-                + snob_engine::engine::walk::pages_to_walk(following),
-            requests: snob_engine::engine::walk::requests_to_walk(followers, true)
-                + snob_engine::engine::walk::requests_to_walk(following, true),
+            pages: walk::pages_to_walk(followers) + walk::pages_to_walk(following),
+            requests: walk::requests_to_walk(followers, true)
+                + walk::requests_to_walk(following, true),
             uncounted: 0,
             posts: 0,
         };
@@ -1134,7 +1131,7 @@ evry = \"6h\"
             ("X-Api-Key".to_string(), "b".to_string()),
         ]);
 
-        let text = config::template(
+        let text = watch_config::template(
             &watch_toml(&format!(
                 "schema = 1\nevery = \"6h\"\n\n[webhook]\nurl = \"https://n8n.local/hook\"\n\n\
                  [webhook.headers]\n{}\n",
@@ -1147,7 +1144,7 @@ evry = \"6h\"
             false,
             |_| None,
         );
-        let parsed = config::parse(&text, std::path::Path::new("watch.toml"))
+        let parsed = watch_config::parse(&text, std::path::Path::new("watch.toml"))
             .expect("the wizard must not write a file it cannot read back");
 
         assert_eq!(
@@ -1409,7 +1406,7 @@ agreed_at = 6
             "@2's entries are the answers; @1's are untouched"
         );
 
-        let text = config::template(
+        let text = watch_config::template(
             &WatchConfig {
                 accounts: written,
                 ..existing
@@ -1485,7 +1482,7 @@ lists = false
                 target: "club".into(),
                 consent: None,
                 lists: false,
-                posts: Some(config::PostsConfig {
+                posts: Some(PostsConfig {
                     save_to: Some(dir.into()),
                     quality: None,
                 }),
@@ -1500,7 +1497,7 @@ lists = false
         );
         assert!(!written[1].lists);
         assert_eq!(written[1].consent, None);
-        let text = config::template(
+        let text = watch_config::template(
             &WatchConfig {
                 accounts: written.clone(),
                 ..existing
@@ -1515,8 +1512,6 @@ lists = false
     /// account whose lists are not watched.
     #[test]
     fn the_offer_counts_the_posts_it_reads_and_not_the_lists_it_leaves_alone() {
-        use snob_engine::watch::check::{CheckReport, Checked, What};
-
         let report = CheckReport {
             checked: vec![
                 Checked {
@@ -1601,7 +1596,7 @@ lists = false
 
     #[test]
     fn an_address_on_a_known_service_is_set_up_in_its_format() {
-        use config::WebhookFormat;
+        use watch_config::WebhookFormat;
         for (url, format) in [
             (
                 "https://hooks.slack.com/services/T0/B0/x",

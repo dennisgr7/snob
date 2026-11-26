@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, anyhow, bail};
 use snob_desktop::control::{Answer, CONTROL, Node, Pointing, Request, Said};
-use snob_engine::system::local_socket::{self, Stream};
-use snob_store::paths::AppPaths;
+use snob_engine::platform::system::local_socket::{self, Stream};
+use snob_engine::runtime::paths::AppPaths;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, ReadHalf, WriteHalf};
 
 /// How long a scenario waits for the app to get somewhere.
@@ -279,7 +279,7 @@ impl Driven {
 
     /// Everything the app logged so far, oldest first.
     pub fn log(&self) -> String {
-        let folder = snob_engine::log::dir(&self.paths);
+        let folder = snob_engine::platform::log::dir(&self.paths);
         let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
             .into_iter()
             .flatten()

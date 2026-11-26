@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use snob_core::Epoch;
 #[cfg(feature = "testing")]
-use snob_engine::ffmpeg::play::{FrameRate, Layout, Picture};
+use snob_engine::platform::ffmpeg::play::{FrameRate, Layout, Picture};
 
 use super::Answer;
 use crate::player::MediaOpener;

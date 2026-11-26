@@ -13,12 +13,16 @@ use anyhow::{Context, Result};
 use snob_core::Pk;
 use snob_core::filters::{Attribute, Filter, parse_username_list};
 use snob_core::model::{ListKind, User};
-use snob_engine::app::{App, Viewer};
-use snob_engine::engine::{self, ListOutcome};
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::sentences::no_session;
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::secrets::{SecretStore, SessionStore};
+use snob_engine::actions::lists::{self as engine, ListOutcome};
+use snob_engine::platform::files;
+use snob_engine::runtime::app::{App, Held, Viewer};
+use snob_engine::runtime::exit::{self, ExitCode, ExitError};
+use snob_engine::runtime::host::Served;
+use snob_engine::runtime::mcp_acts;
+use snob_engine::runtime::pager::OverBudget;
+use snob_engine::runtime::paths::{AccountPaths, AppPaths};
+use snob_engine::runtime::secrets::{SecretStore, SessionStore};
+use snob_engine::runtime::sentences::{self, no_session};
 
 use crate::cli::{
     AgentArgs, Attr, BrowseArgs, FilterArgs, Format, ListArgs, OutputArgs, ScanArgs, WalkArgs,
@@ -62,7 +66,7 @@ pub fn shows_progress(walk: &WalkArgs) -> bool {
 pub fn walked_name(app: &App, typed: Option<&str>, pk: Pk) -> Result<Option<String>> {
     Ok(match typed {
         Some(typed) => Some(engine::target::clean(typed).to_string()),
-        None => snob_store::store::users::name(app.db().conn(), pk)?,
+        None => app.known_username(pk)?,
     })
 }
 
@@ -72,13 +76,15 @@ pub fn walked_name(app: &App, typed: Option<&str>, pk: Pk) -> Result<Option<Stri
 /// and each list's walk by the counter this account last polled, or by how
 /// many its walk found.
 pub fn rewalk_cost(app: &App, pk: Pk, lists: &[(ListKind, usize)]) -> Result<u32> {
-    let counted = snob_store::store::accounts::find(app.db().conn(), pk)?;
+    let counters = app.account_counters(pk)?;
     let sizes: Vec<u64> = lists
         .iter()
         .map(|&(kind, found)| {
-            counted
-                .as_ref()
-                .and_then(|a| a.counter(kind))
+            counters
+                .and_then(|(followers, following)| match kind {
+                    ListKind::Followers => followers,
+                    ListKind::Following => following,
+                })
                 .unwrap_or(found as u64)
         })
         .collect();
@@ -139,19 +145,17 @@ pub fn record_agent_act(
     target: Option<&str>,
     write_cap: Option<u32>,
 ) -> Result<Option<i64>> {
-    let confirmation = agent
-        .confirmed_via
-        .map(|via| snob_engine::mcp_acts::Confirmation {
-            via,
-            client: agent.confirmed_for.as_deref(),
-        });
-    snob_engine::mcp_acts::record(app, confirmation, action, target, write_cap)
+    let confirmation = agent.confirmed_via.map(|via| mcp_acts::Confirmation {
+        via,
+        client: agent.confirmed_for.as_deref(),
+    });
+    mcp_acts::record(app, confirmation, action, target, write_cap)
 }
 
 /// The refusal of a write an agent asked for once `writes` of them in the last
 /// day reach the cap; the next is free at `free_at`.
 pub fn write_cap_reached(writes: u32, free_at: snob_core::EpochMs) -> anyhow::Error {
-    snob_engine::mcp_acts::write_cap_reached(writes, free_at)
+    mcp_acts::write_cap_reached(writes, free_at)
 }
 
 /// The half of a check made before `snob mcp` asks the person for a yes
@@ -165,7 +169,7 @@ pub fn alone_ahead(
     paths: &AccountPaths,
     now: snob_core::EpochMs,
 ) -> Result<snob_core::session::Session> {
-    snob_engine::mcp_acts::alone_ahead(secrets, paths, now)
+    mcp_acts::alone_ahead(secrets, paths, now)
 }
 
 /// The part of the command line the engine is asked with.
@@ -178,9 +182,7 @@ pub(crate) fn query(target: &Option<String>, walk: &WalkArgs) -> engine::ListQue
         max_age: walk.max_age,
         no_resume: walk.no_resume,
         max_pages: walk.max_pages,
-        over_budget: walk
-            .same_day
-            .then_some(snob_ig::pager::OverBudget::Continue),
+        over_budget: walk.same_day.then_some(OverBudget::Continue),
         walk_at_most_every: None,
     }
 }
@@ -236,7 +238,7 @@ pub fn reader(
 /// Refuses, before anything is opened, `--json` with `-o -`: the document is
 /// what standard output carries, so the files cannot go there too.
 pub fn refuse_json_to_stdout(output: Option<&std::path::Path>) -> Result<()> {
-    if output.is_some_and(snob_engine::files::is_stdout) {
+    if output.is_some_and(files::is_stdout) {
         return Err(ExitError::new(
             ExitCode::Error,
             "--json prints what was saved on standard output, so the files cannot go there \
@@ -275,8 +277,8 @@ pub fn refuse_during_cooldown(app: &App, doing: &str) -> Result<()> {
 /// The refusal [`refuse_during_cooldown`] gives, for `held`: also what
 /// `follow --check-ahead` and `like --check-ahead` answer, which have the
 /// budget's state and no `App`.
-pub fn in_cooldown(held: &snob_engine::app::Held, doing: &str) -> anyhow::Error {
-    snob_engine::sentences::refuse_held(held, doing)
+pub fn in_cooldown(held: &Held, doing: &str) -> anyhow::Error {
+    sentences::refuse_held(held, doing)
 }
 
 /// What switching a view to another account came to.
@@ -316,7 +318,7 @@ pub async fn switch<T>(
         Err(e)
             if app.cancel().is_canceled()
                 || matches!(
-                    snob_engine::exit::exit_code_for(&e),
+                    exit::exit_code_for(&e),
                     ExitCode::RateLimited | ExitCode::Challenge
                 ) =>
         {
@@ -503,7 +505,7 @@ pub fn tell_served(app: &App, kind: ListKind, outcome: &ListOutcome) {
             .map(|held| held.until_ms.to_epoch_not_before()),
         _ => None,
     };
-    app.progress().served(&snob_engine::host::Served {
+    app.progress().served(&Served {
         list: kind,
         from: outcome.provenance.as_str(),
         taken_at: outcome.taken_at,
@@ -626,9 +628,7 @@ mod tests {
             &viewer(7, "me"),
             &viewer(8, "work"),
             false,
-            async |_: &mut App| -> Result<()> {
-                Err(snob_engine::sentences::refuse_declined("@me"))
-            },
+            async |_: &mut App| -> Result<()> { Err(sentences::refuse_declined("@me")) },
         )
         .await;
         store.delete().unwrap();
@@ -679,6 +679,9 @@ mod tests {
     /// account.
     #[test]
     fn the_cost_of_walking_again_reads_the_known_counter_first() {
+        use snob_engine::runtime::ig::IgClient;
+        use snob_engine::runtime::pace::Pacer;
+
         let session = snob_core::session::Session::from_sessionid(
             "7%3AAbCdEfGh%3A20",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
@@ -686,13 +689,8 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let client =
-            snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
-        let app = App::for_test(
-            client,
-            snob_store::store::Store::in_memory().unwrap(),
-            viewer(7, "me"),
-        );
+        let client = IgClient::new(session, Pacer::unlimited()).unwrap();
+        let app = App::for_test_in_memory(client, viewer(7, "me")).unwrap();
         let them = Pk::new(42);
         let lists = [(ListKind::Followers, 60), (ListKind::Following, 10)];
         // Nothing polled: 60 and 10 accounts are five pages of twelve and
@@ -712,9 +710,9 @@ mod tests {
             you_follow: None,
             you_requested: None,
         };
-        snob_store::store::users::upsert(app.db().conn(), &user).unwrap();
-        snob_store::store::accounts::upsert(app.db().conn(), them, false).unwrap();
-        snob_store::store::accounts::record_poll(app.db().conn(), them, Some(500), None).unwrap();
+        app.seed_user_for_test(&user).unwrap();
+        app.seed_account_for_test(them, false).unwrap();
+        app.seed_poll_for_test(them, Some(500), None).unwrap();
         assert_eq!(rewalk_cost(&app, them, &lists).unwrap(), 1 + 42 + 1 + 1);
     }
 
@@ -730,7 +728,7 @@ mod tests {
         };
         assert_eq!(
             query(&None, &same_day).over_budget,
-            Some(snob_ig::pager::OverBudget::Continue)
+            Some(OverBudget::Continue)
         );
     }
 

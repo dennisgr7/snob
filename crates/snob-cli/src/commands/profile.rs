@@ -1,15 +1,16 @@
 //! `snob profile`: an account the way its page shows it, read by the engine
-//! (`snob_engine::profile`, which says what it costs), printed here.
+//! (`snob_engine::actions::profile`, which says what it costs), printed here.
 
 use anyhow::Result;
-use snob_engine::app::{App, Viewer};
-use snob_engine::engine::target;
-use snob_engine::exit::ExitCode;
-pub use snob_engine::profile::{
+use snob_engine::actions::lists::target;
+pub use snob_engine::actions::profile::{
     Mutual, MutualPolicy, Profile, Reads, Relation, Visibility, fetch, read,
 };
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
 
 use crate::cli::{Format, ProfileArgs, ProfileFormat};
 use crate::commands::common::{self, Switched};
@@ -390,10 +391,7 @@ fn as_text(profile: &Profile, explicit_target: bool, hints: bool) -> String {
                     }
                 );
                 if let Some(at) = h.updated_at {
-                    row.push_str(&format!(
-                        ", updated {}",
-                        snob_engine::sentences::stored_on(at)
-                    ));
+                    row.push_str(&format!(", updated {}", sentences::stored_on(at)));
                 }
                 // A tray that knows no count leaves the padding behind.
                 rows.push(row.trim_end().to_string());
@@ -537,9 +535,7 @@ fn as_markdown(profile: &Profile) -> String {
                     index + 1,
                     output::md::escape(&h.title),
                     h.declared_items.map(|n| n.to_string()).unwrap_or_default(),
-                    h.updated_at
-                        .map(snob_engine::sentences::stored_on)
-                        .unwrap_or_default()
+                    h.updated_at.map(sentences::stored_on).unwrap_or_default()
                 ));
             }
         }
@@ -555,7 +551,7 @@ fn as_markdown(profile: &Profile) -> String {
     }
     s.push_str(&format!(
         "\n*Read {}.*\n",
-        snob_engine::sentences::stored_on(profile.read_at)
+        sentences::stored_on(profile.read_at)
     ));
     s
 }
@@ -583,8 +579,8 @@ mod tests {
     use super::*;
     use snob_core::model::User;
     use snob_core::{Epoch, Pk};
-    use snob_engine::highlights::Highlight;
-    use snob_engine::media::Story;
+    use snob_engine::actions::highlights::Highlight;
+    use snob_engine::actions::media::{Kind, Story};
 
     fn person(name: &str) -> User {
         User {
@@ -603,7 +599,7 @@ mod tests {
     fn story() -> Story {
         Story {
             pk: "1".into(),
-            kind: snob_engine::media::Kind::Photo,
+            kind: Kind::Photo,
             taken_at: Epoch::new(0),
             expiring_at: None,
             url: None,
@@ -839,7 +835,7 @@ mod tests {
         }]);
         profile.stories = Some(Visibility::Shown(vec![Story {
             pk: "1".into(),
-            kind: snob_engine::media::Kind::Photo,
+            kind: Kind::Photo,
             taken_at: Epoch::new(1_773_576_000),
             expiring_at: Some(Epoch::new(1_773_662_400)),
             url: Some("https://cdn.example/story.jpg".into()),

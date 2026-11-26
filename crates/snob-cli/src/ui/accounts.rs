@@ -8,11 +8,11 @@ use ratatui::layout::Constraint;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Cell, Row, TableState};
 use snob_core::Pk;
-use snob_engine::app::Viewer;
-use snob_engine::exit::ExitCode;
-use snob_store::paths::AppPaths;
-use snob_store::registry::{Registry, RegistryError};
-use snob_store::secrets::SecretStore;
+use snob_engine::runtime::account::{Registry, RegistryError};
+use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
 
 use crate::ui::browser::input::{self, Action, Raw, action_of};
 use crate::ui::tui::{self, Tui};
@@ -236,7 +236,7 @@ pub async fn pick(
                 tui.suspend()?;
                 let added = crate::commands::login::add_by_browser(secrets.clone(), paths).await;
                 tui.resume()?;
-                if snob_engine::system::interrupt::interrupted() {
+                if snob_engine::platform::system::interrupt::interrupted() {
                     return Ok(Picked::Leave(ExitCode::Interrupted));
                 }
                 picker.note = match added {
@@ -253,7 +253,10 @@ pub async fn pick(
                         Err(e) => format!("Could not read the accounts: {e}"),
                     },
                     Ok(_) => "No account was added".to_string(),
-                    Err(e) if snob_engine::exit::from_chain(&e) == Some(ExitCode::Interrupted) => {
+                    Err(e)
+                        if snob_engine::runtime::exit::from_chain(&e)
+                            == Some(ExitCode::Interrupted) =>
+                    {
                         "No account was added".to_string()
                     }
                     Err(e) => format!("Could not add an account: {e}"),
@@ -267,14 +270,7 @@ pub async fn pick(
 
 /// Makes `pk` the active account, under the registry's lock.
 fn make_active(paths: &AppPaths, pk: Pk) -> Result<Option<Registry>, RegistryError> {
-    let mut listed = false;
-    let registry = Registry::update(paths, |registry| {
-        listed = registry.get(pk).is_some();
-        if listed {
-            registry.active = Some(pk);
-        }
-    })?;
-    Ok(listed.then_some(registry))
+    snob_engine::runtime::account::set_active(paths, pk)
 }
 
 /// What a row says beside the account's name.
@@ -350,7 +346,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use snob_core::Epoch;
-    use snob_store::registry::Registered;
+    use snob_engine::runtime::account::Registered;
 
     use super::*;
 
@@ -485,12 +481,9 @@ mod tests {
     fn making_an_account_active_writes_the_registry_and_nothing_else() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(tmp.path());
-        Registry::update(&paths, |registry| {
-            registry.upsert(Pk::new(7), "me", Epoch::new(0));
-            registry.upsert(Pk::new(8), "work", Epoch::new(0));
-            registry.active = Some(Pk::new(7));
-        })
-        .unwrap();
+        snob_engine::runtime::account::register_for_test(&paths, Pk::new(7), "me", true).unwrap();
+        snob_engine::runtime::account::register_for_test(&paths, Pk::new(8), "work", false)
+            .unwrap();
 
         let written = make_active(&paths, Pk::new(8)).unwrap().unwrap();
         assert_eq!(written.active, Some(Pk::new(8)));

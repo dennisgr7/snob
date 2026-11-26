@@ -5,7 +5,10 @@
 //! (`once::is_due`, the evaluator the scheduled mode sleeps on).
 
 use anyhow::Result;
-use snob_engine::exit::ExitCode;
+use snob_engine::platform::system::exe;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::watch_config;
 
 use crate::cli::{UnitKind, WatchUnitArgs};
 use crate::ui;
@@ -17,8 +20,8 @@ const ASK_EVERY_MINUTES: u32 = 15;
 /// What every unit runs, after the binary.
 const RUN: [&str; 3] = ["watch", "once", "--when-due"];
 
-pub(super) fn unit(args: WatchUnitArgs, paths: &snob_store::paths::AppPaths) -> Result<ExitCode> {
-    let exe = snob_engine::system::exe::to_print(
+pub(super) fn unit(args: WatchUnitArgs, paths: &AppPaths) -> Result<ExitCode> {
+    let exe = exe::to_print(
         "a scheduler started from it stops working once an upgrade removes that directory; \
          print the unit again after an upgrade",
     )?;
@@ -33,7 +36,7 @@ pub(super) fn unit(args: WatchUnitArgs, paths: &snob_store::paths::AppPaths) -> 
     );
     // A file that cannot be read is `watch check`'s to explain; this only
     // warns when it can tell.
-    let configured = snob_store::config::load(paths).ok().flatten();
+    let configured = watch_config::load(paths).ok().flatten();
     if configured.is_some_and(|config| config.webhook.is_none()) {
         ui::warn(NO_WEBHOOK);
     }

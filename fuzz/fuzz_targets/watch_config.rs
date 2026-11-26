@@ -1,4 +1,4 @@
-//! Fuzz target for `snob_store::config::parse`.
+//! Fuzz target for `snob_core::watch::config::parse`.
 //!
 //! Feeds arbitrary UTF-8 TOML text into the `watch.toml` parser so hand-edited
 //! or corrupted configs never panic.
@@ -15,5 +15,8 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
 
-    let _ = black_box(snob_store::config::parse(text, Path::new("/watch.toml")));
+    let _ = black_box(snob_core::watch::config::parse(
+        text,
+        Path::new("/watch.toml"),
+    ));
 });

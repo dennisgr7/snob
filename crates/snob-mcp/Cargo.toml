@@ -25,10 +25,9 @@ http = [
 
 [dependencies]
 snob-core.workspace = true
-snob-store.workspace = true
-snob-ig.workspace = true
 # What the server reads of snob without running it: the exit codes, the jobs'
-# names and limits, the posts' bounds, and where its own binary is.
+# names and limits, the posts' bounds, secrets, paths, pacing, and where its
+# own binary is.
 snob-engine.workspace = true
 # The server's own arguments (`args`), which the command line embeds.
 clap.workspace = true
@@ -82,7 +81,7 @@ libc.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 # The client the HTTP half's tests send with. Already in the tree through
-# snob-ig.
+# snob-engine.
 reqwest.workspace = true
 # Property tests for MCP key parsing.
 proptest.workspace = true

@@ -2,20 +2,24 @@
 //! to keep a copy.
 //!
 //! AGENTS.md says why the two are not one command with a flag. The reads are
-//! the engine's (`snob_engine::highlights`), with the rules they keep.
+//! the engine's (`snob_engine::actions::highlights`), with the rules they keep.
 
 use std::path::Path;
 
 use anyhow::{Result, anyhow};
 use comfy_table::Cell;
 use snob_core::model::printable;
-use snob_engine::app::{App, Viewer};
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::highlights::{self, Fetched, Highlight, Tray};
-use snob_engine::media::{self, Story, download_many, was_canceled};
-use snob_ig::pace::Pace;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::actions::highlights::{self, Fetched, Highlight, Tray};
+use snob_engine::actions::lists::target;
+use snob_engine::actions::media::{self, Story, download_many, was_canceled};
+use snob_engine::platform::files;
+use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::exit::{self, ExitCode, ExitError};
+use snob_engine::runtime::ig::{IgError, Reaction};
+use snob_engine::runtime::pace::Pace;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
 
 use crate::cli::{DownloadSelection, Format, HighlightsArgs, StoryFormat};
 use crate::commands::common::{self, Switched};
@@ -31,11 +35,7 @@ pub async fn run(
     args.action.refuse_stdout_download_early()?;
     if args.highlight.is_none()
         && args.action.selection().is_some()
-        && args
-            .action
-            .output
-            .as_deref()
-            .is_some_and(snob_engine::files::is_stdout)
+        && args.action.output.as_deref().is_some_and(files::is_stdout)
     {
         return Err(whole_highlights_to_stdout());
     }
@@ -53,7 +53,7 @@ pub async fn run(
     let app = common::reader(&store, paths, args.action.interactive, false)?;
     let typed = common::target_or_own(&app, args.target.as_deref()).await?;
 
-    let known = snob_engine::engine::target::known_pk_of(&app, args.target.as_deref(), &typed)?;
+    let known = target::known_pk_of(&app, args.target.as_deref(), &typed)?;
     let tray = match highlights::tray(app.client(), &typed, app.viewer().pk, known).await? {
         Fetched::Tray(tray) => tray,
         Fetched::Hidden { username } => {
@@ -164,7 +164,7 @@ async fn browse(
             let name = s.tray.username.clone();
             let from = s.app.viewer();
             let switched = common::switch(store, paths, from, &to, false, async |app: &mut App| {
-                let known = snob_engine::engine::target::known_pk(app, &name)?;
+                let known = target::known_pk(app, &name)?;
                 match highlights::tray(app.client(), &name, app.viewer().pk, known).await? {
                     Fetched::Tray(tray) if !tray.entries.is_empty() => Ok(tray),
                     Fetched::Tray(tray) => {
@@ -349,7 +349,7 @@ fn whole_highlights_to_stdout() -> anyhow::Error {
 /// Downloads whole entries: each one fetched and then saved the way `stories -d
 /// all` saves a reel, into one directory.
 async fn download_entries(
-    app: &snob_engine::app::App,
+    app: &App,
     tray: &Tray,
     selection: DownloadSelection,
     destination: Option<&Path>,
@@ -359,7 +359,7 @@ async fn download_entries(
     })?;
     // A whole highlight is as many files as it holds, which is not known until
     // it is read: refused before that read rather than after it.
-    if destination.is_some_and(snob_engine::files::is_stdout) {
+    if destination.is_some_and(files::is_stdout) {
         return Err(whole_highlights_to_stdout());
     }
 
@@ -384,7 +384,7 @@ async fn download_entries(
                 failed.push(format!("highlight {number}: {e}"));
                 // **Past a failure, not past a refusal.**
                 if is_a_refusal(&e) {
-                    stopped_by = Some(snob_engine::exit::exit_code_for(&e));
+                    stopped_by = Some(exit::exit_code_for(&e));
                     not_tried = &numbers[at + 1..];
                     break;
                 }
@@ -435,8 +435,8 @@ async fn download_entries(
 /// failure worth retrying.
 fn is_a_refusal(e: &anyhow::Error) -> bool {
     e.chain()
-        .find_map(|cause| cause.downcast_ref::<snob_ig::error::IgError>())
-        .is_some_and(|ig| ig.reaction() != snob_ig::error::Reaction::Retry)
+        .find_map(|cause| cause.downcast_ref::<IgError>())
+        .is_some_and(|ig| ig.reaction() != Reaction::Retry)
 }
 
 /// The closing sentence of a download that did not save everything: the
@@ -532,7 +532,7 @@ fn tray_table(tray: &Tray, presentation: Presentation) -> String {
             Cell::new(
                 entry
                     .updated_at
-                    .map(snob_engine::sentences::dated)
+                    .map(sentences::dated)
                     .unwrap_or_else(|| "-".into()),
             ),
         ]);
@@ -550,7 +550,7 @@ fn items_table(items: &[Story], presentation: Presentation) -> String {
         table.add_row([
             Cell::new(index + 1),
             Cell::new(story.kind.label()),
-            Cell::new(snob_engine::sentences::dated(story.taken_at)),
+            Cell::new(sentences::dated(story.taken_at)),
             Cell::new(media::mentions_of(story)),
         ]);
     }
@@ -620,7 +620,7 @@ fn items_json(tray: &Tray, number: usize, items: &[Story], format: Format) -> Re
 mod tests {
     use super::*;
     use snob_core::Epoch;
-    use snob_ig::error::IgError;
+    use snob_engine::actions::media::Kind;
 
     /// Every entry not saved is counted, the ones never tried included.
     #[test]
@@ -640,10 +640,7 @@ mod tests {
         assert!(!is_a_refusal(&anyhow::anyhow!("a file would not write")));
         let canceled: anyhow::Error = IgError::Canceled.into();
         assert!(was_canceled(&canceled));
-        assert_eq!(
-            snob_engine::exit::exit_code_for(&canceled),
-            ExitCode::Interrupted
-        );
+        assert_eq!(exit::exit_code_for(&canceled), ExitCode::Interrupted);
     }
 
     fn plain() -> Presentation {
@@ -693,15 +690,12 @@ mod tests {
             thumb: None,
             best: None,
         };
-        vec![
-            story(snob_engine::media::Kind::Photo, &["a", "b"]),
-            story(snob_engine::media::Kind::Video, &[]),
-        ]
+        vec![story(Kind::Photo, &["a", "b"]), story(Kind::Video, &[])]
     }
 
     #[test]
     fn the_tray_table_marks_what_it_does_not_know_with_a_dash() {
-        let updated = snob_engine::sentences::dated(Epoch::new(1_773_576_000));
+        let updated = sentences::dated(Epoch::new(1_773_576_000));
         assert_eq!(
             tray_table(&tray(), plain()),
             [
@@ -718,7 +712,7 @@ mod tests {
 
     #[test]
     fn the_items_table_dates_with_the_year_and_has_no_countdown() {
-        let posted = snob_engine::sentences::dated(Epoch::new(1_773_576_000));
+        let posted = sentences::dated(Epoch::new(1_773_576_000));
         assert_eq!(
             items_table(&items(), plain()),
             [

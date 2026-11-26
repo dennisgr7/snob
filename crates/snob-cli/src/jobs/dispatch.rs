@@ -6,10 +6,13 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{Value, json};
-use snob_engine::exit::ExitCode;
-use snob_engine::jobs::show::{ended, find, finished, line, row, settle, whole};
-use snob_engine::jobs::{Seen, Stopping, supervise, sweep_if_free};
-use snob_store::paths::{self, AccountPaths};
+use snob_engine::automation::jobs::show::{ended, find, finished, line, row, settle, whole};
+use snob_engine::automation::jobs::{self, Seen, Stopping, supervise, sweep_if_free};
+use snob_engine::runtime::account::{self, Registry};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::{self, AccountPaths};
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
 
 use super::{argv, start};
 
@@ -17,10 +20,10 @@ fn now() -> i64 {
     snob_core::clock::now_ms().get()
 }
 
-/// [`snob_engine::jobs::stop_every_job`], saying how many were stopped when there were
+/// [`snob_engine::automation::jobs::stop_every_job`], saying how many were stopped when there were
 /// any, and warning when one did not stop in time.
 pub async fn stop_before_leaving(accounts: Vec<AccountPaths>) -> Result<Vec<Stopping>> {
-    let (stopping, settled) = snob_engine::jobs::stop_every_job(accounts).await?;
+    let (stopping, settled) = jobs::stop_every_job(accounts).await?;
     let count: usize = stopping.iter().map(|jobs| jobs.ids.len()).sum();
     if count > 0 {
         crate::ui::say!(
@@ -38,16 +41,15 @@ pub async fn stop_before_leaving(accounts: Vec<AccountPaths>) -> Result<Vec<Stop
 /// on that account's jobs alone.
 pub async fn dispatch(
     cli: &crate::cli::Cli,
-    store: &snob_store::secrets::SecretStore,
+    store: &SecretStore,
     app: &paths::AppPaths,
-) -> anyhow::Result<snob_engine::exit::ExitCode> {
+) -> anyhow::Result<ExitCode> {
     use crate::cli::{Command, JobCommand, JobsArgs, JobsCommand};
 
     let env = std::env::var("SNOB_ACCOUNT").ok();
-    let registry = snob_store::registry::Registry::load(app)?;
-    let viewer =
-        snob_engine::account::resolve_if_any(cli.account.as_deref(), env.as_deref(), &registry)?
-            .ok_or_else(snob_engine::sentences::no_session)?;
+    let registry = Registry::load(app)?;
+    let viewer = account::resolve_if_any(cli.account.as_deref(), env.as_deref(), &registry)?
+        .ok_or_else(sentences::no_session)?;
     crate::front::act_as(viewer.clone());
     let account = app.account(viewer.pk);
     // What reads the jobs sweeps what is past its keeping first, when the
@@ -115,7 +117,7 @@ pub async fn show(
 /// `list`: the jobs not yet finished, or every one kept with `all`.
 pub fn list(account: &AccountPaths, all: bool, json: bool) -> Result<ExitCode> {
     let now = now();
-    let jobs: Vec<Seen> = snob_engine::jobs::all(account, now)?
+    let jobs: Vec<Seen> = jobs::all(account, now)?
         .into_iter()
         .filter(|seen| all || !seen.status.finished())
         .collect();
@@ -153,7 +155,7 @@ pub async fn cancel(
     let seen = find(account, id)?;
     let asked = !seen.status.is_over();
     if asked {
-        snob_engine::jobs::ask_to_stop(&seen)?;
+        jobs::ask_to_stop(&seen)?;
     }
     let seen = settle(account, seen, wait).await?;
     let now = now();

@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, FontWeight, Role, SharedString, Stateful, div, px};
 use snob_core::Epoch;
 use snob_core::automation::Automation;
-use snob_engine::automations::said;
+use snob_engine::automation::automations::said;
 
 use super::automations::tool_button;
 use super::words::{

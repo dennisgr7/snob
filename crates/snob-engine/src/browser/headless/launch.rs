@@ -9,13 +9,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::store::paths::AppPaths;
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::client::page::PushedBack;
 use snob_ig::pace::CancelToken;
-use snob_store::paths::AppPaths;
 
 use super::identity::{machine_hints, metadata};
 use super::live::{Live, ReelsTab};
@@ -23,7 +23,7 @@ use super::profile::{self, ProfileMark};
 use super::{Account, COMMAND_TIMEOUT, guard, listen};
 use crate::browser::Browser;
 use crate::browser::cdp::{Cdp, OnAttach};
-use crate::system::sync::lock;
+use crate::platform::system::sync::lock;
 
 /// How much of the app's answers the browser keeps for the listener to read:
 /// enough for a page's API calls, which are what it judges, and no more.
@@ -399,7 +399,7 @@ async fn running_build(cdp: &Cdp, browser: &Browser) -> Result<(String, String)>
 }
 
 /// A browser without a window, for a login watched from another machine
-/// (`crate::relay`), on the tab it opened.
+/// (`crate::runtime::relay`), on the tab it opened.
 pub struct RemoteLogin {
     pub cdp: Cdp,
     /// The DevTools session of its tab.

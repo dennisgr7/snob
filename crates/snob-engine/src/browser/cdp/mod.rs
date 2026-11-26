@@ -4,7 +4,7 @@
 //! belongs to it.**
 //!
 //! **The protocol travels on a pipe, not on a port**: a port hands the session
-//! to every account on the machine, as `crate::system::pipe` tells.
+//! to every account on the machine, as `crate::platform::system::pipe` tells.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -15,8 +15,8 @@ use snob_ig::login::BrowserCookies;
 use snob_ig::pace::CancelToken;
 
 use crate::browser::Browser;
-use crate::system::pipe::{BrowserProcess, PipeTransport};
-use crate::system::sync::lock;
+use crate::platform::system::pipe::{BrowserProcess, PipeTransport};
+use crate::platform::system::sync::lock;
 
 mod connection;
 
@@ -146,7 +146,7 @@ fn launch_in(
 ) -> Result<Launched> {
     // The profile ends up holding a live Instagram session, so the directory
     // has to be the owner's alone.
-    snob_store::paths::create_private_dir(profile)
+    crate::store::fs_security::create_private_dir(profile)
         .with_context(|| format!("could not create {}", profile.display()))?;
     #[cfg(unix)]
     clear_a_lock_left_by_another_host(profile);
@@ -200,7 +200,7 @@ fn launch_in(
 
     // Chrome narrates to standard error: GCM registration failures, a
     // TensorFlow notice.
-    let (process, transport) = crate::system::pipe::spawn(&browser.path, &arguments)
+    let (process, transport) = crate::platform::system::pipe::spawn(&browser.path, &arguments)
         .with_context(|| format!("could not start {}", browser.name))?;
 
     Ok(Launched {
@@ -225,7 +225,7 @@ fn keep_passwords_unsaved(profile: &Path) {
 
 fn seed_preferences(profile: &Path) -> Result<()> {
     let dir = profile.join("Default");
-    snob_store::paths::create_private_dir(&dir)
+    crate::store::fs_security::create_private_dir(&dir)
         .with_context(|| format!("could not create {}", dir.display()))?;
     let file = dir.join("Preferences");
     let mut preferences = match std::fs::read(&file) {
@@ -495,7 +495,7 @@ impl Cdp {
     ///
     /// **At the normal pace, whatever it ran as** (`power::qos`).
     pub async fn close(self) {
-        self.set_mode(crate::system::power::qos::Mode::Normal);
+        self.set_mode(crate::platform::system::power::qos::Mode::Normal);
         // `call` carries its own timeout, so a browser that has stopped
         // answering delays the exit rather than preventing it.
         let _ = self
@@ -552,7 +552,7 @@ impl Cdp {
     }
 
     /// Moves the browser and its helpers to `mode` (`power::qos`).
-    pub(crate) fn set_mode(&self, mode: crate::system::power::qos::Mode) {
+    pub(crate) fn set_mode(&self, mode: crate::platform::system::power::qos::Mode) {
         lock(&self.process).set_mode(mode);
     }
 

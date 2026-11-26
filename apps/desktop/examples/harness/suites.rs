@@ -1203,30 +1203,27 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
 /// Writes a deterministic session cooldown into the active account's SQLite
 /// database for the `reels-paused-until` visual baseline.
 fn seed_reels_cooldown(root: &Path, until_secs: i64) -> anyhow::Result<()> {
-    let paths = snob_store::paths::AppPaths::rooted_at(root);
-    let registry = snob_store::registry::Registry::load(&paths)?;
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(root);
+    let registry = snob_engine::runtime::account::load_registry(&paths)?;
     let pk = registry
         .active
         .context("no active account for reels cooldown")?;
-    let store = snob_store::store::Store::open(&paths.account(pk))?;
-    let until_ms = until_secs * 1_000;
-    let set_at_ms = (until_secs - 3_600) * 1_000;
-    store.conn().execute(
-        "INSERT OR REPLACE INTO cooldowns (scope, until_ms, set_at_ms, reason, strikes) \
-         VALUES ('session', ?1, ?2, 'rate_limited', 1)",
-        [until_ms, set_at_ms],
-    )?;
-    Ok(())
+    let until_ms = snob_core::clock::EpochMs::new(until_secs * 1_000);
+    let set_at_ms = snob_core::clock::EpochMs::new((until_secs - 3_600) * 1_000);
+    snob_engine::runtime::budget::seed_session_cooldown_for_test(
+        &paths.account(pk),
+        until_ms,
+        set_at_ms,
+        "rate_limited",
+        1,
+    )
 }
 
 fn clear_reels_cooldown(root: &Path) -> anyhow::Result<()> {
-    let paths = snob_store::paths::AppPaths::rooted_at(root);
-    let registry = snob_store::registry::Registry::load(&paths)?;
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(root);
+    let registry = snob_engine::runtime::account::load_registry(&paths)?;
     if let Some(pk) = registry.active {
-        let store = snob_store::store::Store::open(&paths.account(pk))?;
-        store
-            .conn()
-            .execute("DELETE FROM cooldowns WHERE scope = 'session'", [])?;
+        snob_engine::runtime::budget::clear_session_cooldown_for_test(&paths.account(pk))?;
     }
     Ok(())
 }
@@ -1239,13 +1236,13 @@ static SEEDED: std::sync::Mutex<Option<(PathBuf, std::fs::File)>> = std::sync::M
 /// followers read, said in its log. **No job runs**: what goes on is
 /// written down here, so a picture is the same on every run.
 fn seed_a_scan(root: &Path) -> anyhow::Result<()> {
-    use snob_engine::jobs;
-    let paths = snob_store::paths::AppPaths::rooted_at(root);
+    use snob_engine::automation::jobs;
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(root);
     let account = paths.account(snob_core::Pk::new(world::SOMEONE));
     let now = snob_core::clock::now_ms().get();
     let id = jobs::id::new(u64::try_from(now)?)?;
     let dir = account.job_dir(&id);
-    snob_store::paths::create_private_dir(&dir)?;
+    snob_engine::runtime::fs_security::create_private_dir(&dir)?;
     let job = jobs::Job {
         schema: jobs::SCHEMA,
         id: id.to_string(),
@@ -1265,7 +1262,7 @@ fn seed_a_scan(root: &Path) -> anyhow::Result<()> {
         "at": now, "event": "page", "page": 1, "accounts": 12, "of": 25, "list": "followers",
     }});
     std::fs::write(jobs::file(&dir, "err.log"), format!("{page}\n"))?;
-    let lock = snob_store::paths::try_lock_file(&jobs::file(&dir, "lock"))?
+    let lock = snob_engine::runtime::fs_security::try_lock_file(&jobs::file(&dir, "lock"))?
         .context("the seeded scan's lock is held")?;
     *SEEDED
         .lock()
@@ -1290,7 +1287,7 @@ fn scan_clock(stage: &Stage<'_>) -> i64 {
 /// Writes `progress` as the newest line of the scan [`seed_a_scan`] wrote
 /// down, as its walk would.
 fn say_in_the_seeded_scan(progress: serde_json::Value) -> anyhow::Result<()> {
-    use snob_engine::jobs;
+    use snob_engine::automation::jobs;
     let seeded = SEEDED
         .lock()
         .map_err(|_| anyhow::anyhow!("the seeded scan poisoned"))?;
@@ -1309,7 +1306,7 @@ fn say_in_the_seeded_scan(progress: serde_json::Value) -> anyhow::Result<()> {
 
 /// Ends the scan [`seed_a_scan`] wrote down, whole.
 fn end_the_seeded_scan() -> anyhow::Result<()> {
-    use snob_engine::jobs;
+    use snob_engine::automation::jobs;
     let Some((dir, lock)) = SEEDED
         .lock()
         .map_err(|_| anyhow::anyhow!("the seeded scan poisoned"))?

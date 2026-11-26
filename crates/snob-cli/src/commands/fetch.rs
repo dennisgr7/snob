@@ -1,11 +1,12 @@
 //! `snob fetch`: one file from Instagram's CDN, by an address already known
-//! (`snob_engine::fetch`, which holds it to the CDN and names the file).
+//! (`snob_engine::actions::fetch`, which holds it to the CDN and names the file).
 
 use std::path::Path;
 
 use anyhow::Result;
-use snob_engine::exit::ExitCode;
-use snob_engine::fetch;
+use snob_engine::actions::fetch;
+use snob_engine::platform::files;
+use snob_engine::runtime::exit::ExitCode;
 
 use crate::cli::FetchArgs;
 use crate::output;
@@ -18,12 +19,9 @@ pub async fn run(
     account_ua: impl FnOnce() -> Result<Option<String>>,
 ) -> Result<ExitCode> {
     let url = fetch::checked(&args.url)?;
-    let to_stdout_asked = args
-        .output
-        .as_deref()
-        .is_some_and(snob_engine::files::is_stdout);
+    let to_stdout_asked = args.output.as_deref().is_some_and(files::is_stdout);
     if to_stdout_asked {
-        snob_engine::files::one_file_to_stdout(1)?;
+        files::one_file_to_stdout(1)?;
     }
     if let Some(dir) = &args.into
         && !dir.is_dir()

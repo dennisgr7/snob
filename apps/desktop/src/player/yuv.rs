@@ -8,7 +8,7 @@
 //! path otherwise (ARM64 and older x86-64). Measured at 0.77 ms per
 //! 1080x1920 frame with AVX2 (2026-11-22).
 
-use snob_engine::ffmpeg::play::Layout;
+use snob_engine::platform::ffmpeg::play::Layout;
 
 /// Color matrix for limited-range YCbCr to BGRA conversion.
 #[derive(Debug, Clone, Copy)]

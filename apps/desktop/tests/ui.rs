@@ -20,7 +20,7 @@ use snob_desktop::system::{Event, Settings};
 use snob_desktop::theme::tokens::frame::{RAIL, SIDE};
 use snob_desktop::theme::tokens::{Palette, Scheme};
 use snob_desktop::ui::look::Look;
-use snob_engine::login::Failure;
+use snob_engine::runtime::login::Failure;
 
 fn start() -> impl Fn(&Screen) -> bool {
     |screen| matches!(screen, Screen::Start { .. })

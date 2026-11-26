@@ -8,7 +8,7 @@ use snob_ig::model::clips::{ClipsItem, ServedReel};
 use snob_ig::model::post::Media;
 use snob_ig::shortcode::{self, MediaPk};
 
-use crate::posts::Post;
+use crate::actions::posts::Post;
 
 /// A reel the feed was served.
 #[derive(Debug, Clone)]
@@ -69,7 +69,7 @@ impl Reel {
     }
 
     /// What a like of it is made to, which the app hands to
-    /// `crate::like::Heart`; `None` when its page served no tracking token.
+    /// `crate::actions::writes::like::Heart`; `None` when its page served no tracking token.
     pub fn liked(&self) -> Option<snob_ig::model::clips::LikedReel> {
         self.item.liked()
     }

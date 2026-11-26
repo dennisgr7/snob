@@ -1,6 +1,6 @@
 //! `snob posts`: the posts on an account's grid, and how to keep a copy.
 //!
-//! **What it costs** is in [`snob_engine::posts`]: the profile, then one read per
+//! **What it costs** is in [`snob_engine::actions::posts`]: the profile, then one read per
 //! page of twelve posts.
 //!
 //! **A reader that comes back** names the newest posts it already has with
@@ -21,13 +21,18 @@ use std::path::Path;
 use anyhow::{Result, anyhow};
 use comfy_table::Cell;
 use snob_core::model::printable;
-use snob_engine::exit::ExitCode;
-use snob_engine::media;
-use snob_engine::posts::{
+use snob_engine::actions::lists::target;
+use snob_engine::actions::media;
+use snob_engine::actions::posts::{
     self, Fetched, Grid, GridRead, Post, Videos, files_of, post_json, read_grid, read_tab,
 };
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::platform::files;
+use snob_engine::runtime::app::App;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
+use snob_engine::runtime::shortcode::code_of;
 
 use crate::cli::{
     DownloadSelection, Format, MediaActionArgs, PostsArgs, Quality, StoryFormat, VideoArgs,
@@ -42,7 +47,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
     let videos = videos_of(&args.video, &args.action)?;
     let app = common::reader(&store, paths, args.action.interactive, false)?;
     let typed = common::target_or_own(&app, args.target.as_deref()).await?;
-    let known = snob_engine::engine::target::known_pk_of(&app, args.target.as_deref(), &typed)?;
+    let known = target::known_pk_of(&app, args.target.as_deref(), &typed)?;
 
     // Decided before anything is read, because it decides how much is: the view
     // reads the first page and the next as it is scrolled to, and the printed
@@ -206,11 +211,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
 /// a grid's as the grid read them, and a tab's read again by their info
 /// first ([`posts::filled`]), since a tab hands out no video's address and a
 /// carousel's items as covers alone. `None` when Ctrl+C stopped a wait.
-async fn filled_for_a_tab(
-    app: &snob_engine::app::App,
-    grid: &Grid,
-    chosen: Vec<Post>,
-) -> Result<Option<Vec<Post>>> {
+async fn filled_for_a_tab(app: &App, grid: &Grid, chosen: Vec<Post>) -> Result<Option<Vec<Post>>> {
     if grid.tab.is_none() {
         return Ok(Some(chosen));
     }
@@ -219,7 +220,7 @@ async fn filled_for_a_tab(
 
 /// `-d` inside one post: the items by the numbers its listing printed.
 pub(crate) async fn download_items(
-    app: &snob_engine::app::App,
+    app: &App,
     post: &Post,
     selection: DownloadSelection,
     destination: Option<&Path>,
@@ -237,11 +238,7 @@ pub(crate) fn videos_of(video: &VideoArgs, action: &MediaActionArgs) -> Result<V
     if action.selection().is_none() {
         return Ok(Videos::Compat { say_how: false });
     }
-    if action
-        .output
-        .as_deref()
-        .is_some_and(snob_engine::files::is_stdout)
-    {
+    if action.output.as_deref().is_some_and(files::is_stdout) {
         if video.quality == Some(Quality::Best) {
             anyhow::bail!(
                 "-o - streams one file as it arrives, and a video at its best is two \
@@ -306,7 +303,7 @@ impl Asked {
         match self.read.reached {
             Some(pk) => ui::info(&format!(
                 "Read {pages}, as far as the post {}.",
-                snob_ig::shortcode::code_of(pk)
+                code_of(pk)
             )),
             None if grid.next.is_some() => ui::info(&format!(
                 "Read {pages} and none holds a post named with --until: there are more \
@@ -414,7 +411,7 @@ pub fn about(post: &Post) -> Vec<String> {
     // A tab's post carries no date: its place, if any, stands alone.
     let mut when: Vec<String> = Vec::new();
     if post.taken_at != snob_core::Epoch::default() {
-        when.push(snob_engine::sentences::dated(post.taken_at));
+        when.push(sentences::dated(post.taken_at));
     }
     when.extend(post.location.clone());
     if !when.is_empty() {
@@ -599,7 +596,7 @@ fn grid_json(grid: &Grid, asked: &Asked, format: Format) -> Result<String> {
     let until = asked.until.then(|| {
         serde_json::json!({
             "reached": asked.read.reached.is_some(),
-            "code": asked.read.reached.map(snob_ig::shortcode::code_of),
+            "code": asked.read.reached.map(code_of),
         })
     });
     crate::output::media::rows_or_envelope(rows, format, |rows| {
@@ -617,7 +614,7 @@ fn grid_json(grid: &Grid, asked: &Asked, format: Format) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use snob_ig::model::post::Media;
+    use snob_engine::runtime::ig::{PostMedia as Media, ProfileTab};
 
     use super::*;
 
@@ -764,7 +761,7 @@ mod tests {
         let reached = first.pk;
         let mut grid = Grid::of(
             "someone",
-            Some(snob_ig::client::ProfileTab::Reels),
+            Some(ProfileTab::Reels),
             Some(snob_core::Pk::new(42)),
         );
         grid.posts = vec![first];

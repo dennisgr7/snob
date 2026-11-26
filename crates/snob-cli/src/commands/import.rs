@@ -1,13 +1,13 @@
 //! `snob import dyi`: reads the archive Instagram hands over under "Download
-//! your information" (`snob_engine::import`) and prints the same
+//! your information" (`snob_engine::actions::import`) and prints the same
 //! relationships the live commands do. **It stores nothing.**
 
 use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Subcommand;
-use snob_engine::exit::ExitCode;
-use snob_engine::import::Analysis;
+use snob_engine::actions::import::{self, Analysis};
+use snob_engine::runtime::exit::ExitCode;
 
 use crate::cli::Format;
 use crate::output::{self, Rendered};
@@ -25,7 +25,7 @@ pub enum ImportCommand {
 
 pub fn run(command: ImportCommand) -> Result<ExitCode> {
     let ImportCommand::Dyi { path } = command;
-    let (shape, analysis) = snob_engine::import::read(&path)?;
+    let (shape, analysis) = import::read(&path)?;
 
     ui::info(&format!(
         "Read {} followers and {} following from the {} export at {}",
@@ -154,7 +154,7 @@ mod tests {
             entry("dan")
         )
         .unwrap();
-        let (_, analysis) = snob_engine::import::read(dir.path()).unwrap();
+        let (_, analysis) = import::read(dir.path()).unwrap();
         let table = rendered_text(&analysis, Format::Table);
         assert!(table.contains("Followers:    2\n"), "{table}");
         assert!(table.ends_with("\ndan\n"), "{table}");

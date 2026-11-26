@@ -1,10 +1,10 @@
 //! What the browser says about itself and the machine, and the identity the
 //! headless one is given from it: the client hints a page can ask for.
 
+use crate::store::paths::AppPaths;
 use anyhow::Result;
 use serde_json::{Value, json};
 use snob_ig::pace::CancelToken;
-use snob_store::paths::AppPaths;
 
 use super::COMMAND_TIMEOUT;
 use super::launch::attach_to_a_tab;
@@ -117,12 +117,12 @@ async fn ask_without_the_flag(
 
     impl Drop for Throwaway {
         fn drop(&mut self) {
-            if snob_store::paths::remove_tree(&self.0).is_ok() {
+            if crate::store::fs_security::remove_tree(&self.0).is_ok() {
                 return;
             }
             let dir = std::mem::take(&mut self.0);
             let remove = move || {
-                if let Err(e) = snob_store::paths::remove_tree_patiently(&dir) {
+                if let Err(e) = crate::store::fs_security::remove_tree_patiently(&dir) {
                     tracing::debug!(error = %e, "could not remove the probe's profile");
                 }
             };
@@ -142,7 +142,7 @@ async fn ask_without_the_flag(
     let dir = paths
         .data_dir()
         .join(format!("browser-probe-{}-{n}", std::process::id()));
-    snob_store::paths::create_fresh_private_dir(&dir)?;
+    crate::store::fs_security::create_fresh_private_dir(&dir)?;
     let dir = Throwaway(dir);
     let cancel = CancelToken::default();
     let flags = ["--headless=new".to_string()];

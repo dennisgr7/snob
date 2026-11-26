@@ -26,7 +26,7 @@ use snob_desktop::theme::motion::PICTURE_ARRIVES;
 use snob_desktop::theme::tokens::Scheme;
 use snob_desktop::theme::tokens::shape::FOCUS_ROOM;
 use snob_desktop::ui::look::Look;
-use snob_engine::storage::Kind;
+use snob_engine::runtime::storage::Kind;
 
 async fn at_home(cx: &mut TestAppContext, backend: Scripted) -> App {
     let app = open(cx, backend);

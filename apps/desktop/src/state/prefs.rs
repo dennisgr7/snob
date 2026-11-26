@@ -13,7 +13,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use snob_core::Epoch;
-use snob_store::paths::{self, AppPaths};
+use snob_engine::runtime::fs_security;
+use snob_engine::runtime::paths::AppPaths;
 
 use super::flow::Method;
 
@@ -197,7 +198,7 @@ impl Prefs {
             .and_then(|contents| {
                 let file = file(paths);
                 let temporary = file.with_file_name(".desktop.json.tmp");
-                paths::replace_private_alone(&file, &temporary, &contents).map_err(|(_, e)| e)
+                fs_security::replace_private_alone(&file, &temporary, &contents).map_err(|(_, e)| e)
             });
         if let Err(e) = saved {
             tracing::warn!(error = %e, "what the app remembers could not be saved");

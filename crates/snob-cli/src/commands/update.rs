@@ -1,15 +1,15 @@
 //! `snob update`: the latest release, now, the way snob was installed.
 
 use anyhow::Result;
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::update::how::{self, Applies, Method};
-use snob_engine::update::state::{self, Auto, Files};
-use snob_engine::update::version::Version;
-use snob_engine::update::{self};
-use snob_engine::update::{
-    check, note_applied, note_failure, origin, put_in_place, stage, this_exe,
+use snob_engine::platform::update::how::{self, Applies, Method};
+use snob_engine::platform::update::state::{self, Auto, Files};
+use snob_engine::platform::update::version::Version;
+use snob_engine::platform::update::{
+    self, apply, check, note_applied, note_failure, origin, put_in_place, stage, this_exe,
 };
-use snob_store::paths::AppPaths;
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::sentences;
 
 use crate::cli::{AutoUpdate, UpdateArgs};
 
@@ -100,14 +100,14 @@ pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<
     let shown = format!("updating snob from {current} to {newer}{how}");
     if !args.consent.yes {
         if !crate::ui::can_be_asked() {
-            return Err(snob_engine::sentences::refuse_unattended(
+            return Err(sentences::refuse_unattended(
                 format!("{shown} needs confirmation"),
                 "Pass -y to confirm in advance.".to_string(),
             ));
         }
         let question = format!("Update snob from {current} to {newer}{how}?");
         if !crate::ui::confirm(&question, true)? {
-            return Err(snob_engine::sentences::refuse_declined(&shown));
+            return Err(sentences::refuse_declined(&shown));
         }
     }
 
@@ -165,13 +165,8 @@ async fn apply_now(files: &Files, method: &Method, newer: Version) -> Result<Don
         Applies::Manager => {
             let mut steps = method.prefetch();
             steps.extend(method.apply(&newer.to_string()));
-            tokio::task::spawn_blocking(move || {
-                snob_engine::update::apply::run_steps(
-                    &steps,
-                    &snob_engine::update::apply::Output::Shown,
-                )
-            })
-            .await??;
+            tokio::task::spawn_blocking(move || apply::run_steps(&steps, &apply::Output::Shown))
+                .await??;
             Ok(Done::Applied)
         }
         Applies::ByHand => {
@@ -192,13 +187,8 @@ async fn apply_now(files: &Files, method: &Method, newer: Version) -> Result<Don
                 args: vec!["apt".into(), "install".into(), deb.into_os_string()],
                 env: Vec::new(),
             };
-            tokio::task::spawn_blocking(move || {
-                snob_engine::update::apply::run_steps(
-                    &[step],
-                    &snob_engine::update::apply::Output::Shown,
-                )
-            })
-            .await??;
+            tokio::task::spawn_blocking(move || apply::run_steps(&[step], &apply::Output::Shown))
+                .await??;
             Ok(Done::Applied)
         }
         Applies::Never => anyhow::bail!("this install is not one snob updates"),

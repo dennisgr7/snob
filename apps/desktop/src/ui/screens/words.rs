@@ -14,7 +14,7 @@ use snob_core::duration;
 use snob_core::watch::schedule::{
     MonthDay, Nth, ScheduleError, Spec, Weekday, parse_month, parse_time,
 };
-use snob_engine::automations::said::Said;
+use snob_engine::automation::automations::said::Said;
 
 use crate::backend::{Next, Short};
 use crate::state::profile::Side;
@@ -946,7 +946,7 @@ fn said_lines(said: &Said, now: Epoch, look: &Look) -> Option<Vec<String>> {
             }
         }
         Said::Failed { code, reason } => match reason.as_deref() {
-            Some(snob_engine::sentences::LIMITED_REASON) => {
+            Some(snob_engine::runtime::sentences::LIMITED_REASON) => {
                 lines.push(look.tr("run-said-failed-limited"));
             }
             _ => {
@@ -963,7 +963,7 @@ fn said_lines(said: &Said, now: Epoch, look: &Look) -> Option<Vec<String>> {
 mod tests {
     use super::*;
     use crate::system::Settings;
-    use snob_engine::automations::said::{ListSaid, PostsSaid};
+    use snob_engine::automation::automations::said::{ListSaid, PostsSaid};
 
     fn speaking(locale: &str) -> Look {
         Look::of(

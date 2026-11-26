@@ -3,11 +3,11 @@
 use anyhow::Result;
 use snob_core::filters::Filter;
 use snob_core::model::{ListKind, User};
-use snob_engine::app::{App, Viewer};
-use snob_engine::engine::{self, ListOutcome};
-use snob_engine::exit::ExitCode;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::actions::lists::{self as engine, ListOutcome};
+use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
 
 use crate::cli::ListArgs;
 use crate::commands::{common, dry_run};
@@ -206,7 +206,7 @@ fn print_summary(walked: &Walked, kind: ListKind, whom: Option<&Viewer>) {
     if outcome.is_stored() {
         line.push_str(&format!(
             " - list stored on {}",
-            snob_engine::sentences::stored_on(outcome.taken_at)
+            snob_engine::runtime::sentences::stored_on(outcome.taken_at)
         ));
         line.push_str(&report::spent(outcome.requests));
     } else {
@@ -245,17 +245,22 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
-            .unwrap()
-            .with_base_url(url::Url::parse(&server.uri()).unwrap());
-        Box::new(App::for_test(
-            client,
-            snob_store::store::Store::in_memory().unwrap(),
-            Viewer {
-                pk: Pk::new(pk),
-                username: Some(name.to_string()),
-            },
-        ))
+        let client = snob_engine::runtime::ig::IgClient::new(
+            session,
+            snob_engine::runtime::pace::Pacer::unlimited(),
+        )
+        .unwrap()
+        .with_base_url(url::Url::parse(&server.uri()).unwrap());
+        Box::new(
+            App::for_test_in_memory(
+                client,
+                Viewer {
+                    pk: Pk::new(pk),
+                    username: Some(name.to_string()),
+                },
+            )
+            .unwrap(),
+        )
     }
 
     /// Picking another account in the view and answering yes walks the same

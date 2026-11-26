@@ -494,10 +494,10 @@ async fn monthly_schedule_saved(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     })
     .await?;
     // Kept at once, as every change is.
-    let paths = snob_store::paths::AppPaths::rooted_at(&stage.root);
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(&stage.root);
     let since = std::time::Instant::now();
     loop {
-        let kept = snob_store::automations::load(&paths, "00000a01")
+        let kept = snob_engine::automation::automations::find(&paths, "00000a01")
             .map_err(|e| anyhow!("the automation was not read back: {e}"))?
             .ok_or_else(|| anyhow!("the automation is gone"))?;
         let when = kept.nodes.iter().find_map(|node| match &node.step {
@@ -1211,7 +1211,7 @@ async fn menu_and_settings(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     app.click("settings-detailed").await?;
 
     let seen = app.click("settings-open-logs").await?;
-    let logs = snob_engine::log::dir(&app.paths);
+    let logs = snob_engine::platform::log::dir(&app.paths);
     expect_eq(seen.opened.last(), Some(&logs), "the folder opened")?;
 
     app.click("settings-copy-report").await?;
@@ -1868,7 +1868,8 @@ pub fn seed_automations(root: &Path) -> anyhow::Result<()> {
     use snob_core::Epoch;
     use snob_core::automation::{Account, Automation, Read, Step, Webhook};
     use snob_core::watch::schedule::Spec;
-    use snob_store::paths::AppPaths;
+    use snob_engine::runtime::paths::AppPaths;
+    use snob_engine::runtime::secrets::SecretStore;
 
     let paths = AppPaths::rooted_at(root);
     let every = |text: &str| Spec {
@@ -1907,12 +1908,11 @@ pub fn seed_automations(root: &Path) -> anyhow::Result<()> {
         ..Spec::default()
     };
     pictures.insert(Step::Schedule { when: weekly }, (-345, -40));
+    let secrets = SecretStore::new(paths.clone(), true);
     for automation in [&daily, &pictures] {
-        snob_store::automations::save(&paths, automation)
+        snob_engine::automation::automations::save(&paths, &secrets, automation)
             .map_err(|e| anyhow!("an automation was not kept: {e}"))?;
     }
-    let shared = snob_store::store::shared::Shared::open(&paths)
-        .map_err(|e| anyhow!("the shared database did not open: {e}"))?;
     let runs = [
         (
             1_790_000_000,
@@ -1937,20 +1937,36 @@ Nothing changed.",
     ];
     let found = serde_json::to_string(&[seeded_tick()])?;
     for (at, outcome, requests, summary) in runs {
-        let id = shared
-            .record_automation_run("00000a01", Epoch::new(at))
-            .map_err(|e| anyhow!("a run was not written down: {e}"))?;
-        let found = (at == runs[0].0).then_some(found.as_str());
-        shared
-            .finish_automation_run(id, Epoch::new(at + 95), outcome, requests, summary, found)
-            .map_err(|e| anyhow!("a run was not finished: {e}"))?;
-    }
-    let going = shared
-        .record_automation_run("00000a01", Epoch::new(FIXED_NOW - 300))
+        let id = snob_engine::automation::automations::record_automation_run_for_test(
+            &paths,
+            "00000a01",
+            Epoch::new(at),
+        )
         .map_err(|e| anyhow!("a run was not written down: {e}"))?;
-    shared
-        .beat_automation_run(going, snob_core::clock::now())
-        .map_err(|e| anyhow!("a run's sign of life was not written down: {e}"))?;
+        let found = (at == runs[0].0).then_some(found.as_str());
+        snob_engine::automation::automations::finish_automation_run_for_test(
+            &paths,
+            id,
+            Epoch::new(at + 95),
+            outcome,
+            requests,
+            summary,
+            found,
+        )
+        .map_err(|e| anyhow!("a run was not finished: {e}"))?;
+    }
+    let going = snob_engine::automation::automations::record_automation_run_for_test(
+        &paths,
+        "00000a01",
+        Epoch::new(FIXED_NOW - 300),
+    )
+    .map_err(|e| anyhow!("a run was not written down: {e}"))?;
+    snob_engine::automation::automations::beat_automation_run_for_test(
+        &paths,
+        going,
+        snob_core::clock::now(),
+    )
+    .map_err(|e| anyhow!("a run's sign of life was not written down: {e}"))?;
     Ok(())
 }
 
@@ -1970,39 +1986,25 @@ pub fn stood_as_the_browser_reads(
     kind: snob_core::model::ListKind,
 ) -> anyhow::Result<()> {
     use snob_core::Pk;
-    use snob_store::store::{Store, snapshots};
 
-    let paths = snob_store::paths::AppPaths::rooted_at(root).account(Pk::new(viewer));
-    let mut store = Store::open(&paths).map_err(|e| anyhow!("the database did not open: {e}"))?;
-    let walked = snapshots::latest_complete(store.conn(), Pk::new(owner), kind)
-        .map_err(|e| anyhow!("{e}"))?
-        .ok_or_else(|| anyhow!("no whole list of {owner} was stored"))?;
+    let account = snob_engine::runtime::paths::AppPaths::rooted_at(root).account(Pk::new(viewer));
     let seen = world.account(viewer);
-    let rows: Vec<_> = snapshots::members(store.conn(), walked.id)
-        .map_err(|e| anyhow!("{e}"))?
-        .into_iter()
-        .map(|mut row| {
+    snob_engine::actions::history::rewrite_latest_snapshot_for_test(
+        &account,
+        Pk::new(owner),
+        kind,
+        |row| {
             let pk = row.pk.get();
             row.you_follow = Some(seen.following.contains(&pk));
             row.you_requested = Some(seen.requested.contains(&pk));
-            row
-        })
-        .collect();
-    let opened = snapshots::begin(store.conn(), Pk::new(owner), kind, walked.declared_count)
-        .map_err(|e| anyhow!("{e}"))?;
-    snapshots::save_page(&mut store, opened.id, &rows, None).map_err(|e| anyhow!("{e}"))?;
-    snapshots::close(
-        store.conn(),
-        opened.id,
-        snob_core::model::StopReason::Completed,
+        },
     )
-    .map_err(|e| anyhow!("{e}"))
 }
 
 /// What the newest seeded run found: two came and one went of 120
 /// followers, and the 98 followed did not change.
-fn seeded_tick() -> snob_engine::automations::said::Said {
-    use snob_engine::automations::said::{ListSaid, Said};
+fn seeded_tick() -> snob_engine::automation::automations::said::Said {
+    use snob_engine::automation::automations::said::{ListSaid, Said};
     let list = |basis: &str, total, added: &[&str], removed: &[&str]| ListSaid {
         basis: basis.to_string(),
         total,
@@ -2467,8 +2469,8 @@ async fn reels_privacy_and_scratch(stage: &mut Stage<'_>) -> anyhow::Result<()> 
 }
 
 async fn reels_like_comments_and_share(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    use snob_engine::runtime::shortcode::{MediaPk, code_of};
     use snob_fake_ig::clips::reel_pk;
-    use snob_ig::shortcode::{MediaPk, code_of};
 
     let start = Start {
         reduce_motion: false,

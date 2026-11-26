@@ -41,8 +41,8 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use snob_core::secret::Secret;
 use snob_core::watch::sign;
-use snob_ig::pace::CancelToken;
-use snob_store::secrets::SecretStore;
+use snob_engine::runtime::pace::CancelToken;
+use snob_engine::runtime::secrets::SecretStore;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{AbortHandle, JoinSet};
@@ -237,7 +237,7 @@ pub async fn serve(
     // (`Server::consent` asks a form first), so whoever holds the key can
     // confirm a write whatever this says, which [`writes_warning`] tells.
     let in_chat = settings.in_chat.unwrap_or(ConfirmInChat::Lists);
-    let closing = snob_engine::system::interrupt::install();
+    let closing = snob_engine::platform::system::interrupt::install();
     let server = Server::new(launch, &settings, in_chat, closing.clone())?;
     let in_flight = Arc::clone(&server.in_flight);
 
@@ -361,7 +361,7 @@ impl Bound {
                 // Made here when nothing has made it yet (the server opens
                 // no store), and private either way: the directory being
                 // `0700` is what keeps everybody else from the socket.
-                snob_store::paths::create_private_dir(&listen.data_dir)?;
+                snob_engine::runtime::fs_security::create_private_dir(&listen.data_dir)?;
                 let path = socket::path(&listen.data_dir)?;
                 Ok(Self::Socket(socket::hold(&path)?))
             }

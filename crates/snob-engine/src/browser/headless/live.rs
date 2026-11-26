@@ -21,6 +21,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
+use crate::store::paths::AccountPaths;
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::allowlist::Rediscovered;
@@ -29,12 +30,11 @@ use snob_ig::model::clips::Connection;
 use snob_ig::model::comments::CommentsPage;
 use snob_ig::shortcode::{self, CommentPk, MediaPk};
 use snob_ig::web::{Ask, Call, CommentsRead, ReelsAsk, Seen, SentToken, Unbuilt};
-use snob_store::paths::AccountPaths;
 
 use super::profile::ProfileMark;
 use super::{APP_CALLS_PATIENCE, APP_CALLS_POLL, guard, listen, tab, write_back};
 use crate::browser::cdp::Cdp;
-use crate::system::sync::lock;
+use crate::platform::system::sync::lock;
 
 /// The browser of one account, started and connected.
 pub(super) struct Live {
@@ -59,7 +59,10 @@ pub(super) struct Live {
     pub(super) account_paths: AccountPaths,
     /// What it was last moved to (`power::qos`), and when; `None` until it
     /// has been. See [`super::Headless::keep_mode`].
-    pub(super) mode: Option<(crate::system::power::qos::Mode, std::time::Instant)>,
+    pub(super) mode: Option<(
+        crate::platform::system::power::qos::Mode,
+        std::time::Instant,
+    )>,
     /// What every tab of this browser is given as it is attached: its
     /// identity and the guard's pauses (`launch::dressed`).
     pub(super) dress: Vec<(&'static str, serde_json::Value)>,

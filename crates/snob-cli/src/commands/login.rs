@@ -6,15 +6,17 @@
 //! that there was nowhere to put the result.
 
 use anyhow::{Context, Result, bail};
-use snob_engine::app::Viewer;
 use snob_engine::browser::{self, cdp};
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::login::{self, Agent, ByBrowser, Check, Method, Opened, Stored};
-use snob_engine::system::interrupt;
-use snob_ig::login::BrowserCookies;
-use snob_ig::pace::CancelToken;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::{Backend, SecretStore};
+use snob_engine::platform::system::{interrupt, seat};
+use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::exit::{self, ExitCode, ExitError};
+use snob_engine::runtime::ig::BrowserCookies;
+use snob_engine::runtime::login::{self, Agent, ByBrowser, Check, Method, Opened, Stored};
+use snob_engine::runtime::pace::CancelToken;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::relay::Relay;
+use snob_engine::runtime::secrets::{Backend, SecretStore};
+use snob_engine::runtime::sentences;
 
 use crate::cli::LoginArgs;
 use crate::progress::Progress;
@@ -95,7 +97,7 @@ pub async fn run(
 /// does, for the interactive views' account picker, which has no command line
 /// to take the flags from.
 pub async fn add_by_browser(store: SecretStore, paths: &AppPaths) -> Result<ExitCode> {
-    let remote = snob_engine::system::seat::Seat::here().prefers_remote();
+    let remote = seat::Seat::here().prefers_remote();
     let args = LoginArgs {
         paste: false,
         browser: !remote,
@@ -134,13 +136,10 @@ fn writable(paths: &AppPaths) -> Result<()> {
 /// Works out the method: whatever the flags say, or whatever the user picks
 /// from the menu.
 fn choose_method(args: &LoginArgs) -> Result<Option<LoginMethod>> {
-    choose_method_at(args, snob_engine::system::seat::Seat::here())
+    choose_method_at(args, seat::Seat::here())
 }
 
-fn choose_method_at(
-    args: &LoginArgs,
-    seat: &snob_engine::system::seat::Seat,
-) -> Result<Option<LoginMethod>> {
+fn choose_method_at(args: &LoginArgs, seat: &seat::Seat) -> Result<Option<LoginMethod>> {
     if args.paste {
         return Ok(Some(LoginMethod::Paste));
     }
@@ -150,7 +149,7 @@ fn choose_method_at(
     if args.browser {
         // Said outright, and taken as said — except where a window cannot
         // open at all, which Chromium would only report as exiting with 1.
-        if seat.window == snob_engine::system::seat::Window::Nowhere {
+        if seat.window == seat::Window::Nowhere {
             bail!("{}", no_window_here(seat));
         }
         return Ok(Some(LoginMethod::Browser));
@@ -170,7 +169,7 @@ fn choose_method_at(
 }
 
 /// Why `--browser` cannot work at `seat`, and what does.
-fn no_window_here(seat: &snob_engine::system::seat::Seat) -> String {
+fn no_window_here(seat: &seat::Seat) -> String {
     let why = if seat.ssh.is_some() {
         "this is an SSH session to a machine with no display"
     } else {
@@ -207,7 +206,7 @@ fn choose_browser(
         Ok(None) => {
             Err(ExitError::new(ExitCode::Interrupted, "no browser was chosen".to_string()).into())
         }
-        Err(e) if snob_engine::exit::from_chain(&e) == Some(ExitCode::Interrupted) => Err(e),
+        Err(e) if exit::from_chain(&e) == Some(ExitCode::Interrupted) => Err(e),
         // The menu failing to draw: the preferred one still beats refusing to
         // continue.
         Err(_) => Ok(installed.first().cloned()),
@@ -223,8 +222,8 @@ async fn by_browser(
     method: LoginMethod,
 ) -> Result<ExitCode> {
     let remote = method == LoginMethod::Remote;
-    let seat = snob_engine::system::seat::Seat::here();
-    if !remote && seat.window == snob_engine::system::seat::Window::Elsewhere {
+    let seat = seat::Seat::here();
+    if !remote && seat.window == seat::Window::Elsewhere {
         ui::info(
             "This is an SSH session: the browser window opens on this machine's own screen, \
              not on the computer you are at. \"snob login --remote\" shows it there instead.",
@@ -294,7 +293,7 @@ async fn by_browser(
 
 /// [`login::in_a_window`], for a login watched from another machine: the browser runs here
 /// without a window, and its tab is relayed through a tunnel to a page in the
-/// person's own browser (`snob_engine::relay`), until the session is in it.
+/// person's own browser (`snob_engine::runtime::relay`), until the session is in it.
 async fn capture_remotely(
     found: &browser::Browser,
     requested_user_agent: Option<String>,
@@ -302,12 +301,12 @@ async fn capture_remotely(
     paths: &AppPaths,
     cancel: &CancelToken,
 ) -> Result<(BrowserCookies, String)> {
-    let relay = snob_engine::relay::Relay::bind(paths)?;
-    let snob_engine::browser::headless::RemoteLogin {
+    let relay = Relay::bind(paths)?;
+    let browser::headless::RemoteLogin {
         cdp,
         tab,
         user_agent,
-    } = snob_engine::browser::headless::for_a_remote_login(found, profile, paths, cancel).await?;
+    } = browser::headless::for_a_remote_login(found, profile, paths, cancel).await?;
     // An explicit --user-agent still wins, as in a windowed login.
     let user_agent = requested_user_agent.unwrap_or(user_agent);
     let outcome = relayed(&cdp, &tab, relay, cancel).await;
@@ -318,7 +317,7 @@ async fn capture_remotely(
 async fn relayed(
     cdp: &cdp::Cdp,
     tab: &str,
-    relay: snob_engine::relay::Relay,
+    relay: Relay,
     cancel: &CancelToken,
 ) -> Result<BrowserCookies> {
     // As in a windowed login: a profile still signed in is taken as it is.
@@ -338,7 +337,7 @@ async fn relayed(
     .await?;
     ui::info(&remote_instructions(
         &relay,
-        snob_engine::system::seat::Seat::here().ssh.as_ref(),
+        seat::Seat::here().ssh.as_ref(),
     ));
     // One bar, started once nothing else is printed.
     let progress = Progress::new(true);
@@ -348,10 +347,7 @@ async fn relayed(
 }
 
 /// What to do on the computer the person is at, for `relay`.
-fn remote_instructions(
-    relay: &snob_engine::relay::Relay,
-    ssh: Option<&snob_engine::system::seat::Ssh>,
-) -> String {
+fn remote_instructions(relay: &Relay, ssh: Option<&seat::Ssh>) -> String {
     let named = ssh.and_then(|s| s.server.as_ref()).is_some();
     let host_note = if named {
         "(or with the name you usually give ssh for this machine)"
@@ -427,7 +423,7 @@ fn say(stored: &Stored) -> ExitCode {
                 "it was not checked: {}. Nothing is spent until then — not even the \
                  single request this would cost. Check it with \"snob whoami\" once it \
                  lifts.",
-                snob_engine::sentences::held_until(held)
+                sentences::held_until(held)
             ));
         }
     }
@@ -528,7 +524,7 @@ fn prompt_user_agent() -> Result<Agent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snob_engine::system::seat::{Seat, Ssh, Window};
+    use seat::{Seat, Ssh, Window};
 
     fn args(paste: bool, browser: bool, remote: bool) -> LoginArgs {
         LoginArgs {
@@ -582,7 +578,7 @@ mod tests {
         let temporary = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(temporary.path());
         paths.ensure_dirs().unwrap();
-        let relay = snob_engine::relay::Relay::bind(&paths).unwrap();
+        let relay = Relay::bind(&paths).unwrap();
         let ssh = over_ssh(Window::Nowhere).ssh;
         let said = remote_instructions(&relay, ssh.as_ref());
         let tunnel = format!("    {}", relay.tunnel(ssh.as_ref()));

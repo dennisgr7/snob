@@ -2,8 +2,8 @@
 //! account is in cooldown, and how long each kind of cooldown lasts.
 //!
 //! **A port.** `snob-ig` needs the trait and must not depend on the crate that
-//! opens SQLite to get it; the implementation is
-//! `snob_store::store::rate_budget`. The cooldown lengths and the sitting's
+//! opens SQLite to get it; the implementation is in
+//! `snob_engine::store::db::rate_budget`. The cooldown lengths and the sitting's
 //! arithmetic are here because they are policy, not storage.
 
 use std::time::Duration;

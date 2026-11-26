@@ -15,12 +15,12 @@
 //! `engine::ask_consent_with` exists for.
 
 use snob_core::Pk;
-use snob_store::store::Store;
+use snob_engine::fixtures::{self, SnapshotSeed};
 use wiremock::MockServer;
 
 use snob_cli::cli::ListArgs;
-use snob_engine::engine::{self, ListQuery};
-use snob_engine::exit::ExitCode;
+use snob_engine::actions::lists::{self as engine, ListQuery};
+use snob_engine::runtime::exit::ExitCode;
 
 mod common;
 use common::args_for;
@@ -58,9 +58,8 @@ async fn ask_as(
 ) -> (anyhow::Result<()>, usize) {
     let server = MockServer::start().await;
     let tmp = tempfile::tempdir().unwrap();
-    let db = Store::open_at(&tmp.path().join("test.db")).unwrap();
 
-    let mut app = common::app(&server, db);
+    let mut app = common::app(&server, tmp.path());
 
     if from_the_config {
         app.consent_comes_from_the_config();
@@ -80,7 +79,7 @@ async fn with_nobody_to_ask_a_named_account_is_refused_before_anything_is_spent(
 
     let error = result.expect_err("an unanswerable question is not a yes");
     assert_eq!(
-        snob_engine::exit::from_chain(&error),
+        snob_engine::runtime::exit::from_chain(&error),
         Some(ExitCode::Interrupted)
     );
     assert!(
@@ -104,7 +103,7 @@ async fn the_monitor_is_pointed_at_the_answer_it_can_actually_take() {
     let error = result.expect_err("an unanswerable question is not a yes");
     let message = error.to_string();
     assert_eq!(
-        snob_engine::exit::from_chain(&error),
+        snob_engine::runtime::exit::from_chain(&error),
         Some(ExitCode::Interrupted)
     );
     assert!(
@@ -193,21 +192,28 @@ async fn a_yes_given_in_advance_needs_no_terminal() {
 #[tokio::test]
 async fn a_cached_answer_about_somebody_else_needs_no_terminal() {
     use snob_core::model::{ListKind, StopReason};
-    use snob_store::store::{accounts, snapshots, users};
 
     let server = MockServer::start().await;
     let tmp = tempfile::tempdir().unwrap();
-    let mut db = Store::open_at(&tmp.path().join("test.db")).unwrap();
+    let mut app = common::app(&server, tmp.path());
 
     // A list of theirs that was walked at some point, which is what `--cache`
     // is for reading back.
-    users::upsert(db.conn(), &common::user(7, "ghost")).unwrap();
-    accounts::upsert(db.conn(), Pk::new(7), false).unwrap();
-    let opened = snapshots::begin(db.conn(), Pk::new(7), ListKind::Followers, Some(1)).unwrap();
-    snapshots::save_page(&mut db, opened.id, &[common::user(8, "someone")], None).unwrap();
-    snapshots::close(db.conn(), opened.id, StopReason::Completed).unwrap();
-
-    let mut app = common::app(&server, db);
+    fixtures::upsert_user(&app, &common::user(7, "ghost")).unwrap();
+    let members = [common::user(8, "someone")];
+    fixtures::seed_snapshot(
+        &mut app,
+        &SnapshotSeed {
+            account: Pk::new(7),
+            is_self: false,
+            kind: ListKind::Followers,
+            declared: Some(1),
+            members: &members,
+            cursor: None,
+            reason: StopReason::Completed,
+        },
+    )
+    .unwrap();
 
     // No `-y`, no terminal — `cargo test` is not one — and somebody else's
     // account. Every ingredient of the refusal, and it must not come.
@@ -239,9 +245,8 @@ async fn a_cached_answer_about_somebody_else_needs_no_terminal() {
 async fn an_answer_about_one_account_does_not_cover_another() {
     let server = MockServer::start().await;
     let tmp = tempfile::tempdir().unwrap();
-    let db = Store::open_at(&tmp.path().join("test.db")).unwrap();
 
-    let mut app = common::app(&server, db);
+    let mut app = common::app(&server, tmp.path());
 
     // Somebody answered yes about alice, the way the prompt does.
     app.record_consent("alice");
@@ -257,7 +262,7 @@ async fn an_answer_about_one_account_does_not_cover_another() {
         .await
         .expect_err("an answer about alice says nothing about bob");
     assert_eq!(
-        snob_engine::exit::from_chain(&error),
+        snob_engine::runtime::exit::from_chain(&error),
         Some(ExitCode::Interrupted)
     );
 

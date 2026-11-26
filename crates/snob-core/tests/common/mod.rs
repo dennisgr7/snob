@@ -170,7 +170,8 @@ fn the_walk_reaches_the_source_it_is_meant_to_read() {
         // this list is what fails rather than what goes unnoticed: every guard
         // that reads sources has to reach every crate, or it is checking part
         // of the tree.
-        "crates/snob-store/src/lib.rs",
+        "crates/snob-engine/src/lib.rs",
+        "crates/snob-mcp/src/lib.rs",
         "crates/snob-cli/src/main.rs",
         "crates/snob-ig/src/client/mod.rs",
     ] {

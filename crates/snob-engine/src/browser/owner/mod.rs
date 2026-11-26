@@ -17,17 +17,17 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::store::paths::AppPaths;
+use crate::store::secrets::SecretStore;
 use anyhow::{Context, Result, anyhow, bail};
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::client::page::{AskFuture, Page, PageError, PageFactory, PushedBack};
 use snob_ig::web::{Call, Told};
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::browser::headless::write_back::Rotated;
-use crate::system::sync::lock;
+use crate::platform::system::sync::lock;
 
 #[cfg(windows)]
 mod end_of_session;
@@ -107,24 +107,26 @@ pub fn install(paths: &AppPaths, start: Option<Vec<OsString>>) {
 
 /// [`install`] for whichever program runs the engine, from the engine's own
 /// doors (`App::open`, a login's check), so **no front has to remember it**:
-/// the owner the binary [`crate::system::exe::start_as`] names runs, or a browser of
+/// the owner the binary [`crate::platform::system::exe::start_as`] names runs, or a browser of
 /// this process's own when none was named or `SNOB_NO_OWNER` is set. Nothing
 /// when `SNOB_NO_BROWSER` is set, and nothing over what a front installed
 /// first (the command line's, with its globals).
 pub fn ensure(paths: &AppPaths) {
-    if crate::system::env::flag("SNOB_NO_BROWSER") || snob_ig::client::page::a_page_factory_is_set()
+    if crate::platform::system::env::flag("SNOB_NO_BROWSER")
+        || snob_ig::client::page::a_page_factory_is_set()
     {
         return;
     }
-    let start = (crate::system::exe::was_named() && !crate::system::env::flag("SNOB_NO_OWNER"))
-        .then(start_line);
+    let start = (crate::platform::system::exe::was_named()
+        && !crate::platform::system::env::flag("SNOB_NO_OWNER"))
+    .then(start_line);
     install(paths, start);
 }
 
 /// What the owner the engine starts for a front is started with: the
 /// engine's globals (`exe::globals`), then its hidden command.
 pub(crate) fn start_line() -> Vec<OsString> {
-    crate::system::exe::with_globals([OsString::from(COMMAND)])
+    crate::platform::system::exe::with_globals([OsString::from(COMMAND)])
 }
 
 /// Ends a run: leaves the owner's browsers to it and closes this process's
@@ -162,7 +164,7 @@ pub async fn release(paths: &AppPaths, pk: Option<Pk>) {
 pub fn sign_out(paths: &AppPaths, leaving: &[Pk]) {
     for pk in leaving {
         if let Err(e) = paths.account(*pk).sign_out() {
-            crate::host::warn(&format!(
+            crate::runtime::host::warn(&format!(
                 "could not mark account {pk} as signed out ({e}); a command still running \
                  as it may go on sending until it ends"
             ));
@@ -414,7 +416,7 @@ impl Remote {
         // A command stopped by Ctrl+C, or a stop key in the interactive
         // browser, does not wait for the cookies: they wait for the request it
         // gave up, which the owner may still be sending.
-        let used = if crate::system::interrupt::interrupted() {
+        let used = if crate::platform::system::interrupt::interrupted() {
             Vec::new()
         } else {
             used
@@ -749,9 +751,9 @@ fn start_one(paths: &AppPaths, args: &[OsString]) -> Result<spawn::Started> {
     // and would leave root's files in a data directory the user's own owners
     // then cannot open. The browser this process starts instead says why.
     crate::browser::headless::refuse_root()?;
-    snob_store::paths::create_private_dir(paths.data_dir())?;
-    let program =
-        crate::system::exe::program().context("could not find this program to start it")?;
+    crate::store::fs_security::create_private_dir(paths.data_dir())?;
+    let program = crate::platform::system::exe::program()
+        .context("could not find this program to start it")?;
     let started = spawn::spawn(&program, args, &log_of(paths))
         .context("could not start the owner of the browsers")?;
     // Said, because an owner left in the command's job ends with it: a
@@ -849,7 +851,7 @@ mod tests {
             return false;
         };
         assert!(
-            !crate::system::env::flag("SNOB_TEST_REQUIRE_BROWSER"),
+            !crate::platform::system::env::flag("SNOB_TEST_REQUIRE_BROWSER"),
             "{why}, and SNOB_TEST_REQUIRE_BROWSER needs one"
         );
         eprintln!("{why}; skipping");
@@ -911,7 +913,7 @@ mod tests {
         let told = match told {
             Err(PageError::Browser(e)) => {
                 assert!(
-                    !crate::system::env::flag("SNOB_TEST_REQUIRE_BROWSER"),
+                    !crate::platform::system::env::flag("SNOB_TEST_REQUIRE_BROWSER"),
                     "the browser would not start: {e}"
                 );
                 eprintln!("the browser found here will not start ({e}); skipping");

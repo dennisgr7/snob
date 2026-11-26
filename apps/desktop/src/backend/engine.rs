@@ -35,15 +35,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
-use snob_engine::app::Viewer;
-use snob_engine::cache::Drawing;
-use snob_engine::login::{self, Agent, ByBrowser, Failure, Opened};
-use snob_engine::posts::{After, Grid};
-use snob_engine::{browser, host, log, logout, storage};
-use snob_ig::pace::CancelToken;
-use snob_store::paths::AppPaths;
-use snob_store::registry::Registry;
-use snob_store::secrets::SecretStore;
+use snob_engine::actions::lists::cross::{self, Kept};
+use snob_engine::actions::lists::people::FollowedBy;
+use snob_engine::actions::posts::{After, Grid};
+use snob_engine::browser;
+use snob_engine::platform::log;
+use snob_engine::runtime::account;
+use snob_engine::runtime::app::{App, SessionValidation, Viewer};
+use snob_engine::runtime::cache::Drawing;
+use snob_engine::runtime::login::{self, Agent, ByBrowser, Failure, Opened};
+use snob_engine::runtime::paths::{AccountPaths, AppPaths, JobId};
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::{CancelToken, host, logout, storage};
 use tokio::sync::{mpsc, watch};
 
 use super::{
@@ -73,10 +76,6 @@ struct Largest {
 /// page the way back can still show, and more. Past it the oldest goes, and
 /// its tab reads no further.
 const MOST_CURSORS: usize = 64;
-
-/// How many of a list's small pictures are downloaded at once: the three of
-/// the `join!` in [`Engine::pictures`].
-const AT_ONCE: usize = 3;
 
 /// How many known accounts one call answers at most, whatever is asked.
 const MOST_KNOWN: usize = 50;
@@ -272,8 +271,9 @@ impl Engine {
 /// empty, the accounts signed in, and one left behind by a sign-out.
 #[cfg(feature = "testing")]
 fn fixed(accounts: &[Account]) -> Storage {
-    use snob_engine::storage::Kind;
-    let size = |bytes: u64, files: u64| snob_store::disk::Size { bytes, files };
+    use snob_engine::runtime::disk::{Size, Volume};
+    use snob_engine::runtime::storage::Kind;
+    let size = |bytes: u64, files: u64| Size { bytes, files };
     const GIB: u64 = 1024 * 1024 * 1024;
     let left = AccountStorage {
         pk: Pk::new(9_000_000_001),
@@ -283,7 +283,7 @@ fn fixed(accounts: &[Account]) -> Storage {
         cache: size(0, 0),
     };
     Storage {
-        disk: Some(snob_store::disk::Volume {
+        disk: Some(Volume {
             total: 512 * GIB,
             free: 102 * GIB + 418 * 1024 * 1024,
         }),
@@ -321,7 +321,7 @@ fn held_by_accounts(
     here: &[Account],
     usage: &storage::Usage,
 ) -> Vec<AccountStorage> {
-    let registry = Registry::load(paths).ok();
+    let registry = account::load_registry(paths).ok();
     let named = |pk: Pk| {
         here.iter()
             .find(|account| account.named.pk == pk)
@@ -369,7 +369,7 @@ fn account_of(paths: &AppPaths, pk: Pk, username: Option<String>, active: bool) 
     let account = paths.account(pk);
     // The card, and what the cache kept of the account's own page where the
     // card says nothing: a bio the tab's document left out, say.
-    let shown = snob_engine::cache::shown(paths, pk, pk).unwrap_or_default();
+    let shown = snob_engine::runtime::cache::shown(paths, pk, pk).unwrap_or_default();
     let said = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
     let picture = account.viewer_picture();
     let kept_at = std::fs::metadata(&picture)
@@ -392,36 +392,20 @@ fn account_of(paths: &AppPaths, pk: Pk, username: Option<String>, active: bool) 
 /// **From the list of accounts and each one's `signed-in` list**: no keyring
 /// is read and nothing is sent, so this is what a start can afford.
 fn signed_in(paths: &AppPaths) -> Vec<Account> {
-    let registry = match Registry::load(paths) {
-        Ok(registry) => registry,
-        Err(e) => {
-            tracing::warn!(error = %e, "the list of accounts could not be read");
-            return Vec::new();
-        }
-    };
-    let here = |pk: Pk| paths.account(pk).anybody_signed_in();
-    // The account in use, or when it was signed out the first that was not.
-    let active = registry
-        .active
-        .filter(|pk| here(*pk))
-        .or_else(|| registry.accounts.iter().map(|a| a.pk).find(|pk| here(*pk)));
-    if active != registry.active
-        && let Some(pk) = active
-        && let Err(e) = Registry::update(paths, |registry| registry.active = Some(pk))
-    {
-        tracing::warn!(error = %e, "the account in use could not be written down");
-    }
-    let mut accounts: Vec<Account> = registry
-        .accounts
-        .iter()
-        .filter(|account| here(account.pk))
-        .map(|account| {
-            let name = (!account.username.is_empty()).then(|| account.username.clone());
-            account_of(paths, account.pk, name, Some(account.pk) == active)
+    account::signed_in_accounts(paths)
+        .into_iter()
+        .map(|entry| Account {
+            named: Named {
+                pk: entry.pk,
+                username: entry.username,
+            },
+            full_name: entry.full_name,
+            biography: entry.biography,
+            picture: entry.picture,
+            picture_kept_at: entry.picture_kept_at,
+            active: entry.active,
         })
-        .collect();
-    accounts.sort_by_key(|account| !account.active);
-    accounts
+        .collect()
 }
 
 /// What a failed sign-in is said as.
@@ -440,10 +424,7 @@ fn failed(paths: &AppPaths, pk: Option<Pk>, error: &anyhow::Error) -> SignIn {
 /// Until when the account `pk` may send nothing, from its budget: read, and
 /// nothing written.
 fn paused(paths: &AppPaths, pk: Pk) -> Option<Epoch> {
-    let account = paths.account(pk);
-    let now = snob_core::clock::now_ms();
-    let (_, budget) = snob_engine::app::standing(&account, now).ok()?;
-    snob_engine::app::held_in(&budget, &account, now).map(|held| held.until_ms.to_epoch())
+    snob_engine::runtime::budget::paused_until(paths, pk)
 }
 
 /// The account that just signed in, with what the browser its check went
@@ -459,19 +440,18 @@ async fn done(paths: &AppPaths, secrets: &SecretStore, viewer: Viewer) -> SignIn
     // start would show, shown from the welcome on rather than once the
     // files are read again.
     let username = viewer.username.filter(|name| !name.is_empty()).or_else(|| {
-        let registry = Registry::load(paths).ok()?;
-        snob_engine::account::username(&registry, viewer.pk).map(str::to_string)
+        let registry = account::load_registry(paths).ok()?;
+        account::username(&registry, viewer.pk).map(str::to_string)
     });
-    let opened =
-        snob_engine::app::App::open(&secrets.session_of(&account), &account, || host::Front {
-            notices: host::current_notices(),
-            ..host::Front::quiet()
-        });
+    let opened = App::open(&secrets.session_of(&account), &account, || host::Front {
+        notices: host::current_notices(),
+        ..host::Front::quiet()
+    });
     match opened {
         Ok(Some(app)) => {
-            snob_engine::viewer::look_again(app.client(), &account).await;
+            snob_engine::runtime::viewer::look_again_app(&app, &account).await;
             if let Some(name) = &username {
-                snob_engine::viewer::read_after_login(&app, &account, name).await;
+                snob_engine::runtime::viewer::read_after_login(&app, &account, name).await;
             }
         }
         Ok(None) => {}
@@ -494,7 +474,7 @@ fn writable(secrets: &SecretStore) -> anyhow::Result<SecretStore> {
 
 /// The account the views act as: the one in use.
 fn in_use(paths: &AppPaths) -> Option<Pk> {
-    Registry::load(paths).ok()?.active
+    account::load_registry(paths).ok()?.active
 }
 
 /// The engine, opened as the account in use, saying nothing and asking
@@ -505,7 +485,7 @@ fn opened(
     secrets: &SecretStore,
     stop: Option<CancelToken>,
     progress: Option<Arc<dyn host::Progress>>,
-) -> Result<(Pk, snob_engine::app::App), Unread> {
+) -> Result<(Pk, App), Unread> {
     let viewer = in_use(paths).ok_or(Unread::NoSession)?;
     let account = paths.account(viewer);
     let front = move || {
@@ -517,7 +497,7 @@ fn opened(
             cancel: stop,
         }
     };
-    let app = match snob_engine::app::App::open(&secrets.session_of(&account), &account, front) {
+    let app = match App::open(&secrets.session_of(&account), &account, front) {
         Ok(Some(app)) => app,
         Ok(None) => return Err(Unread::NoSession),
         Err(e) => return Err(unread(paths, viewer, &e)),
@@ -530,8 +510,8 @@ fn opened(
 
 /// What a failed read is said as: its code logged, never its words.
 fn unread(paths: &AppPaths, viewer: Pk, error: &anyhow::Error) -> Unread {
-    use snob_engine::exit::{ExitCode, exit_code_for};
-    use snob_ig::error::IgError;
+    use snob_engine::runtime::exit::{ExitCode, exit_code_for};
+    use snob_engine::runtime::ig::IgError;
     let instagram = error
         .chain()
         .find_map(|cause| cause.downcast_ref::<IgError>());
@@ -573,27 +553,18 @@ fn person(user: &snob_core::model::User, picture: Option<PathBuf>) -> Person {
 }
 
 /// A list walk, shown as it goes: after each page, what the walk saved of
-/// it, read from a connection of its own (`snapshots::walking_here`).
+/// it, read from a connection of its own (`history::WalkingReader`).
 struct Showing {
-    account: snob_store::paths::AccountPaths,
     owner: Pk,
     kind: snob_core::model::ListKind,
-    db: Mutex<Option<snob_store::store::Store>>,
+    reader: Mutex<snob_engine::actions::history::WalkingReader>,
     walked: watch::Sender<Walked>,
 }
 
 impl Showing {
     fn show(&self) {
-        let mut db = self.db.lock().unwrap_or_else(PoisonError::into_inner);
-        if db.is_none() {
-            *db = snob_store::store::Store::read_existing(&self.account)
-                .ok()
-                .flatten();
-        }
-        let Some(db) = db.as_ref() else {
-            return;
-        };
-        match snob_store::store::snapshots::walking_here(db.conn(), self.owner, self.kind) {
+        let mut reader = self.reader.lock().unwrap_or_else(PoisonError::into_inner);
+        match reader.read(self.owner, self.kind) {
             Ok((users, expected)) if !users.is_empty() => {
                 let people = users.iter().map(|user| person(user, None)).collect();
                 self.walked.send_replace(Walked { people, expected });
@@ -605,13 +576,13 @@ impl Showing {
 }
 
 impl host::Progress for Showing {
-    fn event(&self, event: &snob_ig::pager::Event) {
+    fn event(&self, event: &snob_engine::runtime::pager::Event) {
         match event {
-            snob_ig::pager::Event::Started { estimated, .. } => {
+            snob_engine::runtime::pager::Event::Started { estimated, .. } => {
                 let expected = *estimated;
                 self.walked.send_modify(|walked| walked.expected = expected);
             }
-            snob_ig::pager::Event::Page { .. } => self.show(),
+            snob_engine::runtime::pager::Event::Page { .. } => self.show(),
             _ => {}
         }
     }
@@ -629,7 +600,7 @@ impl host::Progress for Showing {
 }
 
 /// What a list's walk was told of Instagram's limit, as the app keeps it.
-fn limited(limited: snob_engine::engine::Limited) -> crate::state::people::Limited {
+fn limited(limited: snob_engine::actions::lists::Limited) -> crate::state::people::Limited {
     crate::state::people::Limited {
         shown: limited.shown,
         declared: limited.declared,
@@ -637,9 +608,9 @@ fn limited(limited: snob_engine::engine::Limited) -> crate::state::people::Limit
 }
 
 /// What a tab's post is, for its tile, as the cache keeps it
-/// (`snob_engine::cache::kept_post`) whether it was read now or before.
-fn tile_of(post: snob_engine::cache::KeptPost, thumb: Option<PathBuf>) -> Tile {
-    use snob_engine::cache::KeptKind;
+/// (`snob_engine::runtime::cache::kept_post`) whether it was read now or before.
+fn tile_of(post: snob_engine::runtime::cache::KeptPost, thumb: Option<PathBuf>) -> Tile {
+    use snob_engine::runtime::cache::KeptKind;
     Tile {
         code: post.code,
         kind: match post.kind {
@@ -660,8 +631,8 @@ fn tile_of(post: snob_engine::cache::KeptPost, thumb: Option<PathBuf>) -> Tile {
 }
 
 /// The tab of a profile's page `tab` is read as.
-fn profile_tab(tab: Tab) -> Option<snob_ig::client::ProfileTab> {
-    use snob_ig::client::ProfileTab;
+fn profile_tab(tab: Tab) -> Option<snob_engine::runtime::ig::ProfileTab> {
+    use snob_engine::runtime::ig::ProfileTab;
     match tab {
         Tab::Posts => None,
         Tab::Reposts => Some(ProfileTab::Reposts),
@@ -671,7 +642,7 @@ fn profile_tab(tab: Tab) -> Option<snob_ig::client::ProfileTab> {
 
 /// The tiles of the posts a page of `grid` read, their small pictures on
 /// disk: one already kept is not downloaded again.
-async fn tiles_of(app: &snob_engine::app::App, grid: &Grid) -> Vec<Tile> {
+async fn tiles_of(app: &App, grid: &Grid) -> Vec<Tile> {
     let keeper = app.cache();
     let mut tiles = Vec::with_capacity(grid.posts.len());
     for post in &grid.posts {
@@ -682,7 +653,7 @@ async fn tiles_of(app: &snob_engine::app::App, grid: &Grid) -> Vec<Tile> {
             }
             _ => None,
         };
-        tiles.push(tile_of(snob_engine::cache::kept_post(post), thumb));
+        tiles.push(tile_of(snob_engine::runtime::cache::kept_post(post), thumb));
     }
     tiles
 }
@@ -712,18 +683,18 @@ fn side_of(kind: snob_core::model::ListKind) -> Side {
 
 /// The scan of `owner`'s lists as `viewer`: its own by no name, another's by
 /// its name, none when it has no name to scan it by.
-fn scan_job(viewer: Pk, owner: &Named) -> Option<snob_engine::jobs::scan::ScanJob> {
+fn scan_job(viewer: Pk, owner: &Named) -> Option<snob_engine::automation::jobs::scan::ScanJob> {
     let target = if owner.pk == viewer {
         None
     } else {
         Some(owner.username.clone()?)
     };
-    Some(snob_engine::jobs::scan::ScanJob { target })
+    Some(snob_engine::automation::jobs::scan::ScanJob { target })
 }
 
 /// What a scan would cost, as the dry run's estimate says it.
-fn cost_of(estimate: &snob_engine::engine::estimate::Estimate) -> Cost {
-    use snob_engine::engine::estimate::Fate as Engine;
+fn cost_of(estimate: &snob_engine::actions::lists::estimate::Estimate) -> Cost {
+    use snob_engine::actions::lists::estimate::Fate as Engine;
     let lists = estimate
         .lists
         .iter()
@@ -768,9 +739,9 @@ fn named_of(
     let pk = target_pk?;
     let username = match target {
         Some(name) => Some(name),
-        None => Registry::load(paths).ok().and_then(|registry| {
-            snob_engine::account::username(&registry, viewer).map(str::to_string)
-        }),
+        None => account::load_registry(paths)
+            .ok()
+            .and_then(|registry| account::username(&registry, viewer).map(str::to_string)),
     };
     Some(Named {
         pk,
@@ -780,11 +751,8 @@ fn named_of(
 
 /// Whether the job `id` of `account`'s ends when the app closes: Windows kept
 /// it in the app's job object.
-fn ends_with_the_app(
-    account: &snob_store::paths::AccountPaths,
-    id: &snob_store::paths::JobId,
-) -> bool {
-    use snob_engine::jobs;
+fn ends_with_the_app(account: &AccountPaths, id: &JobId) -> bool {
+    use snob_engine::automation::jobs;
     jobs::look(account, id, snob_core::clock::now_ms().get())
         .ok()
         .flatten()
@@ -793,8 +761,13 @@ fn ends_with_the_app(
 }
 
 /// What a start's refusal is said as, the other walk named when it is one.
-fn not_started(paths: &AppPaths, viewer: Pk, refused: &snob_engine::exit::ExitError) -> NotStarted {
-    use snob_engine::exit::{ExitCode, code};
+fn not_started(
+    paths: &AppPaths,
+    viewer: Pk,
+    refused: &snob_engine::runtime::exit::ExitError,
+) -> NotStarted {
+    use snob_engine::automation::jobs::scan;
+    use snob_engine::runtime::exit::{ExitCode, code};
     tracing::info!(
         code = refused.code.as_str(),
         reason = refused.reason().unwrap_or(""),
@@ -804,8 +777,8 @@ fn not_started(paths: &AppPaths, viewer: Pk, refused: &snob_engine::exit::ExitEr
     match refused.reason() {
         Some("too_many_jobs" | "job_stopping") => {
             let account = paths.account(viewer);
-            let other = match snob_engine::jobs::scan::going(&account) {
-                Ok(Some(snob_engine::jobs::scan::Going::Scan {
+            let other = match scan::going(&account) {
+                Ok(Some(scan::Going::Scan {
                     target, target_pk, ..
                 })) => named_of(paths, viewer, target, target_pk),
                 _ => None,
@@ -825,13 +798,16 @@ fn not_started(paths: &AppPaths, viewer: Pk, refused: &snob_engine::exit::ExitEr
 
 /// How a scan's job ended, as the engine tells it from its files
 /// (`jobs::scan::Look::end`); none while it goes.
-fn end_of(look: &snob_engine::jobs::scan::Look, reading: Option<Side>) -> Option<ScanEnd> {
-    use snob_engine::jobs::scan::End;
+fn end_of(
+    look: &snob_engine::automation::jobs::scan::Look,
+    reading: Option<Side>,
+) -> Option<ScanEnd> {
+    use snob_engine::automation::jobs::scan::End;
     Some(match look.end(reading.map(kind_of))? {
         End::Whole => ScanEnd::Whole,
         End::Stopped => ScanEnd::Stopped,
         End::Apart => ScanEnd::Apart,
-        End::Failed(exit) => ScanEnd::Failed(i32::from(snob_engine::exit::code(exit))),
+        End::Failed(exit) => ScanEnd::Failed(i32::from(snob_engine::runtime::exit::code(exit))),
         End::Short { list, why } => ScanEnd::Short {
             side: side_of(list),
             why: short_of(why),
@@ -839,8 +815,8 @@ fn end_of(look: &snob_engine::jobs::scan::Look, reading: Option<Side>) -> Option
     })
 }
 
-fn short_of(why: snob_engine::jobs::scan::Why) -> Short {
-    use snob_engine::jobs::scan::Why;
+fn short_of(why: snob_engine::automation::jobs::scan::Why) -> Short {
+    use snob_engine::automation::jobs::scan::Why;
     match why {
         Why::Limited => Short::Limited,
         Why::Truncated => Short::Truncated,
@@ -853,8 +829,8 @@ fn short_of(why: snob_engine::jobs::scan::Why) -> Short {
 }
 
 /// Where a scan's job is, as its files say it.
-fn progress_of(look: &snob_engine::jobs::scan::Look, now: Epoch) -> ScanProgress {
-    use snob_engine::jobs::scan::Wait;
+fn progress_of(look: &snob_engine::automation::jobs::scan::Look, now: Epoch) -> ScanProgress {
+    use snob_engine::automation::jobs::scan::Wait;
     let line = look.progress.as_ref();
     let waits = |wanted: Wait| {
         let line = line?;
@@ -885,7 +861,7 @@ fn progress_of(look: &snob_engine::jobs::scan::Look, now: Epoch) -> ScanProgress
 /// A stored pair of one moment, crossed: the scan, and who of the viewer's
 /// following follow the account when that is shown.
 struct Crossed {
-    scanned: snob_engine::engine::cross::Scanned,
+    scanned: cross::Scanned,
     followed_by: Option<Vec<snob_core::model::User>>,
     mutuals: Mutuals,
 }
@@ -927,78 +903,24 @@ fn scans(scans: &Mutex<Scans>) -> std::sync::MutexGuard<'_, Scans> {
     scans.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `scanned` with who of `viewer`'s following follow `owner`, held to a
-/// day's age as `snob scan` holds it (`people::followed_by`).
-fn crossed(
-    store: &snob_store::store::Store,
-    viewer: Pk,
-    owner: Pk,
-    scanned: snob_engine::engine::cross::Scanned,
-) -> Crossed {
-    use snob_engine::engine::people::{self, FollowedBy};
-    let found = people::followed_by(
-        store,
-        viewer,
-        &scanned.followers,
-        owner == viewer,
-        snob_engine::engine::DEFAULT_MAX_AGE,
-        snob_core::clock::now(),
-    );
-    let (mutuals, followed_by) = match found {
-        Ok(FollowedBy::Own) => (Mutuals::Own, None),
-        Ok(FollowedBy::NothingStored) => (Mutuals::Nothing, None),
-        Ok(FollowedBy::Stale { .. }) => (Mutuals::Stale, None),
-        Ok(FollowedBy::Current(found)) => (Mutuals::Shown, Some(found.people)),
-        Err(e) => {
-            tracing::debug!(error = %e, "who follows the account was not read");
-            (Mutuals::Nothing, None)
-        }
-    };
-    Crossed {
-        scanned,
-        followed_by,
-        mutuals,
+fn mutuals_of(found: Option<FollowedBy>) -> (Mutuals, Option<Vec<snob_core::model::User>>) {
+    match found {
+        Some(FollowedBy::Own) => (Mutuals::Own, None),
+        Some(FollowedBy::NothingStored) | None => (Mutuals::Nothing, None),
+        Some(FollowedBy::Stale { .. }) => (Mutuals::Stale, None),
+        Some(FollowedBy::Current(found)) => (Mutuals::Shown, Some(found.people)),
     }
 }
 
-/// The ids of the newest pair of one moment of `owner`'s lists stored, the
-/// engine's own rule (`cooldown::same_moment`).
-fn newest_pair(store: &snob_store::store::Store, owner: Pk) -> Option<(i64, i64)> {
-    let pairs = snob_store::store::snapshots::pairs(
-        store.conn(),
-        owner,
-        snob_engine::engine::cooldown::same_moment,
-    );
-    match pairs {
-        Ok(pairs) => pairs
-            .first()
-            .map(|pair| (pair.followers.id, pair.following.id)),
-        Err(e) => {
-            tracing::debug!(error = %e, "the stored scans were not read");
-            None
-        }
-    }
-}
-
-/// Why a scan of `owner`'s after `after` did not finish, as the engine finds
-/// it (`history::unfinished_after`): which list, when and why.
-fn unfinished_after(
-    store: &snob_store::store::Store,
-    owner: Pk,
-    after: Epoch,
+fn unfinished_of(
+    capture: Option<snob_engine::actions::history::Listed>,
 ) -> Option<(Side, Epoch, Short)> {
-    let capture = match snob_engine::history::unfinished_after(store, owner, after) {
-        Ok(capture) => capture?,
-        Err(e) => {
-            tracing::debug!(error = %e, "why a scan did not finish was not read");
-            return None;
-        }
-    };
+    let capture = capture?;
     let at = capture
         .snapshot
         .taken_at
         .unwrap_or(capture.snapshot.started_at);
-    let why = short_of(snob_engine::jobs::scan::Why::of_stop(
+    let why = short_of(snob_engine::automation::jobs::scan::Why::of_stop(
         capture.stopped_by.as_deref()?,
         capture.limited,
         None,
@@ -1011,7 +933,7 @@ fn count(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-fn tally_of(tally: &snob_engine::engine::cross::Tally) -> Tally {
+fn tally_of(tally: &cross::Tally) -> Tally {
     let c = tally.counts;
     Tally {
         followers: count(c.followers),
@@ -1035,7 +957,7 @@ impl Backend for Engine {
             let accounts = signed_in(&paths);
             let prefs = Prefs::load(&paths);
             let expired = prefs.expired;
-            let registry = Registry::load(&paths).ok();
+            let registry = account::load_registry(&paths).ok();
             let found = match accounts.first() {
                 Some(active) if expired != Some(active.named.pk) => {
                     Found::SignedIn(active.named.clone())
@@ -1154,9 +1076,9 @@ impl Backend for Engine {
             };
             let renewing = renewing.map(|pk| Viewer {
                 pk,
-                username: Registry::load(&paths).ok().and_then(|registry| {
-                    snob_engine::account::username(&registry, pk).map(str::to_string)
-                }),
+                username: account::load_registry(&paths)
+                    .ok()
+                    .and_then(|registry| account::username(&registry, pk).map(str::to_string)),
             });
             let stored = match writable(&secrets) {
                 Ok(secrets) => {
@@ -1204,7 +1126,7 @@ impl Backend for Engine {
             tracing::info!("signing out");
             let who = logout::Who::of(&paths, Some(pk), false);
             // Its jobs first, and their lock held until the session is gone.
-            match snob_engine::jobs::stop_every_job(who.accounts(&paths)).await {
+            match snob_engine::automation::jobs::stop_every_job(who.accounts(&paths)).await {
                 Ok((stopping, _)) => {
                     let left = logout::sign_out(&secrets, &paths, &who, &stopping).await;
                     if let Err(e) = &left.sessions {
@@ -1236,13 +1158,7 @@ impl Backend for Engine {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             tracing::info!("changing the account in use");
-            let changed = Registry::update(&paths, |registry| {
-                // Only to an account the file still lists.
-                if registry.get(pk).is_some() {
-                    registry.active = Some(pk);
-                }
-            });
-            if let Err(e) = changed {
+            if let Err(e) = account::set_active(&paths, pk) {
                 log::failed(&anyhow::Error::new(e));
             }
             signed_in(&paths)
@@ -1252,7 +1168,7 @@ impl Backend for Engine {
     fn paused_until(&self) -> Answer<Option<Epoch>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            let active = Registry::load(&paths).ok()?.active?;
+            let active = account::load_registry(&paths).ok()?.active?;
             paused(&paths, active)
         })
     }
@@ -1260,7 +1176,7 @@ impl Backend for Engine {
     fn expired_session(&self) -> Answer<Option<Named>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
-            let registry = Registry::load(&paths).ok()?;
+            let registry = account::load_registry(&paths).ok()?;
             let pk = registry.active?;
             let account = paths.account(pk);
             let now = snob_core::clock::now();
@@ -1283,13 +1199,10 @@ impl Backend for Engine {
                 Prefs::change(&paths, |prefs| prefs.expired = Some(pk));
                 Some(named())
             };
-            let opened =
-                snob_engine::app::App::open(&secrets.session_of(&account), &account, || {
-                    host::Front {
-                        notices: host::current_notices(),
-                        ..host::Front::quiet()
-                    }
-                });
+            let opened = App::open(&secrets.session_of(&account), &account, || host::Front {
+                notices: host::current_notices(),
+                ..host::Front::quiet()
+            });
             let app = match opened {
                 Ok(Some(app)) => app,
                 // Signed in, and no session kept: as good as dead.
@@ -1300,19 +1213,19 @@ impl Backend for Engine {
                 }
             };
             tracing::info!("asking whether the session still works");
-            match app.client().validate().await {
-                Ok(()) => {
+            match app.validate_session().await {
+                SessionValidation::Valid => {
                     Prefs::change(&paths, |prefs| prefs.note_checked(pk, now));
                     // The tab the check went out from says the account's
                     // name and picture for nothing: a new picture is fetched
                     // here, and shown once the files are read again.
-                    snob_engine::viewer::look_again(app.client(), &account).await;
+                    snob_engine::runtime::viewer::look_again_app(&app, &account).await;
                     None
                 }
-                Err(snob_ig::error::IgError::SessionExpired) => found_dead(),
+                SessionValidation::Expired => found_dead(),
                 // A push-back, no network, anything else: not known, and
                 // asked again another time.
-                Err(e) => {
+                SessionValidation::Other(e) => {
                     tracing::debug!(error = %e, "the session could not be asked about");
                     None
                 }
@@ -1432,7 +1345,7 @@ impl Backend for Engine {
             }
             let usage = storage::measure(&paths);
             Storage {
-                disk: snob_store::disk::volume(paths.data_dir()),
+                disk: snob_engine::runtime::disk::volume(paths.data_dir()),
                 kinds: usage.kinds.iter().collect(),
                 accounts: held_by_accounts(&paths, &here, &usage),
             }
@@ -1465,7 +1378,7 @@ impl Backend for Engine {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             let viewer = in_use(&paths)?;
-            let shown = snob_engine::cache::shown(&paths, viewer, who.pk)?;
+            let shown = snob_engine::runtime::cache::shown(&paths, viewer, who.pk)?;
             Some(Profile {
                 named: Named {
                     pk: who.pk,
@@ -1481,13 +1394,13 @@ impl Backend for Engine {
                 following: shown.following,
                 posts: shown.posts,
                 story_up: false,
-                picture: snob_engine::cache::picture(&paths, viewer, who.pk),
-                highlights: snob_engine::cache::tray(&paths, viewer, who.pk)
+                picture: snob_engine::runtime::cache::picture(&paths, viewer, who.pk),
+                highlights: snob_engine::runtime::cache::tray(&paths, viewer, who.pk)
                     .map(|tray| {
                         tray.highlights
                             .into_iter()
                             .map(|highlight| Highlight {
-                                cover: snob_engine::cache::drawing(
+                                cover: snob_engine::runtime::cache::drawing(
                                     &paths,
                                     viewer,
                                     Drawing::Cover,
@@ -1511,7 +1424,7 @@ impl Backend for Engine {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         let addresses = Arc::clone(&self.addresses);
         self.runtime.run(move || async move {
-            use snob_engine::profile::{self, MutualPolicy, Reads, Visibility};
+            use snob_engine::actions::profile::{self, MutualPolicy, Reads, Visibility};
             let (viewer, app) = opened(&paths, &secrets, None, None)?;
             let username = who.username.clone().ok_or(Unread::Nobody)?;
             // `snob profile`'s own read, less the stories.
@@ -1538,7 +1451,7 @@ impl Backend for Engine {
                     );
             }
             let keeper = app.cache();
-            let picture = match snob_engine::cache::picture(&paths, viewer, read.pk) {
+            let picture = match snob_engine::runtime::cache::picture(&paths, viewer, read.pk) {
                 Some(kept) => Some(kept),
                 None if read.pfp_anonymous => None,
                 None => match (&keeper, read.pfp_small.as_deref()) {
@@ -1599,9 +1512,10 @@ impl Backend for Engine {
         self.runtime.run(move || async move {
             let (viewer, app) = opened(&paths, &secrets, None, None)?;
             let username = who.username.clone().ok_or(Unread::Nobody)?;
-            let grid = snob_engine::posts::first_page(&app, &username, who.pk, profile_tab(tab))
-                .await
-                .map_err(|e| unread(&paths, viewer, &e))?;
+            let grid =
+                snob_engine::actions::posts::first_page(&app, &username, who.pk, profile_tab(tab))
+                    .await
+                    .map_err(|e| unread(&paths, viewer, &e))?;
             let tiles = tiles_of(&app, &grid).await;
             let whose = Whose {
                 viewer,
@@ -1655,7 +1569,7 @@ impl Backend for Engine {
             };
             // **The cursor as the page left it**, a navigation to the tab
             // already sent included, whether the page came or not.
-            let read = snob_engine::posts::page_after(&app, &mut at, |left| {
+            let read = snob_engine::actions::posts::page_after(&app, &mut at, |left| {
                 resting.send_replace(Some(rest_ends(left)));
             })
             .await;
@@ -1687,7 +1601,7 @@ impl Backend for Engine {
             let Some(viewer) = in_use(&paths) else {
                 return Vec::new();
             };
-            let known = match snob_engine::cache::known_named(
+            let known = match snob_engine::runtime::cache::known_named(
                 &paths,
                 viewer,
                 &typed,
@@ -1732,13 +1646,10 @@ impl Backend for Engine {
             let account = paths.account(viewer);
             // Not `opened`: what was stored is served in a pause too, as
             // `--offline` serves it.
-            let opened =
-                snob_engine::app::App::open(&secrets.session_of(&account), &account, || {
-                    host::Front {
-                        notices: host::current_notices(),
-                        ..host::Front::quiet()
-                    }
-                });
+            let opened = App::open(&secrets.session_of(&account), &account, || host::Front {
+                notices: host::current_notices(),
+                ..host::Front::quiet()
+            });
             let mut app = match opened {
                 Ok(Some(app)) => app,
                 Ok(None) => return None,
@@ -1752,34 +1663,40 @@ impl Backend for Engine {
             } else {
                 Some(owner.username.clone()?)
             };
-            let query = snob_engine::engine::ListQuery {
+            let query = snob_engine::actions::lists::ListQuery {
                 target,
                 // **From storage alone**, which asks nobody anything: no yes
                 // is given here for a list to be walked.
                 yes: false,
                 refresh: false,
                 cache: true,
-                max_age: snob_engine::engine::DEFAULT_MAX_AGE,
+                max_age: snob_engine::actions::lists::DEFAULT_MAX_AGE,
                 no_resume: false,
                 max_pages: None,
                 over_budget: None,
                 walk_at_most_every: None,
             };
-            let (users, outcome) = match snob_engine::engine::list(&mut app, &query, kind).await {
-                Ok(served) => served,
-                // Nothing whole stored is the usual answer, and no failure.
-                Err(e) => {
-                    tracing::debug!(error = %e, "no stored list was served");
-                    return None;
-                }
-            };
+            let (users, outcome) =
+                match snob_engine::actions::lists::list(&mut app, &query, kind).await {
+                    Ok(served) => served,
+                    // Nothing whole stored is the usual answer, and no failure.
+                    Err(e) => {
+                        tracing::debug!(error = %e, "no stored list was served");
+                        return None;
+                    }
+                };
             // A name stored as one account's and now another's.
             if outcome.account_pk != owner.pk {
                 return None;
             }
             let people = users
                 .iter()
-                .map(|user| person(user, snob_engine::cache::picture(&paths, viewer, user.pk)))
+                .map(|user| {
+                    person(
+                        user,
+                        snob_engine::runtime::cache::picture(&paths, viewer, user.pk),
+                    )
+                })
                 .collect();
             Some(Listed {
                 people,
@@ -1801,47 +1718,16 @@ impl Backend for Engine {
             let Some(viewer) = in_use(&paths) else {
                 return;
             };
-            let mut fetch = Vec::new();
-            // The rest are not looked at, as the trait says.
-            for (pk, address) in wanted.into_iter().take(MOST_PICTURES) {
-                match snob_engine::cache::picture(&paths, viewer, pk) {
-                    Some(kept) => {
-                        if came.send((pk, kept, false)).is_err() {
-                            return;
-                        }
-                    }
-                    None if !address.is_empty() => fetch.push((pk, address)),
-                    None => {}
-                }
-            }
-            if fetch.is_empty() || stop.is_canceled() {
-                return;
-            }
-            let Ok((_, app)) = opened(&paths, &secrets, Some(stop.clone()), None) else {
-                return;
-            };
-            let Some(keeper) = app.cache() else {
-                return;
-            };
-            for some in fetch.chunks(AT_ONCE) {
-                if stop.is_canceled() || came.is_closed() {
-                    return;
-                }
-                let one = |at: usize| {
-                    let (keeper, client) = (&keeper, app.client());
-                    async move {
-                        let (pk, address) = some.get(at)?;
-                        let kept = keeper.fetch_picture(client, *pk, address).await?;
-                        Some((*pk, kept))
-                    }
-                };
-                let (first, second, third) = tokio::join!(one(0), one(1), one(2));
-                for (pk, kept) in [first, second, third].into_iter().flatten() {
-                    if came.send((pk, kept, true)).is_err() {
-                        return;
-                    }
-                }
-            }
+            snob_engine::runtime::cache::fetch_avatars_batch(
+                &paths,
+                &secrets,
+                viewer,
+                wanted,
+                came,
+                stop,
+                MOST_PICTURES,
+            )
+            .await;
         })
     }
 
@@ -1849,13 +1735,17 @@ impl Backend for Engine {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             let viewer = in_use(&paths)?;
-            let grid = snob_engine::cache::grid(&paths, viewer, who.pk, profile_tab(tab))?;
+            let grid = snob_engine::runtime::cache::grid(&paths, viewer, who.pk, profile_tab(tab))?;
             let tiles = grid
                 .posts
                 .into_iter()
                 .map(|post| {
-                    let thumb =
-                        snob_engine::cache::drawing(&paths, viewer, Drawing::Thumb, &post.code);
+                    let thumb = snob_engine::runtime::cache::drawing(
+                        &paths,
+                        viewer,
+                        Drawing::Thumb,
+                        &post.code,
+                    );
                     tile_of(post, thumb)
                 })
                 .collect();
@@ -1878,17 +1768,18 @@ impl Backend for Engine {
         self.runtime.run(move || async move {
             let viewer = in_use(&paths)?;
             let key = who.pk.to_string();
-            if let Some(kept) = snob_engine::cache::drawing(&paths, viewer, Drawing::Largest, &key)
+            if let Some(kept) =
+                snob_engine::runtime::cache::drawing(&paths, viewer, Drawing::Largest, &key)
             {
                 return Some(kept);
             }
-            let small = || snob_engine::cache::picture(&paths, viewer, who.pk);
+            let small = || snob_engine::runtime::cache::picture(&paths, viewer, who.pk);
             let Some(largest) = largest else {
                 return small();
             };
             let (_, app) = opened(&paths, &secrets, None, None).ok()?;
             // `snob pfp`'s own choice of picture.
-            let picture = snob_engine::profile::picture(
+            let picture = snob_engine::actions::profile::picture(
                 app.client(),
                 who.pk,
                 &largest.username,
@@ -1915,31 +1806,24 @@ impl Backend for Engine {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             let viewer = in_use(&paths)?;
-            std::fs::read(snob_engine::cache::largest(&paths, viewer, who.pk)?).ok()
+            std::fs::read(snob_engine::runtime::cache::largest(
+                &paths, viewer, who.pk,
+            )?)
+            .ok()
         })
     }
 
     fn save_picture(&self, who: Named, folder: PathBuf) -> Answer<Option<PathBuf>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            use std::io::Write as _;
             let viewer = in_use(&paths)?;
-            let bytes = std::fs::read(snob_engine::cache::largest(&paths, viewer, who.pk)?).ok()?;
-            let extension = snob_engine::media::extension_of(&bytes);
             let stem = who.username.as_deref().unwrap_or("picture");
-            let (path, mut file) =
-                match snob_engine::files::create_numbered(&folder, stem, extension) {
-                    Ok(made) => made,
-                    Err(e) => {
-                        log::failed(&e);
-                        return None;
-                    }
-                };
-            match file.write_all(&bytes) {
-                Ok(()) => Some(path),
+            match snob_engine::runtime::cache::save_cached_picture(
+                &paths, viewer, who.pk, stem, &folder,
+            ) {
+                Ok(saved) => saved,
                 Err(e) => {
-                    log::failed(&anyhow::Error::new(e).context("a picture could not be saved"));
-                    let _ = std::fs::remove_file(&path);
+                    log::failed(&e);
                     None
                 }
             }
@@ -1959,10 +1843,11 @@ impl Backend for Engine {
             let kind = kind_of(side);
             let viewer = in_use(&paths).ok_or(Unread::NoSession)?;
             let showing = Arc::new(Showing {
-                account: paths.account(viewer),
                 owner: owner.pk,
                 kind,
-                db: Mutex::new(None),
+                reader: Mutex::new(snob_engine::actions::history::WalkingReader::new(
+                    paths.account(viewer),
+                )),
                 walked: walked.clone(),
             });
             let progress: Arc<dyn host::Progress> = showing;
@@ -1973,25 +1858,30 @@ impl Backend for Engine {
             } else {
                 Some(owner.username.clone().ok_or(Unread::Nobody)?)
             };
-            let query = snob_engine::engine::ListQuery {
+            let query = snob_engine::actions::lists::ListQuery {
                 target,
                 // **The yes the app asked for before this was called**: never
                 // given for another account's list without it.
                 yes: true,
                 refresh: false,
                 cache: false,
-                max_age: snob_engine::engine::DEFAULT_MAX_AGE,
+                max_age: snob_engine::actions::lists::DEFAULT_MAX_AGE,
                 no_resume: false,
                 max_pages: None,
                 over_budget: None,
                 walk_at_most_every: None,
             };
-            let (users, outcome) = snob_engine::engine::list(&mut app, &query, kind)
+            let (users, outcome) = snob_engine::actions::lists::list(&mut app, &query, kind)
                 .await
                 .map_err(|e| unread(&paths, viewer, &e))?;
             let people: Vec<Person> = users
                 .iter()
-                .map(|user| person(user, snob_engine::cache::picture(&paths, viewer, user.pk)))
+                .map(|user| {
+                    person(
+                        user,
+                        snob_engine::runtime::cache::picture(&paths, viewer, user.pk),
+                    )
+                })
                 .collect();
             walked.send_modify(|shown| shown.people = people.clone());
             Ok(Listed {
@@ -2034,7 +1924,7 @@ impl Backend for Engine {
     fn automations(&self) -> Answer<Vec<Automation>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            let kept = snob_engine::automations::all(&paths);
+            let kept = snob_engine::automation::automations::all(&paths);
             for sentence in &kept.unreadable {
                 tracing::warn!(why = %sentence, "an automation could not be read");
             }
@@ -2044,14 +1934,15 @@ impl Backend for Engine {
 
     fn automation_problems(&self, automation: Automation) -> Answer<Vec<Problem>> {
         let paths = self.paths.clone();
-        self.runtime
-            .run(move || async move { snob_engine::automations::problems(&paths, &automation) })
+        self.runtime.run(move || async move {
+            snob_engine::automation::automations::problems(&paths, &automation)
+        })
     }
 
     fn save_automation(&self, automation: Automation) -> Answer<Result<(), String>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
-            snob_engine::automations::save(&paths, &secrets, &automation).map_err(|e| {
+            snob_engine::automation::automations::save(&paths, &secrets, &automation).map_err(|e| {
                 let why = e.to_string();
                 log::failed(&e.context("an automation could not be kept"));
                 why
@@ -2062,7 +1953,7 @@ impl Backend for Engine {
     fn remove_automation(&self, id: String) -> Answer<bool> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            snob_engine::automations::remove(&paths, &id).unwrap_or_else(|e| {
+            snob_engine::automation::automations::remove(&paths, &id).unwrap_or_else(|e| {
                 log::failed(&e.context("an automation could not be removed"));
                 false
             })
@@ -2072,13 +1963,13 @@ impl Backend for Engine {
     fn new_automation_id(&self) -> Answer<String> {
         let paths = self.paths.clone();
         self.runtime
-            .run(move || async move { snob_engine::automations::new_id(&paths) })
+            .run(move || async move { snob_engine::automation::automations::new_id(&paths) })
     }
 
     fn automation_runs(&self, id: String) -> Answer<Vec<Run>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            snob_engine::automations::runs(&paths, &id, 50, snob_core::clock::now())
+            snob_engine::automation::automations::runs(&paths, &id, 50, snob_core::clock::now())
                 .unwrap_or_default()
         })
     }
@@ -2086,8 +1977,12 @@ impl Backend for Engine {
     fn next_automation_run(&self, automation: Automation) -> Answer<Next> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            snob_engine::automations::next_run(&paths, &automation, snob_core::clock::now())
-                .map_or(Next::Never, |(next, _)| next)
+            snob_engine::automation::automations::next_run(
+                &paths,
+                &automation,
+                snob_core::clock::now(),
+            )
+            .map_or(Next::Never, |(next, _)| next)
         })
     }
 
@@ -2101,7 +1996,7 @@ impl Backend for Engine {
         }
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            snob_engine::automations::run_now(&paths, &id, &[]).map_err(|e| {
+            snob_engine::automation::automations::run_now(&paths, &id, &[]).map_err(|e| {
                 let why = e.to_string();
                 log::failed(&e.context("an automation could not be started"));
                 why
@@ -2117,8 +2012,8 @@ impl Backend for Engine {
             let account = paths.account(viewer);
             let job = scan_job(viewer, &owner).ok_or(Unread::Nobody)?;
             // The job's walk sends through a browser unless told not to.
-            let browser = !snob_engine::system::env::flag("SNOB_NO_BROWSER");
-            let (_, estimate) = snob_engine::engine::estimate::estimate_for(
+            let browser = !snob_engine::platform::system::env::flag("SNOB_NO_BROWSER");
+            let (_, estimate) = snob_engine::actions::lists::estimate::estimate_for(
                 &secrets.session_of(&account),
                 &account,
                 &job.query(),
@@ -2133,7 +2028,7 @@ impl Backend for Engine {
     fn start_scan(&self, owner: Named) -> Answer<Result<Scanning, NotStarted>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            use snob_engine::jobs::scan;
+            use snob_engine::automation::jobs::scan;
             let viewer = in_use(&paths).ok_or(NotStarted::NoSession)?;
             let account = paths.account(viewer);
             let Some(job) = scan_job(viewer, &owner) else {
@@ -2164,7 +2059,7 @@ impl Backend for Engine {
     fn scan_going(&self) -> Answer<Going> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            use snob_engine::jobs::scan;
+            use snob_engine::automation::jobs::scan;
             let Some(viewer) = in_use(&paths) else {
                 return Going::Nothing;
             };
@@ -2210,10 +2105,10 @@ impl Backend for Engine {
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
             let account = paths.account(scan.viewer);
-            let Some(id) = snob_store::paths::JobId::parse(&scan.id) else {
+            let Some(id) = JobId::parse(&scan.id) else {
                 return Ok(None);
             };
-            let look = match snob_engine::jobs::scan::look(&account, &id) {
+            let look = match snob_engine::automation::jobs::scan::look(&account, &id) {
                 Ok(Some(look)) => look,
                 Ok(None) => return Ok(None),
                 Err(e) => {
@@ -2235,10 +2130,10 @@ impl Backend for Engine {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             let account = paths.account(scan.viewer);
-            let Some(id) = snob_store::paths::JobId::parse(&scan.id) else {
+            let Some(id) = JobId::parse(&scan.id) else {
                 return false;
             };
-            match snob_engine::jobs::scan::stop(&account, &id) {
+            match snob_engine::automation::jobs::scan::stop(&account, &id) {
                 Ok(stopped) => {
                     tracing::info!(stopped, "a scan was asked to stop");
                     stopped
@@ -2255,26 +2150,20 @@ impl Backend for Engine {
         let (paths, held) = (self.paths.clone(), Arc::clone(&self.scans));
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
-            use snob_engine::engine::cross::{self, Kept};
             let viewer = in_use(&paths)?;
             let account = paths.account(viewer);
-            let store = match snob_store::store::Store::read_existing(&account) {
-                Ok(store) => store?,
+            let found = match cross::scan_kept_and_latest(&account, viewer, owner.pk) {
+                Ok(found) => found?,
                 Err(e) => {
                     tracing::debug!(error = %e, "a stored scan was not read");
                     return None;
                 }
             };
             let own = owner.pk == viewer;
-            let kept = match cross::kept_in(&store, viewer, owner.pk) {
-                Ok(kept) => kept,
-                Err(e) => {
-                    tracing::debug!(error = %e, "a stored scan was not read");
-                    return None;
-                }
-            };
             let at = |when: Epoch| fixed.unwrap_or(when);
-            let scan = match kept {
+            let unfinished =
+                unfinished_of(found.unfinished).map(|(side, when, why)| (side, at(when), why));
+            let scan = match found.kept {
                 Kept::Pair(scanned) => {
                     let ids = (
                         scanned.followers_outcome.snapshot_id,
@@ -2283,7 +2172,12 @@ impl Backend for Engine {
                     // The moment the pair describes, which a scan that
                     // found both lists unchanged makes later than either.
                     let taken_at = scanned.at;
-                    let crossed = Arc::new(crossed(&store, viewer, owner.pk, scanned));
+                    let (mutuals, followed_by) = mutuals_of(found.followed_by);
+                    let crossed = Arc::new(Crossed {
+                        scanned,
+                        followed_by,
+                        mutuals,
+                    });
                     let tallies = crossed
                         .scanned
                         .tallies(crossed.followed_by.as_deref())
@@ -2299,8 +2193,7 @@ impl Backend for Engine {
                         tallies,
                         crossable: Crossable::Yes,
                         followed_by: crossed.mutuals,
-                        unfinished: unfinished_after(&store, owner.pk, taken_at)
-                            .map(|(side, when, why)| (side, at(when), why)),
+                        unfinished,
                     };
                     scans(&held).keep((viewer, owner.pk), ids, crossed);
                     scan
@@ -2319,8 +2212,7 @@ impl Backend for Engine {
                         tallies: Vec::new(),
                         crossable: Crossable::Apart,
                         followed_by: if own { Mutuals::Own } else { Mutuals::Nothing },
-                        unfinished: unfinished_after(&store, owner.pk, taken_at)
-                            .map(|(side, when, why)| (side, at(when), why)),
+                        unfinished,
                     }
                 }
                 Kept::Missing(kind) => {
@@ -2330,13 +2222,7 @@ impl Backend for Engine {
                         ListKind::Following => ListKind::Followers,
                     };
                     // Neither list read whole: no scan to show.
-                    let read = snob_store::store::snapshots::latest_complete(
-                        store.conn(),
-                        owner.pk,
-                        other,
-                    )
-                    .ok()
-                    .flatten()?;
+                    let read = found.other_latest?;
                     let taken_at = read.taken_at.unwrap_or(read.started_at);
                     let counts = match other {
                         ListKind::Followers => (read.member_count, 0),
@@ -2348,8 +2234,7 @@ impl Backend for Engine {
                         tallies: Vec::new(),
                         crossable: Crossable::Missing(side_of(kind)),
                         followed_by: if own { Mutuals::Own } else { Mutuals::Nothing },
-                        unfinished: unfinished_after(&store, owner.pk, taken_at)
-                            .map(|(side, when, why)| (side, at(when), why)),
+                        unfinished,
                     }
                 }
             };
@@ -2366,20 +2251,23 @@ impl Backend for Engine {
         let (paths, held) = (self.paths.clone(), Arc::clone(&self.scans));
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
-            use snob_engine::engine::cross::{self, Kept};
             let viewer = in_use(&paths)?;
             let account = paths.account(viewer);
-            let store = snob_store::store::Store::read_existing(&account).ok()??;
-            let ids = newest_pair(&store, owner.pk)?;
+            let ids = cross::newest_pair(&account, owner.pk).ok().flatten()?;
             let whose = (viewer, owner.pk);
             let held_now = scans(&held).get(whose, ids);
             let crossed = match held_now {
                 Some(crossed) => crossed,
                 None => {
-                    let Ok(Kept::Pair(scanned)) = cross::kept_in(&store, viewer, owner.pk) else {
-                        return None;
-                    };
-                    let crossed = Arc::new(crossed(&store, viewer, owner.pk, scanned));
+                    let (scanned, found_mutuals) = cross::crossed_scan(&account, viewer, owner.pk)
+                        .ok()
+                        .flatten()?;
+                    let (mutuals, followed_by) = mutuals_of(Some(found_mutuals));
+                    let crossed = Arc::new(Crossed {
+                        scanned,
+                        followed_by,
+                        mutuals,
+                    });
                     scans(&held).keep(whose, ids, Arc::clone(&crossed));
                     crossed
                 }
@@ -2391,7 +2279,12 @@ impl Backend for Engine {
             let taken_at = crossed.scanned.at;
             let people = users
                 .iter()
-                .map(|user| person(user, snob_engine::cache::picture(&paths, viewer, user.pk)))
+                .map(|user| {
+                    person(
+                        user,
+                        snob_engine::runtime::cache::picture(&paths, viewer, user.pk),
+                    )
+                })
                 .collect();
             Some(Listed {
                 people,
@@ -2403,7 +2296,7 @@ impl Backend for Engine {
     }
 
     fn has_snob(&self) -> bool {
-        snob_engine::system::exe::was_named()
+        snob_engine::platform::system::exe::was_named()
     }
 
     fn scans(&self) -> Answer<Vec<ScanRow>> {
@@ -2413,7 +2306,7 @@ impl Backend for Engine {
             let Some(viewer) = in_use(&paths) else {
                 return Vec::new();
             };
-            match snob_engine::history::scans(&paths.account(viewer), viewer) {
+            match snob_engine::actions::history::scans(&paths.account(viewer), viewer) {
                 Ok(stored) => stored
                     .into_iter()
                     .map(|scan| scan_row(&paths, viewer, scan, fixed))
@@ -2437,15 +2330,15 @@ impl Backend for Engine {
 fn scan_row(
     paths: &AppPaths,
     viewer: Pk,
-    scan: snob_engine::history::StoredScan,
+    scan: snob_engine::actions::history::StoredScan,
     fixed: Option<Epoch>,
 ) -> ScanRow {
     let username = scan.username.clone().or_else(|| {
         (scan.pk == viewer)
             .then(|| {
-                Registry::load(paths).ok().and_then(|registry| {
-                    snob_engine::account::username(&registry, viewer).map(str::to_string)
-                })
+                account::load_registry(paths)
+                    .ok()
+                    .and_then(|registry| account::username(&registry, viewer).map(str::to_string))
             })
             .flatten()
     });

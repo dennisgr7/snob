@@ -1,8 +1,8 @@
 # The tests that write to or delete from the credential store (Windows
 # Credential Manager, macOS Keychain, Linux Secret Service over D-Bus), one at a
 # time: it is one service per machine, and an in-process mutex (`keyring_lock`
-# in `secrets.rs`, `LOCK` in `tests/layout.rs`) cannot serialize separate
-# processes. Every sandboxed run also reads it (`secrets.rs` tries the keyring
+# in `store/secrets.rs`, `LOCK` in `tests/layout.rs`) cannot serialize separate
+# processes. Every sandboxed run also reads it (`store/secrets.rs` tries the keyring
 # first), so readers still meet writers: the `ci` profile retries those.
 [test-groups.keyring]
 max-threads = 1
@@ -16,23 +16,21 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 
 [[profile.default.overrides]]
 filter = """
-  (package(snob-store) & (
-    test(secrets::tests)
-    | test(=layout::tests::a_keyring_session_moved_without_a_database_is_found_again)
-    | binary(layout)
-  ))
-  | (package(snob-engine) & (
+  (package(snob-engine) & (
     binary(login)
-    | test(app::tests)
+    | binary(layout)
+    | test(store::secrets::tests)
+    | test(=store::layout::tests::a_keyring_session_moved_without_a_database_is_found_again)
+    | test(runtime::app::tests)
+    | test(=runtime::purge::tests::a_plan_with_no_session_and_no_directories_removes_nothing)
+    | test(=automation::watch::run::tests::a_run_with_no_session_still_settles_the_queue)
     | test(=browser::headless::tests::two_accounts_rotating_in_one_run_each_keep_their_own)
     | test(=browser::headless::write_back::tests::each_account_keeps_what_its_own_browser_rotated)
   ))
   | (package(snob-cli) & (
     binary(purge)
     | test(=commands::watch::setup::tests::each_webhook_secret_is_stored_under_the_kind_that_says_what_it_is_for)
-    | test(=commands::purge::tests::a_plan_with_no_session_and_no_directories_removes_nothing)
     | test(commands::common::tests)
-    | test(=commands::watch::run::tests::a_run_with_no_session_still_settles_the_queue)
     | test(=commands::watch::once::tests::a_webhook_the_run_refuses_still_lets_the_queue_settle)
     | (binary(web) & (
       test(=watch_check_reads_each_account_by_its_profile)
@@ -74,7 +72,7 @@ test-group = "keyring"
 # credential store, and shows as FLAKY. A property test draws a new seed on a
 # retry, so a retry there would turn a found panic green.
 [[profile.ci.overrides]]
-filter = "binary(headless) | binary(web) | binary(browser_pipe) | binary(sandbox) | binary(watch_tick) | (package(snob-engine) & test(/^browser::(headless|owner)::/)) | (package(snob-store) & test(secrets::tests))"
+filter = "binary(headless) | binary(web) | binary(browser_pipe) | binary(sandbox) | binary(watch_tick) | (package(snob-engine) & (test(/^browser::(headless|owner)::/) | test(store::secrets::tests)))"
 retries = 2
 
 # Quick local loop skipping the browser-driven tests; run the default profile

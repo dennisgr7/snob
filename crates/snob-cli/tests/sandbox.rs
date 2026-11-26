@@ -241,20 +241,13 @@ fn log_in(root: &Path, instagram: &MockServer) {
 /// The monitor walks a list at most once a day however its counter moves, so
 /// a test about what the second run's walk finds has to let the day go by.
 fn a_day_passes(root: &Path) {
-    snob_store::store::Store::open_at(&database(root))
-        .expect("the sandbox has a database once something has run")
-        .conn()
-        .execute(
-            "UPDATE snapshots SET started_at = started_at - 90000,
-                                  taken_at = taken_at - 90000",
-            [],
-        )
+    snob_engine::fixtures::shift_snapshot_times_at(&database(root), None, None, 90_000)
         .expect("the captures can be moved");
 }
 
 /// The signed-in account's database in the sandbox.
 fn database(root: &Path) -> std::path::PathBuf {
-    snob_store::paths::AppPaths::rooted_at(root)
+    snob_engine::runtime::paths::AppPaths::rooted_at(root)
         .account(PK)
         .db_file()
 }
@@ -305,7 +298,7 @@ async fn a_sandbox_run_keeps_its_session_in_the_sandbox() {
     let instagram = fake_instagram(3, 2).await;
     log_in(tmp.path(), &instagram);
 
-    let stored = snob_store::paths::AppPaths::rooted_at(tmp.path())
+    let stored = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path())
         .account(PK)
         .session_file();
     assert!(
@@ -904,11 +897,8 @@ async fn a_calendar_never_run_is_due_at_the_timers_next_look() {
             moment.minute()
         ),
     );
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
-    snob_store::store::shared::Shared::open(&paths)
-        .unwrap()
-        .ask_since(snob_core::Epoch::new(now - 45 * 60))
-        .unwrap();
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
+    snob_engine::fixtures::shared_ask_since(&paths, snob_core::Epoch::new(now - 45 * 60)).unwrap();
 
     let said = json(&snob(tmp.path(), None, &["watch", "status", "--json"]));
     assert_eq!(said["next_run"]["due_now"], true, "{said}");
@@ -963,11 +953,9 @@ async fn a_run_that_failed_is_not_run_again_at_the_next_look() {
          [account.consent]\nagreed_at = 1700000000\n",
     );
     // The interval's clock started seven hours ago, so the first look is due.
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
     let now = snob_core::clock::now().get();
-    snob_store::store::shared::Shared::open(&paths)
-        .unwrap()
-        .seed_interval(snob_core::Epoch::new(now - 7 * 3_600))
+    snob_engine::fixtures::shared_seed_interval(&paths, snob_core::Epoch::new(now - 7 * 3_600))
         .unwrap();
 
     let before = instagram.received_requests().await.unwrap().len();
@@ -999,7 +987,7 @@ async fn a_run_that_failed_is_not_run_again_at_the_next_look() {
 /// browser, that they would not be read.
 #[tokio::test]
 async fn watch_status_says_when_an_accounts_posts_were_last_read() {
-    use snob_store::store::watch_posts;
+    use snob_engine::fixtures::{WatchPostsCommit, WatchPostsSeen};
 
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
@@ -1010,31 +998,26 @@ async fn watch_status_says_when_an_accounts_posts_were_last_read() {
          [account.posts]\n",
     );
     {
-        let mut db = snob_store::store::Store::open_at(&database(tmp.path())).unwrap();
-        snob_store::store::users::ensure(db.conn(), PK).unwrap();
-        snob_store::store::accounts::upsert(db.conn(), PK, true).unwrap();
-        let seen = |pk: u64, taken_at: i64| watch_posts::Seen {
+        let db_path = database(tmp.path());
+        snob_engine::fixtures::ensure_user_at(&db_path, PK).unwrap();
+        snob_engine::fixtures::upsert_account_at(&db_path, PK, true).unwrap();
+        let seen = |pk: u64, taken_at: i64| WatchPostsSeen {
             media_pk: pk,
             code: format!("C{pk}"),
             taken_at: snob_core::Epoch::new(taken_at),
             pinned: false,
         };
-        let commit = |db: &mut snob_store::store::Store, posts: &watch_posts::Commit, at: i64| {
-            snob_store::store::watch::commit_report(
-                db,
+        let commit = |posts: &WatchPostsCommit, at: i64| {
+            snob_engine::fixtures::commit_watch_posts_report_at(
+                &db_path,
                 PK,
-                &[],
                 snob_core::Epoch::new(at),
-                None,
-                &[],
-                Some(posts),
-                None,
+                posts,
             )
             .unwrap();
         };
         commit(
-            &mut db,
-            &watch_posts::Commit {
+            &WatchPostsCommit {
                 seen: vec![seen(1, 100)],
                 floor: snob_core::Epoch::new(100),
                 has_files: true,
@@ -1043,8 +1026,7 @@ async fn watch_status_says_when_an_accounts_posts_were_last_read() {
             1_700_000_000,
         );
         commit(
-            &mut db,
-            &watch_posts::Commit {
+            &WatchPostsCommit {
                 seen: vec![seen(2, 200)],
                 news: vec![2],
                 floor: snob_core::Epoch::new(200),
@@ -1109,11 +1091,9 @@ async fn a_run_that_began_late_says_so() {
     configure(tmp.path(), "schema = 2\nevery = \"6h\"\n");
     // The interval's clock started nine hours ago, so the run was due three
     // hours ago.
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
     let now = snob_core::clock::now().get();
-    snob_store::store::shared::Shared::open(&paths)
-        .unwrap()
-        .seed_interval(snob_core::Epoch::new(now - 9 * 3_600))
+    snob_engine::fixtures::shared_seed_interval(&paths, snob_core::Epoch::new(now - 9 * 3_600))
         .unwrap();
 
     let out = snob(
@@ -1168,12 +1148,9 @@ async fn the_monitors_own_subcommands_need_no_active_account() {
     let instagram = fake_instagram(3, 2).await;
     log_in(tmp.path(), &instagram);
     configure(tmp.path(), "schema = 2\nevery = \"6h\"\n");
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
-    snob_store::registry::Registry::update(&paths, |registry| {
-        registry.upsert(Pk::new(7), "other", snob_core::Epoch::new(1_700_000_000));
-        registry.active = None;
-    })
-    .unwrap();
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
+    snob_engine::runtime::account::register_for_test(&paths, Pk::new(7), "other", false).unwrap();
+    snob_engine::runtime::account::clear_active_for_test(&paths).unwrap();
 
     for args in [&["watch", "status"][..], &["watch", "unit", "cron"][..]] {
         let out = snob(tmp.path(), None, args);
@@ -1273,26 +1250,13 @@ async fn the_scheduled_stream_is_one_json_line_a_tick() {
     let first = snob(tmp.path(), Some(&instagram), &["watch", "once"]);
     assert!(first.status.success(), "{}", stderr(&first));
     {
-        let db = snob_store::store::Store::open_at(&database(tmp.path()))
-            .expect("the sandbox has a database by now");
-        db.conn()
-            .execute(
-                "UPDATE watch_runs SET started_at = started_at - 3600,
-                 finished_at = finished_at - 3600",
-                [],
-            )
+        snob_engine::fixtures::shift_watch_runs_at(&database(tmp.path()), 3600)
             .expect("the run log is writable");
         // And the start every run writes before its work, which counts as
         // the run's as much as its row does.
-        snob_store::store::shared::Shared::open(&snob_store::paths::AppPaths::rooted_at(
-            tmp.path(),
-        ))
-        .expect("the sandbox has a shared.db by now")
-        .conn()
-        .execute(
-            "UPDATE meta SET value = CAST(CAST(value AS INTEGER) - 3600 AS TEXT) \
-             WHERE key = 'monitor_started_at'",
-            [],
+        snob_engine::fixtures::shift_shared_monitor_started_at(
+            &snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()),
+            3600,
         )
         .expect("shared.db is writable");
     }
@@ -2802,15 +2766,14 @@ async fn pages_of_comments_count_in_the_sitting_and_pay_its_rest() {
     let instagram = fake_instagram(3, 2).await;
     with_comment_pages(&instagram).await;
     log_in(tmp.path(), &instagram);
-    let store = || snob_store::store::Store::open_at(&database(tmp.path())).unwrap();
-    let sitting = || snob_store::store::rate_budget::sitting(store().conn()).unwrap();
-    store()
-        .conn()
-        .execute(
-            "INSERT INTO sitting (id, pages, last_page_at, rest_until) VALUES (1, 39, ?1, NULL)",
-            [snob_core::clock::now_ms().get()],
-        )
-        .expect("the sitting can be written");
+    let sitting = || snob_engine::fixtures::sitting_at(&database(tmp.path())).unwrap();
+    snob_engine::fixtures::seed_sitting_at(
+        &database(tmp.path()),
+        39,
+        snob_core::clock::now_ms(),
+        None,
+    )
+    .expect("the sitting can be written");
 
     let out = snob(
         tmp.path(),
@@ -4184,16 +4147,8 @@ async fn a_follow_that_became_a_request_is_written_down_as_one() {
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
     assert_eq!(json(&out)["outcome"], "requested");
 
-    let db = snob_store::store::Store::open_at(&database(tmp.path())).unwrap();
-    let written: Vec<(i64, String)> = db
-        .conn()
-        .prepare("SELECT target_pk, verb FROM own_writes")
-        .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(written, [(9003, "request".to_string())]);
+    let written = snob_engine::fixtures::own_writes_at(&database(tmp.path())).unwrap();
+    assert_eq!(written, [(Pk::new(9003), "request".to_string())]);
 }
 
 /// A relationship that already holds costs no request at all, which matters
@@ -4376,7 +4331,7 @@ async fn an_old_layout_moves_under_its_account() {
     // Put back the way an older snob left it: one database and one session
     // file in the data directory, and no list of accounts.
     let data = tmp.path().join("data");
-    let mine = snob_store::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    let mine = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()).account(PK);
     for name in ["snob.db", "snob.db-wal", "snob.db-shm", "session.json"] {
         let from = mine.dir().join(name);
         if from.exists() {
@@ -4463,19 +4418,14 @@ async fn push_backs_on_two_accounts_stop_every_account() {
 
     const OTHER: Pk = Pk::new(7);
     const THIRD: Pk = Pk::new(8);
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
-    snob_store::registry::Registry::update(&paths, |registry| {
-        registry.upsert(OTHER, "other", snob_core::Epoch::new(1_700_000_000));
-        registry.upsert(THIRD, "third", snob_core::Epoch::new(1_700_000_000));
-    })
-    .unwrap();
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
+    snob_engine::runtime::account::register_for_test(&paths, OTHER, "other", false).unwrap();
+    snob_engine::runtime::account::register_for_test(&paths, THIRD, "third", false).unwrap();
     let now = snob_core::clock::now_ms();
     let hour = std::time::Duration::from_secs(3600);
-    {
-        let shared = snob_store::store::shared::Shared::open(&paths).unwrap();
-        shared.record(OTHER, now, now + hour, "429").unwrap();
-        shared.record(THIRD, now, now + 2 * hour, "429").unwrap();
-    }
+    snob_engine::fixtures::shared_record_pushback(&paths, OTHER, now, now + hour, "429").unwrap();
+    snob_engine::fixtures::shared_record_pushback(&paths, THIRD, now, now + 2 * hour, "429")
+        .unwrap();
     let asked = instagram.received_requests().await.unwrap().len();
 
     let out = snob(tmp.path(), Some(&instagram), &["followers"]);
@@ -4511,11 +4461,8 @@ async fn the_active_account_is_listed_and_moved() {
     log_in(tmp.path(), &instagram);
     // A second account, signed in once and since without a session.
     const SIGNED_OUT: Pk = Pk::new(7);
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
-    snob_store::registry::Registry::update(&paths, |registry| {
-        registry.upsert(SIGNED_OUT, "gone", snob_core::Epoch::new(1_700_000_000));
-    })
-    .unwrap();
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
+    snob_engine::runtime::account::register_for_test(&paths, SIGNED_OUT, "gone", false).unwrap();
 
     let list = |args: &[&str]| {
         let mut all = vec!["account", "list", "--json"];
@@ -4611,7 +4558,7 @@ async fn two_accounts(root: &Path) -> MockServer {
     log_in(root, &instagram);
     let out = paste(root, &instagram, OTHER_SESSIONID, &[]);
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
-    let paths = snob_store::paths::AppPaths::rooted_at(root);
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(root);
     for pk in [PK, OTHER] {
         let profile = paths.browser_profile_for(pk);
         std::fs::create_dir_all(&profile).unwrap();
@@ -4622,21 +4569,10 @@ async fn two_accounts(root: &Path) -> MockServer {
 
 /// The rows of a database's request budget, as text.
 fn budget(db: &Path) -> String {
-    let store = snob_store::store::Store::open_at(db).unwrap();
-    let mut statement = store
-        .conn()
-        .prepare("SELECT bucket, tat_ms FROM rate_budget ORDER BY bucket")
-        .unwrap();
-    let rows: Vec<String> = statement
-        .query_map([], |row| {
-            Ok(format!(
-                "{}={}",
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?
-            ))
-        })
+    let rows: Vec<String> = snob_engine::fixtures::rate_budget_rows_at(db)
         .unwrap()
-        .map(Result::unwrap)
+        .into_iter()
+        .map(|(bucket, tat_ms)| format!("{bucket}={tat_ms}"))
         .collect();
     rows.join(",")
 }
@@ -4649,7 +4585,7 @@ async fn a_second_account_signs_in_beside_the_first() {
     let instagram = fake_instagram(3, 2).await;
     knows_the_other_account(&instagram).await;
     log_in(tmp.path(), &instagram);
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
     let mine = budget(&paths.account(PK).db_file());
 
     // Nobody to ask and nothing named: the session pasted says it is
@@ -4742,7 +4678,7 @@ async fn a_login_is_for_the_account_named_or_for_a_new_one() {
 async fn logging_one_account_out_leaves_the_other() {
     let tmp = tempfile::tempdir().unwrap();
     let _instagram = two_accounts(tmp.path()).await;
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
     let (me, other) = (paths.account(PK), paths.account(OTHER));
 
     let out = snob(tmp.path(), None, &["logout"]);
@@ -4777,7 +4713,7 @@ async fn logging_one_account_out_leaves_the_other() {
 async fn a_logout_with_no_account_resolved_takes_every_session() {
     let tmp = tempfile::tempdir().unwrap();
     let _instagram = two_accounts(tmp.path()).await;
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
     std::fs::remove_file(paths.registry_file()).unwrap();
 
     let out = snob(tmp.path(), None, &["logout"]);
@@ -4796,13 +4732,13 @@ async fn a_logout_with_no_account_resolved_takes_every_session() {
 async fn a_login_with_none_active_adds_its_account() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = two_accounts(tmp.path()).await;
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
-    snob_store::registry::Registry::update(&paths, |registry| registry.active = None).unwrap();
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
+    snob_engine::runtime::account::clear_active_for_test(&paths).unwrap();
 
     let out = paste(tmp.path(), &instagram, OTHER_SESSIONID, &[]);
 
     assert!(out.status.success(), "{}", stderr(&out));
-    let registry = snob_store::registry::Registry::load(&paths).unwrap();
+    let registry = snob_engine::runtime::account::load_registry(&paths).unwrap();
     assert_eq!(registry.active, Some(OTHER));
 }
 
@@ -4813,7 +4749,7 @@ async fn a_login_with_none_active_adds_its_account() {
 async fn purging_one_account_leaves_the_other() {
     let tmp = tempfile::tempdir().unwrap();
     let _instagram = two_accounts(tmp.path()).await;
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
     let (me, other) = (paths.account(PK), paths.account(OTHER));
     configure(
         tmp.path(),
@@ -4844,7 +4780,7 @@ async fn purging_one_account_leaves_the_other() {
     assert!(me.browser_profile().exists());
     assert!(tmp.path().join("config").join("watch.toml").exists());
 
-    let registry = snob_store::registry::Registry::load(&paths).unwrap();
+    let registry = snob_engine::runtime::account::load_registry(&paths).unwrap();
     assert!(registry.get(OTHER).is_none() && registry.get(PK).is_some());
     let out = snob(tmp.path(), None, &["whoami", "--offline", "--json"]);
     assert!(out.status.success(), "{}", stderr(&out));
@@ -4888,7 +4824,7 @@ async fn a_session_signed_out_of_here_is_said_as_such_and_sends_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     log_in(tmp.path(), &instagram);
-    snob_store::paths::AppPaths::rooted_at(tmp.path())
+    snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path())
         .account(PK)
         .sign_out()
         .unwrap();
@@ -5018,16 +4954,16 @@ async fn status_says_how_long_the_answers_of_a_walk_took() {
 /// was asked for, so a script can ask "may I send" with any of them.
 #[tokio::test]
 async fn status_in_a_cooldown_exits_five_and_says_why() {
-    use snob_core::budget::RateBudget;
-
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     log_in(tmp.path(), &instagram);
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path()).account(PK);
-    snob_store::store::rate_budget::SqliteRateBudget::open(&paths)
-        .unwrap()
-        .start_cooldown("429", std::time::Duration::from_secs(3600))
-        .unwrap();
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    snob_engine::runtime::budget::start_cooldown_for_test(
+        &paths,
+        "429",
+        std::time::Duration::from_secs(3600),
+    )
+    .unwrap();
 
     let out = snob(tmp.path(), Some(&instagram), &["status", "--json"]);
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
@@ -5171,7 +5107,7 @@ async fn fetch_downloads_a_cdn_file_with_no_account() {
         assert!(request.headers.get("cookie").is_none());
         assert_eq!(request.headers.get("user-agent").unwrap(), UA);
     }
-    let accounts = snob_store::paths::AppPaths::rooted_at(tmp.path())
+    let accounts = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path())
         .data_dir()
         .join("accounts");
     assert!(!accounts.exists(), "fetch made an account's directory");
@@ -5367,15 +5303,14 @@ async fn a_rest_owed_when_a_command_ends_is_kept_for_the_next_one() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     log_in(tmp.path(), &instagram);
-    let store = || snob_store::store::Store::open_at(&database(tmp.path())).unwrap();
-    let sitting = || snob_store::store::rate_budget::sitting(store().conn()).unwrap();
-    store()
-        .conn()
-        .execute(
-            "INSERT INTO sitting (id, pages, last_page_at, rest_until) VALUES (1, 39, ?1, NULL)",
-            [snob_core::clock::now_ms().get()],
-        )
-        .expect("the sitting can be written");
+    let sitting = || snob_engine::fixtures::sitting_at(&database(tmp.path())).unwrap();
+    snob_engine::fixtures::seed_sitting_at(
+        &database(tmp.path()),
+        39,
+        snob_core::clock::now_ms(),
+        None,
+    )
+    .expect("the sitting can be written");
     let minutes = |n: u64| std::time::Duration::from_secs(60 * n);
 
     let before = snob_core::clock::now_ms();
@@ -5613,16 +5548,16 @@ async fn a_dry_run_of_a_stranger_asks_nothing_and_sends_nothing() {
 /// In a cooldown a dry run says so and exits 5, as `status` does.
 #[tokio::test]
 async fn a_dry_run_in_a_cooldown_exits_five() {
-    use snob_core::budget::RateBudget;
-
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     log_in(tmp.path(), &instagram);
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path()).account(PK);
-    snob_store::store::rate_budget::SqliteRateBudget::open(&paths)
-        .unwrap()
-        .start_cooldown("429", std::time::Duration::from_secs(3600))
-        .unwrap();
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    snob_engine::runtime::budget::start_cooldown_for_test(
+        &paths,
+        "429",
+        std::time::Duration::from_secs(3600),
+    )
+    .unwrap();
 
     let out = snob(tmp.path(), Some(&instagram), &["fans", "--dry-run"]);
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
@@ -5652,7 +5587,7 @@ fn a_window_over_ssh_with_no_display_points_at_the_tunnel() {
     assert!(said.contains("snob login --remote"), "{said}");
     assert!(said.contains("snob login --paste"), "{said}");
     assert!(
-        !snob_store::paths::AppPaths::rooted_at(tmp.path())
+        !snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path())
             .browser_profile()
             .exists(),
         "no profile was made for a browser that could not open"
@@ -6858,10 +6793,10 @@ async fn a_child_given_spend_alone_refuses_while_another_holds_the_account() {
     let first = snob(tmp.path(), Some(&instagram), &followers);
     assert!(first.status.success(), "{}", stderr(&first));
 
-    let lock = snob_store::paths::AppPaths::rooted_at(tmp.path())
+    let lock = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path())
         .account(PK)
         .spend_lock();
-    let held = snob_store::paths::try_lock_file(&lock)
+    let held = snob_engine::runtime::fs_security::try_lock_file(&lock)
         .unwrap()
         .expect("nothing holds the account between runs");
     let before = posted(&instagram).await.len();
@@ -6924,15 +6859,13 @@ async fn a_stored_crossing_of_lists_far_apart_tells_an_agent_what_to_call() {
         );
         assert!(out.status.success(), "{}", stderr(&out));
     }
-    snob_store::store::Store::open_at(&database(tmp.path()))
-        .unwrap()
-        .conn()
-        .execute(
-            "UPDATE snapshots SET started_at = started_at - 3600, taken_at = taken_at - 3600
-             WHERE kind = 'following'",
-            [],
-        )
-        .unwrap();
+    snob_engine::fixtures::shift_snapshot_times_at(
+        &database(tmp.path()),
+        None,
+        Some(snob_core::model::ListKind::Following),
+        3600,
+    )
+    .unwrap();
     let sent = posted(&instagram).await.len();
 
     let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
@@ -7652,7 +7585,10 @@ async fn an_agent_scans_an_account_as_a_job() {
     assert_eq!(told["counts"]["followers"], 3, "{scanned}");
     assert_eq!(told["counts"]["following"], 2, "{scanned}");
     let id = told["job_id"].as_str().expect("the job it ran as");
-    assert!(snob_store::paths::JobId::parse(id).is_some(), "{id}");
+    assert!(
+        snob_engine::runtime::paths::JobId::parse(id).is_some(),
+        "{id}"
+    );
     let listed = jobs.ask(&["list", "--all", "--json"]);
     assert_eq!(listed["jobs"][0]["tool"], "snob_scan", "{listed}");
     assert_eq!(listed["jobs"][0]["command"], "scan", "{listed}");
@@ -7822,7 +7758,7 @@ async fn an_agent_acts_as_the_account_it_names_where_the_server_lets_it() {
 async fn an_agent_signs_an_account_out_only_after_a_yes_that_names_it() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = two_accounts(tmp.path()).await;
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
     let (me, other) = (paths.account(PK), paths.account(OTHER));
     let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
 
@@ -8174,8 +8110,7 @@ async fn an_agent_reads_highlights_and_what_one_holds() {
 /// The acts recorded in the sandbox account's database, of any age.
 #[cfg(feature = "mcp")]
 fn acts_recorded(root: &Path) -> i64 {
-    let db = snob_store::store::Store::open_at(&database(root)).unwrap();
-    snob_store::store::mcp_acts::count(db.conn()).unwrap()
+    snob_engine::fixtures::mcp_acts_count_at(&database(root)).unwrap()
 }
 
 /// Ten writes (follows, unfollows, likes) agents were told yes to in the last day are as
@@ -8187,25 +8122,26 @@ fn acts_recorded(root: &Path) -> i64 {
 #[cfg(feature = "mcp")]
 #[tokio::test]
 async fn the_eleventh_agent_write_in_a_day_is_refused() {
-    use snob_store::store::mcp_acts::{NewAct, Recorded, record};
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     serve_an_unfollow(&instagram).await;
     log_in_writing(tmp.path(), &instagram);
     common::remember_doc_ids(tmp.path());
     // Ten earlier today, as the children of a server record them.
-    let mut db = snob_store::store::Store::open_at(&database(tmp.path())).unwrap();
+    let db_path = database(tmp.path());
     for _ in 0..10 {
-        let act = NewAct {
-            action: "follow",
-            target: Some("somebody"),
-            via: snob_store::store::mcp_acts::Via::Chat,
-            client: Some("test 0"),
-        };
-        let recorded = record(&mut db, &act, None, snob_core::clock::now_ms()).unwrap();
-        assert!(matches!(recorded, Recorded::Done(_)));
+        let recorded = snob_engine::fixtures::record_mcp_act_at(
+            &db_path,
+            "follow",
+            Some("somebody"),
+            snob_engine::fixtures::McpActVia::Chat,
+            Some("test 0"),
+            None,
+            snob_core::clock::now_ms(),
+        )
+        .unwrap();
+        assert!(recorded.is_some());
     }
-    drop(db);
     let unfollow = serde_json::json!({ "account": "someone" });
 
     let mut client = McpClient::start(tmp.path(), &instagram, &["--allow-writes"]).await;
@@ -8269,7 +8205,6 @@ async fn the_eleventh_agent_write_in_a_day_is_refused() {
 #[cfg(feature = "mcp")]
 #[tokio::test]
 async fn a_cooldown_refuses_a_call_before_anybody_is_asked() {
-    use snob_core::budget::RateBudget;
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     serve_an_unfollow(&instagram).await;
@@ -8292,11 +8227,13 @@ async fn a_cooldown_refuses_a_call_before_anybody_is_asked() {
         ],
     );
     assert!(walked.status.success(), "{}", stderr(&walked));
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path()).account(PK);
-    snob_store::store::rate_budget::SqliteRateBudget::open(&paths)
-        .unwrap()
-        .start_cooldown("429", std::time::Duration::from_secs(3600))
-        .unwrap();
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    snob_engine::runtime::budget::start_cooldown_for_test(
+        &paths,
+        "429",
+        std::time::Duration::from_secs(3600),
+    )
+    .unwrap();
     let before = posted(&instagram).await.len();
 
     let mut client = McpClient::start(tmp.path(), &instagram, &["--allow-writes"]).await;
@@ -8585,7 +8522,7 @@ impl Jobs<'_> {
 
     /// Every job of every account of the sandbox's, by its directory.
     fn dirs(&self) -> Vec<std::path::PathBuf> {
-        let app = snob_store::paths::AppPaths::rooted_at(self.root);
+        let app = snob_engine::runtime::paths::AppPaths::rooted_at(self.root);
         app.account_dirs()
             .into_iter()
             .flat_map(|pk| {
@@ -8607,7 +8544,7 @@ impl Drop for Jobs<'_> {
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while self.dirs().iter().any(|dir| {
-            snob_store::paths::lock_is_held(&dir.join("lock"))
+            snob_engine::runtime::fs_security::lock_is_held(&dir.join("lock"))
                 .ok()
                 .flatten()
                 .unwrap_or(false)
@@ -8647,7 +8584,10 @@ async fn a_job_that_finishes_within_the_wait_answers_inline() {
         assert!(output.contains(user), "{output}");
     }
     let id = told["job_id"].as_str().unwrap();
-    assert!(snob_store::paths::JobId::parse(id).is_some(), "{id}");
+    assert!(
+        snob_engine::runtime::paths::JobId::parse(id).is_some(),
+        "{id}"
+    );
     // Its walk said how it went, a line a page, and asked once.
     assert!(told["progress"]["event"] == "finished", "{told}");
     assert_eq!(followers_asked(&instagram).await, 1);
@@ -8817,7 +8757,7 @@ async fn a_job_outlives_the_process_that_started_it() {
 /// holds to stopping the job it made.
 #[tokio::test]
 async fn a_scan_started_through_the_engine_is_a_job_the_command_line_lists_and_cancels() {
-    use snob_engine::jobs::scan::{self, Going, ScanJob};
+    use snob_engine::automation::jobs::scan::{self, Going, ScanJob};
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram_slow(3, std::time::Duration::from_secs(120), 1).await;
     log_in(tmp.path(), &instagram);
@@ -8825,14 +8765,16 @@ async fn a_scan_started_through_the_engine_is_a_job_the_command_line_lists_and_c
         root: tmp.path(),
         instagram: &instagram,
     };
-    snob_engine::system::exe::start_as(std::path::PathBuf::from(env!("CARGO_BIN_EXE_snob")));
-    snob_engine::system::exe::start_with(vec![
+    snob_engine::platform::system::exe::start_as(std::path::PathBuf::from(env!(
+        "CARGO_BIN_EXE_snob"
+    )));
+    snob_engine::platform::system::exe::start_with(vec![
         "--sandbox-root".into(),
         tmp.path().as_os_str().to_owned(),
         "--ig-base-url".into(),
         instagram.uri().into(),
     ]);
-    let account = snob_store::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    let account = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()).account(PK);
     let started = {
         let account = account.clone();
         tokio::task::spawn_blocking(move || {
@@ -8969,15 +8911,13 @@ async fn scan_offline_in_a_cooldown_says_when_it_lifts_for_what_it_cannot_serve(
         let out = snob(tmp.path(), Some(&instagram), &[list, "--format", "json"]);
         assert!(out.status.success(), "{}", stderr(&out));
     }
-    snob_store::store::Store::open_at(&database(tmp.path()))
-        .unwrap()
-        .conn()
-        .execute(
-            "UPDATE snapshots SET started_at = started_at - 3600, taken_at = taken_at - 3600
-             WHERE kind = 'following'",
-            [],
-        )
-        .unwrap();
+    snob_engine::fixtures::shift_snapshot_times_at(
+        &database(tmp.path()),
+        None,
+        Some(snob_core::model::ListKind::Following),
+        3600,
+    )
+    .unwrap();
     let first = snob(tmp.path(), Some(&throttled), &["profile", "someone"]);
     assert!(!first.status.success(), "{}", stderr(&first));
     let out = snob(
@@ -9064,19 +9004,15 @@ async fn a_scan_of_lists_read_apart_and_unchanged_since_is_stored_as_the_scan_it
         let out = snob(tmp.path(), Some(&instagram), &[list, "--format", "json"]);
         assert!(out.status.success(), "{}", stderr(&out));
     }
-    let db = || snob_store::store::Store::open_at(&database(tmp.path())).unwrap();
-    db().conn()
-        .execute(
-            "UPDATE snapshots SET started_at = started_at - 3600, taken_at = taken_at - 3600
-             WHERE kind = 'following'",
-            [],
-        )
-        .unwrap();
-    let captures = || -> i64 {
-        db().conn()
-            .query_row("SELECT count(*) FROM snapshots", [], |row| row.get(0))
-            .unwrap()
-    };
+    snob_engine::fixtures::shift_snapshot_times_at(
+        &database(tmp.path()),
+        None,
+        Some(snob_core::model::ListKind::Following),
+        3600,
+    )
+    .unwrap();
+    let captures =
+        || -> i64 { snob_engine::fixtures::snapshot_count_at(&database(tmp.path())).unwrap() };
     let before = captures();
     let out = snob(
         tmp.path(),
@@ -9205,9 +9141,9 @@ async fn a_start_that_waited_while_the_session_went_makes_no_job() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     log_in(tmp.path(), &instagram);
-    let account = snob_store::paths::AppPaths::rooted_at(tmp.path()).account(PK);
-    snob_store::paths::create_private_dir(&account.jobs_dir()).unwrap();
-    let lock = snob_store::paths::try_lock_file(&account.jobs_dir().join(".lock"))
+    let account = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    snob_engine::runtime::fs_security::create_private_dir(&account.jobs_dir()).unwrap();
+    let lock = snob_engine::runtime::fs_security::try_lock_file(&account.jobs_dir().join(".lock"))
         .unwrap()
         .expect("nothing holds it yet");
 
@@ -9244,7 +9180,7 @@ async fn a_start_that_waited_while_the_session_went_makes_no_job() {
 async fn a_jobs_directory_that_cannot_be_made_keeps_no_session() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
-    let mine = snob_store::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    let mine = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()).account(PK);
 
     log_in(tmp.path(), &instagram);
     std::fs::write(mine.jobs_dir(), b"x").unwrap();
@@ -9366,7 +9302,7 @@ async fn a_job_asked_to_stop_is_not_reused() {
     state["finished_at"] = serde_json::Value::Null;
     std::fs::write(dir.join("state.json"), state.to_string()).unwrap();
     std::fs::write(dir.join("stop"), b"").unwrap();
-    let held = snob_store::paths::try_lock_file(&dir.join("lock"))
+    let held = snob_engine::runtime::fs_security::try_lock_file(&dir.join("lock"))
         .unwrap()
         .expect("nobody holds the job's lock");
     let standing = jobs.ask(&["show", &id, "--json"]);
@@ -9646,7 +9582,10 @@ async fn the_mcp_server_answers_a_quick_walk_inline_with_its_job_id() {
         .as_str()
         .expect("the job it ran as")
         .to_string();
-    assert!(snob_store::paths::JobId::parse(&id).is_some(), "{id}");
+    assert!(
+        snob_engine::runtime::paths::JobId::parse(&id).is_some(),
+        "{id}"
+    );
 
     // Kept as a job of the account's, with the call it was started for.
     let listed = jobs.ask(&["list", "--all", "--json"]);
@@ -10043,7 +9982,7 @@ async fn snob_job_answers_later_pages_from_the_list_the_server_holds() {
         .await;
 
     // The job is gone from disk.
-    let dir = snob_store::paths::AppPaths::rooted_at(tmp.path())
+    let dir = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path())
         .account(PK)
         .jobs_dir()
         .join(&id);
@@ -10194,7 +10133,7 @@ async fn a_tasks_client_gets_a_task_for_a_slow_walk_and_its_result_from_tasks_ge
     assert_eq!(started["status"], "working", "{started}");
     let id = started["taskId"].as_str().unwrap().to_string();
     assert!(
-        snob_store::paths::JobId::parse(&id).is_some(),
+        snob_engine::runtime::paths::JobId::parse(&id).is_some(),
         "the task is the job: {id}"
     );
     assert_eq!(started["ttlMs"], 7 * 24 * 3600 * 1000, "{started}");
@@ -10329,7 +10268,7 @@ async fn an_unknown_task_is_invalid_params() {
     let mut client = McpClient::taking_tasks(tmp.path(), &instagram, &[]).await;
 
     let none_such = format!("j{}", "0".repeat(26));
-    assert!(snob_store::paths::JobId::parse(&none_such).is_some());
+    assert!(snob_engine::runtime::paths::JobId::parse(&none_such).is_some());
     for id in ["nope", "--all", none_such.as_str()] {
         for (method, params) in [
             ("tasks/get", serde_json::json!({ "taskId": id })),
@@ -12266,7 +12205,7 @@ async fn an_automation_run_by_hand_is_never_due_and_runs_when_asked() {
     let instagram = fake_instagram(3, 2).await;
     log_in(tmp.path(), &instagram);
 
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
     let mut automation = Automation::new("abcd5678", "Fans, by hand");
     let trigger = automation.insert(Step::Manual {}, (0, 0));
     let action = automation.insert(
@@ -12277,7 +12216,7 @@ async fn an_automation_run_by_hand_is_never_due_and_runs_when_asked() {
         (300, 0),
     );
     automation.connect(trigger, action).unwrap();
-    snob_store::automations::save(&paths, &automation).unwrap();
+    snob_engine::fixtures::save_automation_file(&paths, &automation).unwrap();
 
     let out = snob(
         tmp.path(),
@@ -12286,7 +12225,8 @@ async fn an_automation_run_by_hand_is_never_due_and_runs_when_asked() {
     );
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
     let runs =
-        snob_engine::automations::runs(&paths, "abcd5678", 10, snob_core::clock::now()).unwrap();
+        snob_engine::automation::automations::runs(&paths, "abcd5678", 10, snob_core::clock::now())
+            .unwrap();
     assert!(runs.is_empty(), "a timer never runs it");
 
     let out = snob(
@@ -12301,7 +12241,8 @@ async fn an_automation_run_by_hand_is_never_due_and_runs_when_asked() {
         stdout(&out)
     );
     let runs =
-        snob_engine::automations::runs(&paths, "abcd5678", 10, snob_core::clock::now()).unwrap();
+        snob_engine::automation::automations::runs(&paths, "abcd5678", 10, snob_core::clock::now())
+            .unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].outcome.as_deref(), Some("ok"));
 }
@@ -12318,7 +12259,7 @@ async fn an_automation_made_in_the_app_runs_reports_and_is_remembered() {
     let hook = receiver(200).await;
     log_in(tmp.path(), &instagram);
 
-    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
     let mut automation = Automation::new("abcd1234", "My fans");
     let trigger = automation.insert(
         Step::Schedule {
@@ -12346,7 +12287,7 @@ async fn an_automation_made_in_the_app_runs_reports_and_is_remembered() {
     );
     automation.connect(trigger, action).unwrap();
     automation.connect(action, output).unwrap();
-    snob_store::automations::save(&paths, &automation).unwrap();
+    snob_engine::fixtures::save_automation_file(&paths, &automation).unwrap();
 
     let out = snob(
         tmp.path(),
@@ -12369,7 +12310,8 @@ async fn an_automation_made_in_the_app_runs_reports_and_is_remembered() {
     assert!(String::from_utf8_lossy(&sent[0].body).contains("@user2"));
 
     let runs =
-        snob_engine::automations::runs(&paths, "abcd1234", 10, snob_core::clock::now()).unwrap();
+        snob_engine::automation::automations::runs(&paths, "abcd1234", 10, snob_core::clock::now())
+            .unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].outcome.as_deref(), Some("ok"));
     assert!(!runs[0].running, "a run that ended is not going");
@@ -12377,12 +12319,12 @@ async fn an_automation_made_in_the_app_runs_reports_and_is_remembered() {
     let found = runs[0]
         .found
         .as_deref()
-        .and_then(snob_engine::automations::said::read)
+        .and_then(snob_engine::automation::automations::said::read)
         .expect("what it found is kept as data");
     assert!(
         matches!(
             found.as_slice(),
-            [snob_engine::automations::said::Said::Found { what, count: 1, .. }] if what == "fans"
+            [snob_engine::automation::automations::said::Said::Found { what, count: 1, .. }] if what == "fans"
         ),
         "{found:?}"
     );

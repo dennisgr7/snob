@@ -10,13 +10,14 @@ use ratatui::layout::Constraint;
 use ratatui::text::Line;
 use ratatui::widgets::{Cell, Row, TableState};
 use snob_core::model::printable;
-use snob_engine::app::Viewer;
-use snob_engine::exit::ExitCode;
-use snob_engine::highlights::{self, Highlight, Tray};
-use snob_engine::media::{Saved, Story, save_story};
-use snob_ig::client::IgClient;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::actions::highlights::{self, Highlight, Tray};
+use snob_engine::actions::media::{Saved, Story, Videos, save_story};
+use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::ig::IgClient;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
 
 use crate::ui::accounts::{self, Browsed, Picked};
 use crate::ui::browser::busy::Busy;
@@ -302,7 +303,7 @@ pub async fn browse(
                                     items,
                                     selected,
                                     &folder.opened,
-                                    &snob_engine::media::Videos::Compat { say_how: false },
+                                    &Videos::Compat { say_how: false },
                                 ),
                             )
                             .await;
@@ -574,7 +575,7 @@ pub(crate) async fn keep_folder(
             break;
         }
         draw_saving(tui, &tray.username, viewer, index, number, total);
-        let videos = snob_engine::media::Videos::Compat { say_how: false };
+        let videos = Videos::Compat { say_how: false };
         match save_story(
             client,
             &stem,
@@ -809,10 +810,7 @@ fn tray_row(index: usize, entry: &Highlight, folder: &Folder, colors: bool) -> R
             None => "-".to_string(),
         },
     };
-    let updated = entry
-        .updated_at
-        .map(snob_engine::sentences::dated)
-        .unwrap_or_default();
+    let updated = entry.updated_at.map(sentences::dated).unwrap_or_default();
     let number = Line::from(format!("{}.", index + 1)).right_aligned();
     let title = if entry.title.is_empty() {
         "-".to_string()
@@ -830,12 +828,11 @@ fn tray_row(index: usize, entry: &Highlight, folder: &Folder, colors: bool) -> R
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use snob_core::Epoch;
-
-    use super::*;
-    use snob_engine::media::Kind;
+    use snob_engine::actions::media::Kind;
 
     fn entry(title: &str, declared: Option<u64>) -> Highlight {
         Highlight {

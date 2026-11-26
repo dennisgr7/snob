@@ -3,11 +3,10 @@ resolver = "3"
 members = [
     "crates/snob-ig",
     "crates/snob-core",
-    "crates/snob-store",
     "crates/snob-engine",
     "crates/snob-mcp",
     "crates/snob-cli",
-    "crates/snob-fake-ig",
+    "testing/fake-ig",
     "xtask",
 ]
 
@@ -23,13 +22,12 @@ repository = "https://github.com/dennisgr7/snob"
 
 [workspace.dependencies]
 snob-core = { path = "crates/snob-core" }
-snob-store = { path = "crates/snob-store" }
 snob-ig = { path = "crates/snob-ig" }
 snob-engine = { path = "crates/snob-engine" }
 snob-mcp = { path = "crates/snob-mcp" }
 # The fake Instagram the tests talk to: a dev-dependency only, wherever it
 # is named.
-snob-fake-ig = { path = "crates/snob-fake-ig" }
+snob-fake-ig = { path = "testing/fake-ig" }
 
 anyhow = "1"
 thiserror = "2"
@@ -259,10 +257,10 @@ url = "2"
 # `snob-engine` and `snob-mcp` also take it wherever `std` stops short on
 # Unix, each use
 # saying why; the list of them is kept in one place, AGENTS.md "Platforms".
-# `snob-store` takes it for `geteuid` and the `O_DIRECTORY`/`O_NOFOLLOW` flags:
-# the scratch root is opened without following a link, made `0700` through
-# that descriptor, and asked who owns it (`paths.rs`); and for `statvfs`, a
-# disk's size and free room (`disk.rs`).
+# `snob-engine` also takes it for `geteuid` and the `O_DIRECTORY`/`O_NOFOLLOW`
+# flags: the scratch root is opened without following a link, made `0700`
+# through that descriptor, and asked who owns it (`store/fs_security.rs`);
+# and for `statvfs`, a disk's size and free room (`store/disk.rs`).
 libc = "0.2"
 base64 = "0.23"
 # The monitor's configuration file. Reading only: the file is written by hand
@@ -292,7 +290,7 @@ zeroize = "1"
 # against the live Windows Search index returned files out of the browser
 # profile -- where a second copy of the session sits during a login.
 # `paths::create_private_dir` carries both. The second feature also asks a
-# disk its size and free room (`GetDiskFreeSpaceExW`, `snob_store::disk`).
+# disk its size and free room (`GetDiskFreeSpaceExW`, `snob_engine::runtime::disk`).
 #
 # `Win32_System_Threading`, `Win32_System_Pipes`, `Win32_System_JobObjects` and
 # `Win32_Security` are the Windows half of launching the browser on a pipe:
@@ -391,7 +389,7 @@ linker_messages = "allow"
 #
 # Not `unsafe_op_in_unsafe_fn`, which is the obvious companion and is moot:
 # it is warn-by-default in edition 2024, which this workspace is on, and the
-# tree defines one `unsafe fn` (`snob_store::windows_user::User::of`). Every
+# tree defines one `unsafe fn` (`snob_engine::store::windows_user::User::of`). Every
 # other unsafe here is a block.
 undocumented_unsafe_blocks = "warn"
 # The second, and it clears the same bar. Dropping the result of a builder

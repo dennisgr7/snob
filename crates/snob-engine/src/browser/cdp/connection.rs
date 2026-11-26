@@ -32,7 +32,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::system::pipe::{Frame, Message, PipeTransport};
+use crate::platform::system::pipe::{Frame, Message, PipeTransport};
 
 /// Chromium's answer to a command for a session it does not know: the target
 /// went away between the command being written and read.
@@ -64,7 +64,7 @@ impl std::fmt::Display for CallError {
             Self::TooLarge { method } => write!(
                 f,
                 "the browser's answer to {method} was larger than {} MiB, and was dropped",
-                crate::system::pipe::MAX_MESSAGE_BYTES / (1024 * 1024)
+                crate::platform::system::pipe::MAX_MESSAGE_BYTES / (1024 * 1024)
             ),
             Self::TimedOut { method } => write!(f, "the browser stopped answering ({method})"),
             Self::Closed { method, reason } => write!(
@@ -369,7 +369,7 @@ impl Drop for Forget<'_> {
 
 impl Shared {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        crate::system::sync::lock(&self.state)
+        crate::platform::system::sync::lock(&self.state)
     }
 
     fn closed_reason(&self) -> String {

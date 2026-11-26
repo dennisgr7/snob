@@ -3,11 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::store::paths::AppPaths;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use snob_core::Pk;
 use snob_core::session::Session;
-use snob_store::paths::AppPaths;
 
 use super::COMMAND_TIMEOUT;
 use super::live::Live;
@@ -296,7 +296,7 @@ pub fn for_a_login(paths: &AppPaths) -> Result<PathBuf> {
     let profile = paths
         .browser_profile()
         .join(format!("{LOGIN_PREFIX}{}", std::process::id()));
-    snob_store::paths::create_fresh_private_dir(&profile)
+    crate::store::fs_security::create_fresh_private_dir(&profile)
         .with_context(|| format!("could not create {}", profile.display()))?;
     Ok(profile)
 }
@@ -452,7 +452,7 @@ pub(crate) fn in_use(dir: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt as _;
-        // As `snob_store::layout` asks whether a database is held open.
+        // As `crate::store::layout` asks whether a database is held open.
         const ERROR_SHARING_VIOLATION: i32 = 32;
         std::fs::OpenOptions::new()
             .read(true)
@@ -481,9 +481,9 @@ pub(crate) fn this_host() -> String {
 }
 
 /// Renames a profile, a few times over a few seconds before giving up
-/// ([`snob_store::paths::rename_patiently`]).
+/// ([`crate::store::fs_security::rename_patiently`]).
 fn rename_patiently(from: &Path, to: &Path) -> Result<()> {
-    snob_store::paths::rename_patiently(from, to).with_context(|| {
+    crate::store::fs_security::rename_patiently(from, to).with_context(|| {
         format!(
             "could not move the browser profile at {} to {}; another snob may be using it",
             from.display(),
@@ -493,7 +493,7 @@ fn rename_patiently(from: &Path, to: &Path) -> Result<()> {
 }
 
 fn create_private(dir: &Path) -> Result<()> {
-    snob_store::paths::create_private_dir(dir)
+    crate::store::fs_security::create_private_dir(dir)
         .with_context(|| format!("could not create {}", dir.display()))
 }
 
@@ -521,7 +521,7 @@ impl ProfileSwap {
             let aside = paths
                 .browser_profile()
                 .join(format!("{pk}{REPLACED}{}", std::process::id()));
-            snob_store::paths::remove_tree_patiently(&aside)
+            crate::store::fs_security::remove_tree_patiently(&aside)
                 .with_context(|| format!("could not remove {}", aside.display()))?;
             rename_patiently(&target, &aside)?;
             Some(aside)
@@ -530,7 +530,7 @@ impl ProfileSwap {
         };
         if let Err(e) = rename_patiently(used, &target) {
             if let Some(aside) = &aside {
-                let _ = snob_store::paths::rename_patiently(aside, &target);
+                let _ = crate::store::fs_security::rename_patiently(aside, &target);
             }
             return Err(e);
         }
@@ -544,7 +544,7 @@ impl ProfileSwap {
     /// The session is stored: the older profile goes.
     pub fn keep(self) {
         if let Some(aside) = &self.aside
-            && let Err(e) = snob_store::paths::remove_tree_patiently(aside)
+            && let Err(e) = crate::store::fs_security::remove_tree_patiently(aside)
         {
             tracing::warn!(error = %e, path = %aside.display(), "could not remove the replaced profile");
         }
@@ -557,7 +557,7 @@ impl ProfileSwap {
         if !self.moved {
             return;
         }
-        if let Err(e) = snob_store::paths::remove_tree_patiently(&self.profile) {
+        if let Err(e) = crate::store::fs_security::remove_tree_patiently(&self.profile) {
             tracing::warn!(
                 error = %e,
                 path = %self.profile.display(),
@@ -567,7 +567,7 @@ impl ProfileSwap {
             return;
         }
         if let Some(aside) = &self.aside
-            && let Err(e) = snob_store::paths::rename_patiently(aside, &self.profile)
+            && let Err(e) = crate::store::fs_security::rename_patiently(aside, &self.profile)
         {
             tracing::warn!(error = %e, path = %aside.display(), "could not put the older profile back");
         }

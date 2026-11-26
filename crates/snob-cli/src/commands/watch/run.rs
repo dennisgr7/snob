@@ -3,16 +3,18 @@
 use snob_core::automation::Automation;
 use snob_core::model::ListKind;
 use snob_core::{Epoch, Pk};
-use snob_engine::app::Viewer;
-use snob_engine::automations::read::Found;
-use snob_engine::automations::run::{AutomationObserver, RunSummary as AutomationSummary};
-use snob_engine::automations::wire::{found_event, found_payload};
-use snob_engine::watch::delivery::Delivery;
-use snob_engine::watch::posts::PostsSkipped;
-use snob_engine::watch::run::{RunObserver, RunSummary};
-use snob_engine::watch::{RunTiming, Skipped, TickReport, Watched};
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::automation::automations::read::Found;
+use snob_engine::automation::automations::run::{
+    AutomationObserver, RunSummary as AutomationSummary,
+};
+use snob_engine::automation::automations::wire::{found_event, found_payload};
+use snob_engine::automation::watch::delivery::Delivery;
+use snob_engine::automation::watch::posts::PostsSkipped;
+use snob_engine::automation::watch::run::{RunObserver, RunSummary};
+use snob_engine::automation::watch::{RunTiming, Skipped, TickReport, Watched};
+use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
 
 use crate::report;
 use crate::ui;
@@ -156,7 +158,7 @@ pub(super) async fn run_viewers(
     timing: RunTiming,
 ) -> RunSummary {
     let mut observer = CliObserver::new(printing);
-    let summary = snob_engine::watch::run::run_viewers(
+    let summary = snob_engine::automation::watch::run::run_viewers(
         paths,
         secrets,
         watched,
@@ -190,7 +192,7 @@ pub(super) async fn run_automation(
 ) -> AutomationSummary {
     let mut observer = CliObserver::new(printing);
     let mut make_front = || crate::front::front(with_progress);
-    let summary = snob_engine::automations::run::run_automation(
+    let summary = snob_engine::automation::automations::run::run_automation(
         paths,
         secrets,
         automation,
@@ -218,7 +220,7 @@ pub(super) async fn run_due(
 ) -> Vec<AutomationSummary> {
     let mut observer = CliObserver::new(printing);
     let mut make_front = || crate::front::front(with_progress);
-    snob_engine::automations::run::run_due(
+    snob_engine::automation::automations::run::run_due(
         paths,
         secrets,
         in_use,

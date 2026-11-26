@@ -33,7 +33,7 @@ use ratatui::widgets::{
     ScrollbarOrientation, ScrollbarState, Table,
 };
 use ratatui::{Terminal, TerminalOptions, Viewport};
-use snob_engine::app::Viewer;
+use snob_engine::runtime::app::Viewer;
 
 use crate::ui::graphics;
 use crate::ui::theme::Role;
@@ -267,7 +267,7 @@ impl Drop for Tui {
 /// each refusal carrying the view's own hint about the flags that work without
 /// one.
 pub fn claim_fullscreen(hint: &str) -> anyhow::Result<Tui> {
-    use snob_engine::exit::{ExitCode, ExitError};
+    use snob_engine::runtime::exit::{ExitCode, ExitError};
 
     if !console::Term::stderr().is_term() {
         return Err(

@@ -1,9 +1,11 @@
 //! `snob watch diff`: what changed, out of storage, changing nothing.
 
 use anyhow::Result;
-use snob_engine::exit::ExitCode;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::automation::watch;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
 
 use crate::cli::WatchDiffArgs;
 use crate::commands::common;
@@ -17,11 +19,11 @@ pub(super) fn diff(
     secrets: SecretStore,
     account: Option<&AccountPaths>,
 ) -> Result<ExitCode> {
-    let account = account.ok_or_else(snob_engine::sentences::no_session)?;
+    let account = account.ok_or_else(sentences::no_session)?;
     // Nothing is fetched here, so there is no bar to draw.
     let app = common::app(&secrets.session_of(account), account, false)?;
 
-    let report = snob_engine::watch::from_store(&app, args.target.as_deref())?;
+    let report = watch::from_store(&app, args.target.as_deref())?;
 
     if args.output.json {
         let out = stored_json(app.viewer(), &report, snob_core::clock::now());

@@ -14,14 +14,16 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Cell, Row, TableState};
 use snob_core::model::printable;
-use snob_engine::app::Viewer;
-use snob_engine::exit::ExitCode;
-use snob_engine::media::{
-    Stories, Story, Videos, bytes_of, default_name, extension_of, left_of, posted_of,
+use snob_engine::actions::media::{
+    self, Kind, Stories, Story, Videos, bytes_of, default_name, extension_of, left_of, posted_of,
 };
-use snob_ig::client::IgClient;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::platform::files;
+use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::ig::IgClient;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
 
 use crate::ui::accounts::{self, Browsed, Picked};
 use crate::ui::browser::busy::Busy;
@@ -413,7 +415,7 @@ pub(crate) fn draw_items_view(
         let (when, left) = if with_left {
             (posted_of(story), Some(left_of(story)))
         } else {
-            (snob_engine::sentences::dated(story.taken_at), None)
+            (sentences::dated(story.taken_at), None)
         };
         item_row(
             index,
@@ -494,7 +496,7 @@ pub(crate) fn beside<'a>(
         picture: item
             .and_then(|item| item.thumb.as_deref())
             .and_then(|address| gallery.get(address)),
-        cover: item.is_some_and(|item| item.kind == snob_engine::media::Kind::Video),
+        cover: item.is_some_and(|item| item.kind == Kind::Video),
     }
 }
 
@@ -510,11 +512,11 @@ fn story_widths(items: &[Story], with_left: bool) -> Vec<Constraint> {
     let when = if with_left {
         (items.iter().map(|s| posted_of(s).len()).max().unwrap_or(6) as u16).max(6)
     } else {
-        // A kept story's date is `snob_engine::sentences::dated`, not the story browser's
+        // A kept story's date is `sentences::dated`, not the story browser's
         // wording, so its column is measured from that.
         items
             .iter()
-            .map(|s| snob_engine::sentences::dated(s.taken_at).len())
+            .map(|s| sentences::dated(s.taken_at).len())
             .max()
             .unwrap_or(6)
             .max(5) as u16
@@ -608,7 +610,7 @@ pub(crate) async fn fetched(
     // the same reason: the name came off the server.
     let name = default_name(scratch.dir(), stem_base, index + 1, extension_of(&bytes))?;
     let path = scratch.dir().join(name);
-    snob_engine::files::create_new(&path)?
+    files::create_new(&path)?
         .write_all(&bytes)
         .with_context(|| format!("could not write {}", path.display()))?;
     cache[index] = Some(path.clone());
@@ -628,7 +630,7 @@ pub(crate) async fn keep(
     videos: &Videos,
 ) -> Result<(PathBuf, Option<String>)> {
     let seen = cache.get(index).cloned().flatten();
-    snob_engine::media::keep_story(
+    media::keep_story(
         client,
         stem_base,
         items,
@@ -647,7 +649,6 @@ mod tests {
     use snob_core::Epoch;
 
     use super::*;
-    use snob_engine::media::Kind;
 
     fn story(mentions: &[&str]) -> Story {
         Story {
@@ -789,8 +790,8 @@ mod tests {
         let taken = listing(2).items[0].taken_at;
         assert_eq!(
             without[2],
-            Constraint::Length(snob_engine::sentences::dated(taken).len().max(5) as u16),
-            "a kept story's date is measured as `snob_engine::sentences::dated` writes it"
+            Constraint::Length(sentences::dated(taken).len().max(5) as u16),
+            "a kept story's date is measured as `snob_engine::runtime::sentences::dated` writes it"
         );
     }
 

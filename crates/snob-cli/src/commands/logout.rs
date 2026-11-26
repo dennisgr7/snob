@@ -6,10 +6,10 @@
 //! and only then the session and the profiles removed.
 
 use anyhow::Result;
-use snob_engine::exit::ExitCode;
-use snob_engine::logout::{self, Left, Who};
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::secrets::SecretStore;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::logout::{self, Left, Who};
+use snob_engine::runtime::paths::{AccountPaths, AppPaths};
+use snob_engine::runtime::secrets::SecretStore;
 
 use crate::cli::LogoutArgs;
 use crate::ui;
@@ -24,7 +24,7 @@ pub async fn run(
     account: Option<AccountPaths>,
 ) -> Result<ExitCode> {
     // The profile always goes, whatever the flag says: it holds the live
-    // session (`snob_engine::logout`).
+    // session (`snob_engine::actions::logout`).
     let _ = args.purge_profile;
     let who = Who::of(paths, account.map(|account| account.pk()), args.all);
     let stopping = crate::jobs::dispatch::stop_before_leaving(who.accounts(paths)).await?;

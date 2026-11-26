@@ -61,7 +61,7 @@ pub struct McpArgs {
         requires = "allow_writes",
         value_name = "N",
         value_parser = clap::value_parser!(u32)
-            .range(1..=i64::from(snob_store::store::mcp_acts::MOST_WRITES_A_DAY))
+            .range(1..=i64::from(snob_engine::runtime::mcp_acts::MOST_WRITES_A_DAY))
     )]
     pub max_writes_per_day: Option<u32>,
 
@@ -240,7 +240,7 @@ pub struct McpConfigArgs {
         requires = "allow_writes",
         value_name = "N",
         value_parser = clap::value_parser!(u32)
-            .range(1..=i64::from(snob_store::store::mcp_acts::MOST_WRITES_A_DAY))
+            .range(1..=i64::from(snob_engine::runtime::mcp_acts::MOST_WRITES_A_DAY))
     )]
     pub max_writes_per_day: Option<u32>,
 }
@@ -256,4 +256,4 @@ pub enum McpClient {
 
 /// How the server obtained a yes, as the child is told it
 /// (`--confirmed-via`).
-pub use snob_store::store::mcp_acts::Via as ConfirmedVia;
+pub use snob_engine::runtime::mcp_acts::Via as ConfirmedVia;

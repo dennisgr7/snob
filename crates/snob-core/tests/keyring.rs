@@ -6,7 +6,7 @@
 //! instruction and says "a test checks that they do".
 //!
 //! A test cannot check that about other tests:
-//! `tests_never_point_at_the_real_keyring` in `secrets.rs` sees only the store
+//! `tests_never_point_at_the_real_keyring` in `store/secrets.rs` sees only the store
 //! it builds itself. And the free function `secrets::remove` calls
 //! `delete_credential()` against the operating system's store whatever backend
 //! was chosen, so a forgotten `with_service` anywhere takes the developer's
@@ -14,7 +14,7 @@
 //!
 //! So this reads the source instead. A runtime assertion cannot do the job: an
 //! integration test compiles the library without `cfg(test)`, so `cfg!(test)`
-//! inside `secrets.rs` is false in exactly the files that matter most.
+//! inside `store/secrets.rs` is false in exactly the files that matter most.
 //!
 //! **What it checks**: every `SecretStore::new(` written in a test has
 //! `.with_service(` in the same statement. Test means a file under a `tests/`

@@ -9,12 +9,12 @@
 
 mod common;
 
-use common::{
-    HOUR, ME as VIEWER, account_at, app, app_with, budget_at, client, start_cooldown, user,
-};
+use std::sync::Arc;
+
+use common::{HOUR, ME as VIEWER, account_at, app_account_with, client, start_cooldown, user};
 use snob_cli::commands::profile::{MutualPolicy, Reads, Visibility, fetch};
 use snob_core::Pk;
-use snob_store::store::Store;
+use snob_core::budget::UnlimitedRateBudget;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -306,7 +306,11 @@ async fn enter_on_a_list_row_reads_one_profile_and_nothing_else() {
     mount_tray(&server, 7).await;
     mount_stories(&server, 2).await;
     let tmp = tempfile::tempdir().unwrap();
-    let app = app(&server, Store::open(&account_at(tmp.path())).unwrap());
+    let app = app_account_with(
+        &server,
+        &account_at(tmp.path()),
+        Arc::new(UnlimitedRateBudget),
+    );
 
     let profile = snob_cli::ui::people::read_profile(&app, &user(7, "someone"))
         .await
@@ -335,8 +339,8 @@ async fn a_rate_limit_on_the_read_is_an_error_and_the_next_enter_waits() {
         .mount(&server)
         .await;
     let tmp = tempfile::tempdir().unwrap();
-    let (paths, budget) = budget_at(tmp.path());
-    let app = app_with(&server, Store::open(&paths).unwrap(), budget);
+    let (paths, budget) = common::budget_at(tmp.path());
+    let app = app_account_with(&server, &paths, budget);
     let person = user(7, "someone");
 
     let first = snob_cli::ui::people::read_profile(&app, &person)
@@ -364,9 +368,9 @@ async fn a_rate_limit_on_the_read_is_an_error_and_the_next_enter_waits() {
 async fn a_cooldown_refuses_the_read_without_a_request() {
     let server = MockServer::start().await;
     let tmp = tempfile::tempdir().unwrap();
-    let (paths, budget) = budget_at(tmp.path());
+    let (paths, budget) = common::budget_at(tmp.path());
     start_cooldown(&budget, 2 * HOUR);
-    let app = app_with(&server, Store::open(&paths).unwrap(), budget);
+    let app = app_account_with(&server, &paths, budget);
 
     let error = snob_cli::ui::people::read_profile(&app, &user(7, "someone"))
         .await
@@ -386,7 +390,11 @@ async fn an_account_that_is_not_found_is_an_error_not_a_crash() {
         .mount(&server)
         .await;
     let tmp = tempfile::tempdir().unwrap();
-    let app = app(&server, Store::open(&account_at(tmp.path())).unwrap());
+    let app = app_account_with(
+        &server,
+        &account_at(tmp.path()),
+        Arc::new(UnlimitedRateBudget),
+    );
 
     let error = snob_cli::ui::people::read_profile(&app, &user(7, "someone"))
         .await

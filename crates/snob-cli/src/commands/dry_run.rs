@@ -6,12 +6,16 @@
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use snob_core::model::ListKind;
-use snob_engine::app::Viewer;
-use snob_engine::engine::estimate::{self, Estimate, Fate};
-use snob_engine::exit::ExitCode;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SessionStore;
-use snob_store::store::rate_budget;
+use snob_engine::actions::lists::estimate::{self, Estimate, Fate};
+use snob_engine::actions::lists::target;
+use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::budget::DAILY_EMISSION_MS;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::ig::a_client_would_use_a_page;
+use snob_engine::runtime::pager::HARD_PAGE_CAP;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SessionStore;
+use snob_engine::runtime::sentences;
 
 use crate::cli::{Format, OutputArgs, WalkArgs};
 use crate::commands::common;
@@ -39,7 +43,7 @@ pub fn run(
     }
 
     let (viewer, estimate) = estimate_for(walk, target, secrets, paths, kinds)?;
-    let subject = snob_engine::engine::target::label_for(&viewer, target.as_deref());
+    let subject = target::label_for(&viewer, target.as_deref());
 
     let rendered = match format {
         Format::Json | Format::Ndjson => {
@@ -63,7 +67,7 @@ pub fn run(
 }
 
 /// The estimate of the walks of `kinds` of `target`, or of the viewer
-/// (`snob_engine::engine::estimate::estimate_for`), and the run said to act
+/// (`snob_engine::actions::lists::estimate::estimate_for`), and the run said to act
 /// as its viewer.
 pub fn estimate_for(
     walk: &WalkArgs,
@@ -77,7 +81,7 @@ pub fn estimate_for(
         paths,
         &common::query(target, walk),
         kinds,
-        snob_ig::client::page::a_client_would_use_a_page(),
+        a_client_would_use_a_page(),
     )?;
     crate::front::act_as(found.0.clone());
     Ok(found)
@@ -164,8 +168,7 @@ fn as_text(estimate: &Estimate, subject: &str) -> String {
         lines.push(match list.fate {
             Fate::ReusedUnlessMoved => format!(
                 "{name}: stored {}; {} if its count has not moved, {} if it has ({walk}).",
-                list.taken_at
-                    .map_or("earlier".into(), snob_engine::sentences::stored_on),
+                list.taken_at.map_or("earlier".into(), sentences::stored_on),
                 requests(list.requests.0),
                 requests(list.requests.1)
             ),
@@ -189,7 +192,7 @@ fn as_text(estimate: &Estimate, subject: &str) -> String {
         {
             lines.push(format!(
                 "  {}; it is counted as that one page.",
-                capitalized(&snob_engine::sentences::limited_before(
+                capitalized(&sentences::limited_before(
                     list.kind,
                     limited.shown,
                     limited.declared,
@@ -201,7 +204,7 @@ fn as_text(estimate: &Estimate, subject: &str) -> String {
             lines.push(format!(
                 "  Past {} pages a walk stops there as truncated, and a list cut short is \
                  not crossed against.",
-                snob_ig::pager::HARD_PAGE_CAP
+                HARD_PAGE_CAP
             ));
         }
     }
@@ -220,7 +223,7 @@ fn as_text(estimate: &Estimate, subject: &str) -> String {
         lines.push(format!(
             "A rest between sittings is still owed, {} of it: a walk waits for it before its \
              first page, and the time above counts it.",
-            snob_engine::sentences::rest_left(std::time::Duration::from_secs(estimate.rest_owed))
+            sentences::rest_left(std::time::Duration::from_secs(estimate.rest_owed))
         ));
     }
     lines.push(format!(
@@ -231,13 +234,13 @@ fn as_text(estimate: &Estimate, subject: &str) -> String {
         lines.push(format!(
             "More requests than that: past it the day's budget lets one through every {} \
              seconds, which the time above counts.",
-            rate_budget::DAILY_EMISSION_MS / 1000
+            DAILY_EMISSION_MS / 1000
         ));
     }
     if estimate.pauses {
         lines.push(format!(
             "More accounts than that: {}; the time above does not count the pause.",
-            snob_engine::sentences::PAUSING_BY_DEFAULT
+            sentences::PAUSING_BY_DEFAULT
         ));
     } else if estimate.same_day && estimate.accounts > estimate.accounts_left {
         lines.push(
@@ -250,7 +253,7 @@ fn as_text(estimate: &Estimate, subject: &str) -> String {
         lines.push(format!(
             "The account is in cooldown until {}: a run now sends nothing and exits 5; the \
              cost above is once it ends.",
-            snob_engine::sentences::stored_on(until.to_epoch_not_before())
+            sentences::stored_on(until.to_epoch_not_before())
         ));
     }
     lines.join("\n")

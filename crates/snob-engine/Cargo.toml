@@ -18,9 +18,18 @@ testing = ["snob-ig/testing"]
 dyi-zip = ["dep:zip"]
 
 [dependencies]
-snob-core.workspace = true
-snob-store.workspace = true
+# Domain models, sets, schedules and pure `watch.toml` parsing.
+snob-core = { workspace = true, features = ["watch-config"] }
+# Instagram web client, request pacing and CDP page protocol.
 snob-ig.workspace = true
+# Platform user/config/data directory conventions (`AppPaths`).
+directories.workspace = true
+# Platform credential store interface (Credential Manager, Keychain, Secret Service).
+keyring-core.workspace = true
+# Per-account and shared SQLite databases (`store::db`).
+rusqlite.workspace = true
+# Forward-only SQL schema migration runner (`store::db::migrations`).
+rusqlite_migration.workspace = true
 # `net` and `io-util` for the loopback page `headless::identity` serves for
 # one question and for the owner's socket and named pipe (`local_socket`);
 # both were already compiled in through reqwest. `sync` for the
@@ -29,6 +38,10 @@ snob-ig.workspace = true
 # directly.
 tokio = { workspace = true, features = ["net", "io-util", "sync"] }
 anyhow.workspace = true
+# Typed storage, layout, path, secret and config errors (`store/`).
+thiserror.workspace = true
+# Reading `accounts.toml` (`store::registry`).
+toml.workspace = true
 serde_json.workspace = true
 # Already in the tree through snob-core, so this costs no extra compilation.
 # Used for one derive: the envelope `cdp::reply_to` reads the message id off
@@ -60,26 +73,37 @@ zip = { workspace = true, optional = true }
 # webhook. Here it checks a downloaded release against its `SHA256SUMS`
 # (`update::github`), as the install scripts do.
 sha2.workspace = true
-# Already in the tree through snob-store. The tab's guard reads a paused
-# request's form, which the browser may hand over in base64 pieces
-# (`headless::guard`).
+# DPAPI session sealing (`store::secrets`) and paused form decoding
+# (`browser::headless::guard`).
 base64.workspace = true
 
 # Launching the browser with the debugging protocol on a pipe. Windows needs the
 # handle-inheritance blob and the job object; Unix needs `dup2`. Neither is
 # reachable through `std::process::Command`, and the reasoning is in
-# `src/system/pipe.rs`. The two ffmpeg of a reel played need on Windows a
+# `src/platform/system/pipe.rs`. The two ffmpeg of a reel played need on Windows a
 # job each, joined while they are suspended, whose thread is found and resumed
 # through ToolHelp, and a pipe one frame large (`CreatePipe`): the features
 # `JobObjects`, `Diagnostics_ToolHelp`, `Threading` and `Pipes` the workspace
-# already names; on Unix, `F_SETPIPE_SZ` and `killpg` (`src/system/child.rs`).
+# already names; on Unix, `F_SETPIPE_SZ` and `killpg` (`src/platform/system/child.rs`).
+# Also DPAPI session sealing (`store::secrets`), directory DACLs (`store::fs_security`),
+# `GetDiskFreeSpaceExW` (`store::disk`), and the native Windows keyring backend.
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
+# Native Windows Credential Manager store.
+windows-native-keyring-store.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Native macOS Keychain store.
+apple-native-keyring-store.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
-# Asking logind to hold off idle sleep while a walk reads (`src/system/power/`).
+# Asking logind to hold off idle sleep while a walk reads (`src/platform/system/power/`)
+# and Secret Service keyring storage on Linux/BSD.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store.workspace = true
+
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
 

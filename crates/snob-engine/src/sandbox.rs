@@ -6,8 +6,8 @@
 
 use std::path::Path;
 
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use crate::store::paths::AppPaths;
+use crate::store::secrets::SecretStore;
 use url::Url;
 
 /// Where a sandboxed run keeps its files and its secrets.

@@ -6,9 +6,9 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use snob_core::model::ListKind;
-use snob_engine::app::{OpenConfig, Viewer};
-use snob_engine::host::{self, Front, Wait};
-use snob_ig::pager::Event;
+use snob_engine::runtime::app::{OpenConfig, Viewer};
+use snob_engine::runtime::host::{self, Front, Wait};
+use snob_engine::runtime::pager::Event;
 
 use crate::progress::Progress;
 
@@ -70,7 +70,7 @@ pub fn front(with_progress: bool) -> Front {
 /// Hands the engine this process's notices and its terminal's restoring.
 pub fn install() {
     host::tell_notices_to(notices());
-    snob_engine::system::interrupt::before_a_forced_exit(crate::ui::restore_terminal);
+    snob_engine::platform::system::interrupt::before_a_forced_exit(crate::ui::restore_terminal);
 }
 
 impl host::Progress for Progress {

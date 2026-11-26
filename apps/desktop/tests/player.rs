@@ -25,8 +25,8 @@ use snob_desktop::player::{
 };
 use snob_desktop::system::audio::SimulatedAudio;
 use snob_desktop::ui::frames;
-use snob_engine::ffmpeg::Ffmpeg;
-use snob_engine::ffmpeg::play::{FrameRate, Layout, Picture, Source, When};
+use snob_engine::platform::ffmpeg::Ffmpeg;
+use snob_engine::platform::ffmpeg::play::{FrameRate, Layout, Picture, Source, When};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// Gate used by the resize test to hold the new video stream's first frame

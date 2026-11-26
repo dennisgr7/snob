@@ -17,16 +17,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::store::paths::AppPaths;
 use snob_core::Pk;
 use snob_ig::client::page::PageError;
-use snob_store::paths::AppPaths;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, mpsc};
 
 use super::socket::{self, Listener};
 use super::wire::{self, FromOwner, ToOwner};
 use crate::browser::headless::{Headless, IDLE, Open};
-use crate::system::sync::lock;
+use crate::platform::system::sync::lock;
 
 /// How long browsers are kept.
 #[derive(Debug, Clone, Copy)]
@@ -136,7 +136,7 @@ pub(super) async fn run_on(
     build: String,
     engine: Arc<Headless>,
 ) -> anyhow::Result<()> {
-    snob_store::paths::create_private_dir(paths.data_dir())?;
+    crate::store::fs_security::create_private_dir(paths.data_dir())?;
     let Some(listener) = socket::bind(paths)? else {
         tracing::info!("another owner of the browsers is running");
         return Ok(());
@@ -431,7 +431,9 @@ fn reconsider(engine: &Headless, state: &State, pk: Pk) {
         )
     };
     engine.attend(pk, this);
-    crate::system::power::qos::own(crate::system::power::qos::Mode::for_attention(any));
+    crate::platform::system::power::qos::own(
+        crate::platform::system::power::qos::Mode::for_attention(any),
+    );
 }
 
 /// A command is done with the browsers it used.
@@ -522,7 +524,7 @@ mod tests {
     /// command at all.
     #[tokio::test]
     async fn a_browser_is_efficient_while_nobody_waits_on_it() {
-        use crate::system::power::qos::Mode;
+        use crate::platform::system::power::qos::Mode;
 
         let tmp = tempfile::tempdir().unwrap();
         let engine = Headless::apart(&AppPaths::rooted_at(tmp.path()));

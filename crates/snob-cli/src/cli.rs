@@ -801,12 +801,12 @@ pub enum Command {
 
     /// The updater's own processes (`update`): started by the commands;
     /// nobody types them.
-    #[command(name = snob_engine::update::COMMAND, hide = true, subcommand)]
+    #[command(name = snob_engine::platform::update::COMMAND, hide = true, subcommand)]
     Updater(UpdaterCommand),
 
     /// A job's own processes (`jobs`): started by the commands and by
     /// `snob mcp`; nobody types them.
-    #[command(name = snob_engine::jobs::COMMAND, hide = true, subcommand)]
+    #[command(name = snob_engine::automation::jobs::COMMAND, hide = true, subcommand)]
     Job(JobCommand),
 }
 
@@ -1100,7 +1100,7 @@ pub struct StatusArgs {
     pub output: StatusOutputArgs,
 }
 
-pub use snob_engine::status::Sections as StatusSections;
+pub use snob_engine::runtime::status::Sections as StatusSections;
 
 impl StatusArgs {
     /// The sections named, or every one when none was.
@@ -1588,7 +1588,7 @@ impl Default for WalkArgs {
         Self {
             refresh: false,
             offline: false,
-            max_age: snob_engine::engine::DEFAULT_MAX_AGE,
+            max_age: snob_engine::actions::lists::DEFAULT_MAX_AGE,
             no_resume: false,
             max_pages: None,
             same_day: false,
@@ -1785,15 +1785,15 @@ pub struct WebhookArgs {
     /// slack, discord, ntfy or text want it posted. The address in watch.toml
     /// takes its "format" from there.
     #[arg(long, value_name = "FORMAT", value_parser = webhook_format)]
-    pub webhook_format: Option<snob_store::config::WebhookFormat>,
+    pub webhook_format: Option<snob_engine::runtime::watch_config::WebhookFormat>,
 }
 
 /// One of the five words `format` under `[webhook]` takes, read as the file
 /// reads it so the two cannot disagree.
-fn webhook_format(text: &str) -> Result<snob_store::config::WebhookFormat, String> {
+fn webhook_format(text: &str) -> Result<snob_engine::runtime::watch_config::WebhookFormat, String> {
     #[derive(serde::Deserialize)]
     struct One {
-        format: snob_store::config::WebhookFormat,
+        format: snob_engine::runtime::watch_config::WebhookFormat,
     }
     serde_json::from_value::<One>(serde_json::json!({ "format": text }))
         .map(|one| one.format)
@@ -1939,9 +1939,14 @@ pub struct WatchStartArgs {
 }
 
 /// An automation's id, refused by clap (exit 2) when no automation could have
-/// it (`snob_store::automations::possible_id`, or watch.toml's).
+/// it (1 to 40 of `[a-z0-9-]`, or `watch.toml`'s).
 pub(crate) fn automation_id(value: &str) -> Result<String, String> {
-    if value == snob_core::automation::WATCH_TOML || snob_store::automations::possible_id(value) {
+    let valid = value == snob_core::automation::WATCH_TOML
+        || ((1..=40).contains(&value.len())
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+    if valid {
         Ok(value.to_string())
     } else {
         Err(format!(
@@ -2269,12 +2274,12 @@ impl MediaActionArgs {
             .then_some(self.output.as_deref())
             .flatten()
             // `-o -` is standard output, where a listing goes anyway.
-            .filter(|path| !snob_engine::files::is_stdout(path))
+            .filter(|path| !snob_engine::platform::files::is_stdout(path))
     }
 
     /// How many files `-d` names, at least, before the listing is read: the
     /// count of the numbers given, or `None` for `all` or no `-d`. What
-    /// `snob_engine::files::stdout_download_ahead` refuses `-o -` on before a request.
+    /// `snob_engine::platform::files::stdout_download_ahead` refuses `-o -` on before a request.
     pub fn files_named(&self) -> Option<usize> {
         match self.selection()? {
             DownloadSelection::These(numbers) => Some(numbers.len()),
@@ -2290,7 +2295,10 @@ impl MediaActionArgs {
         if self.selection().is_none() {
             return Ok(());
         }
-        snob_engine::files::stdout_download_ahead(self.output.as_deref(), self.files_named())
+        snob_engine::platform::files::stdout_download_ahead(
+            self.output.as_deref(),
+            self.files_named(),
+        )
     }
 
     /// Whether this run takes the terminal over. The order is
@@ -2357,9 +2365,9 @@ pub struct SaveTellingArgs {
 }
 
 impl SaveTellingArgs {
-    /// What the download stops at ([`snob_engine::media::Bounds`]).
-    pub fn bounds(&self) -> snob_engine::media::Bounds {
-        snob_engine::media::Bounds {
+    /// What the download stops at ([`snob_engine::actions::media::Bounds`]).
+    pub fn bounds(&self) -> snob_engine::actions::media::Bounds {
+        snob_engine::actions::media::Bounds {
             bytes: self.save_at_most,
             within: self.save_within,
         }
@@ -2448,7 +2456,7 @@ pub struct PostsArgs {
         value_parser = post_link,
         conflicts_with = "interactive"
     )]
-    pub until: Vec<snob_ig::shortcode::Shortcode>,
+    pub until: Vec<snob_engine::runtime::shortcode::Shortcode>,
 
     /// Which of the profile's tabs to read: its grid of posts, its reels,
     /// the posts it is tagged in, or what it reposted. A tagged post or a
@@ -2481,8 +2489,8 @@ pub enum PostsTab {
 
 impl PostsTab {
     /// The tab the client reads, `None` for the grid itself.
-    pub fn read(self) -> Option<snob_ig::client::ProfileTab> {
-        use snob_ig::client::ProfileTab;
+    pub fn read(self) -> Option<snob_engine::runtime::ig::ProfileTab> {
+        use snob_engine::runtime::ig::ProfileTab;
         match self {
             Self::Posts => None,
             Self::Reels => Some(ProfileTab::Reels),
@@ -2506,18 +2514,18 @@ impl PostsTab {
 /// clap (exit 2) when it is neither, before anything is asked of Instagram.
 /// **The value is not repeated in the refusal**: a link can carry the share
 /// token of whoever sent it.
-fn post_link(value: &str) -> Result<snob_ig::shortcode::Shortcode, String> {
-    snob_ig::shortcode::Shortcode::parse(value)
+fn post_link(value: &str) -> Result<snob_engine::runtime::shortcode::Shortcode, String> {
+    snob_engine::runtime::shortcode::Shortcode::parse(value)
         .map_err(|e| format!("{e}: give a post's or a reel's link, or the code in one"))
 }
 
 /// A comment named by its id, refused by clap (exit 2) when it is not one
 /// to twenty digits, before anything is asked of Instagram.
-fn comment_pk(value: &str) -> Result<snob_ig::shortcode::CommentPk, String> {
-    snob_ig::shortcode::CommentPk::parse(value).ok_or_else(|| {
+fn comment_pk(value: &str) -> Result<snob_engine::runtime::shortcode::CommentPk, String> {
+    snob_engine::runtime::shortcode::CommentPk::parse(value).ok_or_else(|| {
         format!(
             "a comment's id is its digits, one to {}: the pk of a comment in the JSON",
-            snob_ig::shortcode::MOST_COMMENT_PK_DIGITS
+            snob_engine::runtime::shortcode::MOST_COMMENT_PK_DIGITS
         )
     })
 }
@@ -2562,7 +2570,7 @@ pub struct PostArgs {
         value_parser = comment_pk,
         conflicts_with_all = ["interactive", "download"]
     )]
-    pub replies_of: Vec<snob_ig::shortcode::CommentPk>,
+    pub replies_of: Vec<snob_engine::runtime::shortcode::CommentPk>,
 
     #[command(flatten)]
     pub tell: SaveTellingArgs,
@@ -2624,7 +2632,7 @@ pub enum Quality {
     Compat,
 }
 
-impl From<Quality> for snob_store::config::VideoQuality {
+impl From<Quality> for snob_engine::runtime::watch_config::VideoQuality {
     fn from(quality: Quality) -> Self {
         match quality {
             Quality::Best => Self::Best,
@@ -2665,7 +2673,7 @@ pub struct FollowArgs {
         requires = "vouched",
         value_name = "N",
         value_parser = clap::value_parser!(u32)
-            .range(1..=i64::from(snob_store::store::mcp_acts::MOST_WRITES_A_DAY))
+            .range(1..=i64::from(snob_engine::runtime::mcp_acts::MOST_WRITES_A_DAY))
     )]
     pub mcp_write_cap: Option<u32>,
 
@@ -2708,7 +2716,7 @@ pub struct LikeArgs {
         requires = "vouched",
         value_name = "N",
         value_parser = clap::value_parser!(u32)
-            .range(1..=i64::from(snob_store::store::mcp_acts::MOST_WRITES_A_DAY))
+            .range(1..=i64::from(snob_engine::runtime::mcp_acts::MOST_WRITES_A_DAY))
     )]
     pub mcp_write_cap: Option<u32>,
 
@@ -2722,13 +2730,13 @@ pub struct LikeArgs {
 
 /// A reel's link or code, as its code: a post's link, a story's, or a code
 /// that is none is refused before anything is asked or sent
-/// (`snob_engine::like::reel_code`).
+/// (`snob_engine::actions::writes::like::reel_code`).
 fn reel(typed: &str) -> Result<String, String> {
-    snob_engine::like::reel_code(typed)
+    snob_engine::actions::writes::like::reel_code(typed)
 }
 
 /// What a run of a command an agent was told yes to through `snob mcp`
-/// records about that yes (`snob_store::store::mcp_acts`), so that the person
+/// records about that yes (`snob_engine::runtime::mcp_acts`), so that the person
 /// can see in `snob status` what was done in their name, and an agent's
 /// writes stay a few a day.
 ///
@@ -2749,7 +2757,7 @@ pub struct AgentArgs {
     pub confirmed_for: Option<String>,
 }
 
-pub use snob_store::store::mcp_acts::Via as ConfirmedVia;
+pub use snob_engine::runtime::mcp_acts::Via as ConfirmedVia;
 
 fn confirmed_via(word: &str) -> Result<ConfirmedVia, String> {
     ConfirmedVia::parse(word).ok_or_else(|| {
@@ -3134,10 +3142,13 @@ mod tests {
         let Command::Followers(args) = cli.command else {
             panic!("followers");
         };
-        assert_eq!(args.walk.max_age, snob_engine::engine::DEFAULT_MAX_AGE);
+        assert_eq!(
+            args.walk.max_age,
+            snob_engine::actions::lists::DEFAULT_MAX_AGE
+        );
         assert_eq!(
             WalkArgs::default().max_age,
-            snob_engine::engine::DEFAULT_MAX_AGE
+            snob_engine::actions::lists::DEFAULT_MAX_AGE
         );
     }
 

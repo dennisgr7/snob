@@ -1,27 +1,36 @@
 //! The crates depend on each other one way:
-//! `snob-core <- snob-ig, snob-store <- snob-engine <- snob-mcp <- snob-cli`.
+//! `snob-core <- snob-ig <- snob-engine <- snob-mcp <- snob-cli`.
 //!
 //! **What it checks**, reading the manifests: `snob-engine` depends on no
 //! crate that draws on or reads from a terminal, nor on `snob-mcp` or
 //! `snob-cli`, so an app can link it in process; `snob-mcp` does not depend on
-//! `snob-cli`; and `snob-ig` does not depend on `snob-store`. A dependency is
-//! one of `[dependencies]`, `[build-dependencies]` or a target's, and a
+//! `snob-cli`; and `snob-ig` does not depend on `snob-engine`, `snob-mcp`,
+//! `snob-cli`, `rusqlite` or `keyring-core`. A dependency is one of
+//! `[dependencies]`, `[build-dependencies]` or a target's, and a
 //! dev-dependency is held to the same: no test points up either.
 //!
-//! **And the fake Instagram stays out of what ships**: `snob-fake-ig` depends
-//! on nothing above `snob-ig`, and every crate that names it does so under
-//! `[dev-dependencies]`. The desktop app (`apps/desktop`, a workspace of its
-//! own) is held to the engine's rule and to that one, and its version is
-//! 0.0.0 (not shipped) or the workspace's: the desktop edition's two binaries
-//! are one version (`snob_engine::update::edition`), and `release.yml`
-//! ships the app only when it says the tag's.
+//! **And the fronts (`snob-cli`, `snob-mcp`, `apps/desktop`) depend only on
+//! `snob-engine` and `snob-core`**: never on `snob-store`, `snob-ig`,
+//! `rusqlite`, or `keyring-core`, in `[dependencies]` or `[dev-dependencies]`
+//! ([`FORBIDDEN_IN_FRONTS`]), and never on `reqwest` in `[dependencies]` or
+//! `[build-dependencies]` ([`FORBIDDEN_IN_FRONT_BUILDS`]; `[dev-dependencies]`
+//! may use `reqwest` for loopback HTTP tests).
+//!
+//! **And the fake Instagram stays out of what ships**: `snob-fake-ig`
+//! (`testing/fake-ig`) depends on nothing above `snob-ig`, and every crate
+//! that names it does so under `[dev-dependencies]`. The desktop app
+//! (`apps/desktop`, a workspace of its own) is held to the engine's rule and to
+//! that one, and its version is 0.0.0 (not shipped) or the workspace's: the
+//! desktop edition's two binaries are one version
+//! (`snob_engine::platform::update::edition`), and `release.yml` ships the app
+//! only when it says the tag's.
 //!
 //! **And inside the engine, the parts that others stand on name nothing
 //! above them**, reading its sources ([`ENGINE_MAY_NAME`],
 //! [`ENGINE_NAMED_ONLY_BY`]): a `crate::<part>` anywhere in a part's files
-//! but a comment and its tests. So the operating system's plumbing, the
-//! browser, the lists and the monitor can each be changed with the rest
-//! closed.
+//! but a comment and its tests. So private storage, operating system
+//! plumbing, the browser, the lists and the monitor can each be changed with
+//! the rest closed.
 //!
 //! **And the Reels section's feed is the app's alone** ([`FEED_AND_REPORT`]):
 //! the command line, the MCP server and the engine but the section and its
@@ -100,11 +109,43 @@ fn named_in(manifest: &str) -> Named {
     named
 }
 
-fn manifest_of(root: &std::path::Path, krate: &str) -> Named {
-    let path = root.join("crates").join(krate).join("Cargo.toml");
+fn manifest_at(root: &std::path::Path, relative: &str) -> Named {
+    let path = root.join(relative);
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("could not read {}: {e}", path.display()));
     named_in(&text)
+}
+
+fn manifest_of(root: &std::path::Path, krate: &str) -> Named {
+    manifest_at(root, &format!("crates/{krate}/Cargo.toml"))
+}
+
+/// Crates that no front (`snob-cli`, `snob-mcp`, `apps/desktop`) may name
+/// in `[dependencies]`, `[build-dependencies]`, or `[dev-dependencies]`:
+/// storage, Instagram protocol, SQLite, and keyring access live solely inside
+/// `snob-engine` and below.
+const FORBIDDEN_IN_FRONTS: [&str; 4] = ["snob-store", "snob-ig", "rusqlite", "keyring-core"];
+
+/// Crates that no front may name in `[dependencies]` or `[build-dependencies]`
+/// (permitted in `[dev-dependencies]` of `snob-cli` / `snob-mcp` for loopback
+/// HTTP tests).
+const FORBIDDEN_IN_FRONT_BUILDS: [&str; 1] = ["reqwest"];
+
+/// What a front manifest (`snob-cli`, `snob-mcp`, `the desktop app`) breaks
+/// by naming storage, protocol, SQLite, HTTP, or keyring crates directly.
+fn front_broken(front: &str, named: &Named) -> Vec<String> {
+    let mut broken = Vec::new();
+    for name in named.build.iter().chain(&named.dev) {
+        if FORBIDDEN_IN_FRONTS.contains(&name.as_str()) {
+            broken.push(format!("{front} depends on {name}"));
+        }
+    }
+    for name in &named.build {
+        if FORBIDDEN_IN_FRONT_BUILDS.contains(&name.as_str()) {
+            broken.push(format!("{front} depends on {name}"));
+        }
+    }
+    broken
 }
 
 /// What a manifest breaks of the layering, as sentences.
@@ -114,7 +155,7 @@ fn broken(engine: &Named, mcp: &Named, ig: &Named) -> Vec<String> {
         if TERMINAL.contains(&name.as_str()) {
             broken.push(format!("snob-engine depends on {name}, a terminal crate"));
         }
-        if name == "snob-mcp" || name == "snob-cli" {
+        if name == "snob-mcp" || name == "snob-cli" || name == "snob-store" {
             broken.push(format!("snob-engine depends on {name}"));
         }
     }
@@ -126,13 +167,13 @@ fn broken(engine: &Named, mcp: &Named, ig: &Named) -> Vec<String> {
     {
         broken.push("snob-mcp depends on snob-cli".to_string());
     }
-    if ig
-        .build
-        .iter()
-        .chain(&ig.dev)
-        .any(|name| name == "snob-store")
-    {
-        broken.push("snob-ig depends on snob-store".to_string());
+    for name in ig.build.iter().chain(&ig.dev) {
+        if matches!(
+            name.as_str(),
+            "snob-engine" | "snob-mcp" | "snob-cli" | "snob-store" | "rusqlite" | "keyring-core"
+        ) {
+            broken.push(format!("snob-ig depends on {name}"));
+        }
     }
     broken
 }
@@ -150,10 +191,24 @@ fn the_crates_depend_on_each_other_one_way() {
     assert!(broken.is_empty(), "{}", broken.join("\n"));
 }
 
+#[test]
+fn fronts_depend_only_on_the_engine_not_storage_or_protocol() {
+    let Some(root) = repo_root() else {
+        return; // packaged build, nothing to read
+    };
+    let mut broken = Vec::new();
+    broken.extend(front_broken("snob-cli", &manifest_of(&root, "snob-cli")));
+    broken.extend(front_broken("snob-mcp", &manifest_of(&root, "snob-mcp")));
+    if let Ok(text) = std::fs::read_to_string(root.join("apps/desktop/Cargo.toml")) {
+        broken.extend(front_broken("the desktop app", &named_in(&text)));
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
+}
+
 const FAKE: &str = "snob-fake-ig";
 
 /// The crates of snob above `snob-ig`: what the fake may not depend on.
-const ABOVE_IG: [&str; 4] = ["snob-store", "snob-engine", "snob-mcp", "snob-cli"];
+const ABOVE_IG: [&str; 3] = ["snob-engine", "snob-mcp", "snob-cli"];
 
 /// What the fake's own manifest breaks, and what a crate naming it breaks.
 fn fake_broken(fake: &Named, others: &[(&str, &Named)]) -> Vec<String> {
@@ -196,7 +251,6 @@ fn the_fake_instagram_is_linked_by_tests_only() {
     let crates = [
         "snob-core",
         "snob-ig",
-        "snob-store",
         "snob-engine",
         "snob-mcp",
         "snob-cli",
@@ -211,7 +265,10 @@ fn the_fake_instagram_is_linked_by_tests_only() {
         others.push(("the desktop app", app));
         broken.extend(app_broken(app));
     }
-    broken.extend(fake_broken(&manifest_of(&root, FAKE), &others));
+    broken.extend(fake_broken(
+        &manifest_at(&root, "testing/fake-ig/Cargo.toml"),
+        &others,
+    ));
     assert!(broken.is_empty(), "{}", broken.join("\n"));
 }
 
@@ -256,8 +313,8 @@ fn a_fake_linked_into_a_build_is_caught() {
         ["snob-cli links snob-fake-ig outside its tests"]
     );
     assert_eq!(
-        fake_broken(&of(&["snob-store"], &[]), &[]),
-        ["snob-fake-ig depends on snob-store"]
+        fake_broken(&of(&["snob-engine"], &[]), &[]),
+        ["snob-fake-ig depends on snob-engine"]
     );
 
     assert!(app_broken(&of(&["snob-engine", "gpui-kit"], &[FAKE])).is_empty());
@@ -270,55 +327,234 @@ fn a_fake_linked_into_a_build_is_caught() {
     );
 }
 
-/// Where the engine's parts are: one a file or a directory of `src/`.
+#[test]
+fn a_front_naming_storage_or_protocol_is_caught() {
+    let of = |build: &[&str], dev: &[&str]| Named {
+        build: build.iter().map(|s| s.to_string()).collect(),
+        dev: dev.iter().map(|s| s.to_string()).collect(),
+    };
+    assert!(
+        front_broken(
+            "snob-cli",
+            &of(&["snob-engine", "snob-core"], &["tempfile", "reqwest"])
+        )
+        .is_empty()
+    );
+    for forbidden in FORBIDDEN_IN_FRONTS {
+        assert_eq!(
+            front_broken("snob-cli", &of(&[forbidden], &[])),
+            [format!("snob-cli depends on {forbidden}")]
+        );
+        assert_eq!(
+            front_broken("snob-mcp", &of(&[], &[forbidden])),
+            [format!("snob-mcp depends on {forbidden}")]
+        );
+        assert_eq!(
+            front_broken("the desktop app", &of(&[forbidden], &[])),
+            [format!("the desktop app depends on {forbidden}")]
+        );
+    }
+    for forbidden in FORBIDDEN_IN_FRONT_BUILDS {
+        assert_eq!(
+            front_broken("snob-cli", &of(&[forbidden], &[])),
+            [format!("snob-cli depends on {forbidden}")]
+        );
+        assert_eq!(
+            front_broken("snob-mcp", &of(&[forbidden], &[])),
+            [format!("snob-mcp depends on {forbidden}")]
+        );
+        assert_eq!(
+            front_broken("the desktop app", &of(&[forbidden], &[])),
+            [format!("the desktop app depends on {forbidden}")]
+        );
+        assert!(front_broken("snob-cli", &of(&[], &[forbidden])).is_empty());
+        assert!(front_broken("snob-mcp", &of(&[], &[forbidden])).is_empty());
+    }
+}
+
+/// Where the engine's parts are: files or directories of `src/`.
 const ENGINE_SRC: &str = "crates/snob-engine/src/";
 
 /// What a part of the engine may name of the rest of it, for the parts held
 /// to a list. A part not listed is held to [`ENGINE_NAMED_ONLY_BY`] alone.
-const ENGINE_MAY_NAME: [(&str, &[&str]); 10] = [
+const ENGINE_MAY_NAME: [(&str, &[&str]); 13] = [
+    // Private storage stands on nothing else in the engine.
+    ("store", &[]),
     // What the engine is handed, and what it answers with, stand on nothing.
-    ("host", &[]),
-    ("exit", &[]),
+    ("runtime::host", &[]),
+    ("runtime::exit", &[]),
     // What a run knows of itself and of a list, as data.
-    ("facts", &[]),
-    // The operating system: a notice to say, and nothing else of snob's.
-    ("system", &["host"]),
-    // A file kept, and the one program run on it.
-    ("files", &["host"]),
-    ("ffmpeg", &["system"]),
-    // The words: of what a run knows, never of the run itself, a list, a
-    // post, the monitor, the browser or an automation.
-    ("sentences", &["exit", "facts", "system"]),
-    // The browser: the system under it, and what it says.
-    ("browser", &["host", "sentences", "system"]),
-    // The lists: never the monitor, an automation, a post or a profile.
+    ("runtime::facts", &[]),
+    // Operating system plumbing, files, ffmpeg, logging, and updates.
+    ("platform::system", &["runtime::host", "store"]),
+    ("platform::files", &["runtime::host"]),
+    ("platform::ffmpeg", &["platform::system"]),
+    ("platform::log", &["platform::system", "store"]),
     (
-        "engine",
-        &["app", "exit", "facts", "host", "sentences", "system"],
+        "platform::update",
+        &[
+            "platform::files",
+            "platform::system",
+            "runtime::exit",
+            "runtime::host",
+            "store",
+        ],
+    ),
+    // The words: of what a run knows and stored write/claim facts, never of
+    // the run itself, a list, a post, the monitor, the browser or an
+    // automation.
+    (
+        "runtime::sentences",
+        &["runtime::exit", "runtime::facts", "store"],
+    ),
+    // The browser: the system, storage and what it says.
+    (
+        "browser",
+        &[
+            "platform::system",
+            "runtime::host",
+            "runtime::sentences",
+            "store",
+        ],
+    ),
+    // The lists: never the monitor, an automation, a post, media or a profile.
+    (
+        "actions::lists",
+        &[
+            "actions::history",
+            "platform::system",
+            "runtime::app",
+            "runtime::exit",
+            "runtime::facts",
+            "runtime::host",
+            "runtime::sentences",
+            "store",
+        ],
     ),
     // Stories and the files a download keeps: never a post.
-    ("media", &["exit", "ffmpeg", "files", "host", "sentences"]),
+    (
+        "actions::media",
+        &[
+            "platform::ffmpeg",
+            "platform::files",
+            "runtime::exit",
+            "runtime::host",
+            "runtime::sentences",
+            "store",
+        ],
+    ),
 ];
 
 /// The parts only these others may name: the monitor is a front's and the
 /// automations', an automation is a front's alone, and so is the Reels
 /// section's feed, the app's alone ([`the_feed_and_the_report_are_the_apps_alone`]),
 /// and a reel's like.
-const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 4] = [
-    ("watch", &["automations"]),
-    ("automations", &[]),
+const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 5] = [
+    ("automation::watch", &["automation::automations"]),
+    ("automation::automations", &[]),
     ("reels", &[]),
     // A reel's like: no schedule, monitor or automation ever likes.
-    ("like", &[]),
+    ("actions::writes::like", &[]),
+    ("actions::writes", &[]),
 ];
+
+/// Maps module segments under `crates/snob-engine/src/` to their canonical
+/// layering part.
+fn canonical_part(segments: &[&str]) -> Option<String> {
+    let first = *segments.first()?;
+    if first == "lib" {
+        return None;
+    }
+    Some(match first {
+        "store" | "browser" | "reels" | "sandbox" => first.to_string(),
+        "platform" | "runtime" | "automation" => match segments.get(1) {
+            Some(second) => format!("{first}::{second}"),
+            None => first.to_string(),
+        },
+        "actions" => match (segments.get(1), segments.get(2)) {
+            (Some(&"writes"), Some(third)) => format!("actions::writes::{third}"),
+            (Some(second), _) => format!("actions::{second}"),
+            (None, _) => "actions".to_string(),
+        },
+        other => other.to_string(),
+    })
+}
 
 /// The part of the engine a source file is of, by its path from the
 /// repository's root; `None` for `lib.rs` and for a file of another crate.
-fn engine_part(file: &str) -> Option<&str> {
+fn engine_part(file: &str) -> Option<String> {
     let inside = file.strip_prefix(ENGINE_SRC)?;
-    let part = inside.split('/').next()?;
-    let part = part.strip_suffix(".rs").unwrap_or(part);
-    (part != "lib").then_some(part)
+    let mut segments: Vec<&str> = inside.split('/').collect();
+    let last = segments.last_mut()?;
+    *last = last.strip_suffix(".rs")?;
+    if segments.len() > 1 && *segments.last()? == "mod" {
+        segments.pop();
+    }
+    canonical_part(&segments)
+}
+
+/// Expands one `crate::` path or brace group into full `::`-joined paths
+/// without the leading `crate::`.
+fn expand_crate_paths(text: &str) -> Vec<String> {
+    fn parse_group(text: &str) -> Vec<String> {
+        let mut items = Vec::new();
+        let (mut depth, mut start, mut closed) = (0usize, 0usize, false);
+        for (at, c) in text.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' if depth == 0 => {
+                    items.push(&text[start..at]);
+                    closed = true;
+                    break;
+                }
+                '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    items.push(&text[start..at]);
+                    start = at + 1;
+                }
+                _ => {}
+            }
+        }
+        if !closed {
+            items.push(&text[start..]);
+        }
+        items
+            .into_iter()
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .flat_map(expand_crate_paths)
+            .collect()
+    }
+
+    let text = text.trim_start();
+    if let Some(group) = text.strip_prefix('{') {
+        return parse_group(group);
+    }
+    let seg: String = text
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if seg.is_empty() {
+        return Vec::new();
+    }
+    let rest = text[seg.len()..].trim_start();
+    if let Some(after) = rest.strip_prefix("::") {
+        let sub = expand_crate_paths(after);
+        if sub.is_empty() {
+            return vec![seg];
+        }
+        return sub
+            .into_iter()
+            .map(|tail| {
+                if tail == "self" {
+                    seg.clone()
+                } else {
+                    format!("{seg}::{tail}")
+                }
+            })
+            .collect();
+    }
+    vec![seg]
 }
 
 /// The parts a source names as `crate::<part>` or in a group,
@@ -326,33 +562,6 @@ fn engine_part(file: &str) -> Option<&str> {
 /// comments and above its tests (`mod tests {` at the margin, where AGENTS.md
 /// keeps them).
 fn parts_named(source: &str) -> Vec<String> {
-    let ident = |text: &str| -> String {
-        text.trim_start()
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect()
-    };
-    /// The top-level entries of the group `text` opens after its `{`.
-    fn entries(text: &str) -> Vec<&str> {
-        let (mut depth, mut start, mut found) = (0usize, 0, Vec::new());
-        for (at, c) in text.char_indices() {
-            match c {
-                '{' => depth += 1,
-                '}' if depth == 0 => {
-                    found.push(&text[start..at]);
-                    return found;
-                }
-                '}' => depth -= 1,
-                ',' if depth == 0 => {
-                    found.push(&text[start..at]);
-                    start = at + 1;
-                }
-                _ => {}
-            }
-        }
-        found.push(&text[start..]);
-        found
-    }
     let code: String = source
         .lines()
         .take_while(|line| *line != "mod tests {")
@@ -368,12 +577,17 @@ fn parts_named(source: &str) -> Vec<String> {
         if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
             continue; // another crate's name ending in "crate"
         }
-        match after.strip_prefix('{') {
-            Some(group) => named.extend(entries(group).into_iter().map(ident)),
-            None => named.push(ident(after)),
+        let mut expr_parts = Vec::new();
+        for path in expand_crate_paths(after) {
+            let segs: Vec<&str> = path.split("::").collect();
+            if let Some(part) = canonical_part(&segs)
+                && !expr_parts.contains(&part)
+            {
+                expr_parts.push(part);
+            }
         }
+        named.extend(expr_parts);
     }
-    named.retain(|name| !name.is_empty());
     named
 }
 
@@ -460,7 +674,7 @@ fn the_parts_of_the_engine_name_nothing_above_them() {
     let named: Vec<(String, Vec<String>)> = source_files(&root, &["rs"])
         .iter()
         .filter_map(|file| {
-            let part = engine_part(&relative(&root, file))?.to_string();
+            let part = engine_part(&relative(&root, file))?;
             let source = std::fs::read_to_string(file).ok()?;
             Some((part, parts_named(&source)))
         })
@@ -541,8 +755,8 @@ const FEED_AND_REPORT: [&str; 31] = [
 const NO_FEED_IN: [&str; 5] = [
     "crates/snob-cli/",
     "crates/snob-mcp/",
-    "crates/snob-engine/src/watch/",
-    "crates/snob-engine/src/automations/",
+    "crates/snob-engine/src/automation/watch/",
+    "crates/snob-engine/src/automation/automations/",
     ENGINE_SRC,
 ];
 
@@ -625,11 +839,11 @@ fn the_feed_and_the_report_are_the_apps_alone() {
 #[test]
 fn the_feed_is_kept_out_of_the_engine_but_the_section_and_its_browser() {
     for kept in [
-        "crates/snob-engine/src/posts/mod.rs",
-        "crates/snob-engine/src/engine/walk.rs",
-        "crates/snob-engine/src/app.rs",
-        "crates/snob-engine/src/watch/tick.rs",
-        "crates/snob-engine/src/automations/read.rs",
+        "crates/snob-engine/src/actions/posts/mod.rs",
+        "crates/snob-engine/src/actions/lists/walk.rs",
+        "crates/snob-engine/src/runtime/app.rs",
+        "crates/snob-engine/src/automation/watch/tick.rs",
+        "crates/snob-engine/src/automation/automations/read.rs",
         "crates/snob-cli/src/commands/post.rs",
         "crates/snob-mcp/src/tools.rs",
     ] {
@@ -639,8 +853,8 @@ fn the_feed_is_kept_out_of_the_engine_but_the_section_and_its_browser() {
         "crates/snob-engine/src/reels/feed.rs",
         "crates/snob-engine/src/browser/headless/answer.rs",
         "apps/desktop/src/main.rs",
-        "crates/snob-ig/src/web.rs",
-        "crates/snob-fake-ig/src/clips.rs",
+        "crates/snob-ig/src/web/reels.rs",
+        "testing/fake-ig/src/clips.rs",
     ] {
         assert!(!kept_from_the_feed(free), "{free}");
     }
@@ -767,33 +981,50 @@ let n = cross::counts(a, b);
 #[test]
 fn a_part_of_the_engine_that_names_up_is_caught() {
     assert_eq!(
-        engine_part("crates/snob-engine/src/system/power/qos.rs"),
-        Some("system")
+        engine_part("crates/snob-engine/src/platform/system/power/qos.rs").as_deref(),
+        Some("platform::system")
     );
     assert_eq!(
-        engine_part("crates/snob-engine/src/profile.rs"),
-        Some("profile")
+        engine_part("crates/snob-engine/src/actions/profile.rs").as_deref(),
+        Some("actions::profile")
+    );
+    assert_eq!(
+        engine_part("crates/snob-engine/src/actions/writes/like.rs").as_deref(),
+        Some("actions::writes::like")
+    );
+    assert_eq!(
+        engine_part("crates/snob-engine/src/store/db/accounts.rs").as_deref(),
+        Some("store")
     );
     assert_eq!(engine_part("crates/snob-engine/src/lib.rs"), None);
     assert_eq!(engine_part("crates/snob-cli/src/main.rs"), None);
 
     let source = "\
-//! Says `crate::app` in a comment.
-use crate::{host, system::pipe};
-use crate::{
-    // crate::watch
+//! Says `crate::runtime::app` in a comment.
+use crate::{runtime::host, platform::system::pipe};
+use crate::platform::{
+    // crate::automation::watch
     files::{keep, Kept},
     ffmpeg,
 };
-fn f() { crate::system::env::flag(\"X\"); snob_crate::app::x(); }
-    // crate::watch
+use crate::actions::writes::{self, like::Heart};
+fn f() { crate::platform::system::env::flag(\"X\"); snob_crate::runtime::app::x(); }
+    // crate::automation::watch
 mod tests {
-    use crate::automations;
+    use crate::automation::automations;
 }
 ";
     assert_eq!(
         parts_named(source),
-        ["host", "system", "files", "ffmpeg", "system"]
+        [
+            "runtime::host",
+            "platform::system",
+            "platform::files",
+            "platform::ffmpeg",
+            "actions::writes",
+            "actions::writes::like",
+            "platform::system"
+        ]
     );
 
     let of = |part: &str, names: &[&str]| {
@@ -804,34 +1035,39 @@ mod tests {
     };
     assert!(
         engine_broken(&[
-            of("system", &["host", "system"]),
-            of("browser", &["system", "sentences"]),
-            of("automations", &["watch", "engine"]),
-            of("posts", &["media", "engine"]),
+            of("platform::system", &["runtime::host", "platform::system"]),
+            of("browser", &["platform::system", "runtime::sentences"]),
+            of(
+                "automation::automations",
+                &["automation::watch", "actions::lists"]
+            ),
+            of("actions::posts", &["actions::media", "actions::lists"]),
         ])
         .is_empty()
     );
     assert_eq!(
         engine_broken(&[
-            of("system", &["app"]),
-            of("engine", &["watch"]),
-            of("media", &["posts"]),
-            of("sentences", &["posts"]),
-            of("browser", &["sentences"]),
-            of("exit", &["app"]),
-            of("app", &["watch"]),
-            of("watch", &["automations"]),
+            of("platform::system", &["runtime::app"]),
+            of("actions::lists", &["automation::watch"]),
+            of("actions::media", &["actions::posts"]),
+            of("runtime::sentences", &["actions::posts"]),
+            of("browser", &["runtime::sentences"]),
+            of("runtime::exit", &["runtime::app"]),
+            of("runtime::app", &["automation::watch"]),
+            of("automation::watch", &["automation::automations"]),
+            of("store", &["runtime::host"]),
         ]),
         [
-            "app names crate::watch, which is not its to name",
-            "browser reaches crate::posts through what it names, which it stands under",
-            "engine names crate::watch, which is not its to name",
-            "engine names crate::watch, which it stands under",
-            "exit names crate::app, which it stands under",
-            "media names crate::posts, which it stands under",
-            "sentences names crate::posts, which it stands under",
-            "system names crate::app, which it stands under",
-            "watch names crate::automations, which is not its to name",
+            "actions::lists names crate::automation::watch, which is not its to name",
+            "actions::lists names crate::automation::watch, which it stands under",
+            "actions::media names crate::actions::posts, which it stands under",
+            "automation::watch names crate::automation::automations, which is not its to name",
+            "browser reaches crate::actions::posts through what it names, which it stands under",
+            "platform::system names crate::runtime::app, which it stands under",
+            "runtime::app names crate::automation::watch, which is not its to name",
+            "runtime::exit names crate::runtime::app, which it stands under",
+            "runtime::sentences names crate::actions::posts, which it stands under",
+            "store names crate::runtime::host, which it stands under",
         ]
     );
 }
@@ -913,8 +1149,20 @@ fn a_dependency_that_points_up_is_caught() {
         (
             clean().0,
             clean().1,
-            of(&["snob-store"], &[]),
-            "snob-ig depends on snob-store",
+            of(&["snob-engine"], &[]),
+            "snob-ig depends on snob-engine",
+        ),
+        (
+            clean().0,
+            clean().1,
+            of(&["rusqlite"], &[]),
+            "snob-ig depends on rusqlite",
+        ),
+        (
+            clean().0,
+            clean().1,
+            of(&["keyring-core"], &[]),
+            "snob-ig depends on keyring-core",
         ),
     ] {
         let broken = broken(&engine, &mcp, &ig);

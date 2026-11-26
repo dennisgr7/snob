@@ -261,7 +261,7 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
         1
     );
     assert_eq!(
-        misplaced_calls("crates/snob-engine/src/watch/tick.rs", planted).len(),
+        misplaced_calls("crates/snob-engine/src/automation/watch/tick.rs", planted).len(),
         1
     );
     assert_eq!(
@@ -324,18 +324,18 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
     }
     let by_path = "        Pacer::clear_for_the_person(&self.pacer).await?;\n";
     assert_eq!(
-        misplaced_calls("crates/snob-engine/src/watch/tick.rs", by_path).len(),
+        misplaced_calls("crates/snob-engine/src/automation/watch/tick.rs", by_path).len(),
         1
     );
     let saved = "        client.pacer().clear_for_the_person().await?;\n";
     assert!(misplaced_calls("crates/snob-engine/src/reels/save.rs", saved).is_empty());
     assert_eq!(
-        misplaced_calls("crates/snob-engine/src/posts/save.rs", saved).len(),
+        misplaced_calls("crates/snob-engine/src/actions/posts/save.rs", saved).len(),
         1,
         "a post's save is no reel's"
     );
     let said = "    /// paid as the person's pace (`Pacer::clear_for_the_person`).\n";
-    assert!(misplaced_calls("crates/snob-ig/src/web.rs", said).is_empty());
+    assert!(misplaced_calls("crates/snob-ig/src/web/reels.rs", said).is_empty());
 
     let one_arm = r#"
     async fn paid(&self, ask: Ask) -> Result<(), IgError> {

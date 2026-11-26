@@ -16,8 +16,10 @@
 //!   client that takes MCP Tasks gets a task for it (`tasks.rs`).
 
 // What the server reads of the engine, by the names it has always used.
-use snob_engine::system::{exe, random};
-use snob_engine::{exit, jobs, posts, sentences};
+use snob_engine::actions::posts;
+use snob_engine::automation::jobs;
+use snob_engine::platform::system::{exe, random};
+use snob_engine::runtime::{exit, sentences};
 
 pub(crate) mod answer;
 pub mod args;
@@ -50,7 +52,7 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceError, ServiceExt};
 use serde_json::{Value, json};
-use snob_ig::pace::CancelToken;
+use snob_engine::runtime::pace::CancelToken;
 
 use crate::args::{ConfirmInChat, ConfirmedVia};
 use crate::exit::ExitCode;
@@ -128,13 +130,17 @@ impl Waits {
 pub fn longest_call(max_wait: Duration) -> Duration {
     let job = Duration::from_secs(tools::MOST_WAIT_SECONDS) + crate::jobs::SUPERVISOR_WITHIN;
     let asked = ANSWER_WITHIN + max_wait.max(job);
-    let rest = Duration::from_millis(snob_ig::pace::SITTING_PAUSE_MS.1);
+    let rest = Duration::from_millis(snob_engine::runtime::pace::SITTING_PAUSE_MS.1);
     let profile = max_wait + rest;
     let steps = u64::from(crate::posts::MOST_COMMENT_PAGES - 1)
         + u64::try_from(crate::posts::MOST_THREADS).unwrap_or(u64::MAX);
     let post = max_wait
         + rest
-        + Duration::from_millis(snob_ig::pace::COMMENT_STEP_MS.1.saturating_mul(steps));
+        + Duration::from_millis(
+            snob_engine::runtime::pace::COMMENT_STEP_MS
+                .1
+                .saturating_mul(steps),
+        );
     asked.max(profile).max(post) + child::GRACE + Duration::from_secs(30)
 }
 
@@ -285,7 +291,7 @@ impl Server {
             in_chat,
             writes_a_day: settings
                 .writes_a_day
-                .unwrap_or(snob_store::store::mcp_acts::WRITES_A_DAY),
+                .unwrap_or(snob_engine::runtime::mcp_acts::WRITES_A_DAY),
             waits: Waits::given(settings.max_wait),
             sealer: Arc::new(seal::Sealer::new()?),
             in_flight: Arc::new(InFlight::default()),

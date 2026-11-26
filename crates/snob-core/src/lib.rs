@@ -3,7 +3,8 @@
 //!
 //! **No I/O.** Nothing here opens a database, makes a request, reads a file or
 //! names a directory; [`clock`] is the single exception. That is what lets
-//! `snob-ig` build without SQLite, the keyring backends or a TOML parser.
+//! `snob-ig` build without SQLite, the keyring backends or (by default) a TOML
+//! parser.
 //!
 //! An account is identified by its numeric `pk`, never by its username.
 
@@ -25,7 +26,7 @@ pub use clock::{Epoch, EpochMs};
 /// **No `Deref`, no `From<Pk> for u64` and no arithmetic, on purpose**: an id
 /// that can be added to a count is an alias. [`Pk::get`] is the one way out.
 /// No `ToSql`/`FromSql` either (this crate must not compile SQLite): the
-/// database goes through `snob_store::store::pk_to_sql` / `pk_from_sql`.
+/// database goes through `snob_engine::store::db::pk_to_sql` / `pk_from_sql`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]

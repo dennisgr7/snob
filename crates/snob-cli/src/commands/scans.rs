@@ -2,7 +2,7 @@
 //! newest pair of whole captures of one moment, its five counts with the
 //! account's own writes standing, and what moved since the scan before.
 //!
-//! **Sends nothing and writes nothing** (`snob_engine::history::scans`), so
+//! **Sends nothing and writes nothing** (`snob_engine::actions::history::scans`), so
 //! it builds no `App` and answers in a cooldown too. What moved is between
 //! two scans, never a scan and a list read alone.
 
@@ -10,9 +10,9 @@ use anyhow::Result;
 use serde_json::Value as Json;
 use snob_core::model::scans;
 use snob_core::watch::ListDiff;
-use snob_engine::exit::ExitCode;
-use snob_engine::history::{self, Read, StoredScan};
-use snob_store::paths::AccountPaths;
+use snob_engine::actions::history::{self, Read, StoredScan};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AccountPaths;
 
 use crate::cli::{Format, ScansArgs};
 use crate::output::grid::{Grid, Value};
@@ -164,8 +164,8 @@ mod tests {
     use super::*;
     use snob_core::model::{ListKind, User};
     use snob_core::{Epoch, Pk};
-    use snob_engine::engine::cross::Counts;
-    use snob_engine::history::{Listed, Snapshot};
+    use snob_engine::actions::history::{Listed, Snapshot};
+    use snob_engine::actions::lists::cross::Counts;
 
     fn people(pks: &[u64]) -> Vec<User> {
         pks.iter()

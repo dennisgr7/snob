@@ -1058,7 +1058,7 @@ fn by_hand() -> Automation {
 /// What a monitor's run found, as the engine keeps it: two came and one
 /// went of 120 followers, and the 98 followed did not change.
 fn found_lists() -> String {
-    use snob_engine::automations::said::{ListSaid, Said};
+    use snob_engine::automation::automations::said::{ListSaid, Said};
     let names = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect();
     let said = Said::Tick {
         account: Some("me".to_string()),

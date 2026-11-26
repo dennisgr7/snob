@@ -6,7 +6,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Window, div, px};
 use snob_core::Epoch;
-use snob_engine::login::Failure;
+use snob_engine::runtime::login::Failure;
 
 use super::frame::clock;
 use super::look::{Look, sp};

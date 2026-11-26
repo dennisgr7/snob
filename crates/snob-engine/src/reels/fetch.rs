@@ -31,7 +31,7 @@ use snob_ig::model::dash::{self, Representation, Track};
 use snob_ig::shortcode::MediaPk;
 
 use super::reel::Reel;
-use crate::posts::MAX_POST_BYTES;
+use crate::actions::posts::MAX_POST_BYTES;
 
 /// How long a changed decode size holds before the tracks are chosen again
 /// (the spec's D.2.14).
@@ -239,7 +239,7 @@ impl Fetcher {
             return Ok(path);
         }
         client.pacer().clear_for_the_person().await?;
-        let mut part = crate::files::Replacing::open(&path)?;
+        let mut part = crate::platform::files::Replacing::open(&path)?;
         self.cdn
             .download_to(&track.url, MAX_POST_BYTES, part.file())
             .await?;

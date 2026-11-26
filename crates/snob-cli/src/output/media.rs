@@ -5,11 +5,12 @@ use std::path::Path;
 
 use anyhow::Result;
 use comfy_table::{ContentArrangement, Table, presets};
-use snob_engine::exit::ExitCode;
-use snob_engine::media::{
-    Saved, Story, Videos, bytes_of, download_many, save_story, save_story_to,
+use snob_engine::actions::media::{
+    self, Saved, Story, Videos, bytes_of, download_many, save_story, save_story_to,
 };
-use snob_ig::client::IgClient;
+use snob_engine::platform::files;
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::ig::IgClient;
 
 use crate::cli::{DownloadSelection, Format};
 use crate::output::{self, Presentation, Rendered};
@@ -111,9 +112,9 @@ pub(crate) async fn download_selected(
     no_such: impl Fn(usize) -> anyhow::Error,
 ) -> Result<ExitCode> {
     let numbers = numbers_of(selection, items.len(), &no_such)?;
-    let to_stdout = destination.is_some_and(snob_engine::files::is_stdout);
+    let to_stdout = destination.is_some_and(files::is_stdout);
     if to_stdout {
-        snob_engine::files::one_file_to_stdout(numbers.len())?;
+        files::one_file_to_stdout(numbers.len())?;
     }
     let [number] = numbers[..] else {
         return download_many(
@@ -135,7 +136,7 @@ pub(crate) async fn download_selected(
         // `-o -`: the file itself, and nothing said about where it went.
         Some(_) if to_stdout => {
             let bytes = bytes_of(&client, story).await?;
-            snob_engine::files::write_bytes(&bytes, None)?;
+            files::write_bytes(&bytes, None)?;
         }
         // A directory that is there already: the file goes into it under the
         // listing's name, as several would.
@@ -162,9 +163,9 @@ pub(crate) async fn download_selected(
 
 /// `-d --json`: the items `selection` names saved into `destination`, a
 /// directory (the working one when none is given), each under a name made of
-/// what it is ([`snob_engine::media::stable_stem`], so it keeps it when the
+/// what it is ([`snob_engine::actions::media::stable_stem`], so it keeps it when the
 /// tray changes), and what became of each printed as one document: `about`
-/// first, then what [`snob_engine::media::save_telling`] says.
+/// first, then what [`snob_engine::actions::media::save_telling`] says.
 pub(crate) struct Telling<'a> {
     pub about: serde_json::Map<String, serde_json::Value>,
     pub username: &'a str,
@@ -173,7 +174,7 @@ pub(crate) struct Telling<'a> {
     pub items: &'a [Story],
     pub selection: DownloadSelection,
     pub destination: Option<&'a Path>,
-    pub bounds: snob_engine::media::Bounds,
+    pub bounds: media::Bounds,
     /// What a video is saved as: a highlight's always the app's file.
     pub videos: &'a Videos,
 }
@@ -184,7 +185,7 @@ impl Telling<'_> {
         client: &IgClient,
         no_such: impl Fn(usize) -> anyhow::Error,
     ) -> Result<ExitCode> {
-        use snob_engine::media::{save_telling, told_files};
+        use media::{save_telling, told_files};
 
         let numbers = numbers_of(self.selection, self.items.len(), no_such)?;
         let files = told_files(self.username, self.kind, self.items, &numbers, self.videos);
@@ -198,7 +199,7 @@ impl Telling<'_> {
             serde_json::to_string_pretty(&serde_json::Value::Object(document))?
         );
         if failed > 0 {
-            return Err(snob_engine::exit::ExitError::new(
+            return Err(ExitError::new(
                 ExitCode::Error,
                 format!("{failed} of {total} files could not be downloaded"),
             )

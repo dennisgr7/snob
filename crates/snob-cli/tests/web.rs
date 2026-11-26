@@ -12,10 +12,12 @@ use std::sync::Arc;
 
 use snob_core::Pk;
 use snob_core::session::{Session, SessionOrigin};
-use snob_ig::allowlist::Operation;
-use snob_ig::client::page::{Page, PageRequest};
-use snob_ig::page_values::PageValues;
-use snob_ig::web::{Ask, Call, Told};
+use snob_engine::fixtures;
+use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::ig::allowlist::Operation;
+use snob_engine::runtime::ig::client::page::{Page, PageRequest};
+use snob_engine::runtime::ig::page_values::PageValues;
+use snob_engine::runtime::ig::web::{Ask, Call, Told};
 use wiremock::MockServer;
 
 mod common;
@@ -129,7 +131,7 @@ async fn the_audit_flags_a_retired_read_and_a_call_the_allowlist_refuses() {
     let server = world.serve_web().await;
     let tab = TestTab::new(&world, &session());
     let get = |path: &str| PageRequest {
-        method: snob_ig::client::page::Method::Get,
+        method: snob_engine::runtime::ig::client::page::Method::Get,
         url: format!("{}{path}", server.uri()),
         headers: Vec::new(),
         referrer: format!("{}/", server.uri()),
@@ -230,7 +232,7 @@ async fn a_later_list_page_carries_the_claim_the_apps_claim_call_was_handed() {
         .friendships_page(
             Pk::new(ig::SOMEONE),
             "someone",
-            snob_ig::client::Direction::Followers,
+            snob_engine::runtime::ig::client::Direction::Followers,
             12,
             None,
         )
@@ -242,7 +244,7 @@ async fn a_later_list_page_carries_the_claim_the_apps_claim_call_was_handed() {
         .friendships_page(
             Pk::new(ig::SOMEONE),
             "someone",
-            snob_ig::client::Direction::Followers,
+            snob_engine::runtime::ig::client::Direction::Followers,
             12,
             Some(&cursor),
         )
@@ -257,14 +259,17 @@ fn client_as(
     server: &MockServer,
     world: &World,
     stored: Option<&str>,
-) -> snob_ig::client::IgClient {
+) -> snob_engine::runtime::ig::IgClient {
     let mut session = session();
     session.username = stored.map(str::to_string);
     let tab = Arc::new(TestTab::new(world, &session));
-    snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
-        .unwrap()
-        .with_base_url(url::Url::parse(&server.uri()).unwrap())
-        .with_page(tab)
+    snob_engine::runtime::ig::IgClient::new(
+        session,
+        snob_engine::runtime::ig::pace::Pacer::unlimited(),
+    )
+    .unwrap()
+    .with_base_url(url::Url::parse(&server.uri()).unwrap())
+    .with_page(tab)
 }
 
 /// `whoami` reads the account off the tab's document, and spends nothing.
@@ -305,11 +310,14 @@ async fn a_logged_out_document_is_an_expired_session() {
     let client = client_as(&server, &world, Some("me"));
     let error = client.validate().await.unwrap_err();
     assert!(
-        matches!(error, snob_ig::error::IgError::SessionExpired),
+        matches!(
+            error,
+            snob_engine::runtime::ig::error::IgError::SessionExpired
+        ),
         "{error:?}"
     );
-    let code = snob_engine::exit::from_ig_error(&error);
-    assert_eq!(snob_engine::exit::code(code), 3);
+    let code = snob_engine::runtime::exit::from_ig_error(&error);
+    assert_eq!(snob_engine::runtime::exit::code(code), 3);
     assert_eq!(common::requests(&server).await, 0, "nothing was sent");
 }
 
@@ -324,7 +332,10 @@ async fn a_logged_out_document_looks_up_no_name() {
     let client = client_as(&server, &world, Some("me"));
     let error = client.profile_named("someone", None).await.unwrap_err();
     assert!(
-        matches!(error, snob_ig::error::IgError::SessionExpired),
+        matches!(
+            error,
+            snob_engine::runtime::ig::error::IgError::SessionExpired
+        ),
         "{error:?}"
     );
     assert_eq!(common::requests(&server).await, 0, "nothing was sent");
@@ -340,9 +351,9 @@ async fn the_own_account_is_named_from_the_document_when_the_session_is_not() {
     let app = common::app_web(
         &server,
         &world,
-        common::open_db(tmp.path()),
+        &common::db_path(tmp.path()),
         Arc::new(snob_core::budget::UnlimitedRateBudget),
-        snob_engine::app::Viewer {
+        Viewer {
             pk: common::ME,
             username: None,
         },
@@ -356,13 +367,13 @@ async fn the_own_account_is_named_from_the_document_when_the_session_is_not() {
 
 /// An `App` asking through a new tab on `world`, over the database under
 /// `root`: what a second run on the same machine is.
-fn app_on(server: &MockServer, world: &World, root: &std::path::Path) -> snob_engine::app::App {
+fn app_on(server: &MockServer, world: &World, root: &std::path::Path) -> App {
     common::app_web(
         server,
         world,
-        common::open_db(root),
+        &common::db_path(root),
         Arc::new(snob_core::budget::UnlimitedRateBudget),
-        snob_engine::app::Viewer {
+        Viewer {
             pk: common::ME,
             username: Some("me".into()),
         },
@@ -378,8 +389,8 @@ async fn sent_since(server: &MockServer, since: usize) -> Vec<String> {
         .collect()
 }
 
-fn query_for(target: &str) -> snob_engine::engine::ListQuery {
-    snob_engine::engine::ListQuery::from(&common::args_for(target))
+fn query_for(target: &str) -> snob_engine::actions::lists::ListQuery {
+    snob_engine::actions::lists::ListQuery::from(&common::args_for(target))
 }
 
 /// A list read from the browser says how each row stands as `show_many`
@@ -388,7 +399,7 @@ fn query_for(target: &str) -> snob_engine::engine::ListQuery {
 #[tokio::test]
 async fn a_list_row_stands_as_show_many_said_and_storage_keeps_it() {
     use snob_core::model::{ListKind, User};
-    use snob_store::store::own_writes::{self, Verb};
+    use snob_engine::fixtures::OwnWriteVerb;
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -403,7 +414,7 @@ async fn a_list_row_stands_as_show_many_said_and_storage_keeps_it() {
 
     let mut app = app_on(&server, &world, tmp.path());
     let (walked, _) =
-        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+        snob_engine::actions::lists::list(&mut app, &query_for("someone"), ListKind::Followers)
             .await
             .unwrap();
     for (pk, follows, requested) in stood(&walked) {
@@ -418,20 +429,21 @@ async fn a_list_row_stands_as_show_many_said_and_storage_keeps_it() {
 
     let mut offline = common::args_for("someone");
     offline.walk.offline = true;
-    let offline = snob_engine::engine::ListQuery::from(&offline);
+    let offline = snob_engine::actions::lists::ListQuery::from(&offline);
     let mut app = app_on(&server, &world, tmp.path());
-    let (stored, outcome) = snob_engine::engine::list(&mut app, &offline, ListKind::Followers)
-        .await
-        .unwrap();
+    let (stored, outcome) =
+        snob_engine::actions::lists::list(&mut app, &offline, ListKind::Followers)
+            .await
+            .unwrap();
     assert!(outcome.is_stored());
     assert_eq!(stood(&stored), stood(&walked), "as the walk said it");
 
     let later = snob_core::clock::now() + std::time::Duration::from_secs(60);
-    let db = common::open_db(tmp.path());
-    own_writes::record(db.conn(), one_followed.pk, Verb::Unfollow, later).unwrap();
-    own_writes::record(db.conn(), one_not.pk, Verb::Follow, later).unwrap();
+    let db = common::db_path(tmp.path());
+    fixtures::record_own_write_at(&db, one_followed.pk, OwnWriteVerb::Unfollow, later).unwrap();
+    fixtures::record_own_write_at(&db, one_not.pk, OwnWriteVerb::Follow, later).unwrap();
     let mut app = app_on(&server, &world, tmp.path());
-    let (served, _) = snob_engine::engine::list(&mut app, &offline, ListKind::Followers)
+    let (served, _) = snob_engine::actions::lists::list(&mut app, &offline, ListKind::Followers)
         .await
         .unwrap();
     let of = |pk: Pk| served.iter().find(|u| u.pk == pk).unwrap();
@@ -458,7 +470,7 @@ async fn a_private_account_is_refused_before_its_lists_are_walked() {
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
-    let error = snob_engine::engine::target::resolve(&mut app, &query_for("ghost"))
+    let error = snob_engine::actions::lists::target::resolve(&mut app, &query_for("ghost"))
         .await
         .unwrap_err();
     assert!(
@@ -469,7 +481,7 @@ async fn a_private_account_is_refused_before_its_lists_are_walked() {
     );
 
     world.person(ig::ME, |me| me.requested.push(ig::GHOST));
-    let error = snob_engine::engine::target::resolve(&mut app, &query_for("ghost"))
+    let error = snob_engine::actions::lists::target::resolve(&mut app, &query_for("ghost"))
         .await
         .unwrap_err();
     assert!(
@@ -493,11 +505,11 @@ async fn the_own_profile_is_read_by_the_sessions_pk() {
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
     for (target, typed) in [(None, "me"), (Some("ME"), "ME"), (Some("@me"), "@me")] {
-        let known = snob_engine::engine::target::known_pk_of(&app, target, typed).unwrap();
+        let known = snob_engine::actions::lists::target::known_pk_of(&app, target, typed).unwrap();
         assert_eq!(known, Some(common::ME), "{target:?}");
     }
     assert_eq!(
-        snob_engine::engine::target::known_pk(&app, "someone").unwrap(),
+        snob_engine::actions::lists::target::known_pk(&app, "someone").unwrap(),
         None
     );
 
@@ -532,7 +544,7 @@ async fn a_name_is_looked_up_once_and_its_profile_read_by_pk_after() {
     let tmp = tempfile::tempdir().unwrap();
 
     let mut app = app_on(&server, &world, tmp.path());
-    snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+    snob_engine::actions::lists::list(&mut app, &query_for("someone"), ListKind::Followers)
         .await
         .unwrap();
     assert_eq!(
@@ -556,7 +568,7 @@ async fn a_name_is_looked_up_once_and_its_profile_read_by_pk_after() {
 
     let since = common::requests(&server).await;
     let mut app = app_on(&server, &world, tmp.path());
-    snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+    snob_engine::actions::lists::list(&mut app, &query_for("someone"), ListKind::Followers)
         .await
         .unwrap();
     assert_eq!(sent_since(&server, since).await, ["/api/graphql"; 4]);
@@ -570,8 +582,8 @@ async fn a_name_is_looked_up_once_and_its_profile_read_by_pk_after() {
 /// counters; the session is checked for nothing.
 #[tokio::test]
 async fn watch_check_reads_each_account_by_its_profile() {
-    use snob_engine::watch::check::{CheckReport, Verdict, What, with_a_session};
-    use snob_engine::watch::{Consent, Watched};
+    use snob_engine::automation::watch::check::{CheckReport, Verdict, What, with_a_session};
+    use snob_engine::automation::watch::{Consent, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -614,8 +626,8 @@ async fn watch_check_reads_each_account_by_its_profile() {
 /// database that has never walked it.
 #[tokio::test]
 async fn watch_check_reads_the_own_account_as_its_profile_opens() {
-    use snob_engine::watch::Watched;
-    use snob_engine::watch::check::{CheckReport, What, with_a_session};
+    use snob_engine::automation::watch::Watched;
+    use snob_engine::automation::watch::check::{CheckReport, What, with_a_session};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -684,7 +696,7 @@ async fn the_profile_query_copies_the_apps_variables_once_it_has_seen_them() {
 /// the first run learned, which cost the route definitions besides.
 #[tokio::test]
 async fn watch_once_on_a_known_third_party_costs_its_profile() {
-    use snob_engine::watch::{self, Consent, Watched};
+    use snob_engine::automation::watch::{self, Consent, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -743,9 +755,9 @@ async fn the_own_followers_poll_the_hover_card_and_record_its_count() {
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
-    let (users, _) = snob_engine::engine::list(
+    let (users, _) = snob_engine::actions::lists::list(
         &mut app,
-        &snob_engine::engine::ListQuery::from(&common::args()),
+        &snob_engine::actions::lists::ListQuery::from(&common::args()),
         ListKind::Followers,
     )
     .await
@@ -765,10 +777,11 @@ async fn the_own_followers_poll_the_hover_card_and_record_its_count() {
         relay_since(&server, 0).await,
         [Operation::HoverCard.friendly_name()]
     );
-    let own = snob_store::store::accounts::find(app.db().conn(), common::ME)
+    let own = app
+        .account_counters(common::ME)
         .unwrap()
         .expect("the own account is stored");
-    assert_eq!(own.counter(ListKind::Followers), Some(11));
+    assert_eq!(own.0, Some(11));
     assert!(world.audit(&server, &[]).await.is_empty());
 }
 
@@ -784,9 +797,9 @@ async fn unfollowers_polls_the_counters_once_per_list() {
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
-    let query = snob_engine::engine::ListQuery::from(&common::args());
+    let query = snob_engine::actions::lists::ListQuery::from(&common::args());
     for kind in [ListKind::Followers, ListKind::Following] {
-        snob_engine::engine::list(&mut app, &query, kind)
+        snob_engine::actions::lists::list(&mut app, &query, kind)
             .await
             .unwrap();
     }
@@ -810,21 +823,22 @@ async fn a_third_partys_counters_come_with_its_profile() {
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
-    snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Following)
+    snob_engine::actions::lists::list(&mut app, &query_for("someone"), ListKind::Following)
         .await
         .unwrap();
     assert_eq!(relay_since(&server, 0).await, OPENED);
-    let someone = snob_store::store::accounts::find(app.db().conn(), Pk::new(ig::SOMEONE))
+    let someone = app
+        .account_counters(Pk::new(ig::SOMEONE))
         .unwrap()
         .expect("someone is stored");
-    assert_eq!(someone.counter(ListKind::Following), Some(11));
+    assert_eq!(someone.1, Some(11));
 }
 
 /// A run of the monitor on the own account that finds nothing moved costs
 /// one request: the hover card.
 #[tokio::test]
 async fn watch_once_on_the_own_account_costs_one_request() {
-    use snob_engine::watch::{self, Watched};
+    use snob_engine::automation::watch::{self, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -850,7 +864,7 @@ async fn watch_once_on_the_own_account_costs_one_request() {
 /// earlier one are not reused (`Pacer::begin_action`, `App::resolved_target`).
 #[tokio::test]
 async fn every_tick_on_one_app_reads_the_counters_anew() {
-    use snob_engine::watch::{self, Watched};
+    use snob_engine::automation::watch::{self, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -879,9 +893,7 @@ async fn every_tick_on_one_app_reads_the_counters_anew() {
 /// moves, and the next run tries again.
 #[tokio::test]
 async fn a_page_not_ready_ends_the_tick_and_the_next_one_tries_again() {
-    use snob_core::budget::RateBudget;
-    use snob_engine::watch::{self, Watched};
-    use snob_store::store::watch::all_marks;
+    use snob_engine::automation::watch::{self, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -891,9 +903,9 @@ async fn a_page_not_ready_ends_the_tick_and_the_next_one_tries_again() {
         common::app_web(
             &server,
             world,
-            snob_store::store::Store::open(&paths).unwrap(),
+            &paths.db_file(),
             budget.clone(),
-            snob_engine::app::Viewer {
+            Viewer {
                 pk: common::ME,
                 username: Some("me".into()),
             },
@@ -903,7 +915,7 @@ async fn a_page_not_ready_ends_the_tick_and_the_next_one_tries_again() {
     let mut app = app_of(&world);
     let first = watch::tick(&mut app, &watched).await.unwrap();
     watch::commit(&mut app, &first, None).unwrap();
-    let marks = all_marks(app.db().conn()).unwrap();
+    let marks = fixtures::all_watch_marks(&app).unwrap();
     assert_eq!(marks.len(), 2, "{marks:?}");
 
     world.app_calls_missing(true);
@@ -911,14 +923,14 @@ async fn a_page_not_ready_ends_the_tick_and_the_next_one_tries_again() {
     let mut app = app_of(&world);
     let error = watch::tick(&mut app, &watched).await.unwrap_err();
     assert_eq!(
-        snob_engine::exit::code(snob_engine::exit::exit_code_for(&error)),
+        snob_engine::runtime::exit::code(snob_engine::runtime::exit::exit_code_for(&error)),
         1,
         "{error:#}"
     );
     assert!(error.to_string().contains("nothing was sent"), "{error:#}");
     assert!(sent_since(&server, since).await.is_empty());
     assert_eq!(budget.cooldown().unwrap(), None);
-    assert_eq!(all_marks(app.db().conn()).unwrap(), marks);
+    assert_eq!(fixtures::all_watch_marks(&app).unwrap(), marks);
 
     world.app_calls_missing(false);
     let mut app = app_of(&world);
@@ -929,7 +941,7 @@ async fn a_page_not_ready_ends_the_tick_and_the_next_one_tries_again() {
 /// A tab served a logged-out document ends the run as an expired session.
 #[tokio::test]
 async fn a_logged_out_document_ends_the_tick_with_exit_3() {
-    use snob_engine::watch::{self, Watched};
+    use snob_engine::automation::watch::{self, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -938,7 +950,7 @@ async fn a_logged_out_document_ends_the_tick_with_exit_3() {
     let mut app = app_on(&server, &world, tmp.path());
     let error = watch::tick(&mut app, &Watched::own()).await.unwrap_err();
     assert_eq!(
-        snob_engine::exit::code(snob_engine::exit::exit_code_for(&error)),
+        snob_engine::runtime::exit::code(snob_engine::runtime::exit::exit_code_for(&error)),
         3,
         "{error:#}"
     );
@@ -960,7 +972,7 @@ async fn a_list_of_thirty_walks_in_three_pages_of_twelve() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
     let (users, _) =
-        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+        snob_engine::actions::lists::list(&mut app, &query_for("someone"), ListKind::Followers)
             .await
             .unwrap();
     assert_eq!(users.len(), 30);
@@ -998,9 +1010,9 @@ async fn a_list_of_thirty_walks_in_three_pages_of_twelve() {
 
     // Three pages, as the walk above asked for them: the navigation, and
     // each page with its `show_many`.
-    assert_eq!(snob_engine::engine::walk::pages_to_walk(30), 3);
+    assert_eq!(snob_engine::actions::lists::walk::pages_to_walk(30), 3);
     assert_eq!(
-        snob_engine::engine::walk::requests_to_walk(30, true),
+        snob_engine::actions::lists::walk::requests_to_walk(30, true),
         1 + 2 * 3
     );
     let cost = snob_cli::commands::common::rewalk_cost(
@@ -1051,8 +1063,8 @@ async fn the_default_avatar_is_told_in_a_list_walked_and_in_the_list_stored() {
         users.into_iter().map(|u| u.username).collect()
     };
 
-    let query = snob_engine::engine::ListQuery::from(&common::args());
-    let (walked, _) = snob_engine::engine::list(&mut app, &query, ListKind::Followers)
+    let query = snob_engine::actions::lists::ListQuery::from(&common::args());
+    let (walked, _) = snob_engine::actions::lists::list(&mut app, &query, ListKind::Followers)
         .await
         .unwrap();
     assert_eq!(walked.len(), 26);
@@ -1069,11 +1081,11 @@ async fn the_default_avatar_is_told_in_a_list_walked_and_in_the_list_stored() {
     assert!(!shown.iter().any(|u| u.username == "user29"));
     assert_eq!(names(only.apply(walked)), ["user29"]);
 
-    let stored = snob_engine::engine::ListQuery {
+    let stored = snob_engine::actions::lists::ListQuery {
         cache: true,
-        ..snob_engine::engine::ListQuery::from(&common::args())
+        ..snob_engine::actions::lists::ListQuery::from(&common::args())
     };
-    let (kept, outcome) = snob_engine::engine::list(&mut app, &stored, ListKind::Followers)
+    let (kept, outcome) = snob_engine::actions::lists::list(&mut app, &stored, ListKind::Followers)
         .await
         .unwrap();
     assert_eq!(outcome.requests, 0, "served from storage");
@@ -1095,16 +1107,16 @@ async fn a_list_served_with_repeats_is_truncated_and_exits_1() {
     world.repeat_every(Some(4));
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
-    let (_, outcome) = snob_engine::engine::list(
+    let (_, outcome) = snob_engine::actions::lists::list(
         &mut app,
-        &snob_engine::engine::ListQuery::from(&common::args()),
+        &snob_engine::actions::lists::ListQuery::from(&common::args()),
         ListKind::Followers,
     )
     .await
     .unwrap();
     assert_eq!(outcome.reason, StopReason::Truncated);
     assert_eq!(
-        snob_engine::exit::code(outcome.exit_code_for_a_printed_result()),
+        snob_engine::runtime::exit::code(outcome.exit_code_for_a_printed_result()),
         1
     );
 }
@@ -1203,7 +1215,7 @@ async fn queries_since(server: &MockServer, since: usize) -> Vec<String> {
 /// over the whole tray, and `reels_media` is never asked.
 #[tokio::test]
 async fn highlights_are_read_through_the_tray_and_highlights_queries() {
-    use snob_engine::highlights::{self, Fetched};
+    use snob_engine::actions::highlights::{self, Fetched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -1276,7 +1288,7 @@ async fn highlights_are_read_through_the_tray_and_highlights_queries() {
 /// a highlight deep in a long tray is still found, the window opening at it.
 #[tokio::test]
 async fn a_highlight_deep_in_its_tray_is_found_in_the_window_that_opens_at_it() {
-    use snob_engine::highlights::{self, Fetched};
+    use snob_engine::actions::highlights::{self, Fetched};
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| {
@@ -1396,7 +1408,7 @@ async fn stories_are_the_gallery_anywhere_in_the_tray_run() {
         )
     };
 
-    let stories = snob_engine::stories::named(app.client(), "user0", None)
+    let stories = snob_engine::actions::stories::named(app.client(), "user0", None)
         .await
         .unwrap();
     assert_eq!(stories.username, "user0");
@@ -1405,7 +1417,7 @@ async fn stories_are_the_gallery_anywhere_in_the_tray_run() {
 
     // The 4th of the run: the fake's window holds the 2nd to the 6th.
     let since = common::requests(&server).await;
-    let stories = snob_engine::stories::named(app.client(), "user3", None)
+    let stories = snob_engine::actions::stories::named(app.client(), "user3", None)
         .await
         .unwrap();
     assert_eq!(stories.username, "user3");
@@ -1417,7 +1429,7 @@ async fn stories_are_the_gallery_anywhere_in_the_tray_run() {
     );
 
     let since = common::requests(&server).await;
-    let stories = snob_engine::stories::named(app.client(), "someone", None)
+    let stories = snob_engine::actions::stories::named(app.client(), "someone", None)
         .await
         .unwrap();
     assert_eq!(stories.items.len(), 2);
@@ -1462,7 +1474,7 @@ async fn a_video_story_read_through_the_gallery_is_saved_from_its_best_tracks() 
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
 
-    let stories = snob_engine::stories::named(app.client(), "user0", None)
+    let stories = snob_engine::actions::stories::named(app.client(), "user0", None)
         .await
         .unwrap();
     let viewers = viewers_since(&server, 0).await;
@@ -1477,15 +1489,21 @@ async fn a_video_story_read_through_the_gallery_is_saved_from_its_best_tracks() 
     let dir = tmp.path().join("saved");
     std::fs::create_dir(&dir).unwrap();
     let ffmpeg = common::fake_ffmpeg(tmp.path(), false);
-    let videos = snob_engine::media::Videos::Best(Arc::new(
-        snob_engine::ffmpeg::Ffmpeg::find(Some(&ffmpeg)).unwrap(),
+    let videos = snob_engine::actions::media::Videos::Best(Arc::new(
+        snob_engine::platform::ffmpeg::Ffmpeg::find(Some(&ffmpeg)).unwrap(),
     ));
     let since = common::requests(&server).await;
-    let saved =
-        snob_engine::media::save_story(app.client(), "user0", &stories.items, 1, &dir, &videos)
-            .await
-            .unwrap();
-    let snob_engine::media::Saved::Now(saved) = saved else {
+    let saved = snob_engine::actions::media::save_story(
+        app.client(),
+        "user0",
+        &stories.items,
+        1,
+        &dir,
+        &videos,
+    )
+    .await
+    .unwrap();
+    let snob_engine::actions::media::Saved::Now(saved) = saved else {
         panic!("nothing was there before");
     };
     let fetched: Vec<String> = sent_since(&server, since)
@@ -1505,10 +1523,17 @@ async fn a_video_story_read_through_the_gallery_is_saved_from_its_best_tracks() 
     let plain = tmp.path().join("plain");
     std::fs::create_dir(&plain).unwrap();
     let since = common::requests(&server).await;
-    let compat = snob_engine::media::Videos::Compat { say_how: false };
-    snob_engine::media::save_story(app.client(), "user0", &stories.items, 1, &plain, &compat)
-        .await
-        .unwrap();
+    let compat = snob_engine::actions::media::Videos::Compat { say_how: false };
+    snob_engine::actions::media::save_story(
+        app.client(),
+        "user0",
+        &stories.items,
+        1,
+        &plain,
+        &compat,
+    )
+    .await
+    .unwrap();
     let fetched = sent_since(&server, since).await;
     assert_eq!(fetched.len(), 1, "{fetched:?}");
     assert!(!fetched[0].contains("-best-"), "{fetched:?}");
@@ -1537,7 +1562,7 @@ async fn a_seen_reel_is_left_out_of_the_gallery_and_read_on_its_own() {
     let flag =
         r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true"#;
 
-    let stories = snob_engine::stories::named(app.client(), "user3", None)
+    let stories = snob_engine::actions::stories::named(app.client(), "user3", None)
         .await
         .unwrap();
     assert_eq!(stories.items.len(), 1);
@@ -1553,7 +1578,7 @@ async fn a_seen_reel_is_left_out_of_the_gallery_and_read_on_its_own() {
     );
 
     let since = common::requests(&server).await;
-    let stories = snob_engine::stories::named(app.client(), "user0", None)
+    let stories = snob_engine::actions::stories::named(app.client(), "user0", None)
         .await
         .unwrap();
     assert_eq!(stories.items.len(), 1);
@@ -1688,7 +1713,7 @@ async fn pfp_without_a_full_size_address_takes_the_smaller_picture() {
 /// The `doc_id`s a run knows: none, so each write goes under its seed.
 struct Seeds;
 
-impl snob_ig::graphql::DocIds for Seeds {
+impl snob_engine::runtime::ig::graphql::DocIds for Seeds {
     fn get(&self, _: &str) -> Option<String> {
         None
     }
@@ -1764,8 +1789,8 @@ async fn a_follow_and_an_unfollow_go_out_in_the_apps_form() {
 /// not built and nothing is sent; with the profile loaded again, it goes.
 #[tokio::test]
 async fn a_write_is_built_only_on_the_profile_it_is_made_from() {
-    use snob_ig::client::page::PageError;
-    use snob_ig::graphql::{self, Mutation};
+    use snob_engine::runtime::ig::client::page::PageError;
+    use snob_engine::runtime::ig::graphql::{self, Mutation};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -1819,7 +1844,10 @@ async fn a_write_from_a_logged_out_document_is_not_asked() {
         .await
         .unwrap_err();
     assert!(
-        matches!(error, snob_ig::error::IgError::SessionExpired),
+        matches!(
+            error,
+            snob_engine::runtime::ig::error::IgError::SessionExpired
+        ),
         "{error:?}"
     );
     assert_eq!(common::requests(&server).await, 0, "nothing was sent");
@@ -1840,7 +1868,7 @@ async fn each_list_page_is_followed_by_show_many_once_the_app_sent_its_token() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
     let (users, _) =
-        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+        snob_engine::actions::lists::list(&mut app, &query_for("someone"), ListKind::Followers)
             .await
             .unwrap();
     assert_eq!(users.len(), 25);
@@ -1872,7 +1900,7 @@ async fn each_list_page_is_followed_by_show_many_once_the_app_sent_its_token() {
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
-    snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+    snob_engine::actions::lists::list(&mut app, &query_for("someone"), ListKind::Followers)
         .await
         .unwrap();
     assert_eq!(world.statuses(), statuses);
@@ -1884,7 +1912,7 @@ async fn each_list_page_is_followed_by_show_many_once_the_app_sent_its_token() {
 /// allowlist refuses or the retired REST reads.
 #[tokio::test]
 async fn a_grid_is_the_posts_query_and_then_its_next_page() {
-    use snob_engine::posts::{Fetched, PostKind, fetch_grid, more};
+    use snob_engine::actions::posts::{Fetched, PostKind, fetch_grid, more};
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| p.posts = 15);
@@ -1980,8 +2008,8 @@ async fn a_grid_is_the_posts_query_and_then_its_next_page() {
 /// pages allowed and is said not to have been reached.
 #[tokio::test]
 async fn a_grid_read_stops_at_the_page_that_holds_a_known_post() {
-    use snob_engine::posts::{Fetched, read_grid};
-    use snob_ig::shortcode::MediaPk;
+    use snob_engine::actions::posts::{Fetched, read_grid};
+    use snob_engine::runtime::shortcode::MediaPk;
 
     let world = World::new();
     // Thirty posts, of which the owner pinned an old one, the twentieth.
@@ -2044,7 +2072,7 @@ async fn a_grid_read_stops_at_the_page_that_holds_a_known_post() {
 /// its grid is never asked for.
 #[tokio::test]
 async fn a_private_grid_is_not_asked_for() {
-    use snob_engine::posts::{Fetched, fetch_grid};
+    use snob_engine::actions::posts::{Fetched, fetch_grid};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -2070,7 +2098,9 @@ async fn a_private_grid_is_not_asked_for() {
 /// loaded for any of them.
 #[tokio::test]
 async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
-    use snob_engine::posts::{Fetched, fetch_grid, fetch_link, more_comments, open, open_link};
+    use snob_engine::actions::posts::{
+        Fetched, fetch_grid, fetch_link, more_comments, open, open_link,
+    };
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -2144,7 +2174,7 @@ async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
     );
 
     let reel = ig::post_pk(ig::SOMEONE, 1);
-    let link = snob_ig::shortcode::Shortcode::parse(&format!(
+    let link = snob_engine::runtime::shortcode::Shortcode::parse(&format!(
         "https://www.instagram.com/reel/{}/?utm_source=ig_web_copy_link",
         ig::code_of(reel)
     ))
@@ -2152,7 +2182,7 @@ async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
     let since = common::requests(&server).await;
     let (post, comments) = open_link(app.client(), &link).await.unwrap();
     assert_eq!(post.owner, "someone");
-    assert_eq!(post.kind, snob_engine::posts::PostKind::Reel);
+    assert_eq!(post.kind, snob_engine::actions::posts::PostKind::Reel);
     assert_eq!(comments.unwrap().lines.len(), 15);
     let asked: Vec<String> = sent_since(&server, since).await;
     assert_eq!(
@@ -2165,7 +2195,7 @@ async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
     );
     let since = common::requests(&server).await;
     let post = fetch_link(app.client(), &link).await.unwrap();
-    assert_eq!(post.kind, snob_engine::posts::PostKind::Reel);
+    assert_eq!(post.kind, snob_engine::actions::posts::PostKind::Reel);
     let asked: Vec<String> = sent_since(&server, since).await;
     assert_eq!(asked, [format!("/api/v1/media/{reel}/info/")]);
 
@@ -2179,7 +2209,7 @@ async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
 /// push-back on the comments stops the open there, and no info follows.
 #[tokio::test]
 async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_back_stops_it() {
-    use snob_engine::posts::open_link;
+    use snob_engine::actions::posts::open_link;
     use wiremock::matchers::{method, path_regex};
 
     let world = World::new();
@@ -2197,7 +2227,7 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
         .with_priority(1)
         .mount(&server)
         .await;
-    let link = snob_ig::shortcode::Shortcode::parse(&format!(
+    let link = snob_engine::runtime::shortcode::Shortcode::parse(&format!(
         "https://www.instagram.com/p/{}/",
         ig::code_of(shown)
     ))
@@ -2216,7 +2246,7 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
 
     // A pk the fake holds no post for: its comments and its info both refuse.
     let gone = ig::post_pk(ig::SOMEONE, 0) + 900_000;
-    let link = snob_ig::shortcode::Shortcode::parse(&format!(
+    let link = snob_engine::runtime::shortcode::Shortcode::parse(&format!(
         "https://www.instagram.com/p/{}/",
         ig::code_of(gone)
     ))
@@ -2238,7 +2268,7 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
         .with_priority(1)
         .mount(&server)
         .await;
-    let link = snob_ig::shortcode::Shortcode::parse(&format!(
+    let link = snob_engine::runtime::shortcode::Shortcode::parse(&format!(
         "https://www.instagram.com/reel/{}/",
         ig::code_of(reel)
     ))
@@ -2246,8 +2276,8 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
     let since = common::requests(&server).await;
     let error = open_link(app.client(), &link).await.unwrap_err();
     assert_eq!(
-        snob_engine::exit::exit_code_for(&error),
-        snob_engine::exit::ExitCode::RateLimited,
+        snob_engine::runtime::exit::exit_code_for(&error),
+        snob_engine::runtime::exit::ExitCode::RateLimited,
         "{error:#}"
     );
     assert_eq!(
@@ -2264,8 +2294,8 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
 /// allowlist refuses.
 #[tokio::test]
 async fn a_tab_is_asked_by_pk_from_the_profile() {
-    use snob_engine::posts::{Fetched, read_tab};
-    use snob_ig::client::ProfileTab;
+    use snob_engine::actions::posts::{Fetched, read_tab};
+    use snob_engine::runtime::ig::ProfileTab;
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| p.tab_posts = 18);
@@ -2358,10 +2388,9 @@ async fn a_tab_is_asked_by_pk_from_the_profile() {
 /// before the page and told how long, and nothing past the tab's end.
 #[tokio::test]
 async fn a_tabs_next_page_comes_from_the_cursor_the_page_before_handed_out() {
-    use snob_engine::posts::{first_page, page_after};
-    use snob_ig::client::ProfileTab;
-    use snob_store::store::Store;
-    use snob_store::store::rate_budget;
+    use snob_engine::actions::posts::{first_page, page_after};
+    use snob_engine::runtime::budget;
+    use snob_engine::runtime::ig::ProfileTab;
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| p.tab_posts = 18);
@@ -2371,14 +2400,14 @@ async fn a_tabs_next_page_comes_from_the_cursor_the_page_before_handed_out() {
     let app = common::app_web(
         &server,
         &world,
-        Store::open(&paths).unwrap(),
+        &paths.db_file(),
         budget,
-        snob_engine::app::Viewer {
+        Viewer {
             pk: common::ME,
             username: Some("me".into()),
         },
     );
-    let sitting = || rate_budget::sitting(Store::open(&paths).unwrap().conn()).unwrap();
+    let sitting = || budget::sitting_for_test(&paths).unwrap();
     let someone = Pk::new(ig::SOMEONE);
     app.profile_named("someone", None).await.unwrap();
     let first = first_page(&app, "someone", someone, Some(ProfileTab::Reels))
@@ -2388,15 +2417,14 @@ async fn a_tabs_next_page_comes_from_the_cursor_the_page_before_handed_out() {
     let mut after = first.after().expect("the tab goes on");
 
     // The page that filled the sitting was walked a moment ago.
-    let now = snob_core::clock::now_ms().get();
-    Store::open(&paths)
-        .unwrap()
-        .conn()
-        .execute(
-            "UPDATE sitting SET pages = 40, last_page_at = ?1, rest_until = ?2 WHERE id = 1",
-            [now, now + 600_000],
-        )
-        .expect("the sitting can be written");
+    let now = snob_core::clock::now_ms();
+    fixtures::seed_sitting_at(
+        &paths.db_file(),
+        40,
+        now,
+        Some(now + std::time::Duration::from_millis(600_000)),
+    )
+    .expect("the sitting can be written");
     let since = common::requests(&server).await;
     let mut told = None;
     let (second, after) = page_after(&app, &mut after, |left| told = Some(left))
@@ -2440,8 +2468,8 @@ async fn a_tabs_next_page_comes_from_the_cursor_the_page_before_handed_out() {
 /// asked again from the same place without navigating to it again.
 #[tokio::test]
 async fn a_tab_opened_for_a_page_that_failed_is_not_opened_again() {
-    use snob_engine::posts::{first_page, page_after};
-    use snob_ig::client::ProfileTab;
+    use snob_engine::actions::posts::{first_page, page_after};
+    use snob_engine::runtime::ig::ProfileTab;
     use wiremock::matchers::{body_string_contains, method, path};
 
     let world = World::new();
@@ -2483,7 +2511,7 @@ async fn a_tab_opened_for_a_page_that_failed_is_not_opened_again() {
 /// its tabs do, and ends where the grid ends.
 #[tokio::test]
 async fn a_grids_next_page_comes_from_the_cursor_its_first_page_handed_out() {
-    use snob_engine::posts::{first_page, page_after};
+    use snob_engine::actions::posts::{first_page, page_after};
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| p.posts = 15);
@@ -2514,8 +2542,8 @@ async fn a_grids_next_page_comes_from_the_cursor_its_first_page_handed_out() {
 /// read.
 #[tokio::test]
 async fn an_account_with_no_posts_can_still_have_reels() {
-    use snob_engine::posts::{Fetched, PostKind, read_grid, read_tab};
-    use snob_ig::client::ProfileTab;
+    use snob_engine::actions::posts::{Fetched, PostKind, read_grid, read_tab};
+    use snob_engine::runtime::ig::ProfileTab;
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| {
@@ -2584,8 +2612,8 @@ async fn an_account_with_no_posts_can_still_have_reels() {
 /// profile: none of its tabs is asked for.
 #[tokio::test]
 async fn a_private_account_not_followed_is_asked_for_no_tab() {
-    use snob_engine::posts::{Fetched, read_tab};
-    use snob_ig::client::ProfileTab;
+    use snob_engine::actions::posts::{Fetched, read_tab};
+    use snob_engine::runtime::ig::ProfileTab;
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -2618,8 +2646,8 @@ async fn a_private_account_not_followed_is_asked_for_no_tab() {
 /// which carries what the tab did not: the date and the video's address.
 #[tokio::test]
 async fn a_tabs_post_is_read_whole_by_its_info_before_it_is_saved() {
-    use snob_engine::posts::{Fetched, filled, read_tab};
-    use snob_ig::client::ProfileTab;
+    use snob_engine::actions::posts::{Fetched, filled, read_tab};
+    use snob_engine::runtime::ig::ProfileTab;
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| p.tab_posts = 2);
@@ -2675,8 +2703,8 @@ async fn a_tabs_post_is_read_whole_by_its_info_before_it_is_saved() {
 /// views the tab said once its info, which says none, is read.
 #[tokio::test]
 async fn a_feed_video_of_the_reels_tab_keeps_its_views_apart_from_plays() {
-    use snob_engine::posts::{Fetched, filled, read_tab};
-    use snob_ig::client::ProfileTab;
+    use snob_engine::actions::posts::{Fetched, filled, read_tab};
+    use snob_engine::runtime::ig::ProfileTab;
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| p.tab_posts = 13);
@@ -2715,8 +2743,8 @@ async fn a_feed_video_of_the_reels_tab_keeps_its_views_apart_from_plays() {
 /// does not hold is a thread not found, the run going on.
 #[tokio::test]
 async fn replies_are_read_under_their_comment_from_the_posts_page() {
-    use snob_engine::posts::{Fetched, fetch_grid, open, read_threads};
-    use snob_ig::shortcode::CommentPk;
+    use snob_engine::actions::posts::{Fetched, fetch_grid, open, read_threads};
+    use snob_engine::runtime::shortcode::CommentPk;
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -2798,12 +2826,12 @@ async fn a_posts_likers_are_the_dialogs_query_from_its_page_and_nothing_follows(
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
     let media = ig::post_pk(ig::SOMEONE, 0);
-    let link = snob_ig::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
+    let link = snob_engine::runtime::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
     let since = common::requests(&server).await;
-    let post = snob_engine::posts::fetch_link(app.client(), &link)
+    let post = snob_engine::actions::posts::fetch_link(app.client(), &link)
         .await
         .unwrap();
-    let likers = snob_engine::posts::likers(app.client(), &post)
+    let likers = snob_engine::actions::posts::likers(app.client(), &post)
         .await
         .unwrap();
     assert_eq!(likers.shown, 4);
@@ -2844,12 +2872,12 @@ async fn a_likers_query_not_served_falls_back_to_the_rest_likers_once() {
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
     let media = ig::post_pk(ig::SOMEONE, 0);
-    let link = snob_ig::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
-    let post = snob_engine::posts::fetch_link(app.client(), &link)
+    let link = snob_engine::runtime::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
+    let post = snob_engine::actions::posts::fetch_link(app.client(), &link)
         .await
         .unwrap();
     let since = common::requests(&server).await;
-    let likers = snob_engine::posts::likers(app.client(), &post)
+    let likers = snob_engine::actions::posts::likers(app.client(), &post)
         .await
         .unwrap();
     assert_eq!(likers.shown, 4);
@@ -2866,8 +2894,8 @@ async fn a_likers_query_not_served_falls_back_to_the_rest_likers_once() {
 }
 
 /// What the monitor watches of an account whose posts alone are watched.
-fn posts_only(name: Option<&str>) -> snob_engine::watch::Watched {
-    use snob_engine::watch::{PostsWatch, Watched};
+fn posts_only(name: Option<&str>) -> snob_engine::automation::watch::Watched {
+    use snob_engine::automation::watch::{PostsWatch, Watched};
     let watched = match name {
         Some(name) => Watched::asking(name.to_string()),
         None => Watched::own(),
@@ -2878,17 +2906,11 @@ fn posts_only(name: Option<&str>) -> snob_engine::watch::Watched {
 /// An hour and a minute go by for the posts the monitor read, so the next
 /// run is allowed to read them again (`watch::posts::READ_AT_MOST_EVERY`).
 fn an_hour_passes(root: &std::path::Path) {
-    common::open_db(root)
-        .conn()
-        .execute(
-            "UPDATE watch_post_marks SET read_at = read_at - 3660, baseline_at = baseline_at - 3660",
-            [],
-        )
-        .unwrap();
+    fixtures::shift_watch_post_marks_at(&common::db_path(root), 3_660).unwrap();
 }
 
 /// The new posts a tick found, by pk, in the grid's order.
-fn news_of(tick: &snob_engine::watch::TickReport) -> Vec<u64> {
+fn news_of(tick: &snob_engine::automation::watch::TickReport) -> Vec<u64> {
     tick.report
         .posts
         .as_ref()
@@ -2905,11 +2927,13 @@ async fn tick_and_commit(
     server: &MockServer,
     world: &World,
     root: &std::path::Path,
-    watched: &snob_engine::watch::Watched,
-) -> snob_engine::watch::TickReport {
+    watched: &snob_engine::automation::watch::Watched,
+) -> snob_engine::automation::watch::TickReport {
     let mut app = app_on(server, world, root);
-    let tick = snob_engine::watch::tick(&mut app, watched).await.unwrap();
-    snob_engine::watch::commit(&mut app, &tick, None).unwrap();
+    let tick = snob_engine::automation::watch::tick(&mut app, watched)
+        .await
+        .unwrap();
+    snob_engine::automation::watch::commit(&mut app, &tick, None).unwrap();
     tick
 }
 
@@ -2940,16 +2964,14 @@ async fn the_first_run_on_posts_lays_a_baseline_and_reports_none() {
         "one page of the grid"
     );
 
-    let db = common::open_db(tmp.path());
+    let db = common::db_path(tmp.path());
     let pk = Pk::new(ig::SOMEONE);
-    let mark = snob_store::store::watch_posts::mark(db.conn(), pk)
+    let mark = fixtures::watch_posts_mark_at(&db, pk)
         .unwrap()
         .expect("the baseline is on record");
     assert_eq!(mark.reported_at, None);
     assert_eq!(
-        snob_store::store::watch_posts::newest(db.conn(), pk, 100)
-            .unwrap()
-            .len(),
+        fixtures::watch_posts_newest_at(&db, pk, 100).unwrap().len(),
         12
     );
 }
@@ -2990,7 +3012,7 @@ async fn a_post_published_since_is_reported_once_and_never_again() {
 /// follows, and the grid is the one read more.
 #[tokio::test]
 async fn a_run_with_no_new_post_costs_the_profile_and_one_page() {
-    use snob_engine::watch::{Consent, PostsWatch, Watched};
+    use snob_engine::automation::watch::{Consent, PostsWatch, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -3095,17 +3117,17 @@ async fn more_new_posts_than_three_pages_says_the_read_is_not_complete() {
 /// the run is an error.
 #[tokio::test]
 async fn a_private_account_not_followed_is_said_hidden_and_its_grid_is_not_asked_for() {
-    use snob_engine::watch::posts::PostsSkipped;
+    use snob_engine::automation::watch::posts::PostsSkipped;
 
     let world = World::new();
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
-    let tick = snob_engine::watch::tick(&mut app, &posts_only(Some("ghost")))
+    let tick = snob_engine::automation::watch::tick(&mut app, &posts_only(Some("ghost")))
         .await
         .unwrap();
     assert_eq!(tick.posts_skipped(), Some(PostsSkipped::Hidden));
-    assert_eq!(tick.outcome(), snob_engine::exit::ExitCode::Error);
+    assert_eq!(tick.outcome(), snob_engine::runtime::exit::ExitCode::Error);
     assert!(
         !queries_since(&server, 0)
             .await
@@ -3118,7 +3140,7 @@ async fn a_private_account_not_followed_is_said_hidden_and_its_grid_is_not_asked
 /// In a cooldown nothing is sent for the posts, not even the profile.
 #[tokio::test]
 async fn posts_are_not_read_in_a_cooldown() {
-    use snob_engine::watch::posts::PostsSkipped;
+    use snob_engine::automation::watch::posts::PostsSkipped;
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -3128,9 +3150,9 @@ async fn posts_are_not_read_in_a_cooldown() {
         common::app_web(
             &server,
             &world,
-            snob_store::store::Store::open(&paths).unwrap(),
+            &paths.db_file(),
             budget.clone(),
-            snob_engine::app::Viewer {
+            Viewer {
                 pk: common::ME,
                 username: Some("me".into()),
             },
@@ -3138,20 +3160,23 @@ async fn posts_are_not_read_in_a_cooldown() {
     };
     let watched = posts_only(Some("someone"));
     let mut app = app_of();
-    let first = snob_engine::watch::tick(&mut app, &watched).await.unwrap();
-    snob_engine::watch::commit(&mut app, &first, None).unwrap();
-    snob_store::store::Store::open(&paths)
-        .unwrap()
-        .conn()
-        .execute("UPDATE watch_post_marks SET read_at = read_at - 3660", [])
+    let first = snob_engine::automation::watch::tick(&mut app, &watched)
+        .await
         .unwrap();
+    snob_engine::automation::watch::commit(&mut app, &first, None).unwrap();
+    fixtures::shift_watch_post_marks_at(&paths.db_file(), 3_660).unwrap();
 
     common::start_cooldown(&budget, common::HOUR);
     let since = common::requests(&server).await;
     let mut app = app_of();
-    let tick = snob_engine::watch::tick(&mut app, &watched).await.unwrap();
+    let tick = snob_engine::automation::watch::tick(&mut app, &watched)
+        .await
+        .unwrap();
     assert_eq!(tick.posts_skipped(), Some(PostsSkipped::Cooldown));
-    assert_eq!(tick.outcome(), snob_engine::exit::ExitCode::RateLimited);
+    assert_eq!(
+        tick.outcome(),
+        snob_engine::runtime::exit::ExitCode::RateLimited
+    );
     assert!(sent_since(&server, since).await.is_empty());
 }
 
@@ -3159,7 +3184,7 @@ async fn posts_are_not_read_in_a_cooldown() {
 /// failure: the run sends nothing and ends well.
 #[tokio::test]
 async fn posts_read_less_than_an_hour_ago_are_not_read_again() {
-    use snob_engine::watch::posts::PostsSkipped;
+    use snob_engine::automation::watch::posts::PostsSkipped;
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -3171,7 +3196,7 @@ async fn posts_read_less_than_an_hour_ago_are_not_read_again() {
     let tick = tick_and_commit(&server, &world, tmp.path(), &watched).await;
     assert_eq!(tick.posts_skipped(), Some(PostsSkipped::ReadRecently));
     assert_eq!(tick.requests, 0);
-    assert_eq!(tick.outcome(), snob_engine::exit::ExitCode::Ok);
+    assert_eq!(tick.outcome(), snob_engine::runtime::exit::ExitCode::Ok);
     assert!(sent_since(&server, since).await.is_empty());
 }
 
@@ -3203,8 +3228,8 @@ async fn a_posts_only_entry_walks_no_list_and_asks_no_consent() {
 /// receipt does not move.
 #[tokio::test]
 async fn a_push_back_on_the_grid_still_reports_what_the_lists_found() {
-    use snob_engine::watch::posts::PostsSkipped;
-    use snob_engine::watch::{Consent, PostsWatch, Watched};
+    use snob_engine::automation::watch::posts::PostsSkipped;
+    use snob_engine::automation::watch::{Consent, PostsWatch, Watched};
     use wiremock::matchers::{body_string_contains, method, path};
 
     let world = World::new();
@@ -3213,13 +3238,11 @@ async fn a_push_back_on_the_grid_still_reports_what_the_lists_found() {
     let both =
         Watched::consented("someone".into(), Consent).watching(true, Some(PostsWatch::default()));
     tick_and_commit(&server, &world, tmp.path(), &both).await;
-    let read_before = snob_store::store::watch_posts::mark(
-        common::open_db(tmp.path()).conn(),
-        Pk::new(ig::SOMEONE),
-    )
-    .unwrap()
-    .unwrap()
-    .read_at;
+    let read_before =
+        fixtures::watch_posts_mark_at(&common::db_path(tmp.path()), Pk::new(ig::SOMEONE))
+            .unwrap()
+            .unwrap()
+            .read_at;
     an_hour_passes(tmp.path());
 
     wiremock::Mock::given(method("POST"))
@@ -3240,7 +3263,7 @@ async fn a_push_back_on_the_grid_still_reports_what_the_lists_found() {
         "{:?}",
         tick.lists
     );
-    assert_eq!(tick.outcome(), snob_engine::exit::ExitCode::Ok);
+    assert_eq!(tick.outcome(), snob_engine::runtime::exit::ExitCode::Ok);
     let posts_asked = queries_since(&server, 0)
         .await
         .iter()
@@ -3248,13 +3271,10 @@ async fn a_push_back_on_the_grid_still_reports_what_the_lists_found() {
         .count();
     assert_eq!(posts_asked, 2, "the baseline's, and the one refused, once");
     assert_eq!(
-        snob_store::store::watch_posts::mark(
-            common::open_db(tmp.path()).conn(),
-            Pk::new(ig::SOMEONE)
-        )
-        .unwrap()
-        .unwrap()
-        .read_at,
+        fixtures::watch_posts_mark_at(&common::db_path(tmp.path()), Pk::new(ig::SOMEONE))
+            .unwrap()
+            .unwrap()
+            .read_at,
         read_before - std::time::Duration::from_secs(3660),
         "only the hour that went by moved it"
     );
@@ -3274,7 +3294,9 @@ async fn a_tick_killed_before_its_commit_reports_the_same_posts_next_time() {
     world.person(ig::SOMEONE, |p| p.newer = 1);
     an_hour_passes(tmp.path());
     let mut app = app_on(&server, &world, tmp.path());
-    let lost = snob_engine::watch::tick(&mut app, &watched).await.unwrap();
+    let lost = snob_engine::automation::watch::tick(&mut app, &watched)
+        .await
+        .unwrap();
     drop(app);
     let again = tick_and_commit(&server, &world, tmp.path(), &watched).await;
     assert_eq!(news_of(&lost), [ig::newer_post(ig::SOMEONE, 0)]);
@@ -3283,13 +3305,13 @@ async fn a_tick_killed_before_its_commit_reports_the_same_posts_next_time() {
 
 /// An entry that watches `name`'s posts alone and saves them into `dir`,
 /// videos as the app's file, so no ffmpeg is asked after.
-fn saving_to(name: &str, dir: &std::path::Path) -> snob_engine::watch::Watched {
-    use snob_engine::watch::{PostsWatch, Watched};
+fn saving_to(name: &str, dir: &std::path::Path) -> snob_engine::automation::watch::Watched {
+    use snob_engine::automation::watch::{PostsWatch, Watched};
     Watched::asking(name.to_string()).watching(
         false,
         Some(PostsWatch {
             save_to: Some(dir.to_path_buf()),
-            quality: Some(snob_store::config::VideoQuality::Compat),
+            quality: Some(snob_engine::runtime::watch_config::VideoQuality::Compat),
         }),
     )
 }
@@ -3300,16 +3322,18 @@ async fn tick_saving(
     server: &MockServer,
     world: &World,
     root: &std::path::Path,
-    watched: &snob_engine::watch::Watched,
+    watched: &snob_engine::automation::watch::Watched,
     commit: bool,
-) -> snob_engine::watch::TickReport {
+) -> snob_engine::automation::watch::TickReport {
     let mut app = app_on(server, world, root);
-    let mut tick = snob_engine::watch::tick(&mut app, watched).await.unwrap();
+    let mut tick = snob_engine::automation::watch::tick(&mut app, watched)
+        .await
+        .unwrap();
     snob_cli::commands::watch::posts::save_new(&app, &mut tick, watched)
         .await
         .unwrap();
     if commit {
-        snob_engine::watch::commit(&mut app, &tick, None).unwrap();
+        snob_engine::automation::watch::commit(&mut app, &tick, None).unwrap();
     }
     tick
 }
@@ -3360,12 +3384,9 @@ async fn a_new_posts_files_are_saved_under_their_own_names() {
     assert_eq!(saved[0].files, [name]);
     assert_eq!((saved[0].failed, saved[0].left), (0, 0));
     assert!(
-        snob_store::store::watch_posts::pending_saves(
-            common::open_db(tmp.path()).conn(),
-            Pk::new(ig::SOMEONE)
-        )
-        .unwrap()
-        .is_empty(),
+        fixtures::watch_posts_pending_saves_at(&common::db_path(tmp.path()), Pk::new(ig::SOMEONE))
+            .unwrap()
+            .is_empty(),
         "nothing is owed"
     );
 }
@@ -3440,12 +3461,9 @@ async fn a_file_that_failed_is_tried_again_while_its_post_is_still_on_the_page()
     assert_eq!(tick.report.posts.as_ref().unwrap().saved[0].failed, 1);
     assert!(files_in(&dir).is_empty());
     let owed = |root: &std::path::Path| {
-        snob_store::store::watch_posts::pending_saves(
-            common::open_db(root).conn(),
-            Pk::new(ig::SOMEONE),
-        )
-        .unwrap()
-        .len()
+        fixtures::watch_posts_pending_saves_at(&common::db_path(root), Pk::new(ig::SOMEONE))
+            .unwrap()
+            .len()
     };
     assert_eq!(owed(tmp.path()), 1);
 
@@ -3517,7 +3535,7 @@ async fn the_report_names_the_files_that_were_saved() {
 #[tokio::test]
 async fn an_automations_unfollowers_are_told_as_what_changed_since_the_last_report() {
     use snob_core::automation::{Account, Filters, Only, Planned, Read};
-    use snob_engine::automations::read::{self, Changes};
+    use snob_engine::automation::automations::read::{self, Changes};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -3545,8 +3563,8 @@ async fn an_automations_unfollowers_are_told_as_what_changed_since_the_last_repo
     read::commit(&app, "a1", &first, snob_core::Epoch::new(1)).unwrap();
 
     // The last report named two of them, and one account since gone.
-    snob_store::store::automation_marks::set(
-        app.db().conn(),
+    fixtures::set_automation_mark(
+        &app,
         "a1",
         2,
         snob_core::Epoch::new(1),
@@ -3580,7 +3598,6 @@ fn followers_of_someone(world: &World, n: u64) {
 #[tokio::test]
 async fn a_capped_list_of_sixty_declared_is_truncated_and_never_stored_whole() {
     use snob_core::model::{ListKind, StopReason};
-    use snob_store::store::snapshots;
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -3589,7 +3606,7 @@ async fn a_capped_list_of_sixty_declared_is_truncated_and_never_stored_whole() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
     let (users, outcome) =
-        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+        snob_engine::actions::lists::list(&mut app, &query_for("someone"), ListKind::Followers)
             .await
             .unwrap();
 
@@ -3598,13 +3615,13 @@ async fn a_capped_list_of_sixty_declared_is_truncated_and_never_stored_whole() {
     assert!(!outcome.is_complete());
     assert_eq!(
         outcome.limited,
-        Some(snob_engine::engine::Limited {
+        Some(snob_engine::actions::lists::Limited {
             shown: ig::CAPPED_ROWS,
             declared: Some(60),
         })
     );
     assert_eq!(
-        snob_engine::exit::code(outcome.exit_code_for_a_printed_result()),
+        snob_engine::runtime::exit::code(outcome.exit_code_for_a_printed_result()),
         1
     );
     let pages = server
@@ -3618,28 +3635,30 @@ async fn a_capped_list_of_sixty_declared_is_truncated_and_never_stored_whole() {
 
     let someone = Pk::new(ig::SOMEONE);
     {
-        let conn = app.db().conn();
         assert_eq!(
-            snapshots::latest_complete(conn, someone, ListKind::Followers).unwrap(),
+            fixtures::latest_complete_snapshot(&app, someone, ListKind::Followers).unwrap(),
             None,
             "never stored as a whole list"
         );
-        let kept = snapshots::newest_limited(conn, someone, ListKind::Followers)
+        let kept = fixtures::newest_limited_snapshot(&app, someone, ListKind::Followers)
             .unwrap()
             .expect("kept as limited");
         assert_eq!((kept.shown, kept.declared), (49, Some(60)));
         assert!(
-            !snapshots::is_resumable(conn, someone, ListKind::Followers).unwrap(),
+            !fixtures::is_resumable_snapshot(&app, someone, ListKind::Followers).unwrap(),
             "nothing to continue from"
         );
     }
 
     // A second walk meets the same cap, and is not served the first one.
     let (_, again) =
-        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+        snob_engine::actions::lists::list(&mut app, &query_for("someone"), ListKind::Followers)
             .await
             .unwrap();
-    assert_eq!(again.provenance, snob_engine::engine::Provenance::Walked);
+    assert_eq!(
+        again.provenance,
+        snob_engine::actions::lists::Provenance::Walked
+    );
     assert!(again.limited.is_some());
 }
 
@@ -3655,7 +3674,7 @@ async fn the_same_list_uncapped_is_walked_whole() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
     let (users, outcome) =
-        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Followers)
+        snob_engine::actions::lists::list(&mut app, &query_for("someone"), ListKind::Followers)
             .await
             .unwrap();
     assert_eq!(users.len(), 60);
@@ -3680,14 +3699,14 @@ async fn a_resumed_following_walk_sends_the_numeric_cursor_it_stored() {
     let mut app = app_on(&server, &world, tmp.path());
     let mut first = query_for("someone");
     first.max_pages = Some(1);
-    let (read, outcome) = snob_engine::engine::list(&mut app, &first, ListKind::Following)
+    let (read, outcome) = snob_engine::actions::lists::list(&mut app, &first, ListKind::Following)
         .await
         .unwrap();
     assert_eq!(outcome.reason, StopReason::PageLimit);
     assert_eq!(read.len(), 12);
 
     let (all, outcome) =
-        snob_engine::engine::list(&mut app, &query_for("someone"), ListKind::Following)
+        snob_engine::actions::lists::list(&mut app, &query_for("someone"), ListKind::Following)
             .await
             .unwrap();
     assert_eq!(outcome.reason, StopReason::Completed);

@@ -1,9 +1,11 @@
 //! `snob watch`: the monitor.
 
 use anyhow::Result;
-use snob_engine::exit::ExitCode;
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::secrets::SecretStore;
+use snob_engine::automation::watch::webhook;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::{AccountPaths, AppPaths};
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
 
 use crate::cli::{WatchArgs, WatchCommand, WebhookArgs};
 
@@ -39,8 +41,8 @@ use scheduled::scheduled;
 use unit::unit;
 
 /// Converts CLI webhook flags into the engine's webhook input struct.
-pub(super) fn webhook_given(args: &WebhookArgs) -> snob_engine::watch::webhook::Given {
-    snob_engine::watch::webhook::Given {
+pub(super) fn webhook_given(args: &WebhookArgs) -> webhook::Given {
+    webhook::Given {
         webhook: args.webhook.clone(),
         header: args.header.clone(),
         sign_with: args.sign_with.clone(),
@@ -74,7 +76,7 @@ pub async fn run(
         // service started then would read the entries that name no viewer as
         // nobody for as long as it ran.
         None => {
-            let in_use = in_use.ok_or_else(snob_engine::sentences::no_session)?;
+            let in_use = in_use.ok_or_else(sentences::no_session)?;
             scheduled(args.run, secrets, paths, in_use).await
         }
     }

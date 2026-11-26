@@ -2,17 +2,18 @@
 
 use anyhow::Result;
 use snob_core::Pk;
-use snob_engine::automations::run::{Recorded, any_on_a_schedule};
-use snob_engine::exit::ExitCode;
-use snob_engine::watch::RunTiming;
-use snob_engine::watch::delivery::delivery_from;
-use snob_engine::watch::posts::refuse_what_cannot_be_saved;
-use snob_engine::watch::run::settle_all;
-use snob_engine::watch::scheduled::{refuse_unattended, run_idle_loop, run_loop};
-use snob_engine::watch::watched::{watched_from, watching_label};
-use snob_store::config;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::automation::automations::run::{Recorded, any_on_a_schedule};
+use snob_engine::automation::watch::RunTiming;
+use snob_engine::automation::watch::delivery::delivery_from;
+use snob_engine::automation::watch::posts::refuse_what_cannot_be_saved;
+use snob_engine::automation::watch::run::settle_all;
+use snob_engine::automation::watch::scheduled::{refuse_unattended, run_idle_loop, run_loop};
+use snob_engine::automation::watch::watched::{watched_from, watching_label};
+use snob_engine::platform::system::interrupt;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::watch_config;
 
 use crate::cli::WatchRunArgs;
 use crate::report;
@@ -33,7 +34,7 @@ pub(super) async fn scheduled(
 ) -> Result<ExitCode> {
     settle_all(paths);
 
-    let configured = config::load(paths)?;
+    let configured = watch_config::load(paths)?;
 
     if !typed_a_schedule(&args)
         && args.target.is_none()
@@ -43,7 +44,7 @@ pub(super) async fn scheduled(
         ui::info(
             "Running the automations made in the app, each on its own schedule. Stop with Ctrl+C.",
         );
-        let cancel = snob_engine::system::interrupt::install();
+        let cancel = interrupt::install();
         let printing = Printing::unattended(args.output.json);
         let with_progress = !args.progress.no_progress;
         return run_idle_loop(&cancel, || async {
@@ -71,7 +72,7 @@ pub(super) async fn scheduled(
         describe_schedule(&when_from(&args, configured.as_ref()), &schedule, args.now),
     ));
 
-    let cancel = snob_engine::system::interrupt::install();
+    let cancel = interrupt::install();
     let printing = Printing::unattended(args.output.json);
     let with_progress = !args.progress.no_progress;
     let (held, entries, to) = (&secrets, &watched, delivery.as_ref());

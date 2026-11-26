@@ -2,15 +2,14 @@
 //!
 //! **Sends nothing and writes nothing**, for the same reasons as `snob status`,
 //! whose rules it keeps: no request, no browser, no keyring read, no database
-//! brought into being (`Store::read_existing`).
+//! brought into being.
 
 use anyhow::Result;
-use snob_core::model::ListKind;
-use snob_store::paths::AppPaths;
-use snob_store::registry::Registry;
-use snob_store::store::{Store, snapshots};
-
-use snob_engine::exit::ExitCode;
+use snob_engine::actions::history;
+use snob_engine::runtime::account::{self, Registry};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::sentences;
 
 /// What is said when the command is missing on a terminal.
 pub fn run(paths: &AppPaths, flag: Option<&str>, env: Option<&str>) -> Result<ExitCode> {
@@ -22,7 +21,7 @@ pub fn run(paths: &AppPaths, flag: Option<&str>, env: Option<&str>) -> Result<Ex
 fn screen(paths: &AppPaths, flag: Option<&str>, env: Option<&str>) -> String {
     let mut out = String::from("snob's command line: Instagram from the terminal.\n\n");
     let registry = Registry::load(paths).unwrap_or_default();
-    let account = snob_engine::account::resolve(flag, env, &registry).ok();
+    let account = account::resolve(flag, env, &registry).ok();
     match &account {
         Some(viewer) => {
             out.push_str(&format!("Signed in here as {}.\n", viewer.label()));
@@ -79,21 +78,17 @@ fn screen(paths: &AppPaths, flag: Option<&str>, env: Option<&str>) -> String {
 /// for following, or a line saying none is, for the account `pk`.
 fn stored_lists(paths: &AppPaths, pk: snob_core::Pk) -> String {
     let account = paths.account(pk);
-    let Ok(Some(store)) = Store::read_existing(&account) else {
+    let Ok(lists) = history::latest_complete_lists(&account, pk) else {
         return "No list is stored yet.\n".to_string();
     };
     let mut lines = String::new();
-    for kind in [ListKind::Followers, ListKind::Following] {
-        if let Ok(Some(snapshot)) = snapshots::latest_complete(store.conn(), pk, kind)
-            && let Some(taken_at) = snapshot.taken_at
-        {
-            lines.push_str(&format!(
-                "Stored: your {}, {} accounts, read {}.\n",
-                kind.as_str(),
-                snapshot.member_count,
-                snob_engine::sentences::stored_on(taken_at),
-            ));
-        }
+    for (kind, count, taken_at) in lists {
+        lines.push_str(&format!(
+            "Stored: your {}, {} accounts, read {}.\n",
+            kind.as_str(),
+            count,
+            sentences::stored_on(taken_at),
+        ));
     }
     if lines.is_empty() {
         "No list is stored yet.\n".to_string()

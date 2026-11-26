@@ -23,13 +23,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use snob_engine::browser::{self, cdp};
-use snob_ig::pace::CancelToken;
-use snob_store::paths::AppPaths;
+use snob_engine::runtime::pace::CancelToken;
+use snob_engine::runtime::paths::AppPaths;
 
 /// Says why a test that needs a browser does not run, or fails it where one
 /// is required.
 fn skip(why: &str) {
-    let required = snob_engine::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
+    let required = snob_engine::platform::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
     assert!(!required, "{why}, and SNOB_TEST_REQUIRE_BROWSER needs one");
     eprintln!("{why}; skipping");
 }

@@ -2,23 +2,26 @@
 //! (AGENTS.md, "The write regime").
 //!
 //! **One reel per run, named by its link or its code**, and no flag that
-//! batches. The write is [`snob_engine::like`]: the reel's own page is read,
+//! The write is [`snob_engine::actions::writes::like`]: the reel's own page is read,
 //! a post is refused before the like is armed, and the like goes from the
 //! browser's reels tab at the person's pace, paying no write bucket. This
 //! command asks only by handing the engine a front, records an agent's yes,
 //! and says what happened.
 
 use anyhow::Result;
-use snob_engine::exit::ExitCode;
-use snob_engine::like::{self, Done, Outcome};
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SessionStore;
+use snob_engine::actions::writes::like::{self, Done, Outcome};
+use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::ig::a_client_would_use_a_page;
+use snob_engine::runtime::mcp_acts;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SessionStore;
 
 use crate::cli::LikeArgs;
 use crate::commands::common;
 use crate::ui;
 
-pub use snob_engine::like::Verb;
+pub use snob_engine::actions::writes::like::Verb;
 
 pub async fn run(
     args: LikeArgs,
@@ -72,20 +75,20 @@ fn check_ahead(
     paths: &AccountPaths,
 ) -> Result<ExitCode> {
     let now = snob_core::clock::now_ms();
-    snob_engine::mcp_acts::check_ahead(
+    mcp_acts::check_ahead(
         secrets,
         paths,
         now,
-        snob_engine::mcp_acts::AheadOptions {
+        mcp_acts::AheadOptions {
             cooldown_doing: like::NOTHING_SENT,
             write_cap: Some(args.mcp_write_cap),
             // The reel's page pays the pace and the day; the like pays neither
             // bucket on top, so the page's wait is the run's.
-            wait: snob_engine::mcp_acts::WaitKind::Request,
+            wait: mcp_acts::WaitKind::Request,
             max_wait: crate::front::open_config().max_wait,
         },
         |_| {
-            if !snob_ig::client::page::a_client_would_use_a_page() {
+            if !a_client_would_use_a_page() {
                 return Err(like::no_browser(verb));
             }
             Ok(())
@@ -97,7 +100,7 @@ fn check_ahead(
 
 /// Says how the run ended, as a sentence on standard error or, with
 /// `--json`, as one object on standard output.
-fn tell(args: &LikeArgs, verb: Verb, viewer: &snob_engine::app::Viewer, done: &Done) -> Result<()> {
+fn tell(args: &LikeArgs, verb: Verb, viewer: &Viewer, done: &Done) -> Result<()> {
     if args.output.json {
         let viewer = Some(viewer.json());
         ui::say!(
@@ -129,7 +132,7 @@ fn as_json(verb: Verb, done: &Done, viewer: Option<serde_json::Value>) -> serde_
 #[cfg(test)]
 mod tests {
     use super::{Done, Outcome, Verb, as_json};
-    use snob_ig::shortcode::Shortcode;
+    use snob_engine::runtime::shortcode::Shortcode;
 
     #[test]
     fn a_like_serializes_to_the_contract_shape() {

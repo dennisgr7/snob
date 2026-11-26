@@ -27,7 +27,7 @@ use snob_ig::web::{Ask, Call, CommentsRead, ReelsAsk, Told};
 use super::live::{Entered, Live};
 use super::tab::{self, fetch, navigate_and_read};
 use super::{APP_CALLS_PATIENCE, APP_CALLS_POLL, APP_CALLS_QUIET, listen};
-use crate::system::sync::lock;
+use crate::platform::system::sync::lock;
 
 /// `request` from `tab`, unless the allowlist refuses it, a read under a
 /// number the app was seen to send it under (`found`) as well as under the

@@ -3,10 +3,13 @@
 use snob_core::Epoch;
 use snob_core::model::{ListKind, User, printable};
 use snob_core::watch::{Basis, ListDiff};
-use snob_engine::engine::Provenance;
-use snob_engine::watch::check::Problem;
-use snob_engine::watch::posts::{PostsReport, PostsSkipped, SavedPost};
-use snob_engine::watch::{Skipped, TickReport, WatchReport};
+use snob_engine::actions::lists::Provenance;
+use snob_engine::actions::posts::PostKind;
+use snob_engine::automation::automations::read::{Changes, Found};
+use snob_engine::automation::watch::check::Problem;
+use snob_engine::automation::watch::posts::{PostsReport, PostsSkipped, SavedPost};
+use snob_engine::automation::watch::{RunTiming, Skipped, TickReport, WatchReport};
+use snob_engine::runtime::sentences;
 
 use crate::report;
 use snob_core::watch::posts::Basis as PostsBasis;
@@ -81,7 +84,7 @@ pub(super) fn problem_line(problem: &Problem) -> String {
              on its command line, as --every 6h, and \"watch once --when-due\" refuses"
             .to_string(),
         Problem::InCooldown { held } => {
-            format!("not checked: {}", snob_engine::sentences::held_until(held))
+            format!("not checked: {}", sentences::held_until(held))
         }
         // One condition, one wording, and a clause for the account a cooldown
         // stopped anything else being checked about.
@@ -94,11 +97,13 @@ pub(super) fn problem_line(problem: &Problem) -> String {
         ),
         Problem::SessionSilent => "not checked: the session is not responding".to_string(),
         Problem::NoSession => "no session is stored; run \"snob login\"".to_string(),
-        Problem::SignedOutHere => format!(
-            "{}; {}",
-            snob_engine::sentences::SIGNED_OUT_HERE,
-            snob_engine::sentences::SIGN_IN_AGAIN
-        ),
+        Problem::SignedOutHere => {
+            format!(
+                "{}; {}",
+                sentences::SIGNED_OUT_HERE,
+                sentences::SIGN_IN_AGAIN
+            )
+        }
         Problem::NoUsername => "not checked: the session carries no username, and Instagram \
              did not name the account either"
             .to_string(),
@@ -143,8 +148,6 @@ pub(super) fn problem_line(problem: &Problem) -> String {
     }
 }
 
-pub(super) use snob_engine::watch::run::given_up_sentence;
-
 /// What a tick found, as a person reads it: [`describe`], with what is owed
 /// to the posts when they were watched and not looked at.
 pub(super) fn describe_tick(tick: &TickReport) -> Vec<String> {
@@ -153,8 +156,7 @@ pub(super) fn describe_tick(tick: &TickReport) -> Vec<String> {
     // Posts read within the hour are no refusal.
     let posts_refused = posts_skipped.is_some_and(|skipped| skipped != PostsSkipped::ReadRecently);
     if tick.lists.is_empty() && posts_skipped == Some(PostsSkipped::ReadRecently) {
-        let who =
-            snob_engine::sentences::label(tick.report.account_pk, tick.report.username.as_deref());
+        let who = sentences::label(tick.report.account_pk, tick.report.username.as_deref());
         return vec![format!(
             "The posts of {who} were read less than an hour ago, so they were not read again \
              this time."
@@ -183,9 +185,8 @@ const FOUND_NAMED: usize = 20;
 
 /// What an automation's action other than lists and posts found, as a person
 /// reads it.
-pub(super) fn found_lines(found: &snob_engine::automations::read::Found) -> Vec<String> {
+pub(super) fn found_lines(found: &Found) -> Vec<String> {
     use snob_core::automation::Read;
-    use snob_engine::automations::read::Changes;
 
     let whose = match found.username.as_deref() {
         Some(name) => format!("@{}'s", printable(name)),
@@ -215,12 +216,7 @@ pub(super) fn found_lines(found: &snob_engine::automations::read::Found) -> Vec<
     }
     let stored = found
         .stored_since
-        .map(|at| {
-            format!(
-                ", from lists read on {}",
-                snob_engine::sentences::stored_on(at)
-            )
-        })
+        .map(|at| format!(", from lists read on {}", sentences::stored_on(at)))
         .unwrap_or_default();
     let named = |sign: &str, users: &[User], lines: &mut Vec<String>| {
         for user in users.iter().take(FOUND_NAMED) {
@@ -242,7 +238,7 @@ pub(super) fn found_lines(found: &snob_engine::automations::read::Found) -> Vec<
         }) => {
             lines.push(format!(
                 "{whose} {what} since {}: {} new, {} gone{stored}.",
-                snob_engine::sentences::stored_on(*since),
+                sentences::stored_on(*since),
                 added.len(),
                 removed.len()
             ));
@@ -270,18 +266,15 @@ fn accounts(n: usize) -> String {
 
 /// When a run the schedule asked for was due, began and ended, and how late it
 /// began when that is late (`RunTiming::late`).
-pub(super) fn timing_line(timing: &snob_engine::watch::RunTiming) -> Option<String> {
+pub(super) fn timing_line(timing: &RunTiming) -> Option<String> {
     let due = timing.due_at?;
     let mut line = format!(
         "Due on {}, began on {}",
-        snob_engine::sentences::stored_on(due),
-        snob_engine::sentences::stored_on(timing.began_at)
+        sentences::stored_on(due),
+        sentences::stored_on(timing.began_at)
     );
     if let Some(ended) = timing.ended_at {
-        line.push_str(&format!(
-            ", ended on {}",
-            snob_engine::sentences::stored_on(ended)
-        ));
+        line.push_str(&format!(", ended on {}", sentences::stored_on(ended)));
     }
     line.push('.');
     if timing.late()
@@ -314,7 +307,7 @@ pub(super) fn describe(report: &WatchReport, refused: bool) -> Vec<String> {
 
 /// What the posts of `report`'s account came to.
 fn posts_lines(report: &WatchReport, posts: &PostsReport) -> Vec<String> {
-    let who = snob_engine::sentences::label(report.account_pk, report.username.as_deref());
+    let who = sentences::label(report.account_pk, report.username.as_deref());
     if posts.basis == PostsBasis::Baseline {
         return vec![format!(
             "The posts of {who} have never been reported on, so there is nothing to compare \
@@ -327,13 +320,13 @@ fn posts_lines(report: &WatchReport, posts: &PostsReport) -> Vec<String> {
     } else {
         let since = posts
             .since
-            .map(|since| format!(" since {}", snob_engine::sentences::stored_on(since)))
+            .map(|since| format!(" since {}", sentences::stored_on(since)))
             .unwrap_or_default();
         lines.push(format!("New posts from {who}{since}: {}", posts.news.len()));
         for post in &posts.news {
             lines.push(format!(
                 "  {}  {}  {}",
-                snob_engine::sentences::stored_on(post.taken_at),
+                sentences::stored_on(post.taken_at),
                 kind_words(post.kind),
                 post.link()
             ));
@@ -363,9 +356,9 @@ fn posts_lines(report: &WatchReport, posts: &PostsReport) -> Vec<String> {
 }
 
 /// What a post is, in a few words.
-fn kind_words(kind: snob_engine::posts::PostKind) -> String {
+fn kind_words(kind: PostKind) -> String {
     match kind {
-        snob_engine::posts::PostKind::Carousel(n) => format!("carousel of {n}"),
+        PostKind::Carousel(n) => format!("carousel of {n}"),
         other => other.label(),
     }
 }
@@ -420,7 +413,7 @@ fn plural_files(n: usize) -> String {
 
 /// The lists' part of [`describe`].
 fn describe_lists(report: &WatchReport, refused: bool) -> Vec<String> {
-    let who = snob_engine::sentences::label(report.account_pk, report.username.as_deref());
+    let who = sentences::label(report.account_pk, report.username.as_deref());
 
     if report.followers.is_none() && report.following.is_none() {
         // A run in which every list was refused concluded nothing, and that is
@@ -573,17 +566,14 @@ pub(super) fn name_of(user: &User) -> String {
 /// " since Aug 14 at 09:12", when there is a moment to name.
 pub(super) fn period(report: &WatchReport) -> String {
     match earliest_since(report) {
-        Some(since) => format!(" since {}", snob_engine::sentences::stored_on(since)),
+        Some(since) => format!(" since {}", sentences::stored_on(since)),
         None => String::new(),
     }
 }
 
 pub(super) fn since_line(report: &WatchReport) -> String {
     match earliest_since(report) {
-        Some(since) => format!(
-            "The last report was on {}.",
-            snob_engine::sentences::stored_on(since)
-        ),
+        Some(since) => format!("The last report was on {}.", sentences::stored_on(since)),
         None => "Nothing has been reported yet.".to_string(),
     }
 }
@@ -604,7 +594,8 @@ mod tests {
     use snob_core::model::ListKind;
     use snob_core::watch::{Basis, ListDiff, Rename};
     use snob_core::{EpochMs, Pk};
-    use snob_engine::watch::ListReport;
+    use snob_engine::automation::watch::{ListReport, TickPosts};
+    use snob_engine::runtime::app::Held;
 
     /// Every reason a check can give says something.
     ///
@@ -621,7 +612,7 @@ mod tests {
             Problem::Unbuildable("5m is too often".to_string()),
             Problem::NoSchedule,
             Problem::InCooldown {
-                held: snob_engine::app::Held {
+                held: Held {
                     until_ms: EpochMs::new(1_722_700_000_000),
                     braked: Vec::new(),
                 },
@@ -933,7 +924,7 @@ mod tests {
     }
 
     /// An account somebody else owns, whose posts alone are reported.
-    fn school(posts: snob_engine::watch::posts::PostsReport) -> WatchReport {
+    fn school(posts: PostsReport) -> WatchReport {
         WatchReport {
             account_pk: Pk::new(9001),
             username: Some("school".into()),
@@ -1061,7 +1052,6 @@ mod tests {
     /// it began late when it did; one by hand says nothing of it.
     #[test]
     fn a_late_run_says_so_in_its_summary() {
-        use snob_engine::watch::RunTiming;
         let due = snob_core::Epoch::new(1_700_000_000);
         let late = RunTiming::due(
             Some(due),
@@ -1084,8 +1074,7 @@ mod tests {
     /// account nothing was ever walked for.
     #[test]
     fn posts_read_within_the_hour_are_said_to_be() {
-        use snob_engine::watch::TickPosts;
-        let mut tick = snob_engine::watch::TickReport::for_test(
+        let mut tick = TickReport::for_test(
             WatchReport {
                 account_pk: Pk::new(9001),
                 username: Some("school".into()),

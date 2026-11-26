@@ -4,14 +4,17 @@
 use std::path::Path;
 
 use anyhow::Result;
-use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::media;
-use snob_engine::posts::{
+use snob_engine::actions::media;
+use snob_engine::actions::posts::{
     self, CommentLine, Comments, Post, Thread, comment_json, post_json, thread_document,
 };
-use snob_ig::shortcode::Shortcode;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::platform::files;
+use snob_engine::runtime::app::App;
+use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
+use snob_engine::runtime::shortcode::Shortcode;
 
 use crate::cli::{Format, PostArgs, StoryFormat};
 use crate::commands::common;
@@ -29,13 +32,7 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
         )
     })?;
     args.action.refuse_stdout_download_early()?;
-    if args.tell.json
-        && args
-            .action
-            .output
-            .as_deref()
-            .is_some_and(snob_engine::files::is_stdout)
-    {
+    if args.tell.json && args.action.output.as_deref().is_some_and(files::is_stdout) {
         return Err(ExitError::new(
             ExitCode::Error,
             "--json prints what was saved on standard output, so the files cannot go there \
@@ -121,12 +118,12 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
 /// directory (the working one when none is given), and what became of each
 /// printed as one document.
 async fn save_telling(
-    app: &snob_engine::app::App,
+    app: &App,
     post: &Post,
     selection: crate::cli::DownloadSelection,
     destination: Option<&Path>,
-    videos: &snob_engine::posts::Videos,
-    bounds: snob_engine::media::Bounds,
+    videos: &posts::Videos,
+    bounds: media::Bounds,
 ) -> Result<ExitCode> {
     let numbers = crate::output::media::numbers_of(selection, post.items.len(), |n| {
         crate::commands::posts::no_such_item(post, n)
@@ -258,7 +255,7 @@ pub fn comment_line(comment: &CommentLine) -> String {
         } else {
             &comment.text
         },
-        snob_engine::sentences::dated(comment.at)
+        sentences::dated(comment.at)
     );
     if comment.likes > 0 {
         line.push_str(&match comment.likes {
@@ -281,6 +278,7 @@ pub fn comment_line(comment: &CommentLine) -> String {
 #[cfg(test)]
 mod tests {
     use snob_core::Epoch;
+    use snob_engine::runtime::shortcode::CommentPk;
 
     use super::*;
 
@@ -330,7 +328,7 @@ mod tests {
         assert_eq!(text.matches(MORE_NOT_SHOWN).count(), 1, "{text}");
 
         let thread = Thread {
-            comment: snob_ig::shortcode::CommentPk::new(18_000_000_000_000_001),
+            comment: CommentPk::new(18_000_000_000_000_001),
             found: false,
             count: None,
             more: false,

@@ -2,10 +2,12 @@
 
 use anyhow::Result;
 use snob_core::model::printable;
-use snob_engine::watch::preflight::PreflightOptions;
-use snob_store::config::WatchConfig;
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::secrets::SecretStore;
+use snob_engine::automation::watch::check::{CheckReport, Verdict, What};
+use snob_engine::automation::watch::preflight::{self, PreflightOptions};
+use snob_engine::runtime::paths::{AccountPaths, AppPaths};
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::sentences;
+use snob_engine::runtime::watch_config::WatchConfig;
 
 use crate::cli::WatchCheckArgs;
 
@@ -17,12 +19,12 @@ pub(super) async fn preflight(
     secrets: &SecretStore,
     paths: &AppPaths,
     account: Option<&AccountPaths>,
-) -> Result<snob_engine::watch::check::CheckReport> {
+) -> Result<CheckReport> {
     let options = PreflightOptions {
         sign_with: args.sign_with.clone(),
         no_webhook: args.no_webhook,
     };
-    let outcome = snob_engine::watch::preflight::preflight(
+    let outcome = preflight::preflight(
         &options,
         secrets,
         paths,
@@ -46,7 +48,7 @@ pub(super) async fn baseline_now(
     account: Option<&AccountPaths>,
 ) -> Result<()> {
     let mut observer = CliObserver::new(Printing::unattended(false));
-    snob_engine::watch::preflight::baseline_now(
+    preflight::baseline_now(
         paths,
         configured,
         secrets,
@@ -59,9 +61,7 @@ pub(super) async fn baseline_now(
 }
 
 /// One line per check, in the order they were made.
-pub(super) fn describe_check(report: &snob_engine::watch::check::CheckReport) -> Vec<String> {
-    use snob_engine::watch::check::{Verdict, What};
-
+pub(super) fn describe_check(report: &CheckReport) -> Vec<String> {
     let mut lines = Vec::new();
     for checked in &report.checked {
         let (label, detail) = match &checked.what {
@@ -69,7 +69,7 @@ pub(super) fn describe_check(report: &snob_engine::watch::check::CheckReport) ->
             What::Schedule { next } => (
                 "schedule".to_string(),
                 next.iter()
-                    .map(|at| snob_engine::sentences::stored_on(*at))
+                    .map(|at| sentences::stored_on(*at))
                     .collect::<Vec<_>>()
                     .join(", "),
             ),
@@ -86,7 +86,7 @@ pub(super) fn describe_check(report: &snob_engine::watch::check::CheckReport) ->
                 following,
                 ..
             } => (
-                snob_engine::sentences::target_label(target.as_deref()),
+                sentences::target_label(target.as_deref()),
                 match (followers, following) {
                     (Some(a), Some(b)) => format!("{a} followers, {b} following"),
                     _ => String::new(),
@@ -110,7 +110,7 @@ pub(super) fn describe_check(report: &snob_engine::watch::check::CheckReport) ->
                 "baseline".to_string(),
                 match taken_at.first() {
                     Some((_, at)) => {
-                        format!("stored on {}", snob_engine::sentences::stored_on(*at))
+                        format!("stored on {}", sentences::stored_on(*at))
                     }
                     None => "nothing stored yet".to_string(),
                 },
@@ -120,13 +120,9 @@ pub(super) fn describe_check(report: &snob_engine::watch::check::CheckReport) ->
                 save_to,
                 baseline_at,
             } => (
-                format!(
-                    "{} posts",
-                    snob_engine::sentences::target_label(target.as_deref())
-                ),
+                format!("{} posts", sentences::target_label(target.as_deref())),
                 [
-                    baseline_at
-                        .map(|at| format!("seen since {}", snob_engine::sentences::stored_on(at))),
+                    baseline_at.map(|at| format!("seen since {}", sentences::stored_on(at))),
                     save_to
                         .as_deref()
                         .map(|dir| format!("saved to {}", printable(dir))),
@@ -162,8 +158,8 @@ pub(super) fn describe_check(report: &snob_engine::watch::check::CheckReport) ->
 mod tests {
     use super::*;
     use crate::commands::watch::wire::check_json;
-    use snob_engine::watch::check::{CheckReport, Problem, Verdict, What};
-    use snob_engine::watch::preflight::not_posted;
+    use snob_engine::automation::watch::check::Problem;
+    use snob_engine::automation::watch::preflight::not_posted;
 
     #[test]
     fn not_posting_is_not_the_same_as_having_nowhere_to_post() {

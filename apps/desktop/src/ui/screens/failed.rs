@@ -5,7 +5,7 @@
 use gpui_kit::base::{Button, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, Role, div, px};
-use snob_engine::login::Failure;
+use snob_engine::runtime::login::Failure;
 
 use super::{column, failure};
 use crate::state::flow::{Event, Method};

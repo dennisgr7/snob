@@ -11,7 +11,7 @@ use snob_core::Pk;
 use snob_core::model::ListKind;
 // The flags a job's command may carry are the engine's, which reads a stored
 // line without clap (`jobs::line`).
-use snob_engine::jobs::line::{ALLOWED, TAKES_A_VALUE};
+use snob_engine::automation::jobs::line::{ALLOWED, TAKES_A_VALUE};
 
 use crate::cli::{Cli, Command, WalkArgs};
 
@@ -157,10 +157,10 @@ pub fn check(args: &[String]) -> Result<Checked, String> {
     })
 }
 
-/// [`check`], as the jobs read a stored command line (`snob_engine::jobs::Check`).
-pub fn walk_of(args: &[String]) -> Result<snob_engine::jobs::Walk, String> {
+/// [`check`], as the jobs read a stored command line (`snob_engine::automation::jobs::Check`).
+pub fn walk_of(args: &[String]) -> Result<snob_engine::automation::jobs::Walk, String> {
     let checked = check(args)?;
-    Ok(snob_engine::jobs::Walk {
+    Ok(snob_engine::automation::jobs::Walk {
         max_pages: checked.walk.max_pages,
         args: checked.args,
         command: checked.command,
@@ -417,13 +417,13 @@ mod tests {
     }
 
     /// A running job of a crossing whose estimate names `lists`.
-    fn crossing(lists: serde_json::Value) -> snob_engine::jobs::Seen {
+    fn crossing(lists: serde_json::Value) -> snob_engine::automation::jobs::Seen {
         let now = snob_core::clock::now_ms().get();
-        snob_engine::jobs::Seen {
-            id: snob_store::paths::JobId::parse("j01M661CR224ZNFPRANE9AWWZDM").unwrap(),
+        snob_engine::automation::jobs::Seen {
+            id: snob_engine::runtime::paths::JobId::parse("j01M661CR224ZNFPRANE9AWWZDM").unwrap(),
             dir: std::path::PathBuf::from("nowhere"),
-            job: Some(snob_engine::jobs::Job {
-                schema: snob_engine::jobs::SCHEMA,
+            job: Some(snob_engine::automation::jobs::Job {
+                schema: snob_engine::automation::jobs::SCHEMA,
                 id: "j01M661CR224ZNFPRANE9AWWZDM".into(),
                 created_at: now,
                 viewer_pk: snob_core::Pk::new(42),
@@ -439,13 +439,13 @@ mod tests {
             state: None,
             held: true,
             stop_asked: false,
-            status: snob_engine::jobs::Status::Running,
+            status: snob_engine::automation::jobs::Status::Running,
         }
     }
 
     /// The time a walk takes, by the pace alone, from a fresh sitting.
     fn walking(pages: &[(u64, u64)], into_sitting: u64) -> (u64, u64) {
-        snob_engine::engine::estimate::walks_seconds(pages, into_sitting, 0)
+        snob_engine::actions::lists::estimate::walks_seconds(pages, into_sitting, 0)
     }
 
     /// A walk given `--max-pages` stops there whatever the list's size, so
@@ -464,7 +464,8 @@ mod tests {
             "list": "followers", "sitting": 5, "rest_until": null,
         });
         assert_eq!(
-            snob_engine::jobs::show::eta(&seen, Some(&line), &[], now, super::walk_of).unwrap(),
+            snob_engine::automation::jobs::show::eta(&seen, Some(&line), &[], now, super::walk_of)
+                .unwrap(),
             walking(&[(35, 35)], 5)
         );
         seen.job.as_mut().unwrap().argv = ["followers", "--max-pages=1"].map(String::from).to_vec();
@@ -473,7 +474,8 @@ mod tests {
             "list": "followers", "sitting": 1, "rest_until": null,
         });
         assert_eq!(
-            snob_engine::jobs::show::eta(&seen, Some(&first), &[], now, super::walk_of).unwrap(),
+            snob_engine::automation::jobs::show::eta(&seen, Some(&first), &[], now, super::walk_of)
+                .unwrap(),
             walking(&[(0, 0)], 1)
         );
     }
@@ -481,7 +483,7 @@ mod tests {
     #[test]
     fn the_scan_command_the_engine_builds_is_one_a_job_takes() {
         for target in [None, Some("someone".to_string())] {
-            let scan = snob_engine::jobs::scan::ScanJob { target };
+            let scan = snob_engine::automation::jobs::scan::ScanJob { target };
             let checked = check(&scan.command()).unwrap();
             assert_eq!(checked.command, "scan");
             assert_eq!(checked.args, scan.command());
@@ -492,7 +494,7 @@ mod tests {
     #[test]
     fn the_scan_job_s_query_is_the_one_its_command_line_reads() {
         for target in [None, Some("someone".to_string())] {
-            let scan = snob_engine::jobs::scan::ScanJob { target };
+            let scan = snob_engine::automation::jobs::scan::ScanJob { target };
             let checked = check(&scan.command()).unwrap();
             let read = crate::commands::common::query(&checked.typed, &checked.walk);
             assert_eq!(format!("{:?}", scan.query()), format!("{read:?}"));
@@ -561,7 +563,11 @@ mod tests {
             let Ok(walk) = super::walk_of(&line) else {
                 continue;
             };
-            assert_eq!(snob_engine::jobs::line::read(&line), Ok(walk), "{line:?}");
+            assert_eq!(
+                snob_engine::automation::jobs::line::read(&line),
+                Ok(walk),
+                "{line:?}"
+            );
             agreed += 1;
         }
         assert!(agreed > 200, "too few lines were taken: {agreed}");

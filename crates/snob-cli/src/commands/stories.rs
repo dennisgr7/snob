@@ -1,6 +1,6 @@
 //! `snob stories`: what an account has up right now, and how to keep a copy.
 //!
-//! The read is the engine's (`snob_engine::stories`), with the rules it
+//! The read is the engine's (`snob_engine::actions::stories`), with the rules it
 //! keeps. **Downloading a story does not mark it as seen.**
 
 use std::path::Path;
@@ -8,11 +8,13 @@ use std::path::Path;
 use anyhow::{Result, anyhow};
 use comfy_table::Cell;
 use snob_core::model::printable;
-use snob_engine::app::{App, Viewer};
-use snob_engine::exit::ExitCode;
-use snob_engine::media::{self, Stories, Story, left_of, posted_of};
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_engine::actions::lists::target;
+use snob_engine::actions::media::{self, Stories, Story, left_of, posted_of};
+use snob_engine::actions::stories;
+use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::exit::ExitCode;
+use snob_engine::runtime::paths::AccountPaths;
+use snob_engine::runtime::secrets::SecretStore;
 
 use crate::cli::{Format, StoriesArgs, StoryFormat};
 use crate::commands::common;
@@ -29,8 +31,8 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
     let app = common::reader(&store, paths, args.action.interactive, false)?;
     let typed = common::target_or_own(&app, args.target.as_deref()).await?;
 
-    let known = snob_engine::engine::target::known_pk_of(&app, args.target.as_deref(), &typed)?;
-    let stories = snob_engine::stories::named(app.client(), &typed, known).await?;
+    let known = target::known_pk_of(&app, args.target.as_deref(), &typed)?;
+    let stories = stories::named(app.client(), &typed, known).await?;
 
     if app.cancel().is_canceled() {
         return Ok(ExitCode::Interrupted);
@@ -139,8 +141,8 @@ async fn browse(
                 &to,
                 false,
                 async |app: &mut App| {
-                    let known = snob_engine::engine::target::known_pk(app, &name)?;
-                    let stories = snob_engine::stories::named(app.client(), &name, known).await?;
+                    let known = target::known_pk(app, &name)?;
+                    let stories = stories::named(app.client(), &name, known).await?;
                     if stories.items.is_empty() {
                         anyhow::bail!("@{} has no stories up for it", printable(&stories.username));
                     }
@@ -236,7 +238,8 @@ fn as_json(stories: &Stories, format: Format) -> Result<String> {
 mod tests {
     use super::*;
     use snob_core::Epoch;
-    use snob_engine::media::Kind;
+    use snob_engine::actions::media::Kind;
+    use snob_engine::runtime::sentences;
 
     fn plain() -> Presentation {
         Presentation {
@@ -269,7 +272,7 @@ mod tests {
 
     #[test]
     fn the_table_draws_what_the_listing_numbers() {
-        let posted = snob_engine::sentences::stored_on(Epoch::new(1_773_576_000));
+        let posted = sentences::stored_on(Epoch::new(1_773_576_000));
         assert_eq!(
             as_table(&two_stories(), plain()),
             [

@@ -27,8 +27,8 @@ use snob_ig::client::IgClient;
 
 use super::fetch;
 use super::reel::Reel;
-use crate::ffmpeg::Ffmpeg;
-use crate::media::{self, Named, Saved, Videos};
+use crate::actions::media::{self, Named, Saved, Videos};
+use crate::platform::ffmpeg::Ffmpeg;
 
 /// What a save of a reel came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +59,7 @@ pub async fn save(
         return Err(anyhow!("{} is not a folder", dir.display()));
     }
     let stem = stem_of(reel);
-    crate::files::usable_stem(&stem)?;
+    crate::platform::files::usable_stem(&stem)?;
     if let Some(existing) = media::already_saved(dir, &stem) {
         return Ok(Outcome::AlreadySaved(existing));
     }
@@ -73,7 +73,7 @@ pub async fn save(
         .await
         {
             Ok(part) => {
-                let path = crate::files::place_new(&part, dir, &file.stem, "mp4")?;
+                let path = crate::platform::files::place_new(&part, dir, &file.stem, "mp4")?;
                 return Ok(Outcome::Saved { path, said: None });
             }
             // A stop and a push-back: neither is a reason to go on to the
@@ -127,8 +127,8 @@ mod tests {
     use snob_ig::model::clips::Connection;
 
     use super::*;
-    use crate::media::MAX_BEST_BYTES;
-    use crate::posts::MAX_POST_BYTES;
+    use crate::actions::media::MAX_BEST_BYTES;
+    use crate::actions::posts::MAX_POST_BYTES;
 
     /// A reel by `owner`, its manifest's best track declared `bytes` long,
     /// every value invented.

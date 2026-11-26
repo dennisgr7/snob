@@ -12,15 +12,15 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::store::paths::AccountPaths;
 use serde_json::{Value, json};
 use snob_ig::allowlist::{Operation, Rediscovered};
 use snob_ig::client::page::{PageResponse, PushedBack, Tab};
 use snob_ig::error::{IgError, landed_on, push_back};
 use snob_ig::web::AppCalls;
-use snob_store::paths::AccountPaths;
 
 use crate::browser::cdp::{Connection, Event};
-use crate::system::sync::lock;
+use crate::platform::system::sync::lock;
 
 /// The name snob's own fetch script runs under, which the browser reports as
 /// the initiator of every request it sends.
@@ -680,7 +680,7 @@ pub(super) fn heard(
 /// the database of the account whose browser heard it.
 fn record(paths: &AccountPaths, reason: &str, minimum: Duration) {
     use snob_core::budget::RateBudget;
-    let recorded = snob_store::store::rate_budget::SqliteRateBudget::open(paths)
+    let recorded = crate::store::db::rate_budget::SqliteRateBudget::open(paths)
         .map_err(|e| e.to_string())
         .and_then(|budget| budget.start_cooldown(reason, minimum).map_err(|e| e.0));
     if let Err(e) = recorded {

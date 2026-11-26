@@ -584,7 +584,9 @@ pub fn ending(tab: &TabEnd) -> Ending {
             }
         }
         (false, false, _) if tab.next => Ending::Nothing,
-        (false, false, _) if tab.pages >= snob_engine::posts::MOST_PAGES => Ending::MostPages,
+        (false, false, _) if tab.pages >= snob_engine::actions::posts::MOST_PAGES => {
+            Ending::MostPages
+        }
         (false, false, _) => Ending::FirstPage,
     }
 }
@@ -1049,7 +1051,7 @@ mod tests {
         );
         let most = TabEnd {
             next: false,
-            pages: snob_engine::posts::MOST_PAGES,
+            pages: snob_engine::actions::posts::MOST_PAGES,
             ..read_on()
         };
         assert_eq!(ending(&most), Ending::MostPages);

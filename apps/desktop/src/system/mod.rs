@@ -211,7 +211,7 @@ pub fn profile_address(username: &str) -> Option<String> {
 
 /// Where Instagram shows the reel named by `code`:
 /// `https://www.instagram.com/reel/<code>/` and nothing else. Refused for
-/// anything that is not a bare shortcode (`snob_ig::shortcode::Shortcode`).
+/// anything that is not a bare shortcode (`snob_engine::runtime::shortcode::Shortcode`).
 pub fn reel_address(code: &str) -> Option<String> {
     if code.is_empty()
         || code.contains('/')
@@ -220,7 +220,7 @@ pub fn reel_address(code: &str) -> Option<String> {
     {
         return None;
     }
-    let parsed = snob_ig::shortcode::Shortcode::parse(code).ok()?;
+    let parsed = snob_engine::runtime::shortcode::Shortcode::parse(code).ok()?;
     (parsed.code() == code).then(|| format!("{PROFILES}reel/{code}/"))
 }
 
@@ -347,7 +347,7 @@ mod tests {
                 assert_eq!(url, format!("https://www.instagram.com/reel/{input}/"));
                 assert!(!url.contains('?'));
                 assert!(!url.contains('#'));
-                assert!(snob_ig::shortcode::Shortcode::parse(&input).is_ok());
+                assert!(snob_engine::runtime::shortcode::Shortcode::parse(&input).is_ok());
             }
         }
     }
