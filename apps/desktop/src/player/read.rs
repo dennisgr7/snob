@@ -197,34 +197,61 @@ impl FfmpegOpener {
     }
 }
 
+/// Returns the [`ReelMeta`] for one [`FfmpegReel`].
+pub fn ffmpeg_meta(entry: &FfmpegReel) -> ReelMeta {
+    ReelMeta {
+        width: entry.source.width,
+        height: entry.source.height,
+        rate: entry.source.rate,
+        duration: entry.duration,
+        bt709: entry.bt709,
+    }
+}
+
+/// Opens a video and optional audio pair for one [`FfmpegReel`] through `ffmpeg`.
+pub fn open_ffmpeg_pair(
+    ffmpeg: &Ffmpeg,
+    entry: &FfmpegReel,
+    req: OpenRequest,
+) -> Result<OpenedPair> {
+    let playing = ffmpeg.play(&entry.source, req.from, req.decode, req.when, req.sound)?;
+    Ok(OpenedPair {
+        video: OpenedVideo::from_ffmpeg(playing.video, entry.bt709),
+        audio: playing.audio.map(AudioStream::from_ffmpeg),
+        meta: ffmpeg_meta(entry),
+    })
+}
+
+/// Opens only the video stream for one [`FfmpegReel`] through `ffmpeg`.
+pub fn open_ffmpeg_video(
+    ffmpeg: &Ffmpeg,
+    entry: &FfmpegReel,
+    from: u64,
+    decode: (u32, u32),
+    when: When,
+) -> Result<OpenedVideo> {
+    let video = ffmpeg.video(&entry.source, from, decode, when)?;
+    Ok(OpenedVideo::from_ffmpeg(video, entry.bt709))
+}
+
+/// Opens only the audio stream for one [`FfmpegReel`] through `ffmpeg`.
+pub fn open_ffmpeg_audio(
+    ffmpeg: &Ffmpeg,
+    entry: &FfmpegReel,
+    from: u64,
+    rate: u32,
+) -> Result<AudioStream> {
+    let audio = ffmpeg.audio(&entry.source, from, rate)?;
+    Ok(AudioStream::from_ffmpeg(audio))
+}
+
 impl MediaOpener for FfmpegOpener {
     fn meta(&self, reel: u64) -> Option<ReelMeta> {
-        let entry = self.reels.get(&reel)?;
-        Some(ReelMeta {
-            width: entry.source.width,
-            height: entry.source.height,
-            rate: entry.source.rate,
-            duration: entry.duration,
-            bt709: entry.bt709,
-        })
+        self.reels.get(&reel).map(ffmpeg_meta)
     }
 
     fn open_pair(&self, req: OpenRequest) -> Result<OpenedPair> {
-        let entry = self.reel(req.reel)?;
-        let playing = self
-            .ffmpeg
-            .play(&entry.source, req.from, req.decode, req.when, req.sound)?;
-        Ok(OpenedPair {
-            video: OpenedVideo::from_ffmpeg(playing.video, entry.bt709),
-            audio: playing.audio.map(AudioStream::from_ffmpeg),
-            meta: ReelMeta {
-                width: entry.source.width,
-                height: entry.source.height,
-                rate: entry.source.rate,
-                duration: entry.duration,
-                bt709: entry.bt709,
-            },
-        })
+        open_ffmpeg_pair(&self.ffmpeg, self.reel(req.reel)?, req)
     }
 
     fn open_video(
@@ -234,15 +261,11 @@ impl MediaOpener for FfmpegOpener {
         decode: (u32, u32),
         when: When,
     ) -> Result<OpenedVideo> {
-        let entry = self.reel(reel)?;
-        let video = self.ffmpeg.video(&entry.source, from, decode, when)?;
-        Ok(OpenedVideo::from_ffmpeg(video, entry.bt709))
+        open_ffmpeg_video(&self.ffmpeg, self.reel(reel)?, from, decode, when)
     }
 
     fn open_audio(&self, reel: u64, from: u64, rate: u32) -> Result<AudioStream> {
-        let entry = self.reel(reel)?;
-        let audio = self.ffmpeg.audio(&entry.source, from, rate)?;
-        Ok(AudioStream::from_ffmpeg(audio))
+        open_ffmpeg_audio(&self.ffmpeg, self.reel(reel)?, from, rate)
     }
 }
 

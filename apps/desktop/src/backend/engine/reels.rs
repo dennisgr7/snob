@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
@@ -19,6 +19,7 @@ use snob_engine::actions::writes::like::{self, Heart};
 use snob_engine::platform::ffmpeg::play::{FrameRate, Source, When};
 use snob_engine::platform::ffmpeg::{self, Ffmpeg};
 use snob_engine::platform::log;
+use snob_engine::platform::system::sync::lock;
 use snob_engine::reels::comments::{Comments, ReelComment, Thread};
 use snob_engine::reels::{Feed, Reel, ShownReel, fetch, save};
 use snob_engine::runtime::CancelToken;
@@ -34,14 +35,11 @@ use crate::backend::reels::{
 #[cfg(feature = "testing")]
 use crate::backend::reels::{StillAudio, StillVideo, synthetic_meta};
 use crate::backend::{Answer, Unread};
+use crate::player::read::{ffmpeg_meta, open_ffmpeg_audio, open_ffmpeg_pair, open_ffmpeg_video};
 use crate::player::{
     AudioStream, FfmpegReel, MediaOpener, OpenRequest, OpenedPair, OpenedVideo, ReelMeta,
 };
 use crate::runtime::Runtime;
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// Prepared playback source for one reel in this visit.
 #[derive(Clone)]
@@ -57,16 +55,14 @@ enum PreparedSource {
     },
 }
 
+fn find_ffmpeg() -> Result<Ffmpeg> {
+    Ffmpeg::find(None).ok_or_else(|| anyhow!("ffmpeg is not available"))
+}
+
 impl PreparedSource {
     fn meta(&self) -> ReelMeta {
         match self {
-            Self::Ffmpeg { reel, .. } => ReelMeta {
-                width: reel.source.width,
-                height: reel.source.height,
-                rate: reel.source.rate,
-                duration: reel.duration,
-                bt709: reel.bt709,
-            },
+            Self::Ffmpeg { reel, .. } => ffmpeg_meta(reel),
             #[cfg(feature = "testing")]
             Self::Still { meta, .. } => *meta,
         }
@@ -90,21 +86,9 @@ impl MediaOpener for EngineOpener {
             .ok_or_else(|| anyhow!("reel {} is not prepared", req.reel))?;
         match entry {
             PreparedSource::Ffmpeg { reel, has_audio } => {
-                let ffmpeg =
-                    Ffmpeg::find(None).ok_or_else(|| anyhow!("ffmpeg is not available"))?;
+                let ffmpeg = find_ffmpeg()?;
                 let sound = if has_audio { req.sound } else { None };
-                let playing = ffmpeg.play(&reel.source, req.from, req.decode, req.when, sound)?;
-                Ok(OpenedPair {
-                    video: OpenedVideo::from_ffmpeg(playing.video, reel.bt709),
-                    audio: playing.audio.map(AudioStream::from_ffmpeg),
-                    meta: ReelMeta {
-                        width: reel.source.width,
-                        height: reel.source.height,
-                        rate: reel.source.rate,
-                        duration: reel.duration,
-                        bt709: reel.bt709,
-                    },
-                })
+                open_ffmpeg_pair(&ffmpeg, &reel, OpenRequest { sound, ..req })
             }
             #[cfg(feature = "testing")]
             PreparedSource::Still { meta, has_audio } => {
@@ -133,10 +117,7 @@ impl MediaOpener for EngineOpener {
             .ok_or_else(|| anyhow!("reel {reel} is not prepared"))?;
         match entry {
             PreparedSource::Ffmpeg { reel: entry, .. } => {
-                let ffmpeg =
-                    Ffmpeg::find(None).ok_or_else(|| anyhow!("ffmpeg is not available"))?;
-                let video = ffmpeg.video(&entry.source, from, decode, when)?;
-                Ok(OpenedVideo::from_ffmpeg(video, entry.bt709))
+                open_ffmpeg_video(&find_ffmpeg()?, &entry, from, decode, when)
             }
             #[cfg(feature = "testing")]
             PreparedSource::Still { meta, .. } => Ok(StillVideo::opened(reel, decode, from, meta)),
@@ -156,10 +137,7 @@ impl MediaOpener for EngineOpener {
                 if !has_audio {
                     return Err(anyhow!("reel {reel} has no audio track"));
                 }
-                let ffmpeg =
-                    Ffmpeg::find(None).ok_or_else(|| anyhow!("ffmpeg is not available"))?;
-                let audio = ffmpeg.audio(&entry.source, from, rate)?;
-                Ok(AudioStream::from_ffmpeg(audio))
+                open_ffmpeg_audio(&find_ffmpeg()?, &entry, from, rate)
             }
             #[cfg(feature = "testing")]
             PreparedSource::Still { meta, has_audio } => {
@@ -539,7 +517,6 @@ impl Reels for EngineReels {
                         if lock(&this.sources).contains_key(&id.get()) {
                             return Ok(Prepared {
                                 id,
-                                poster: None,
                                 has_audio: prev.audio.is_some(),
                             });
                         }
@@ -653,11 +630,7 @@ impl Reels for EngineReels {
                 v.chosen.insert(id.get(), chosen);
                 lock(&this.sources).insert(id.get(), prepared_source);
             }
-            Ok(Prepared {
-                id,
-                poster: None,
-                has_audio,
-            })
+            Ok(Prepared { id, has_audio })
         })
     }
 
@@ -923,9 +896,8 @@ impl Reels for EngineReels {
             let (viewer, app) =
                 opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
             match save::save(app.client(), &reel, &from, Arc::new(ffmpeg), &folder).await {
-                Ok(save::Outcome::Saved { path, said }) => Ok(Saved::Saved {
+                Ok(save::Outcome::Saved { path, .. }) => Ok(Saved::Saved {
                     name: file_name(&path),
-                    said,
                 }),
                 Ok(save::Outcome::AlreadySaved(path)) => Ok(Saved::AlreadySaved {
                     name: file_name(&path),

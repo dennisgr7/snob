@@ -1337,7 +1337,7 @@ fn reels_backend_likes_reads_comments_replies_and_saves_without_overwriting() {
             .unwrap()
             .expect("first save");
         let name = match saved {
-            Saved::Saved { name, .. } => name,
+            Saved::Saved { name } => name,
             other => panic!("expected Saved::Saved, got {other:?}"),
         };
         let path = dir.path().join(&name);

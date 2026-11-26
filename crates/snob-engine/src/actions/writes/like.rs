@@ -312,6 +312,85 @@ fn outcome(verb: Verb, liked: bool) -> Outcome {
     }
 }
 
+/// Pure like coalescing state machine shared between [`Heart`] and UI views:
+/// at most one write in flight; presses meanwhile update only `wanted`; once
+/// answered, at most one more goes if `wanted` changed meanwhile and differs
+/// from `said`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HeartState {
+    said: Option<bool>,
+    wanted: Option<bool>,
+    /// The state the write in flight asks for.
+    sent: Option<bool>,
+}
+
+impl HeartState {
+    pub fn new(said: Option<bool>) -> Self {
+        Self {
+            said,
+            wanted: None,
+            sent: None,
+        }
+    }
+
+    /// What the heart shows: what was last pressed for, else what Instagram
+    /// last said.
+    pub fn shows(&self) -> bool {
+        self.wanted.or(self.said).unwrap_or(false)
+    }
+
+    /// What Instagram last said.
+    pub fn said(&self) -> Option<bool> {
+        self.said
+    }
+
+    /// Whether a write is currently in flight.
+    pub fn in_flight(&self) -> bool {
+        self.sent.is_some()
+    }
+
+    /// Records a press for `liked` and returns the state to send now, if any.
+    pub fn press(&mut self, liked: bool) -> Option<bool> {
+        self.wanted = Some(liked);
+        self.next()
+    }
+
+    /// Applies an answer (`Ok(liked)` or refusal `Err(())`), returning the
+    /// next state to send, if any.
+    pub fn answered(&mut self, said: Result<bool, ()>) -> Option<bool> {
+        let sent = self.sent.take();
+        match said {
+            Ok(liked) => {
+                self.said = Some(liked);
+                if self.wanted == sent {
+                    self.wanted = None;
+                }
+                self.next()
+            }
+            Err(()) => {
+                self.refused();
+                None
+            }
+        }
+    }
+
+    /// A press refused before it was sent: nothing is in flight, and the heart
+    /// shows what Instagram last said.
+    pub fn refused(&mut self) {
+        self.wanted = None;
+        self.sent = None;
+    }
+
+    fn next(&mut self) -> Option<bool> {
+        let wanted = self.wanted?;
+        if self.sent.is_some() || Some(wanted) == self.said {
+            return None;
+        }
+        self.sent = Some(wanted);
+        Some(wanted)
+    }
+}
+
 /// A reel's heart in the app: what the person last pressed for, what
 /// Instagram last said, and **at most one like in flight**. Presses while
 /// one is in flight change only what is wanted; once it answers, one more
@@ -322,10 +401,7 @@ fn outcome(verb: Verb, liked: bool) -> Outcome {
 pub struct Heart {
     reel: LikedReel,
     address: String,
-    said: Option<bool>,
-    wanted: Option<bool>,
-    /// The state the like in flight asks for.
-    sent: Option<bool>,
+    state: HeartState,
 }
 
 /// One like of a heart's, to [`send`].
@@ -344,73 +420,52 @@ impl Heart {
         Self {
             reel,
             address,
-            said,
-            wanted: None,
-            sent: None,
+            state: HeartState::new(said),
         }
     }
 
     /// What the heart shows: what was last pressed for, else what Instagram
     /// last said.
     pub fn shows(&self) -> bool {
-        self.wanted.or(self.said).unwrap_or(false)
+        self.state.shows()
     }
 
     /// What Instagram last said.
     pub fn said(&self) -> Option<bool> {
-        self.said
+        self.state.said()
     }
 
     /// Whether a like of it is in flight.
     pub fn in_flight(&self) -> bool {
-        self.sent.is_some()
+        self.state.in_flight()
     }
 
     /// A press for `liked`: the like to [`send`] now, if any.
     pub fn press(&mut self, liked: bool) -> Option<Press> {
-        self.wanted = Some(liked);
-        self.next()
+        self.state.press(liked).map(|liked| Press {
+            reel: self.reel.clone(),
+            address: self.address.clone(),
+            liked,
+        })
     }
 
     /// The like in flight answered, Instagram saying whether the reel is
     /// liked or the error; the next like to send, if any. **A refusal sends
     /// nothing more**: the heart goes back to what Instagram last said.
     pub fn answered(&mut self, said: &Result<bool, IgError>) -> Option<Press> {
-        let sent = self.sent.take();
-        match said {
-            Ok(liked) => {
-                self.said = Some(*liked);
-                // What was asked for was answered: the heart shows the answer.
-                if self.wanted == sent {
-                    self.wanted = None;
-                }
-                self.next()
-            }
-            Err(_) => {
-                self.refused();
-                None
-            }
-        }
+        self.state
+            .answered(said.as_ref().copied().map_err(|_| ()))
+            .map(|liked| Press {
+                reel: self.reel.clone(),
+                address: self.address.clone(),
+                liked,
+            })
     }
 
     /// A press refused before it was sent, in a cooldown say: nothing is in
     /// flight, and the heart shows what Instagram last said.
     pub fn refused(&mut self) {
-        self.wanted = None;
-        self.sent = None;
-    }
-
-    fn next(&mut self) -> Option<Press> {
-        let wanted = self.wanted?;
-        if self.sent.is_some() || Some(wanted) == self.said {
-            return None;
-        }
-        self.sent = Some(wanted);
-        Some(Press {
-            reel: self.reel.clone(),
-            address: self.address.clone(),
-            liked: wanted,
-        })
+        self.state.refused();
     }
 }
 

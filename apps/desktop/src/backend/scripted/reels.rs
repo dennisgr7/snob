@@ -5,12 +5,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use snob_core::Epoch;
 use snob_engine::platform::ffmpeg::play::When;
+use snob_engine::platform::system::sync;
 use snob_engine::runtime::shortcode::{MediaPk, code_of};
 use tokio::sync::oneshot;
 
@@ -165,7 +166,7 @@ pub struct ScriptedReels {
 
 impl ScriptedReels {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        sync::lock(&self.state)
     }
 
     /// Replaces the invented feed with `count` reels.
@@ -329,7 +330,7 @@ struct ScriptedOpener {
 
 impl ScriptedOpener {
     fn meta_for(&self, reel: u64) -> Option<ReelMeta> {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = sync::lock(&self.state);
         state.prepared.get(&reel).copied().or_else(|| {
             state
                 .items
@@ -456,7 +457,6 @@ impl Reels for ScriptedReels {
             s.prepared.insert(item.id.get(), meta);
             let _ = tx.send(Ok(Prepared {
                 id: item.id,
-                poster: None,
                 has_audio: item.has_audio,
             }));
         };
@@ -605,7 +605,7 @@ impl Reels for ScriptedReels {
         if !s.saved.insert((id.get(), folder)) {
             return answered(Ok(Saved::AlreadySaved { name }));
         }
-        answered(Ok(Saved::Saved { name, said: None }))
+        answered(Ok(Saved::Saved { name }))
     }
 
     fn leave(&self) {

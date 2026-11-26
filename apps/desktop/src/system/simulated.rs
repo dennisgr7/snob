@@ -6,9 +6,10 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use gpui_kit::{App, Window, WindowBounds};
+use snob_engine::platform::system::sync;
 use tokio::sync::mpsc;
 
 use super::{Event, Notification, Settings, System};
@@ -86,7 +87,7 @@ impl Simulated {
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        sync::lock(&self.state)
     }
 
     /// Has the system say `event`, as the real one would: a change of

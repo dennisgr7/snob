@@ -19,4 +19,4 @@ pub mod pipe;
 pub mod power;
 pub mod random;
 pub mod seat;
-pub(crate) mod sync;
+pub mod sync;

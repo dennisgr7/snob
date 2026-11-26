@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::{App, ClipboardItem, Subscription, SystemNotification, WindowAppearance};
+use snob_engine::platform::system::sync::lock;
 use tokio::sync::mpsc;
 
 use super::{Event, Notice, Notification, Settings, System};
@@ -67,13 +68,13 @@ pub struct Says(Arc<Mutex<mpsc::UnboundedSender<Event>>>);
 impl Says {
     pub fn say(&self, event: Event) {
         // Nobody listening is a window closed, or the app on its way out.
-        let _ = self.0.lock().unwrap_or_else(|e| e.into_inner()).send(event);
+        let _ = lock(&self.0).send(event);
     }
 
     /// A listener of its own, in place of whoever listened before.
     fn listen(&self) -> mpsc::UnboundedReceiver<Event> {
         let (said, heard) = mpsc::unbounded_channel();
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = said;
+        *lock(&self.0) = said;
         heard
     }
 }
@@ -143,7 +144,7 @@ impl Native {
     pub fn appearance_changed(&self, appearance: WindowAppearance) {
         let dark = is_dark(appearance);
         let changed = {
-            let mut settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+            let mut settings = lock(&self.settings);
             let changed = settings.dark != dark;
             settings.dark = dark;
             changed.then(|| settings.clone())
@@ -163,10 +164,7 @@ impl Native {
 
 impl System for Native {
     fn settings(&self) -> Settings {
-        self.settings
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        lock(&self.settings).clone()
     }
 
     fn online(&self) -> Option<bool> {

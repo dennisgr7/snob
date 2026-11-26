@@ -31,7 +31,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
@@ -40,6 +40,7 @@ use snob_engine::actions::lists::people::FollowedBy;
 use snob_engine::actions::posts::{After, Grid};
 use snob_engine::browser;
 use snob_engine::platform::log;
+use snob_engine::platform::system::sync::lock;
 use snob_engine::runtime::account;
 use snob_engine::runtime::app::{App, SessionValidation, Viewer};
 use snob_engine::runtime::cache::Drawing;
@@ -153,11 +154,6 @@ impl<T> Cursors<T> {
         self.held.clear();
         self.era += 1;
     }
-}
-
-/// The cursors, locked whatever a panic elsewhere left.
-fn cursors(cursors: &Mutex<Cursors>) -> std::sync::MutexGuard<'_, Cursors> {
-    cursors.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The engine, for the data directory `paths` is.
@@ -563,7 +559,7 @@ struct Showing {
 
 impl Showing {
     fn show(&self) {
-        let mut reader = self.reader.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut reader = lock(&self.reader);
         match reader.read(self.owner, self.kind) {
             Ok((users, expected)) if !users.is_empty() => {
                 let people = users.iter().map(|user| person(user, None)).collect();
@@ -899,10 +895,6 @@ impl Scans {
     }
 }
 
-fn scans(scans: &Mutex<Scans>) -> std::sync::MutexGuard<'_, Scans> {
-    scans.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn mutuals_of(found: Option<FollowedBy>) -> (Mutuals, Option<Vec<snob_core::model::User>>) {
     match found {
         Some(FollowedBy::Own) => (Mutuals::Own, None),
@@ -1018,7 +1010,7 @@ impl Backend for Engine {
     }
 
     fn sign_in_with(&self, session_id: Secret, browser: Option<String>) -> Answer<SignIn> {
-        cursors(&self.cursors).let_go();
+        lock(&self.cursors).let_go();
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
             tracing::info!(method = "paste", "signing in");
@@ -1067,7 +1059,7 @@ impl Backend for Engine {
     }
 
     fn sign_in_in_a_window(&self, renewing: Option<Pk>, stop: CancelToken) -> Answer<SignIn> {
-        cursors(&self.cursors).let_go();
+        lock(&self.cursors).let_go();
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
             tracing::info!(method = "browser", "signing in");
@@ -1119,7 +1111,7 @@ impl Backend for Engine {
 
     fn sign_out(&self, pk: Pk) -> Answer<Vec<Account>> {
         use super::reels::Reels as _;
-        cursors(&self.cursors).let_go();
+        lock(&self.cursors).let_go();
         self.reels.leave();
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
@@ -1153,7 +1145,7 @@ impl Backend for Engine {
 
     fn switch_to(&self, pk: Pk) -> Answer<Vec<Account>> {
         use super::reels::Reels as _;
-        cursors(&self.cursors).let_go();
+        lock(&self.cursors).let_go();
         self.reels.leave();
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
@@ -1438,17 +1430,14 @@ impl Backend for Engine {
             // The default avatar is no picture to fetch large, as `snob pfp`
             // says of it.
             if !read.pfp_anonymous {
-                addresses
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(
-                        read.pk,
-                        Largest {
-                            username: read.username.clone(),
-                            fallback: read.pfp_url.clone(),
-                            full_size: read.pfp_full_size.clone(),
-                        },
-                    );
+                lock(&addresses).insert(
+                    read.pk,
+                    Largest {
+                        username: read.username.clone(),
+                        fallback: read.pfp_url.clone(),
+                        full_size: read.pfp_full_size.clone(),
+                    },
+                );
             }
             let keeper = app.cache();
             let picture = match snob_engine::runtime::cache::picture(&paths, viewer, read.pk) {
@@ -1508,7 +1497,7 @@ impl Backend for Engine {
     fn tiles(&self, who: Named, tab: Tab) -> Answer<Result<Tiles, Unread>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         let held = Arc::clone(&self.cursors);
-        let era = cursors(&held).era;
+        let era = lock(&held).era;
         self.runtime.run(move || async move {
             let (viewer, app) = opened(&paths, &secrets, None, None)?;
             let username = who.username.clone().ok_or(Unread::Nobody)?;
@@ -1524,7 +1513,7 @@ impl Backend for Engine {
             };
             let next = grid
                 .after()
-                .and_then(|after| cursors(&held).hand_out(era, whose, after));
+                .and_then(|after| lock(&held).hand_out(era, whose, after));
             Ok(Tiles {
                 tiles,
                 more: grid.next.is_some(),
@@ -1549,7 +1538,7 @@ impl Backend for Engine {
                 pk: who.pk,
                 tab,
             };
-            let Some((mut at, era)) = cursors(&held).take(after, whose) else {
+            let Some((mut at, era)) = lock(&held).take(after, whose) else {
                 // Spent by the page it led to, let go of, being read, or
                 // handed to another account than the one in use: nothing
                 // is sent from it, and no failure is told.
@@ -1558,12 +1547,12 @@ impl Backend for Engine {
             };
             let (viewer, app) = match opened(&paths, &secrets, Some(stop.clone()), None) {
                 Ok((viewer, _)) if viewer != whose.viewer => {
-                    cursors(&held).put_back(era, after, whose, at);
+                    lock(&held).put_back(era, after, whose, at);
                     return Err(Unread::Failed(String::new()));
                 }
                 Ok(opened) => opened,
                 Err(why) => {
-                    cursors(&held).put_back(era, after, whose, at);
+                    lock(&held).put_back(era, after, whose, at);
                     return Err(why);
                 }
             };
@@ -1577,7 +1566,7 @@ impl Backend for Engine {
             match read {
                 Ok((grid, next)) => {
                     let tiles = tiles_of(&app, &grid).await;
-                    let next = next.and_then(|next| cursors(&held).hand_out(era, whose, next));
+                    let next = next.and_then(|next| lock(&held).hand_out(era, whose, next));
                     Ok(Tiles {
                         tiles,
                         more: grid.next.is_some(),
@@ -1585,7 +1574,7 @@ impl Backend for Engine {
                     })
                 }
                 Err(e) => {
-                    cursors(&held).put_back(era, after, whose, at);
+                    lock(&held).put_back(era, after, whose, at);
                     if stop.is_canceled() {
                         return Err(Unread::Failed(String::new()));
                     }
@@ -1759,12 +1748,7 @@ impl Backend for Engine {
 
     fn full_picture(&self, who: Named) -> Answer<Option<PathBuf>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
-        let largest = self
-            .addresses
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&who.pk)
-            .cloned();
+        let largest = lock(&self.addresses).get(&who.pk).cloned();
         self.runtime.run(move || async move {
             let viewer = in_use(&paths)?;
             let key = who.pk.to_string();
@@ -2195,7 +2179,7 @@ impl Backend for Engine {
                         followed_by: crossed.mutuals,
                         unfinished,
                     };
-                    scans(&held).keep((viewer, owner.pk), ids, crossed);
+                    lock(&held).keep((viewer, owner.pk), ids, crossed);
                     scan
                 }
                 Kept::Apart {
@@ -2255,7 +2239,7 @@ impl Backend for Engine {
             let account = paths.account(viewer);
             let ids = cross::newest_pair(&account, owner.pk).ok().flatten()?;
             let whose = (viewer, owner.pk);
-            let held_now = scans(&held).get(whose, ids);
+            let held_now = lock(&held).get(whose, ids);
             let crossed = match held_now {
                 Some(crossed) => crossed,
                 None => {
@@ -2268,7 +2252,7 @@ impl Backend for Engine {
                         followed_by,
                         mutuals,
                     });
-                    scans(&held).keep(whose, ids, Arc::clone(&crossed));
+                    lock(&held).keep(whose, ids, Arc::clone(&crossed));
                     crossed
                 }
             };

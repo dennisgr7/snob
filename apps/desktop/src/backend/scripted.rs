@@ -5,10 +5,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
+use snob_engine::platform::system::sync;
 use snob_engine::runtime::CancelToken;
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -308,7 +309,7 @@ impl Scripted {
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        sync::lock(&self.0)
     }
 
     /// How many times the session was asked about.

@@ -58,11 +58,6 @@ const SETTLED_AFTER: Duration = Duration::from_millis(500);
 /// asks Instagram once a day at most (`prefs::CHECKED_FOR_SECS`).
 const SESSION_ASKED_EVERY: Duration = Duration::from_secs(60 * 60);
 
-/// How long the engine's browser stays open with nothing asked of it
-/// (`snob_engine`'s `headless::IDLE`): a read after longer waits on it
-/// starting again.
-const ENGINE_IDLE: Duration = Duration::from_secs(5 * 60);
-
 /// Where the screen shown is in its coming and going.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Phase {
@@ -2150,7 +2145,7 @@ impl Shell {
     pub(crate) fn engine_asked(&mut self, cx: &mut Context<Self>) {
         if self
             .engine_answered
-            .is_none_or(|at| at.elapsed() >= ENGINE_IDLE)
+            .is_none_or(|at| at.elapsed() >= snob_engine::browser::IDLE)
         {
             self.say(Status::Starting, cx);
         }

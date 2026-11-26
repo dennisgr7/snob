@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use snob_core::Epoch;
+use snob_engine::actions::writes::like::HeartState;
+use snob_engine::reels::comments::LEFT_WHEN_ASKED;
 
 use crate::backend::reels::{
     CommentId, CommentItem, CommentsPage, FeedUpdate, Liked, PlayStart, ReelId, ReelItem,
@@ -23,10 +25,6 @@ pub const WHEEL_QUIET: Duration = Duration::from_millis(200);
 
 /// Number of remaining reels at which the next page should be fetched.
 pub const PAGE_WHEN_LEFT: usize = 2;
-
-/// Number of remaining comments at which the next comments page is requested
-/// (matches `snob_engine::reels::comments::LEFT_WHEN_ASKED`).
-pub const COMMENTS_LEFT_WHEN_ASKED: usize = 5;
 
 /// Direction of a discrete reel move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,75 +200,6 @@ pub enum Phase {
     NoSession,
 }
 
-/// Per-reel like coalescing state, matching `snob_engine::like::Heart`:
-/// at most one request in flight; presses meanwhile change only `wanted`;
-/// once answered, one more goes only if `wanted` was changed meanwhile and
-/// still differs from what Instagram said; an unchanged answer or refusal
-/// sends nothing more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LikeState {
-    said: bool,
-    wanted: Option<bool>,
-    sent: Option<bool>,
-}
-
-impl LikeState {
-    pub fn new(said: bool) -> Self {
-        Self {
-            said,
-            wanted: None,
-            sent: None,
-        }
-    }
-
-    /// What the heart shows now: the last press, else what Instagram last said.
-    pub fn shows(self) -> bool {
-        self.wanted.unwrap_or(self.said)
-    }
-
-    pub fn said(self) -> bool {
-        self.said
-    }
-
-    pub fn in_flight(self) -> bool {
-        self.sent.is_some()
-    }
-
-    /// Records a press for `liked` and returns the state to send now, if any.
-    pub fn press(&mut self, liked: bool) -> Option<bool> {
-        self.wanted = Some(liked);
-        self.next()
-    }
-
-    /// Applies Instagram's answer to the in-flight like and returns the next
-    /// state to send, if any. A refusal reverts to `said` and sends nothing.
-    pub fn answered(&mut self, answered: Result<bool, ()>) -> Option<bool> {
-        let sent = self.sent.take();
-        match answered {
-            Ok(liked) => {
-                self.said = liked;
-                if self.wanted == sent {
-                    self.wanted = None;
-                }
-                self.next()
-            }
-            Err(()) => {
-                self.wanted = None;
-                None
-            }
-        }
-    }
-
-    fn next(&mut self) -> Option<bool> {
-        let wanted = self.wanted?;
-        if self.sent.is_some() || wanted == self.said {
-            return None;
-        }
-        self.sent = Some(wanted);
-        Some(wanted)
-    }
-}
-
 /// Outcome of handling one like answer in [`ReelsState::on_liked`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LikeOutcome {
@@ -358,7 +287,7 @@ pub struct ReelsState {
     /// Wheel / touchpad gesture state.
     pub wheel: Wheel,
     /// Per-reel like coalescing state.
-    pub likes: HashMap<ReelId, LikeState>,
+    pub likes: HashMap<ReelId, HeartState>,
     /// Comments panel state.
     pub comments: CommentsPanel,
     /// Share menu open state.
@@ -502,7 +431,7 @@ impl ReelsState {
         let entry = self
             .likes
             .entry(id)
-            .or_insert_with(|| LikeState::new(initial));
+            .or_insert_with(|| HeartState::new(Some(initial)));
         let next_wanted = !entry.shows();
         entry.press(next_wanted).map(|send| (id, send))
     }
@@ -517,13 +446,12 @@ impl ReelsState {
         let entry = self
             .likes
             .entry(id)
-            .or_insert_with(|| LikeState::new(initial));
+            .or_insert_with(|| HeartState::new(Some(initial)));
         match result {
             Ok(answered) => {
                 let next = entry.answered(Ok(answered.liked));
                 if self.feed_paused {
-                    entry.wanted = None;
-                    entry.sent = None;
+                    entry.refused();
                     return LikeOutcome::Settled {
                         liked: answered.liked,
                         next: None,
@@ -624,7 +552,7 @@ impl ReelsState {
         }
         let reel = self.comments.reel?;
         let left = self.comments.comments.len().saturating_sub(at + 1);
-        if left > COMMENTS_LEFT_WHEN_ASKED {
+        if left > LEFT_WHEN_ASKED {
             return None;
         }
         self.comments.loading_more = true;
@@ -768,11 +696,6 @@ impl ReelsState {
             Err(ReelsError::NoSession) => {
                 self.phase = Phase::NoSession;
             }
-            Err(ReelsError::Offline) => {
-                self.phase = Phase::Failed {
-                    code: String::new(),
-                };
-            }
             Err(ReelsError::Failed(code)) => {
                 self.phase = Phase::Failed { code };
             }
@@ -832,11 +755,6 @@ impl ReelsState {
             }
             Err(ReelsError::NoFfmpeg { command }) => {
                 self.phase = Phase::NoFfmpeg { command };
-            }
-            Err(ReelsError::Offline) => {
-                self.phase = Phase::Showing(ReelStatus::Failed {
-                    code: String::new(),
-                });
             }
             Err(ReelsError::Failed(code)) => {
                 self.phase = Phase::Showing(ReelStatus::Failed { code });

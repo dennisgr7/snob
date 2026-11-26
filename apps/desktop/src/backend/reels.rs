@@ -3,8 +3,8 @@
 //! streams for the player, and leaving cleanly.
 //!
 //! **No video URL, tracking token or play ID (`si`) crosses this trait**: the
-//! UI sees only opaque [`ReelId`]s, display fields, local poster paths and the
-//! [`MediaOpener`] the player reads decoded frames from.
+//! UI sees only opaque [`ReelId`]s, display fields and the [`MediaOpener`] the
+//! player reads decoded frames from.
 
 #[cfg(feature = "testing")]
 use std::io::{self, Read};
@@ -101,7 +101,7 @@ pub struct Liked {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Saved {
     /// Saved as `name` in the chosen folder.
-    Saved { name: String, said: Option<String> },
+    Saved { name: String },
     /// Already present in the folder; nothing was overwritten.
     AlreadySaved { name: String },
 }
@@ -128,7 +128,6 @@ pub struct PlayStart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prepared {
     pub id: ReelId,
-    pub poster: Option<PathBuf>,
     pub has_audio: bool,
 }
 
@@ -141,8 +140,6 @@ pub enum ReelsError {
     NoSession,
     /// Instagram pushed back; carries when the cooldown lifts when known.
     Paused(Option<Epoch>),
-    /// Network unavailable.
-    Offline,
     /// Another failure, carrying only its logged error code.
     Failed(String),
 }
@@ -165,8 +162,8 @@ pub trait Reels: Send + Sync + 'static {
     /// none was needed.
     fn make_current(&self, at: usize) -> Answer<Result<Option<FeedUpdate>, ReelsError>>;
 
-    /// Fetches the tracks (and poster) for the reel at `at` sized for
-    /// `column` physical pixels and registers them with [`Self::opener`].
+    /// Fetches the tracks for the reel at `at` sized for `column` physical
+    /// pixels and registers them with [`Self::opener`].
     fn prepare(&self, at: usize, column: (u32, u32)) -> Answer<Result<Prepared, ReelsError>>;
 
     /// Reports one play start for `id` (once per time it became current).

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::RenderImage;
 use snob_engine::platform::ffmpeg::play::When;
+use snob_engine::platform::system::sync::lock;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::clock::{AudioSink, WallClock};
@@ -411,10 +412,7 @@ impl Pacer {
         let early_err = Arc::clone(&placeholder);
         let output = self.audio.open(
             Box::new(move |buf, moment| {
-                let maybe = fill_slot
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone();
+                let maybe = lock(&fill_slot).clone();
                 if let Some(sink) = maybe {
                     sink.fill(buf, moment);
                 } else {
@@ -423,10 +421,7 @@ impl Pacer {
             }),
             Box::new(move |err| {
                 tracing::warn!(error = %err, "audio output stream failed");
-                let maybe = err_slot
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone();
+                let maybe = lock(&err_slot).clone();
                 if let Some(sink) = maybe {
                     sink.mark_errored();
                 } else {
@@ -439,9 +434,7 @@ impl Pacer {
         if placeholder.errored() {
             sink.mark_errored();
         }
-        *sink_slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&sink));
+        *lock(&sink_slot) = Some(Arc::clone(&sink));
         self.output = Some(output);
         self.sink = Some(sink);
         Some(rate)

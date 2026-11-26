@@ -17,7 +17,7 @@ use super::Shell;
 use crate::backend::reels::{
     CommentId, CommentsPage, FeedUpdate, Liked, ReelId, ReelsError, RepliesPage, Saved,
 };
-use crate::player::{Config, Player, PlayerEvent, fit_column};
+use crate::player::{Config, Player, PlayerEvent, RESIZE_SETTLE, fit_column};
 use crate::state::flow::Screen;
 use crate::state::reels::{
     KeyAction, LikeOutcome, PauseCause, Phase, ReelStatus, ReelsState, Step, WheelDelta,
@@ -25,10 +25,6 @@ use crate::state::reels::{
 use crate::state::status::Status;
 use crate::ui::frame::clock;
 use crate::ui::look::Look;
-
-/// How long a resized column must settle before asking the backend for a
-/// larger DASH track.
-const RESIZE_SETTLE: Duration = Duration::from_millis(500);
 
 /// Active Reels screen state owned by [`Shell`] while on [`Screen::Reels`].
 pub(crate) struct ReelsPage {
@@ -1255,7 +1251,7 @@ impl Shell {
         }
         let look = Look::now(cx).clone();
         match result {
-            Ok(Saved::Saved { name, .. }) => {
+            Ok(Saved::Saved { name }) => {
                 self.announce(look.tr_with("reels-saved", &[("name", &name)]), cx);
             }
             Ok(Saved::AlreadySaved { .. }) => {

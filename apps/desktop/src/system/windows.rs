@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
+use snob_engine::platform::system::sync::lock;
 use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetNetworkConnectivityHint, NotifyNetworkConnectivityHintChange,
@@ -157,7 +158,7 @@ impl Shared {
     /// Reads the settings again and says them when one changed.
     fn settings_may_have_changed(&self) {
         let changed = {
-            let mut settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+            let mut settings = lock(&self.settings);
             let before = settings.clone();
             read_into(&mut settings);
             (*settings != before).then(|| settings.clone())
@@ -191,7 +192,7 @@ impl Windows {
         settings: Arc<Mutex<Settings>>,
         said: impl Fn(Event) + Send + Sync + 'static,
     ) -> Self {
-        read_into(&mut settings.lock().unwrap_or_else(|e| e.into_inner()));
+        read_into(&mut lock(&settings));
         let shared = Arc::new(Shared {
             settings,
             said: Box::new(said),
@@ -241,7 +242,7 @@ impl Windows {
     /// `PATIENCE` at most; `why` is what Windows shows if it is kept
     /// waiting longer than it likes.
     pub(super) fn hold_shutdown(&self, why: &str) -> Box<dyn Send> {
-        *self.shared.holds.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        *lock(&self.shared.holds) += 1;
         if let Some(window) = self.window {
             let reason = Box::into_raw(Box::new(wide(why)));
             // SAFETY: a window of this process; the reason is handed over to
@@ -267,7 +268,7 @@ struct Hold {
 impl Drop for Hold {
     fn drop(&mut self) {
         {
-            let mut holds = self.shared.holds.lock().unwrap_or_else(|e| e.into_inner());
+            let mut holds = lock(&self.shared.holds);
             *holds = holds.saturating_sub(1);
         }
         self.shared.released.notify_all();
@@ -411,7 +412,7 @@ unsafe extern "system" fn answer(
             0
         }
         (RELEASE, Some(shared)) => {
-            if *shared.holds.lock().unwrap_or_else(|e| e.into_inner()) == 0 {
+            if *lock(&shared.holds) == 0 {
                 // SAFETY: this thread's own window.
                 unsafe { ShutdownBlockReasonDestroy(window) };
             }
@@ -423,7 +424,7 @@ unsafe extern "system" fn answer(
         (WM_ENDSESSION, Some(shared)) => {
             if wparam != 0 {
                 shared.say(Event::ShuttingDown);
-                let holds = shared.holds.lock().unwrap_or_else(|e| e.into_inner());
+                let holds = lock(&shared.holds);
                 let _ = shared
                     .released
                     .wait_timeout_while(holds, PATIENCE, |holds| *holds > 0);

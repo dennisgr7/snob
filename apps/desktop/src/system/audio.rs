@@ -198,9 +198,11 @@ pub use simulated::SimulatedAudio;
 #[cfg(feature = "testing")]
 mod simulated {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex};
     use std::thread::JoinHandle;
     use std::time::{Duration, Instant};
+
+    use snob_engine::platform::system::sync::lock;
 
     use super::{Audio, Fill, Moment, OnError, Output, StreamInfo};
 
@@ -282,14 +284,10 @@ mod simulated {
             }
         }
 
-        fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-            self.state.lock().unwrap_or_else(PoisonError::into_inner)
-        }
-
         /// Switches the default output device to one at `rate` Hz, or `None`
         /// to simulate unplugging all audio devices.
         pub fn change_device(&self, rate: Option<u32>) {
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             state.generation += 1;
             let seq = state.generation;
             state.device = rate.map(|r| StreamInfo {
@@ -302,7 +300,7 @@ mod simulated {
         /// does when a device disconnects or its stream fails.
         pub fn fail_stream(&self) {
             let callback = {
-                let mut state = self.lock();
+                let mut state = lock(&self.state);
                 if let Some(active) = state.active.as_mut() {
                     active.stop.store(true, Ordering::SeqCst);
                     active.on_error.take()
@@ -319,7 +317,7 @@ mod simulated {
         /// returning the stereo samples written (used in manual mode).
         pub fn pump_once(&self, frames: usize, at: Instant) -> Vec<f32> {
             let (fill, latency, paused) = {
-                let state = self.lock();
+                let state = lock(&self.state);
                 let Some(active) = &state.active else {
                     return Vec::new();
                 };
@@ -338,34 +336,34 @@ mod simulated {
                 plays_at: at + latency,
             };
             {
-                let mut f = fill.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut f = lock(&fill);
                 f(&mut buf, moment);
             }
             let nonzero = buf.iter().filter(|s| s.abs() > 0.0).count() as u64;
-            let mut state = self.lock();
+            let mut state = lock(&self.state);
             state.frames_played += frames as u64;
             state.nonzero_samples += nonzero;
             buf
         }
 
         pub fn opened_count(&self) -> usize {
-            self.lock().opened_count
+            lock(&self.state).opened_count
         }
 
         pub fn frames_played(&self) -> u64 {
-            self.lock().frames_played
+            lock(&self.state).frames_played
         }
 
         pub fn nonzero_samples(&self) -> u64 {
-            self.lock().nonzero_samples
+            lock(&self.state).nonzero_samples
         }
 
         pub fn current_rate(&self) -> Option<u32> {
-            self.lock().device.as_ref().map(|d| d.rate)
+            lock(&self.state).device.as_ref().map(|d| d.rate)
         }
 
         pub fn pause_play_counts(&self) -> (usize, usize) {
-            let state = self.lock();
+            let state = lock(&self.state);
             (state.paused_calls, state.play_calls)
         }
     }
@@ -386,13 +384,13 @@ mod simulated {
 
         fn pause(&self) {
             self.paused.store(true, Ordering::SeqCst);
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut state = lock(&self.state);
             state.paused_calls += 1;
         }
 
         fn play(&self) {
             self.paused.store(false, Ordering::SeqCst);
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut state = lock(&self.state);
             state.play_calls += 1;
         }
     }
@@ -403,7 +401,7 @@ mod simulated {
             if let Some(pump) = self.pump.take() {
                 let _ = pump.join();
             }
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut state = lock(&self.state);
             if state.active.as_ref().is_some_and(|a| a.id == self.id) {
                 state.active = None;
             }
@@ -417,7 +415,7 @@ mod simulated {
             let stop = Arc::new(AtomicBool::new(false));
             let fill = Arc::new(Mutex::new(fill));
             let (info, latency, chunk_frames, auto_pump) = {
-                let mut state = self.lock();
+                let mut state = lock(&self.state);
                 let info = state.device.clone()?;
                 state.opened_count += 1;
                 state.active = Some(ActiveStream {
@@ -450,11 +448,11 @@ mod simulated {
                                     plays_at: now + latency,
                                 };
                                 {
-                                    let mut f = fill.lock().unwrap_or_else(PoisonError::into_inner);
+                                    let mut f = lock(&fill);
                                     f(&mut buf, moment);
                                 }
                                 let nonzero = buf.iter().filter(|s| s.abs() > 0.0).count() as u64;
-                                let mut s = state.lock().unwrap_or_else(PoisonError::into_inner);
+                                let mut s = lock(&state);
                                 s.frames_played += chunk as u64;
                                 s.nonzero_samples += nonzero;
                             }
@@ -482,7 +480,7 @@ mod simulated {
         }
 
         fn device_changed(&self, current: Option<&StreamInfo>) -> bool {
-            let state = self.lock();
+            let state = lock(&self.state);
             state.device.as_ref() != current
         }
     }

@@ -87,7 +87,7 @@ const COMMAND_TIMEOUT: Duration = crate::browser::cdp::CALL_TIMEOUT;
 /// How long a browser is kept after its last request, whether or not a command
 /// that used it is still connected: an interactive view left open does not hold
 /// a browser for as long as it stays open.
-pub(crate) const IDLE: Duration = Duration::from_secs(5 * 60);
+pub const IDLE: Duration = Duration::from_secs(5 * 60);
 
 /// How often an efficient browser's processes are looked at again for the
 /// helpers it started since (`Headless::keep_mode`).

@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use snob_engine::platform::system::sync::lock;
+
 use crate::system::audio::Moment;
 
 static NEXT_TRACK: AtomicU64 = AtomicU64::new(1);
@@ -91,7 +93,7 @@ impl AudioTrack {
     pub fn push_samples(&self, samples: &[f32]) -> bool {
         let mut at = 0;
         while at < samples.len() {
-            let mut ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut ring = lock(&self.ring);
             while ring.buf.len() >= self.capacity && !self.closed.load(Ordering::Relaxed) {
                 ring = self
                     .space
@@ -111,14 +113,14 @@ impl AudioTrack {
 
     /// Marks the end of the underlying audio stream.
     pub fn mark_eof(&self) {
-        let mut ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut ring = lock(&self.ring);
         ring.eof = true;
     }
 
     /// Wakes any blocked reader and stops further filling.
     pub fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
-        let _ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ring = lock(&self.ring);
         self.space.notify_all();
     }
 
@@ -129,7 +131,7 @@ impl AudioTrack {
 
     /// Whether every stereo frame has been read and pulled by the output callback.
     pub fn ended(&self) -> bool {
-        let ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
+        let ring = lock(&self.ring);
         ring.eof && ring.buf.len() < 2
     }
 }
@@ -176,33 +178,23 @@ impl AudioSink {
     /// Cuts to `track` immediately, clearing any queued track and old
     /// segments.
     pub fn set_track(&self, track: Option<Arc<AudioTrack>>) {
-        *self.queued.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = track;
-        self.segments
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        *lock(&self.queued) = None;
+        *lock(&self.current) = track;
+        lock(&self.segments).clear();
     }
 
     /// Queues `track` to begin seamlessly in the same callback the moment
     /// the current track finishes (looping with no gap).
     pub fn queue(&self, track: Option<Arc<AudioTrack>>) {
-        *self.queued.lock().unwrap_or_else(PoisonError::into_inner) = track;
+        *lock(&self.queued) = track;
     }
 
     pub fn has_queued(&self) -> bool {
-        self.queued
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+        lock(&self.queued).is_some()
     }
 
     pub fn current_id(&self) -> Option<u64> {
-        self.current
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .map(|t| t.id)
+        lock(&self.current).as_ref().map(|t| t.id)
     }
 
     pub fn set_muted(&self, muted: bool) {
@@ -233,11 +225,7 @@ impl AudioSink {
     pub fn fill(&self, out: &mut [f32], moment: Moment) {
         let frames = out.len() / 2;
         let muted = self.muted.load(Ordering::Relaxed);
-        let mut cur = self
-            .current
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let mut cur = lock(&self.current).clone();
         let mut offset = 0usize;
         let mut handed: [Option<Segment>; 2] = [None, None];
         let mut handed_len = 0usize;
@@ -251,7 +239,7 @@ impl AudioSink {
                 usize::MAX
             };
             let (taken, drained) = {
-                let mut ring = track.ring.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut ring = lock(&track.ring);
                 let avail_frames = ring.buf.len() / 2;
                 let n = (frames - offset).min(avail_frames).min(left);
                 if muted {
@@ -286,14 +274,9 @@ impl AudioSink {
             let finished =
                 (track.total_frames > 0 && before + taken as u64 >= track.total_frames) || drained;
             if offset < frames && finished {
-                let next = self
-                    .queued
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take();
+                let next = lock(&self.queued).take();
                 if let Some(next) = next {
-                    *self.current.lock().unwrap_or_else(PoisonError::into_inner) =
-                        Some(Arc::clone(&next));
+                    *lock(&self.current) = Some(Arc::clone(&next));
                     self.switches.fetch_add(1, Ordering::Relaxed);
                     cur = Some(next);
                     continue;
@@ -310,7 +293,7 @@ impl AudioSink {
         }
 
         if handed_len > 0 {
-            let mut segs = self.segments.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut segs = lock(&self.segments);
             for seg in handed.into_iter().flatten() {
                 if segs.len() == SEGMENTS_KEPT {
                     segs.pop_front();
@@ -325,7 +308,7 @@ impl AudioSink {
     /// first handed-over sample reaches its `plays_at` timestamp.
     pub fn clock(&self, track_id: u64, now: Instant) -> Option<f64> {
         let seg = {
-            let segs = self.segments.lock().unwrap_or_else(PoisonError::into_inner);
+            let segs = lock(&self.segments);
             segs.iter()
                 .rev()
                 .find(|s| s.track == track_id && s.plays_at <= now)
@@ -339,7 +322,7 @@ impl AudioSink {
     /// The track id currently being heard at `now`, if any segment has
     /// reached its playback timestamp.
     pub fn playing(&self, now: Instant) -> Option<u64> {
-        let segs = self.segments.lock().unwrap_or_else(PoisonError::into_inner);
+        let segs = lock(&self.segments);
         segs.iter()
             .rev()
             .find(|s| s.plays_at <= now)
