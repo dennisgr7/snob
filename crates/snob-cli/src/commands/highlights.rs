@@ -199,25 +199,7 @@ async fn at_the_tray(app: &App, tray: &Tray, args: &HighlightsArgs) -> Result<Ex
         return download_entries(app, tray, selection, args.action.output.as_deref()).await;
     }
 
-    // A highlight's picture is its cover, the one the profile shows.
-    let pictures = match args.list.small_pictures {
-        true => {
-            let covers = tray
-                .entries
-                .iter()
-                .enumerate()
-                .map(|(index, entry)| (index + 1, entry.cover.clone()))
-                .collect();
-            Some(media::small_pictures(app.client(), covers).await?)
-        }
-        false => None,
-    };
-    list_tray(
-        tray,
-        pictures,
-        args.list.format,
-        args.action.output.as_deref(),
-    )
+    list_tray(tray, args.list.format, args.action.output.as_deref())
 }
 
 /// The commands that act inside one entry, named by its tray number, which
@@ -283,18 +265,10 @@ async fn inside_one(
         .await;
     }
 
-    let pictures = match args.list.small_pictures {
-        true => {
-            let thumbs = crate::commands::stories::thumbs(&items);
-            Some(media::small_pictures(app.client(), thumbs).await?)
-        }
-        false => None,
-    };
     list_items(
         tray,
         number,
         &items,
-        pictures,
         args.list.format,
         args.action.output.as_deref(),
     )
@@ -469,13 +443,12 @@ fn no_such_item(tray: &Tray, number: usize, items: &[Story], asked: usize) -> an
 /// Prints the tray.
 fn list_tray(
     tray: &Tray,
-    pictures: Option<Vec<serde_json::Value>>,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
 ) -> Result<ExitCode> {
     let format = common::checked_format(format, destination, "a highlight listing")?;
     let text = match format {
-        Format::Json | Format::Ndjson => media::with_pictures(tray_json(tray, format)?, pictures)?,
+        Format::Json | Format::Ndjson => tray_json(tray, format)?,
         _ => tray_table(tray, Presentation::detect(destination)),
     };
     let hint = format!(
@@ -491,15 +464,12 @@ fn list_items(
     tray: &Tray,
     number: usize,
     items: &[Story],
-    pictures: Option<Vec<serde_json::Value>>,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
 ) -> Result<ExitCode> {
     let format = common::checked_format(format, destination, "a highlight's listing")?;
     let text = match format {
-        Format::Json | Format::Ndjson => {
-            media::with_pictures(items_json(tray, number, items, format)?, pictures)?
-        }
+        Format::Json | Format::Ndjson => items_json(tray, number, items, format)?,
         _ => items_table(items, Presentation::detect(destination)),
     };
     crate::output::media::print_listing(

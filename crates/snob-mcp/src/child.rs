@@ -393,14 +393,14 @@ mod tests {
         let stopped = too_much();
         assert_eq!(stopped.code, ExitCode::Error);
         assert!(stopped.json.is_none() && stopped.text.is_empty());
-        let arguments = serde_json::json!({ "list": "followers", "mode": "stored" });
-        let plan = crate::tools::plan(
-            "snob_list",
-            arguments.as_object().unwrap(),
-            crate::tools::Offer::default(),
-        )
-        .unwrap();
-        let told = crate::answer::from(&plan, stopped);
+        let told = crate::answer::from_walk(
+            crate::answer::WalkKind::List {
+                offset: 0,
+                limit: None,
+                paginate: true,
+            },
+            stopped,
+        );
         assert!(told.failed);
         assert!(told.whole.is_none());
         assert_eq!(told.body["error"]["code"], "error");

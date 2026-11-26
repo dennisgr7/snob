@@ -9,7 +9,7 @@ use anyhow::{Result, anyhow};
 use comfy_table::Cell;
 use snob_core::model::printable;
 use snob_engine::actions::lists::target;
-use snob_engine::actions::media::{self, Stories, Story, left_of, posted_of};
+use snob_engine::actions::media::{self, Stories, left_of, posted_of};
 use snob_engine::actions::stories;
 use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::exit::ExitCode;
@@ -95,26 +95,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
         .await;
     }
 
-    let pictures = match args.list.small_pictures {
-        true => Some(media::small_pictures(app.client(), thumbs(&stories.items)).await?),
-        false => None,
-    };
-    list(
-        &stories,
-        pictures,
-        args.list.format,
-        args.action.output.as_deref(),
-    )
-}
-
-/// Each story by its number and the address of its small picture, for
-/// `media::small_pictures`.
-pub(crate) fn thumbs(items: &[Story]) -> Vec<(usize, Option<String>)> {
-    items
-        .iter()
-        .enumerate()
-        .map(|(index, story)| (index + 1, story.thumb.clone()))
-        .collect()
+    list(&stories, args.list.format, args.action.output.as_deref())
 }
 
 /// The list, as the account the command runs as and then as each account the
@@ -171,13 +152,12 @@ fn no_such_story(stories: &Stories, number: usize) -> anyhow::Error {
 /// Prints the listing. The numbers here are what `--download` takes.
 fn list(
     stories: &Stories,
-    pictures: Option<Vec<serde_json::Value>>,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
 ) -> Result<ExitCode> {
     let format = common::checked_format(format, destination, "a story listing")?;
     let text = match format {
-        Format::Json | Format::Ndjson => media::with_pictures(as_json(stories, format)?, pictures)?,
+        Format::Json | Format::Ndjson => as_json(stories, format)?,
         _ => as_table(stories, Presentation::detect(destination)),
     };
     crate::output::media::print_listing(
@@ -238,7 +218,7 @@ fn as_json(stories: &Stories, format: Format) -> Result<String> {
 mod tests {
     use super::*;
     use snob_core::Epoch;
-    use snob_engine::actions::media::Kind;
+    use snob_engine::actions::media::{Kind, Story};
     use snob_engine::runtime::sentences;
 
     fn plain() -> Presentation {

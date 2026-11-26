@@ -100,18 +100,7 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
         return Ok(ExitCode::Interrupted);
     };
     let named = (!args.replies_of.is_empty()).then_some(threads.as_slice());
-    let pictures = match args.list.small_pictures {
-        true => Some(media::small_pictures(app.client(), post.thumbs()).await?),
-        false => None,
-    };
-    list_post(
-        &post,
-        Some(&comments),
-        named,
-        pictures,
-        args.list.format,
-        destination,
-    )
+    list_post(&post, Some(&comments), named, args.list.format, destination)
 }
 
 /// `-d --json`: the items `selection` names saved into `destination`, a
@@ -150,7 +139,6 @@ fn list_post(
     post: &Post,
     comments: Option<&Comments>,
     named: Option<&[Thread]>,
-    pictures: Option<Vec<serde_json::Value>>,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
 ) -> Result<ExitCode> {
@@ -161,7 +149,7 @@ fn list_post(
                 .as_array()
                 .cloned()
                 .unwrap_or_default();
-            let listed = crate::output::media::rows_or_envelope(rows, format, |_| {
+            crate::output::media::rows_or_envelope(rows, format, |_| {
                 let mut document = serde_json::json!({ "post": post_json(post, None) });
                 if let Some(comments) = comments {
                     document["comments"] = serde_json::json!(
@@ -174,8 +162,7 @@ fn list_post(
                         serde_json::json!(named.iter().map(thread_document).collect::<Vec<_>>());
                 }
                 document
-            })?;
-            media::with_pictures(listed, pictures)?
+            })?
         }
         _ => {
             let mut text = post_text(post, Presentation::detect(destination));

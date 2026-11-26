@@ -50,7 +50,7 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
     // tacked onto "Written to ...".
     announce(&picture.source);
     if args.json {
-        return tell(&picture, args.output.as_deref(), args.embed);
+        return tell(&picture, args.output.as_deref());
     }
 
     // Worked out before the bytes are moved into the payload: the name comes
@@ -87,34 +87,29 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
 
 /// `--json`: what was fetched, as one document on standard output, the picture
 /// saved first when `-o` names a directory ([`save_named`]).
-fn tell(picture: &Picture, directory: Option<&std::path::Path>, embed: bool) -> Result<ExitCode> {
+fn tell(picture: &Picture, directory: Option<&std::path::Path>) -> Result<ExitCode> {
     let saved = directory.map(|dir| save_named(picture, dir)).transpose()?;
     ui::say!(
         "{}",
-        serde_json::to_string_pretty(&document(picture, saved, embed))?
+        serde_json::to_string_pretty(&document(picture, saved))?
     );
     Ok(ExitCode::Ok)
 }
 
-/// The document `--json` prints: `pictures` holds the picture itself only
-/// with `embed` ([`snob_engine::actions::media::picture_entry`]).
-fn document(picture: &Picture, saved: Option<serde_json::Value>, embed: bool) -> serde_json::Value {
+/// The document `--json` prints.
+fn document(picture: &Picture, saved: Option<serde_json::Value>) -> serde_json::Value {
     let (width, height) = match &picture.source {
         Source::FullSize { size: Some((w, h)) } => (Some(*w), Some(*h)),
         _ => (None, None),
     };
-    let mut document = serde_json::json!({
+    serde_json::json!({
         "username": picture.username,
         "full_size": matches!(picture.source, Source::FullSize { .. }),
         "width": width,
         "height": height,
         "bytes": picture.bytes.len(),
         "saved": saved,
-    });
-    if embed {
-        document["pictures"] = serde_json::json!([media::picture_entry(1, &picture.bytes)]);
-    }
-    document
+    })
 }
 
 /// The picture saved into `dir`, a directory made when it is not there, under
@@ -269,7 +264,7 @@ mod tests {
 
     /// `--json` saves the picture under the account and a digest of it, so a
     /// changed picture is a new file and the same one is not written twice,
-    /// and tells where, with the picture itself only when asked.
+    /// and tells where.
     #[test]
     fn a_picture_told_as_a_document_is_named_after_its_digest_and_saved_once() {
         let tmp = tempfile::tempdir().unwrap();
@@ -296,23 +291,10 @@ mod tests {
         assert_ne!(changed["file"], saved["file"]);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
 
-        let told = document(&first, Some(saved), false);
+        let told = document(&first, Some(saved));
         assert_eq!(told["username"], "someone");
         assert_eq!(told["bytes"], JPEG.len());
-        assert!(told.get("pictures").is_none(), "no picture unless asked");
-        let embedded = document(&first, None, true);
-        assert_eq!(embedded["saved"], serde_json::Value::Null);
-        assert_eq!(embedded["pictures"][0]["mime"], "image/jpeg");
-        assert_eq!(embedded["pictures"][0]["of"], 1);
-        assert!(embedded["pictures"][0]["data"].is_string());
-
-        // What is no picture, or too large, is a missing entry, not an error.
-        let big = picture_for_tests("someone", {
-            let mut bytes = JPEG.to_vec();
-            bytes.resize(600 * 1024, 0);
-            bytes
-        });
-        assert!(document(&big, None, true)["pictures"][0]["missing"].is_string());
+        assert!(told.get("pictures").is_none());
     }
 
     const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";

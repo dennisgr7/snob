@@ -238,8 +238,9 @@ pub async fn serve(
     // confirm a write whatever this says, which [`writes_warning`] tells.
     let in_chat = settings.in_chat.unwrap_or(ConfirmInChat::Lists);
     let closing = snob_engine::platform::system::interrupt::install();
-    let server = Server::new(launch, &settings, in_chat, closing.clone())?;
+    let server = Server::new(launch, &settings, in_chat, closing.clone())?.with_secrets(store);
     let in_flight = Arc::clone(&server.in_flight);
+    let env = Arc::clone(&server.env);
 
     let bound = Bound::new(&listen, source).await?;
     let gate = Gate::new(&key)?;
@@ -303,6 +304,7 @@ pub async fn serve(
     in_flight
         .settled(child::GRACE + Duration::from_secs(5))
         .await;
+    env.shutdown().await;
     front.answering.settled(CLOSING_WITHIN).await;
     stopping.cancel();
     let ended = async { while connections.join_next().await.is_some() {} };

@@ -68,18 +68,15 @@ pub async fn dispatch(
             let walk_args = |command: &[String]| argv::walk(cli, account.pk(), command);
             supervise::run(&account, &args.id, argv::walk_of, &walk_args).await
         }
-        Command::Job(JobCommand::Show(args))
-        | Command::Jobs(JobsArgs {
+        Command::Jobs(JobsArgs {
             command: Some(JobsCommand::Show(args)),
             ..
         }) => show(&account, &args.id, args.wait, args.output.json).await,
-        Command::Job(JobCommand::Cancel(args))
-        | Command::Jobs(JobsArgs {
+        Command::Jobs(JobsArgs {
             command: Some(JobsCommand::Cancel(args)),
             ..
         }) => cancel(&account, &args.id, args.wait, args.output.json).await,
-        Command::Job(JobCommand::List(args))
-        | Command::Jobs(JobsArgs {
+        Command::Jobs(JobsArgs {
             command: Some(JobsCommand::List(args)),
             ..
         })

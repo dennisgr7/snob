@@ -2,8 +2,9 @@
 //! output, or with `--listen` over HTTP on loopback behind a key (`http.rs`).
 //! AGENTS.md, "The MCP server", has the rules this keeps.
 //!
-//! - **Every tool call is a child `snob`** (`tools.rs`, `child.rs`); the
-//!   server builds no client and opens no database.
+//! - **Reads, writes, and stored lookups run in-process on `snob-engine`**;
+//!   only long background walks (`snob_list`, `snob_scan`) spawn a detached
+//!   child `snob __job start` (`tools/mod.rs`, `child.rs`).
 //! - **What reaches someone else runs only after a yes for that one call**,
 //!   asked in a form the client shows, else in the chat with a `confirmation`
 //!   token (`seal.rs`). The yes comes from the client, not provably from the
@@ -16,7 +17,6 @@
 //!   client that takes MCP Tasks gets a task for it (`tasks.rs`).
 
 // What the server reads of the engine, by the names it has always used.
-use snob_engine::actions::posts;
 use snob_engine::automation::jobs;
 use snob_engine::platform::system::{exe, random};
 use snob_engine::runtime::{exit, sentences};
@@ -25,6 +25,7 @@ pub(crate) mod answer;
 pub mod args;
 pub mod child;
 pub mod config;
+pub(crate) mod front;
 #[cfg(feature = "http")]
 pub mod http;
 pub(crate) mod job;
@@ -132,8 +133,8 @@ pub fn longest_call(max_wait: Duration) -> Duration {
     let asked = ANSWER_WITHIN + max_wait.max(job);
     let rest = Duration::from_millis(snob_engine::runtime::pace::SITTING_PAUSE_MS.1);
     let profile = max_wait + rest;
-    let steps = u64::from(crate::posts::MOST_COMMENT_PAGES - 1)
-        + u64::try_from(crate::posts::MOST_THREADS).unwrap_or(u64::MAX);
+    let steps = u64::from(snob_engine::actions::posts::MOST_COMMENT_PAGES - 1)
+        + u64::try_from(snob_engine::actions::posts::MOST_THREADS).unwrap_or(u64::MAX);
     let post = max_wait
         + rest
         + Duration::from_millis(
@@ -187,11 +188,13 @@ pub async fn serve(launch: Launch, settings: Settings) -> anyhow::Result<ExitCod
     // canceled, and each call is stopped by its own.
     let server = Server::new(launch, &settings, in_chat, CancelToken::default())?;
     let in_flight = Arc::clone(&server.in_flight);
+    let env = Arc::clone(&server.env);
     let running = server.serve(rmcp::transport::stdio()).await?;
     running.waiting().await?;
     in_flight
         .settled(child::GRACE + Duration::from_secs(5))
         .await;
+    env.shutdown().await;
     Ok(ExitCode::Ok)
 }
 
@@ -245,6 +248,7 @@ impl Drop for Running {
 #[derive(Clone)]
 struct Server {
     launch: Arc<Launch>,
+    env: Arc<front::ServerEnv>,
     writes: bool,
     /// Where a download's files go, when the server offers one
     /// (`tools::Offer::downloads`).
@@ -282,8 +286,10 @@ impl Server {
         in_chat: ConfirmInChat,
         closing: CancelToken,
     ) -> anyhow::Result<Self> {
+        let env = Arc::new(front::ServerEnv::from_launch(&launch, None)?);
         Ok(Self {
             launch: Arc::new(launch),
+            env,
             writes: settings.writes,
             downloads: settings.downloads.as_deref().map(Arc::from),
             any_account: settings.any_account,
@@ -299,6 +305,15 @@ impl Server {
             pages: Arc::new(pages::Held::default()),
             closing,
         })
+    }
+
+    #[cfg(feature = "http")]
+    pub(crate) fn with_secrets(
+        mut self,
+        secrets: &snob_engine::runtime::secrets::SecretStore,
+    ) -> Self {
+        self.env = Arc::new(self.env.with_secrets(secrets));
+        self
     }
 
     /// What this server offers beyond the reads (`tools::Offer`).
@@ -520,19 +535,20 @@ impl ServerHandler for Server {
         let mut arguments = request.arguments.clone().unwrap_or_default();
         // How a yes comes back, not part of the command (`tools::Plan`).
         let offered = arguments.remove(tools::CONFIRMATION);
-        let mut plan = match tools::plan(&request.name, &arguments, self.offer()) {
-            Ok(plan) => plan,
-            // The name is the client's, and the message goes back to a model.
-            Err(tools::Unplannable::NoSuchTool(name)) => {
-                return Err(McpError::invalid_params(
-                    format!("there is no tool called {}", tools::echoed(name)),
-                    None,
-                ));
-            }
-            Err(tools::Unplannable::Invalid(why)) => {
-                return Ok(refusal("invalid_arguments", &why).into());
-            }
-        };
+        let tools::PreparedCall { action, mut plan } =
+            match tools::prepare(&request.name, &arguments, self.offer()) {
+                Ok(prepared) => prepared,
+                // The name is the client's, and the message goes back to a model.
+                Err(tools::Unplannable::NoSuchTool(name)) => {
+                    return Err(McpError::invalid_params(
+                        format!("there is no tool called {}", tools::echoed(name)),
+                        None,
+                    ));
+                }
+                Err(tools::Unplannable::Invalid(why)) => {
+                    return Ok(refusal("invalid_arguments", &why).into());
+                }
+            };
         let offered = match offered {
             None | Some(Value::Null) => None,
             Some(Value::String(token)) if plan.ask.is_some() => Some(token),
@@ -589,9 +605,14 @@ impl ServerHandler for Server {
             Ok(permits) => permits,
             Err(busy) => return Ok(refusal("busy", &busy.why()).into()),
         };
+        let acting = plan
+            .acting_as
+            .clone()
+            .or_else(|| self.pinned.as_deref().map(str::to_string));
         if plan.ask.is_some()
             && plan.spends != tools::Spends::Nothing
-            && let Some(refused) = self.refused_ahead(&plan, &request.name, &context).await?
+            && let Some(refused) =
+                self.refused_ahead(&action, &plan, acting.as_deref(), &request.name)
         {
             return Ok(refused.into());
         }
@@ -623,35 +644,11 @@ impl ServerHandler for Server {
         }
         let _running = self.in_flight.enter();
 
-        let progress = context.meta.get_progress_token();
-        let peer = context.peer.clone();
-        // Awaited by `Launch::run` in this task, not spawned: the
-        // notification is written before the result can be (`Peer::
-        // send_notification` resolves once the transport has sent it).
-        let tick = move |ran: Duration| {
-            let said = progress.clone().map(|token| {
-                let seconds = ran.as_secs();
-                ProgressNotificationParam::new(token, seconds as f64)
-                    .with_message(format!("still running after {seconds} s"))
-            });
-            let peer = peer.clone();
-            async move {
-                if let Some(said) = said {
-                    let _ = peer.notify_progress(said).await;
-                }
-            }
-        };
-        // What the child records before its first request: the client as it
+        // What the call records before its first request: the client as it
         // named itself, on this request or at the handshake.
         let client = context
             .client_info()
             .and_then(|info| tools::client_label(&info.name, &info.version));
-        // A client that takes tasks is answered with one for a walk that has
-        // not ended (`tasks.rs`), and polls it itself: held in the call a few
-        // seconds, not the wait it asked of a call that would answer with the
-        // walk. **Not for a walk as an account the call named**: a task is
-        // polled by its id alone (`tasks/get`), which is read as the account
-        // the server acts as, where such a job is not.
         let as_task = matches!(plan.run, Run::Job { .. })
             && plan.acting_as.is_none()
             && context
@@ -665,26 +662,191 @@ impl ServerHandler for Server {
             client: client.as_deref(),
             writes_a_day: self.writes_a_day,
         });
-        let command = match plan.run {
-            // The job records the call's own arguments, those that only
-            // shaped this answer left out, to answer `snob_job` as this call.
-            Run::Job { .. } => plan.start_line(
-                &request.name,
-                &arguments,
-                client.as_deref(),
-                confirmed.as_ref(),
-            ),
-            Run::Inline | Run::Show { .. } | Run::Cancel => plan.command_line(confirmed.as_ref()),
+
+        let response = match plan.run {
+            Run::Job { .. } => {
+                let progress = context.meta.get_progress_token();
+                let peer = context.peer.clone();
+                let tick = move |ran: Duration| {
+                    let said = progress.clone().map(|token| {
+                        let seconds = ran.as_secs();
+                        ProgressNotificationParam::new(token, seconds as f64)
+                            .with_message(format!("still running after {seconds} s"))
+                    });
+                    let peer = peer.clone();
+                    async move {
+                        if let Some(said) = said {
+                            let _ = peer.notify_progress(said).await;
+                        }
+                    }
+                };
+                let Some(command) = plan.start_line(
+                    &request.name,
+                    &arguments,
+                    client.as_deref(),
+                    confirmed.as_ref(),
+                ) else {
+                    return Err(McpError::internal_error(
+                        "unexpected plan for Run::Job",
+                        None,
+                    ));
+                };
+                let mut line = self.ahead_of(&plan, plan.run);
+                line.extend(command);
+                let stop = self.stopped(&context);
+                let finished = self
+                    .launch
+                    .run(&line, stop, HEARTBEAT, tick)
+                    .await
+                    .map_err(|e| {
+                        McpError::internal_error(format!("snob could not be run: {e}"), None)
+                    })?;
+                self.told_job(&request.name, &plan, finished, as_task)
+            }
+            Run::Show { offset } => {
+                let (id, wait_seconds) = match action {
+                    tools::ToolAction::Jobs(tools::jobs::JobCall::Show {
+                        id,
+                        wait_seconds,
+                        ..
+                    }) => (id, wait_seconds),
+                    _ => {
+                        return Err(McpError::internal_error(
+                            "unexpected action for Run::Show",
+                            None,
+                        ));
+                    }
+                };
+                let res = tokio::select! {
+                    res = tools::jobs::show_doc(
+                        &self.env,
+                        acting.as_deref(),
+                        id.as_str(),
+                        Duration::from_secs(wait_seconds),
+                    ) => res,
+                    () = self.stopped(&context) => {
+                        Err(snob_engine::runtime::ig::IgError::Canceled.into())
+                    }
+                };
+                match res {
+                    Ok(doc) => match job::finished_of(&doc) {
+                        None => {
+                            let (told, said) = job::standing(&doc, false);
+                            saying(told, Some(said)).into()
+                        }
+                        Some(walk) => {
+                            let held_as = plan.page.as_ref().map(|page| page.of.as_str());
+                            self.handed_back(&doc, walk, offset, &request.name, held_as)
+                                .into()
+                        }
+                    },
+                    Err(error) => {
+                        result(answer::from_error(&error, &[], None), &request.name).into()
+                    }
+                }
+            }
+            Run::Cancel => {
+                let id = match action {
+                    tools::ToolAction::Jobs(tools::jobs::JobCall::Cancel { id }) => id,
+                    _ => {
+                        return Err(McpError::internal_error(
+                            "unexpected action for Run::Cancel",
+                            None,
+                        ));
+                    }
+                };
+                let res = tokio::select! {
+                    res = tools::jobs::cancel_doc(
+                        &self.env,
+                        acting.as_deref(),
+                        id.as_str(),
+                        Duration::from_secs(tools::CANCEL_WAIT_SECONDS),
+                    ) => res,
+                    () = self.stopped(&context) => {
+                        Err(snob_engine::runtime::ig::IgError::Canceled.into())
+                    }
+                };
+                match res {
+                    Ok(doc) => {
+                        let (told, said) = job::standing(&doc, true);
+                        saying(told, Some(said)).into()
+                    }
+                    Err(error) => {
+                        result(answer::from_error(&error, &[], None), &request.name).into()
+                    }
+                }
+            }
+            Run::Inline => {
+                let (front, rx) = front::McpFront::new(CancelToken::default());
+                let work_front = front.clone();
+                let env = Arc::clone(&self.env);
+                let acting_owned = acting.clone();
+                let pinned_owned = self.pinned.clone();
+                let downloads_owned = self.downloads.clone();
+                let writes = self.writes;
+                let any_account = self.any_account;
+                let max_wait = self.waits.call;
+                let confirmed_owned = confirmed.map(|c| tools::OwnedConfirmed {
+                    via: c.via,
+                    client: c.client.map(str::to_string),
+                    writes_a_day: c.writes_a_day,
+                });
+                let ct = context.ct.clone();
+                let outcome = front::run_in_front(
+                    front,
+                    rx,
+                    async move { ct.cancelled().await }, // spelling-allow: the SDK's name
+                    self.closing.clone(),
+                    context.peer.clone(),
+                    context.meta.get_progress_token(),
+                    async move {
+                        let notices = Arc::clone(&work_front.notices)
+                            as Arc<dyn snob_engine::runtime::host::Notices>;
+                        tokio::task::spawn_blocking(move || {
+                            let rt = tokio::runtime::Builder::new_current_thread()
+                                .enable_all()
+                                .build()?;
+                            rt.block_on(snob_engine::runtime::host::with_notices(
+                                notices,
+                                async move {
+                                    let offer = tools::Offer {
+                                        writes,
+                                        downloads: downloads_owned.as_deref(),
+                                        accounts: any_account,
+                                        pinned: pinned_owned.as_deref(),
+                                    };
+                                    let confirmed_ref = confirmed_owned
+                                        .as_ref()
+                                        .map(tools::OwnedConfirmed::as_borrowed);
+                                    tools::execute_inline(
+                                        action,
+                                        &env,
+                                        acting_owned.as_deref(),
+                                        offer,
+                                        confirmed_ref.as_ref(),
+                                        &work_front,
+                                        max_wait,
+                                    )
+                                    .await
+                                },
+                            ))
+                        })
+                        .await?
+                    },
+                )
+                .await;
+                let mut told = match outcome {
+                    Ok(answer) => answer,
+                    Err(error) => answer::from_error(&error, &[], None),
+                };
+                if let (Some(page), Some(whole)) = (&plan.page, told.whole.take()) {
+                    self.pages.keep(page.of.clone(), whole);
+                }
+                result(told, &request.name).into()
+            }
         };
-        let mut line = self.ahead_of(&plan, plan.run);
-        line.extend(command);
-        let stop = self.stopped(&context);
-        let finished = self
-            .launch
-            .run(&line, stop, HEARTBEAT, tick)
-            .await
-            .map_err(|e| McpError::internal_error(format!("snob could not be run: {e}"), None))?;
-        // Whatever the child answered: a list read as an account is not
+
+        // Whatever the call answered: a list read as an account is not
         // handed back from memory after the call that signs one out.
         if plan
             .ask
@@ -693,7 +855,7 @@ impl ServerHandler for Server {
         {
             self.pages.clear();
         }
-        Ok(self.told(&request.name, &plan, finished, as_task))
+        Ok(response)
     }
 
     async fn get_task(
@@ -735,62 +897,31 @@ impl ServerHandler for Server {
 }
 
 impl Server {
-    /// What would refuse a call that may reach Instagram once it was given its
-    /// yes, asked before the person is, so nobody says yes to a call that is
-    /// then refused and no ticket is spent on one: everything that costs
-    /// nothing to know and that this server's permits do not see. Read through
-    /// a `snob` child that sends nothing and writes nothing, since the server
-    /// opens no store (AGENTS.md, "The MCP server"), whose refusal is the
-    /// call's own.
-    ///
-    /// **Still refused after the yes**: what changes between the check and the
-    /// yes (another process taking the account, which the child refuses as
-    /// `busy`; a cooldown starting; the budget or the cap taken by another
-    /// call), and what only a request tells (a write already so, a name that is
-    /// nobody's), or a crossing whose stored lists, served in a cooldown, were
-    /// walked too far apart.
-    async fn refused_ahead(
+    /// Checks in-process before asking the person whether a call would be refused
+    /// or change nothing (`tools::refused_ahead`), sending nothing.
+    fn refused_ahead(
         &self,
+        action: &tools::ToolAction,
         plan: &tools::Plan,
+        acting_account: Option<&str>,
         tool: &str,
-        context: &RequestContext<RoleServer>,
-    ) -> Result<Option<CallToolResult>, McpError> {
-        let asked = match plan.run {
-            Run::Job { .. } => plan.check_line(),
-            Run::Inline => match plan.ahead_line(self.writes_a_day) {
-                Some(line) => line,
-                None => return Ok(None),
-            },
-            Run::Show { .. } | Run::Cancel => return Ok(None),
+    ) -> Option<CallToolResult> {
+        let prepared = tools::PreparedCall {
+            action: action.clone(),
+            plan: plan.clone(),
         };
-        let _running = self.in_flight.enter();
-        let mut line = self.ahead_of(plan, Run::Inline);
-        line.extend(asked);
-        let stop = self.stopped(context);
-        let finished = self
-            .launch
-            .run(&line, stop, HEARTBEAT, |_| std::future::ready(()))
-            .await
-            .map_err(|e| McpError::internal_error(format!("snob could not be run: {e}"), None))?;
-        // A write the check found would change nothing (`follow::
-        // check_ahead`, a follow of an account a just-walked following list
-        // holds) is answered with what it found, and nobody is asked a
-        // question whose yes could do nothing.
-        let nothing_to_do = finished
-            .json
-            .as_ref()
-            .and_then(|said| said.get("would"))
-            .and_then(Value::as_str)
-            == Some("nothing");
-        if finished.code != ExitCode::Ok || nothing_to_do {
-            return Ok(Some(result(answer::from(plan, finished), tool)));
-        }
-        Ok(None)
+        tools::refused_ahead(
+            &prepared,
+            &self.env,
+            acting_account,
+            self.writes_a_day,
+            self.waits.call,
+        )
+        .map(|answer| result(answer, tool))
     }
 
-    /// What a call's child said, as the call's result, read as its plan says it
-    /// runs.
-    fn told(
+    /// What a background walk job's `snob __job start` printed, as the call's result.
+    fn told_job(
         &self,
         tool: &str,
         plan: &tools::Plan,
@@ -802,28 +933,14 @@ impl Server {
                 self.pages.keep(page.of.clone(), whole);
             }
         };
-        // Which page of a job's result is asked for, when it is one.
-        let offset = match plan.run {
-            Run::Inline => {
-                let mut told = answer::from(plan, finished);
-                keep(&mut told);
-                return result(told, tool).into();
-            }
-            Run::Show { offset } => offset,
-            Run::Job { .. } | Run::Cancel => 0,
-        };
         let doc = match job::document(finished) {
             Ok(doc) => doc,
-            // The child's own failure: no session, no such job, a walk
-            // refused before it started. Read as any command's.
-            Err(failed) => return result(answer::from(plan, *failed), tool).into(),
+            // The child's own failure: no session, a walk refused before it started.
+            Err(failed) => {
+                return result(answer::from_walk(answer::WalkKind::Scan, *failed), tool).into();
+            }
         };
-        if plan.run == Run::Cancel {
-            let (told, said) = job::standing(&doc, true);
-            return saying(told, Some(said)).into();
-        }
         match job::finished_of(&doc) {
-            // Going on, to a client that polls a task: the task.
             None if as_task && job::going(&doc) => {
                 CallToolResponse::Task(CreateTaskResult::new(tasks::task(&doc)))
             }
@@ -831,16 +948,11 @@ impl Server {
                 let (told, said) = job::standing(&doc, false);
                 saying(told, Some(said)).into()
             }
-            // The walk this very call started, answered as if run inline,
-            // and held for its later pages as any list is.
-            Some(walk) if matches!(plan.run, Run::Job { .. }) => {
-                let mut told = job::with_id(answer::from(plan, walk), &doc);
+            Some(walk) => {
+                let mut told =
+                    job::with_id(answer::from_walk(job::walk_kind_of(&doc, 0), walk), &doc);
                 keep(&mut told);
                 result(told, tool).into()
-            }
-            Some(walk) => {
-                let held_as = plan.page.as_ref().map(|page| page.of.as_str());
-                self.handed_back(&doc, walk, offset, tool, held_as).into()
             }
         }
     }
@@ -849,8 +961,7 @@ impl Server {
     /// have answered it, the page at `offset` read from the job's file, or
     /// refused once its result has been swept, with a sentence on calling
     /// `tool` again for the next page. **The whole list is held as
-    /// `held_as`**, so the pages after this one start no child and read no
-    /// file.
+    /// `held_as`**, so the pages after this one read no file.
     fn handed_back(
         &self,
         doc: &Value,
@@ -866,18 +977,16 @@ impl Server {
                  gone; call snob_list or snob_scan again",
             );
         }
-        let mut told = job::with_id(answer::from(&job::plan_of(doc, offset), walk), doc);
+        let mut told = job::with_id(answer::from_walk(job::walk_kind_of(doc, offset), walk), doc);
         if let (Some(of), Some(whole)) = (held_as, job::whole_of(&mut told, doc)) {
             self.pages.keep(of.to_string(), whole);
         }
         result(told, tool)
     }
 
-    /// The job a task is, read (`__job show`) or asked to stop (`__job
-    /// cancel`, when `stop`) by a child, as `snob_job` and `snob_job_cancel`
-    /// do: its document. **An id that is not one of this account's jobs is
-    /// an unknown task**, which the protocol answers as invalid params; any
-    /// other failure is the request's, not the task's.
+    /// The job a task is, read (`jobs::show_doc`) or asked to stop
+    /// (`jobs::cancel_doc`, when `stop`) in-process, as `snob_job` and
+    /// `snob_job_cancel` do: its document.
     async fn task(
         &self,
         id: &str,
@@ -886,9 +995,6 @@ impl Server {
     ) -> Result<Value, McpError> {
         let unknown =
             || McpError::invalid_params(format!("unknown task: {}", tools::echoed(id)), None);
-        // Planned as the tool is, so the id is checked as a job's id
-        // (`JobId::parse`) before it reaches a command line, and read
-        // without waiting for the walk: a poll answers at once.
         let (tool, arguments) = if stop {
             ("snob_job_cancel", json!({ "job_id": id }))
         } else {
@@ -898,7 +1004,7 @@ impl Server {
             Value::Object(arguments) => arguments,
             _ => JsonObject::new(),
         };
-        let plan = tools::plan(tool, &arguments, self.offer()).map_err(|_| unknown())?;
+        let prepared = tools::prepare(tool, &arguments, self.offer()).map_err(|_| unknown())?;
         if self.launch.upgraded() {
             return Err(McpError::internal_error(
                 "snob was upgraded while this server ran, so nothing was run; restart the MCP \
@@ -906,38 +1012,41 @@ impl Server {
                 None,
             ));
         }
-        // Each poll is a process: under the same limits as a call, so a
-        // client polling in a loop is held to the minute's count.
         let _permits = self
             .limits
-            .take(plan.spends)
+            .take(prepared.plan.spends)
             .map_err(|busy| McpError::internal_error(busy.why(), None))?;
         let _running = self.in_flight.enter();
-        let mut line = self.ahead_of(&plan, plan.run);
-        line.extend(plan.command_line(None));
-        let stop = self.stopped(context);
-        let finished = self
-            .launch
-            .run(&line, stop, HEARTBEAT, |_| std::future::ready(()))
-            .await
-            .map_err(|e| McpError::internal_error(format!("snob could not be run: {e}"), None))?;
-        match job::document(finished) {
+        let fut = async {
+            if stop {
+                tools::jobs::cancel_doc(&self.env, self.pinned.as_deref(), id, Duration::ZERO).await
+            } else {
+                tools::jobs::show_doc(&self.env, self.pinned.as_deref(), id, Duration::ZERO).await
+            }
+        };
+        let res = tokio::select! {
+            res = fut => res,
+            () = self.stopped(context) => {
+                return Err(McpError::internal_error("the call was canceled", None));
+            }
+        };
+        match res {
             Ok(doc) => Ok(doc),
-            Err(failed) => {
-                let told = answer::from(&plan, *failed);
-                let error = |key: &str| {
+            Err(error) => {
+                let told = answer::from_error(&error, &[], None);
+                let error_field = |key: &str| {
                     told.body
                         .pointer(&format!("/error/{key}"))
                         .and_then(Value::as_str)
                         .map(str::to_string)
                 };
-                if error("code").as_deref() == Some("no_such_job") {
+                if error_field("code").as_deref() == Some("no_such_job") {
                     return Err(unknown());
                 }
                 Err(McpError::internal_error(
                     format!(
                         "the task could not be read: {}",
-                        error("message").unwrap_or_else(|| "snob said nothing".into())
+                        error_field("message").unwrap_or_else(|| "snob said nothing".into())
                     ),
                     None,
                 ))

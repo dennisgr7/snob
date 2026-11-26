@@ -13,7 +13,6 @@ use snob_core::model::post::Likers;
 use snob_engine::actions::posts::{self, refuse_short_day};
 use snob_engine::runtime::app::App;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::mcp_acts;
 use snob_engine::runtime::paths::AccountPaths;
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::sentences;
@@ -25,15 +24,6 @@ use crate::output::Rendered;
 use crate::ui;
 
 pub async fn run(args: LikersArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
-    if args.check_ahead {
-        Shortcode::parse(&args.link).map_err(|e| {
-            ExitError::new(
-                ExitCode::Error,
-                format!("{e}: give a post's or a reel's link"),
-            )
-        })?;
-        return check_ahead(&store, paths);
-    }
     // Before anything is opened: a link that names no post costs nothing,
     // and a destination that cannot hold the format must not cost a request.
     let link = Shortcode::parse(&args.link).map_err(|e| {
@@ -82,28 +72,6 @@ pub async fn run(args: LikersArgs, store: SecretStore, paths: &AccountPaths) -> 
         }
         _ => destination.write(&accounts)?,
     }
-    Ok(ExitCode::Ok)
-}
-
-/// What `snob mcp` asks before it puts the question to the person
-/// (`--check-ahead`): what would refuse the read now, **sending nothing and
-/// writing nothing**.
-fn check_ahead(store: &SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
-    let now = snob_core::clock::now_ms();
-    let ahead = mcp_acts::check_ahead(
-        &store.session_of(paths),
-        paths,
-        now,
-        mcp_acts::AheadOptions {
-            cooldown_doing: "nothing can be sent",
-            write_cap: None,
-            wait: mcp_acts::WaitKind::None,
-            max_wait: None,
-        },
-        |_| Ok(()),
-    )?;
-    refuse_short_day(ahead.budget.accounts_left())?;
-    ui::say!("{}", serde_json::json!({ "would": "send" }));
     Ok(ExitCode::Ok)
 }
 

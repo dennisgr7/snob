@@ -15,11 +15,25 @@
 //! `saying`) rather than as text a model would read letter by letter.
 
 use serde_json::{Value, json};
+use snob_core::model::User;
+use snob_engine::runtime::exit::{ExitError, exit_code_for};
+use snob_engine::runtime::ig::IgError;
 
 use super::child::Finished;
+use super::front::ServedRecord;
 use super::pages::{Picture, Whole};
-use super::tools::Plan;
 use crate::exit::ExitCode;
+
+/// What kind of background walk a finished child output belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalkKind {
+    List {
+        offset: usize,
+        limit: Option<usize>,
+        paginate: bool,
+    },
+    Scan,
+}
 
 /// The result of a call: whether it failed, and the object to hand back.
 #[derive(Debug, PartialEq)]
@@ -168,210 +182,479 @@ fn told_served(served: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// Reads a finished child against what its plan counts as an answer.
-pub fn from(plan: &Plan, mut finished: Finished) -> Answer {
-    // First, so that no picture's bytes are walked as text by what follows.
-    let pictures = finished
-        .json
-        .as_mut()
-        .map(take_pictures)
-        .unwrap_or_default();
-    if shows_media(plan) {
-        finished.json = finished.json.take().map(without_media_addresses);
+/// Converts [`ServedRecord`]s reported in-process into the JSON shape
+/// [`told_served`] produces for a child walk.
+pub fn served_values(records: &[ServedRecord]) -> Vec<Value> {
+    records
+        .iter()
+        .map(|record| {
+            let mut said = json!({
+                "list": record.list.as_str(),
+                "from": record.from,
+                "taken_at": record.taken_at,
+                "cooldown_until": record.cooldown_until,
+                "reason": record.reason.as_str(),
+            });
+            if record.own_changes > 0 {
+                said["own_changes"] = json!(record.own_changes);
+            }
+            if record.limited.is_some() {
+                said["limited"] = json!(true);
+            }
+            said
+        })
+        .collect()
+}
+
+/// Attaches `served` metadata, `complete: false`, and `cooldown_until` to a
+/// successful object body when applicable.
+fn attach_served(body: &mut Value, served_raw: &[Value]) {
+    if served_raw.is_empty() || !body.is_object() {
+        return;
     }
-    if is_changes(plan) {
-        finished.json = finished.json.take().map(bounded_changes);
+    let served = told_served(served_raw);
+    if served.iter().any(|told| told.get("stopped").is_some()) {
+        body["complete"] = json!(false);
     }
-    if plan.args.first().map(String::as_str) == Some("scan") {
+    let lifts = served_raw
+        .iter()
+        .filter_map(|said| said.get("cooldown_until"))
+        .find(|until| until.is_i64());
+    if let Some(lifts) = lifts {
+        body["cooldown_until"] = lifts.clone();
+    }
+    body["served"] = Value::Array(served);
+}
+
+/// Builds an [`Answer`] from a finished background walk (`snob_list` or
+/// `snob_scan` in job mode).
+pub fn from_walk(kind: WalkKind, mut finished: Finished) -> Answer {
+    let (offset, limit, paginate, is_scan) = match kind {
+        WalkKind::List {
+            offset,
+            limit,
+            paginate,
+        } => (offset, limit, paginate, false),
+        WalkKind::Scan => (0, None, false, true),
+    };
+    if is_scan {
         finished.json = finished.json.take().map(bounded_scan);
     }
-    if plan.args.first().map(String::as_str) == Some("whoami") {
-        finished.json = finished.json.take().map(without_session_path);
-    }
-    if is_a_post(plan) {
-        finished.json = finished.json.take().map(bounded_post);
-    }
     let exit = finished.code;
-    let offset = plan.page.as_ref().map_or(0, |page| page.offset);
-    let limit = plan.page.as_ref().and_then(|page| page.limit);
     let mut whole_items = None;
-    // What a document that holds the list says beside it (`Page::rows`),
-    // which every later page repeats.
-    let mut beside: Vec<String> = Vec::new();
-    // Past 0, only with the document it is an answer for: `status` and a dry
-    // run print one whatever their exit, and the same exit with nothing on
-    // standard output is a refusal, which an empty answer would hide.
-    let answered = plan.answers.contains(&exit)
-        && (exit == ExitCode::Ok || matches!(finished.json, Some(Value::Object(_))));
+    let answered = exit == ExitCode::Ok;
     let mut body = if answered {
-        // A structured result is an object, so whatever else a command printed
-        // goes under a key. **Never index into what came back before it is
-        // known to be an object**: `serde_json` panics on `value["key"] = ...`
-        // for a string or a number, and under `panic = "abort"` that is the
-        // whole server gone, every call in flight with it, over one line a
-        // command printed.
         match finished.json {
             Some(Value::Array(items)) => {
                 let items = compact(&items);
                 if let Some(refused) = past_the_end(items.len(), offset, limit) {
                     return refused;
                 }
-                // A call that takes no offset has no next page to offer.
-                let body = page(&items, offset, limit, plan.page.is_some());
+                let body = page(&items, offset, limit, paginate);
                 if !body["next_offset"].is_null() {
                     whole_items = Some(items);
                 }
                 body
             }
-            Some(Value::Object(mut document)) => {
-                let rows = plan.page.as_ref().and_then(|page| page.rows);
-                match rows.and_then(|key| document.remove(key).map(|rows| (key, rows))) {
-                    Some((_, Value::Array(items))) => {
-                        let items = compact(&items);
-                        if let Some(refused) = past_the_end(items.len(), offset, limit) {
-                            return refused;
-                        }
-                        let brief = plan.page.as_ref().is_some_and(|page| page.brief);
-                        let mut body = page(&shaped(&items, brief), offset, limit, true);
-                        if !body["next_offset"].is_null() {
-                            whole_items = Some(items);
-                        }
-                        if let Some(fields) = body.as_object_mut() {
-                            for (key, value) in document {
-                                if !fields.contains_key(&key) {
-                                    beside.push(key.clone());
-                                    fields.insert(key, value);
-                                }
-                            }
-                        }
-                        body
-                    }
-                    // Not a list where one was expected (`"posts": null` for
-                    // an account with none): the document as it came.
-                    Some((key, other)) => {
-                        document.insert(key.to_string(), other);
-                        Value::Object(document)
-                    }
-                    None => {
-                        let mut document = Value::Object(document);
-                        leave_out_of_accounts(&mut document);
-                        document
-                    }
-                }
+            Some(Value::Object(document)) => {
+                let mut document = Value::Object(document);
+                leave_out_of_accounts(&mut document);
+                document
             }
             Some(other) => json!({ "value": other }),
             None => text(&finished.text),
         }
     } else {
-        let said = || {
-            json!({
-                "code": exit.as_str(),
-                "message": last_lines(&finished.said),
-            })
-        };
-        // `report::error_json_for` prints an object under `error`, but the line is
-        // only known to be JSON with that key: `{"error":"x"}` is read here
-        // too, and its `error` is put in an object rather than indexed into.
-        let mut failure = match finished.error {
-            Some(Value::Object(mut error)) => match error.remove("error") {
-                Some(inner @ Value::Object(_)) => inner,
-                Some(Value::Null) => said(),
-                Some(other) => json!({ "code": exit.as_str(), "message": other }),
-                None => Value::Object(error),
-            },
-            _ => said(),
-        };
-        // A finer reason the command gave (`busy`, from `--spend-alone`) is the
-        // code an agent tells this failure apart by, the same one the server's
-        // own refusal of a busy call has; `exit` keeps the exit's token.
-        if let Some(reason) = failure
-            .get("reason")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-        {
-            if let Some(hint) = agent_hint(&reason) {
-                failure["hint"] = json!(hint);
-            }
-            failure["code"] = json!(reason);
-        }
-        // **A list walked short and printed says so here too**, with why:
-        // `limited` is Instagram's word that it shows only part of it, the
-        // finer `code` an agent tells it apart by.
-        let served = told_served(&finished.served);
-        if served.iter().any(|told| told.get("stopped").is_some()) {
-            if served.iter().any(|told| told.get("limited").is_some()) {
-                failure["code"] = json!(LIMITED);
-                failure["hint"] = json!(LIMITED_HINT);
-            }
-            failure["complete"] = json!(false);
-            failure["served"] = Value::Array(served);
-        }
-        // What a list walk kept is still worth having: it is stored, and the
-        // next call continues from it.
-        if let Some(partial) = finished.json {
-            failure["partial"] = match partial {
-                Value::Array(items) => page(&compact(&items), offset, limit, false),
-                mut other => {
-                    leave_out_of_accounts(&mut other);
-                    other
-                }
-            };
-        }
-        if exit == ExitCode::NoSession {
-            failure["hint"] = json!(SIGN_IN);
-        }
-        // A push-back this call met: the cooldown it started is not in the
-        // failure, and the command's advice is to type it again later.
-        if exit == ExitCode::RateLimited
-            && !failure.get("cooldown_until").is_some_and(Value::is_i64)
-        {
-            failure["hint"] = json!(PUSHED_BACK);
-        }
-        return Answer {
-            failed: true,
-            body: cleaned(json!({ "exit": exit.as_str(), "error": failure })),
-            whole: None,
-            pictures: Vec::new(),
-        };
+        return failed_walk_answer(&finished, offset, limit);
     };
-    // Where the list came from, as its walk said it (`Progress::served`), and
-    // when a cooldown that had it served from storage lifts: a stored list is
-    // handed to the agent as one, with its date, as a person is told it in the
-    // warning, never as if it had just been read.
-    //
-    // **And whether it is all of the list**: a walk cut short by `max_pages` is
-    // a success, exit 0, and its `reason` (`page_limit`), with how many
-    // accounts it read of how many the counter declared, is the only place that
-    // says the list is short.
-    if !finished.served.is_empty() && body.is_object() {
-        let served = told_served(&finished.served);
-        if served.iter().any(|told| told.get("stopped").is_some()) {
-            body["complete"] = json!(false);
-        }
-        let lifts = finished
-            .served
+
+    attach_served(&mut body, &finished.served);
+    let whole = whole_items.map(|items| Whole {
+        items,
+        about: ABOUT
             .iter()
-            .filter_map(|said| said.get("cooldown_until"))
-            .find(|until| until.is_i64());
-        if let Some(lifts) = lifts {
-            body["cooldown_until"] = lifts.clone();
-        }
-        body["served"] = Value::Array(served);
+            .copied()
+            .filter_map(|key| Some((key.to_string(), body.get(key)?.clone())))
+            .collect(),
+        pictures: Vec::new(),
+        limit,
+    });
+    Answer {
+        failed: false,
+        body: cleaned(body),
+        whole,
+        pictures: Vec::new(),
     }
-    if exit != ExitCode::Ok {
-        body["exit"] = json!(exit.as_str());
+}
+
+/// Formats a failed walk child output as an error [`Answer`].
+fn failed_walk_answer(finished: &Finished, offset: usize, limit: Option<usize>) -> Answer {
+    let exit = finished.code;
+    let said = || {
+        json!({
+            "code": exit.as_str(),
+            "message": last_lines(&finished.said),
+        })
+    };
+    let mut failure = match finished.error.clone() {
+        Some(Value::Object(mut error)) => match error.remove("error") {
+            Some(inner @ Value::Object(_)) => inner,
+            Some(Value::Null) => said(),
+            Some(other) => json!({ "code": exit.as_str(), "message": other }),
+            None => Value::Object(error),
+        },
+        _ => said(),
+    };
+    if let Some(reason) = failure
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    {
+        if let Some(hint) = agent_hint(&reason) {
+            failure["hint"] = json!(hint);
+        }
+        failure["code"] = json!(reason);
+    }
+    let served = told_served(&finished.served);
+    if served.iter().any(|told| told.get("stopped").is_some()) {
+        if served.iter().any(|told| told.get("limited").is_some()) {
+            failure["code"] = json!(LIMITED);
+            failure["hint"] = json!(LIMITED_HINT);
+        }
+        failure["complete"] = json!(false);
+        failure["served"] = Value::Array(served);
+    }
+    if let Some(partial) = finished.json.clone() {
+        failure["partial"] = match partial {
+            Value::Array(items) => page(&compact(&items), offset, limit, false),
+            mut other => {
+                leave_out_of_accounts(&mut other);
+                other
+            }
+        };
     }
     if exit == ExitCode::NoSession {
-        // `status` puts its error object beside the sections it could not
-        // fill; the hint goes in it when it is an object, and beside it
-        // otherwise, never by indexing into what is not known to be one.
-        match body.get_mut("error").and_then(Value::as_object_mut) {
+        failure["hint"] = json!(SIGN_IN);
+    }
+    if exit == ExitCode::RateLimited && !failure.get("cooldown_until").is_some_and(Value::is_i64) {
+        failure["hint"] = json!(PUSHED_BACK);
+    }
+    Answer {
+        failed: true,
+        body: cleaned(json!({ "exit": exit.as_str(), "error": failure })),
+        whole: None,
+        pictures: Vec::new(),
+    }
+}
+
+/// Formats an in-process [`anyhow::Error`] into the MCP error contract.
+pub fn from_error(err: &anyhow::Error, served_raw: &[Value], partial: Option<Value>) -> Answer {
+    let code = exit_code_for(err);
+    let mut chain = err
+        .chain()
+        .map(|cause| snob_core::model::printable(&cause.to_string()));
+    let message = chain.next().unwrap_or_default();
+    let instagram = err.chain().find_map(|c| c.downcast_ref::<IgError>());
+    let ours = err.chain().find_map(|c| c.downcast_ref::<ExitError>());
+    let lifts = ours
+        .and_then(ExitError::cooldown_until)
+        .or_else(|| {
+            instagram.and_then(|e| match e {
+                IgError::InCooldown { until_ms } => Some(*until_ms),
+                _ => None,
+            })
+        })
+        .map(|until_ms| until_ms.to_epoch());
+    let retry_at = ours
+        .and_then(ExitError::retry_at)
+        .map(|at| at.to_epoch_not_before());
+    let url = instagram.and_then(|e| e.challenge_url());
+    let reason = ours.and_then(ExitError::reason).or(match instagram {
+        Some(IgError::WaitTooLong { .. }) => Some("budget_wait"),
+        Some(IgError::NotFound { what: Some(_) }) => Some("no_such_account"),
+        _ => None,
+    });
+    let mut hint = ours
+        .and_then(ExitError::hint)
+        .or_else(|| {
+            instagram.and_then(|e| match e {
+                IgError::InCooldown { until_ms } => {
+                    let _ = until_ms;
+                    None
+                }
+                _ => None,
+            })
+        })
+        .map(str::to_string);
+    if let Some(reason) = reason
+        && let Some(translated) = agent_hint(reason)
+    {
+        hint = Some(translated.to_string());
+    }
+    if code == ExitCode::NoSession {
+        hint = Some(SIGN_IN.to_string());
+    }
+    if code == ExitCode::RateLimited && lifts.is_none() {
+        hint = Some(PUSHED_BACK.to_string());
+    }
+
+    let mut failure = serde_json::Map::new();
+    failure.insert(
+        "code".into(),
+        json!(reason.unwrap_or_else(|| code.as_str())),
+    );
+    failure.insert("message".into(), json!(message));
+    if let Some(hint) = hint {
+        failure.insert("hint".into(), json!(hint));
+    }
+    if let Some(url) = url {
+        failure.insert("url".into(), json!(url));
+    }
+    if let Some(lifts) = lifts {
+        failure.insert("cooldown_until".into(), json!(lifts));
+    }
+    if let Some(retry_at) = retry_at {
+        failure.insert("retry_at".into(), json!(retry_at));
+    }
+    if let Some(reason) = reason {
+        failure.insert("reason".into(), json!(reason));
+    }
+
+    let served = told_served(served_raw);
+    if served.iter().any(|told| told.get("stopped").is_some()) {
+        if served.iter().any(|told| told.get("limited").is_some()) {
+            failure.insert("code".into(), json!(LIMITED));
+            failure.insert("hint".into(), json!(LIMITED_HINT));
+        }
+        failure.insert("complete".into(), json!(false));
+        failure.insert("served".into(), Value::Array(served));
+    }
+    if let Some(mut partial) = partial {
+        leave_out_of_accounts(&mut partial);
+        failure.insert("partial".into(), partial);
+    }
+
+    Answer {
+        failed: true,
+        body: cleaned(json!({ "exit": code.as_str(), "error": Value::Object(failure) })),
+        whole: None,
+        pictures: Vec::new(),
+    }
+}
+
+/// Formats an in-process list of [`User`]s with optional `served` records and
+/// pagination.
+pub fn list_result(
+    users: &[User],
+    served_raw: &[Value],
+    offset: usize,
+    limit: Option<usize>,
+    paginate: bool,
+) -> Answer {
+    let raw_items: Vec<Value> = users
+        .iter()
+        .filter_map(|u| serde_json::to_value(u).ok())
+        .collect();
+    let items = compact(&raw_items);
+    if let Some(refused) = past_the_end(items.len(), offset, limit) {
+        return refused;
+    }
+    let mut whole_items = None;
+    let mut body = page(&items, offset, limit, paginate);
+    if !body["next_offset"].is_null() {
+        whole_items = Some(items);
+    }
+    attach_served(&mut body, served_raw);
+    let whole = whole_items.map(|items| Whole {
+        items,
+        about: ABOUT
+            .iter()
+            .copied()
+            .filter_map(|key| Some((key.to_string(), body.get(key)?.clone())))
+            .collect(),
+        pictures: Vec::new(),
+        limit,
+    });
+    Answer {
+        failed: false,
+        body: cleaned(body),
+        whole,
+        pictures: Vec::new(),
+    }
+}
+
+/// Formats an in-process `snob_scan` document, bounding `followed_by.accounts`
+/// and attaching `served` metadata.
+pub fn scan_result(document: Value, served_raw: &[Value]) -> Answer {
+    let mut body = bounded_scan(document);
+    leave_out_of_accounts(&mut body);
+    attach_served(&mut body, served_raw);
+    Answer {
+        failed: false,
+        body: cleaned(body),
+        whole: None,
+        pictures: Vec::new(),
+    }
+}
+
+/// Formats an estimate document (`dry_run: true`), marking `exit: "rate_limited"`
+/// when in cooldown without failing the call.
+pub fn dry_run_result(mut document: Value, in_cooldown: bool) -> Answer {
+    if in_cooldown && let Some(fields) = document.as_object_mut() {
+        fields.insert("exit".into(), json!(ExitCode::RateLimited.as_str()));
+    }
+    Answer {
+        failed: false,
+        body: cleaned(document),
+        whole: None,
+        pictures: Vec::new(),
+    }
+}
+
+/// Formats a `snob_status` document, setting `exit` when `!= Ok` and adding the
+/// sign-in hint on `NoSession`.
+pub fn status_result(mut document: Value, exit: ExitCode) -> Answer {
+    if exit != ExitCode::Ok
+        && let Some(fields) = document.as_object_mut()
+    {
+        fields.insert("exit".into(), json!(exit.as_str()));
+    }
+    if exit == ExitCode::NoSession {
+        match document.get_mut("error").and_then(Value::as_object_mut) {
             Some(error) => {
                 error.insert("hint".into(), json!(SIGN_IN));
             }
-            None => body["hint"] = json!(SIGN_IN),
+            None => {
+                if let Some(fields) = document.as_object_mut() {
+                    fields.insert("hint".into(), json!(SIGN_IN));
+                }
+            }
         }
     }
+    Answer {
+        failed: false,
+        body: cleaned(document),
+        whole: None,
+        pictures: Vec::new(),
+    }
+}
+
+/// Formats a `snob_whoami` document without exposing `storage_path`, setting
+/// `exit` when `!= Ok` and adding the sign-in hint on `NoSession`.
+pub fn whoami_result(mut document: Value, exit: ExitCode) -> Answer {
+    if let Some(fields) = document.as_object_mut() {
+        fields.remove("storage_path");
+    }
+    status_result(document, exit)
+}
+
+/// Formats a `snob_changes` document, bounding account arrays and stripping
+/// profile picture URLs.
+pub fn changes_result(document: Value) -> Answer {
+    Answer {
+        failed: false,
+        body: cleaned(bounded_changes(document)),
+        whole: None,
+        pictures: Vec::new(),
+    }
+}
+
+/// Formats a plain JSON object document, stripping any `pfp_url` fields in
+/// `followed_by.accounts`.
+pub fn json_object(mut document: Value) -> Answer {
+    leave_out_of_accounts(&mut document);
+    Answer {
+        failed: false,
+        body: cleaned(document),
+        whole: None,
+        pictures: Vec::new(),
+    }
+}
+
+/// Formats a plain-text result into `{ "text": ... }`, bounded by [`PAGE_BYTES`].
+pub fn text_result(printed: &str) -> Answer {
+    Answer {
+        failed: false,
+        body: cleaned(text(printed)),
+        whole: None,
+        pictures: Vec::new(),
+    }
+}
+
+/// Formats a paged array result (e.g., `snob_scans`).
+pub fn paged_array(items: &[Value], offset: usize, limit: Option<usize>, paginate: bool) -> Answer {
+    let items = compact(items);
+    if let Some(refused) = past_the_end(items.len(), offset, limit) {
+        return refused;
+    }
+    let mut whole_items = None;
+    let body = page(&items, offset, limit, paginate);
+    if !body["next_offset"].is_null() {
+        whole_items = Some(items);
+    }
+    let whole = whole_items.map(|items| Whole {
+        items,
+        about: serde_json::Map::new(),
+        pictures: Vec::new(),
+        limit,
+    });
+    Answer {
+        failed: false,
+        body: cleaned(body),
+        whole,
+        pictures: Vec::new(),
+    }
+}
+
+/// Formats a document whose list lives under `rows_key` (`posts`, `snapshots`),
+/// with pagination, optional `brief` shaping, optional media address removal,
+/// and per-page picture extraction.
+#[allow(clippy::too_many_arguments)]
+pub fn paged_object_list(
+    mut document: Value,
+    rows_key: &str,
+    offset: usize,
+    limit: Option<usize>,
+    brief: bool,
+    paginate: bool,
+    raw_pictures: Vec<Value>,
+    strip_media: bool,
+) -> Answer {
+    let pictures = pictures_from_values(raw_pictures);
+    if strip_media {
+        document = without_media_addresses(document);
+    }
+    let mut whole_items = None;
+    let mut beside: Vec<String> = Vec::new();
+    let mut body = match document {
+        Value::Object(mut obj) => match obj.remove(rows_key) {
+            Some(Value::Array(items)) => {
+                let items = compact(&items);
+                if let Some(refused) = past_the_end(items.len(), offset, limit) {
+                    return refused;
+                }
+                let mut body = page(&shaped(&items, brief), offset, limit, paginate);
+                if !body["next_offset"].is_null() {
+                    whole_items = Some(items);
+                }
+                if let Some(fields) = body.as_object_mut() {
+                    for (key, value) in obj {
+                        if !fields.contains_key(&key) {
+                            beside.push(key.clone());
+                            fields.insert(key, value);
+                        }
+                    }
+                }
+                body
+            }
+            Some(other) => {
+                obj.insert(rows_key.to_string(), other);
+                Value::Object(obj)
+            }
+            None => Value::Object(obj),
+        },
+        other => json!({ "value": other }),
+    };
     let shown = on_this_page(&mut body, &pictures);
     let whole = whole_items.map(|items| Whole {
         items,
@@ -390,6 +673,41 @@ pub fn from(plan: &Plan, mut finished: Finished) -> Answer {
         whole,
         pictures: shown,
     }
+}
+
+/// Formats a media document (`snob_post`, `snob_stories`, `snob_highlights`,
+/// `snob_pfp`), stripping media addresses, bounding post comments, and extracting
+/// small pictures into image blocks.
+pub fn media_document(
+    mut document: Value,
+    raw_pictures: Vec<Value>,
+    strip_media: bool,
+    is_post: bool,
+) -> Answer {
+    let pictures = pictures_from_values(raw_pictures);
+    if strip_media {
+        document = without_media_addresses(document);
+    }
+    if is_post {
+        document = bounded_post(document);
+    }
+    let shown = on_this_page(&mut document, &pictures);
+    Answer {
+        failed: false,
+        body: cleaned(document),
+        whole: None,
+        pictures: shown,
+    }
+}
+
+/// Converts raw picture JSON entries (`media::small_pictures` / `media::picture_entry`)
+/// into [`Picture`]s.
+fn pictures_from_values(entries: Vec<Value>) -> Vec<Picture> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let mut doc = json!({ "pictures": entries });
+    take_pictures(&mut doc)
 }
 
 /// What a command printed that was no JSON, as an answer: within
@@ -586,11 +904,6 @@ fn leave_out_of_accounts(document: &mut Value) {
     }
 }
 
-/// Whether `plan` is `snob_changes`.
-fn is_changes(plan: &Plan) -> bool {
-    plan.args.first().map(String::as_str) == Some("changes")
-}
-
 /// What an agent is told when [`bounded_changes`] left accounts out.
 const CHANGES_CUT: &str = "More accounts changed than fit one answer: each list of accounts \
                            is cut, and gained_count, lost_count and renamed_count say how \
@@ -660,13 +973,6 @@ fn fit(row: &mut Value, key: &str, left: &mut usize) -> usize {
     let out = replies.len() - kept;
     replies.truncate(kept);
     out
-}
-
-/// Whether `plan` is `snob_post`: a post listed with its comments, which is
-/// not a download of its files.
-fn is_a_post(plan: &Plan) -> bool {
-    plan.args.first().map(String::as_str) == Some("post")
-        && !plan.args.iter().any(|arg| arg.starts_with("--download"))
 }
 
 /// What an agent is told when [`bounded_post`] left comments or replies out.
@@ -1077,27 +1383,6 @@ fn bounded_scan(mut document: Value) -> Value {
     document
 }
 
-/// What `whoami` says of where the session is kept, a path on this machine
-/// that no tool hands to an agent, left out; `storage` says which store it is.
-fn without_session_path(mut document: Value) -> Value {
-    if let Some(fields) = document.as_object_mut() {
-        fields.remove("storage_path");
-    }
-    document
-}
-
-/// Whether `plan` is one of the commands about posts, stories or
-/// highlights (`snob_posts`, `snob_post`, `snob_post_likers`,
-/// `snob_post_download`, `snob_stories`, `snob_highlights`, their downloads and
-/// `snob_pfp`), whose answers
-/// lose their media addresses ([`without_media_addresses`]).
-fn shows_media(plan: &Plan) -> bool {
-    matches!(
-        plan.args.first().map(String::as_str),
-        Some("posts" | "post" | "likers" | "stories" | "highlights" | "pfp")
-    )
-}
-
 /// `value` with every address that is not a page of instagram.com made null, wherever it is: the
 /// pictures and videos a post's answer names, its best tracks', and the profile pictures of the
 /// accounts in it.
@@ -1153,33 +1438,22 @@ pub fn cleaned(value: Value) -> Value {
 mod tests {
     use super::*;
 
-    fn plan(answers: &'static [ExitCode]) -> Plan {
-        Plan {
-            args: vec![],
-            ask: None,
-            answers,
-            spends: crate::tools::Spends::Nothing,
-            page: None,
-            run: crate::tools::Run::Inline,
-            acting_as: None,
-            records: true,
+    fn list_kind(offset: usize, limit: Option<usize>) -> WalkKind {
+        WalkKind::List {
+            offset,
+            limit,
+            paginate: true,
         }
     }
 
-    /// The grid's plan, whose list is the `posts` of its document.
-    fn grid_at(offset: usize) -> Plan {
-        Plan {
-            args: vec!["posts".into()],
-            page: Some(crate::tools::Page {
-                offset,
-                of: "the grid".into(),
-                held_only: true,
-                limit: None,
-                rows: Some("posts"),
-                brief: false,
-            }),
-            ..plan(&[ExitCode::Ok])
-        }
+    fn grid_page(doc: Value, offset: usize, brief: bool) -> Answer {
+        let mut doc = doc;
+        let pictures = doc
+            .as_object_mut()
+            .and_then(|o| o.remove("pictures"))
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        paged_object_list(doc, "posts", offset, None, brief, true, pictures, true)
     }
 
     /// Text a child printed where JSON was expected is handed back within a
@@ -1200,15 +1474,11 @@ mod tests {
     /// their count intact and their pictures' addresses left out.
     #[test]
     fn a_scans_followed_by_is_cut_to_one_answer_and_keeps_its_count() {
-        let scan = Plan {
-            args: vec!["scan".into()],
-            ..plan(&[ExitCode::Ok])
-        };
         let accounts: Vec<Value> = (0..450)
             .map(|n| json!({ "pk": n.to_string(), "username": format!("u{n}"), "pfp_url": "x" }))
             .collect();
-        let told = from(
-            &scan,
+        let told = from_walk(
+            WalkKind::Scan,
             finished(
                 ExitCode::Ok,
                 Some(json!({
@@ -1226,20 +1496,13 @@ mod tests {
         assert!(shown[0].get("pfp_url").is_none());
         assert_eq!(told.body["counts"]["followers"], 1);
 
-        let few = from(
-            &scan,
-            finished(
-                ExitCode::Ok,
-                Some(json!({ "followed_by": { "count": 1, "accounts": [{ "pk": "1" }] } })),
-                None,
-            ),
+        let few = scan_result(
+            json!({ "followed_by": { "count": 1, "accounts": [{ "pk": "1" }] } }),
+            &[],
         );
         assert!(few.body["followed_by"].get("cut").is_none());
         // Nothing to cut when the account has none: a null, as it came.
-        let none = from(
-            &scan,
-            finished(ExitCode::Ok, Some(json!({ "followed_by": null })), None),
-        );
+        let none = scan_result(json!({ "followed_by": null }), &[]);
         assert!(none.body["followed_by"].is_null());
     }
 
@@ -1247,10 +1510,6 @@ mod tests {
     /// and the file it is kept in is no business of an agent's.
     #[test]
     fn a_dead_session_is_an_answer_without_the_path_it_is_kept_at() {
-        let whoami = Plan {
-            args: vec!["whoami".into(), "--json".into()],
-            ..plan(&[ExitCode::Ok, ExitCode::NoSession])
-        };
         let said = json!({
             "pk": "42",
             "username": "me",
@@ -1259,7 +1518,7 @@ mod tests {
             "alive": false,
             "error": { "code": "no_session", "message": "the session expired" },
         });
-        let told = from(&whoami, finished(ExitCode::NoSession, Some(said), None));
+        let told = whoami_result(said, ExitCode::NoSession);
         assert!(!told.failed, "{}", told.body);
         assert_eq!(told.body["alive"], false);
         assert_eq!(told.body["exit"], "no_session");
@@ -1272,26 +1531,16 @@ mod tests {
     /// said of it stays: where it was saved, and no address.
     #[test]
     fn a_profile_picture_goes_out_as_an_image_beside_what_is_said_of_it() {
-        let pfp = Plan {
-            args: vec!["pfp".into()],
-            ..plan(&[ExitCode::Ok])
-        };
-        let told = from(
-            &pfp,
-            finished(
-                ExitCode::Ok,
-                Some(json!({
-                    "username": "someone",
-                    "full_size": true,
-                    "width": 1080,
-                    "height": 1080,
-                    "bytes": 3,
-                    "saved": { "directory": "/srv/kept", "file": "someone-abc.jpg", "already": false },
-                    "pictures": [{ "of": 1, "mime": "image/jpeg", "bytes": 3, "data": "QUJD" }],
-                })),
-                None,
-            ),
-        );
+        let doc = json!({
+            "username": "someone",
+            "full_size": true,
+            "width": 1080,
+            "height": 1080,
+            "bytes": 3,
+            "saved": { "directory": "/srv/kept", "file": "someone-abc.jpg", "already": false },
+        });
+        let pics = vec![json!({ "of": 1, "mime": "image/jpeg", "bytes": 3, "data": "QUJD" })];
+        let told = media_document(doc, pics, true, false);
         assert!(!told.failed, "{}", told.body);
         assert_eq!(told.pictures.len(), 1);
         assert_eq!(
@@ -1320,13 +1569,10 @@ mod tests {
         pictures[3] = json!({ "of": 4, "mime": "image/png", "bytes": 3, "data": "<script>" });
         pictures.push(json!("not an entry"));
         pictures.push(json!({ "mime": "image/png", "data": "QUJD" }));
-        let told = from(
-            &grid_at(0),
-            finished(
-                ExitCode::Ok,
-                Some(json!({ "username": "someone", "posts": posts, "pictures": pictures })),
-                None,
-            ),
+        let told = grid_page(
+            json!({ "username": "someone", "posts": posts, "pictures": pictures }),
+            0,
+            false,
         );
         let next = told.body["next_offset"].as_u64().expect("another page") as usize;
         assert!((4..20).contains(&next), "{next}");
@@ -1361,31 +1607,20 @@ mod tests {
         assert_eq!(later.body["pictures"][0]["of"], next as u64 + 1);
 
         // A document that is no list hands back every picture.
-        let post = from(
-            &Plan {
-                args: vec!["post".into()],
-                ..plan(&[ExitCode::Ok])
-            },
-            finished(
-                ExitCode::Ok,
-                Some(json!({
-                    "post": { "items": [{ "number": 1 }, { "number": 2 }] },
-                    "pictures": [
-                        { "of": 1, "mime": "image/webp", "bytes": 3, "data": "QUJD" },
-                        { "of": 2, "missing": "none is offered" },
-                    ],
-                })),
-                None,
-            ),
+        let post = media_document(
+            json!({ "post": { "items": [{ "number": 1 }, { "number": 2 }] } }),
+            vec![
+                json!({ "of": 1, "mime": "image/webp", "bytes": 3, "data": "QUJD" }),
+                json!({ "of": 2, "missing": "none is offered" }),
+            ],
+            true,
+            true,
         );
         assert_eq!(post.pictures.len(), 2);
         assert!(post.pictures[0].image.is_some());
         assert_eq!(post.body["pictures"][1]["missing"], "none is offered");
         // And one that printed none says nothing of pictures.
-        let plain = from(
-            &plan(&[ExitCode::Ok]),
-            finished(ExitCode::Ok, Some(json!({ "ok": true })), None),
-        );
+        let plain = json_object(json!({ "ok": true }));
         assert!(plain.pictures.is_empty());
         assert!(plain.body.get("pictures").is_none());
     }
@@ -1406,18 +1641,13 @@ mod tests {
                 })
             })
             .collect();
-        let mut brief = grid_at(0);
-        brief.page.as_mut().unwrap().brief = true;
-        let told = from(
-            &brief,
-            finished(
-                ExitCode::Ok,
-                Some(json!({
-                    "username": "someone", "pages_read": 2,
-                    "until": { "reached": true, "code": "code7" }, "posts": posts,
-                })),
-                None,
-            ),
+        let told = grid_page(
+            json!({
+                "username": "someone", "pages_read": 2,
+                "until": { "reached": true, "code": "code7" }, "posts": posts.clone(),
+            }),
+            0,
+            true,
         );
         assert_eq!(told.body["count"], 20);
         assert_eq!(told.body["next_offset"], Value::Null, "all twenty fit");
@@ -1434,14 +1664,7 @@ mod tests {
 
         // The same read in full takes several pages, held whole, and a page
         // of it is handed back either way.
-        let full = from(
-            &grid_at(0),
-            finished(
-                ExitCode::Ok,
-                Some(json!({ "username": "someone", "posts": posts })),
-                None,
-            ),
-        );
+        let full = grid_page(json!({ "username": "someone", "posts": posts }), 0, false);
         let whole = full.whole.expect("held");
         let later = held(&whole, 10, None, true);
         assert_eq!(later.body["items"][0]["pk"], "10");
@@ -1473,7 +1696,7 @@ mod tests {
                 }]
             }]
         });
-        let told = from(&grid_at(0), finished(ExitCode::Ok, Some(printed), None));
+        let told = grid_page(printed, 0, false);
         let post = &told.body["items"][0];
         assert_eq!(post["url"], "https://www.instagram.com/p/DTYHCKvDNxy/");
         assert_eq!(post["items"][0]["url"], Value::Null);
@@ -1497,13 +1720,10 @@ mod tests {
         let posts: Vec<Value> = (0..20)
             .map(|n| json!({ "number": n, "caption": caption }))
             .collect();
-        let told = from(
-            &grid_at(0),
-            finished(
-                ExitCode::Ok,
-                Some(json!({ "username": "someone", "more": false, "posts": posts })),
-                None,
-            ),
+        let told = grid_page(
+            json!({ "username": "someone", "more": false, "posts": posts }),
+            0,
+            false,
         );
         assert_eq!(told.body["username"], "someone");
         assert_eq!(told.body["count"], 20);
@@ -1514,35 +1734,8 @@ mod tests {
         assert_eq!(later.body["username"], "someone");
         assert_eq!(later.body["items"][0]["number"], next);
         // An account with none prints `"posts": null`, answered as it came.
-        let none = from(
-            &grid_at(0),
-            finished(
-                ExitCode::Ok,
-                Some(json!({ "username": "someone", "posts": null })),
-                None,
-            ),
-        );
+        let none = grid_page(json!({ "username": "someone", "posts": null }), 0, false);
         assert_eq!(none.body["posts"], Value::Null);
-    }
-
-    /// A list's plan, for the page at `offset`.
-    fn list_at(offset: usize) -> Plan {
-        limited_at(offset, None)
-    }
-
-    /// A list's plan given `limit`, for the page at `offset`.
-    fn limited_at(offset: usize, limit: Option<usize>) -> Plan {
-        Plan {
-            page: Some(crate::tools::Page {
-                offset,
-                of: "the call".into(),
-                held_only: false,
-                limit,
-                rows: None,
-                brief: false,
-            }),
-            ..plan(&[ExitCode::Ok])
-        }
     }
 
     /// `n` accounts, as a list command prints them.
@@ -1578,8 +1771,8 @@ mod tests {
             ("mcp_write_cap", ExitCode::Error, "retry_at"),
             ("walked_elsewhere", ExitCode::Error, "retry_at"),
         ] {
-            let told = from(
-                &plan(&[ExitCode::Ok]),
+            let told = from_walk(
+                list_kind(0, None),
                 finished(
                     exit,
                     None,
@@ -1600,14 +1793,11 @@ mod tests {
             assert!(!hint.contains("--"), "{reason}: {hint}");
         }
         // A reason with a hint an agent can already act on keeps it.
-        let told = from(
-            &plan(&[ExitCode::Ok]),
-            finished(
-                ExitCode::Error,
-                None,
-                Some(json!({"error": {"code": "error", "reason": "refused_argv", "hint": "wait"}})),
-            ),
-        );
+        let err: anyhow::Error = ExitError::new(ExitCode::Error, "bad")
+            .with_reason("refused_argv")
+            .with_hint("wait")
+            .into();
+        let told = from_error(&err, &[], None);
         assert_eq!(told.body["error"]["hint"], "wait");
     }
 
@@ -1623,7 +1813,7 @@ mod tests {
                        warning: Instagram asked to slow down\n\
                        warning: the walk stopped after 2 accounts; they are stored\n"
             .into();
-        let told = from(&list_at(0), walked);
+        let told = from_walk(list_kind(0, None), walked);
         assert!(told.failed);
         assert_eq!(
             told.body["error"]["message"],
@@ -1638,8 +1828,8 @@ mod tests {
         let mut offset = 0;
         let mut kept = None;
         loop {
-            let told = from(
-                &list_at(offset),
+            let told = from_walk(
+                list_kind(offset, None),
                 finished(ExitCode::Ok, Some(accounts(450)), None),
             );
             assert!(!told.failed);
@@ -1672,8 +1862,8 @@ mod tests {
 
     #[test]
     fn the_last_page_has_no_next_offset() {
-        let told = from(
-            &list_at(400),
+        let told = from_walk(
+            list_kind(400, None),
             finished(ExitCode::Ok, Some(accounts(450)), None),
         );
         assert_eq!(usernames(&told.body).len(), 50);
@@ -1682,7 +1872,10 @@ mod tests {
         assert!(told.whole.is_none(), "nothing after it to hold for");
 
         // A list that fits on one page is the same shape, and held for nothing.
-        let short = from(&list_at(0), finished(ExitCode::Ok, Some(accounts(3)), None));
+        let short = from_walk(
+            list_kind(0, None),
+            finished(ExitCode::Ok, Some(accounts(3)), None),
+        );
         assert_eq!(short.body["count"], 3);
         assert!(short.body["next_offset"].is_null());
         assert!(short.whole.is_none());
@@ -1692,8 +1885,8 @@ mod tests {
     fn a_limit_keeps_the_first_accounts_and_still_says_the_whole_list() {
         // Within one page: no next one, and a sentence saying there are more,
         // so the limit is never read as the list's size.
-        let five = from(
-            &limited_at(0, Some(5)),
+        let five = from_walk(
+            list_kind(0, Some(5)),
             finished(ExitCode::Ok, Some(accounts(450)), None),
         );
         assert_eq!(five.body["total"], 450);
@@ -1707,8 +1900,8 @@ mod tests {
         assert!(limited(&five.body).unwrap().contains("the list has 450"));
 
         // Across pages: they stop at the limit, and each says both numbers.
-        let first = from(
-            &limited_at(0, Some(300)),
+        let first = from_walk(
+            list_kind(0, Some(300)),
             finished(ExitCode::Ok, Some(accounts(450)), None),
         );
         assert_eq!(first.body["total"], 450);
@@ -1728,8 +1921,8 @@ mod tests {
         assert_eq!(last.body["total"], 450);
 
         // A limit past the list is no limit, and nothing more to say.
-        let all = from(
-            &limited_at(0, Some(10)),
+        let all = from_walk(
+            list_kind(0, Some(10)),
             finished(ExitCode::Ok, Some(accounts(3)), None),
         );
         assert_eq!(
@@ -1747,10 +1940,7 @@ mod tests {
                 {"pk": 1, "username": "anna", "pfp_url": "https://cdn.example/a.jpg"}
             ], "complete": true},
         });
-        let told = from(
-            &plan(&[ExitCode::Ok]),
-            finished(ExitCode::Ok, Some(printed), None),
-        );
+        let told = json_object(printed);
         let anna = &told.body["followed_by"]["accounts"][0];
         assert!(anna.get("pfp_url").is_none(), "{anna}");
         assert_eq!(anna["username"], "anna");
@@ -1766,8 +1956,8 @@ mod tests {
             "is_verified": false,
             "pfp_url": "https://cdn.example/a.jpg?signed=0123456789",
         }]);
-        let told = from(
-            &list_at(0),
+        let told = from_walk(
+            list_kind(0, None),
             finished(ExitCode::Ok, Some(printed.clone()), None),
         );
         let item = &told.body["items"][0];
@@ -1775,7 +1965,10 @@ mod tests {
         assert_eq!(item["username"], "anna");
         assert_eq!(item["full_name"], "Anna");
         // What a walk kept before it failed is handed back the same way.
-        let failed = from(&list_at(0), finished(ExitCode::Error, Some(printed), None));
+        let failed = from_walk(
+            list_kind(0, None),
+            finished(ExitCode::Error, Some(printed), None),
+        );
         assert!(
             failed.body["error"]["partial"]["items"][0]
                 .get("pfp_url")
@@ -1786,8 +1979,8 @@ mod tests {
     #[test]
     fn an_offset_past_the_end_is_refused_with_the_count_and_the_total() {
         for offset in [450, 451, usize::MAX] {
-            let told = from(
-                &list_at(offset),
+            let told = from_walk(
+                list_kind(offset, None),
                 finished(ExitCode::Ok, Some(accounts(450)), None),
             );
             assert!(told.failed, "{offset}");
@@ -1797,7 +1990,10 @@ mod tests {
             assert!(held(&none, offset, None, false).failed, "{offset}");
         }
         // The first page of an empty list is a page, not a refusal.
-        let empty = from(&list_at(0), finished(ExitCode::Ok, Some(accounts(0)), None));
+        let empty = from_walk(
+            list_kind(0, None),
+            finished(ExitCode::Ok, Some(accounts(0)), None),
+        );
         assert!(!empty.failed);
         assert_eq!(empty.body["items"], json!([]));
     }
@@ -1805,8 +2001,8 @@ mod tests {
     #[test]
     fn an_offset_past_a_limit_says_the_limit_is_not_a_page_size() {
         // limit 5, offset 5: once a page of nothing beside count 5.
-        let told = from(
-            &limited_at(5, Some(5)),
+        let told = from_walk(
+            list_kind(5, Some(5)),
             finished(ExitCode::Ok, Some(accounts(25)), None),
         );
         assert!(told.failed);
@@ -1825,8 +2021,8 @@ mod tests {
                     .collect(),
             )
         };
-        let told = from(
-            &list_at(0),
+        let told = from_walk(
+            list_kind(0, None),
             finished(ExitCode::Ok, Some(long(300, 400)), None),
         );
         let shown = told.body["items"].as_array().unwrap().len();
@@ -1841,8 +2037,8 @@ mod tests {
         assert_eq!(told.body["next_offset"], shown);
 
         // One account past the size on its own is a page of one, not none.
-        let huge = from(
-            &list_at(0),
+        let huge = from_walk(
+            list_kind(0, None),
             finished(ExitCode::Ok, Some(long(2, PAGE_BYTES)), None),
         );
         assert_eq!(huge.body["items"].as_array().unwrap().len(), 1);
@@ -1851,8 +2047,8 @@ mod tests {
 
     #[test]
     fn what_a_walk_stopped_short_read_is_one_page_with_none_after_it() {
-        let told = from(
-            &list_at(0),
+        let told = from_walk(
+            list_kind(0, None),
             finished(
                 ExitCode::Interrupted,
                 Some(accounts(450)),
@@ -1870,8 +2066,12 @@ mod tests {
 
     #[test]
     fn a_list_from_a_call_that_takes_no_offset_offers_no_next_page() {
-        let told = from(
-            &plan(&[ExitCode::Ok]),
+        let told = from_walk(
+            WalkKind::List {
+                offset: 0,
+                limit: None,
+                paginate: false,
+            },
             finished(ExitCode::Ok, Some(accounts(450)), None),
         );
         assert_eq!(told.body["count"], 450);
@@ -1891,20 +2091,21 @@ mod tests {
         }
     }
 
-    /// A dry run in a cooldown exits 5 with its estimate printed, which is the
-    /// answer asked for; exit 5 with nothing printed is still a refusal.
+    /// A dry run in a cooldown marks `exit: rate_limited` without failing.
     #[test]
     fn an_estimate_in_a_cooldown_is_an_answer_and_a_bare_exit_five_is_not() {
-        let dry = plan(&[ExitCode::Ok, ExitCode::RateLimited]);
         let estimate =
             json!({"dry_run": true, "sends_now": false, "cooldown_until": 1_800_000_000});
-        let told = from(&dry, finished(ExitCode::RateLimited, Some(estimate), None));
+        let told = dry_run_result(estimate, true);
         assert!(!told.failed, "{}", told.body);
         assert_eq!(told.body["sends_now"], false);
         assert_eq!(told.body["exit"], "rate_limited");
         assert_eq!(told.body["cooldown_until"], 1_800_000_000);
 
-        let bare = from(&dry, finished(ExitCode::RateLimited, None, None));
+        let bare = from_walk(
+            list_kind(0, None),
+            finished(ExitCode::RateLimited, None, None),
+        );
         assert!(bare.failed, "{}", bare.body);
         assert_eq!(bare.body["error"]["code"], "rate_limited");
     }
@@ -1923,7 +2124,7 @@ mod tests {
             "cooldown_until": 1_793_347_200,
             "page": 0,
         })];
-        let told = from(&list_at(0), stored);
+        let told = from_walk(list_kind(0, None), stored);
         assert!(!told.failed);
         assert_eq!(told.body["count"], 2);
         assert_eq!(
@@ -1945,7 +2146,7 @@ mod tests {
             "taken_at": 1_793_340_000,
             "cooldown_until": null,
         })];
-        let told = from(&list_at(0), walked);
+        let told = from_walk(list_kind(0, None), walked);
         assert_eq!(told.body["served"][0]["from"], "walked");
         assert!(told.body.get("cooldown_until").is_none());
         assert!(not_read_now(&told.body).is_none());
@@ -1968,7 +2169,7 @@ mod tests {
             "accounts": 250,
             "of": 2500,
         })];
-        let told = from(&list_at(0), short);
+        let told = from_walk(list_kind(0, None), short);
         assert!(!told.failed);
         assert_eq!(told.body["complete"], false);
         assert_eq!(told.body["count"], 250);
@@ -1997,7 +2198,7 @@ mod tests {
             "list": "followers", "from": "walked", "taken_at": 1, "reason": "completed",
             "accounts": 2, "of": 2,
         })];
-        let told = from(&list_at(0), whole_walk);
+        let told = from_walk(list_kind(0, None), whole_walk);
         assert!(told.body.get("complete").is_none());
         assert!(told.body["served"][0].get("stopped").is_none());
         assert!(incomplete(&told.body).is_none());
@@ -2014,7 +2215,7 @@ mod tests {
             "taken_at": 1_793_340_000, "cooldown_until": null, "reason": "truncated",
             "limited": true, "page": 1, "accounts": 49, "of": 60,
         })];
-        let told = from(&list_at(0), capped);
+        let told = from_walk(list_kind(0, None), capped);
         assert!(told.failed);
         let error = &told.body["error"];
         assert_eq!(error["code"], "list_limited");
@@ -2044,7 +2245,7 @@ mod tests {
             "list": "followers", "from": "walked", "taken_at": 1, "reason": "network",
             "accounts": 12, "of": 60,
         })];
-        let told = from(&list_at(0), short);
+        let told = from_walk(list_kind(0, None), short);
         assert_eq!(told.body["error"]["code"], "error");
         assert_eq!(told.body["error"]["complete"], false);
         assert!(told.body["error"]["served"][0].get("limited").is_none());
@@ -2055,7 +2256,7 @@ mod tests {
             None,
             Some(json!({"error": {"code": "error", "reason": "list_limited", "message": "x"}})),
         );
-        let told = from(&list_at(0), refused);
+        let told = from_walk(list_kind(0, None), refused);
         assert_eq!(told.body["error"]["code"], "list_limited");
         assert!(told.body["error"]["hint"].is_string());
     }
@@ -2076,7 +2277,7 @@ mod tests {
                 "reason": "page_limit", "accounts": 12, "of": 25,
             }),
         ];
-        let told = from(&list_at(0), short);
+        let told = from_walk(list_kind(0, None), short);
         assert_eq!(told.body["complete"], false);
         assert_eq!(told.body["count"], 2);
         let said = incomplete(&told.body).expect("a sentence");
@@ -2094,7 +2295,7 @@ mod tests {
             "list": "fans", "from": "stored", "taken_at": 1_793_340_000,
             "cooldown_until": null, "reason": "completed",
         })];
-        let told = from(&list_at(0), stored);
+        let told = from_walk(list_kind(0, None), stored);
         assert_eq!(told.body["served"][0]["taken_at"], 1_793_340_000);
         let said = not_read_now(&told.body).expect("a sentence");
         assert!(said.contains("Read from what is stored"), "{said}");
@@ -2117,7 +2318,7 @@ mod tests {
                 "hint": null,
             }})),
         );
-        let told = from(&list_at(0), met);
+        let told = from_walk(list_kind(0, None), met);
         assert!(told.failed);
         assert_eq!(told.body["error"]["hint"], PUSHED_BACK);
 
@@ -2131,14 +2332,18 @@ mod tests {
                 "hint": "wait",
             }})),
         );
-        let told = from(&list_at(0), refused);
+        let told = from_walk(list_kind(0, None), refused);
         assert_eq!(told.body["error"]["hint"], "wait");
     }
 
     #[test]
     fn a_list_is_an_object_with_its_items() {
-        let told = from(
-            &plan(&[ExitCode::Ok]),
+        let told = from_walk(
+            WalkKind::List {
+                offset: 0,
+                limit: None,
+                paginate: false,
+            },
             finished(ExitCode::Ok, Some(json!([{"username": "a"}])), None),
         );
         assert!(!told.failed);
@@ -2147,8 +2352,8 @@ mod tests {
 
     #[test]
     fn a_failure_carries_the_commands_own_error_object() {
-        let told = from(
-            &plan(&[ExitCode::Ok]),
+        let told = from_walk(
+            list_kind(0, None),
             finished(
                 ExitCode::RateLimited,
                 None,
@@ -2162,8 +2367,8 @@ mod tests {
 
     #[test]
     fn a_reason_the_command_gave_is_the_code_the_agent_reads() {
-        let told = from(
-            &plan(&[ExitCode::Ok]),
+        let told = from_walk(
+            list_kind(0, None),
             finished(
                 ExitCode::Error,
                 None,
@@ -2174,8 +2379,8 @@ mod tests {
         assert_eq!(told.body["error"]["code"], "busy");
         assert_eq!(told.body["exit"], "error");
         // And none given changes nothing.
-        let plain = from(
-            &plan(&[ExitCode::Ok]),
+        let plain = from_walk(
+            list_kind(0, None),
             finished(
                 ExitCode::Error,
                 None,
@@ -2187,20 +2392,14 @@ mod tests {
 
     #[test]
     fn a_failure_with_no_error_object_says_its_last_lines() {
-        let told = from(
-            &plan(&[ExitCode::Ok]),
-            finished(ExitCode::Error, None, None),
-        );
+        let told = from_walk(list_kind(0, None), finished(ExitCode::Error, None, None));
         // Through `printable`, which turns the line break into a space.
         assert_eq!(told.body["error"]["message"], "first second");
     }
 
     #[test]
     fn a_code_the_plan_counts_as_an_answer_is_not_a_failure() {
-        let told = from(
-            &plan(&[ExitCode::Ok, ExitCode::RateLimited]),
-            finished(ExitCode::RateLimited, Some(json!({"cooldown": {}})), None),
-        );
+        let told = status_result(json!({"cooldown": {}}), ExitCode::RateLimited);
         assert!(!told.failed);
         assert_eq!(told.body["exit"], "rate_limited");
     }
@@ -2208,12 +2407,10 @@ mod tests {
     #[test]
     fn an_error_line_whose_error_is_not_an_object_is_still_an_answer() {
         for error in [json!("x"), json!(7), json!(["x"]), json!(null)] {
-            let told = from(
-                &plan(&[ExitCode::Ok]),
+            let told = from_walk(
+                list_kind(0, None),
                 finished(
                     ExitCode::Error,
-                    // With a partial result too, which is the field that was
-                    // set by indexing.
                     Some(json!([{"username": "a"}])),
                     Some(json!({ "error": error.clone() })),
                 ),
@@ -2222,8 +2419,8 @@ mod tests {
             assert_eq!(told.body["error"]["code"], "error", "{error}");
             assert!(told.body["error"]["partial"]["items"].is_array(), "{error}");
         }
-        let told = from(
-            &plan(&[ExitCode::Ok]),
+        let told = from_walk(
+            list_kind(0, None),
             finished(ExitCode::Error, None, Some(json!({"error": "x"}))),
         );
         assert_eq!(told.body["error"]["message"], "x");
@@ -2232,17 +2429,14 @@ mod tests {
     #[test]
     fn a_document_that_is_not_an_object_is_put_under_a_key() {
         for document in [json!("a string"), json!(3), json!(true), json!(null)] {
-            let told = from(
-                &plan(&[ExitCode::Ok, ExitCode::RateLimited]),
+            let told = from_walk(
+                list_kind(0, None),
                 finished(ExitCode::Ok, Some(document.clone()), None),
             );
             assert!(!told.failed, "{document}");
             assert_eq!(told.body["value"], cleaned(document.clone()));
-            // Under a code the plan counts as an answer but that is not 0,
-            // which is where `exit` was set by indexing: no answer without an
-            // object, and nothing indexed into the document either way.
-            let told = from(
-                &plan(&[ExitCode::Ok, ExitCode::RateLimited]),
+            let told = from_walk(
+                list_kind(0, None),
                 finished(ExitCode::RateLimited, Some(document.clone()), None),
             );
             assert!(told.failed, "{document}");
@@ -2253,19 +2447,13 @@ mod tests {
 
     #[test]
     fn no_session_tells_the_agent_that_the_person_signs_in() {
-        // `status --json` with no session: an answer, its error object given
-        // the hint in place of the one meant for a person.
-        let status = from(
-            &plan(&[ExitCode::Ok, ExitCode::NoSession, ExitCode::RateLimited]),
-            finished(
-                ExitCode::NoSession,
-                Some(json!({
-                    "session": null,
-                    "error": {"code": "no_session", "message": "no session is stored"},
-                    "viewer": null,
-                })),
-                None,
-            ),
+        let status = status_result(
+            json!({
+                "session": null,
+                "error": {"code": "no_session", "message": "no session is stored"},
+                "viewer": null,
+            }),
+            ExitCode::NoSession,
         );
         assert!(!status.failed);
         assert_eq!(status.body["exit"], "no_session");
@@ -2273,17 +2461,14 @@ mod tests {
         assert_eq!(status.body["error"]["message"], "no session is stored");
 
         // A document with no error object is given the hint beside it.
-        let bare = from(
-            &plan(&[ExitCode::Ok, ExitCode::NoSession]),
-            finished(ExitCode::NoSession, Some(json!({"error": "x"})), None),
-        );
+        let bare = status_result(json!({"error": "x"}), ExitCode::NoSession);
         assert_eq!(bare.body["hint"], SIGN_IN);
         assert_eq!(bare.body["error"], "x");
 
         // Any other call without a session fails, with the same hint over the
         // command's own.
-        let list = from(
-            &plan(&[ExitCode::Ok]),
+        let list = from_walk(
+            list_kind(0, None),
             finished(
                 ExitCode::NoSession,
                 None,
@@ -2294,10 +2479,7 @@ mod tests {
         assert_eq!(list.body["error"]["hint"], SIGN_IN);
 
         // And nothing else is given it.
-        let throttled = from(
-            &plan(&[ExitCode::Ok, ExitCode::RateLimited]),
-            finished(ExitCode::RateLimited, Some(json!({"cooldown": {}})), None),
-        );
+        let throttled = status_result(json!({"cooldown": {}}), ExitCode::RateLimited);
         assert!(throttled.body.get("hint").is_none());
     }
 
@@ -2320,10 +2502,6 @@ mod tests {
                 "pfp_url": format!("https://cdn.example/{pk}.jpg?sig={}", "x".repeat(300)),
             })
         };
-        let changes = Plan {
-            args: vec!["changes".into()],
-            ..plan(&[ExitCode::Ok])
-        };
         let few = json!({
             "account": "me",
             "lists": [{
@@ -2333,7 +2511,7 @@ mod tests {
                 "renamed": [{"pk": 4, "from": "a", "to": "b", "at": 1}],
             }],
         });
-        let told = from(&changes, finished(ExitCode::Ok, Some(few), None));
+        let told = changes_result(few);
         assert!(!told.failed);
         let text = told.body.to_string();
         assert!(
@@ -2356,7 +2534,7 @@ mod tests {
                 "renamed": [],
             }],
         });
-        let told = from(&changes, finished(ExitCode::Ok, Some(many), None));
+        let told = changes_result(many);
         let text = told.body.to_string();
         assert!(text.len() < PAGE_BYTES + 2_000, "{} bytes", text.len());
         assert!(!text.contains("cdn.example"));
@@ -2372,8 +2550,8 @@ mod tests {
             json!({"lists": "none"}),
             json!({"lists": [1, {"gained": 2}]}),
         ] {
-            let told = from(&changes, finished(ExitCode::Ok, Some(odd.clone()), None));
-            assert!(!told.failed, "{odd}");
+            let told = changes_result(odd);
+            assert!(!told.failed);
         }
     }
 
@@ -2394,20 +2572,13 @@ mod tests {
                     .collect::<Vec<_>>(),
             })
         };
-        let post = Plan {
-            args: vec![
-                "post".into(),
-                "https://www.instagram.com/p/DTYHCKvDNxy/".into(),
-            ],
-            ..plan(&[ExitCode::Ok])
-        };
         let few = json!({
             "post": {"code": "DTYHCKvDNxy"},
             "comments": [comment(1, 2), comment(2, 0)],
             "more_comments": false,
             "replies_of": [{"comment_pk": "9", "found": true, "replies": [comment(9, 0)]}],
         });
-        let told = from(&post, finished(ExitCode::Ok, Some(few.clone()), None));
+        let told = media_document(few.clone(), Vec::new(), true, true);
         assert!(!told.failed);
         assert_eq!(told.body["comments"], few["comments"]);
         assert_eq!(told.body["replies_of"], few["replies_of"]);
@@ -2421,7 +2592,7 @@ mod tests {
             "replies_of": [{"comment_pk": "9", "found": true,
                             "replies": (0..50).map(|pk| comment(pk, 0)).collect::<Vec<_>>()}],
         });
-        let told = from(&post, finished(ExitCode::Ok, Some(many), None));
+        let told = media_document(many, Vec::new(), true, true);
         let text = told.body.to_string();
         assert!(text.len() < PAGE_BYTES + 1_000, "{} bytes", text.len());
         let kept = told.body["comments"].as_array().unwrap().len();
@@ -2433,20 +2604,13 @@ mod tests {
         assert_eq!(told.body["post"]["code"], "DTYHCKvDNxy");
         assert_eq!(told.body["more_comments"], true);
 
-        // A download is not a listing, and what is no document of a post
-        // passes as it came, nothing indexed.
-        let download = Plan {
-            args: vec!["post".into(), "x".into(), "--download=1".into()],
-            ..plan(&[ExitCode::Ok])
-        };
-        assert!(!is_a_post(&download));
         for odd in [
             json!("text"),
             json!({"comments": "none"}),
             json!({"comments": [1, "a"]}),
         ] {
-            let told = from(&post, finished(ExitCode::Ok, Some(odd.clone()), None));
-            assert!(!told.failed, "{odd}");
+            let told = media_document(odd, Vec::new(), true, true);
+            assert!(!told.failed);
         }
     }
 
@@ -2472,8 +2636,8 @@ mod tests {
                 })
                 .collect(),
         );
-        let told = from(
-            &limited_at(0, None),
+        let told = from_walk(
+            list_kind(0, None),
             finished(ExitCode::Ok, Some(items), None),
         );
         assert!(!told.failed);
@@ -2525,7 +2689,7 @@ mod tests {
             "accounts": 5,
             "of": 20,
         })];
-        let told = from(&limited_at(0, Some(2)), doc);
+        let told = from_walk(list_kind(0, Some(2)), doc);
         assert!(!told.failed);
         insta::assert_snapshot!(serde_json::to_string_pretty(&told.body).unwrap());
     }

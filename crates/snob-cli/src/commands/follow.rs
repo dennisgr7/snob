@@ -14,11 +14,10 @@ use snob_core::model::printable;
 use snob_engine::actions::writes::follow::{self, Outcome};
 use snob_engine::runtime::app::Viewer;
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::ig::{FriendshipStatus, WebProfileInfo, a_client_would_use_a_page};
+use snob_engine::runtime::ig::{FriendshipStatus, WebProfileInfo};
 use snob_engine::runtime::mcp_acts;
 use snob_engine::runtime::paths::AccountPaths;
 use snob_engine::runtime::secrets::SessionStore;
-use snob_engine::runtime::sentences;
 
 use crate::cli::FollowArgs;
 use crate::commands::common;
@@ -36,9 +35,6 @@ pub async fn run(
     // budget for a quarter of an hour (from the browser, before the profile
     // is loaded), which is a wait to be told about in a sentence rather than
     // animated.
-    if args.check_ahead {
-        return check_ahead(&args, verb, &secrets, paths);
-    }
     let mut app = common::app(&secrets, paths, false)?;
 
     // Before an agent's act is recorded: a session that cannot write, a
@@ -53,7 +49,7 @@ pub async fn run(
         &args.agent,
         verb.present(),
         Some(&args.target),
-        args.mcp_write_cap,
+        None,
     )?;
 
     let profile = follow::profile_of(&app, &args.target).await?;
@@ -84,81 +80,6 @@ pub async fn run(
         done.outcome,
         done.status.as_ref(),
     )
-}
-
-/// `--check-ahead`: what would refuse this write now if an agent made it,
-/// **sending nothing, asking nothing and writing nothing**, or `{"would":
-/// "send"}` on standard output when nothing would. `snob mcp` runs it before it
-/// asks the person for a yes to a follow or an unfollow, so nobody says yes to
-/// one that is then refused, and no ticket is spent on one (AGENTS.md, "The MCP
-/// server").
-///
-/// **Not known ahead**: what the profile says (already so, the viewer's own
-/// account, a name that resolves to nothing), and whatever changes between this
-/// and the yes; except a follow of an account the following list walked in the
-/// last hour holds, which is answered as already so, `{"would": "nothing",
-/// ...}`, so no yes is asked for a write that would change nothing
-/// (`followed_as_stored`).
-fn check_ahead(
-    args: &FollowArgs,
-    verb: Verb,
-    secrets: &SessionStore,
-    paths: &AccountPaths,
-) -> Result<ExitCode> {
-    let now = snob_core::clock::now_ms();
-    let ahead = mcp_acts::check_ahead(
-        secrets,
-        paths,
-        now,
-        mcp_acts::AheadOptions {
-            cooldown_doing: follow::NOTHING_SENT,
-            write_cap: Some(args.mcp_write_cap),
-            // The write pays the pace and the day as the profile before it does, and
-            // the write bucket on top, so its wait is the longest of the run's.
-            wait: mcp_acts::WaitKind::Write,
-            max_wait: crate::front::open_config().max_wait,
-        },
-        |session| {
-            if session.csrftoken.is_none() && !a_client_would_use_a_page() {
-                return Err(follow::cannot_write(verb));
-            }
-            Ok(())
-        },
-    )?;
-    // A follow of an account a just-walked following list holds would change
-    // nothing, and is answered as such rather than put to the person.
-    if verb == Verb::Follow
-        && let Some((user, taken_at)) =
-            follow::followed_ahead(&ahead, paths.pk(), &args.target, now.to_epoch())?
-    {
-        crate::ui::say!(
-            "{}",
-            serde_json::json!({
-                "would": "nothing",
-                "action": verb.present(),
-                "target": {
-                    "pk": user.pk,
-                    "username": printable(&user.username),
-                    "is_private": user.is_private,
-                },
-                "outcome": Outcome::AlreadyFollowing.token(),
-                "changed": false,
-                "following": true,
-                "requested": null,
-                "viewer": crate::front::acting_as().map(|viewer| viewer.json()),
-                "as_stored": taken_at,
-                "message": format!(
-                    "nothing was asked or sent: the following list read at {} (as_stored) \
-                     already has this account. If that has changed since, a walk of the \
-                     following list reads it again.",
-                    sentences::stored_on(taken_at)
-                ),
-            })
-        );
-        return Ok(ExitCode::Ok);
-    }
-    crate::ui::say!("{}", serde_json::json!({ "would": "send" }));
-    Ok(ExitCode::Ok)
 }
 
 /// Says how the run ended, as a sentence on standard error or, with `--json`,

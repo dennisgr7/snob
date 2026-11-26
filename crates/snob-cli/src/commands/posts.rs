@@ -22,7 +22,6 @@ use anyhow::{Result, anyhow};
 use comfy_table::Cell;
 use snob_core::model::printable;
 use snob_engine::actions::lists::target;
-use snob_engine::actions::media;
 use snob_engine::actions::posts::{
     self, Fetched, Grid, GridRead, Post, Videos, files_of, post_json, read_grid, read_tab,
 };
@@ -164,25 +163,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
             let files = videos.prepare(files_of(&chosen));
             crate::output::posts::download(app.client_shared(), files, destination).await
         }
-        (None, None) => {
-            // A post's picture is its first item's: what its square on the
-            // grid shows.
-            let pictures = match args.list.small_pictures {
-                true => {
-                    let firsts = grid
-                        .posts
-                        .iter()
-                        .enumerate()
-                        .map(|(index, post)| {
-                            (index + 1, post.items.first().and_then(|i| i.thumb.clone()))
-                        })
-                        .collect();
-                    Some(media::small_pictures(app.client(), firsts).await?)
-                }
-                false => None,
-            };
-            list_grid(&grid, &asked, pictures, args.list.format, destination)
-        }
+        (None, None) => list_grid(&grid, &asked, args.list.format, destination),
         (Some(number), selection) => {
             let chosen = vec![grid.posts[number as usize - 1].clone()];
             let Some(chosen) = filled_for_a_tab(&app, &grid, chosen).await? else {
@@ -320,15 +301,12 @@ impl Asked {
 fn list_grid(
     grid: &Grid,
     asked: &Asked,
-    pictures: Option<Vec<serde_json::Value>>,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
 ) -> Result<ExitCode> {
     let format = common::checked_format(format, destination, "a grid")?;
     let text = match format {
-        Format::Json | Format::Ndjson => {
-            media::with_pictures(grid_json(grid, asked, format)?, pictures)?
-        }
+        Format::Json | Format::Ndjson => grid_json(grid, asked, format)?,
         _ => grid_table(grid, Presentation::detect(destination)),
     };
     asked.say(grid);

@@ -12,8 +12,6 @@ use anyhow::Result;
 use snob_engine::actions::writes::like::{self, Done, Outcome};
 use snob_engine::runtime::app::Viewer;
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::ig::a_client_would_use_a_page;
-use snob_engine::runtime::mcp_acts;
 use snob_engine::runtime::paths::AccountPaths;
 use snob_engine::runtime::secrets::SessionStore;
 
@@ -30,9 +28,6 @@ pub async fn run(
     paths: &AccountPaths,
 ) -> Result<ExitCode> {
     // No progress bar: two requests, the reel's page and the like.
-    if args.check_ahead {
-        return check_ahead(&args, verb, &secrets, paths);
-    }
     let mut app = common::app(&secrets, paths, false)?;
 
     // Before an agent's act is recorded: a link that is not a reel's, no
@@ -43,13 +38,7 @@ pub async fn run(
     // through `snob mcp`: recorded where the person sees it, and refused with
     // nothing sent past the day's cap on an agent's writes, which a like
     // counts toward.
-    common::record_agent_act(
-        &mut app,
-        &args.agent,
-        verb.present(),
-        Some(&code),
-        args.mcp_write_cap,
-    )?;
+    common::record_agent_act(&mut app, &args.agent, verb.present(), Some(&code), None)?;
 
     let reel = like::reel_by_link(&app, &code).await?;
     let done = like::write(&mut app, verb, reel, args.consent.yes).await?;
@@ -57,44 +46,6 @@ pub async fn run(
     if done.outcome == Outcome::Declined {
         return Ok(ExitCode::Interrupted);
     }
-    Ok(ExitCode::Ok)
-}
-
-/// `--check-ahead`: what would refuse this like now if an agent made it,
-/// **sending nothing, asking nothing and writing nothing**, or `{"would":
-/// "send"}` on standard output when nothing would. `snob mcp` runs it before
-/// it asks the person for a yes to a like, so nobody says yes to one that is
-/// then refused (AGENTS.md, "The MCP server").
-///
-/// **Not known ahead**: what the reel's page says (a post, already liked),
-/// and whatever changes between this and the yes.
-fn check_ahead(
-    args: &LikeArgs,
-    verb: Verb,
-    secrets: &SessionStore,
-    paths: &AccountPaths,
-) -> Result<ExitCode> {
-    let now = snob_core::clock::now_ms();
-    mcp_acts::check_ahead(
-        secrets,
-        paths,
-        now,
-        mcp_acts::AheadOptions {
-            cooldown_doing: like::NOTHING_SENT,
-            write_cap: Some(args.mcp_write_cap),
-            // The reel's page pays the pace and the day; the like pays neither
-            // bucket on top, so the page's wait is the run's.
-            wait: mcp_acts::WaitKind::Request,
-            max_wait: crate::front::open_config().max_wait,
-        },
-        |_| {
-            if !a_client_would_use_a_page() {
-                return Err(like::no_browser(verb));
-            }
-            Ok(())
-        },
-    )?;
-    crate::ui::say!("{}", serde_json::json!({ "would": "send" }));
     Ok(ExitCode::Ok)
 }
 

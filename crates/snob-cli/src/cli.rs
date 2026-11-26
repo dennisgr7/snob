@@ -860,19 +860,13 @@ pub struct UpdaterApplyArgs {
     pub exe: std::path::PathBuf,
 }
 
-/// `snob __job`: what starts, runs and reads a job (`jobs`).
+/// `snob __job`: what starts and runs a job (`jobs`).
 #[derive(Subcommand, Debug)]
 pub enum JobCommand {
     /// Start a list walk as a job, and answer with one JSON document
     Start(JobStartArgs),
     /// Run a job: the supervisor, started detached by `start`
     Run(JobRunArgs),
-    /// One job, and its result once it has one
-    Show(JobShowArgs),
-    /// The jobs not finished yet
-    List(JobListArgs),
-    /// Ask a job to stop
-    Cancel(JobCancelArgs),
 }
 
 #[derive(Args, Debug)]
@@ -1176,10 +1170,6 @@ pub struct LogoutArgs {
     /// a script written for it still runs.
     #[arg(long, hide = true)]
     pub purge_profile: bool,
-
-    // Hidden: plumbing for `snob mcp` (`snob_logout`).
-    #[arg(long, hide = true, value_name = "USER", conflicts_with = "all")]
-    pub only: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -2141,11 +2131,6 @@ pub struct PfpArgs {
     /// new file and one already saved is not written again
     #[arg(long, conflicts_with = "interactive")]
     pub json: bool,
-
-    /// With --json, put the picture itself in the document, in base64, when
-    /// it weighs at most 512 KiB
-    #[arg(long, requires = "json")]
-    pub embed: bool,
 }
 
 impl PfpArgs {
@@ -2331,13 +2316,6 @@ pub struct MediaListArgs {
     /// Output format. Defaults to a table on a terminal and JSON in a pipe.
     #[arg(long, value_enum, conflicts_with_all = ["download", "all", "interactive"])]
     pub format: Option<StoryFormat>,
-
-    /// Put a small picture of each thing listed in the JSON listing, in
-    /// base64
-    // Hidden: plumbing for `snob mcp`, which hands them to a model as images,
-    // so that an agent can look at what it lists (`media::small_pictures`).
-    #[arg(long, hide = true, conflicts_with_all = ["download", "all", "interactive"])]
-    pub small_pictures: bool,
 }
 
 /// How a download of a tray's items is told, for a reader of the answer
@@ -2599,14 +2577,6 @@ pub struct LikersArgs {
 
     #[command(flatten)]
     pub agent: AgentArgs,
-
-    /// Send nothing and ask nothing: say what would refuse this read now
-    /// if an agent made it, or that nothing would
-    // Hidden: what `snob mcp` runs before it asks the person for a yes to a
-    // post's likers, so nobody says yes to a read that is then refused
-    // (`likers::check_ahead`), as `follow --check-ahead` is for a write.
-    #[arg(long, hide = true, conflicts_with = "confirmed_via")]
-    pub check_ahead: bool,
 }
 
 /// How a post's or a story's videos are saved.
@@ -2642,13 +2612,6 @@ impl From<Quality> for snob_engine::runtime::watch_config::VideoQuality {
 }
 
 #[derive(Args, Debug)]
-// What `--mcp-write-cap` needs beside it: a run on an agent's yes, which the
-// cap counts toward, or the check made before that yes is asked for.
-#[command(group(
-    clap::ArgGroup::new("vouched")
-        .args(["confirmed_via", "check_ahead"])
-        .multiple(true)
-))]
 pub struct FollowArgs {
     /// The one account to follow or unfollow
     #[arg(value_parser = username)]
@@ -2662,37 +2625,9 @@ pub struct FollowArgs {
 
     #[command(flatten)]
     pub agent: AgentArgs,
-
-    /// Refuse when this many writes confirmed through snob mcp were made
-    /// in the last 24 hours [default: 10]
-    // Hidden: plumbing for `snob mcp`, which passes its `--max-writes-per-day`
-    // here.
-    #[arg(
-        long,
-        hide = true,
-        requires = "vouched",
-        value_name = "N",
-        value_parser = clap::value_parser!(u32)
-            .range(1..=i64::from(snob_engine::runtime::mcp_acts::MOST_WRITES_A_DAY))
-    )]
-    pub mcp_write_cap: Option<u32>,
-
-    /// Send nothing and ask nothing: say what would refuse this write now if
-    /// an agent made it, or that nothing would
-    // Hidden: what `snob mcp` runs before it asks the person for a yes to a
-    // write, so nobody says yes to one that is then refused
-    // (`follow::check_ahead`). With `--mcp-write-cap`, the cap it counts.
-    #[arg(long, hide = true, conflicts_with = "confirmed_via")]
-    pub check_ahead: bool,
 }
 
 #[derive(Args, Debug)]
-// What `--mcp-write-cap` needs beside it, as `FollowArgs`'s.
-#[command(group(
-    clap::ArgGroup::new("vouched")
-        .args(["confirmed_via", "check_ahead"])
-        .multiple(true)
-))]
 pub struct LikeArgs {
     /// The one reel: its link (instagram.com/reel/<code>/) or its code
     #[arg(value_parser = reel, value_name = "REEL")]
@@ -2706,26 +2641,6 @@ pub struct LikeArgs {
 
     #[command(flatten)]
     pub agent: AgentArgs,
-
-    /// Refuse when this many writes confirmed through snob mcp were made
-    /// in the last 24 hours [default: 10]
-    // Hidden: plumbing for `snob mcp`, as `FollowArgs`'s.
-    #[arg(
-        long,
-        hide = true,
-        requires = "vouched",
-        value_name = "N",
-        value_parser = clap::value_parser!(u32)
-            .range(1..=i64::from(snob_engine::runtime::mcp_acts::MOST_WRITES_A_DAY))
-    )]
-    pub mcp_write_cap: Option<u32>,
-
-    /// Send nothing and ask nothing: say what would refuse this like now if
-    /// an agent made it, or that nothing would
-    // Hidden: what `snob mcp` runs before it asks the person for a yes to a
-    // like (`like::check_ahead`).
-    #[arg(long, hide = true, conflicts_with = "confirmed_via")]
-    pub check_ahead: bool,
 }
 
 /// A reel's link or code, as its code: a post's link, a story's, or a code
@@ -2740,9 +2655,9 @@ fn reel(typed: &str) -> Result<String, String> {
 /// can see in `snob status` what was done in their name, and an agent's
 /// writes stay a few a day.
 ///
-/// **Hidden: plumbing for `snob mcp`**, which adds them to a child's command
+/// **Hidden: plumbing for `snob mcp`**, which adds them to a job's command
 /// line after the yes it obtained, and after what the yes is bound to was
-/// taken (`snob_mcp::tools::Plan::command_line`). A command a person
+/// taken (`snob_mcp::tools::Plan::start_line`). A command a person
 /// types records nothing and counts toward no cap.
 #[derive(Args, Debug, Clone, Default)]
 pub struct AgentArgs {
@@ -2953,22 +2868,6 @@ mod tests {
             std::time::Duration::from_secs(21_600)
         );
         assert!(duration("six hours").is_err());
-    }
-
-    /// The cap on an agent's writes means something only on a run an agent
-    /// was told yes to, or on the check made before that yes is asked for,
-    /// and the check is never a run on a yes.
-    #[test]
-    fn the_write_cap_needs_an_agents_yes_or_the_check_ahead() {
-        let parses = |extra: &[&str]| {
-            let line = ["snob", "follow", "someone", "-y", "--json"];
-            Cli::try_parse_from(line.iter().chain(extra)).is_ok()
-        };
-        assert!(parses(&["--confirmed-via=chat", "--mcp-write-cap=3"]));
-        assert!(parses(&["--check-ahead", "--mcp-write-cap=3"]));
-        assert!(parses(&["--check-ahead"]));
-        assert!(!parses(&["--mcp-write-cap=3"]));
-        assert!(!parses(&["--check-ahead", "--confirmed-via=chat"]));
     }
 
     #[test]

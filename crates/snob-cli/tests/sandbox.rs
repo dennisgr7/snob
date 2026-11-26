@@ -6086,7 +6086,7 @@ async fn confirm_in_chat_none_refuses_a_client_that_cannot_ask() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     // A session that can write: one that cannot is refused before it is
-    // asked about (`follow --check-ahead`).
+    // asked about (`refused_ahead`).
     log_in_writing(tmp.path(), &instagram);
     let _jobs = Jobs {
         root: tmp.path(),
@@ -6634,7 +6634,7 @@ async fn a_second_write_while_one_is_asked_is_refused_as_busy() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     // A session that can write: one that cannot is refused before it is
-    // asked about (`follow --check-ahead`).
+    // asked about (`refused_ahead`).
     log_in_writing(tmp.path(), &instagram);
     let _jobs = Jobs {
         root: tmp.path(),
@@ -8247,8 +8247,7 @@ async fn a_cooldown_refuses_a_call_before_anybody_is_asked() {
             "snob_list",
             serde_json::json!({ "list": "followers", "account": "someone", "mode": "refresh" }),
         ),
-        // A post's likers, checked ahead as a write is (`likers
-        // --check-ahead`).
+        // A post's likers, checked ahead as a write is.
         ("snob_post_likers", serde_json::json!({ "link": POST_CODE })),
     ] {
         let refused = client.call(tool, arguments).await;
@@ -8501,9 +8500,9 @@ impl Jobs<'_> {
         told
     }
 
-    /// `snob __job <verb> …`, read as its JSON.
+    /// `snob jobs <verb> …`, read as its JSON.
     fn ask(&self, args: &[&str]) -> serde_json::Value {
-        let mut all = vec!["__job"];
+        let mut all = vec!["jobs"];
         all.extend_from_slice(args);
         let out = snob(self.root, Some(self.instagram), &all);
         assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
@@ -8752,7 +8751,7 @@ async fn a_job_outlives_the_process_that_started_it() {
 
 /// A scan started as the app starts one, through the engine with a test
 /// app's globals (`jobs::scan::start`), is a job like any: `snob jobs` lists
-/// it, the engine finds it going and reads it, and `__job cancel` stops it.
+/// it, the engine finds it going and reads it, and `snob jobs cancel` stops it.
 /// A start that never answers has its input closed, which the test below
 /// holds to stopping the job it made.
 #[tokio::test]
@@ -8812,7 +8811,7 @@ async fn a_scan_started_through_the_engine_is_a_job_the_command_line_lists_and_c
     let out = snob(
         tmp.path(),
         Some(&instagram),
-        &["__job", "cancel", &id, "--json"],
+        &["jobs", "cancel", &id, "--json"],
     );
     assert!(out.status.success(), "{}", stderr(&out));
     let done = jobs.finished(&id);
@@ -9382,7 +9381,7 @@ async fn a_job_of_another_account_is_no_such_job() {
         let out = snob(
             tmp.path(),
             Some(&instagram),
-            &["--account", "me", "__job", verb, &id, "--json"],
+            &["--account", "me", "jobs", verb, &id, "--json"],
         );
         assert_eq!(out.status.code(), Some(1), "{verb}: {}", stdout(&out));
         let told: serde_json::Value =
@@ -9392,7 +9391,7 @@ async fn a_job_of_another_account_is_no_such_job() {
     let theirs = snob(
         tmp.path(),
         Some(&instagram),
-        &["--account", "other", "__job", "show", &id, "--json"],
+        &["--account", "other", "jobs", "show", &id, "--json"],
     );
     let theirs = json(&theirs);
     assert!(

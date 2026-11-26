@@ -152,26 +152,6 @@ pub fn record_agent_act(
     mcp_acts::record(app, confirmation, action, target, write_cap)
 }
 
-/// The refusal of a write an agent asked for once `writes` of them in the last
-/// day reach the cap; the next is free at `free_at`.
-pub fn write_cap_reached(writes: u32, free_at: snob_core::EpochMs) -> anyhow::Error {
-    mcp_acts::write_cap_reached(writes, free_at)
-}
-
-/// The half of a check made before `snob mcp` asks the person for a yes
-/// (`--check-ahead`: `follow`, `like`, `likers`) that every such call shares, **sending
-/// nothing and writing nothing**: the session stored, this account's own and
-/// not one this computer signed out of (`owner::signed_out`), and nothing else
-/// of the account's using it on Instagram, neither a job walking a list nor a
-/// run holding `spend.lock`.
-pub fn alone_ahead(
-    secrets: &SessionStore,
-    paths: &AccountPaths,
-    now: snob_core::EpochMs,
-) -> Result<snob_core::session::Session> {
-    mcp_acts::alone_ahead(secrets, paths, now)
-}
-
 /// The part of the command line the engine is asked with.
 pub(crate) fn query(target: &Option<String>, walk: &WalkArgs) -> engine::ListQuery {
     engine::ListQuery {
@@ -274,9 +254,7 @@ pub fn refuse_during_cooldown(app: &App, doing: &str) -> Result<()> {
     }
 }
 
-/// The refusal [`refuse_during_cooldown`] gives, for `held`: also what
-/// `follow --check-ahead` and `like --check-ahead` answer, which have the
-/// budget's state and no `App`.
+/// The refusal [`refuse_during_cooldown`] gives, for `held`.
 pub fn in_cooldown(held: &Held, doing: &str) -> anyhow::Error {
     sentences::refuse_held(held, doing)
 }

@@ -1,23 +1,15 @@
 //! What a job's document is told back to the client as: the walk's answer
-//! once it has one, read as a call's own child is read, and otherwise how the
-//! job stands and how to ask again.
-//!
-//! **The server reads a job only through a `snob __job` child**
-//! ([`tools::Run`]), which prints one JSON document: the job's record, and
-//! the walk's answer under `finished` once it has ended. So the server opens
-//! no store and no job's file (AGENTS.md, "The MCP server"), and another
-//! account's job is that child's "no such job".
+//! once it has one, and otherwise how the job stands and how to ask again.
 //!
 //! **A finished job answers as the call would have** ([`finished_of`],
-//! [`plan_of`]): through `answer::from`, with the plan rebuilt from the tool
-//! and the arguments the job recorded.
+//! [`walk_kind_of`]): through `answer::from_walk`, keyed on the tool and limit
+//! the job recorded.
 
 use serde_json::{Value, json};
 
-use super::answer::{self, Answer};
+use super::answer::{self, Answer, WalkKind};
 use super::child::Finished;
 use super::pages::Whole;
-use super::tools::{self, Plan};
 use crate::exit::ExitCode;
 
 /// The document a `snob __job` child printed: an object with a job's id, from a
@@ -92,45 +84,24 @@ pub fn result_gone(walk: &Finished) -> bool {
     walk.code == ExitCode::Ok && walk.json.is_none() && walk.text.trim().is_empty()
 }
 
-/// The plan of the call that started the job, rebuilt from the tool and the
-/// arguments it recorded (`tools::recorded`), for the page at `offset` of its
-/// result.
-pub fn plan_of(doc: &Value, offset: usize) -> Plan {
-    let rebuilt = doc
-        .get("tool")
-        .and_then(Value::as_str)
-        .zip(doc.get("arguments").and_then(Value::as_object))
-        .and_then(|(tool, arguments)| {
-            // The arguments a job recorded may say which account it acted
-            // as, which is planned only where a call may say so.
-            let offer = tools::Offer {
-                accounts: true,
-                ..tools::Offer::default()
-            };
-            tools::plan(tool, arguments, offer).ok()
-        });
-    let mut plan = rebuilt.unwrap_or(Plan {
-        args: Vec::new(),
-        ask: None,
-        answers: &[ExitCode::Ok],
-        spends: tools::Spends::Nothing,
-        page: None,
-        run: tools::Run::Inline,
-        acting_as: None,
-        records: true,
-    });
-    // `of` names nothing: the list is held under the job by the call that
-    // read it (`tools::job_held_as`), not under the call that started it.
-    let limit = plan.page.as_ref().and_then(|page| page.limit);
-    plan.page = Some(tools::Page {
-        offset,
-        of: String::new(),
-        held_only: false,
-        limit,
-        rows: None,
-        brief: false,
-    });
-    plan
+/// Derives the [`WalkKind`] and pagination parameters from a job document and
+/// requested `offset`.
+pub fn walk_kind_of(doc: &Value, offset: usize) -> WalkKind {
+    match doc.get("tool").and_then(Value::as_str) {
+        Some("snob_scan") => WalkKind::Scan,
+        _ => {
+            let limit = doc
+                .get("arguments")
+                .and_then(|a| a.get("limit"))
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok());
+            WalkKind::List {
+                offset,
+                limit,
+                paginate: true,
+            }
+        }
+    }
 }
 
 /// The walk's answer, with the job it ran as beside it.
@@ -414,13 +385,8 @@ mod tests {
             "succeeded",
             json!({"exit": "ok", "exit_number": 0, "output": accounts, "said": ""}),
         );
-        let plan = plan_of(&doc, 200);
-        assert!(
-            plan.args.contains(&"someone".to_string()),
-            "{:?}",
-            plan.args
-        );
-        let told = with_id(answer::from(&plan, finished_of(&doc).unwrap()), &doc);
+        let kind = walk_kind_of(&doc, 200);
+        let told = with_id(answer::from_walk(kind, finished_of(&doc).unwrap()), &doc);
         assert!(!told.failed);
         assert_eq!(told.body["count"], 450);
         assert_eq!(told.body["offset"], 200);
@@ -429,10 +395,9 @@ mod tests {
 
         // A record no call made is still read as a list.
         let bare = json!({"job_id": "j1", "finished": {"exit_number": 0, "output": [1]}});
-        let plan = plan_of(&bare, 0);
-        assert_eq!(plan.answers, [ExitCode::Ok]);
+        let kind = walk_kind_of(&bare, 0);
         assert_eq!(
-            answer::from(&plan, finished_of(&bare).unwrap()).body["count"],
+            answer::from_walk(kind, finished_of(&bare).unwrap()).body["count"],
             1
         );
     }
@@ -508,7 +473,7 @@ mod tests {
             }
             let from_the_file = |offset: usize| {
                 with_id(
-                    answer::from(&plan_of(&doc, offset), finished_of(&doc).unwrap()),
+                    answer::from_walk(walk_kind_of(&doc, offset), finished_of(&doc).unwrap()),
                     &doc,
                 )
             };
@@ -536,7 +501,7 @@ mod tests {
                 json!({"exit_number": number, "output": null, "said": ""}),
             );
             let mut told = with_id(
-                answer::from(&plan_of(&doc, 0), finished_of(&doc).unwrap()),
+                answer::from_walk(walk_kind_of(&doc, 0), finished_of(&doc).unwrap()),
                 &doc,
             );
             assert!(told.failed, "{status}");
