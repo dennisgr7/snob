@@ -12,9 +12,9 @@
 //!
 //! **A scan is a job of the command line's beside the app**
 //! (`snob_engine::jobs::scan`): asked about from what is stored before its
-//! question ([`Backend::scan_cost`]), started only after its yes, and read
+//! question ([`ScansBackend::scan_cost`]), started only after its yes, and read
 //! from its files while it goes. What it kept is crossed and filtered by the
-//! engine ([`Backend::scan_kept`], [`Backend::scan_set`]), never here.
+//! engine ([`ScansBackend::scan_kept`], [`ScansBackend::scan_set`]), never here.
 
 use std::path::PathBuf;
 
@@ -46,7 +46,7 @@ pub mod scripted;
 pub type Answer<T> = oneshot::Receiver<T>;
 
 /// An account signed in on this computer, or one the account in use knows
-/// ([`Backend::known_accounts`]), as a view shows it. Every string was made
+/// ([`ProfileBackend::known_accounts`]), as a view shows it. Every string was made
 /// printable where it was kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
@@ -153,8 +153,8 @@ pub enum SignIn {
     },
 }
 
-/// Who answers the views.
-pub trait Backend: Send + Sync + 'static {
+/// Accounts, sessions, sign-in, sign-out and pause state.
+pub trait AuthBackend: Send + Sync + 'static {
     /// What is on this computer: read from files alone, nothing sent.
     fn load(&self) -> Answer<Loaded>;
 
@@ -193,64 +193,10 @@ pub trait Backend: Send + Sync + 'static {
     /// Remembers the method chosen before a restart for an update, or with
     /// `None` forgets it.
     fn remember_method(&self, method: Option<Method>);
+}
 
-    /// Remembers where the window is, to open there the next time.
-    fn remember_window(&self, placement: Placement);
-
-    /// Remembers the theme and the language chosen, for the next start.
-    fn remember_appearance(&self, appearance: Appearance);
-
-    /// Whether a newer version is out.
-    fn check_for_update(&self) -> Answer<Update>;
-
-    /// Fetches the newer version, saying how far it has come as a whole
-    /// number from 0 to 100 when the size is known, and answers whether it
-    /// is ready to restart into.
-    fn fetch_update(&self, progress: watch::Sender<Option<u8>>) -> Answer<bool>;
-
-    /// The log's switch for the detailed level: until when it is on.
-    fn detailed_until(&self) -> Option<Epoch>;
-
-    /// Turns the log's detailed level on, for a day, or off.
-    fn set_detailed(&self, on: bool);
-
-    /// Where the log is kept.
-    fn logs_dir(&self) -> PathBuf;
-
-    /// The diagnostic report: recent log lines with accounts made anonymous,
-    /// and what the system is.
-    fn diagnostic_report(&self) -> Answer<String>;
-
-    /// Marks the crash report [`Loaded::crash`] carried as shown.
-    fn crash_shown(&self);
-
-    /// What snob keeps on this computer. **From metadata only**: no
-    /// database is opened.
-    fn storage(&self) -> Answer<Storage>;
-
-    /// Removes the cache of `only`, or with `None` of every account here,
-    /// and nothing else (`snob_engine::storage::clear_cache`): what a view
-    /// showed at once, which its requests fetch again.
-    fn clear_cache(&self, only: Option<Pk>) -> Answer<Cleared>;
-
-    /// Remembers that `pk` went past the automations' introduction, which
-    /// is not shown to it again.
-    fn remember_introduced(&self, pk: Pk);
-
-    /// Remembers whether a scan's results' filters are open, for the next
-    /// results shown: **never which subfilter**.
-    fn remember_filters_open(&self, open: bool);
-
-    /// Remembers whether the Reels section is muted across visits and restarts.
-    fn remember_reels_muted(&self, muted: bool);
-
-    /// Forgets the history of `only`, or with `None` of every account with
-    /// a directory here (`snob_engine::storage::forget_history`): its lists,
-    /// captures, the monitor's work, its jobs and its cache. **Never its
-    /// session, its browser, nor what paces it.** An account with a job or
-    /// a run going is left alone and counted.
-    fn forget_history(&self, only: Option<Pk>) -> Answer<Forgotten>;
-
+/// Profiles, highlights, post tabs, profile pictures and known accounts.
+pub trait ProfileBackend: Send + Sync + 'static {
     /// What the account in use was last shown of `who`, at once: **read
     /// from its cache, nothing sent** (`snob_engine::cache`). None when
     /// nothing is kept.
@@ -297,12 +243,6 @@ pub trait Backend: Send + Sync + 'static {
     /// (`snob_engine::cache::known_named`).
     fn known_accounts(&self, typed: String, limit: usize) -> Answer<Vec<Account>>;
 
-    /// What was stored of `owner`'s `side` list, at once: the engine's list
-    /// served from storage (`cache`, the command line's `--offline`),
-    /// **nothing sent**, so it may be asked before the question another
-    /// account's list needs. None when nothing whole is stored.
-    fn list_kept(&self, owner: Named, side: Side) -> Answer<Option<Listed>>;
-
     /// The small pictures of `wanted`, rows a list shows, each by its pk and
     /// the address its list answered ([`Person::picture_from`]): **the one
     /// the cache keeps at once, else one download from the CDN, never from
@@ -329,6 +269,15 @@ pub trait Backend: Send + Sync + 'static {
     /// system's downloads or one the person chose**, under a name of its
     /// own that replaces nothing, and answers the file made.
     fn save_picture(&self, who: Named, folder: PathBuf) -> Answer<Option<PathBuf>>;
+}
+
+/// Lists, scan jobs, stored scan crossings and scan rows.
+pub trait ScansBackend: Send + Sync + 'static {
+    /// What was stored of `owner`'s `side` list, at once: the engine's list
+    /// served from storage (`cache`, the command line's `--offline`),
+    /// **nothing sent**, so it may be asked before the question another
+    /// account's list needs. None when nothing whole is stored.
+    fn list_kept(&self, owner: Named, side: Side) -> Answer<Option<Listed>>;
 
     /// Reads `owner`'s `side` list, telling `walked` what is read as each
     /// page comes, until `stop`. **Another account's only after the person
@@ -341,34 +290,6 @@ pub trait Backend: Send + Sync + 'static {
         walked: watch::Sender<Walked>,
         stop: CancelToken,
     ) -> Answer<Result<Listed, Unread>>;
-
-    /// Every automation, `watch.toml`'s first (`snob_engine::automations`).
-    /// Read from files: nothing is sent.
-    fn automations(&self) -> Answer<Vec<Automation>>;
-
-    /// What keeps `automation` from running among the others: its own
-    /// problems and its clashes with every other one.
-    fn automation_problems(&self, automation: Automation) -> Answer<Vec<Problem>>;
-
-    /// Keeps `automation`, finished or not, and says why when it could
-    /// not be kept.
-    fn save_automation(&self, automation: Automation) -> Answer<Result<(), String>>;
-
-    /// Removes the automation `id` and its history: never `watch.toml`'s.
-    fn remove_automation(&self, id: String) -> Answer<bool>;
-
-    /// An id no automation has.
-    fn new_automation_id(&self) -> Answer<String>;
-
-    /// The newest runs of the automation `id`, the newest first.
-    fn automation_runs(&self, id: String) -> Answer<Vec<Run>>;
-
-    /// When `automation` is next due, from its schedules and its last run.
-    fn next_automation_run(&self, automation: Automation) -> Answer<Next>;
-
-    /// Starts a run of the automation `id` at once, as `snob watch once
-    /// --automation <id>`: the answer is whether it started.
-    fn run_automation(&self, id: String) -> Answer<Result<(), String>>;
 
     /// What scanning `owner`'s two lists would cost, as the account in use:
     /// `snob scan --dry-run`'s estimate, **from what is stored and the
@@ -419,8 +340,119 @@ pub trait Backend: Send + Sync + 'static {
     /// same counts its profile shows. Nothing sent.
     fn scans(&self) -> Answer<Vec<ScanRow>>;
 
+    /// Remembers whether a scan's results' filters are open, for the next
+    /// results shown: **never which subfilter**.
+    fn remember_filters_open(&self, open: bool);
+}
+
+/// Automations, schedules, problems, history and on-demand runs.
+pub trait AutomationsBackend: Send + Sync + 'static {
+    /// Every automation, `watch.toml`'s first (`snob_engine::automations`).
+    /// Read from files: nothing is sent.
+    fn automations(&self) -> Answer<Vec<Automation>>;
+
+    /// What keeps `automation` from running among the others: its own
+    /// problems and its clashes with every other one.
+    fn automation_problems(&self, automation: Automation) -> Answer<Vec<Problem>>;
+
+    /// Keeps `automation`, finished or not, and says why when it could
+    /// not be kept.
+    fn save_automation(&self, automation: Automation) -> Answer<Result<(), String>>;
+
+    /// Removes the automation `id` and its history: never `watch.toml`'s.
+    fn remove_automation(&self, id: String) -> Answer<bool>;
+
+    /// An id no automation has.
+    fn new_automation_id(&self) -> Answer<String>;
+
+    /// The newest runs of the automation `id`, the newest first.
+    fn automation_runs(&self, id: String) -> Answer<Vec<Run>>;
+
+    /// When `automation` is next due, from its schedules and its last run.
+    fn next_automation_run(&self, automation: Automation) -> Answer<Next>;
+
+    /// Starts a run of the automation `id` at once, as `snob watch once
+    /// --automation <id>`: the answer is whether it started.
+    fn run_automation(&self, id: String) -> Answer<Result<(), String>>;
+
+    /// Remembers that `pk` went past the automations' introduction, which
+    /// is not shown to it again.
+    fn remember_introduced(&self, pk: Pk);
+}
+
+/// Local storage, preferences, updates, logging and diagnostic reports.
+pub trait StorageBackend: Send + Sync + 'static {
+    /// What snob keeps on this computer. **From metadata only**: no
+    /// database is opened.
+    fn storage(&self) -> Answer<Storage>;
+
+    /// Removes the cache of `only`, or with `None` of every account here,
+    /// and nothing else (`snob_engine::storage::clear_cache`): what a view
+    /// showed at once, which its requests fetch again.
+    fn clear_cache(&self, only: Option<Pk>) -> Answer<Cleared>;
+
+    /// Forgets the history of `only`, or with `None` of every account with
+    /// a directory here (`snob_engine::storage::forget_history`): its lists,
+    /// captures, the monitor's work, its jobs and its cache. **Never its
+    /// session, its browser, nor what paces it.** An account with a job or
+    /// a run going is left alone and counted.
+    fn forget_history(&self, only: Option<Pk>) -> Answer<Forgotten>;
+
+    /// Remembers where the window is, to open there the next time.
+    fn remember_window(&self, placement: Placement);
+
+    /// Remembers the theme and the language chosen, for the next start.
+    fn remember_appearance(&self, appearance: Appearance);
+
+    /// Whether a newer version is out.
+    fn check_for_update(&self) -> Answer<Update>;
+
+    /// Fetches the newer version, saying how far it has come as a whole
+    /// number from 0 to 100 when the size is known, and answers whether it
+    /// is ready to restart into.
+    fn fetch_update(&self, progress: watch::Sender<Option<u8>>) -> Answer<bool>;
+
+    /// The log's switch for the detailed level: until when it is on.
+    fn detailed_until(&self) -> Option<Epoch>;
+
+    /// Turns the log's detailed level on, for a day, or off.
+    fn set_detailed(&self, on: bool);
+
+    /// Where the log is kept.
+    fn logs_dir(&self) -> PathBuf;
+
+    /// The diagnostic report: recent log lines with accounts made anonymous,
+    /// and what the system is.
+    fn diagnostic_report(&self) -> Answer<String>;
+
+    /// Marks the crash report [`Loaded::crash`] carried as shown.
+    fn crash_shown(&self);
+}
+
+/// The Reels section and its persisted preferences.
+pub trait ReelsBackend: Send + Sync + 'static {
     /// The Reels section's backend.
     fn reels(&self) -> std::sync::Arc<dyn reels::Reels>;
+
+    /// Remembers whether the Reels section is muted across visits and restarts.
+    fn remember_reels_muted(&self, muted: bool);
+}
+
+/// Who answers the views: the full set of domain backends composed together.
+pub trait Backend:
+    AuthBackend + ProfileBackend + ScansBackend + AutomationsBackend + StorageBackend + ReelsBackend
+{
+}
+
+impl<
+    T: AuthBackend
+        + ProfileBackend
+        + ScansBackend
+        + AutomationsBackend
+        + StorageBackend
+        + ReelsBackend,
+> Backend for T
+{
 }
 
 /// What a scan would cost, as the engine's estimate says it
@@ -739,13 +771,13 @@ pub struct Tiles {
     pub tiles: Vec<Tile>,
     /// There are more past it.
     pub more: bool,
-    /// Where the page after it is read from ([`Backend::more_tiles`]):
+    /// Where the page after it is read from ([`ProfileBackend::more_tiles`]):
     /// none past the tab's end, past the most pages a visit reads, or on a
     /// page kept from before.
     pub next: Option<Cursor>,
 }
 
-/// How many rows' small pictures one [`Backend::pictures`] call looks at:
+/// How many rows' small pictures one [`ProfileBackend::pictures`] call looks at:
 /// the rows a list's window shows at twice the text size and more, and a
 /// few around them.
 pub const MOST_PICTURES: usize = 48;
@@ -782,7 +814,7 @@ pub struct Person {
     /// Its small picture on disk, when the cache keeps one.
     pub picture: Option<PathBuf>,
     /// Where its small picture is on the CDN, as the list answered it:
-    /// what [`Backend::pictures`] is asked for. None for an account that
+    /// what [`ProfileBackend::pictures`] is asked for. None for an account that
     /// keeps Instagram's default picture, which draws its initial.
     pub picture_from: Option<String>,
     /// Whether the account in use follows it, as the walk read it, with its

@@ -499,7 +499,7 @@ async fn without_snob_beside_the_app_the_button_says_why_it_does_nothing(cx: &mu
 /// What a scan costs unless a test says otherwise, as the script has it.
 fn default_cost() -> Cost {
     let backend = me();
-    let cost = snob_desktop::backend::Backend::scan_cost(&backend, named(42, "me"));
+    let cost = snob_desktop::backend::ScansBackend::scan_cost(&backend, named(42, "me"));
     cost.blocking_recv()
         .expect("the script answers")
         .expect("it has a cost")

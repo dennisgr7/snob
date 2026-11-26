@@ -1,0 +1,237 @@
+//! The engine, answering the views: what `snob login`, `snob logout` and
+//! `snob account use` do, called in process (`snob_engine`), on the app's
+//! runtime and never on the window's thread.
+//!
+//! **Nothing here is a second way to do what a command does.** A sign-in is
+//! `snob_engine::login`, a sign-out `snob_engine::logout`, the account in use
+//! the registry's; what this module adds is which of them to call and how to
+//! say what came back to a screen.
+//!
+//! **A profile page is what `snob profile` reads, less the stories**:
+//! `snob_engine::profile::read`, which keeps the profile and its highlights
+//! in the cache a page is drawn from at once next time, and a tab's first
+//! page once the tab is shown (`posts::first_page`, kept the same way). A
+//! post's thumbnail already kept is not downloaded again. Its lists are
+//! `engine::list`, the yes for another account's given in the app before it is
+//! called. Its largest picture is `snob pfp`'s (`profile::picture`). Pictures
+//! come from the CDN into the account's cache (`cache::Keeper`), never from
+//! Instagram's API. A tab reads on a page at a time from the cursor the engine
+//! handed out (`posts::page_after`), which stays here: a view holds only its
+//! id. A list is shown first from what was stored (`cache`, `--offline`'s
+//! answer), and the names typed in a form are suggested from the account's
+//! database (`cache::known_named`): neither sends anything.
+//!
+//! **A scan is `snob scan` as a job** (`jobs::scan`), started through the
+//! `snob` beside the app after the app's question, its cost the dry run's
+//! (`estimate::estimate_for`) and its progress read from the job's files.
+//! What it stored is the engine's pair of one moment (`cross::kept_in`), its
+//! sets and counts crossed and filtered there (`Scanned::set`, `tallies`,
+//! `people::followed_by`), none of it sending anything; Home's scans are
+//! `history::scans`, the same pairs with the same counts.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use snob_core::{Epoch, Pk};
+use snob_engine::platform::log;
+use snob_engine::runtime::account;
+use snob_engine::runtime::app::App;
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::{CancelToken, host};
+
+use super::{Account, Unread};
+use crate::runtime::Runtime;
+use crate::state::flow::Named;
+
+mod auth;
+mod automations;
+mod profile;
+mod reels;
+mod scans;
+mod storage;
+
+/// The engine, for the data directory `paths` is.
+pub struct Engine {
+    runtime: Arc<Runtime>,
+    paths: AppPaths,
+    secrets: SecretStore,
+    detail: log::Detail,
+    files: Arc<log::Files>,
+    /// What the system is, for a diagnostic report.
+    about: String,
+    /// Where each account's largest picture is, as its profile last named
+    /// it: what the viewer fetches, with no request of its own.
+    addresses: Arc<Mutex<HashMap<Pk, profile::Largest>>>,
+    /// Where the tabs handed to the views read on.
+    cursors: Arc<Mutex<profile::Cursors>>,
+    /// The stored scans last crossed, so choosing another set of one reads
+    /// its lists again only once a new pair is stored.
+    scans: Arc<Mutex<scans::Scans>>,
+    /// The Reels section's backend: feed, scratch files, play reports, opener.
+    reels: Arc<reels::EngineReels>,
+    /// How many browsers are listed, whichever machine a test's pictures
+    /// are taken on.
+    #[cfg(feature = "testing")]
+    listed: Option<usize>,
+    /// Whether what is kept is said the same on every run, for pictures.
+    #[cfg(feature = "testing")]
+    fixed_storage: bool,
+}
+
+impl Engine {
+    pub fn new(
+        runtime: Arc<Runtime>,
+        paths: AppPaths,
+        secrets: SecretStore,
+        log: (log::Detail, Arc<log::Files>),
+        about: String,
+    ) -> Self {
+        let reels = Arc::new(reels::EngineReels::new(
+            Arc::clone(&runtime),
+            paths.clone(),
+            secrets.clone(),
+        ));
+        Self {
+            runtime,
+            paths,
+            secrets,
+            detail: log.0,
+            files: log.1,
+            about,
+            addresses: Arc::default(),
+            cursors: Arc::default(),
+            scans: Arc::default(),
+            reels,
+            #[cfg(feature = "testing")]
+            listed: None,
+            #[cfg(feature = "testing")]
+            fixed_storage: false,
+        }
+    }
+
+    /// Uses deterministic synthetic video frames and silence instead of
+    /// spawning `ffmpeg`, for visual and behavior harness runs.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn still_reels(mut self) -> Self {
+        self.reels = Arc::new(
+            reels::EngineReels::new(
+                Arc::clone(&self.runtime),
+                self.paths.clone(),
+                self.secrets.clone(),
+            )
+            .still_reels(),
+        );
+        self
+    }
+
+    /// Lists `count` browsers, whatever is installed: the first ones found,
+    /// then the others snob knows by name. **Only the list**: a session is
+    /// still sent as a browser that is installed, or not at all.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn listing_browsers(mut self, count: usize) -> Self {
+        self.listed = Some(count);
+        self
+    }
+
+    /// Says the same sizes on every run, whatever is on disk, and the same
+    /// moment for when every list was read, so a picture of them is the
+    /// same on every machine. **Only what is shown**: clearing the cache
+    /// still removes it.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn fixing_storage(mut self) -> Self {
+        self.fixed_storage = true;
+        self
+    }
+
+    /// When every list is said to have been read with `fixing_storage`.
+    fn fixed_scan(&self) -> Option<Epoch> {
+        #[cfg(feature = "testing")]
+        if self.fixed_storage {
+            return Some(Epoch::new(1_790_000_000));
+        }
+        None
+    }
+}
+
+/// Every account signed in here, the one in use first, and which that is.
+/// **From the list of accounts and each one's `signed-in` list**: no keyring
+/// is read and nothing is sent, so this is what a start can afford.
+fn signed_in(paths: &AppPaths) -> Vec<Account> {
+    account::signed_in_accounts(paths)
+        .into_iter()
+        .map(|entry| Account {
+            named: Named {
+                pk: entry.pk,
+                username: entry.username,
+            },
+            full_name: entry.full_name,
+            biography: entry.biography,
+            picture: entry.picture,
+            picture_kept_at: entry.picture_kept_at,
+            active: entry.active,
+        })
+        .collect()
+}
+
+/// Until when the account `pk` may send nothing, from its budget: read, and
+/// nothing written.
+fn paused(paths: &AppPaths, pk: Pk) -> Option<Epoch> {
+    snob_engine::runtime::budget::paused_until(paths, pk)
+}
+
+/// The account the views act as: the one in use.
+fn in_use(paths: &AppPaths) -> Option<Pk> {
+    account::load_registry(paths).ok()?.active
+}
+
+/// The engine, opened as the account in use, saying nothing and asking
+/// nobody: `stop` ends what it does. **Refused in a pause**, before
+/// anything is sent.
+fn opened(
+    paths: &AppPaths,
+    secrets: &SecretStore,
+    stop: Option<CancelToken>,
+    progress: Option<Arc<dyn host::Progress>>,
+) -> Result<(Pk, App), Unread> {
+    let viewer = in_use(paths).ok_or(Unread::NoSession)?;
+    let account = paths.account(viewer);
+    let front = move || {
+        let quiet = host::Front::quiet();
+        host::Front {
+            progress: progress.unwrap_or(quiet.progress),
+            ask: quiet.ask,
+            notices: host::current_notices(),
+            cancel: stop,
+        }
+    };
+    let app = match App::open(&secrets.session_of(&account), &account, front) {
+        Ok(Some(app)) => app,
+        Ok(None) => return Err(Unread::NoSession),
+        Err(e) => return Err(unread(paths, viewer, &e)),
+    };
+    if let Some(until) = paused(paths, viewer) {
+        return Err(Unread::Paused(Some(until)));
+    }
+    Ok((viewer, app))
+}
+
+/// What a failed read is said as: its code logged, never its words.
+fn unread(paths: &AppPaths, viewer: Pk, error: &anyhow::Error) -> Unread {
+    use snob_engine::runtime::exit::{ExitCode, exit_code_for};
+    use snob_engine::runtime::ig::IgError;
+    let instagram = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<IgError>());
+    if matches!(instagram, Some(IgError::NotFound { .. })) {
+        return Unread::Nobody;
+    }
+    match exit_code_for(error) {
+        ExitCode::NoSession => Unread::NoSession,
+        ExitCode::RateLimited | ExitCode::Challenge => Unread::Paused(paused(paths, viewer)),
+        _ => Unread::Failed(log::failed(error)),
+    }
+}

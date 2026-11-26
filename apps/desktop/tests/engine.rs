@@ -13,7 +13,9 @@ use std::sync::{Arc, OnceLock};
 use snob_core::Pk;
 use snob_core::secret::Secret;
 use snob_desktop::backend::engine::Engine;
-use snob_desktop::backend::{Account, Backend, SignIn, Storage};
+use snob_desktop::backend::{
+    Account, AuthBackend, ProfileBackend, SignIn, Storage, StorageBackend,
+};
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::{Found, Update};
 use snob_desktop::state::prefs::Prefs;

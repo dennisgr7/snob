@@ -15,11 +15,12 @@ use snob_engine::platform::system::sync;
 use snob_engine::runtime::shortcode::{MediaPk, code_of};
 use tokio::sync::oneshot;
 
+use super::{Asked, Scripted};
 use crate::backend::reels::{
     CommentId, CommentItem, CommentsPage, FeedUpdate, Liked, PlayStart, Prepared, ReelId, ReelItem,
     Reels, ReelsError, RepliesPage, Saved, StillAudio, StillVideo, synthetic_meta,
 };
-use crate::backend::{Answer, answered};
+use crate::backend::{Answer, ReelsBackend, answered};
 use crate::player::{AudioStream, MediaOpener, OpenRequest, OpenedPair, OpenedVideo, ReelMeta};
 
 /// Calls recorded by [`ScriptedReels`], in order.
@@ -614,5 +615,25 @@ impl Reels for ScriptedReels {
         s.revealed = 0;
         s.prepared.clear();
         s.comments_revealed.clear();
+    }
+}
+
+impl Scripted {
+    /// The scripted Reels backend, so a test can seed reels, failures, or
+    /// inspect recorded Reels calls.
+    pub fn reels_script(&self) -> Arc<ScriptedReels> {
+        Arc::clone(&self.state().reels)
+    }
+}
+
+impl ReelsBackend for Scripted {
+    fn reels(&self) -> Arc<dyn Reels> {
+        Arc::clone(&self.state().reels) as Arc<dyn Reels>
+    }
+
+    fn remember_reels_muted(&self, muted: bool) {
+        let mut state = self.state();
+        state.asked.push(Asked::RememberReelsMuted(muted));
+        state.reels_muted = muted;
     }
 }

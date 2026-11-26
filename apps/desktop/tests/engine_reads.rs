@@ -20,8 +20,9 @@ use snob_core::secret::Secret;
 use snob_core::session::Session;
 use snob_desktop::backend::engine::Engine;
 use snob_desktop::backend::{
-    Backend, Crossable, Fate, Going, Listed, Mutuals, Narrow, Person, Scan, ScanEnd, ScanSet,
-    SignIn, Tiles, Unread, Walked,
+    AuthBackend, Crossable, Fate, Going, Listed, Mutuals, Narrow, Person, ProfileBackend,
+    ReelsBackend, Scan, ScanEnd, ScanSet, ScansBackend, SignIn, StorageBackend, Tiles, Unread,
+    Walked,
 };
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::Named;

@@ -27,19 +27,20 @@ use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::shortcode::{CommentPk, MediaPk};
 
-use super::{in_use, opened, unread};
+use super::{Engine, in_use, opened, unread};
 use crate::backend::reels::{
     CommentId, CommentItem, CommentsPage, FeedUpdate, Liked, PlayStart, Prepared, ReelId, ReelItem,
     Reels, ReelsError, RepliesPage, Saved,
 };
 #[cfg(feature = "testing")]
 use crate::backend::reels::{StillAudio, StillVideo, synthetic_meta};
-use crate::backend::{Answer, Unread};
+use crate::backend::{Answer, ReelsBackend, Unread};
 use crate::player::read::{ffmpeg_meta, open_ffmpeg_audio, open_ffmpeg_pair, open_ffmpeg_video};
 use crate::player::{
     AudioStream, FfmpegReel, MediaOpener, OpenRequest, OpenedPair, OpenedVideo, ReelMeta,
 };
 use crate::runtime::Runtime;
+use crate::state::prefs::Prefs;
 
 /// Prepared playback source for one reel in this visit.
 #[derive(Clone)]
@@ -920,5 +921,18 @@ impl Reels for EngineReels {
             old.clear();
         }
         let _ = std::fs::remove_dir_all(&scratch_dir);
+    }
+}
+
+impl ReelsBackend for Engine {
+    fn reels(&self) -> Arc<dyn Reels> {
+        Arc::clone(&self.reels) as Arc<dyn Reels>
+    }
+
+    fn remember_reels_muted(&self, muted: bool) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            Prefs::change(&paths, |prefs| prefs.reels_muted = muted);
+        }));
     }
 }

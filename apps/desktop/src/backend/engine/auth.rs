@@ -1,0 +1,396 @@
+//! Accounts, sessions, sign-in, sign-out and pause state on the engine.
+
+use snob_core::secret::Secret;
+use snob_core::{Epoch, Pk};
+use snob_engine::browser;
+use snob_engine::platform::log;
+use snob_engine::platform::system::sync::lock;
+use snob_engine::runtime::account;
+use snob_engine::runtime::app::{App, SessionValidation, Viewer};
+use snob_engine::runtime::login::{self, Agent, ByBrowser, Failure, Opened};
+use snob_engine::runtime::paths::AppPaths;
+use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::{CancelToken, host, logout};
+
+use super::{Engine, paused, signed_in};
+use crate::backend::reels::Reels as _;
+use crate::backend::{Account, Answer, AuthBackend, Browsers, Loaded, SignIn};
+use crate::state::flow::{Found, Method, Named};
+use crate::state::prefs::{Prefs, Resume};
+
+/// The account `pk` as a view shows it.
+fn account_of(paths: &AppPaths, pk: Pk, username: Option<String>, active: bool) -> Account {
+    let account = paths.account(pk);
+    // The card, and what the cache kept of the account's own page where the
+    // card says nothing: a bio the tab's document left out, say.
+    let shown = snob_engine::runtime::cache::shown(paths, pk, pk).unwrap_or_default();
+    let said = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
+    let picture = account.viewer_picture();
+    let kept_at = std::fs::metadata(&picture)
+        .and_then(|file| file.modified())
+        .ok();
+    Account {
+        named: Named {
+            pk,
+            username: said(username.map(|name| snob_core::model::printable(&name))),
+        },
+        full_name: said(shown.full_name),
+        biography: said(shown.biography),
+        picture: picture.is_file().then_some(picture),
+        picture_kept_at: kept_at,
+        active,
+    }
+}
+
+/// What a failed sign-in is said as.
+fn failed(paths: &AppPaths, pk: Option<Pk>, error: &anyhow::Error) -> SignIn {
+    let why = login::failure_of(error);
+    let until = (why == Failure::PushedBack)
+        .then(|| pk.and_then(|pk| paused(paths, pk)))
+        .flatten();
+    SignIn::Failed {
+        why,
+        id: log::failed(error),
+        until,
+    }
+}
+
+/// The account that just signed in, with what the browser its check went
+/// out from says of it (`viewer::look_again`), then its own profile read
+/// once, its counters and both its pictures kept (`viewer::read_after_login`),
+/// so the welcome, the menu and its page draw at once. **Not at any other
+/// time**: a start reads the files alone, and the day's check of the
+/// session only looks at the tab again.
+async fn done(paths: &AppPaths, secrets: &SecretStore, viewer: Viewer) -> SignIn {
+    let account = paths.account(viewer.pk);
+    // **The name the list of accounts keeps when the login's check did not
+    // read one** (a push-back on it, a check skipped in a pause): what a
+    // start would show, shown from the welcome on rather than once the
+    // files are read again.
+    let username = viewer.username.filter(|name| !name.is_empty()).or_else(|| {
+        let registry = account::load_registry(paths).ok()?;
+        account::username(&registry, viewer.pk).map(str::to_string)
+    });
+    let opened = App::open(&secrets.session_of(&account), &account, || host::Front {
+        notices: host::current_notices(),
+        ..host::Front::quiet()
+    });
+    match opened {
+        Ok(Some(app)) => {
+            snob_engine::runtime::viewer::look_again_app(&app, &account).await;
+            if let Some(name) = &username {
+                snob_engine::runtime::viewer::read_after_login(&app, &account, name).await;
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::debug!(error = %e, "the account's picture was not fetched"),
+    }
+    Prefs::change(paths, |prefs| {
+        prefs.expired = prefs.expired.filter(|pk| *pk != viewer.pk);
+        // A login is a check that answered.
+        prefs.note_checked(viewer.pk, snob_core::clock::now());
+    });
+    SignIn::Done(account_of(paths, viewer.pk, username, true))
+}
+
+/// The store a login writes to: the keyring, or a private file where there
+/// is none, as `snob login` settles it before anything is asked.
+fn writable(secrets: &SecretStore) -> anyhow::Result<SecretStore> {
+    let usable = secrets.probe_writable()?;
+    Ok(secrets.clone().using(usable))
+}
+
+impl AuthBackend for Engine {
+    fn load(&self) -> Answer<Loaded> {
+        let paths = self.paths.clone();
+        self.runtime.run(move || async move {
+            let accounts = signed_in(&paths);
+            let prefs = Prefs::load(&paths);
+            let expired = prefs.expired;
+            let registry = account::load_registry(&paths).ok();
+            let found = match accounts.first() {
+                Some(active) if expired != Some(active.named.pk) => {
+                    Found::SignedIn(active.named.clone())
+                }
+                Some(active) => Found::Expired(active.named.clone()),
+                // Nobody signed in: the account last in use is asked back
+                // when its session was found dead, and is nobody otherwise.
+                None => registry
+                    .as_ref()
+                    .and_then(|registry| registry.active_account())
+                    .filter(|account| expired == Some(account.pk))
+                    .map_or(Found::Nobody, |account| {
+                        Found::Expired(Named {
+                            pk: account.pk,
+                            username: Some(snob_core::model::printable(&account.username)),
+                        })
+                    }),
+            };
+            let crash = log::Crash::waiting(&log::dir(&paths)).map(|crash| crash.report);
+            Loaded {
+                found,
+                accounts,
+                crash,
+                resume: prefs.resumed(snob_core::clock::now()),
+                introduced: prefs.introduced,
+                filters_open: prefs.filters_open,
+                reels_muted: prefs.reels_muted,
+            }
+        })
+    }
+
+    fn browsers(&self) -> Answer<Browsers> {
+        let paths = self.paths.clone();
+        #[cfg(feature = "testing")]
+        let listed = self.listed;
+        #[cfg(not(feature = "testing"))]
+        let listed = None::<usize>;
+        self.runtime.run(move || async move {
+            let mut found: Vec<String> = Vec::new();
+            for browser in browser::detect_all() {
+                if !found.iter().any(|name| name == browser.name) {
+                    found.push(browser.name.to_string());
+                }
+            }
+            if let Some(count) = listed {
+                found.truncate(count);
+                for known in ["Chrome", "Edge", "Brave"] {
+                    if found.len() < count && !found.iter().any(|name| name == known) {
+                        found.push(known.to_string());
+                    }
+                }
+            }
+            let last = Prefs::load(&paths)
+                .browser
+                .filter(|last| found.contains(last));
+            Browsers { found, last }
+        })
+    }
+
+    fn sign_in_with(&self, session_id: Secret, browser: Option<String>) -> Answer<SignIn> {
+        lock(&self.cursors).let_go();
+        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        self.runtime.run(move || async move {
+            tracing::info!(method = "paste", "signing in");
+            // The session is sent as the browser it was copied from, which
+            // the engine keeps following as that browser updates.
+            let detected = match &browser {
+                Some(name) => browser::detect_named(name),
+                None => browser::detect(),
+            };
+            let Some(browser) = detected else {
+                return failed(&paths, None, &anyhow::Error::new(login::NoBrowser));
+            };
+            let stored = match writable(&secrets) {
+                Ok(secrets) => {
+                    login::by_paste(
+                        session_id.expose(),
+                        Agent::of(&browser),
+                        None,
+                        secrets,
+                        &paths,
+                        &CancelToken::default(),
+                    )
+                    .await
+                }
+                Err(e) => Err(e),
+            };
+            match stored {
+                Ok(stored) => {
+                    Prefs::change(&paths, |prefs| {
+                        prefs.browser = Some(browser.name.to_string());
+                    });
+                    done(&paths, &secrets, stored.viewer).await
+                }
+                Err(e) => {
+                    let pk = snob_core::session::Session::from_sessionid(
+                        session_id.expose(),
+                        "Mozilla/5.0",
+                        snob_core::session::SessionOrigin::Paste,
+                    )
+                    .ok()
+                    .map(|session| session.ds_user_id);
+                    failed(&paths, pk, &e)
+                }
+            }
+        })
+    }
+
+    fn sign_in_in_a_window(&self, renewing: Option<Pk>, stop: CancelToken) -> Answer<SignIn> {
+        lock(&self.cursors).let_go();
+        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        self.runtime.run(move || async move {
+            tracing::info!(method = "browser", "signing in");
+            let Some(browser) = browser::detect() else {
+                return failed(&paths, None, &anyhow::Error::new(login::NoBrowser));
+            };
+            let renewing = renewing.map(|pk| Viewer {
+                pk,
+                username: account::load_registry(&paths)
+                    .ok()
+                    .and_then(|registry| account::username(&registry, pk).map(str::to_string)),
+            });
+            let stored = match writable(&secrets) {
+                Ok(secrets) => {
+                    login::by_browser(
+                        ByBrowser {
+                            browser: &browser,
+                            user_agent_pinned: false,
+                            renewing: renewing.clone(),
+                            method: login::Method::Browser,
+                        },
+                        secrets,
+                        &paths,
+                        &stop,
+                        async |opened: Opened<'_>| {
+                            login::in_a_window(
+                                &browser,
+                                None,
+                                opened.profile,
+                                &stop,
+                                &host::Unwatched,
+                            )
+                            .await
+                        },
+                    )
+                    .await
+                }
+                Err(e) => Err(e),
+            };
+            match stored {
+                Ok(Some(stored)) => done(&paths, &secrets, stored.viewer).await,
+                Ok(None) => SignIn::GaveUp,
+                // Closing the window is a change of mind.
+                Err(e) if login::failure_of(&e) == Failure::WindowClosed => SignIn::GaveUp,
+                Err(e) => failed(&paths, renewing.map(|viewer| viewer.pk), &e),
+            }
+        })
+    }
+
+    fn sign_out(&self, pk: Pk) -> Answer<Vec<Account>> {
+        lock(&self.cursors).let_go();
+        self.reels.leave();
+        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        self.runtime.run(move || async move {
+            tracing::info!("signing out");
+            let who = logout::Who::of(&paths, Some(pk), false);
+            // Its jobs first, and their lock held until the session is gone.
+            match snob_engine::automation::jobs::stop_every_job(who.accounts(&paths)).await {
+                Ok((stopping, _)) => {
+                    let left = logout::sign_out(&secrets, &paths, &who, &stopping).await;
+                    if let Err(e) = &left.sessions {
+                        log::failed(&anyhow::anyhow!("the session could not be removed: {e}"));
+                    }
+                    if let Some((profile, e)) = &left.profile_failure {
+                        log::failed(&anyhow::anyhow!(
+                            "{} could not be removed: {e}",
+                            profile.display()
+                        ));
+                    }
+                }
+                Err(e) => {
+                    log::failed(&e);
+                }
+            }
+            Prefs::change(&paths, |prefs| {
+                prefs.expired = prefs.expired.filter(|expired| *expired != pk);
+                prefs.checked.retain(|checked| checked.pk != pk);
+            });
+            signed_in(&paths)
+        })
+    }
+
+    fn switch_to(&self, pk: Pk) -> Answer<Vec<Account>> {
+        lock(&self.cursors).let_go();
+        self.reels.leave();
+        let paths = self.paths.clone();
+        self.runtime.run(move || async move {
+            tracing::info!("changing the account in use");
+            if let Err(e) = account::set_active(&paths, pk) {
+                log::failed(&anyhow::Error::new(e));
+            }
+            signed_in(&paths)
+        })
+    }
+
+    fn paused_until(&self) -> Answer<Option<Epoch>> {
+        let paths = self.paths.clone();
+        self.runtime.run(move || async move {
+            let active = account::load_registry(&paths).ok()?.active?;
+            paused(&paths, active)
+        })
+    }
+
+    fn expired_session(&self) -> Answer<Option<Named>> {
+        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        self.runtime.run(move || async move {
+            let registry = account::load_registry(&paths).ok()?;
+            let pk = registry.active?;
+            let account = paths.account(pk);
+            let now = snob_core::clock::now();
+            if !account.anybody_signed_in()
+                || Prefs::load(&paths).checked_lately(pk, now)
+                // Nothing is sent in a pause, this included.
+                || paused(&paths, pk).is_some()
+            {
+                return None;
+            }
+            let named = || Named {
+                pk,
+                username: registry
+                    .get(pk)
+                    .map(|account| snob_core::model::printable(&account.username))
+                    .filter(|name| !name.is_empty()),
+            };
+            let found_dead = || {
+                tracing::info!("the session no longer works");
+                Prefs::change(&paths, |prefs| prefs.expired = Some(pk));
+                Some(named())
+            };
+            let opened = App::open(&secrets.session_of(&account), &account, || host::Front {
+                notices: host::current_notices(),
+                ..host::Front::quiet()
+            });
+            let app = match opened {
+                Ok(Some(app)) => app,
+                // Signed in, and no session kept: as good as dead.
+                Ok(None) => return found_dead(),
+                Err(e) => {
+                    tracing::debug!(error = %e, "the session could not be asked about");
+                    return None;
+                }
+            };
+            tracing::info!("asking whether the session still works");
+            match app.validate_session().await {
+                SessionValidation::Valid => {
+                    Prefs::change(&paths, |prefs| prefs.note_checked(pk, now));
+                    // The tab the check went out from says the account's
+                    // name and picture for nothing: a new picture is fetched
+                    // here, and shown once the files are read again.
+                    snob_engine::runtime::viewer::look_again_app(&app, &account).await;
+                    None
+                }
+                SessionValidation::Expired => found_dead(),
+                // A push-back, no network, anything else: not known, and
+                // asked again another time.
+                SessionValidation::Other(e) => {
+                    tracing::debug!(error = %e, "the session could not be asked about");
+                    None
+                }
+            }
+        })
+    }
+
+    fn remember_method(&self, method: Option<Method>) {
+        let paths = self.paths.clone();
+        // A file replaced: off the window's thread, and nobody waits for it.
+        drop(self.runtime.run(move || async move {
+            Prefs::change(&paths, |prefs| {
+                prefs.resume = method.map(|method| Resume {
+                    method,
+                    at: snob_core::clock::now(),
+                });
+            });
+        }));
+    }
+}

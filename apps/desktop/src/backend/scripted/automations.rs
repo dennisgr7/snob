@@ -1,0 +1,136 @@
+//! Scripted automations, schedules, problems, history and on-demand runs.
+
+use snob_core::{Epoch, Pk};
+
+use super::{Asked, Script, Scripted};
+use crate::backend::{Answer, Automation, AutomationsBackend, Next, Problem, Run, answered};
+
+impl Scripted {
+    /// The automations kept now.
+    pub fn automations(&self) -> Vec<Automation> {
+        self.state().automations.clone()
+    }
+}
+
+impl Script<'_> {
+    /// An account remembered as past the automations' introduction.
+    pub fn introduced(&mut self, pk: u64) -> &mut Self {
+        self.0.introduced.push(pk.into());
+        self
+    }
+
+    /// An automation already kept.
+    pub fn automation(&mut self, automation: Automation) -> &mut Self {
+        self.0.automations.push(automation);
+        self
+    }
+
+    /// A run in the history of an automation, wherever it is put.
+    pub fn run(&mut self, run: Run) -> &mut Self {
+        self.0.runs.push(run);
+        self
+    }
+
+    /// A run that "Run now" starts, there in the history once it is pressed.
+    pub fn starts_run(&mut self, run: Run) -> &mut Self {
+        self.0.started_runs.push(run);
+        self
+    }
+
+    /// The run `id` ends with `outcome` and `found`, as the engine writes
+    /// one down: no longer going.
+    pub fn finish_run(&mut self, id: i64, outcome: &str, found: Option<&str>) -> &mut Self {
+        for run in self.0.runs.iter_mut().filter(|run| run.id == id) {
+            run.ended_at = Some(Epoch::new(run.started_at.get() + 60));
+            run.outcome = Some(outcome.to_string());
+            run.running = false;
+            run.found = found.map(str::to_string);
+        }
+        self
+    }
+
+    /// When the next run of any automation is said to be.
+    pub fn next_run(&mut self, next: Next) -> &mut Self {
+        self.0.next_run = next;
+        self
+    }
+
+    /// From now on no automation can be kept, for this reason.
+    pub fn save_fails(&mut self, why: &str) -> &mut Self {
+        self.0.save_fails = Some(why.to_string());
+        self
+    }
+}
+
+impl AutomationsBackend for Scripted {
+    fn automations(&self) -> Answer<Vec<Automation>> {
+        self.answer(Asked::Automations, |state| state.automations.clone())
+    }
+
+    fn automation_problems(&self, automation: Automation) -> Answer<Vec<Problem>> {
+        answered(automation.problems())
+    }
+
+    fn save_automation(&self, automation: Automation) -> Answer<Result<(), String>> {
+        self.answer(Asked::SaveAutomation(automation.clone()), move |state| {
+            if let Some(why) = &state.save_fails {
+                return Err(why.clone());
+            }
+            match state
+                .automations
+                .iter_mut()
+                .find(|kept| kept.id == automation.id)
+            {
+                Some(kept) => *kept = automation,
+                None => state.automations.push(automation),
+            }
+            Ok(())
+        })
+    }
+
+    fn remove_automation(&self, id: String) -> Answer<bool> {
+        self.answer(Asked::RemoveAutomation(id.clone()), move |state| {
+            let before = state.automations.len();
+            state.automations.retain(|kept| kept.id != id);
+            before != state.automations.len()
+        })
+    }
+
+    fn new_automation_id(&self) -> Answer<String> {
+        self.answer(Asked::NewAutomationId, |state| {
+            state.ids_made += 1;
+            format!("{:08x}", 0xa0_0000 + state.ids_made)
+        })
+    }
+
+    fn automation_runs(&self, id: String) -> Answer<Vec<Run>> {
+        self.answer(Asked::AutomationRuns(id.clone()), move |state| {
+            state
+                .runs
+                .iter()
+                .filter(|run| run.automation == id)
+                .cloned()
+                .collect()
+        })
+    }
+
+    fn next_automation_run(&self, _: Automation) -> Answer<Next> {
+        answered(self.state().next_run)
+    }
+
+    fn run_automation(&self, id: String) -> Answer<Result<(), String>> {
+        self.answer(Asked::RunAutomation(id), |state| {
+            let started = std::mem::take(&mut state.started_runs);
+            state.runs.splice(0..0, started);
+            Ok(())
+        })
+    }
+
+    fn remember_introduced(&self, pk: Pk) {
+        let mut state = self.state();
+        state.asked.push(Asked::RememberIntroduced(pk));
+        if !state.introduced.contains(&pk) {
+            state.introduced.push(pk);
+        }
+    }
+}
