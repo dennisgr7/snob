@@ -5,7 +5,6 @@
 //! decided by the flow (`state::flow`) and done here, off the window's
 //! thread.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -15,26 +14,24 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, ImgResourceLoader, Pixels, PowerMode,
-    Resource, ScrollHandle, SharedString, Subscription, Window, point, px,
+    AnyElement, App, Context, Entity, FocusHandle, ImgResourceLoader, PowerMode, Resource,
+    ScrollHandle, SharedString, Subscription, Window, point, px,
 };
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
 use snob_engine::runtime::CancelToken;
 use snob_engine::runtime::login::Failure;
-use snob_engine::runtime::storage::Kind;
 use tokio::sync::watch;
 
 use super::look::Look;
 use super::{frame, screens};
-use crate::backend::{Account, Backend, Cleared, Forgotten, Loaded, SignIn, Storage};
+use crate::backend::{Account, Backend, Loaded, SignIn};
 use crate::state::automations::Introduced;
 use crate::state::commands::{self, Command};
 use crate::state::flow::{Effect, Event, Flow, Found, Method, Named, Place, Screen, Update};
 use crate::state::frame::{self as shape, Icon, Morph, Pill, SECTIONS};
 use crate::state::frames::FrameMeter;
 use crate::state::paste::{self, Field};
-use crate::state::prefs::{Appearance, ThemeChoice};
 use crate::state::rest::{self, Rest};
 use crate::state::status::{self, Band, Status};
 use crate::system::{self, System};
@@ -43,12 +40,16 @@ use crate::theme::motion;
 mod pages;
 mod reels;
 mod scanning;
+mod settings;
 
 pub(crate) use pages::{
-    Further, Measured, Pages, PictureDrawn, PopupKind, TabRead, eased, viewer_fit,
+    Further, Measured, Pages, PictureDrawn, PopupKind, ProfilePage, ReadDue, TabRead, eased,
+    viewer_fit,
 };
 pub use pages::{PeopleList, Results, moving};
+pub(crate) use reels::ReelsPage;
 pub(crate) use scanning::not_started_words;
+pub(crate) use settings::{Done, SettingsPage};
 
 /// How long the window rests before where it is gets remembered: a drag
 /// says it moved many times a second.
@@ -112,49 +113,6 @@ pub(crate) struct PasteForm {
     /// The field that opens the list, where focus goes back when it closes.
     pub browser_field: FocusHandle,
     _watching: Subscription,
-}
-
-/// The settings while they are shown: what is typed in their search, where
-/// their list is scrolled, and whether the languages are listed. Goes with
-/// the screen.
-pub(crate) struct SettingsPage {
-    pub search: Entity<InputState>,
-    pub scroll: super::scroll::OutlinedScroll,
-    pub choosing_language: bool,
-    /// The language field, where focus goes back when its list closes, and
-    /// where it was last drawn, which the list is put under.
-    pub language_field: FocusHandle,
-    pub language_bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// Each language listed, the one chosen focused when the list opens.
-    pub language_options: Vec<FocusHandle>,
-    /// Whether the outline of the sections is coming or going, and since
-    /// when, by the executor's clock: none before the thumb was first held.
-    pub outline: Option<(bool, Instant)>,
-    /// What is kept, once measured.
-    pub storage: Option<Storage>,
-    /// The question deleting history asks first, while it is asked.
-    pub forgetting: Option<Forgetting>,
-    _watching: Subscription,
-}
-
-/// What clearing or deleting what is kept did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Done {
-    Cleared(Cleared),
-    Forgot(Forgotten),
-}
-
-/// The question deleting history asks first.
-pub(crate) struct Forgetting {
-    /// Whose: one account, or with `None` every one here.
-    pub only: Option<Pk>,
-    /// The account's name as the settings say it.
-    pub name: String,
-    pub focus: FocusHandle,
-    /// The answer focus starts on: the one that changes nothing.
-    pub cancel: FocusHandle,
-    /// What had focus when it was asked, where it goes back.
-    pub from: Option<FocusHandle>,
 }
 
 /// The command palette, while it is open.
@@ -271,7 +229,8 @@ pub struct Shell {
     /// The report of a crash nobody has been shown yet.
     pub(crate) crash: Option<String>,
     pub(crate) paste: Option<PasteForm>,
-    pub(crate) settings: Option<SettingsPage>,
+    pub(crate) settings: Option<Entity<settings::SettingsPage>>,
+    _settings_obs: Option<Subscription>,
     /// What is being cleared or deleted, for one account or with `None` for
     /// all of them. **The shell's, not the settings'**: it runs on in the
     /// backend whatever screen is shown, and the settings opened again show
@@ -286,9 +245,6 @@ pub struct Shell {
     pub(crate) signing_out: Option<SigningOut>,
     /// Whether the report of the last crash is unfolded.
     pub(crate) crash_open: bool,
-    /// Whether the diagnostic report was copied on this visit to the
-    /// settings: said until the screen is left.
-    pub(crate) report_copied: bool,
     /// Whether the app rests (`state::rest`), and when anything last moved:
     /// a frame drawn, the window looked at or away from. By the executor's
     /// clock, which a test moves.
@@ -312,7 +268,10 @@ pub struct Shell {
     /// and since when.
     pill: (Option<usize>, Option<usize>, Instant),
     /// The automations section while it is shown (`ui::automations`).
-    pub(crate) automations: Option<super::automations::Page>,
+    pub(crate) automations: Option<Entity<super::automations::AutomationsPage>>,
+    _automations_obs: Option<Subscription>,
+    pub(crate) automations_editing: bool,
+    pub(crate) automations_open: bool,
     /// The accounts that went past the automations' introduction.
     pub(crate) introduced: Introduced,
     /// What is asked of the backend to keep automations, one at a time.
@@ -322,12 +281,11 @@ pub struct Shell {
     pub(crate) pages: Pages,
     /// The scans of the account in use (`scanning`): **the shell's**, as
     /// their jobs go on whatever screen is shown.
-    pub(crate) scans: scanning::Scans,
-    /// The scan's own button and its Stop, on the profile or Home's row:
-    /// focus goes from one to the other as a scan starts and ends.
-    pub(crate) scan_focus: scanning::ScanFocus,
+    pub(crate) scans: Entity<scanning::ScanTracker>,
+    _scans_obs: Subscription,
     /// The Reels section while it is shown (`reels`).
-    pub(crate) reels: Option<reels::ReelsPage>,
+    pub(crate) reels: Option<Entity<reels::ReelsPage>>,
+    _reels_obs: Option<Subscription>,
     reels_visit: u64,
     /// Remembered mute state for Reels (`state::prefs::Prefs::reels_muted`).
     reels_muted: bool,
@@ -453,6 +411,10 @@ impl Shell {
         })
         .detach();
 
+        let shell = cx.entity().downgrade();
+        let scans = cx.new(|cx| scanning::ScanTracker::new(Arc::clone(&backend), shell, cx));
+        let _scans_obs = cx.observe(&scans, |_, _, cx| cx.notify());
+
         tracing::info!(screen = "splash", "screen");
         Self {
             backend,
@@ -477,6 +439,7 @@ impl Shell {
             crash: None,
             paste: None,
             settings: None,
+            _settings_obs: None,
             storage_work: None,
             storage_done: None,
             menu: None,
@@ -484,7 +447,6 @@ impl Shell {
             account_button: cx.focus_handle(),
             signing_out: None,
             crash_open: false,
-            report_copied: false,
             rest: Rest::default(),
             stirred: cx.background_executor().now(),
             frames: FrameMeter::default(),
@@ -496,15 +458,16 @@ impl Shell {
             frame_since: cx.background_executor().now(),
             pill: (None, None, cx.background_executor().now()),
             automations: None,
+            _automations_obs: None,
+            automations_editing: false,
+            automations_open: false,
             automation_saves: crate::state::editing::Saves::default(),
             introduced: Introduced::default(),
             pages: Pages::default(),
-            scans: scanning::Scans::default(),
-            scan_focus: scanning::ScanFocus {
-                button: cx.focus_handle(),
-                stop: cx.focus_handle(),
-            },
+            scans,
+            _scans_obs,
             reels: None,
+            _reels_obs: None,
             reels_visit: 0,
             reels_muted: true,
             window_visible: true,
@@ -695,8 +658,8 @@ impl Shell {
         loop {
             match self.rest.judge(seen) {
                 rest::Next::Rest => {
-                    self.stop_reading_the_runs();
-                    self.stop_reading_the_scan();
+                    self.stop_reading_the_runs(cx);
+                    self.stop_reading_the_scan(cx);
                     self.pause_reels(crate::state::reels::PauseCause::Rest, cx);
                     self.system.rest(true);
                 }
@@ -835,7 +798,7 @@ impl Shell {
             .as_ref()
             .map(|menu| menu.focus.clone())
             .or_else(|| self.pages.popup.as_ref().map(|popup| popup.focus.clone()))
-            .or_else(|| self.reels_share_menu_focus())
+            .or_else(|| self.reels_share_menu_focus(cx))
         else {
             return;
         };
@@ -891,7 +854,7 @@ impl Shell {
         let asking = self
             .settings
             .as_ref()
-            .is_some_and(|page| page.forgetting.is_some());
+            .is_some_and(|page| page.read(cx).forgetting.is_some());
         if !settled
             || self.signing_out.is_some()
             || asking
@@ -902,7 +865,7 @@ impl Shell {
         }
         tracing::info!(action = "open_command_palette", "action");
         self.close_the_menu(window, cx);
-        self.reels_close_share_quiet();
+        self.reels_close_share_quiet(cx);
         let placeholder = Look::now(cx).tr("palette-placeholder");
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let watching = cx.subscribe_in(
@@ -997,18 +960,27 @@ impl Shell {
         } else if self
             .settings
             .as_ref()
-            .is_some_and(|page| page.forgetting.is_some())
+            .is_some_and(|page| page.read(cx).forgetting.is_some())
         {
-            self.keep_the_history(window, cx);
+            if let Some(page) = self.settings.clone() {
+                page.update(cx, |page, cx| page.keep_the_history(window, cx));
+            }
         } else if self
             .settings
             .as_ref()
-            .is_some_and(|page| page.choosing_language)
+            .is_some_and(|page| page.read(cx).choosing_language)
         {
-            self.toggle_the_languages(window, cx);
+            if let Some(page) = self.settings.clone() {
+                page.update(cx, |page, cx| page.toggle_the_languages(window, cx));
+            }
         } else if self.signing_out.is_some() {
             self.keep_signed_in(window, cx);
-        } else if self.menu.is_none() && self.is_editing() {
+        } else if self.menu.is_none()
+            && self
+                .automations
+                .as_ref()
+                .is_some_and(|page| page.read(cx).is_editing())
+        {
             // What is over the canvas, then the panel's search, then its way
             // back to the kinds, and only then the editor itself.
             if !self.dismiss_an_editor_overlay(window, cx)
@@ -1017,7 +989,12 @@ impl Shell {
             {
                 self.leave_the_editor(window, cx);
             }
-        } else if self.menu.is_none() && self.has_an_automation_open() {
+        } else if self.menu.is_none()
+            && self
+                .automations
+                .as_ref()
+                .is_some_and(|page| page.read(cx).has_an_automation_open())
+        {
             self.close_the_automation(window, cx);
         } else {
             self.close_the_menu(window, cx);
@@ -1039,7 +1016,7 @@ impl Shell {
     pub(crate) fn switch_to(&mut self, pk: Pk, window: &mut Window, cx: &mut Context<Self>) {
         tracing::info!(action = "switch_account", "action");
         self.close_the_menu(window, cx);
-        self.forget_reading_on();
+        self.forget_reading_on(cx);
         self.leave_reels(crate::state::reels::PauseCause::SwitchAccount, window, cx);
         let switching = self.backend.switch_to(pk);
         cx.spawn_in(window, async move |this, cx| {
@@ -1089,7 +1066,12 @@ impl Shell {
         }
         tracing::info!(action = "open_settings", "action");
         self.menu = None;
-        self.report_copied = false;
+        if let Some(page) = &self.settings {
+            page.update(cx, |page, cx| {
+                page.report_copied = false;
+                cx.notify();
+            });
+        }
         self.happened(Event::OpenSettings, window, cx);
     }
 
@@ -1149,202 +1131,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// The settings' page, new: nothing typed, at the top.
-    fn settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SettingsPage {
-        let placeholder = Look::now(cx).tr("settings-search");
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        let watching = cx.subscribe_in(&search, window, |shell, _, event: &InputEvent, _, cx| {
-            if let InputEvent::Change = event
-                && let Some(page) = &shell.settings
-            {
-                // What is found is read from the top.
-                page.scroll.handle.set_offset(point(px(0.), px(0.)));
-                cx.notify();
-            }
-        });
-        self.measure(window, cx);
-        SettingsPage {
-            search,
-            scroll: super::scroll::OutlinedScroll::new(),
-            choosing_language: false,
-            language_field: cx.focus_handle(),
-            language_bounds: Rc::default(),
-            language_options: (0..super::screens::settings::LANGUAGES.len())
-                .map(|_| cx.focus_handle())
-                .collect(),
-            outline: None,
-            storage: None,
-            forgetting: None,
-            _watching: watching,
-        }
-    }
-
-    /// Measures what is kept, for the settings shown.
-    fn measure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let measuring = self.backend.storage();
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(storage) = measuring.await else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                if let Some(page) = &mut this.settings {
-                    page.storage = Some(storage);
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Removes the cache of `only`, or of every account with `None`, says
-    /// what that freed, and measures again. **Asks nothing**: what a view
-    /// showed at once is fetched again.
-    pub(crate) fn clear_the_cache(
-        &mut self,
-        only: Option<Pk>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.storage_work.is_some() {
-            return;
-        }
-        tracing::info!(action = "clear_cache", all = only.is_none(), "action");
-        self.storage_work = Some(only);
-        self.storage_done = None;
-        let clearing = self.backend.clear_cache(only);
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let cleared = clearing.await.ok();
-            this.update_in(cx, |this, window, cx| {
-                this.after_working(only, cleared.map(Done::Cleared), window, cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Asks before deleting the history of `only`, or of every account
-    /// with `None`, named `name`.
-    pub(crate) fn ask_to_forget(
-        &mut self,
-        only: Option<Pk>,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let from = window.focused(cx);
-        if self.storage_work.is_some() {
-            return;
-        }
-        let Some(page) = &mut self.settings else {
-            return;
-        };
-        page.choosing_language = false;
-        let (focus, cancel) = (cx.focus_handle(), cx.focus_handle());
-        window.focus(&cancel, cx);
-        page.forgetting = Some(Forgetting {
-            only,
-            name,
-            focus,
-            cancel,
-            from,
-        });
-        cx.notify();
-    }
-
-    /// The answer was no: nothing is deleted.
-    pub(crate) fn keep_the_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(asked) = self
-            .settings
-            .as_mut()
-            .and_then(|page| page.forgetting.take())
-        else {
-            return;
-        };
-        if let Some(from) = asked.from {
-            window.focus(&from, cx);
-        }
-        cx.notify();
-    }
-
-    /// The answer was yes: the history asked about is deleted, what that
-    /// freed is said, and what is kept is measured again.
-    pub(crate) fn forget_the_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = &mut self.settings else {
-            return;
-        };
-        let Some(asked) = page.forgetting.take() else {
-            return;
-        };
-        if let Some(from) = &asked.from {
-            window.focus(from, cx);
-        }
-        let only = asked.only;
-        if self.storage_work.is_some() {
-            return;
-        }
-        tracing::info!(action = "forget_history", all = only.is_none(), "action");
-        self.storage_work = Some(only);
-        self.storage_done = None;
-        let forgetting = self.backend.forget_history(only);
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let forgot = forgetting.await.ok();
-            this.update_in(cx, |this, window, cx| {
-                this.after_working(only, forgot.map(Done::Forgot), window, cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// What follows a clearing or a deletion, whatever screen is shown: the
-    /// accounts read again, since their pictures were in the cache, and
-    /// what it did said; what is kept measured again when the settings are
-    /// shown.
-    fn after_working(
-        &mut self,
-        only: Option<Pk>,
-        done: Option<Done>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.look_again(window, cx);
-        if let Some(done) = done {
-            let look = Look::now(cx).clone();
-            let said = super::screens::settings::done_words(done, &look);
-            self.announce(said, cx);
-        }
-        self.storage_work = None;
-        self.storage_done = done.map(|done| (only, done));
-        cx.notify();
-        let Some(page) = &mut self.settings else {
-            return;
-        };
-        if let (Some(done), Some(storage)) = (done, &mut page.storage) {
-            // Gone until measured again, so nothing is offered on what was
-            // just removed.
-            let forgot = matches!(done, Done::Forgot(_));
-            for account in &mut storage.accounts {
-                if only.is_none_or(|pk| pk == account.pk) {
-                    account.cache = Default::default();
-                    if forgot {
-                        account.history = Default::default();
-                    }
-                }
-            }
-            if only.is_none() {
-                for (kind, size) in &mut storage.kinds {
-                    if *kind == Kind::Cache {
-                        *size = Default::default();
-                    }
-                }
-            }
-        }
-        self.measure(window, cx);
-    }
-
     /// Whether the screen shown scrolls on its own, under a header that
     /// stays: the panel then holds still.
     pub(crate) fn scrolls_itself(&self) -> bool {
@@ -1352,136 +1138,6 @@ impl Shell {
             || (self.automations.is_some() && self.shown == Screen::Automations)
             || self.shown == Screen::Reels
             || self.a_page_scrolls_itself()
-    }
-
-    /// Draws the app in `theme` from now on, whatever the system says, or
-    /// with [`ThemeChoice::System`] as the system says.
-    pub(crate) fn choose_theme(&mut self, theme: ThemeChoice, cx: &mut Context<Self>) {
-        let look = Look::now(cx).clone();
-        if look.chosen.theme == theme {
-            return;
-        }
-        tracing::info!(action = "choose_theme", ?theme, "action");
-        self.choose(
-            Appearance {
-                theme,
-                ..look.chosen.clone()
-            },
-            &look,
-            cx,
-        );
-    }
-
-    /// Speaks `language` from now on, or with none the system's.
-    pub(crate) fn choose_language(
-        &mut self,
-        language: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(page) = &mut self.settings {
-            page.choosing_language = false;
-            window.focus(&page.language_field, cx);
-        }
-        let look = Look::now(cx).clone();
-        if look.chosen.language == language {
-            cx.notify();
-            return;
-        }
-        tracing::info!(
-            action = "choose_language",
-            language = language.as_deref().unwrap_or("system"),
-            "action"
-        );
-        self.choose(
-            Appearance {
-                language,
-                ..look.chosen.clone()
-            },
-            &look,
-            cx,
-        );
-        let now = Look::now(cx).clone();
-        window.set_window_title(&now.tr("window-title"));
-        if let Some(page) = &self.settings {
-            let placeholder = now.tr("settings-search");
-            page.search.update(cx, |search, cx| {
-                search.set_placeholder(placeholder, window, cx);
-            });
-        }
-    }
-
-    /// Wears `chosen` over what the system says, and remembers it.
-    fn choose(&mut self, chosen: Appearance, look: &Look, cx: &mut Context<Self>) {
-        self.backend.remember_appearance(chosen.clone());
-        super::look::wear(
-            Look::chosen(look.settings.clone(), chosen, look.testing),
-            cx,
-        );
-        cx.notify();
-    }
-
-    /// Lists the languages under their field, the one chosen focused, or
-    /// stops listing them, focus back on the field.
-    pub(crate) fn toggle_the_languages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = Look::now(cx).chosen.language.clone();
-        let Some(page) = &mut self.settings else {
-            return;
-        };
-        page.choosing_language = !page.choosing_language;
-        if page.choosing_language {
-            let at = super::screens::settings::LANGUAGES
-                .iter()
-                .position(|(tag, _)| *tag == chosen.as_deref())
-                .unwrap_or(0);
-            window.focus(&page.language_options[at], cx);
-        } else {
-            window.focus(&page.language_field, cx);
-        }
-        cx.notify();
-    }
-
-    /// The languages stop being listed, as a press outside them does: focus
-    /// stays where the press put it.
-    pub(crate) fn close_the_languages(&mut self, cx: &mut Context<Self>) {
-        if let Some(page) = &mut self.settings
-            && page.choosing_language
-        {
-            page.choosing_language = false;
-            cx.notify();
-        }
-    }
-
-    /// Turns the log's detailed level on or off.
-    pub(crate) fn set_detailed(&mut self, on: bool, cx: &mut Context<Self>) {
-        tracing::info!(action = "set_detailed_logging", on, "action");
-        self.backend.set_detailed(on);
-        cx.notify();
-    }
-
-    pub(crate) fn open_the_logs(&mut self, cx: &mut Context<Self>) {
-        tracing::info!(action = "open_logs_folder", "action");
-        let folder = self.backend.logs_dir();
-        self.system.open_folder(&folder, cx);
-    }
-
-    /// Copies the diagnostic report, and says so.
-    pub(crate) fn copy_the_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::info!(action = "copy_diagnostic_report", "action");
-        let writing = self.backend.diagnostic_report();
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(report) = writing.await else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                this.system.copy(&report, cx);
-                this.report_copied = true;
-                let said = Look::now(cx).tr("settings-report-copied");
-                this.announce(said, cx);
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// Copies the report of the last crash.
@@ -2045,16 +1701,13 @@ impl Shell {
             Screen::Paste => Some(self.paste_form(window, cx)),
             _ => None,
         };
-        self.settings = match self.shown {
-            Screen::Settings => Some(self.settings_page(window, cx)),
-            _ => None,
-        };
-        self.automations = match self.shown {
-            Screen::Automations => Some(super::automations::Page::new(window, cx)),
-            _ => None,
-        };
-        if self.automations.is_some() {
-            self.load_the_automations(window, cx);
+        match self.shown {
+            Screen::Settings => self.enter_settings(window, cx),
+            _ => self.leave_settings(),
+        }
+        match self.shown {
+            Screen::Automations => self.enter_automations(window, cx),
+            _ => self.leave_automations(),
         }
         if before == Screen::Reels && self.shown != Screen::Reels {
             self.leave_reels(crate::state::reels::PauseCause::LeaveSection, window, cx);
@@ -2088,6 +1741,43 @@ impl Shell {
             _ => {}
         }
         cx.notify();
+    }
+
+    fn enter_automations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let backend = Arc::clone(&self.backend);
+        let shell = cx.entity().downgrade();
+        let page =
+            cx.new(|cx| super::automations::AutomationsPage::new(backend, shell, window, cx));
+        self._automations_obs = Some(cx.observe(&page, |shell, page, cx| {
+            let page = page.read(cx);
+            shell.automations_editing = page.is_editing();
+            shell.automations_open = page.has_an_automation_open();
+            cx.notify();
+        }));
+        page.update(cx, |page, cx| page.load_the_automations(window, cx));
+        self.automations = Some(page);
+        self.automations_editing = false;
+        self.automations_open = false;
+    }
+
+    fn leave_automations(&mut self) {
+        self.automations = None;
+        self._automations_obs = None;
+        self.automations_editing = false;
+        self.automations_open = false;
+    }
+
+    pub(crate) fn sync_automations_flags(&mut self, cx: &App) {
+        let (editing, open) = self
+            .automations
+            .as_ref()
+            .map(|page| {
+                let page = page.read(cx);
+                (page.is_editing(), page.has_an_automation_open())
+            })
+            .unwrap_or((false, false));
+        self.automations_editing = editing;
+        self.automations_open = open;
     }
 
     /// Where the screen shown is in its coming and going, now. Asks for the
@@ -2232,7 +1922,7 @@ impl Shell {
                 // is not moved by the system's.
                 let now = Look::now(cx);
                 let (chosen, testing) = (now.chosen.clone(), now.testing);
-                self.reels_reduce_motion_changed(settings.reduce_motion);
+                self.reels_reduce_motion_changed(settings.reduce_motion, cx);
                 super::look::wear(Look::chosen(settings, chosen, testing), cx);
             }
             system::Event::Sleeping => {
@@ -2326,7 +2016,7 @@ impl Render for Shell {
             active: window.is_window_active(),
             power: cx.power_mode(),
         };
-        let frame_label = self.reels_frame_label();
+        let frame_label = self.reels_frame_label(cx);
         if let Some(run) = self.frames.drew_as(self.stirred, asked, frame_label) {
             let seen = match run.ended {
                 Some(_) => self.drawn_in.unwrap_or(drawn_in),

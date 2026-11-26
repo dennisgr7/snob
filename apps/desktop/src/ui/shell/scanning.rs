@@ -1,6 +1,6 @@
-//! A scan of an account's two lists, as the shell follows it: the question
-//! asked once its cost is known, the app's own walks of those lists stopped
-//! before its job starts, the job read from its files every
+//! A scan of an account's two lists, as [`ScanTracker`] follows it: the
+//! question asked once its cost is known, the app's own walks of those
+//! lists stopped before its job starts, the job read from its files every
 //! `state::scan::READ_EVERY` while the app does not rest, stopped by its
 //! file, and found again at a start or when the account in use changes;
 //! Home's list of the scans stored is read with it, from files alone.
@@ -9,13 +9,14 @@
 //! the account in use leaves it going. **The shell's, not a page's**, as
 //! clearing the cache is.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Context, Entity, FocusHandle, ScrollHandle, Task, WeakEntity, Window};
-use snob_core::Pk;
+use snob_core::{Epoch, Pk};
 
 use super::{PeopleList, Shell};
-use crate::backend::{Going, NotStarted, Profile, Scan, ScanProgress, ScanSet, Unread};
+use crate::backend::{Backend, Going, NotStarted, Profile, Scan, ScanProgress, ScanSet, Unread};
 use crate::state::flow::{Event, Named, Screen};
 use crate::state::profile::Side;
 use crate::state::scan::{self, Button, Facts, Question, Told};
@@ -52,9 +53,12 @@ pub(crate) struct ScanFocus {
     pub stop: FocusHandle,
 }
 
-/// What the shell knows of the scans of the account in use.
-#[derive(Default)]
-pub(crate) struct Scans {
+/// What the shell knows of the scans of the account in use, and the focus
+/// handles of the scan's own button and Stop.
+pub(crate) struct ScanTracker {
+    backend: Arc<dyn Backend>,
+    shell: WeakEntity<Shell>,
+    pub focus: ScanFocus,
     /// The scan followed, of the account in use: what its job last said.
     pub work: Option<scan::Work>,
     /// The job of the account in use going, as its files said last.
@@ -95,39 +99,68 @@ pub(crate) struct ScanRow {
     pub claimed: Vec<Side>,
 }
 
-impl Shell {
+impl ScanTracker {
+    /// Creates the persistent scan tracker for `shell`.
+    pub(crate) fn new(
+        backend: Arc<dyn Backend>,
+        shell: WeakEntity<Shell>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            backend,
+            shell,
+            focus: ScanFocus {
+                button: cx.focus_handle(),
+                stop: cx.focus_handle(),
+            },
+            work: None,
+            going: None,
+            told: None,
+            counting: None,
+            starting: None,
+            stop_takes_focus: false,
+            refused: None,
+            asking: None,
+            home: None,
+            of: None,
+            reading: None,
+        }
+    }
+
     /// What the row of `owner`'s profile says of its scan, `kept` the scan
     /// stored.
     pub(crate) fn scan_row(
         &self,
+        viewer: Option<Pk>,
         owner: &Named,
         profile: Option<&Profile>,
         kept: Option<&Scan>,
+        paused: Option<Epoch>,
+        offline: bool,
     ) -> ScanRow {
-        let viewer = self.active().map_or(owner.pk, |account| account.named.pk);
+        let row_viewer = viewer.unwrap_or(owner.pk);
         let work = self
-            .scans
             .work
             .as_ref()
-            .filter(|work| work.of(viewer) && work.scanning.owner.pk == owner.pk);
+            .filter(|work| work.of(row_viewer) && work.scanning.owner.pk == owner.pk);
         let going = work
             .map(|work| Going::Scan(work.scanning.clone()))
-            .or_else(|| self.scans.going.clone());
+            .or_else(|| self.going.clone());
         let progress = work.and_then(|work| work.progress.clone());
-        let starting = self.scans.starting == Some(owner.pk);
+        let starting = self.starting == Some(owner.pk);
         let button = if starting {
             Button::Going(scan::Phase::Starting)
         } else {
             scan::button(&Facts {
-                viewer,
+                viewer: row_viewer,
                 owner,
                 profile,
                 kept,
                 going: going.as_ref(),
                 progress: progress.as_ref(),
-                asking: self.scans.counting == Some(owner.pk),
-                paused: self.band.paused_until(),
-                offline: self.band.offline(),
+                asking: self.counting == Some(owner.pk),
+                paused,
+                offline,
                 has_snob: self.backend.has_snob(),
             })
         };
@@ -137,20 +170,18 @@ impl Shell {
             stoppable: work.is_some_and(|work| !work.ended()),
             ends_with_the_app: work.is_some_and(|work| work.scanning.ends_with_the_app),
             told: self
-                .scans
                 .told
                 .as_ref()
                 .filter(|(pk, _)| *pk == owner.pk)
                 .map(|(_, told)| told.clone()),
             refused: self
-                .scans
                 .refused
                 .as_ref()
                 .filter(|(pk, _)| *pk == owner.pk)
                 .map(|(_, why)| why.clone()),
             claimed: [Side::Followers, Side::Following]
                 .into_iter()
-                .filter(|side| self.claims(owner.pk, *side))
+                .filter(|side| self.claims(viewer, owner.pk, *side))
                 .collect(),
         }
     }
@@ -158,19 +189,18 @@ impl Shell {
     /// Whether a job of the account in use reads `pk`'s `side` now, or a
     /// scan of `pk`'s is being started: **the app does not read it while one
     /// does**, and shows what is stored.
-    pub(crate) fn claims(&self, pk: Pk, side: Side) -> bool {
-        let viewer = self.active().map(|account| account.named.pk);
-        if self.scans.starting == Some(pk) {
+    pub(crate) fn claims(&self, viewer: Option<Pk>, pk: Pk, side: Side) -> bool {
+        if self.starting == Some(pk) {
             return true;
         }
-        if let Some(work) = &self.scans.work
+        if let Some(work) = &self.work
             && Some(work.scanning.viewer) == viewer
             && work.scanning.owner.pk == pk
             && !work.ended()
         {
             return true;
         }
-        match &self.scans.going {
+        match &self.going {
             Some(Going::Scan(scanning)) => {
                 Some(scanning.viewer) == viewer && scanning.owner.pk == pk
             }
@@ -179,23 +209,47 @@ impl Shell {
         }
     }
 
+    /// Clears the pending scan question and cost count when navigating away.
+    pub(crate) fn clear_question(&mut self, cx: &mut Context<Self>) {
+        if self.asking.take().is_some() | self.counting.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// The profile's Scan: **its cost is read first, sending nothing**, and
     /// the question opens once it is known.
     pub(crate) fn press_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = self.profile_page() else {
+        let Some((owner, row)) = self
+            .shell
+            .read_with(cx, |shell, cx| {
+                let page_entity = shell.profile_page()?;
+                let page = page_entity.read(cx);
+                let owner = page
+                    .profile
+                    .as_ref()
+                    .map_or_else(|| page.who.clone(), |profile| profile.named.clone());
+                let viewer = shell.active().map(|account| account.named.pk);
+                let row = self.scan_row(
+                    viewer,
+                    &owner,
+                    page.profile.as_ref(),
+                    page.scan.as_ref(),
+                    shell.band.paused_until(),
+                    shell.band.offline(),
+                );
+                Some((owner, row))
+            })
+            .ok()
+            .flatten()
+        else {
             return;
         };
-        let owner = page
-            .profile
-            .as_ref()
-            .map_or_else(|| page.who.clone(), |profile| profile.named.clone());
-        let row = self.scan_row(&owner, page.profile.as_ref(), page.scan.as_ref());
         if !row.button.starts() {
             return;
         }
         tracing::info!(action = "scan", "action");
-        self.scans.counting = Some(owner.pk);
-        self.scans.refused = None;
+        self.counting = Some(owner.pk);
+        self.refused = None;
         let costing = self.backend.scan_cost(owner.clone());
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -203,23 +257,33 @@ impl Shell {
                 .await
                 .unwrap_or_else(|_| Err(Unread::Failed(String::new())));
             this.update_in(cx, |this, window, cx| {
-                if this.scans.counting != Some(owner.pk) {
+                if this.counting != Some(owner.pk) {
                     return;
                 }
-                this.scans.counting = None;
-                let Some(viewer) = this.active().map(|account| account.named.pk) else {
+                this.counting = None;
+                let info = this
+                    .shell
+                    .read_with(cx, |shell, cx| {
+                        let viewer = shell.active().map(|account| account.named.pk)?;
+                        let reading_here =
+                            matches!(&shell.shown, Screen::Profile(who) if who.pk == owner.pk)
+                                .then(|| shell.reading_here(owner.pk, cx));
+                        Some((viewer, reading_here))
+                    })
+                    .ok()
+                    .flatten();
+                let Some((viewer, reading_here)) = info else {
                     return;
                 };
-                if !matches!(&this.shown, Screen::Profile(who) if who.pk == owner.pk) {
+                let Some(reading_here) = reading_here else {
                     cx.notify();
                     return;
-                }
-                let reading_here = this.reading_here(owner.pk, cx);
+                };
                 let question = scan::question(owner, viewer, &cost, &reading_here);
                 let from = window.focused(cx);
                 let (focus, cancel) = (cx.focus_handle(), cx.focus_handle());
                 window.focus(&cancel, cx);
-                this.scans.asking = Some(ScanAsk {
+                this.asking = Some(ScanAsk {
                     question,
                     focus,
                     cancel,
@@ -236,7 +300,7 @@ impl Shell {
 
     /// The answer was no: **nothing is sent**.
     pub(crate) fn keep_from_scanning(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(asked) = self.scans.asking.take() {
+        if let Some(asked) = self.asking.take() {
             tracing::info!(action = "decline_scan", "action");
             if let Some(from) = asked.from {
                 window.focus(&from, cx);
@@ -250,7 +314,7 @@ impl Shell {
     /// within `WALKS_END_WITHIN` starts nothing**, and the profile says why:
     /// a scan never starts beside the app's own walk of its lists.
     pub(crate) fn start_the_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(asked) = self.scans.asking.take() else {
+        let Some(asked) = self.asking.take() else {
             return;
         };
         if let Some(from) = &asked.from {
@@ -262,11 +326,14 @@ impl Shell {
         }
         let owner = asked.question.owner;
         tracing::info!(action = "start_scan", own = asked.question.own, "action");
-        self.scans.stop_takes_focus = asked.from.as_ref() == Some(&self.scan_focus.button);
-        self.scans.starting = Some(owner.pk);
-        self.scans.refused = None;
-        self.scans.told = None;
-        let walks = self.walks_of(owner.pk, cx);
+        self.stop_takes_focus = asked.from.as_ref() == Some(&self.focus.button);
+        self.starting = Some(owner.pk);
+        self.refused = None;
+        self.told = None;
+        let walks = self
+            .shell
+            .read_with(cx, |shell, cx| shell.walks_of(owner.pk, cx))
+            .unwrap_or_default();
         for list in &walks {
             list.update(cx, |list, cx| list.stop_the_read(cx));
         }
@@ -314,33 +381,51 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.scans.starting = None;
+        self.starting = None;
         let look = Look::now(cx).clone();
-        if started.is_err() && std::mem::take(&mut self.scans.stop_takes_focus) {
-            window.focus(&self.scan_focus.button, cx);
+        if started.is_err() && std::mem::take(&mut self.stop_takes_focus) {
+            window.focus(&self.focus.button, cx);
         }
         match started {
             Ok(scanning) => {
                 tracing::info!("the scan's job started");
-                if std::mem::take(&mut self.scans.stop_takes_focus) {
-                    window.focus(&self.scan_focus.stop, cx);
+                if std::mem::take(&mut self.stop_takes_focus) {
+                    window.focus(&self.focus.stop, cx);
                 }
                 let mut said = look.tr("scan-starting");
                 if scanning.ends_with_the_app {
                     said = format!("{said} {}", look.tr("scan-ends-with-the-app"));
                 }
-                self.scans.going = Some(Going::Scan(scanning.clone()));
-                self.scans.work = Some(scan::Work::new(scanning));
-                self.say(scanning_band(None), cx);
-                self.announce(said, cx);
+                self.going = Some(Going::Scan(scanning.clone()));
+                self.work = Some(scan::Work::new(scanning));
+                self.shell
+                    .update(cx, |shell, cx| {
+                        shell.say(scanning_band(None), cx);
+                        shell.announce(said, cx);
+                    })
+                    .ok();
                 self.read_the_scan(window, cx);
             }
             Err(why) => {
                 let now = crate::ui::now::of(cx);
-                self.announce(not_started_words(&why, now, &look), cx);
-                self.release_the_claims(owner.pk, cx);
-                self.scans.refused = Some((owner.pk, why));
-                self.find_the_scan(window, cx);
+                let said = not_started_words(&why, now, &look);
+                let (viewer, is_home) = self
+                    .shell
+                    .update(cx, |shell, cx| {
+                        shell.announce(said, cx);
+                        shell.release_the_claims(owner.pk, cx);
+                        (
+                            shell.active().map(|account| account.named.pk),
+                            shell.shown == Screen::Home,
+                        )
+                    })
+                    .unwrap_or((None, false));
+                self.refused = Some((owner.pk, why));
+                if self.find_the_scan(viewer, is_home, window, cx) {
+                    self.shell
+                        .update(cx, |shell, cx| shell.quiet(Band::clear_scan, cx))
+                        .ok();
+                }
             }
         }
         cx.notify();
@@ -349,7 +434,7 @@ impl Shell {
     /// Stops the scan followed: its job is asked to stop by its file, and
     /// **what it read is kept**.
     pub(crate) fn stop_the_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(work) = self.scans.work.as_ref().filter(|work| !work.ended()) else {
+        let Some(work) = self.work.as_ref().filter(|work| !work.ended()) else {
             return;
         };
         tracing::info!(action = "stop_scan", "action");
@@ -362,17 +447,24 @@ impl Shell {
         .detach();
     }
 
-    /// Reads which job of the account in use is going, **from its files
-    /// alone**: a scan of its is followed, whichever front started it; one
-    /// of another account in use is let go of, and goes on.
-    pub(crate) fn find_the_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(viewer) = self.active().map(|account| account.named.pk) else {
-            return;
+    /// Reads which job of `viewer` is going, **from its files alone**: a
+    /// scan of theirs is followed, whichever front started it; one of
+    /// another account in use is let go of, and goes on. Returns whether
+    /// the shell's scan status band should be cleared immediately.
+    pub(crate) fn find_the_scan(
+        &mut self,
+        viewer: Option<Pk>,
+        is_home: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(viewer) = viewer else {
+            return false;
         };
-        self.let_go_of_other_scans(viewer, cx);
+        let cleared_band = self.let_go_of_other_scans(viewer, cx);
         // Home's scans are files too, read again with the job going.
-        if self.shown == Screen::Home {
-            self.read_the_scans(cx);
+        if is_home {
+            self.read_the_scans(Some(viewer), cx);
         }
         let finding = self.backend.scan_going();
         cx.spawn_in(window, async move |this, cx| {
@@ -380,21 +472,29 @@ impl Shell {
                 return;
             };
             this.update_in(cx, |this, window, cx| {
-                if this.active().map(|account| account.named.pk) != Some(viewer) {
+                let active = this
+                    .shell
+                    .read_with(cx, |shell, _| {
+                        shell.active().map(|account| account.named.pk)
+                    })
+                    .ok()
+                    .flatten();
+                if active != Some(viewer) {
                     return;
                 }
                 if let Going::Scan(scanning) = &going
                     && scanning.viewer == viewer
                     && this
-                        .scans
                         .work
                         .as_ref()
                         .is_none_or(|work| work.scanning.id != scanning.id)
                 {
                     tracing::info!("a scan going was found");
-                    this.scans.work = Some(scan::Work::new(scanning.clone()));
-                    this.say(scanning_band(None), cx);
-                    if let Some(reading) = this.scans.reading.take() {
+                    this.work = Some(scan::Work::new(scanning.clone()));
+                    this.shell
+                        .update(cx, |shell, cx| shell.say(scanning_band(None), cx))
+                        .ok();
+                    if let Some(reading) = this.reading.take() {
                         reading.detach();
                     }
                     this.read_the_scan(window, cx);
@@ -404,48 +504,49 @@ impl Shell {
                     Going::Scan(scanning) if scanning.viewer != viewer => Going::Nothing,
                     going => going,
                 };
-                if this.scans.going.as_ref() != Some(&going) {
-                    this.scans.going = Some(going);
+                if this.going.as_ref() != Some(&going) {
+                    this.going = Some(going);
                     cx.notify();
                 }
             })
             .ok();
         })
         .detach();
+        cleared_band
     }
 
     /// Lets go of a scan followed of another account than `viewer`: its job
     /// goes on, and is found again when that account is in use again.
-    fn let_go_of_other_scans(&mut self, viewer: Pk, cx: &mut Context<Self>) {
-        if self
-            .scans
-            .work
-            .as_ref()
-            .is_some_and(|work| !work.of(viewer))
-        {
-            self.scans.work = None;
-            self.scans.reading = None;
-            self.quiet(Band::clear_scan, cx);
+    fn let_go_of_other_scans(&mut self, viewer: Pk, cx: &mut Context<Self>) -> bool {
+        let mut cleared_band = false;
+        if self.work.as_ref().is_some_and(|work| !work.of(viewer)) {
+            self.work = None;
+            self.reading = None;
+            cleared_band = true;
+            cx.notify();
         }
-        if let Some(Going::Scan(scanning)) = &self.scans.going
+        if let Some(Going::Scan(scanning)) = &self.going
             && scanning.viewer != viewer
         {
-            self.scans.going = None;
+            self.going = None;
+            cx.notify();
         }
-        if self.scans.of != Some(viewer) {
-            self.scans.of = Some(viewer);
-            self.scans.told = None;
-            self.scans.refused = None;
-            self.scans.counting = None;
-            self.scans.starting = None;
-            self.scans.home = None;
+        if self.of != Some(viewer) {
+            self.of = Some(viewer);
+            self.told = None;
+            self.refused = None;
+            self.counting = None;
+            self.starting = None;
+            self.home = None;
+            cx.notify();
         }
+        cleared_band
     }
 
     /// Reads the scans stored for Home, **from files alone**: nothing is
     /// sent.
-    pub(crate) fn read_the_scans(&mut self, cx: &mut Context<Self>) {
-        let Some(viewer) = self.active().map(|account| account.named.pk) else {
+    pub(crate) fn read_the_scans(&mut self, viewer: Option<Pk>, cx: &mut Context<Self>) {
+        let Some(viewer) = viewer else {
             return;
         };
         let reading = self.backend.scans();
@@ -454,11 +555,18 @@ impl Shell {
                 return;
             };
             this.update(cx, |this, cx| {
-                if this.active().map(|account| account.named.pk) != Some(viewer) {
+                let active = this
+                    .shell
+                    .read_with(cx, |shell, _| {
+                        shell.active().map(|account| account.named.pk)
+                    })
+                    .ok()
+                    .flatten();
+                if active != Some(viewer) {
                     return;
                 }
-                if this.scans.home.as_ref() != Some(&rows) {
-                    this.scans.home = Some(rows);
+                if this.home.as_ref() != Some(&rows) {
+                    this.home = Some(rows);
                     cx.notify();
                 }
             })
@@ -467,27 +575,37 @@ impl Shell {
         .detach();
     }
 
-    /// Everything of a scan the shell held, let go of: the account it was
+    /// Everything of a scan the tracker held, let go of: the account it was
     /// of signed out, which stops its jobs in the engine.
     pub(crate) fn drop_the_scans(&mut self, cx: &mut Context<Self>) {
-        self.scans = Scans::default();
-        self.quiet(Band::clear_scan, cx);
+        self.work = None;
+        self.going = None;
+        self.told = None;
+        self.counting = None;
+        self.starting = None;
+        self.stop_takes_focus = false;
+        self.refused = None;
+        self.asking = None;
+        self.home = None;
+        self.of = None;
+        self.reading = None;
+        cx.notify();
     }
 
     /// Reads where the scan followed is now, unless a read is on its way.
     pub(crate) fn read_the_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scans.reading.is_some() {
+        if self.reading.is_some() {
             return;
         }
-        let Some(work) = self.scans.work.as_ref().filter(|work| !work.ended()) else {
+        let Some(work) = self.work.as_ref().filter(|work| !work.ended()) else {
             return;
         };
         let scanning = work.scanning.clone();
         let reading = self.backend.scan_progress(scanning.clone());
-        self.scans.reading = Some(cx.spawn_in(window, async move |this, cx| {
+        self.reading = Some(cx.spawn_in(window, async move |this, cx| {
             let heard = reading.await;
             this.update_in(cx, |this, window, cx| {
-                if let Some(reading) = this.scans.reading.take() {
+                if let Some(reading) = this.reading.take() {
                     reading.detach();
                 }
                 match heard {
@@ -509,12 +627,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(work) = self
-            .scans
-            .work
-            .as_mut()
-            .filter(|work| work.scanning.id == id)
-        else {
+        let Some(work) = self.work.as_mut().filter(|work| work.scanning.id == id) else {
             return;
         };
         let before = work.progress.clone();
@@ -526,7 +639,7 @@ impl Shell {
             && let Some(progress) = &work.progress
         {
             let band = scan::band(progress);
-            self.say(band, cx);
+            self.shell.update(cx, |shell, cx| shell.say(band, cx)).ok();
             cx.notify();
         }
         self.wait_to_read_the_scan(window, cx);
@@ -535,16 +648,20 @@ impl Shell {
     /// Reads the scan followed again in a while, **only while the app does
     /// not rest**: woken, it reads at once.
     fn wait_to_read_the_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_resting() || self.scans.reading.is_some() {
+        let resting = self
+            .shell
+            .read_with(cx, |shell, _| shell.is_resting())
+            .unwrap_or(false);
+        if resting || self.reading.is_some() {
             return;
         }
-        if self.scans.work.as_ref().is_none_or(scan::Work::ended) {
+        if self.work.as_ref().is_none_or(scan::Work::ended) {
             return;
         }
-        self.scans.reading = Some(cx.spawn_in(window, async move |this, cx| {
+        self.reading = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(scan::READ_EVERY).await;
             this.update_in(cx, |this, window, cx| {
-                if let Some(waiting) = this.scans.reading.take() {
+                if let Some(waiting) = this.reading.take() {
                     waiting.detach();
                 }
                 this.read_the_scan(window, cx);
@@ -556,7 +673,7 @@ impl Shell {
     /// Reads where the scan followed is now, at once: a wait for the next
     /// read is let go of.
     pub(crate) fn read_the_scan_anew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(reading) = self.scans.reading.take() {
+        if let Some(reading) = self.reading.take() {
             reading.detach();
         }
         self.read_the_scan(window, cx);
@@ -564,41 +681,126 @@ impl Shell {
 
     /// The app rests: no read of a scan waits on a timer.
     pub(crate) fn stop_reading_the_scan(&mut self) {
-        self.scans.reading = None;
+        self.reading = None;
     }
 
     /// The scan followed ended as `told`: what is stored of it is read
     /// again where it is shown, sending nothing, and its end is said.
     fn scan_ended(&mut self, told: Told, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(work) = self.scans.work.take() else {
+        let Some(work) = self.work.take() else {
             return;
         };
-        self.scans.reading = None;
+        self.reading = None;
         let owner = work.scanning.owner.clone();
         tracing::info!(told = ?told, "a scan ended");
-        if self.scan_focus.stop.is_focused(window) {
-            window.focus(&self.scan_focus.button, cx);
+        if self.focus.stop.is_focused(window) {
+            window.focus(&self.focus.button, cx);
         }
-        self.scans.going = Some(Going::Nothing);
-        self.scans.told = Some((owner.pk, told.clone()));
-        self.quiet(Band::clear_scan, cx);
-        if matches!(told, Told::Short(_, crate::backend::Short::PushBack { .. })) {
-            self.read_the_pause(window, cx);
-        }
-        self.release_the_claims(owner.pk, cx);
-        if self.pages.profiles.contains_key(&owner.pk) {
-            self.read_the_scan_kept(owner.clone(), cx);
-        }
-        if let Screen::Scan { owner: shown, set } = self.shown.clone()
-            && shown.pk == owner.pk
-        {
-            self.show_the_results(shown, set, cx);
-        }
+        self.going = Some(Going::Nothing);
+        self.told = Some((owner.pk, told.clone()));
         let look = Look::now(cx).clone();
         let now = crate::ui::now::of(cx);
-        self.announce(told_words(&told, &owner, now, &look), cx);
-        self.find_the_scan(window, cx);
+        let said = told_words(&told, &owner, now, &look);
+        let push_back = matches!(told, Told::Short(_, crate::backend::Short::PushBack { .. }));
+        let (viewer, is_home) = self
+            .shell
+            .update(cx, |shell, cx| {
+                shell.quiet(Band::clear_scan, cx);
+                if push_back {
+                    shell.read_the_pause(window, cx);
+                }
+                shell.release_the_claims(owner.pk, cx);
+                if let Some(page) = shell.pages.profiles.get(&owner.pk) {
+                    page.update(cx, |page, cx| page.read_the_scan_kept(cx));
+                }
+                if let Screen::Scan { owner: shown, set } = shell.shown.clone()
+                    && shown.pk == owner.pk
+                {
+                    shell.show_the_results(shown, set, cx);
+                }
+                shell.announce(said, cx);
+                (
+                    shell.active().map(|account| account.named.pk),
+                    shell.shown == Screen::Home,
+                )
+            })
+            .unwrap_or((None, false));
+        if self.find_the_scan(viewer, is_home, window, cx) {
+            self.shell
+                .update(cx, |shell, cx| shell.quiet(Band::clear_scan, cx))
+                .ok();
+        }
         cx.notify();
+    }
+}
+
+impl Shell {
+    /// What the row of `owner`'s profile says of its scan, `kept` the scan
+    /// stored.
+    pub(crate) fn scan_row(
+        &self,
+        owner: &Named,
+        profile: Option<&Profile>,
+        kept: Option<&Scan>,
+        cx: &gpui_kit::App,
+    ) -> ScanRow {
+        let viewer = self.active().map(|account| account.named.pk);
+        self.scans.read(cx).scan_row(
+            viewer,
+            owner,
+            profile,
+            kept,
+            self.band.paused_until(),
+            self.band.offline(),
+        )
+    }
+
+    /// Whether a job of the account in use reads `pk`'s `side` now, or a
+    /// scan of `pk`'s is being started: **the app does not read it while one
+    /// does**, and shows what is stored.
+    pub(crate) fn claims(&self, pk: Pk, side: Side, cx: &gpui_kit::App) -> bool {
+        let viewer = self.active().map(|account| account.named.pk);
+        self.scans.read(cx).claims(viewer, pk, side)
+    }
+
+    /// Reads which job of the account in use is going, **from its files
+    /// alone**: a scan of its is followed, whichever front started it; one
+    /// of another account in use is let go of, and goes on.
+    pub(crate) fn find_the_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let viewer = self.active().map(|account| account.named.pk);
+        let is_home = self.shown == Screen::Home;
+        let cleared = self.scans.update(cx, |scans, cx| {
+            scans.find_the_scan(viewer, is_home, window, cx)
+        });
+        if cleared {
+            self.quiet(Band::clear_scan, cx);
+        }
+    }
+
+    /// Everything of a scan the shell held, let go of: the account it was
+    /// of signed out, which stops its jobs in the engine.
+    pub(crate) fn drop_the_scans(&mut self, cx: &mut Context<Self>) {
+        self.scans.update(cx, |scans, cx| scans.drop_the_scans(cx));
+        self.quiet(Band::clear_scan, cx);
+    }
+
+    /// Reads where the scan followed is now, unless a read is on its way.
+    pub(crate) fn read_the_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scans
+            .update(cx, |scans, cx| scans.read_the_scan(window, cx));
+    }
+
+    /// Reads where the scan followed is now, at once: a wait for the next
+    /// read is let go of.
+    pub(crate) fn read_the_scan_anew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scans
+            .update(cx, |scans, cx| scans.read_the_scan_anew(window, cx));
+    }
+
+    /// The app rests: no read of a scan waits on a timer.
+    pub(crate) fn stop_reading_the_scan(&mut self, cx: &mut gpui_kit::App) {
+        self.scans
+            .update(cx, |scans, _| scans.stop_reading_the_scan());
     }
 
     /// The lists of `pk`'s held here that a scan claimed, shown as stored,
@@ -657,6 +859,7 @@ impl Shell {
     /// stored, **nothing sent**.
     pub(crate) fn open_a_set(&mut self, set: ScanSet, window: &mut Window, cx: &mut Context<Self>) {
         let Some(owner) = self.profile_page().map(|page| {
+            let page = page.read(cx);
             page.profile
                 .as_ref()
                 .map_or_else(|| page.who.clone(), |profile| profile.named.clone())

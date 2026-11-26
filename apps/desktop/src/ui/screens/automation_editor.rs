@@ -14,10 +14,10 @@ use gpui_kit::base::{Button, TestSupportExt as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, ClickEvent, ContentMask, Context, Corners, CursorStyle, Div, FontWeight,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathBuilder, Role, ScrollEvent, Stateful, Transformation, Window, canvas, div, fill, point, px,
-    radians, relative, size,
+    AnyElement, Bounds, ClickEvent, ContentMask, Context, Corners, CursorStyle, Div, FocusHandle,
+    FontWeight, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PathBuilder, Role, ScrollEvent, Stateful, Transformation, Window, canvas, div,
+    fill, point, px, radians, relative, size,
 };
 use snob_core::automation::{Node, NodeId, Stage};
 
@@ -31,10 +31,10 @@ use crate::state::shelf::{At, has_a_trigger};
 use crate::theme::motion;
 use crate::theme::tokens::shape;
 use crate::ui::assets;
-use crate::ui::automations::{Edit, Editor, Item, Said, Steps};
+use crate::ui::automations::{AutomationsPage, Edit, Editor, Item, Said, Steps};
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts;
-use crate::ui::shell::{Phase, Shell};
+use crate::ui::shell::Phase;
 
 use super::words::unjoined_words;
 
@@ -291,7 +291,7 @@ fn node_view(
     selected: bool,
     port: Option<Port>,
     look: &Look,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     let palette = look.palette;
     let zoom = canvas_now.zoom();
@@ -346,21 +346,21 @@ fn node_view(
         .cursor_pointer()
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |shell, event: &MouseDownEvent, _, cx| {
-                if !event.modifiers.control && !shell.space_is_held() {
-                    shell.grab_a_step(id, event.position, cx);
+            cx.listener(move |page, event: &MouseDownEvent, _, cx| {
+                if !event.modifiers.control && !page.space_is_held() {
+                    page.grab_a_step(id, event.position, cx);
                 }
             }),
         )
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                shell.open_the_node_menu(id, event.position, window, cx);
+            cx.listener(move |page, event: &MouseDownEvent, window, cx| {
+                page.open_the_node_menu(id, event.position, window, cx);
             }),
         )
-        .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+        .on_click(cx.listener(move |page, event: &ClickEvent, window, cx| {
             if event.is_keyboard() {
-                shell.open_the_node_menu_below(id, window, cx);
+                page.open_the_node_menu_below(id, window, cx);
             }
         }))
         .child(
@@ -453,8 +453,8 @@ fn node_view(
                 .cursor(CursorStyle::Crosshair)
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |shell, event: &MouseDownEvent, _, cx| {
-                        shell.begin_a_wire(id, event.position, cx);
+                    cx.listener(move |page, event: &MouseDownEvent, _, cx| {
+                        page.begin_a_wire(id, event.position, cx);
                     }),
                 )
                 .child(port_dot(PORT * port_scale(zoom), look))
@@ -553,19 +553,19 @@ fn start(canvas_now: Canvas, look: &Look) -> AnyElement {
 /// The editor: the canvas, and over it the way back with the name, the
 /// undo, the zoom, and the steps.
 pub fn editor(
-    shell: &mut Shell,
+    page: &mut AutomationsPage,
+    title: &FocusHandle,
     phase: Phase,
     look: &Look,
     window: &mut Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     let palette = look.palette;
     let reduce = look.settings.reduce_motion;
     let now = cx.background_executor().now();
     // The panel follows the automation: held at the triggers while it has
     // none, back at the kinds once one comes, an undo or a removal included.
-    if let Some(page) = &mut shell.automations
-        && let Some(edit) = &page.edit
+    if let Some(edit) = &page.edit
         && page
             .editor
             .shelf
@@ -574,9 +574,6 @@ pub fn editor(
         page.editor.shelf_since = Some(now);
         page.editor.search = None;
     }
-    let Some(page) = &shell.automations else {
-        return div().into_any_element();
-    };
     let Some(edit) = &page.edit else {
         return div().into_any_element();
     };
@@ -651,54 +648,54 @@ pub fn editor(
         .focus_visible(move |style| style.border_2().border_color(color(palette.accent)))
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|shell, event: &MouseDownEvent, window, cx| {
-                shell.press_on_the_canvas(event.position, event.modifiers.control, window, cx);
+            cx.listener(|page, event: &MouseDownEvent, window, cx| {
+                page.press_on_the_canvas(event.position, event.modifiers.control, window, cx);
             }),
         )
         .on_mouse_down(
             MouseButton::Middle,
-            cx.listener(|shell, event: &MouseDownEvent, window, cx| {
-                shell.press_on_the_canvas(event.position, true, window, cx);
+            cx.listener(|page, event: &MouseDownEvent, window, cx| {
+                page.press_on_the_canvas(event.position, true, window, cx);
             }),
         )
-        .on_mouse_move(cx.listener(|shell, event: &MouseMoveEvent, _, cx| {
-            shell.point_on_the_canvas(event.position, event.modifiers.control, cx);
+        .on_mouse_move(cx.listener(|page, event: &MouseMoveEvent, _, cx| {
+            page.point_on_the_canvas(event.position, event.modifiers.control, cx);
         }))
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|shell, event: &MouseUpEvent, _, cx| {
-                shell.let_go_of_the_canvas(event.position, cx);
+            cx.listener(|page, event: &MouseUpEvent, _, cx| {
+                page.let_go_of_the_canvas(event.position, cx);
             }),
         )
         .on_mouse_up(
             MouseButton::Middle,
-            cx.listener(|shell, event: &MouseUpEvent, _, cx| {
-                shell.let_go_of_the_canvas(event.position, cx);
+            cx.listener(|page, event: &MouseUpEvent, _, cx| {
+                page.let_go_of_the_canvas(event.position, cx);
             }),
         )
         .on_mouse_up_out(
             MouseButton::Left,
-            cx.listener(|shell, event: &MouseUpEvent, _, cx| {
-                shell.let_go_of_the_canvas(event.position, cx);
+            cx.listener(|page, event: &MouseUpEvent, _, cx| {
+                page.let_go_of_the_canvas(event.position, cx);
             }),
         )
         .on_mouse_up_out(
             MouseButton::Middle,
-            cx.listener(|shell, event: &MouseUpEvent, _, cx| {
-                shell.let_go_of_the_canvas(event.position, cx);
+            cx.listener(|page, event: &MouseUpEvent, _, cx| {
+                page.let_go_of_the_canvas(event.position, cx);
             }),
         )
-        .on_scroll(cx.listener(|shell, event: &ScrollEvent, _, cx| {
+        .on_scroll(cx.listener(|page, event: &ScrollEvent, _, cx| {
             let by = f32::from(event.delta.pixel_delta(px(20.)).y);
-            shell.wheel_the_canvas(by, event.position, cx);
+            page.wheel_the_canvas(by, event.position, cx);
             cx.stop_propagation();
         }))
-        .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+        .on_key_down(cx.listener(|page, event: &KeyDownEvent, window, cx| {
             let keys = &event.keystroke;
             if keys.modifiers.control || keys.modifiers.platform {
                 match (keys.key.as_str(), keys.modifiers.shift) {
-                    ("z", false) => shell.undo_the_change(window, cx),
-                    ("z", true) | ("y", false) => shell.redo_the_change(window, cx),
+                    ("z", false) => page.undo_the_change(window, cx),
+                    ("z", true) | ("y", false) => page.redo_the_change(window, cx),
                     _ => return,
                 }
                 cx.stop_propagation();
@@ -708,21 +705,21 @@ pub fn editor(
                 return;
             }
             match keys.key.as_str() {
-                "space" => shell.hold_space_on_the_canvas(true, cx),
-                "left" => shell.pan_the_canvas((ARROW_PANS, 0.0), true, cx),
-                "right" => shell.pan_the_canvas((-ARROW_PANS, 0.0), true, cx),
-                "up" => shell.pan_the_canvas((0.0, ARROW_PANS), true, cx),
-                "down" => shell.pan_the_canvas((0.0, -ARROW_PANS), true, cx),
-                "+" | "=" => shell.zoom_the_canvas(Canvas::zoomed_in, cx),
-                "-" => shell.zoom_the_canvas(Canvas::zoomed_out, cx),
-                "0" => shell.zoom_the_canvas(Canvas::at_its_size, cx),
+                "space" => page.hold_space_on_the_canvas(true, cx),
+                "left" => page.pan_the_canvas((ARROW_PANS, 0.0), true, cx),
+                "right" => page.pan_the_canvas((-ARROW_PANS, 0.0), true, cx),
+                "up" => page.pan_the_canvas((0.0, ARROW_PANS), true, cx),
+                "down" => page.pan_the_canvas((0.0, -ARROW_PANS), true, cx),
+                "+" | "=" => page.zoom_the_canvas(Canvas::zoomed_in, cx),
+                "-" => page.zoom_the_canvas(Canvas::zoomed_out, cx),
+                "0" => page.zoom_the_canvas(Canvas::at_its_size, cx),
                 _ => return,
             }
             cx.stop_propagation();
         }))
-        .on_key_up(cx.listener(|shell, event: &KeyUpEvent, _, cx| {
+        .on_key_up(cx.listener(|page, event: &KeyUpEvent, _, cx| {
             if event.keystroke.key == "space" {
-                shell.hold_space_on_the_canvas(false, cx);
+                page.hold_space_on_the_canvas(false, cx);
             }
         }))
         .child(dots(canvas_now, look, editor.bounds.clone()))
@@ -731,7 +728,7 @@ pub fn editor(
         .child(layer);
 
     let (panel_width, bar_room) = panel_and_bar(f32::from(drawn.width), look);
-    let top = top_bar(shell, edit, phase, away, bar_room, look, cx);
+    let top = top_bar(title, edit, phase, away, bar_room, look, cx);
     let zoom_bar = zoom_bar(canvas_now, phase, away, look, cx);
 
     let searching = editor.search.is_some();
@@ -760,8 +757,8 @@ pub fn editor(
                 // A press anywhere else closes the search; one in the panel
                 // acts as usual, as a step put on the canvas closes it.
                 .when(searching, |panel| {
-                    panel.on_mouse_down_out(cx.listener(|shell, _: &MouseDownEvent, window, cx| {
-                        shell.close_the_search_away(window, cx);
+                    panel.on_mouse_down_out(cx.listener(|page, _: &MouseDownEvent, window, cx| {
+                        page.close_the_search_away(window, cx);
                     }))
                 })
                 .child(
@@ -807,13 +804,13 @@ pub fn editor(
 /// left, **never under the panel**: in the `room` left of it the name's
 /// field narrows, then goes to a line of its own.
 fn top_bar(
-    shell: &Shell,
+    title: &FocusHandle,
     edit: &Edit,
     phase: Phase,
     away: f32,
     room: f32,
     look: &Look,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     floating(look)
         .absolute()
@@ -837,7 +834,7 @@ fn top_bar(
                 true,
                 look,
             )
-            .on_click(cx.listener(|shell, _, window, cx| shell.leave_the_editor(window, cx))),
+            .on_click(cx.listener(|page, _, window, cx| page.leave_the_editor(window, cx))),
         )
         .child(
             tool_button(
@@ -847,7 +844,7 @@ fn top_bar(
                 edit.state.can_undo(),
                 look,
             )
-            .on_click(cx.listener(|shell, _, window, cx| shell.undo_the_change(window, cx))),
+            .on_click(cx.listener(|page, _, window, cx| page.undo_the_change(window, cx))),
         )
         .child(
             tool_button(
@@ -857,10 +854,10 @@ fn top_bar(
                 edit.state.can_redo(),
                 look,
             )
-            .on_click(cx.listener(|shell, _, window, cx| shell.redo_the_change(window, cx))),
+            .on_click(cx.listener(|page, _, window, cx| page.redo_the_change(window, cx))),
         )
         .child(
-            parts::title(&shell.title, look.tr("editor-title"), look)
+            parts::title(title, look.tr("editor-title"), look)
                 .text_size(sp(16.))
                 .line_height(sp(22.))
                 .text_left(),
@@ -881,7 +878,7 @@ fn zoom_bar(
     phase: Phase,
     away: f32,
     look: &Look,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     let palette = look.palette;
     let percent = canvas_now.percent().to_string();
@@ -906,8 +903,8 @@ fn zoom_bar(
                 canvas_now.can_zoom_out(),
                 look,
             )
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.zoom_the_canvas(Canvas::zoomed_out, cx);
+            .on_click(cx.listener(|page, _, _, cx| {
+                page.zoom_the_canvas(Canvas::zoomed_out, cx);
             })),
         )
         .child(
@@ -927,8 +924,8 @@ fn zoom_bar(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color(palette.text))
                 .child(look.tr_with("editor-zoom-level", &[("percent", &percent)]))
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.zoom_the_canvas(Canvas::at_its_size, cx);
+                .on_click(cx.listener(|page, _, _, cx| {
+                    page.zoom_the_canvas(Canvas::at_its_size, cx);
                 })),
         )
         .child(
@@ -939,8 +936,8 @@ fn zoom_bar(
                 canvas_now.can_zoom_in(),
                 look,
             )
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.zoom_the_canvas(Canvas::zoomed_in, cx);
+            .on_click(cx.listener(|page, _, _, cx| {
+                page.zoom_the_canvas(Canvas::zoomed_in, cx);
             })),
         )
         .child(
@@ -952,8 +949,8 @@ fn zoom_bar(
         )
         .child(
             tool_button("editor-fit", look.tr("editor-fit"), assets::FIT, true, look).on_click(
-                cx.listener(|shell, _, _, cx| {
-                    shell.fit_the_canvas(true, cx);
+                cx.listener(|page, _, _, cx| {
+                    page.fit_the_canvas(true, cx);
                 }),
             ),
         )
@@ -994,7 +991,7 @@ fn shelf(
     reduce: bool,
     look: &Look,
     window: &mut Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     let since = editor
         .shelf_since
@@ -1078,7 +1075,7 @@ fn kinds(
     reduce: bool,
     look: &Look,
     window: &mut Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> Vec<AnyElement> {
     let palette = look.palette;
     let moved = look.moved(motion::ENTER, 6.0, 1.0);
@@ -1149,8 +1146,8 @@ fn kinds(
                             -std::f32::consts::FRAC_PI_2,
                         ))),
                 )
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.enter_the_steps(steps, window, cx);
+                .on_click(cx.listener(move |page, _, window, cx| {
+                    page.enter_the_steps(steps, window, cx);
                 }))
                 .into_any_element(),
         );
@@ -1171,7 +1168,7 @@ fn steps_of(
     reduce: bool,
     look: &Look,
     window: &mut Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> Vec<AnyElement> {
     let palette = look.palette;
     let (id, name) = steps_heading(steps, look);
@@ -1251,8 +1248,8 @@ fn steps_of(
                 look,
             )
             .track_focus(&editor.shelf_back)
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.back_to_the_kinds(window, cx);
+            .on_click(cx.listener(|page, _, window, cx| {
+                page.back_to_the_kinds(window, cx);
             }))
         }))
         .child(title_row)
@@ -1271,8 +1268,8 @@ fn steps_of(
             )
             .track_focus(&editor.shelf_search)
             .aria_expanded(search.is_some())
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.toggle_the_search(window, cx);
+            .on_click(cx.listener(|page, _, window, cx| {
+                page.toggle_the_search(window, cx);
             })),
         );
 
@@ -1347,7 +1344,7 @@ fn item_row(
     presence: f32,
     travels: f32,
     look: &Look,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     let palette = look.palette;
     let soon = matches!(item, Item::Soon(_));
@@ -1378,8 +1375,8 @@ fn item_row(
             button
                 .cursor_pointer()
                 .hover(move |style| style.bg(color_at(palette.text, 0.05)))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.insert_a_step(item.clone(), window, cx);
+                .on_click(cx.listener(move |page, _, window, cx| {
+                    page.insert_a_step(item.clone(), window, cx);
                 }))
         })
         .child(drawing_box(drawing, steps == Steps::Triggers, look))

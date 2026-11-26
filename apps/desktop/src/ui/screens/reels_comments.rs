@@ -10,7 +10,8 @@
 use gpui_kit::base::{Button, FocusTrapElement as _, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, KeyDownEvent, Role, ScrollEvent, Window, div, point, px,
+    AnyElement, App, Div, Entity, FontWeight, KeyDownEvent, Role, ScrollEvent, Window, div, point,
+    px,
 };
 
 use crate::backend::reels::CommentItem;
@@ -21,18 +22,18 @@ use crate::ui::look::{Look, color, sp};
 use crate::ui::now;
 use crate::ui::parts::{self, icon};
 use crate::ui::screens::words;
-use crate::ui::shell::Shell;
+use crate::ui::shell::ReelsPage;
 
 /// Renders the comments panel beside the Reels column.
 pub fn render(
-    shell: &Shell,
+    page_entity: &Entity<ReelsPage>,
     width: f32,
     height: f32,
     look: &Look,
     window: &mut Window,
-    cx: &mut Context<Shell>,
+    cx: &App,
 ) -> Option<AnyElement> {
-    let page = shell.reels.as_ref()?;
+    let page = page_entity.read(cx);
     if !page.state.comments.open {
         return None;
     }
@@ -49,7 +50,7 @@ pub fn render(
         None => look.tr("reels-comments-button"),
     };
 
-    let body = body_content(panel, current_now, look, window, cx);
+    let body = body_content(page_entity, panel, current_now, look, window);
 
     let header = div()
         .flex_none()
@@ -89,9 +90,12 @@ pub fn render(
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
                 .child(icon(assets::CLOSE, 14.).text_color(color(palette.text)))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.reels_close_comments(window, cx);
-                })),
+                .on_click({
+                    let page = page_entity.clone();
+                    move |_, window, cx| {
+                        page.update(cx, |page, cx| page.close_comments(window, cx));
+                    }
+                }),
         );
 
     let scroll_area = div()
@@ -144,44 +148,50 @@ pub fn render(
             .border_color(color(palette.control_line))
             .rounded(px(shape::CARD_RADIUS))
             .overflow_hidden()
-            .on_scroll(cx.listener(|shell, _: &ScrollEvent, window, cx| {
-                // Keep wheel scrolling inside comments; never step the reel.
-                shell.reels_comments_check_more(window, cx);
-                cx.stop_propagation();
-            }))
-            .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
-                let m = event.keystroke.modifiers;
-                if m.control || m.platform || m.alt {
-                    return;
-                }
-                let seen = f32::from(scroll_key.bounds().size.height).max(120.0);
-                let delta = match event.keystroke.key.as_str() {
-                    "down" => Some(-48.0),
-                    "up" => Some(48.0),
-                    "pagedown" => Some(-seen),
-                    "pageup" => Some(seen),
-                    "home" => Some(f32::MAX),
-                    "end" => Some(f32::MIN),
-                    _ => None,
-                };
-                if let Some(by) = delta {
-                    let most = f32::from(scroll_key.max_offset().y);
-                    let cur = f32::from(scroll_key.offset().y);
-                    let to = (cur + by).clamp(-most, 0.0);
-                    scroll_key.set_offset(point(px(0.), px(to)));
-                    window.refresh();
-                    shell.reels_comments_check_more(window, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                // Swallow reel navigation/action shortcuts while comments are focused
-                // (Escape bubbles to Snob -> Dismiss; Tab/Enter/Space reach focused buttons).
-                if crate::state::reels::key_action(&event.keystroke.key, false).is_some()
-                    && !event.keystroke.key.eq_ignore_ascii_case("space")
-                {
+            .on_scroll({
+                let page = page_entity.clone();
+                move |_: &ScrollEvent, window, cx| {
+                    // Keep wheel scrolling inside comments; never step the reel.
+                    page.update(cx, |page, cx| page.comments_check_more(window, cx));
                     cx.stop_propagation();
                 }
-            }))
+            })
+            .on_key_down({
+                let page = page_entity.clone();
+                move |event: &KeyDownEvent, window, cx| {
+                    let m = event.keystroke.modifiers;
+                    if m.control || m.platform || m.alt {
+                        return;
+                    }
+                    let seen = f32::from(scroll_key.bounds().size.height).max(120.0);
+                    let delta = match event.keystroke.key.as_str() {
+                        "down" => Some(-48.0),
+                        "up" => Some(48.0),
+                        "pagedown" => Some(-seen),
+                        "pageup" => Some(seen),
+                        "home" => Some(f32::MAX),
+                        "end" => Some(f32::MIN),
+                        _ => None,
+                    };
+                    if let Some(by) = delta {
+                        let most = f32::from(scroll_key.max_offset().y);
+                        let cur = f32::from(scroll_key.offset().y);
+                        let to = (cur + by).clamp(-most, 0.0);
+                        scroll_key.set_offset(point(px(0.), px(to)));
+                        window.refresh();
+                        page.update(cx, |page, cx| page.comments_check_more(window, cx));
+                        cx.stop_propagation();
+                        return;
+                    }
+                    // Swallow reel navigation/action shortcuts while comments are focused
+                    // (Escape bubbles to Snob -> Dismiss; Tab/Enter/Space reach focused buttons).
+                    if crate::state::reels::key_action(&event.keystroke.key, false).is_some()
+                        && !event.keystroke.key.eq_ignore_ascii_case("space")
+                    {
+                        cx.stop_propagation();
+                    }
+                }
+            })
             .child(
                 div()
                     .flex_1()
@@ -208,11 +218,11 @@ fn label_node(id: &'static str, text: impl Into<String>) -> AnyElement {
 }
 
 fn body_content(
+    page_entity: &Entity<ReelsPage>,
     panel: &CommentsPanel,
     current_now: snob_core::Epoch,
     look: &Look,
     window: &mut Window,
-    cx: &mut Context<Shell>,
 ) -> Div {
     let palette = look.palette;
     if panel.loading && panel.comments.is_empty() {
@@ -273,7 +283,14 @@ fn body_content(
 
     let mut list = div().flex_none().flex().flex_col().gap(sp(12.));
     for (idx, comment) in panel.comments.iter().enumerate() {
-        list = list.child(comment_row(idx, comment, panel, current_now, look, cx));
+        list = list.child(comment_row(
+            page_entity,
+            idx,
+            comment,
+            panel,
+            current_now,
+            look,
+        ));
     }
     if panel.loading_more {
         list = list.child(
@@ -289,12 +306,12 @@ fn body_content(
 }
 
 fn comment_row(
+    page_entity: &Entity<ReelsPage>,
     idx: usize,
     comment: &CommentItem,
     panel: &CommentsPanel,
     current_now: snob_core::Epoch,
     look: &Look,
-    cx: &mut Context<Shell>,
 ) -> AnyElement {
     let palette = look.palette;
     let thread = panel.threads.get(&comment.id);
@@ -343,9 +360,12 @@ fn comment_row(
                     .focus_visible(parts::focus_ring(&palette))
                     .cursor_pointer()
                     .child(text)
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.reels_toggle_replies(cid, window, cx);
-                    })),
+                    .on_click({
+                        let page = page_entity.clone();
+                        move |_, window, cx| {
+                            page.update(cx, |page, cx| page.toggle_replies(cid, window, cx));
+                        }
+                    }),
             ),
         );
     }

@@ -61,17 +61,18 @@ pub fn render(
                 .into_any_element(),
         );
     }
-    if shell.reels_share_is_open() {
+    if shell.reels_share_is_open(cx)
+        && let Some(page) = shell.reels.clone()
+    {
         over.push(
             div()
                 .id("reels-share-backdrop")
                 .absolute()
                 .inset_0()
                 .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|shell, _, window, cx| shell.reels_close_share(window, cx)),
-                )
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    page.update(cx, |page, cx| page.close_share(window, cx));
+                })
                 .into_any_element(),
         );
     }
@@ -211,34 +212,46 @@ fn scan_question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Opt
     use crate::state::scan::Said;
 
     let palette = look.palette;
-    let asking = shell.scans.asking.as_ref()?;
-    let question = &asking.question;
     let now = crate::ui::now::of(cx);
-    let title = scanning::question_title(&question.owner, question.own, look);
-    let body = look.tr(if question.own {
-        "scan-question-own"
-    } else {
-        "scan-question-consent"
-    });
-    // The consent is the body; the yes's going on is said under the list.
-    let listed: Vec<String> = question
-        .lines
-        .iter()
-        .filter(|said| !matches!(said, Said::Consent | Said::GoesOn))
-        .map(|said| scanning::said_words(said, now, look))
-        .collect();
-    let goes_on = (question.can_go && question.lines.contains(&Said::GoesOn))
-        .then(|| scanning::said_words(&Said::GoesOn, now, look));
+    let scans = shell.scans.clone();
+    let (title, body, listed, goes_on, can_go, trap, cancel, scroll, lines_focus) = {
+        let tracker = scans.read(cx);
+        let asking = tracker.asking.as_ref()?;
+        let question = &asking.question;
+        let title = scanning::question_title(&question.owner, question.own, look);
+        let body = look.tr(if question.own {
+            "scan-question-own"
+        } else {
+            "scan-question-consent"
+        });
+        // The consent is the body; the yes's going on is said under the list.
+        let listed: Vec<String> = question
+            .lines
+            .iter()
+            .filter(|said| !matches!(said, Said::Consent | Said::GoesOn))
+            .map(|said| scanning::said_words(said, now, look))
+            .collect();
+        let goes_on = (question.can_go && question.lines.contains(&Said::GoesOn))
+            .then(|| scanning::said_words(&Said::GoesOn, now, look));
+        (
+            title,
+            body,
+            listed,
+            goes_on,
+            question.can_go,
+            asking.focus.clone(),
+            asking.cancel.clone(),
+            asking.scroll.clone(),
+            asking.lines.clone(),
+        )
+    };
     let described = listed
         .iter()
         .chain(goes_on.iter())
         .cloned()
         .collect::<Vec<_>>()
         .join(" ");
-    let trap = asking.focus.clone();
-    let can_go = question.can_go;
-    let scroll = asking.scroll.clone();
-    let keyed = asking.scroll.clone();
+    let keyed = scroll.clone();
 
     let lines = listed.into_iter().enumerate().map(|(at, said)| {
         div()
@@ -310,7 +323,7 @@ fn scan_question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Opt
                                 .test_support()
                                 .role(Role::Group)
                                 .aria_label(look.tr("scan-question-details"))
-                                .track_focus(&asking.lines)
+                                .track_focus(&lines_focus)
                                 .focus_visible(parts::focus_ring(&palette))
                                 .rounded(px(shape::CONTROL_RADIUS))
                                 .flex_1()
@@ -395,12 +408,15 @@ fn scan_question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Opt
                                 true,
                                 look,
                             )
-                            .track_focus(&asking.cancel)
-                            .on_click(cx.listener(
-                                |shell, _, window, cx| {
-                                    shell.keep_from_scanning(window, cx);
-                                },
-                            )),
+                            .track_focus(&cancel)
+                            .on_click({
+                                let scans = scans.clone();
+                                move |_, window, cx| {
+                                    scans.update(cx, |scans, cx| {
+                                        scans.keep_from_scanning(window, cx);
+                                    });
+                                }
+                            }),
                         )
                         .when(can_go, |answers| {
                             answers.child(
@@ -411,11 +427,14 @@ fn scan_question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Opt
                                     true,
                                     look,
                                 )
-                                .on_click(cx.listener(
-                                    |shell, _, window, cx| {
-                                        shell.start_the_scan(window, cx);
-                                    },
-                                )),
+                                .on_click({
+                                    let scans = scans.clone();
+                                    move |_, window, cx| {
+                                        scans.update(cx, |scans, cx| {
+                                            scans.start_the_scan(window, cx);
+                                        });
+                                    }
+                                }),
                             )
                         }),
                 )
@@ -435,10 +454,9 @@ fn scan_question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Opt
             // Below the band, which holds the window's own buttons.
             .pt(px(frame::BAND + frame::SIDE))
             .bg(color_at(palette.frame, 0.72))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|shell, _, window, cx| shell.keep_from_scanning(window, cx)),
-            )
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                scans.update(cx, |scans, cx| scans.keep_from_scanning(window, cx));
+            })
             .child(dialog)
             .into_any_element(),
     )

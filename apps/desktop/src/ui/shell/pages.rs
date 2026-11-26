@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Pixels, Point, ScrollHandle,
-    SharedString, UniformListScrollHandle, WeakEntity, Window,
+    SharedString, Subscription, UniformListScrollHandle, WeakEntity, Window,
 };
 use snob_core::{Epoch, Pk};
 use snob_engine::runtime::CancelToken;
@@ -60,6 +60,15 @@ pub(crate) struct Measured {
     pub posts: usize,
     pub window: gpui_kit::Size<Pixels>,
     pub text_scale: f32,
+}
+
+/// What the current frame observed when checking whether the tab reads on.
+pub(crate) struct ReadDue {
+    pub sizes: (f32, f32, f32),
+    pub measured: Measured,
+    pub settled: bool,
+    pub held_back: bool,
+    pub at_rest: bool,
 }
 
 /// One page past a tab's first asked for: which ask it is, so an answer
@@ -122,6 +131,14 @@ impl Further {
     }
 }
 
+/// Side effects of finishing a profile read that [`Shell`] applies once
+/// [`ProfilePage`] is no longer borrowed.
+struct ProfileReadEffect {
+    account: Option<Profile>,
+    asked_engine: bool,
+    announce: Option<String>,
+}
+
 /// A profile while the way back holds it: what was kept of it, then what
 /// was read, and each tab shown.
 pub(crate) struct ProfilePage {
@@ -163,13 +180,455 @@ pub(crate) struct ProfilePage {
     /// Its scan stored, read again each time the page is shown: **nothing
     /// is sent for it** (`Backend::scan_kept`).
     pub scan: Option<Scan>,
+    backend: Arc<dyn Backend>,
+    shell: WeakEntity<Shell>,
 }
 
 impl ProfilePage {
+    pub(crate) fn new(
+        who: Named,
+        backend: Arc<dyn Backend>,
+        shell: WeakEntity<Shell>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let now = Instant::now();
+        Self {
+            who,
+            profile: None,
+            read_at: None,
+            failed: None,
+            tab: Tab::Posts,
+            tab_from: (Tab::Posts, now),
+            tabs: HashMap::new(),
+            further: HashMap::new(),
+            kept_tabs: HashMap::new(),
+            shown_since: now,
+            highlights_since: None,
+            scroll: ScrollHandle::new(),
+            card_scroll: ScrollHandle::new(),
+            highlights: ScrollHandle::new(),
+            picture_button: cx.focus_handle(),
+            options_button: cx.focus_handle(),
+            picture_drawn: Rc::default(),
+            options_drawn: Rc::default(),
+            picture_clip: Rc::default(),
+            scan: None,
+            backend,
+            shell,
+        }
+    }
+
+    /// Whether the profile or the tab shown of it is still being read.
+    pub(crate) fn is_loading(&self) -> bool {
+        (self.failed.is_none() && self.profile.as_ref().is_none_or(|profile| !profile.read))
+            || matches!(self.tabs.get(&self.tab), Some(TabRead::Reading))
+    }
+
+    /// Shows what was kept at once, and reads the profile now.
+    pub(crate) fn start_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.read_the_scan_kept(cx);
+        let pk = self.who.pk;
+        let kept = self.backend.profile_kept(self.who.clone());
+        let kept_tabs: Vec<_> = Tab::ALL
+            .into_iter()
+            .map(|tab| (tab, self.backend.tiles_kept(self.who.clone(), tab)))
+            .collect();
+        let reading = self.backend.profile(self.who.clone());
+        let shell = self.shell.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Some(kept)) = kept.await {
+                this.update(cx, |page, cx| {
+                    if page.profile.as_ref().is_none_or(|shown| !shown.read) {
+                        page.profile = Some(kept);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+            for (tab, kept) in kept_tabs {
+                let Ok(Some(kept)) = kept.await else {
+                    continue;
+                };
+                this.update(cx, |page, cx| {
+                    // The posts kept come in, unless the read came first.
+                    if page.tab == tab && !matches!(page.tabs.get(&tab), Some(TabRead::Read(_))) {
+                        page.shown_since = Instant::now();
+                    }
+                    page.kept_tabs.insert(tab, kept);
+                    cx.notify();
+                })
+                .ok();
+            }
+            let read = reading.await;
+            let effect = this
+                .update_in(cx, |page, window, cx| {
+                    page.profile_read(read.ok(), window, cx)
+                })
+                .ok();
+            shell
+                .update(cx, |shell, cx| {
+                    shell.engine_answered(cx);
+                    if let Some(effect) = effect {
+                        shell.apply_profile_read(pk, effect, cx);
+                    }
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    fn profile_read(
+        &mut self,
+        read: Option<Result<Profile, Unread>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ProfileReadEffect {
+        let mut effect = ProfileReadEffect {
+            account: None,
+            asked_engine: false,
+            announce: None,
+        };
+        match read {
+            Some(Ok(profile)) => {
+                effect.account = Some(profile.clone());
+                let visible = profile.visible == Some(true);
+                let ids = |profile: &Profile| -> Vec<String> {
+                    profile.highlights.iter().map(|h| h.id.clone()).collect()
+                };
+                let now = Instant::now();
+                if self
+                    .profile
+                    .as_ref()
+                    .is_none_or(|shown| ids(shown) != ids(&profile))
+                {
+                    self.highlights_since = Some(now);
+                }
+                self.profile = Some(profile);
+                self.read_at = Some(now);
+                self.failed = None;
+                if visible {
+                    effect.asked_engine = self.read_the_tab(self.tab, window, cx);
+                }
+            }
+            Some(Err(why)) => {
+                let said = super::super::screens::profile::unread_words(&why, Look::now(cx));
+                self.failed = Some(why);
+                effect.announce = Some(said);
+            }
+            None => self.failed = Some(Unread::Failed(String::new())),
+        }
+        cx.notify();
+        effect
+    }
+
+    /// Reads the first page of `tab`, once. Returns whether a read started.
+    fn read_the_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.tabs.contains_key(&tab) {
+            return false;
+        }
+        let who = self
+            .profile
+            .as_ref()
+            .map_or_else(|| self.who.clone(), |profile| profile.named.clone());
+        self.tabs.insert(tab, TabRead::Reading);
+        let reading = self.backend.tiles(who, tab);
+        let shell = self.shell.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            shell.update(cx, |shell, cx| shell.engine_answered(cx)).ok();
+            this.update(cx, |page, cx| {
+                let read = match read {
+                    Ok(Ok(tiles)) => TabRead::Read(tiles),
+                    Ok(Err(why)) => TabRead::Failed(why),
+                    Err(_) => TabRead::Failed(Unread::Failed(String::new())),
+                };
+                // What was kept is replaced in its place: only posts
+                // that were not shown come in.
+                let kept = page
+                    .kept_tabs
+                    .get(&tab)
+                    .is_some_and(|kept| !kept.tiles.is_empty());
+                if !kept {
+                    page.shown_since = Instant::now();
+                }
+                page.tabs.insert(tab, read);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        true
+    }
+
+    /// On a frame of the profile shown, from what the frame before
+    /// measured: asks for the tab's next page when `state::profile::reads_on`
+    /// says it is due, right after this frame. Sizes of something other
+    /// than what is drawn now ask for one more frame instead.
+    pub(crate) fn read_on_when_due(
+        &mut self,
+        due: ReadDue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = self.tab;
+        let visible = self
+            .profile
+            .as_ref()
+            .is_some_and(|profile| profile.visible == Some(true));
+        let Some(TabRead::Read(tiles)) = self.tabs.get(&tab) else {
+            return;
+        };
+        let next = tiles.next;
+        let further = self.further.entry(tab).or_default();
+        let fresh = further.measured == Some(due.measured);
+        if !fresh {
+            further.measured = Some(due.measured);
+            crate::ui::frames::ask(window);
+        }
+        let (scrolled, content, seen) = due.sizes;
+        let ready = profile::reads_on(&profile::ReadOn {
+            scrolled,
+            content,
+            seen,
+            measured: fresh && due.settled,
+            pending: further.reading.is_some(),
+            next: next.is_some(),
+            resting_until: further.resting_until,
+            now: snob_core::clock::now(),
+            failed: further.failed.is_some(),
+            looked_at: window.is_window_active(),
+            at_rest: due.at_rest,
+            held_back: due.held_back,
+            visible,
+        });
+        if let (true, Some(after)) = (ready, next) {
+            // Marked as on its way at once, so no other frame asks too.
+            let reading = Reading {
+                id: READS.fetch_add(1, Ordering::Relaxed),
+                stop: CancelToken::default(),
+            };
+            further.reading = Some(reading.clone());
+            cx.defer_in(window, move |page, window, cx| {
+                page.read_more(tab, after, reading, window, cx);
+            });
+        }
+    }
+
+    /// Reads the page of `tab` that `after` points at, until `asked.stop`.
+    /// **The engine sets the pace**: the page says that it reads, and until
+    /// when it rests when the engine says so.
+    fn read_more(
+        &mut self,
+        tab: Tab,
+        after: Cursor,
+        asked: Reading,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (id, listening) = (asked.id, asked.stop.clone());
+        if listening.is_canceled() {
+            // Stopped before it was asked: nothing is on its way.
+            if let Some(further) = self.further.get_mut(&tab)
+                && further.is_reading(id)
+            {
+                further.reading = None;
+            }
+            return;
+        }
+        let who = self
+            .profile
+            .as_ref()
+            .map_or_else(|| self.who.clone(), |profile| profile.named.clone());
+        tracing::debug!(?tab, "a profile's tab reads on");
+        let (resting, mut heard) = watch::channel(None);
+        let reading = self
+            .backend
+            .more_tiles(who, tab, after, resting, asked.stop.clone());
+        let shell = self.shell.clone();
+        shell.update(cx, |shell, cx| shell.engine_asked(cx)).ok();
+        cx.spawn_in(window, async move |this, cx| {
+            while heard.changed().await.is_ok() {
+                let until = *heard.borrow_and_update();
+                let told = this.update(cx, |page, cx| {
+                    if listening.is_canceled() {
+                        return;
+                    }
+                    let Some(further) = page.further.get_mut(&tab).filter(|f| f.is_reading(id))
+                    else {
+                        return;
+                    };
+                    further.resting_until = until;
+                    cx.notify();
+                    // The words change when the rest ends, the app resting
+                    // or not.
+                    let left = until.map_or(0, |until| {
+                        until.get().saturating_sub(snob_core::clock::now().get())
+                    });
+                    if let Ok(left @ 1..) = u64::try_from(left) {
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_secs(left))
+                                .await;
+                            this.update(cx, |_, cx| cx.notify()).ok();
+                        })
+                        .detach();
+                    }
+                });
+                if told.is_err() || listening.is_canceled() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let outcome = this
+                .update(cx, |page, cx| page.more_read(tab, &asked, read.ok(), cx))
+                .ok()
+                .flatten();
+            shell
+                .update_in(cx, |shell, window, cx| {
+                    shell.engine_answered(cx);
+                    if let Some((said, paused)) = outcome {
+                        shell.announce(said, cx);
+                        // The band says the pause the engine keeps, nothing sent.
+                        if paused {
+                            shell.read_the_pause(window, cx);
+                        }
+                    }
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    /// A page past a tab's first came, or did not: its posts go after the
+    /// others, or the page says it was not read and waits for a button.
+    /// **A page that came is shown though it was stopped**, as the engine
+    /// spent its cursor for it; one let go of (`Further::let_go`, a page
+    /// made again) is not. A page stopped that did not come says nothing:
+    /// its cursor was put back, and it is asked again when due.
+    fn more_read(
+        &mut self,
+        tab: Tab,
+        asked: &Reading,
+        read: Option<Result<Tiles, Unread>>,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, bool)> {
+        let further = self
+            .further
+            .get_mut(&tab)
+            .filter(|f| f.is_reading(asked.id))?;
+        let stopped = asked.stop.is_canceled();
+        further.reading = None;
+        further.resting_until = None;
+        let mut outcome = None;
+        match read {
+            Some(Ok(more)) => {
+                if let Some(TabRead::Read(tiles)) = self.tabs.get_mut(&tab) {
+                    further.came.push((tiles.tiles.len(), Instant::now()));
+                    tiles.tiles.extend(more.tiles);
+                    tiles.more = more.more;
+                    tiles.next = more.next;
+                }
+            }
+            Some(Err(_)) | None if stopped => {}
+            Some(Err(why)) => {
+                let paused = matches!(why, Unread::Paused(_));
+                let look = Look::now(cx).clone();
+                let said = match &why {
+                    Unread::Failed(_) => look.tr("profile-more-failed"),
+                    other => super::super::screens::profile::unread_words(other, &look),
+                };
+                further.failed = Some(why);
+                outcome = Some((said, paused));
+            }
+            None => further.failed = Some(Unread::Failed(String::new())),
+        }
+        cx.notify();
+        outcome
+    }
+
+    /// The button under a page that could not be read: the same page is
+    /// asked for again, from where it was, once it is due.
+    pub(crate) fn read_more_again(&mut self, held_back: bool, cx: &mut Context<Self>) {
+        tracing::info!(action = "read_more_posts_again", "action");
+        // In a pause or with no network the failure stays, and its button
+        // waits.
+        if held_back {
+            return;
+        }
+        if let Some(further) = self.further.get_mut(&self.tab) {
+            further.failed = None;
+        }
+        cx.notify();
+    }
+
+    /// To tab `tab` of this profile. Returns whether a tab read started.
+    pub(crate) fn choose_tab(
+        &mut self,
+        tab: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.tab == tab {
+            return false;
+        }
+        tracing::info!(action = "choose_profile_tab", "action");
+        if let Some(left) = self.further.get_mut(&self.tab) {
+            left.stop();
+        }
+        self.tab_from = (self.tab, Instant::now());
+        self.tab = tab;
+        self.shown_since = Instant::now();
+        let visible = self
+            .profile
+            .as_ref()
+            .is_some_and(|profile| profile.visible == Some(true));
+        let asked = if visible {
+            self.read_the_tab(tab, window, cx)
+        } else {
+            false
+        };
+        cx.notify();
+        asked
+    }
+
+    /// Reads the profile's scan stored: **nothing is sent**.
+    pub(crate) fn read_the_scan_kept(&mut self, cx: &mut Context<Self>) {
+        let reading = self.backend.scan_kept(self.who.clone());
+        cx.spawn(async move |this, cx| {
+            let Ok(kept) = reading.await else {
+                return;
+            };
+            this.update(cx, |page, cx| {
+                if page.scan != kept {
+                    page.scan = kept;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Stops every page on its way: what leaving the page does.
-    fn stop_reading_on(&mut self) {
+    pub(crate) fn stop_reading_on(&mut self) {
         for further in self.further.values_mut() {
             further.stop();
+        }
+    }
+
+    /// Stops every page on its way and lets go of where it reads on:
+    /// **a cursor is the account's that it was handed to**.
+    pub(crate) fn forget_reading_on(&mut self) {
+        for further in self.further.values_mut() {
+            further.let_go();
+        }
+        for read in self.tabs.values_mut() {
+            if let TabRead::Read(tiles) = read {
+                tiles.next = None;
+            }
         }
     }
 }
@@ -1102,7 +1561,8 @@ pub(crate) struct AboutAccount {
 /// Everything the pages hold, apart from the rest of the shell.
 #[derive(Default)]
 pub(crate) struct Pages {
-    pub profiles: HashMap<Pk, ProfilePage>,
+    pub profiles: HashMap<Pk, Entity<ProfilePage>>,
+    _profile_obs: HashMap<Pk, Subscription>,
     pub lists: HashMap<(Pk, Side), Entity<PeopleList>>,
     pub viewer: Option<PictureViewer>,
     pub leaving: Option<LeavingPicture>,
@@ -1196,11 +1656,14 @@ impl Shell {
         self.pages.profiles.retain(|pk, page| {
             // A page held but not shown reads no further: its cursor stays.
             if !matches!(&self.shown, Screen::Profile(who) if who.pk == *pk) {
-                page.stop_reading_on();
+                page.update(cx, |page, _| page.stop_reading_on());
             }
             held.iter()
                 .any(|screen| matches!(screen, Screen::Profile(who) if who.pk == *pk))
         });
+        self.pages
+            ._profile_obs
+            .retain(|pk, _| self.pages.profiles.contains_key(pk));
         let mut left = Vec::new();
         self.pages.lists.retain(|(pk, side), list| {
             let kept = held.iter().any(|screen| {
@@ -1228,8 +1691,7 @@ impl Shell {
         }
         let consented = self.pages.consented.take();
         // A scan's question is the profile's it was asked on.
-        self.scans.asking = None;
-        self.scans.counting = None;
+        self.scans.update(cx, |scans, cx| scans.clear_question(cx));
         self.pages.popup = None;
         self.pages.viewer = None;
         self.pages.leaving = None;
@@ -1243,7 +1705,9 @@ impl Shell {
             // meanwhile changes, and which job goes, which another front
             // may have started.
             Screen::Profile(who) => {
-                self.read_the_scan_kept(who, cx);
+                if let Some(page) = self.pages.profiles.get(&who.pk) {
+                    page.update(cx, |page, cx| page.read_the_scan_kept(cx));
+                }
                 self.find_the_scan(window, cx);
             }
             Screen::Scan { owner, set } => self.show_the_results(owner, set, cx),
@@ -1256,7 +1720,7 @@ impl Shell {
                 // **Another account's list is read only right after its
                 // yes**: shown again any other way, it shows what is kept.
                 // **Nor a list a job reads now**: it shows what is stored.
-                let claimed = self.claims(owner.pk, side);
+                let claimed = self.claims(owner.pk, side, cx);
                 let may_read = !claimed
                     && (consented == Some((owner.pk, side))
                         || self
@@ -1309,10 +1773,9 @@ impl Shell {
     /// Whether the band says the profile shown is loading: while it, or the
     /// tab shown of it, is being read.
     pub(crate) fn tell_the_band_about_the_page(&mut self, cx: &mut Context<Self>) {
-        let loading = self.profile_page().is_some_and(|page| {
-            (page.failed.is_none() && page.profile.as_ref().is_none_or(|profile| !profile.read))
-                || matches!(page.tabs.get(&page.tab), Some(TabRead::Reading))
-        });
+        let loading = self
+            .profile_page()
+            .is_some_and(|page| page.read(cx).is_loading());
         match (loading, self.band.holds(&Status::Loading)) {
             (true, false) => self.say(Status::Loading, cx),
             (false, true) => self.quiet(|band| band.clear_kind(&Status::Loading), cx),
@@ -1322,246 +1785,52 @@ impl Shell {
 
     /// Shows what was kept of `who` at once, and reads it now.
     fn read_the_profile(&mut self, who: Named, window: &mut Window, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        self.pages.profiles.insert(
-            who.pk,
-            ProfilePage {
-                who: who.clone(),
-                profile: None,
-                read_at: None,
-                failed: None,
-                tab: Tab::Posts,
-                tab_from: (Tab::Posts, now),
-                tabs: HashMap::new(),
-                further: HashMap::new(),
-                kept_tabs: HashMap::new(),
-                shown_since: now,
-                highlights_since: None,
-                scroll: ScrollHandle::new(),
-                card_scroll: ScrollHandle::new(),
-                highlights: ScrollHandle::new(),
-                picture_button: cx.focus_handle(),
-                options_button: cx.focus_handle(),
-                picture_drawn: Rc::default(),
-                options_drawn: Rc::default(),
-                picture_clip: Rc::default(),
-                scan: None,
-            },
-        );
-        self.read_the_scan_kept(who.clone(), cx);
         let pk = who.pk;
-        let kept = self.backend.profile_kept(who.clone());
-        let kept_tabs: Vec<_> = Tab::ALL
-            .into_iter()
-            .map(|tab| (tab, self.backend.tiles_kept(who.clone(), tab)))
-            .collect();
-        let reading = self.backend.profile(who);
+        let backend = Arc::clone(&self.backend);
+        let shell = cx.entity().downgrade();
+        let page = cx.new(|cx| ProfilePage::new(who, backend, shell, cx));
+        let obs = cx.observe(&page, |shell, page, cx| {
+            if shell
+                .profile_page()
+                .is_some_and(|shown| shown.entity_id() == page.entity_id())
+            {
+                shell.tell_the_band_about_the_page(cx);
+            }
+            cx.notify();
+        });
+        self.pages.profiles.insert(pk, page.clone());
+        self.pages._profile_obs.insert(pk, obs);
+        page.update(cx, |page, cx| page.start_reading(window, cx));
         self.engine_asked(cx);
         self.tell_the_band_about_the_page(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Some(kept)) = kept.await {
-                this.update(cx, |this, cx| {
-                    if let Some(page) = this.pages.profiles.get_mut(&pk)
-                        && page.profile.as_ref().is_none_or(|shown| !shown.read)
-                    {
-                        page.profile = Some(kept);
-                        cx.notify();
-                    }
-                })
-                .ok();
-            }
-            for (tab, kept) in kept_tabs {
-                let Ok(Some(kept)) = kept.await else {
-                    continue;
-                };
-                this.update(cx, |this, cx| {
-                    if let Some(page) = this.pages.profiles.get_mut(&pk) {
-                        // The posts kept come in, unless the read came first.
-                        if page.tab == tab && !matches!(page.tabs.get(&tab), Some(TabRead::Read(_)))
-                        {
-                            page.shown_since = Instant::now();
-                        }
-                        page.kept_tabs.insert(tab, kept);
-                        cx.notify();
-                    }
-                })
-                .ok();
-            }
-            let read = reading.await;
-            this.update_in(cx, |this, window, cx| {
-                this.engine_answered(cx);
-                this.profile_read(pk, read.ok(), window, cx);
-            })
-            .ok();
-        })
-        .detach();
     }
 
-    fn profile_read(
-        &mut self,
-        pk: Pk,
-        read: Option<Result<Profile, Unread>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(page) = self.pages.profiles.get_mut(&pk) else {
-            return;
-        };
-        match read {
-            Some(Ok(profile)) => {
-                // An account's own page read now is what its menu shows too.
-                if let Some(account) = self.accounts.iter_mut().find(|a| a.named.pk == pk) {
-                    account.full_name = profile.full_name.clone().or(account.full_name.take());
-                    account.biography = profile.biography.clone().or(account.biography.take());
-                    if account.picture.is_none() {
-                        account.picture = profile.picture.clone();
-                    }
-                }
-                let visible = profile.visible == Some(true);
-                let ids = |profile: &Profile| -> Vec<String> {
-                    profile.highlights.iter().map(|h| h.id.clone()).collect()
-                };
-                let now = Instant::now();
-                if page
-                    .profile
-                    .as_ref()
-                    .is_none_or(|shown| ids(shown) != ids(&profile))
-                {
-                    page.highlights_since = Some(now);
-                }
-                page.profile = Some(profile);
-                page.read_at = Some(now);
-                page.failed = None;
-                if visible {
-                    let tab = page.tab;
-                    self.read_the_tab(pk, tab, window, cx);
-                }
+    fn apply_profile_read(&mut self, pk: Pk, effect: ProfileReadEffect, cx: &mut Context<Self>) {
+        // An account's own page read now is what its menu shows too.
+        if let Some(profile) = effect.account
+            && let Some(account) = self.accounts.iter_mut().find(|a| a.named.pk == pk)
+        {
+            account.full_name = profile.full_name.clone().or(account.full_name.take());
+            account.biography = profile.biography.clone().or(account.biography.take());
+            if account.picture.is_none() {
+                account.picture = profile.picture.clone();
             }
-            Some(Err(why)) => {
-                let said = super::super::screens::profile::unread_words(&why, Look::now(cx));
-                page.failed = Some(why);
-                self.announce(said, cx);
-            }
-            None => page.failed = Some(Unread::Failed(String::new())),
+        }
+        if effect.asked_engine {
+            self.engine_asked(cx);
+        }
+        if let Some(said) = effect.announce {
+            self.announce(said, cx);
         }
         self.tell_the_band_about_the_page(cx);
         cx.notify();
     }
 
-    /// Reads the first page of `tab` of the profile `pk`, once.
-    fn read_the_tab(&mut self, pk: Pk, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = self.pages.profiles.get_mut(&pk) else {
-            return;
-        };
-        if page.tabs.contains_key(&tab) {
-            return;
-        }
-        let who = page
-            .profile
-            .as_ref()
-            .map_or_else(|| page.who.clone(), |profile| profile.named.clone());
-        page.tabs.insert(tab, TabRead::Reading);
-        let reading = self.backend.tiles(who, tab);
-        self.engine_asked(cx);
-        self.tell_the_band_about_the_page(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let read = reading.await;
-            this.update(cx, |this, cx| {
-                this.engine_answered(cx);
-                if let Some(page) = this.pages.profiles.get_mut(&pk) {
-                    let read = match read {
-                        Ok(Ok(tiles)) => TabRead::Read(tiles),
-                        Ok(Err(why)) => TabRead::Failed(why),
-                        Err(_) => TabRead::Failed(Unread::Failed(String::new())),
-                    };
-                    // What was kept is replaced in its place: only posts
-                    // that were not shown come in.
-                    let kept = page
-                        .kept_tabs
-                        .get(&tab)
-                        .is_some_and(|kept| !kept.tiles.is_empty());
-                    if !kept {
-                        page.shown_since = Instant::now();
-                    }
-                    page.tabs.insert(tab, read);
-                    this.tell_the_band_about_the_page(cx);
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// The profile page shown, when one is.
-    pub(crate) fn profile_page(&self) -> Option<&ProfilePage> {
+    pub(crate) fn profile_page(&self) -> Option<Entity<ProfilePage>> {
         match &self.shown {
-            Screen::Profile(who) => self.pages.profiles.get(&who.pk),
+            Screen::Profile(who) => self.pages.profiles.get(&who.pk).cloned(),
             _ => None,
-        }
-    }
-
-    /// On a frame of the profile shown, from what the frame before
-    /// measured: asks for the tab's next page when `state::profile::reads_on`
-    /// says it is due, right after this frame. Sizes of something other
-    /// than what is drawn now ask for one more frame instead.
-    pub(crate) fn read_on_when_due(
-        &mut self,
-        sizes: (f32, f32, f32),
-        measured: Measured,
-        settled: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let held_back = self.reads_held_back();
-        let at_rest = self.is_resting();
-        let Screen::Profile(who) = &self.shown else {
-            return;
-        };
-        let Some(page) = self.pages.profiles.get_mut(&who.pk) else {
-            return;
-        };
-        let (pk, tab) = (who.pk, page.tab);
-        let visible = page
-            .profile
-            .as_ref()
-            .is_some_and(|profile| profile.visible == Some(true));
-        let Some(TabRead::Read(tiles)) = page.tabs.get(&tab) else {
-            return;
-        };
-        let next = tiles.next;
-        let further = page.further.entry(tab).or_default();
-        let fresh = further.measured == Some(measured);
-        if !fresh {
-            further.measured = Some(measured);
-            crate::ui::frames::ask(window);
-        }
-        let (scrolled, content, seen) = sizes;
-        let due = profile::reads_on(&profile::ReadOn {
-            scrolled,
-            content,
-            seen,
-            measured: fresh && settled,
-            pending: further.reading.is_some(),
-            next: next.is_some(),
-            resting_until: further.resting_until,
-            now: snob_core::clock::now(),
-            failed: further.failed.is_some(),
-            looked_at: window.is_window_active(),
-            at_rest,
-            held_back,
-            visible,
-        });
-        if let (true, Some(after)) = (due, next) {
-            // Marked as on its way at once, so no other frame asks too.
-            let reading = Reading {
-                id: READS.fetch_add(1, Ordering::Relaxed),
-                stop: CancelToken::default(),
-            };
-            further.reading = Some(reading.clone());
-            cx.defer_in(window, move |this, window, cx| {
-                this.read_more(pk, tab, after, reading, window, cx);
-            });
         }
     }
 
@@ -1574,210 +1843,12 @@ impl Shell {
             })
     }
 
-    /// Reads the page of `tab` of the profile `pk` that `after` points at,
-    /// until `stop`. **The engine sets the pace**: the page says that it
-    /// reads, and until when it rests when the engine says so.
-    fn read_more(
-        &mut self,
-        pk: Pk,
-        tab: Tab,
-        after: Cursor,
-        asked: Reading,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (id, listening) = (asked.id, asked.stop.clone());
-        if listening.is_canceled() {
-            // Stopped before it was asked: nothing is on its way.
-            if let Some(further) = self.further_of(pk, tab)
-                && further.is_reading(id)
-            {
-                further.reading = None;
-            }
-            return;
-        }
-        let Some(page) = self.pages.profiles.get(&pk) else {
-            return;
-        };
-        let who = page
-            .profile
-            .as_ref()
-            .map_or_else(|| page.who.clone(), |profile| profile.named.clone());
-        tracing::debug!(?tab, "a profile's tab reads on");
-        let (resting, mut heard) = watch::channel(None);
-        let reading = self
-            .backend
-            .more_tiles(who, tab, after, resting, asked.stop.clone());
-        self.engine_asked(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            while heard.changed().await.is_ok() {
-                let until = *heard.borrow_and_update();
-                let told = this.update(cx, |this, cx| {
-                    if listening.is_canceled() {
-                        return;
-                    }
-                    let Some(further) = this.further_of(pk, tab).filter(|f| f.is_reading(id))
-                    else {
-                        return;
-                    };
-                    further.resting_until = until;
-                    cx.notify();
-                    // The words change when the rest ends, the app resting
-                    // or not.
-                    let left = until.map_or(0, |until| {
-                        until.get().saturating_sub(snob_core::clock::now().get())
-                    });
-                    if let Ok(left @ 1..) = u64::try_from(left) {
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor()
-                                .timer(Duration::from_secs(left))
-                                .await;
-                            this.update(cx, |_, cx| cx.notify()).ok();
-                        })
-                        .detach();
-                    }
-                });
-                if told.is_err() || listening.is_canceled() {
-                    return;
-                }
-            }
-        })
-        .detach();
-        cx.spawn_in(window, async move |this, cx| {
-            let read = reading.await;
-            this.update_in(cx, |this, window, cx| {
-                this.engine_answered(cx);
-                this.more_read(pk, tab, &asked, read.ok(), window, cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn further_of(&mut self, pk: Pk, tab: Tab) -> Option<&mut Further> {
-        self.pages.profiles.get_mut(&pk)?.further.get_mut(&tab)
-    }
-
-    /// A page past a tab's first came, or did not: its posts go after the
-    /// others, or the page says it was not read and waits for a button.
-    /// **A page that came is shown though it was stopped**, as the engine
-    /// spent its cursor for it; one let go of (`Further::let_go`, a page
-    /// made again) is not. A page stopped that did not come says nothing:
-    /// its cursor was put back, and it is asked again when due.
-    fn more_read(
-        &mut self,
-        pk: Pk,
-        tab: Tab,
-        asked: &Reading,
-        read: Option<Result<Tiles, Unread>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(page) = self.pages.profiles.get_mut(&pk) else {
-            return;
-        };
-        let Some(further) = page
-            .further
-            .get_mut(&tab)
-            .filter(|f| f.is_reading(asked.id))
-        else {
-            return;
-        };
-        let stopped = asked.stop.is_canceled();
-        further.reading = None;
-        further.resting_until = None;
-        match read {
-            Some(Ok(more)) => {
-                if let Some(TabRead::Read(tiles)) = page.tabs.get_mut(&tab) {
-                    further.came.push((tiles.tiles.len(), Instant::now()));
-                    tiles.tiles.extend(more.tiles);
-                    tiles.more = more.more;
-                    tiles.next = more.next;
-                }
-            }
-            Some(Err(_)) | None if stopped => {}
-            Some(Err(why)) => {
-                let paused = matches!(why, Unread::Paused(_));
-                let look = Look::now(cx).clone();
-                let said = match &why {
-                    Unread::Failed(_) => look.tr("profile-more-failed"),
-                    other => super::super::screens::profile::unread_words(other, &look),
-                };
-                further.failed = Some(why);
-                self.announce(said, cx);
-                // The band says the pause the engine keeps, nothing sent.
-                if paused {
-                    self.read_the_pause(window, cx);
-                }
-            }
-            None => further.failed = Some(Unread::Failed(String::new())),
-        }
-        cx.notify();
-    }
-
-    /// The button under a page that could not be read: the same page is
-    /// asked for again, from where it was, once it is due.
-    pub(crate) fn read_more_again(&mut self, cx: &mut Context<Self>) {
-        let Screen::Profile(who) = &self.shown else {
-            return;
-        };
-        let (pk, Some(tab)) = (who.pk, self.profile_page().map(|page| page.tab)) else {
-            return;
-        };
-        tracing::info!(action = "read_more_posts_again", "action");
-        // In a pause or with no network the failure stays, and its button
-        // waits.
-        if self.reads_held_back() {
-            return;
-        }
-        if let Some(further) = self.further_of(pk, tab) {
-            further.failed = None;
-        }
-        cx.notify();
-    }
-
     /// Stops every profile's pages on their way and lets go of where they
     /// read on: **a cursor is the account's that it was handed to**.
-    pub(crate) fn forget_reading_on(&mut self) {
-        for page in self.pages.profiles.values_mut() {
-            for further in page.further.values_mut() {
-                further.let_go();
-            }
-            for read in page.tabs.values_mut() {
-                if let TabRead::Read(tiles) = read {
-                    tiles.next = None;
-                }
-            }
+    pub(crate) fn forget_reading_on(&mut self, cx: &mut App) {
+        for page in self.pages.profiles.values() {
+            page.update(cx, |page, _| page.forget_reading_on());
         }
-    }
-
-    /// To tab `tab` of the profile shown.
-    pub(crate) fn choose_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
-        let Screen::Profile(who) = self.shown.clone() else {
-            return;
-        };
-        let Some(page) = self.pages.profiles.get_mut(&who.pk) else {
-            return;
-        };
-        if page.tab == tab {
-            return;
-        }
-        tracing::info!(action = "choose_profile_tab", "action");
-        if let Some(left) = page.further.get_mut(&page.tab) {
-            left.stop();
-        }
-        page.tab_from = (page.tab, Instant::now());
-        page.tab = tab;
-        page.shown_since = Instant::now();
-        let visible = page
-            .profile
-            .as_ref()
-            .is_some_and(|profile| profile.visible == Some(true));
-        if visible {
-            self.read_the_tab(who.pk, tab, window, cx);
-        }
-        self.tell_the_band_about_the_page(cx);
-        cx.notify();
     }
 
     /// Shows the posts as a grid or as a list.
@@ -1808,7 +1879,10 @@ impl Shell {
     /// A click on the picture of the profile shown: the picture large, or,
     /// with a story up, the choice of which.
     pub(crate) fn click_the_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(profile) = self.profile_page().and_then(|page| page.profile.clone()) else {
+        let Some(profile) = self
+            .profile_page()
+            .and_then(|page| page.read(cx).profile.clone())
+        else {
             return;
         };
         match profile::picture_click(profile.story_up) {
@@ -1849,6 +1923,7 @@ impl Shell {
             return;
         };
         if let Some(page) = self.profile_page() {
+            let page = page.read(cx);
             let back = match popup.kind {
                 PopupKind::Picture => page.picture_button.clone(),
                 PopupKind::Options => page.options_button.clone(),
@@ -1875,7 +1950,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(profile) = self.profile_page().and_then(|page| page.profile.clone()) else {
+        let Some(profile) = self
+            .profile_page()
+            .and_then(|page| page.read(cx).profile.clone())
+        else {
             return;
         };
         let username = profile.named.username.clone().unwrap_or_default();
@@ -1901,7 +1979,10 @@ impl Shell {
     /// as any link would: **nothing else, and nothing is read from it**. A
     /// name that cannot be a username opens nothing.
     pub(crate) fn open_in_the_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(profile) = self.profile_page().and_then(|page| page.profile.clone()) else {
+        let Some(profile) = self
+            .profile_page()
+            .and_then(|page| page.read(cx).profile.clone())
+        else {
             return;
         };
         self.close_the_popup(window, cx);
@@ -1923,7 +2004,10 @@ impl Shell {
     /// "About this account" over the profile shown, focus on its button
     /// that closes it. **Nothing is read for it.**
     pub(crate) fn open_about_the_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(profile) = self.profile_page().and_then(|page| page.profile.clone()) else {
+        let Some(profile) = self
+            .profile_page()
+            .and_then(|page| page.read(cx).profile.clone())
+        else {
             return;
         };
         tracing::info!(action = "open_about_account", "action");
@@ -1946,7 +2030,8 @@ impl Shell {
     pub(crate) fn close_about_the_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pages.about.take().is_some() {
             if let Some(page) = self.profile_page() {
-                window.focus(&page.options_button, cx);
+                let focus = page.read(cx).options_button.clone();
+                window.focus(&focus, cx);
             }
             cx.notify();
         }
@@ -1959,13 +2044,19 @@ impl Shell {
         let Some(page) = self.profile_page() else {
             return;
         };
-        let Some(profile) = page.profile.clone() else {
-            return;
+        let (profile, back_to, on_the_page, clip) = {
+            let page = page.read(cx);
+            let Some(profile) = page.profile.clone() else {
+                return;
+            };
+            (
+                profile,
+                Some(page.picture_button.clone()),
+                page.picture_drawn.clone(),
+                page.picture_clip.clone(),
+            )
         };
         tracing::info!(action = "open_profile_picture", "action");
-        let back_to = Some(page.picture_button.clone());
-        let on_the_page = page.picture_drawn.clone();
-        let clip = page.picture_clip.clone();
         self.pages.popup = None;
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -2261,7 +2352,12 @@ impl Shell {
     /// One of the profile's lists: at once for the account's own, and
     /// **another's only after the question is answered yes**.
     pub(crate) fn open_a_list(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(profile) = self.profile_page().and_then(|page| page.profile.clone()) else {
+        let Some((profile, scanned)) = self.profile_page().and_then(|page| {
+            let page = page.read(cx);
+            let profile = page.profile.clone()?;
+            let scanned = crate::state::scan::crossings_shown(page.scan.as_ref());
+            Some((profile, scanned))
+        }) else {
             return;
         };
         let Some(viewer) = self.active().map(|account| account.named.pk) else {
@@ -2272,9 +2368,6 @@ impl Shell {
         }
         // **After a scan of one moment, its counters open its sets**, read
         // from what is stored: nothing is sent, nothing is asked.
-        let scanned = self
-            .profile_page()
-            .is_some_and(|page| crate::state::scan::crossings_shown(page.scan.as_ref()));
         if scanned {
             let set = match side {
                 Side::Followers => ScanSet::Followers,
@@ -2377,7 +2470,7 @@ impl Shell {
                 // Shown again meanwhile, it may already be read.
                 let unread = list.read(cx).read_id == 0;
                 // A job found reading it since it opened keeps it unread.
-                let claimed = this.claims(pk, side);
+                let claimed = this.claims(pk, side, cx);
                 if claimed {
                     list.update(cx, |list, cx| {
                         list.claimed = true;
@@ -2526,27 +2619,6 @@ impl Shell {
         }
     }
 
-    /// Reads `who`'s scan stored for its profile page: **nothing is sent**.
-    pub(super) fn read_the_scan_kept(&mut self, who: Named, cx: &mut Context<Self>) {
-        let pk = who.pk;
-        let reading = self.backend.scan_kept(who);
-        cx.spawn(async move |this, cx| {
-            let Ok(kept) = reading.await else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                if let Some(page) = this.pages.profiles.get_mut(&pk)
-                    && page.scan != kept
-                {
-                    page.scan = kept;
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// The results of `owner`'s scan shown on `set`: those the way back
     /// holds, or kept in memory, or new; read again from what is stored
     /// each time, **nothing sent**.
@@ -2671,8 +2743,9 @@ impl Shell {
             self.close_the_picture(window, cx);
         } else if self.pages.about.is_some() {
             self.close_about_the_account(window, cx);
-        } else if self.scans.asking.is_some() {
-            self.keep_from_scanning(window, cx);
+        } else if self.scans.read(cx).asking.is_some() {
+            self.scans
+                .update(cx, |scans, cx| scans.keep_from_scanning(window, cx));
         } else if self.pages.asking.is_some() {
             self.keep_the_list_closed(window, cx);
         } else if self.pages.popup.is_some() {
@@ -2690,7 +2763,7 @@ impl Shell {
     pub(super) fn a_page_overlay_is_open(&self, cx: &App) -> bool {
         self.pages.viewer.is_some()
             || self.pages.asking.is_some()
-            || self.scans.asking.is_some()
+            || self.scans.read(cx).asking.is_some()
             || self.pages.popup.is_some()
             || self.pages.about.is_some()
             || self.people_list().is_some_and(|list| {

@@ -15,7 +15,7 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    AnyElement, Bounds, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
     MouseDownEvent, ObjectFit, Pixels, Role, ScrollDelta, ScrollEvent, Toggled, TouchPhase,
     Transformation, Window, deferred, div, img, px, radians, relative, svg,
 };
@@ -31,7 +31,7 @@ use crate::ui::assets;
 use crate::ui::frame::clock;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, icon};
-use crate::ui::shell::{Phase, Shell, eased};
+use crate::ui::shell::{Phase, ReelsPage, Shell, eased};
 
 /// Priority for deferred floating share menu above overlays backdrop.
 const SHARE_MENU_PRIORITY: usize = 10;
@@ -53,14 +53,29 @@ pub fn render(
     let palette = look.palette;
     let title_text = look.tr("reels-title");
 
+    let Some(page_entity) = shell.reels.clone() else {
+        return div()
+            .id("reels-viewer")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(title_text.clone())
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child(parts::title(&shell.title, title_text, &look))
+            .into_any_element();
+    };
+
     // Measure available stage area in whole even physical pixels.
     let scale = window.scale_factor();
     let vp = window.viewport_size();
     let panel_w = shell.panel_width(window, cx);
-    let comments_open = shell
-        .reels
-        .as_ref()
-        .is_some_and(|p| p.state.comments.open && matches!(p.state.phase, ReelsPhase::Showing(_)));
+    let comments_open = {
+        let page = page_entity.read(cx);
+        page.state.comments.open && matches!(page.state.phase, ReelsPhase::Showing(_))
+    };
     let comments_w = if comments_open {
         (panel_w * 0.42)
             .clamp(280.0, 360.0)
@@ -82,78 +97,102 @@ pub fn render(
         (stage_w * scale).round().max(2.0) as u32,
         (stage_h * scale).round().max(2.0) as u32,
     ));
-    shell.reels_column_measured((col_w_phys, col_h_phys), window, cx);
+    page_entity.update(cx, |page, cx| {
+        page.column_measured((col_w_phys, col_h_phys), window, cx);
+    });
     let col_w = col_w_phys as f32 / scale;
     let col_h = col_h_phys as f32 / scale;
 
-    let viewer_label = shell
-        .reels_current_announcement(cx)
+    let viewer_label = page_entity
+        .read(cx)
+        .current_announcement(cx)
         .unwrap_or_else(|| title_text.clone());
 
-    let Some(page) = &shell.reels else {
-        return div()
-            .id("reels-viewer")
-            .test_support()
-            .role(Role::Group)
-            .aria_label(title_text.clone())
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .child(parts::title(&shell.title, title_text, &look))
-            .into_any_element();
+    let fixed_now = crate::ui::now::is_fixed(cx);
+    let (
+        focus,
+        like_focus,
+        comments_focus,
+        share_focus,
+        share_drawn,
+        share_menu_focus,
+        share_menu_since,
+        screen_phase,
+        muted,
+        paused,
+        can_prev,
+        can_next,
+        can_like,
+        share_open,
+        share_no_downloads,
+        saving,
+        progress,
+        current,
+        liked,
+        like_count,
+        comment_count,
+        frame,
+    ) = {
+        let page = page_entity.read(cx);
+        let current = page.state.current().cloned();
+        let comment_count = if page.state.comments.reel == current.as_ref().map(|i| i.id) {
+            page.state
+                .comments
+                .count
+                .or_else(|| current.as_ref().and_then(|i| i.comment_count))
+        } else {
+            current.as_ref().and_then(|i| i.comment_count)
+        };
+        let liked = current
+            .as_ref()
+            .is_some_and(|item| page.state.is_liked(item.id));
+        let like_count = current
+            .as_ref()
+            .and_then(|item| page.state.displayed_like_count(item));
+        let frame = page
+            .frame
+            .clone()
+            .filter(|_| page.frame_reel == page.state.current_id());
+        let progress = if fixed_now {
+            0.0
+        } else {
+            page.state.progress()
+        };
+        (
+            page.focus.clone(),
+            page.like_button.clone(),
+            page.comments_button.clone(),
+            page.share_button.clone(),
+            Rc::clone(&page.share_drawn),
+            page.share_menu_focus.clone(),
+            page.share_menu_since,
+            page.state.phase.clone(),
+            page.state.muted,
+            page.state.paused,
+            page.state.can_previous(),
+            page.state.can_next(),
+            page.state.can_like(),
+            page.state.share_open,
+            page.state.share_no_downloads,
+            page.state.saving,
+            progress,
+            current,
+            liked,
+            like_count,
+            comment_count,
+            frame,
+        )
     };
-
-    let focus = page.focus.clone();
-    let like_focus = page.like_button.clone();
-    let comments_focus = page.comments_button.clone();
-    let share_focus = page.share_button.clone();
-    let share_drawn = Rc::clone(&page.share_drawn);
-    let share_menu_focus = page.share_menu_focus.clone();
-    let share_menu_since = page.share_menu_since;
-    let screen_phase = page.state.phase.clone();
-    let muted = page.state.muted;
-    let paused = page.state.paused;
-    let can_prev = page.state.can_previous();
-    let can_next = page.state.can_next();
-    let can_like = page.state.can_like();
-    let share_open = page.state.share_open;
-    let share_no_downloads = page.state.share_no_downloads;
-    let saving = page.state.saving;
-    let progress = if crate::ui::now::is_fixed(cx) {
-        0.0
-    } else {
-        page.state.progress()
-    };
-    let current = page.state.current().cloned();
-    let liked = current
-        .as_ref()
-        .is_some_and(|item| page.state.is_liked(item.id));
-    let like_count = current
-        .as_ref()
-        .and_then(|item| page.state.displayed_like_count(item));
-    let comment_count = if page.state.comments.reel == current.as_ref().map(|i| i.id) {
-        page.state
-            .comments
-            .count
-            .or_else(|| current.as_ref().and_then(|i| i.comment_count))
-    } else {
-        current.as_ref().and_then(|i| i.comment_count)
-    };
-    let frame = page
-        .frame
-        .clone()
-        .filter(|_| page.frame_reel == page.state.current_id());
 
     let comments_panel = if comments_open {
-        reels_comments::render(shell, comments_w, col_h, &look, window, cx)
+        reels_comments::render(&page_entity, comments_w, col_h, &look, window, cx)
     } else {
         None
     };
 
     let share_popup = if share_open {
         Some(share_menu(
+            &page_entity,
             &share_drawn,
             &share_menu_focus,
             share_menu_since,
@@ -172,11 +211,12 @@ pub fn render(
         ReelsPhase::Failed { .. } => feed_failed(&look, cx),
         ReelsPhase::PausedUntil(until) => paused_until(until, &look, cx),
         ReelsPhase::NoSession => no_session(&look),
-        ReelsPhase::End => end_of_feed(&look, cx),
+        ReelsPhase::End => end_of_feed(&page_entity, &look),
         ReelsPhase::Checking | ReelsPhase::Loading => loading_stage(col_w, col_h, &look, window),
         ReelsPhase::Showing(reel_status) => {
             let show_edge_next = !matches!(reel_status, ReelStatus::Failed { .. });
             showing_stage(
+                &page_entity,
                 col_w,
                 col_h,
                 &reel_status,
@@ -206,6 +246,7 @@ pub fn render(
         }
     };
 
+    let title_focus = shell.title.clone();
     div()
         .id("reels-viewer")
         .test_support()
@@ -213,50 +254,57 @@ pub fn render(
         .aria_label(viewer_label)
         .key_context("SnobReels")
         .track_focus(&focus)
-        .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
-            // Bubble-phase handler on the viewer group: a focused Button inside
-            // handles Space/Enter first and stops propagation; held auto-repeat
-            // keys (`is_held`) move nothing; shortcuts with Ctrl/Cmd/Alt are
-            // left to window bindings.
-            let m = event.keystroke.modifiers;
-            if m.control || m.platform || m.alt {
-                return;
-            }
-            if let Some(action) = key_action(&event.keystroke.key, event.is_held) {
-                // Space only toggles play/pause when the viewer itself or the
-                // screen title holds focus; a focused Button handles Space alone.
-                if action == crate::state::reels::KeyAction::TogglePause {
-                    let viewer_or_title = shell.title.is_focused(window)
-                        || shell
-                            .reels
-                            .as_ref()
-                            .is_some_and(|p| p.focus.is_focused(window));
-                    if !viewer_or_title {
-                        return;
-                    }
+        .on_key_down({
+            let page = page_entity.clone();
+            move |event: &KeyDownEvent, window, cx| {
+                // Bubble-phase handler on the viewer group: a focused Button inside
+                // handles Space/Enter first and stops propagation; held auto-repeat
+                // keys (`is_held`) move nothing; shortcuts with Ctrl/Cmd/Alt are
+                // left to window bindings.
+                let m = event.keystroke.modifiers;
+                if m.control || m.platform || m.alt {
+                    return;
                 }
-                shell.reels_key(action, window, cx);
-                cx.stop_propagation();
-            } else if event.is_held && key_action(&event.keystroke.key, false).is_some() {
+                if let Some(action) = key_action(&event.keystroke.key, event.is_held) {
+                    let handled = page.update(cx, |page, cx| {
+                        // Space only toggles play/pause when the viewer itself or the
+                        // screen title holds focus; a focused Button handles Space alone.
+                        if action == crate::state::reels::KeyAction::TogglePause
+                            && !title_focus.is_focused(window)
+                            && !page.focus.is_focused(window)
+                        {
+                            return false;
+                        }
+                        page.key(action, window, cx);
+                        true
+                    });
+                    if handled {
+                        cx.stop_propagation();
+                    }
+                } else if event.is_held && key_action(&event.keystroke.key, false).is_some() {
+                    cx.stop_propagation();
+                }
+            }
+        })
+        .on_scroll({
+            let page = page_entity.clone();
+            move |event: &ScrollEvent, window, cx| {
+                let phase = match event.touch_phase {
+                    TouchPhase::Started => ScrollPhase::Started,
+                    TouchPhase::Moved => ScrollPhase::Moved,
+                    _ => ScrollPhase::Ended,
+                };
+                let delta = match event.delta {
+                    ScrollDelta::Lines(p) => WheelDelta::Lines(-p.y),
+                    ScrollDelta::Pixels(p) => WheelDelta::Pixels {
+                        delta: -f32::from(p.y),
+                        phase,
+                    },
+                };
+                page.update(cx, |page, cx| page.wheel(delta, window, cx));
                 cx.stop_propagation();
             }
-        }))
-        .on_scroll(cx.listener(|shell, event: &ScrollEvent, window, cx| {
-            let phase = match event.touch_phase {
-                TouchPhase::Started => ScrollPhase::Started,
-                TouchPhase::Moved => ScrollPhase::Moved,
-                _ => ScrollPhase::Ended,
-            };
-            let delta = match event.delta {
-                ScrollDelta::Lines(p) => WheelDelta::Lines(-p.y),
-                ScrollDelta::Pixels(p) => WheelDelta::Pixels {
-                    delta: -f32::from(p.y),
-                    phase,
-                },
-            };
-            shell.reels_wheel(delta, window, cx);
-            cx.stop_propagation();
-        }))
+        })
         .flex_1()
         .size_full()
         .flex()
@@ -306,6 +354,7 @@ pub fn render(
 
 #[allow(clippy::too_many_arguments)]
 fn showing_stage(
+    page_entity: &Entity<ReelsPage>,
     col_w: f32,
     col_h: f32,
     status: &ReelStatus,
@@ -413,11 +462,14 @@ fn showing_stage(
                                         true,
                                         look,
                                     )
-                                    .on_click(cx.listener(
-                                        |shell, _, window, cx| {
-                                            shell.reels_step(Step::Next, window, cx);
-                                        },
-                                    )),
+                                    .on_click({
+                                        let page = page_entity.clone();
+                                        move |_, window, cx| {
+                                            page.update(cx, |page, cx| {
+                                                page.step(Step::Next, window, cx);
+                                            });
+                                        }
+                                    }),
                                 )
                             }),
                     ),
@@ -430,15 +482,15 @@ fn showing_stage(
                         .size_full()
                         .rounded(px(shape::CARD_RADIUS))
                         .object_fit(ObjectFit::Contain)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|shell, event: &MouseDownEvent, window, cx| {
+                        .on_mouse_down(MouseButton::Left, {
+                            let page = page_entity.clone();
+                            move |event: &MouseDownEvent, window, cx| {
                                 // Single click toggles pause; double-click does nothing (E.3).
                                 if event.click_count == 1 {
-                                    shell.reels_toggle_pause(window, cx);
+                                    page.update(cx, |page, cx| page.toggle_pause(window, cx));
                                 }
-                            }),
-                        ),
+                            }
+                        }),
                 );
             } else {
                 video_box = video_box.child(parts::ring(28.0, look, window));
@@ -496,9 +548,12 @@ fn showing_stage(
                         .size(px(16.))
                         .text_color(color(VIDEO_INK)),
                 )
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.reels_toggle_mute(window, cx);
-                })),
+                .on_click({
+                    let page = page_entity.clone();
+                    move |_, window, cx| {
+                        page.update(cx, |page, cx| page.toggle_mute(window, cx));
+                    }
+                }),
         ),
     );
 
@@ -611,9 +666,12 @@ fn showing_stage(
     )
     .track_focus(&like_focus)
     .aria_toggled(if liked { Toggled::True } else { Toggled::False })
-    .on_click(cx.listener(|shell, _, window, cx| {
-        shell.reels_toggle_like(window, cx);
-    }));
+    .on_click({
+        let page = page_entity.clone();
+        move |_, window, cx| {
+            page.update(cx, |page, cx| page.toggle_like(window, cx));
+        }
+    });
 
     let comments_label = look.tr("reels-comments-button");
     let comments_btn = round_control(
@@ -627,9 +685,12 @@ fn showing_stage(
     )
     .track_focus(&comments_focus)
     .aria_expanded(comments_open)
-    .on_click(cx.listener(|shell, _, window, cx| {
-        shell.reels_toggle_comments(window, cx);
-    }));
+    .on_click({
+        let page = page_entity.clone();
+        move |_, window, cx| {
+            page.update(cx, |page, cx| page.toggle_comments(window, cx));
+        }
+    });
 
     let share_label = look.tr("reels-share");
     let share_btn = round_control(
@@ -643,9 +704,12 @@ fn showing_stage(
     )
     .track_focus(&share_focus)
     .aria_expanded(share_open)
-    .on_click(cx.listener(|shell, _, window, cx| {
-        shell.reels_toggle_share(window, cx);
-    }));
+    .on_click({
+        let page = page_entity.clone();
+        move |_, window, cx| {
+            page.update(cx, |page, cx| page.toggle_share(window, cx));
+        }
+    });
 
     let action_col = div()
         .w(px(52.))
@@ -667,9 +731,12 @@ fn showing_stage(
                 Some("Space"),
                 look,
             )
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.reels_toggle_pause(window, cx);
-            })),
+            .on_click({
+                let page = page_entity.clone();
+                move |_, window, cx| {
+                    page.update(cx, |page, cx| page.toggle_pause(window, cx));
+                }
+            }),
         )
         .child(action_with_count(like_btn, like_count, look))
         .child(action_with_count(comments_btn, comment_count, look))
@@ -693,9 +760,12 @@ fn showing_stage(
                 Some("k"),
                 look,
             )
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.reels_step(Step::Previous, window, cx);
-            })),
+            .on_click({
+                let page = page_entity.clone();
+                move |_, window, cx| {
+                    page.update(cx, |page, cx| page.step(Step::Previous, window, cx));
+                }
+            }),
         )
         .when(show_edge_next, |col| {
             col.child(
@@ -708,9 +778,12 @@ fn showing_stage(
                     Some("j"),
                     look,
                 )
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.reels_step(Step::Next, window, cx);
-                })),
+                .on_click({
+                    let page = page_entity.clone();
+                    move |_, window, cx| {
+                        page.update(cx, |page, cx| page.step(Step::Next, window, cx));
+                    }
+                }),
             )
         });
 
@@ -757,6 +830,7 @@ fn action_with_count(button: Button, count: Option<u64>, look: &Look) -> gpui_ki
 
 #[allow(clippy::too_many_arguments)]
 fn share_menu(
+    page_entity: &Entity<ReelsPage>,
     anchor: &Rc<Cell<Bounds<Pixels>>>,
     trap: &FocusHandle,
     since: Option<Instant>,
@@ -809,9 +883,12 @@ fn share_menu(
                 assets::COPY,
                 true,
             )
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.reels_copy_link(window, cx);
-            })),
+            .on_click({
+                let page = page_entity.clone();
+                move |_, window, cx| {
+                    page.update(cx, |page, cx| page.copy_link(window, cx));
+                }
+            }),
         )
         .child(
             menu_item(
@@ -820,9 +897,12 @@ fn share_menu(
                 assets::DOWNLOAD,
                 !saving,
             )
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.reels_save_to_downloads(window, cx);
-            })),
+            .on_click({
+                let page = page_entity.clone();
+                move |_, window, cx| {
+                    page.update(cx, |page, cx| page.save_to_downloads(window, cx));
+                }
+            }),
         );
 
     if no_downloads {
@@ -847,9 +927,12 @@ fn share_menu(
                     assets::DOWNLOAD,
                     !saving,
                 )
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.reels_choose_save_folder(window, cx);
-                })),
+                .on_click({
+                    let page = page_entity.clone();
+                    move |_, window, cx| {
+                        page.update(cx, |page, cx| page.choose_save_folder(window, cx));
+                    }
+                }),
             );
     }
 
@@ -1099,7 +1182,7 @@ fn paused_until(
         .into_any_element()
 }
 
-fn end_of_feed(look: &Look, cx: &mut Context<Shell>) -> AnyElement {
+fn end_of_feed(page_entity: &Entity<ReelsPage>, look: &Look) -> AnyElement {
     let palette = look.palette;
     div()
         .max_w(sp(420.))
@@ -1124,9 +1207,12 @@ fn end_of_feed(look: &Look, cx: &mut Context<Shell>) -> AnyElement {
                 true,
                 look,
             )
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.reels_back_to_first(window, cx);
-            })),
+            .on_click({
+                let page = page_entity.clone();
+                move |_, window, cx| {
+                    page.update(cx, |page, cx| page.back_to_first(window, cx));
+                }
+            }),
         )
         .into_any_element()
 }

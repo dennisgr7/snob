@@ -17,8 +17,8 @@ use gpui_kit::base::{
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, FocusHandle, FontWeight, MouseDownEvent, Role, SharedString,
-    Stateful, Toggled, Window, deferred, div, px, relative,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, MouseDownEvent, Role,
+    SharedString, Stateful, Toggled, Window, deferred, div, px, relative,
 };
 use snob_core::Pk;
 use snob_engine::runtime::storage::Kind;
@@ -35,7 +35,7 @@ use crate::ui::frame::clock;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind as ButtonKind, icon};
 use crate::ui::scroll;
-use crate::ui::shell::{Done, Phase, Shell};
+use crate::ui::shell::{Done, Phase, SettingsPage, Shell};
 
 /// How wide the sections are at most.
 const WIDTH: f32 = 680.0;
@@ -318,7 +318,7 @@ fn sub_line(id: &str, label: String, note: Option<String>, look: &Look) -> Div {
 }
 
 /// The switch of the detailed log: its track and thumb, its state said.
-fn switch(detailed: bool, look: &Look, cx: &mut Context<Shell>) -> Button {
+fn switch(detailed: bool, page: Entity<SettingsPage>, look: &Look) -> Button {
     let palette = look.palette;
     Button::new("settings-detailed")
         .role(Role::Switch)
@@ -343,7 +343,7 @@ fn switch(detailed: bool, look: &Look, cx: &mut Context<Shell>) -> Button {
         .cursor_pointer()
         .focus_visible(parts::focus_ring(&palette))
         .justify_start()
-        .on_click(cx.listener(move |shell, _, _, cx| shell.set_detailed(!detailed, cx)))
+        .on_click(move |_, _, cx| page.update(cx, |page, cx| page.set_detailed(!detailed, cx)))
         .child(
             div()
                 .size(px(20.))
@@ -362,13 +362,21 @@ fn switch(detailed: bool, look: &Look, cx: &mut Context<Shell>) -> Button {
 /// A press outside them closes them; a choice or Escape too, focus back on
 /// the field.
 fn languages(
-    page: &crate::ui::shell::SettingsPage,
+    page_entity: &Entity<SettingsPage>,
     chosen: Option<&str>,
     look: &Look,
-    cx: &mut Context<Shell>,
+    cx: &App,
 ) -> Div {
     let palette = look.palette;
-    let open = page.choosing_language;
+    let (open, bounds, options, language_field) = {
+        let page = page_entity.read(cx);
+        (
+            page.choosing_language,
+            page.language_bounds.clone(),
+            page.language_options.clone(),
+            page.language_field.clone(),
+        )
+    };
     let at = LANGUAGES
         .iter()
         .position(|(tag, _)| *tag == chosen)
@@ -391,19 +399,18 @@ fn languages(
             .focus_visible(parts::focus_ring(&palette))
             .cursor_pointer()
     };
-    let bounds = page.language_bounds.clone();
     let under = bounds.get();
     let list = open.then(|| {
-        let outside = cx.listener({
+        let outside = {
             let bounds = bounds.clone();
-            move |shell, event: &MouseDownEvent, _, cx| {
+            let page = page_entity.clone();
+            move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
                 // A press on the field toggles it by itself.
                 if !bounds.get().contains(&event.position) {
-                    shell.close_the_languages(cx);
+                    page.update(cx, |page, cx| page.close_the_languages(cx));
                 }
             }
-        });
-        let options = page.language_options.clone();
+        };
         deferred(
             Positioner::side(under)
                 .placement(Placement::Bottom)
@@ -433,6 +440,7 @@ fn languages(
                             let on = at_ == at;
                             let tag = tag.map(str::to_string);
                             let name = look.tr(id);
+                            let page = page_entity.clone();
                             option(("settings-language-option", at_).into(), on)
                                 .track_focus(&options[at_])
                                 .role(Role::ListBoxOption)
@@ -456,14 +464,17 @@ fn languages(
                                         )
                                 })
                                 .child(name)
-                                .on_click(cx.listener(move |shell, _, window, cx| {
-                                    shell.choose_language(tag.clone(), window, cx);
-                                }))
+                                .on_click(move |_, window, cx| {
+                                    page.update(cx, |page, cx| {
+                                        page.choose_language(tag.clone(), window, cx);
+                                    });
+                                })
                         })),
                 ),
         )
         .with_priority(POPUP_PRIORITY)
     });
+    let page = page_entity.clone();
     div()
         .flex_none()
         .w(sp(210.))
@@ -475,7 +486,7 @@ fn languages(
         })
         .child(
             option("settings-language".into(), false)
-                .track_focus(&page.language_field)
+                .track_focus(&language_field)
                 .role(Role::ComboBox)
                 .accessibility_label(format!("{field}: {name}"))
                 .aria_expanded(open)
@@ -485,9 +496,11 @@ fn languages(
                 .child(name)
                 .child(div().flex_1())
                 .child(icon(assets::CHEVRON, 14.).text_color(color(palette.secondary)))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.toggle_the_languages(window, cx);
-                })),
+                .on_click(move |_, window, cx| {
+                    page.update(cx, |page, cx| {
+                        page.toggle_the_languages(window, cx);
+                    });
+                }),
         )
         .children(list)
 }
@@ -656,17 +669,19 @@ fn left_behind(name: &str, look: &Look) -> Div {
 /// One line of a section.
 fn row(
     shell: &Shell,
+    page_entity: &Entity<SettingsPage>,
     row: Row,
     first: bool,
     look: &Look,
     window: &mut Window,
-    cx: &mut Context<Shell>,
+    cx: &App,
 ) -> AnyElement {
-    let Some(page) = &shell.settings else {
-        return div().into_any_element();
-    };
     let palette = look.palette;
-    let storage = page.storage.as_ref();
+    let (storage, report_copied) = {
+        let page = page_entity.read(cx);
+        (page.storage.clone(), page.report_copied)
+    };
+    let storage = storage.as_ref();
     let busy = shell.storage_work.is_some();
     match row {
         Row::Theme => {
@@ -683,8 +698,11 @@ fn row(
                 parts::segmented("settings-theme", label, look).children(ThemeChoice::ALL.map(
                     |theme| {
                         let id = theme_id(theme);
+                        let page = page_entity.clone();
                         parts::segment(id, look.tr(id), theme == chosen, look).on_click(
-                            cx.listener(move |shell, _, _, cx| shell.choose_theme(theme, cx)),
+                            move |_, _, cx| {
+                                page.update(cx, |page, cx| page.choose_theme(theme, cx));
+                            },
                         )
                     },
                 )),
@@ -698,11 +716,16 @@ fn row(
             first,
             look,
         )
-        .child(languages(page, look.chosen.language.as_deref(), look, cx))
+        .child(languages(
+            page_entity,
+            look.chosen.language.as_deref(),
+            look,
+            cx,
+        ))
         .into_any_element(),
         Row::Logs => {
             // Said for as long as the screen is shown, not for two seconds.
-            let note = if shell.report_copied {
+            let note = if report_copied {
                 look.tr("settings-report-copied")
             } else {
                 look.tr("settings-logs-note")
@@ -712,6 +735,8 @@ fn row(
                 Some(until) => look.tr_with("settings-detailed-until", &[("time", &clock(until))]),
                 None => look.tr("settings-detailed-note"),
             };
+            let page_logs = page_entity.clone();
+            let page_report = page_entity.clone();
             div()
                 .flex()
                 .flex_col()
@@ -738,7 +763,9 @@ fn row(
                                     true,
                                     look,
                                 )
-                                .on_click(cx.listener(|shell, _, _, cx| shell.open_the_logs(cx))),
+                                .on_click(move |_, _, cx| {
+                                    page_logs.update(cx, |page, cx| page.open_the_logs(cx));
+                                }),
                             )
                             .child(
                                 parts::small_button(
@@ -747,11 +774,11 @@ fn row(
                                     true,
                                     look,
                                 )
-                                .on_click(cx.listener(
-                                    |shell, _, window, cx| {
-                                        shell.copy_the_report(window, cx);
-                                    },
-                                )),
+                                .on_click(move |_, window, cx| {
+                                    page_report.update(cx, |page, cx| {
+                                        page.copy_the_report(window, cx);
+                                    });
+                                }),
                             ),
                     ),
                 )
@@ -762,7 +789,7 @@ fn row(
                         Some(detailed),
                         look,
                     )
-                    .child(switch(until.is_some(), look, cx)),
+                    .child(switch(until.is_some(), page_entity.clone(), look)),
                 )
                 .into_any_element()
         }
@@ -835,6 +862,8 @@ fn row(
             let history = storage
                 .is_some_and(|storage| storage.accounts.iter().any(|held| held.history.bytes > 0));
             let everyone = look.tr("settings-forget-all");
+            let page_clear = page_entity.clone();
+            let page_forget = page_entity.clone();
             line(
                 "settings-accounts",
                 look.tr("settings-accounts"),
@@ -856,9 +885,9 @@ fn row(
                         cache > 0 && !busy,
                         look,
                     )
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.clear_the_cache(None, window, cx);
-                    })),
+                    .on_click(move |_, window, cx| {
+                        page_clear.update(cx, |page, cx| page.clear_the_cache(None, window, cx));
+                    }),
                 )
                 .child(
                     parts::small_button(
@@ -867,9 +896,11 @@ fn row(
                         history && !busy,
                         look,
                     )
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.ask_to_forget(None, everyone.clone(), window, cx);
-                    })),
+                    .on_click(move |_, window, cx| {
+                        page_forget.update(cx, |page, cx| {
+                            page.ask_to_forget(None, everyone.clone(), window, cx);
+                        });
+                    }),
                 ),
             )
             .into_any_element()
@@ -898,6 +929,7 @@ fn row(
                         parts::avatar(account, 28., look, shown).flex_none()
                     },
                 );
+            let page_clear = page_entity.clone();
             let clear = parts::small_button(
                 format!("{id}-clear"),
                 look.tr("storage-account-clear"),
@@ -905,10 +937,13 @@ fn row(
                 look,
             )
             .accessibility_label(look.tr_with("storage-account-clear-named", &[("account", &name)]))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.clear_the_cache(Some(pk), window, cx);
-            }));
+            .on_click(move |_, window, cx| {
+                page_clear.update(cx, |page, cx| {
+                    page.clear_the_cache(Some(pk), window, cx);
+                });
+            });
             let asked = name.clone();
+            let page_forget = page_entity.clone();
             let forget = parts::small_button(
                 format!("{id}-forget"),
                 look.tr("storage-account-forget"),
@@ -918,9 +953,11 @@ fn row(
             .accessibility_label(
                 look.tr_with("storage-account-forget-named", &[("account", &name)]),
             )
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.ask_to_forget(Some(pk), asked.clone(), window, cx);
-            }));
+            .on_click(move |_, window, cx| {
+                page_forget.update(cx, |page, cx| {
+                    page.ask_to_forget(Some(pk), asked.clone(), window, cx);
+                });
+            });
             div()
                 .flex()
                 .flex_wrap()
@@ -959,13 +996,11 @@ fn row(
 /// The question deleting history asks first, while it is asked: over the
 /// window, focus kept inside it and starting on the answer that changes
 /// nothing.
-pub fn forget_question(
-    shell: &mut Shell,
-    look: &Look,
-    cx: &mut Context<Shell>,
-) -> Option<AnyElement> {
+pub fn forget_question(shell: &Shell, look: &Look, cx: &App) -> Option<AnyElement> {
     let palette = look.palette;
-    let asking = shell.settings.as_ref()?.forgetting.as_ref()?;
+    let page_entity = shell.settings.as_ref()?;
+    let page = page_entity.read(cx);
+    let asking = page.forgetting.as_ref()?;
     let (question, body) = match asking.only {
         Some(_) => (
             look.tr_with("forget-title", &[("account", &asking.name)]),
@@ -974,6 +1009,8 @@ pub fn forget_question(
         None => (look.tr("forget-title-all"), look.tr("forget-body-all")),
     };
     let (trap, cancel): (FocusHandle, FocusHandle) = (asking.focus.clone(), asking.cancel.clone());
+    let page_cancel = page_entity.clone();
+    let page_confirm = page_entity.clone();
     let dialog = div()
         .id("forget")
         .test_support()
@@ -1030,11 +1067,10 @@ pub fn forget_question(
                                 look,
                             )
                             .track_focus(&cancel)
-                            .on_click(cx.listener(
-                                |shell, _, window, cx| {
-                                    shell.keep_the_history(window, cx);
-                                },
-                            )),
+                            .on_click(move |_, window, cx| {
+                                page_cancel
+                                    .update(cx, |page, cx| page.keep_the_history(window, cx));
+                            }),
                         )
                         .child(
                             parts::button(
@@ -1044,11 +1080,10 @@ pub fn forget_question(
                                 true,
                                 look,
                             )
-                            .on_click(cx.listener(
-                                |shell, _, window, cx| {
-                                    shell.forget_the_history(window, cx);
-                                },
-                            )),
+                            .on_click(move |_, window, cx| {
+                                page_confirm
+                                    .update(cx, |page, cx| page.forget_the_history(window, cx));
+                            }),
                         ),
                 )
                 .focus_trap("forget-answers", &trap),
@@ -1072,14 +1107,11 @@ pub fn forget_question(
 /// How far the outline of the sections has come in, now: in while the
 /// thumb is held, out once it is let go. Asks for frames only while it moves.
 fn outline_presence(
-    shell: &mut Shell,
+    page: &mut SettingsPage,
     look: &Look,
     window: &mut Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<SettingsPage>,
 ) -> f32 {
-    let Some(page) = &mut shell.settings else {
-        return 0.0;
-    };
     let dragging = page.scroll.dragging();
     let now = cx.background_executor().now();
     match page.outline {
@@ -1200,12 +1232,18 @@ pub fn render(
 ) -> AnyElement {
     let look = Look::now(cx).clone();
     let palette = look.palette;
-    let Some(page) = &shell.settings else {
+    let Some(page_entity) = shell.settings.clone() else {
         return div().into_any_element();
     };
-    let (search, scroll) = (page.search.clone(), page.scroll.clone());
+    let (search, scroll, storage) = {
+        let page = page_entity.read(cx);
+        (
+            page.search.clone(),
+            page.scroll.clone(),
+            page.storage.clone(),
+        )
+    };
     let typed = search.read(cx).value().to_string();
-    let storage = page.storage.clone();
     let kept = storage.as_ref().map_or_else(Vec::new, |storage| {
         storage::rows(&storage.kinds, storage.accounts.iter().map(|held| held.pk))
     });
@@ -1275,18 +1313,16 @@ pub fn render(
                         .rounded(px(shape::CARD_RADIUS))
                         .border_1()
                         .border_color(color(palette.line))
-                        .children(
-                            rows.iter()
-                                .enumerate()
-                                .map(|(at, each)| row(shell, *each, at == 0, &look, window, cx)),
-                        ),
+                        .children(rows.iter().enumerate().map(|(at, each)| {
+                            row(shell, &page_entity, *each, at == 0, &look, window, cx)
+                        })),
                 )
                 .into_any_element()
         })
         .collect();
 
     let first = usize::from(shell.crash.is_some());
-    let presence = outline_presence(shell, &look, window, cx);
+    let presence = page_entity.update(cx, |page, cx| outline_presence(page, &look, window, cx));
     let outline = outline(&shown, first, &scroll, presence, &look);
     let bar = Scrollbar::vertical(&scroll)
         .id("settings-scrollbar")
@@ -1341,9 +1377,12 @@ pub fn render(
                         .track_scroll(&scroll.handle)
                         // The languages are put under their field where it
                         // was: a scroll that moves it closes them.
-                        .on_scroll(cx.listener(|shell, _, _, cx| {
-                            shell.close_the_languages(cx);
-                        }))
+                        .on_scroll({
+                            let page = page_entity.clone();
+                            move |_, _, cx| {
+                                page.update(cx, |page, cx| page.close_the_languages(cx));
+                            }
+                        })
                         .flex()
                         .flex_col()
                         .items_center()

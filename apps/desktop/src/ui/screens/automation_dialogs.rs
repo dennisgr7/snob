@@ -18,6 +18,7 @@ use gpui_kit::{
     Anchor, AnyElement, Context, Entity, FocusHandle, FontWeight, MouseButton, Role, ScrollHandle,
     Window, anchored, deferred, div, px,
 };
+use snob_core::Pk;
 use snob_core::automation::{Node, Only, Step, VideoQuality, WATCH_TOML, WebhookFormat, can_join};
 use snob_core::watch::schedule::Nth;
 
@@ -32,7 +33,7 @@ use crate::state::schedule::{
 use crate::state::steps::{Suggestion, problems_of};
 use crate::theme::tokens::{frame, shape};
 use crate::ui::assets;
-use crate::ui::automations::Item;
+use crate::ui::automations::{AutomationsPage, Item};
 use crate::ui::automations_editor::{Dialog, Fields, ScheduleFields, Suggesting};
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, icon};
@@ -46,11 +47,17 @@ pub fn render(
     window: &Window,
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
-    let mut over = Vec::new();
-    over.extend(menu(shell, look, window, cx));
-    over.extend(configuration(shell, look, window, cx));
-    over.extend(question(shell, look, cx));
-    over
+    let in_use = shell.active().map(|account| account.named.pk);
+    let Some(page_entity) = shell.automations.clone() else {
+        return Vec::new();
+    };
+    page_entity.update(cx, |page, cx| {
+        let mut over = Vec::new();
+        over.extend(menu(page, look, window, cx));
+        over.extend(configuration(page, in_use, look, window, cx));
+        over.extend(question(page, look, cx));
+        over
+    })
 }
 
 /// A menu's item: a button across the menu.
@@ -100,13 +107,14 @@ const MENU_MARGIN: f32 = 8.0;
 /// The menu of a step, where the press was, or under the step: **as tall
 /// as the room under that place**, scrolling when its items need more, so
 /// at a large text size it does not cover the step it is about.
-fn menu(shell: &Shell, look: &Look, window: &Window, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+fn menu(
+    page: &AutomationsPage,
+    look: &Look,
+    window: &Window,
+    cx: &mut Context<AutomationsPage>,
+) -> Vec<AnyElement> {
     let palette = look.palette;
-    let Some(edit) = shell
-        .automations
-        .as_ref()
-        .and_then(|page| page.edit.as_ref())
-    else {
+    let Some(edit) = page.edit.as_ref() else {
         return Vec::new();
     };
     let Some(menu) = &edit.menu else {
@@ -167,8 +175,8 @@ fn menu(shell: &Shell, look: &Look, window: &Window, cx: &mut Context<Shell>) ->
             look,
         )
         .track_focus(&menu.first)
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.enable_the_step(!enabled, window, cx);
+        .on_click(cx.listener(move |page, _, window, cx| {
+            page.enable_the_step(!enabled, window, cx);
         })),
     );
     let configure = if matches!(node.step, Step::Schedule { .. }) {
@@ -185,8 +193,8 @@ fn menu(shell: &Shell, look: &Look, window: &Window, cx: &mut Context<Shell>) ->
                 assets::SETTINGS,
                 look,
             )
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.open_the_configuration(window, cx);
+            .on_click(cx.listener(|page, _, window, cx| {
+                page.open_the_configuration(window, cx);
             })),
         );
     }
@@ -203,8 +211,8 @@ fn menu(shell: &Shell, look: &Look, window: &Window, cx: &mut Context<Shell>) ->
                     assets::CLOSE,
                     look,
                 )
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.join_the_steps(to, false, window, cx);
+                .on_click(cx.listener(move |page, _, window, cx| {
+                    page.join_the_steps(to, false, window, cx);
                 })),
             );
         } else if joinable(other) {
@@ -218,8 +226,8 @@ fn menu(shell: &Shell, look: &Look, window: &Window, cx: &mut Context<Shell>) ->
                     assets::BRANCH,
                     look,
                 )
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.join_the_steps(to, true, window, cx);
+                .on_click(cx.listener(move |page, _, window, cx| {
+                    page.join_the_steps(to, true, window, cx);
                 })),
             );
         }
@@ -232,7 +240,7 @@ fn menu(shell: &Shell, look: &Look, window: &Window, cx: &mut Context<Shell>) ->
             look,
         )
         .text_color(color(palette.error))
-        .on_click(cx.listener(|shell, _, window, cx| shell.remove_the_step(window, cx))),
+        .on_click(cx.listener(|page, _, window, cx| page.remove_the_step(window, cx))),
     );
 
     let backdrop = div()
@@ -242,21 +250,18 @@ fn menu(shell: &Shell, look: &Look, window: &Window, cx: &mut Context<Shell>) ->
         .occlude()
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|shell, _, window, cx| shell.close_the_node_menu(window, cx)),
+            cx.listener(|page, _, window, cx| page.close_the_node_menu(window, cx)),
         )
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(|shell, _, window, cx| shell.close_the_node_menu(window, cx)),
+            cx.listener(|page, _, window, cx| page.close_the_node_menu(window, cx)),
         )
         .into_any_element();
     // Where its point of the canvas is drawn now.
-    let at = shell.automations.as_ref().map_or_else(
-        || gpui_kit::point(px(0.), px(0.)),
-        |page| {
-            let (x, y) = page.editor.canvas_here(cx).on_screen(menu.on);
-            page.editor.middle() + gpui_kit::point(px(x), px(y))
-        },
-    );
+    let at = {
+        let (x, y) = page.editor.canvas_here(cx).on_screen(menu.on);
+        page.editor.middle() + gpui_kit::point(px(x), px(y))
+    };
     let below = window.viewport_size().height - at.y - px(MENU_MARGIN);
     let tallest = sp(420.)
         .to_pixels(window.rem_size())
@@ -451,14 +456,13 @@ fn modal(
 }
 
 /// The question asked on leaving what cannot run, with what is wrong.
-fn question(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+fn question(
+    page: &AutomationsPage,
+    look: &Look,
+    cx: &mut Context<AutomationsPage>,
+) -> Vec<AnyElement> {
     let palette = look.palette;
-    let Some(leave) = shell
-        .automations
-        .as_ref()
-        .and_then(|page| page.edit.as_ref())
-        .and_then(|edit| edit.leaving.as_ref())
-    else {
+    let Some(leave) = page.edit.as_ref().and_then(|edit| edit.leaving.as_ref()) else {
         return Vec::new();
     };
     let wrong: Vec<AnyElement> = leave
@@ -512,7 +516,7 @@ fn question(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Vec<AnyEleme
             true,
             look,
         )
-        .on_click(cx.listener(|shell, _, window, cx| shell.discard_the_changes(window, cx)))
+        .on_click(cx.listener(|page, _, window, cx| page.discard_the_changes(window, cx)))
         .into_any_element(),
         parts::button(
             "leave-keep",
@@ -522,7 +526,7 @@ fn question(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Vec<AnyEleme
             look,
         )
         .track_focus(&leave.cancel)
-        .on_click(cx.listener(|shell, _, window, cx| shell.keep_editing(window, cx)))
+        .on_click(cx.listener(|page, _, window, cx| page.keep_editing(window, cx)))
         .into_any_element(),
     ];
     vec![modal(
@@ -605,16 +609,13 @@ fn wrong(id: &'static str, sentences: Vec<String>, look: &Look) -> Option<AnyEle
 
 /// The configuration of a step, over the window.
 fn configuration(
-    shell: &Shell,
+    page: &AutomationsPage,
+    in_use: Option<Pk>,
     look: &Look,
     window: &Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> Vec<AnyElement> {
-    let Some(edit) = shell
-        .automations
-        .as_ref()
-        .and_then(|page| page.edit.as_ref())
-    else {
+    let Some(edit) = page.edit.as_ref() else {
         return Vec::new();
     };
     let Some(dialog) = &edit.dialog else {
@@ -624,7 +625,6 @@ fn configuration(
     let Some(node) = automation.node(dialog.node) else {
         return Vec::new();
     };
-    let in_use = shell.active().map(|account| account.named.pk);
     let now = snob_core::clock::now();
     let typed = dialog.step(&node.step, in_use, now, cx);
     let refused = dialog.schedule_form(cx).and_then(|form| form.problem(now));
@@ -687,8 +687,8 @@ fn configuration(
             look,
         )
         .track_focus(&dialog.cancel)
-        .on_click(cx.listener(|shell, _, window, cx| {
-            shell.close_the_configuration(window, cx);
+        .on_click(cx.listener(|page, _, window, cx| {
+            page.close_the_configuration(window, cx);
         }))
         .into_any_element(),
         parts::button(
@@ -701,8 +701,8 @@ fn configuration(
         .when_some(why_not, |save, why| {
             save.aria_description(why.clone()).tooltip(parts::tip(why))
         })
-        .on_click(cx.listener(|shell, _, window, cx| {
-            shell.apply_the_configuration(window, cx);
+        .on_click(cx.listener(|page, _, window, cx| {
+            page.apply_the_configuration(window, cx);
         }))
         .into_any_element(),
     ];
@@ -801,7 +801,7 @@ fn counted(
     label: String,
     input: &Entity<InputState>,
     look: &Look,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     group(Some(label.clone()), look)
         .child(parts::stepper(
@@ -809,7 +809,7 @@ fn counted(
             label,
             input,
             look,
-            |shell: &mut Shell, by, window, cx| shell.step_the_count(by, window, cx),
+            |page: &mut AutomationsPage, by, window, cx| page.step_the_count(by, window, cx),
             cx,
         ))
         .into_any_element()
@@ -817,7 +817,11 @@ fn counted(
 
 /// The times of day a schedule runs at: one field each, a button that
 /// takes one away, and one that adds one.
-fn times_list(fields: &ScheduleFields, look: &Look, cx: &mut Context<Shell>) -> AnyElement {
+fn times_list(
+    fields: &ScheduleFields,
+    look: &Look,
+    cx: &mut Context<AutomationsPage>,
+) -> AnyElement {
     let rows = fields.times.iter().enumerate().map(|(at, row)| {
         let number = (at + 1).to_string();
         div()
@@ -843,7 +847,7 @@ fn times_list(fields: &ScheduleFields, look: &Look, cx: &mut Context<Shell>) -> 
                 // As tall as the field it takes away.
                 .w(sp(parts::SMALL_FIELD_HEIGHT))
                 .h(sp(parts::SMALL_FIELD_HEIGHT))
-                .on_click(cx.listener(move |shell, _, _, cx| shell.remove_a_time(at, cx))),
+                .on_click(cx.listener(move |page, _, _, cx| page.remove_a_time(at, cx))),
             )
     });
     group(Some(look.tr("schedule-times")), look)
@@ -856,7 +860,7 @@ fn times_list(fields: &ScheduleFields, look: &Look, cx: &mut Context<Shell>) -> 
                     assets::ADD,
                     look,
                 )
-                .on_click(cx.listener(|shell, _, window, cx| shell.add_a_time(window, cx))),
+                .on_click(cx.listener(|page, _, window, cx| page.add_a_time(window, cx))),
             ),
         )
         .into_any_element()
@@ -868,7 +872,7 @@ fn month_days(
     refused: Option<&Refused>,
     body: &mut Vec<AnyElement>,
     look: &Look,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) {
     let choices = &form.choices;
     let by = choices.by;
@@ -882,8 +886,8 @@ fn month_days(
                     by == By::Date,
                     look,
                 )
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.change_the_schedule(|choices| choices.by = By::Date, cx);
+                .on_click(cx.listener(|page, _, _, cx| {
+                    page.change_the_schedule(|choices| choices.by = By::Date, cx);
                 })),
             )
             .child(
@@ -893,8 +897,8 @@ fn month_days(
                     by == By::Weekday,
                     look,
                 )
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.change_the_schedule(|choices| choices.by = By::Weekday, cx);
+                .on_click(cx.listener(|page, _, _, cx| {
+                    page.change_the_schedule(|choices| choices.by = By::Weekday, cx);
                 })),
             ),
     );
@@ -911,8 +915,8 @@ fn month_days(
                             choices.dates.contains(&date),
                             look,
                         )
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.change_the_schedule(
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            page.change_the_schedule(
                                 |choices| toggle(&mut choices.dates, date),
                                 cx,
                             );
@@ -938,8 +942,8 @@ fn month_days(
                             nth == choices.nth,
                             look,
                         )
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.change_the_schedule(|choices| choices.nth = nth, cx);
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            page.change_the_schedule(|choices| choices.nth = nth, cx);
                         }))
                     })),
             )
@@ -957,8 +961,8 @@ fn month_days(
                         weekday == choices.nth_weekday,
                         look,
                     )
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.change_the_schedule(|choices| choices.nth_weekday = weekday, cx);
+                    .on_click(cx.listener(move |page, _, _, cx| {
+                        page.change_the_schedule(|choices| choices.nth_weekday = weekday, cx);
                     }))
                 })),
             ),
@@ -976,7 +980,7 @@ fn schedule_body(
     focused: &mut Option<usize>,
     look: &Look,
     window: &Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> Vec<AnyElement> {
     let Fields::Schedule(fields) = &dialog.fields else {
         return Vec::new();
@@ -993,7 +997,7 @@ fn schedule_body(
             .children(Frequency::ALL.into_iter().map(|one| {
                 let id = frequency_id(one);
                 parts::segment(id, look.tr(id), one == frequency, look).on_click(cx.listener(
-                    move |shell, _, window, cx| shell.choose_the_frequency(one, window, cx),
+                    move |page, _, window, cx| page.choose_the_frequency(one, window, cx),
                 ))
             }))
             .into_any_element(),
@@ -1018,8 +1022,8 @@ fn schedule_body(
                             mode == DayMode::AtTimes,
                             look,
                         )
-                        .on_click(cx.listener(|shell, _, _, cx| {
-                            shell.change_the_schedule(|c| c.day_mode = DayMode::AtTimes, cx);
+                        .on_click(cx.listener(|page, _, _, cx| {
+                            page.change_the_schedule(|c| c.day_mode = DayMode::AtTimes, cx);
                         })),
                     )
                     .child(
@@ -1029,8 +1033,8 @@ fn schedule_body(
                             mode == DayMode::Repeating,
                             look,
                         )
-                        .on_click(cx.listener(|shell, _, _, cx| {
-                            shell.change_the_schedule(|c| c.day_mode = DayMode::Repeating, cx);
+                        .on_click(cx.listener(|page, _, _, cx| {
+                            page.change_the_schedule(|c| c.day_mode = DayMode::Repeating, cx);
                         })),
                     )
                     .into_any_element(),
@@ -1076,8 +1080,8 @@ fn schedule_body(
                             .children(Unit::ALL.into_iter().map(|unit| {
                                 let id = unit_id(unit);
                                 parts::segment(id, look.tr(id), unit == choices.unit, look)
-                                    .on_click(cx.listener(move |shell, _, _, cx| {
-                                        shell.change_the_schedule(|c| c.unit = unit, cx);
+                                    .on_click(cx.listener(move |page, _, _, cx| {
+                                        page.change_the_schedule(|c| c.unit = unit, cx);
                                     }))
                             }))
                             .into_any_element(),
@@ -1109,8 +1113,8 @@ fn schedule_body(
                             choices.weekdays.contains(&weekday),
                             look,
                         )
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.change_the_schedule(|c| toggle(&mut c.weekdays, weekday), cx);
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            page.change_the_schedule(|c| toggle(&mut c.weekdays, weekday), cx);
                         }))
                     }))
                     .into_any_element(),
@@ -1153,8 +1157,8 @@ fn schedule_body(
                         count == every,
                         look,
                     )
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.change_the_schedule(|c| c.every_months = count, cx);
+                    .on_click(cx.listener(move |page, _, _, cx| {
+                        page.change_the_schedule(|c| c.every_months = count, cx);
                     }))
                 }))
                 .into_any_element(),
@@ -1174,14 +1178,14 @@ fn schedule_body(
                             chosen,
                             &fields.first_month,
                             look,
-                            |shell: &mut Shell, window, cx| {
-                                shell.toggle_the_first_months(window, cx)
+                            |page: &mut AutomationsPage, window, cx| {
+                                page.toggle_the_first_months(window, cx)
                             },
-                            |shell: &mut Shell, at, window, cx| {
-                                shell.choose_the_first_month(at, window, cx);
+                            |page: &mut AutomationsPage, at, window, cx| {
+                                page.choose_the_first_month(at, window, cx);
                             },
-                            |shell: &mut Shell, window, cx| {
-                                shell.close_the_first_months(window, cx);
+                            |page: &mut AutomationsPage, window, cx| {
+                                page.close_the_first_months(window, cx);
                             },
                             window,
                             cx,
@@ -1226,8 +1230,8 @@ fn schedule_body(
                             choices.months.contains(&month),
                             look,
                         )
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.change_the_schedule(|c| toggle(&mut c.months, month), cx);
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            page.change_the_schedule(|c| toggle(&mut c.months, month), cx);
                         }))
                     }))
                     .into_any_element(),
@@ -1325,7 +1329,7 @@ fn schedule_body(
     body
 }
 
-fn filter_body(dialog: &Dialog, look: &Look, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+fn filter_body(dialog: &Dialog, look: &Look, cx: &mut Context<AutomationsPage>) -> Vec<AnyElement> {
     let Fields::Filter { only } = &dialog.fields else {
         return Vec::new();
     };
@@ -1343,7 +1347,7 @@ fn filter_body(dialog: &Dialog, look: &Look, cx: &mut Context<Shell>) -> Vec<Any
                             look,
                         )
                         .on_click(
-                            cx.listener(move |shell, _, _, cx| shell.choose_the_filter(one, cx)),
+                            cx.listener(move |page, _, _, cx| page.choose_the_filter(one, cx)),
                         )
                     })),
             )
@@ -1436,7 +1440,7 @@ fn username_field(
     suggest: &Suggesting,
     look: &Look,
     window: &Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     let label = look.tr("action-username");
     let rows = suggest.rows_for(typed);
@@ -1453,19 +1457,19 @@ fn username_field(
                 parts::suggestion(("action-suggestion", at), label, look)
                     .when_some(suggest.rows.get(at), |row, focus| row.track_focus(focus))
                     .child(shown)
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.take_the_suggestion(name.clone(), window, cx);
+                    .on_click(cx.listener(move |page, _, window, cx| {
+                        page.take_the_suggestion(name.clone(), window, cx);
                     }))
                     .into_any_element()
             })
             .collect();
         let moving = div()
             .key_context("SnobSuggest")
-            .on_action(cx.listener(|shell, _: &SuggestUp, window, cx| {
-                shell.move_in_the_suggestions(false, window, cx);
+            .on_action(cx.listener(|page, _: &SuggestUp, window, cx| {
+                page.move_in_the_suggestions(false, window, cx);
             }))
-            .on_action(cx.listener(|shell, _: &SuggestDown, window, cx| {
-                shell.move_in_the_suggestions(true, window, cx);
+            .on_action(cx.listener(|page, _: &SuggestDown, window, cx| {
+                page.move_in_the_suggestions(true, window, cx);
             }))
             .flex()
             .flex_col()
@@ -1479,8 +1483,8 @@ fn username_field(
             vec![moving],
             &suggest.scroll,
             look,
-            |shell: &mut Shell, window, cx| {
-                shell.close_the_suggestions(window, cx);
+            |page: &mut AutomationsPage, window, cx| {
+                page.close_the_suggestions(window, cx);
             },
             window,
             cx,
@@ -1488,11 +1492,11 @@ fn username_field(
     });
     let field = div()
         .key_context("SnobSuggest")
-        .on_action(cx.listener(|shell, _: &SuggestUp, window, cx| {
-            shell.move_in_the_suggestions(false, window, cx);
+        .on_action(cx.listener(|page, _: &SuggestUp, window, cx| {
+            page.move_in_the_suggestions(false, window, cx);
         }))
-        .on_action(cx.listener(|shell, _: &SuggestDown, window, cx| {
-            shell.move_in_the_suggestions(true, window, cx);
+        .on_action(cx.listener(|page, _: &SuggestDown, window, cx| {
+            page.move_in_the_suggestions(true, window, cx);
         }))
         .child(
             Input::new(username)
@@ -1509,7 +1513,7 @@ fn action_body(
     dialog: &Dialog,
     look: &Look,
     window: &Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> Vec<AnyElement> {
     let Fields::Action {
         username,
@@ -1532,7 +1536,7 @@ fn action_body(
                         .child(
                             parts::segment("action-mine", look.tr("action-mine"), form.mine, look)
                                 .on_click(
-                                    cx.listener(|shell, _, _, cx| shell.read_as_mine(true, cx)),
+                                    cx.listener(|page, _, _, cx| page.read_as_mine(true, cx)),
                                 ),
                         )
                         .child(
@@ -1542,7 +1546,7 @@ fn action_body(
                                 !form.mine,
                                 look,
                             )
-                            .on_click(cx.listener(|shell, _, _, cx| shell.read_as_mine(false, cx))),
+                            .on_click(cx.listener(|page, _, _, cx| page.read_as_mine(false, cx))),
                         ),
                 )
                 .into_any_element(),
@@ -1569,8 +1573,8 @@ fn action_body(
                         given,
                         look,
                     )
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.consent_to_the_lists(!given, cx);
+                    .on_click(cx.listener(move |page, _, _, cx| {
+                        page.consent_to_the_lists(!given, cx);
                     })),
                 )
                 .child(small(
@@ -1605,8 +1609,8 @@ fn action_body(
                             )
                             .flex_none()
                             .on_click(cx.listener(
-                                |shell, _, window, cx| {
-                                    shell.choose_the_folder(window, cx);
+                                |page, _, window, cx| {
+                                    page.choose_the_folder(window, cx);
                                 },
                             )),
                         ),
@@ -1628,14 +1632,14 @@ fn action_body(
                         .flex_wrap()
                         .child(
                             parts::segment("action-best", look.tr("action-best"), !compat, look)
-                                .on_click(cx.listener(|shell, _, _, cx| {
-                                    shell.choose_the_quality(Some(VideoQuality::Best), cx);
+                                .on_click(cx.listener(|page, _, _, cx| {
+                                    page.choose_the_quality(Some(VideoQuality::Best), cx);
                                 })),
                         )
                         .child(
                             parts::segment("action-compat", look.tr("action-compat"), compat, look)
-                                .on_click(cx.listener(|shell, _, _, cx| {
-                                    shell.choose_the_quality(Some(VideoQuality::Compat), cx);
+                                .on_click(cx.listener(|page, _, _, cx| {
+                                    page.choose_the_quality(Some(VideoQuality::Compat), cx);
                                 })),
                         ),
                 )
@@ -1664,7 +1668,7 @@ fn webhook_body(
     dialog: &Dialog,
     watched: bool,
     look: &Look,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> Vec<AnyElement> {
     let Fields::Webhook {
         url,
@@ -1690,7 +1694,7 @@ fn webhook_body(
                             look,
                         )
                         .on_click(
-                            cx.listener(move |shell, _, _, cx| shell.choose_the_format(one, cx)),
+                            cx.listener(move |page, _, _, cx| page.choose_the_format(one, cx)),
                         )
                     })),
             )
@@ -1703,7 +1707,7 @@ fn webhook_body(
                     beating,
                     look,
                 )
-                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_the_heartbeat(cx))),
+                .on_click(cx.listener(|page, _, _, cx| page.toggle_the_heartbeat(cx))),
             )
             .child(small(
                 "webhook-heartbeat-note",
@@ -1745,9 +1749,7 @@ fn webhook_body(
                             look,
                         )
                         .flex_none()
-                        .on_click(
-                            cx.listener(move |shell, _, _, cx| shell.remove_a_header(at, cx)),
-                        ),
+                        .on_click(cx.listener(move |page, _, _, cx| page.remove_a_header(at, cx))),
                     ),
             )
     });
@@ -1793,7 +1795,7 @@ fn webhook_body(
                         assets::ADD,
                         look,
                     )
-                    .on_click(cx.listener(|shell, _, window, cx| shell.add_a_header(window, cx))),
+                    .on_click(cx.listener(|page, _, window, cx| page.add_a_header(window, cx))),
                 ),
             )
             .into_any_element(),

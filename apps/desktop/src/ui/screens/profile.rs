@@ -21,8 +21,8 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, FontWeight, ObjectFit, Pixels, Role, ScrollDelta,
-    ScrollHandle, Window, deferred, div, img, px, relative,
+    AnyElement, App, Bounds, Context, Div, Entity, FontWeight, ObjectFit, Pixels, Role,
+    ScrollDelta, ScrollHandle, Window, deferred, div, img, px, relative,
 };
 
 use super::handle;
@@ -35,7 +35,9 @@ use crate::ui::assets;
 use crate::ui::frame::clock;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Tone, icon};
-use crate::ui::shell::{Further, Measured, Phase, PopupKind, Shell, TabRead, eased};
+use crate::ui::shell::{
+    Further, Measured, Phase, PopupKind, ProfilePage, ReadDue, Shell, TabRead, eased,
+};
 
 /// The picture's size in the card above the posts, and in the card at the
 /// left, in logical pixels.
@@ -155,6 +157,7 @@ fn username(named: &Named) -> String {
 /// What the page knows of its profile on this frame, taken out of the shell
 /// so the parts can borrow it freely.
 struct Shown {
+    page: Entity<ProfilePage>,
     who: Named,
     profile: Option<Profile>,
     failed: Option<Unread>,
@@ -190,31 +193,35 @@ pub fn render(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let look = Look::now(cx).clone();
-    let Some(page) = shell.profile_page() else {
+    let Some(page_entity) = shell.profile_page() else {
         return div().into_any_element();
     };
-    let shown = Shown {
-        who: page.who.clone(),
-        profile: page.profile.clone(),
-        failed: page.failed.clone(),
-        tab: page.tab,
-        tab_from: page.tab_from,
-        read: page.tabs.get(&page.tab).cloned(),
-        kept: page.kept_tabs.get(&page.tab).cloned(),
-        scan: page.scan.clone(),
-        further: page.further.get(&page.tab).cloned().unwrap_or_default(),
-        held_back: shell.reads_held_back(),
-        shown_since: page.shown_since,
-        read_at: page.read_at,
-        highlights_since: page.highlights_since,
-        scroll: page.scroll.clone(),
-        card_scroll: page.card_scroll.clone(),
-        highlights: page.highlights.clone(),
-        picture_button: page.picture_button.clone(),
-        options_button: page.options_button.clone(),
-        picture_drawn: page.picture_drawn.clone(),
-        options_drawn: page.options_drawn.clone(),
-        picture_clip: page.picture_clip.clone(),
+    let shown = {
+        let page = page_entity.read(cx);
+        Shown {
+            page: page_entity.clone(),
+            who: page.who.clone(),
+            profile: page.profile.clone(),
+            failed: page.failed.clone(),
+            tab: page.tab,
+            tab_from: page.tab_from,
+            read: page.tabs.get(&page.tab).cloned(),
+            kept: page.kept_tabs.get(&page.tab).cloned(),
+            scan: page.scan.clone(),
+            further: page.further.get(&page.tab).cloned().unwrap_or_default(),
+            held_back: shell.reads_held_back(),
+            shown_since: page.shown_since,
+            read_at: page.read_at,
+            highlights_since: page.highlights_since,
+            scroll: page.scroll.clone(),
+            card_scroll: page.card_scroll.clone(),
+            highlights: page.highlights.clone(),
+            picture_button: page.picture_button.clone(),
+            options_button: page.options_button.clone(),
+            picture_drawn: page.picture_drawn.clone(),
+            options_drawn: page.options_drawn.clone(),
+            picture_clip: page.picture_clip.clone(),
+        }
     };
     let layout = shell.pages.layout;
     let showing = shell.pages.showing;
@@ -445,7 +452,20 @@ pub fn render(
         window: window.viewport_size(),
         text_scale: look.settings.text_scale(),
     };
-    shell.read_on_when_due(sizes, measured, presence >= 1.0, window, cx);
+    let at_rest = shell.is_resting();
+    page_entity.update(cx, |page, cx| {
+        page.read_on_when_due(
+            ReadDue {
+                sizes,
+                measured,
+                settled: presence >= 1.0,
+                held_back: shown.held_back,
+                at_rest,
+            },
+            window,
+            cx,
+        );
+    });
 
     page.relative()
         .top(px(rise))
@@ -885,10 +905,12 @@ fn popup_menu(
     let item = |id: &'static str, label: String, drawing: &'static str| {
         parts::menu_item(id, label, drawing, look)
     };
-    let username = shell
-        .profile_page()
-        .and_then(|page| page.profile.as_ref())
-        .and_then(|profile| profile.named.username.clone());
+    let username = shell.profile_page().and_then(|page| {
+        page.read(cx)
+            .profile
+            .as_ref()
+            .and_then(|profile| profile.named.username.clone())
+    });
     let address = username.as_deref().and_then(crate::system::profile_address);
     let items: Vec<AnyElement> = match kind {
         PopupKind::Picture => vec![
@@ -1228,7 +1250,7 @@ fn counters(
     let profile = shown.profile.as_ref();
     let open = profile.is_some_and(|profile| profile.visible == Some(true));
     let kept = shown.scan.as_ref();
-    let row = shell.scan_row(named, profile, kept);
+    let row = shell.scan_row(named, profile, kept, cx);
     let own = shell
         .active()
         .is_none_or(|account| account.named.pk == named.pk);
@@ -1340,6 +1362,11 @@ fn counters(
 
     // The scan's button, or where it is.
     let reason = super::scanning::button_reason(&row.button, now, look);
+    let (button_focus, stop_focus) = {
+        let focus = &shell.scans.read(cx).focus;
+        (focus.button.clone(), focus.stop.clone())
+    };
+    let scans = shell.scans.clone();
     let scan: AnyElement = match &row.button {
         ScanButton::Going(phase) => div()
             .flex()
@@ -1371,12 +1398,12 @@ fn counters(
                     )
                     .accessibility_label(stop.clone())
                     .tooltip(parts::tip(stop))
-                    .track_focus(&shell.scan_focus.stop)
+                    .track_focus(&stop_focus)
                     .h(bar_button_side(look))
                     .min_h(px(shape::MIN_TARGET))
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.stop_the_scan(window, cx);
-                    })),
+                    .on_click(move |_, window, cx| {
+                        scans.update(cx, |scans, cx| scans.stop_the_scan(window, cx));
+                    }),
                 )
             })
             .into_any_element(),
@@ -1393,13 +1420,15 @@ fn counters(
                 }
             });
             parts::small_button("profile-scan", words, button.starts(), look)
-                .track_focus(&shell.scan_focus.button)
+                .track_focus(&button_focus)
                 .accessibility_label(label.clone())
                 .tooltip(parts::tip(label))
                 .h(bar_button_side(look))
                 .min_h(px(shape::MIN_TARGET))
                 .ml(sp(4.))
-                .on_click(cx.listener(|shell, _, window, cx| shell.press_scan(window, cx)))
+                .on_click(move |_, window, cx| {
+                    scans.update(cx, |scans, cx| scans.press_scan(window, cx));
+                })
                 .into_any_element()
         }
     };
@@ -1737,9 +1766,21 @@ fn posts(
                     })))
                 })
                 .child(div().min_w_0().text_center().child(name))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.choose_tab(tab, window, cx);
-                }))
+                .on_click({
+                    let page = shown.page.clone();
+                    let shell = cx.entity().downgrade();
+                    move |_, window, cx| {
+                        let asked = page.update(cx, |page, cx| page.choose_tab(tab, window, cx));
+                        shell
+                            .update(cx, |shell, cx| {
+                                if asked {
+                                    shell.engine_asked(cx);
+                                }
+                                shell.tell_the_band_about_the_page(cx);
+                            })
+                            .ok();
+                    }
+                })
         }))
         .child(
             div()
@@ -1798,15 +1839,7 @@ fn tab_content(
             shown: shown.shown_since,
             came: if kept { &[] } else { &further.came },
         };
-        let ending = ending(
-            end,
-            tiles,
-            further.failed.as_ref(),
-            shown.held_back,
-            look,
-            window,
-            cx,
-        );
+        let ending = ending(shown, end, tiles, look, window, cx);
         match showing {
             Showing::Grid => grid(tiles, &since, columns, ending, look, window),
             Showing::List => list(tiles, &since, ending, look, window),
@@ -2189,10 +2222,9 @@ fn day(at: snob_core::Epoch) -> String {
 /// first page is shown, that the next is read or until when the engine
 /// rests before it, that it failed with a button to ask again, or the end.
 fn ending(
+    shown: &Shown,
     end: Ending,
     tiles: &Tiles,
-    failed: Option<&Unread>,
-    held_back: bool,
     look: &Look,
     window: &mut Window,
     cx: &mut Context<Shell>,
@@ -2256,7 +2288,7 @@ fn ending(
         )
         .into_any_element(),
         Ending::Failed => {
-            let said = match failed {
+            let said = match shown.further.failed.as_ref() {
                 Some(Unread::Failed(_)) | None => look.tr("profile-more-failed"),
                 Some(why) => unread_words(why, look),
             };
@@ -2266,10 +2298,19 @@ fn ending(
                         "profile-more-again",
                         look.tr("profile-more-again"),
                         // It waits out a pause, or the network.
-                        !held_back,
+                        !shown.held_back,
                         look,
                     )
-                    .on_click(cx.listener(|shell, _, _, cx| shell.read_more_again(cx))),
+                    .on_click({
+                        let page = shown.page.clone();
+                        let shell = cx.entity().downgrade();
+                        move |_, _, cx| {
+                            let held_back = shell
+                                .read_with(cx, |shell, _| shell.reads_held_back())
+                                .unwrap_or(false);
+                            page.update(cx, |page, cx| page.read_more_again(held_back, cx));
+                        }
+                    }),
                 )
                 .into_any_element()
         }

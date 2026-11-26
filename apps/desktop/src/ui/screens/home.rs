@@ -152,14 +152,21 @@ pub fn home(shell: &mut Shell, phase: Phase, cx: &mut Context<Shell>) -> AnyElem
 /// The scans stored, in two groups, or how to make the first; nothing
 /// while they are read.
 fn scans(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<Div> {
-    let stored = shell.scans.home.clone()?;
-    let viewer = shell.active().map(|account| account.named.pk);
-    let work = shell
-        .scans
-        .work
-        .as_ref()
-        .filter(|work| Some(work.scanning.viewer) == viewer && !work.ended());
-    let going = work.map(|work| (work.scanning.clone(), work.progress.clone()));
+    let (stored, going, stoppable, focused_row) = {
+        let scans = shell.scans.read(cx);
+        let stored = scans.home.clone()?;
+        let viewer = shell.active().map(|account| account.named.pk);
+        let work = scans
+            .work
+            .as_ref()
+            .filter(|work| Some(work.scanning.viewer) == viewer && !work.ended());
+        let going = work.map(|work| (work.scanning.clone(), work.progress.clone()));
+        let stoppable = work.map(|work| work.scanning.owner.pk);
+        // The row of the scan going, or of the one that last ended, holds the
+        // scan's own focus: Stop's while it goes, its button's after.
+        let focused_row = stoppable.or_else(|| scans.told.as_ref().map(|(pk, _)| *pk));
+        (stored, going, stoppable, focused_row)
+    };
     let (own, others) = home::rows(
         stored,
         going
@@ -194,10 +201,6 @@ fn scans(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<Div> {
         );
     }
     let now = crate::ui::now::of(cx);
-    let stoppable = work.map(|work| work.scanning.owner.pk);
-    // The row of the scan going, or of the one that last ended, holds the
-    // scan's own focus: Stop's while it goes, its button's after.
-    let focused_row = stoppable.or_else(|| shell.scans.told.as_ref().map(|(pk, _)| *pk));
     let mut at = 0;
     let mut column = column;
     for (heading, rows) in [
@@ -329,6 +332,11 @@ fn scan_row(
         lines = lines.child(small(going_words(going, now, look)));
     }
     let owner = row.owner.clone();
+    let (button_focus, stop_focus) = {
+        let focus = &shell.scans.read(cx).focus;
+        (focus.button.clone(), focus.stop.clone())
+    };
+    let scans = shell.scans.clone();
     let opens = parts::plain_button(("home-scan", at), said, Kind::Secondary, true, look)
         .flex_1()
         .min_w_0()
@@ -340,7 +348,7 @@ fn scan_row(
         .rounded(px(shape::CARD_RADIUS))
         .child(parts::avatar(&account, 36., look, shown))
         .child(lines)
-        .when(tracks, |opens| opens.track_focus(&shell.scan_focus.button))
+        .when(tracks, |opens| opens.track_focus(&button_focus))
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.open_profile(owner.clone(), window, cx);
         }));
@@ -361,11 +369,11 @@ fn scan_row(
                 )
                 .accessibility_label(name.clone())
                 .tooltip(parts::tip(name))
-                .track_focus(&shell.scan_focus.stop)
+                .track_focus(&stop_focus)
                 .min_h(px(shape::MIN_TARGET))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.stop_the_scan(window, cx);
-                })),
+                .on_click(move |_, window, cx| {
+                    scans.update(cx, |scans, cx| scans.stop_the_scan(window, cx));
+                }),
             )
         })
 }

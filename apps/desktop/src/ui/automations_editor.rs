@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 use snob_core::automation::{NodeId, Only, Problem, Step, WebhookFormat};
 
-use super::automations::{Edit, Grab, Item, Opened, Said};
+use super::automations::{AutomationsPage, Edit, Grab, Item, Opened, Said};
 use super::look::Look;
 use super::shell::Shell;
 use crate::backend::{Account, Automation};
@@ -281,7 +281,12 @@ impl Dialog {
 }
 
 /// A time of day to type, with `text` in it.
-fn time_row(text: &str, look: &Look, window: &mut Window, cx: &mut Context<Shell>) -> TimeRow {
+fn time_row(
+    text: &str,
+    look: &Look,
+    window: &mut Window,
+    cx: &mut Context<AutomationsPage>,
+) -> TimeRow {
     let (input, watching) = field(text, look.tr("schedule-time-hint"), window, cx);
     TimeRow {
         input,
@@ -295,16 +300,18 @@ fn schedule_fields(
     form: ScheduleForm,
     look: &Look,
     window: &mut Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> (ScheduleFields, Entity<InputState>) {
     use crate::state::schedule::{DayMode, Frequency};
     let mut watching = Vec::new();
-    let mut text =
-        |text: &str, placeholder: String, window: &mut Window, cx: &mut Context<Shell>| {
-            let (input, sub) = field(text, placeholder, window, cx);
-            watching.push(sub);
-            input
-        };
+    let mut text = |text: &str,
+                    placeholder: String,
+                    window: &mut Window,
+                    cx: &mut Context<AutomationsPage>| {
+        let (input, sub) = field(text, placeholder, window, cx);
+        watching.push(sub);
+        input
+    };
     let typed = form.typed.clone();
     let typed_in = &typed.advanced;
     let count = text(&typed.count, String::new(), window, cx);
@@ -357,7 +364,7 @@ fn field(
     text: &str,
     placeholder: String,
     window: &mut Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> (Entity<InputState>, Subscription) {
     let input = cx.new(|cx| {
         InputState::new(window, cx)
@@ -373,88 +380,20 @@ fn field(
 }
 
 impl Shell {
-    pub(crate) fn edit_mut(&mut self) -> Option<&mut Edit> {
-        self.automations.as_mut()?.edit.as_mut()
-    }
-
-    /// The editor, open on `automation`, a canvas at its own size.
-    pub(crate) fn open_the_editor(
-        &mut self,
-        automation: Automation,
-        new: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.automations.is_none() {
-            return;
-        }
-        let has_a_trigger = crate::state::shelf::has_a_trigger(&automation);
-        let name = {
-            let typed = automation.name.clone();
-            cx.new(|cx| InputState::new(window, cx).default_value(typed))
-        };
-        let naming = cx.subscribe_in(&name, window, |shell, input, event: &InputEvent, _, cx| {
-            if let InputEvent::Change = event {
-                let typed = input.read(cx).value().to_string();
-                shell.rename_the_automation(&typed, cx);
-            }
-        });
-        if let Some(page) = &mut self.automations {
-            page.edit = Some(Edit {
-                state: crate::state::editing::Editing::open(automation, new),
-                name,
-                selected: None,
-                grab: None,
-                wire: None,
-                said: None,
-                menu: None,
-                dialog: None,
-                leaving: None,
-                _naming: naming,
-            });
-            page.editor = super::automations::Editor::new(has_a_trigger, cx);
-        }
-        window.focus(&self.title, cx);
-        // Fitted once it has been drawn, which is what tells how big the
-        // canvas is.
-        cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(40))
-                .await;
-            this.update(cx, |this, cx| this.fit_the_canvas_if_untouched(cx))
-                .ok();
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// Asks the backend to keep the automation the editor holds.
-    pub(crate) fn keep_the_copy(&mut self, cx: &mut Context<Self>) {
-        let Some(copy) = self
-            .automations
-            .as_ref()
-            .and_then(|page| page.edit.as_ref())
-            .map(|edit| edit.state.automation().clone())
-        else {
-            return;
-        };
-        self.keep(copy, cx);
-    }
-
-    /// Asks to keep `copy`.
-    fn keep(&mut self, copy: Automation, cx: &mut Context<Self>) {
-        self.order(Order::Keep(copy), cx);
+    /// Asks the backend to keep `copy`.
+    pub(crate) fn keep_automation(&mut self, copy: Automation, cx: &mut Context<Self>) {
+        self.order_automation(Order::Keep(copy), cx);
     }
 
     /// Asks the backend for `order`: sent when nothing is on its way, else
     /// after what is.
-    pub(crate) fn order(&mut self, order: Order, cx: &mut Context<Self>) {
+    pub(crate) fn order_automation(&mut self, order: Order, cx: &mut Context<Self>) {
         if let Some(order) = self.automation_saves.ask(order) {
-            self.send(order, cx);
+            self.send_automation_order(order, cx);
         }
     }
 
-    fn send(&mut self, order: Order, cx: &mut Context<Self>) {
+    fn send_automation_order(&mut self, order: Order, cx: &mut Context<Self>) {
         let backend = self.backend().clone();
         let (id, kept, removed, judging, copy) = match order {
             Order::Keep(copy) => (
@@ -486,39 +425,122 @@ impl Shell {
                 None => Vec::new(),
             };
             this.update(cx, |this, cx| {
-                if let Some(page) = &mut this.automations {
-                    if gone {
-                        page.automations.retain(|one| one.id != id);
-                    }
-                    match (&kept, copy) {
-                        (Some(Ok(())), Some(copy)) => {
-                            match page.automations.iter_mut().find(|one| one.id == copy.id) {
-                                Some(one) => *one = copy.clone(),
-                                None => page.automations.push(copy.clone()),
-                            }
-                            if let Some(edit) = &mut page.edit {
-                                if matches!(edit.said, Some(Said::NotKept(_))) {
-                                    edit.said = None;
-                                }
-                                edit.state.judged(copy, judged);
-                            }
-                        }
-                        (Some(Err(why)), _) => {
-                            if let Some(edit) = &mut page.edit {
-                                edit.said = Some(Said::NotKept(why.clone()));
-                            }
-                        }
-                        _ => {}
-                    }
+                if let Some(page) = this.automations.clone() {
+                    page.update(cx, |page, cx| {
+                        page.applied_order(&id, gone, kept, copy, judged, cx);
+                    });
                 }
                 if let Some(next) = this.automation_saves.done() {
-                    this.send(next, cx);
+                    this.send_automation_order(next, cx);
                 }
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+}
+
+impl AutomationsPage {
+    pub(crate) fn edit_mut(&mut self) -> Option<&mut Edit> {
+        self.edit.as_mut()
+    }
+
+    fn applied_order(
+        &mut self,
+        id: &str,
+        gone: bool,
+        kept: Option<Result<(), String>>,
+        copy: Option<Automation>,
+        judged: Vec<Problem>,
+        cx: &mut Context<Self>,
+    ) {
+        if gone {
+            self.automations.retain(|one| one.id != id);
+        }
+        match (kept, copy) {
+            (Some(Ok(())), Some(copy)) => {
+                match self.automations.iter_mut().find(|one| one.id == copy.id) {
+                    Some(one) => *one = copy.clone(),
+                    None => self.automations.push(copy.clone()),
+                }
+                if let Some(edit) = &mut self.edit {
+                    if matches!(edit.said, Some(Said::NotKept(_))) {
+                        edit.said = None;
+                    }
+                    edit.state.judged(copy, judged);
+                }
+            }
+            (Some(Err(why)), _) => {
+                if let Some(edit) = &mut self.edit {
+                    edit.said = Some(Said::NotKept(why));
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// The editor, open on `automation`, a canvas at its own size.
+    pub(crate) fn open_the_editor(
+        &mut self,
+        automation: Automation,
+        new: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let has_a_trigger = crate::state::shelf::has_a_trigger(&automation);
+        let name = {
+            let typed = automation.name.clone();
+            cx.new(|cx| InputState::new(window, cx).default_value(typed))
+        };
+        let naming = cx.subscribe_in(&name, window, |page, input, event: &InputEvent, _, cx| {
+            if let InputEvent::Change = event {
+                let typed = input.read(cx).value().to_string();
+                page.rename_the_automation(&typed, cx);
+            }
+        });
+        self.edit = Some(Edit {
+            state: crate::state::editing::Editing::open(automation, new),
+            name,
+            selected: None,
+            grab: None,
+            wire: None,
+            said: None,
+            menu: None,
+            dialog: None,
+            leaving: None,
+            _naming: naming,
+        });
+        self.editor = super::automations::Editor::new(has_a_trigger, cx);
+        self.shell()
+            .update(cx, |shell, cx| window.focus(&shell.title, cx))
+            .ok();
+        // Fitted once it has been drawn, which is what tells how big the
+        // canvas is.
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(40))
+                .await;
+            this.update(cx, |this, cx| this.fit_the_canvas_if_untouched(cx))
+                .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Asks the backend to keep the automation the editor holds.
+    pub(crate) fn keep_the_copy(&self, cx: &mut Context<Self>) {
+        let Some(copy) = self
+            .edit
+            .as_ref()
+            .map(|edit| edit.state.automation().clone())
+        else {
+            return;
+        };
+        self.shell()
+            .update(cx, |shell, cx| shell.keep_automation(copy, cx))
+            .ok();
     }
 
     /// Does `change` to the automation, and keeps it when it changed.
@@ -607,22 +629,25 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let in_use = self.active().map(|account| account.named.pk);
+        let in_use = self
+            .shell()
+            .read_with(cx, |shell, _| {
+                shell.active().map(|account| account.named.pk)
+            })
+            .ok()
+            .flatten();
         let Some(step) = item.step(in_use) else {
             return;
         };
         let now = cx.background_executor().now();
-        let Some(page) = &mut self.automations else {
-            return;
-        };
-        let Some(edit) = &mut page.edit else {
+        let Some(edit) = &mut self.edit else {
             return;
         };
         let at = suggested_place(edit.state.automation(), step.stage());
         edit.said = None;
         edit.selected = edit.state.insert(step, at);
         let has_a_trigger = crate::state::shelf::has_a_trigger(edit.state.automation());
-        let editor = &mut page.editor;
+        let editor = &mut self.editor;
         if editor.shelf.follow(has_a_trigger) {
             editor.shelf_since = Some(now);
             editor.search = None;
@@ -634,15 +659,12 @@ impl Shell {
     }
 }
 
-impl Shell {
+impl AutomationsPage {
     /// A press on a step: it is chosen, and moves with the pointer until
     /// the button is let go.
     pub(crate) fn grab_a_step(&mut self, id: NodeId, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(page) = &mut self.automations else {
-            return;
-        };
-        let world = page.editor.under(at, cx);
-        let Some(edit) = &mut page.edit else {
+        let world = self.editor.under(at, cx);
+        let Some(edit) = &mut self.edit else {
             return;
         };
         let Some(node) = edit.state.automation().node(id) else {
@@ -664,11 +686,8 @@ impl Shell {
 
     /// A press on a step's output handle: an arrow starts there.
     pub(crate) fn begin_a_wire(&mut self, id: NodeId, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(page) = &mut self.automations else {
-            return;
-        };
-        let world = page.editor.under(at, cx);
-        if let Some(edit) = &mut page.edit {
+        let world = self.editor.under(at, cx);
+        if let Some(edit) = &mut self.edit {
             edit.said = None;
             edit.selected = Some(id);
             edit.wire = Some(Wire {
@@ -689,10 +708,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(page) = &self.automations else {
-            return;
-        };
-        let on = page.editor.under(at, cx);
+        let on = self.editor.under(at, cx);
         self.open_the_node_menu_on(id, on, false, window, cx);
     }
 
@@ -729,10 +745,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(page) = &self.automations else {
-            return;
-        };
-        let Some(node) = page
+        let Some(node) = self
             .edit
             .as_ref()
             .and_then(|edit| edit.state.automation().node(id))
@@ -749,22 +762,15 @@ impl Shell {
     /// Whether the space bar is held over the canvas, which makes a drag
     /// move the canvas rather than a step.
     pub(crate) fn space_is_held(&self) -> bool {
-        self.automations
-            .as_ref()
-            .is_some_and(|page| page.editor.space)
+        self.editor.space
     }
 
     pub(crate) fn close_the_node_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = self
-            .automations
-            .as_ref()
-            .map(|page| page.editor.focus.clone());
+        let focus = self.editor.focus.clone();
         if let Some(edit) = self.edit_mut()
             && edit.menu.take().is_some()
         {
-            if let Some(focus) = focus {
-                window.focus(&focus, cx);
-            }
+            window.focus(&focus, cx);
             cx.notify();
         }
     }
@@ -840,7 +846,7 @@ impl Shell {
     }
 }
 
-impl Shell {
+impl AutomationsPage {
     /// "Configure" of the step the menu is about: its dialog, over the
     /// window, on what the step holds now.
     pub(crate) fn open_the_configuration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -861,12 +867,14 @@ impl Shell {
             return;
         };
         let mut watching = Vec::new();
-        let mut text =
-            |text: &str, placeholder: &str, window: &mut Window, cx: &mut Context<Self>| {
-                let (input, sub) = field(text, look.tr(placeholder), window, cx);
-                watching.push(sub);
-                input
-            };
+        let mut text = |text: &str,
+                        placeholder: &str,
+                        window: &mut Window,
+                        cx: &mut Context<AutomationsPage>| {
+            let (input, sub) = field(text, look.tr(placeholder), window, cx);
+            watching.push(sub);
+            input
+        };
         let (fields, first) = match &step {
             Step::Schedule { when } => {
                 let (fields, first) = schedule_fields(ScheduleForm::of(when), &look, window, cx);
@@ -883,9 +891,9 @@ impl Shell {
                 watching.push(cx.subscribe_in(
                     &username,
                     window,
-                    |shell, _, event: &InputEvent, window, cx| match event {
-                        InputEvent::Change => shell.the_name_changed(window, cx),
-                        InputEvent::Blur => shell.the_name_left(window, cx),
+                    |page, _, event: &InputEvent, window, cx| match event {
+                        InputEvent::Change => page.the_name_changed(window, cx),
+                        InputEvent::Blur => page.the_name_left(window, cx),
                         _ => {}
                     },
                 ));
@@ -940,7 +948,13 @@ impl Shell {
 
     /// "Save" of the dialog: what it holds is the step now.
     pub(crate) fn apply_the_configuration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let in_use = self.active().map(|account| account.named.pk);
+        let in_use = self
+            .shell()
+            .read_with(cx, |shell, _| {
+                shell.active().map(|account| account.named.pk)
+            })
+            .ok()
+            .flatten();
         let now = snob_core::clock::now();
         let Some(edit) = self.edit_mut() else {
             return;
@@ -966,22 +980,17 @@ impl Shell {
     }
 
     pub(crate) fn close_the_configuration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = self
-            .automations
-            .as_ref()
-            .map(|page| page.editor.focus.clone());
+        let focus = self.editor.focus.clone();
         if let Some(edit) = self.edit_mut()
             && edit.dialog.take().is_some()
         {
-            if let Some(focus) = focus {
-                window.focus(&focus, cx);
-            }
+            window.focus(&focus, cx);
             cx.notify();
         }
     }
 }
 
-impl Shell {
+impl AutomationsPage {
     fn fields_mut(&mut self) -> Option<&mut Fields> {
         self.edit_mut()?
             .dialog
@@ -1188,8 +1197,8 @@ impl Shell {
         }
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(SUGGESTED_AFTER).await;
-            this.update_in(cx, |shell, window, cx| {
-                shell.ask_the_known_accounts(edits, window, cx);
+            this.update_in(cx, |page, window, cx| {
+                page.ask_the_known_accounts(edits, window, cx);
             })
             .ok();
         })
@@ -1199,7 +1208,11 @@ impl Shell {
     /// Asks for the accounts known whose name begins with what is typed,
     /// unless the name changed again meanwhile or the app rests.
     fn ask_the_known_accounts(&mut self, edits: u64, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_resting() {
+        let resting = self
+            .shell()
+            .read_with(cx, |shell, _| shell.is_resting())
+            .unwrap_or(false);
+        if resting {
             return;
         }
         let backend = self.backend().clone();
@@ -1216,8 +1229,8 @@ impl Shell {
         let asking = backend.known_accounts(typed, MOST_SUGGESTED);
         cx.spawn_in(window, async move |this, cx| {
             let found = asking.await.unwrap_or_default();
-            this.update(cx, |shell, cx| {
-                let Some(Fields::Action { suggest, .. }) = shell.fields_mut() else {
+            this.update(cx, |page, cx| {
+                let Some(Fields::Action { suggest, .. }) = page.fields_mut() else {
                     return;
                 };
                 if suggest.edits != edits {
@@ -1396,11 +1409,17 @@ impl Shell {
 
     /// "Choose": the folder files are saved in, from the system's picker.
     pub(crate) fn choose_the_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(system) = self
+            .shell()
+            .read_with(cx, |shell, _| Rc::clone(&shell.system))
+        else {
+            return;
+        };
         let Some(Fields::Action { save_to, .. }) = self.fields_mut() else {
             return;
         };
         let save_to = save_to.clone();
-        let choosing = self.system.choose_folder(cx);
+        let choosing = system.choose_folder(cx);
         cx.spawn_in(window, async move |_, cx| {
             let Ok(Some(folder)) = choosing.await else {
                 return;
@@ -1421,7 +1440,7 @@ fn header_row(
     value: &str,
     look: &Look,
     window: &mut Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> HeaderRow {
     let (name, one) = field(name, look.tr("webhook-header-name-hint"), window, cx);
     let (value, other) = field(value, look.tr("webhook-header-value-hint"), window, cx);
@@ -1432,24 +1451,59 @@ fn header_row(
     }
 }
 
-impl Shell {
-    /// The way back from the editor (its button, Escape): at once when
-    /// what is left can run, else after the question.
+/// What leaving the editor asks `Shell` to do after `AutomationsPage` updates itself.
+pub(crate) struct LeaveOutcome {
+    pub order: Option<Order>,
+    pub focus_title: bool,
+    pub then: Option<Event>,
+    pub editing: bool,
+    pub open: bool,
+}
+
+impl AutomationsPage {
+    fn leave_outcome(
+        &self,
+        order: Option<Order>,
+        focus_title: bool,
+        then: Option<Event>,
+    ) -> LeaveOutcome {
+        LeaveOutcome {
+            order,
+            focus_title,
+            then,
+            editing: self.is_editing(),
+            open: self.has_an_automation_open(),
+        }
+    }
+
+    /// The way back from the editor (its button): at once when what is left
+    /// can run, else after the question.
     pub(crate) fn leave_the_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.try_to_leave(None, window, cx);
+        let outcome = self.try_to_leave(None, window, cx);
+        self.shell()
+            .update(cx, |shell, cx| {
+                shell.apply_leave_outcome(outcome, window, cx)
+            })
+            .ok();
     }
 
     /// Leaves, or asks. `then` is where the person was going.
-    fn try_to_leave(&mut self, then: Option<Event>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn try_to_leave(
+        &mut self,
+        then: Option<Event>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> LeaveOutcome {
         let Some(edit) = self.edit_mut() else {
-            return;
+            return self.leave_outcome(None, false, None);
         };
         let kept = edit.state.automation().clone();
         match edit.state.leaving() {
             Leaving::Quietly => self.finish_leaving(Some(kept), then, window, cx),
             Leaving::Forget(id) => {
-                self.order(Order::Forget(id), cx);
-                self.finish_leaving(None, then, window, cx);
+                let mut outcome = self.finish_leaving(None, then, window, cx);
+                outcome.order = Some(Order::Forget(id));
+                outcome
             }
             Leaving::Ask(problems) => {
                 let (focus, cancel) = (cx.focus_handle(), cx.focus_handle());
@@ -1466,6 +1520,7 @@ impl Shell {
                     });
                 }
                 cx.notify();
+                self.leave_outcome(None, false, None)
             }
         }
     }
@@ -1478,36 +1533,30 @@ impl Shell {
         then: Option<Event>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let Some(page) = &mut self.automations else {
-            return;
-        };
-        let Some(edit) = page.edit.take() else {
-            return;
+    ) -> LeaveOutcome {
+        let Some(edit) = self.edit.take() else {
+            return self.leave_outcome(None, false, None);
         };
         let id = edit.state.automation().id.clone();
-        page.editor = super::automations::Editor::new(true, cx);
+        self.editor = super::automations::Editor::new(true, cx);
         match &kept {
-            Some(_) if page.open.as_ref().is_some_and(|open| open.id == id) => {}
+            Some(_) if self.open.as_ref().is_some_and(|open| open.id == id) => {}
             Some(_) => {
-                page.open = Some(Opened::new(id.clone()));
+                self.open = Some(Opened::new(id.clone()));
             }
-            None => page.open = None,
+            None => self.open = None,
         }
         if let Some(copy) = &kept {
-            match page.automations.iter_mut().find(|one| one.id == id) {
+            match self.automations.iter_mut().find(|one| one.id == id) {
                 Some(one) => *one = copy.clone(),
-                None => page.automations.push(copy.clone()),
+                None => self.automations.push(copy.clone()),
             }
         }
-        window.focus(&self.title, cx);
         if kept.is_some() {
             self.read_the_history(id, kept, window, cx);
         }
         cx.notify();
-        if let Some(event) = then {
-            self.happened(event, window, cx);
-        }
+        self.leave_outcome(None, true, then)
     }
 
     /// "Discard changes": what the editor opened with is put back, a new
@@ -1519,68 +1568,48 @@ impl Shell {
         let then = edit.leaving.take().and_then(|leave| leave.then);
         let discarding = edit.state.discarding();
         tracing::info!(action = "automation_discard", "action");
-        let kept = match discarding {
-            Discard::Remove(id) => {
-                self.order(Order::Forget(id), cx);
-                None
-            }
-            Discard::Restore(before) => {
-                self.order(Order::Keep(before.clone()), cx);
-                Some(before)
-            }
+        let (order, kept) = match discarding {
+            Discard::Remove(id) => (Order::Forget(id), None),
+            Discard::Restore(before) => (Order::Keep(before.clone()), Some(before)),
         };
-        self.finish_leaving(kept, then, window, cx);
+        let mut outcome = self.finish_leaving(kept, then, window, cx);
+        outcome.order = Some(order);
+        self.shell()
+            .update(cx, |shell, cx| {
+                shell.apply_leave_outcome(outcome, window, cx)
+            })
+            .ok();
     }
 
     /// "Keep editing": the question is dropped, and so is where the person
     /// was going.
     pub(crate) fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = self
-            .automations
-            .as_ref()
-            .map(|page| page.editor.focus.clone());
+        let focus = self.editor.focus.clone();
         if let Some(edit) = self.edit_mut()
             && edit.leaving.take().is_some()
         {
-            if let Some(focus) = focus {
-                window.focus(&focus, cx);
-            }
+            window.focus(&focus, cx);
             cx.notify();
         }
     }
 
     /// Holds `event` while the editor holds an automation that cannot run:
-    /// the question comes first, and `event` goes on after a discard.
-    pub(crate) fn guard_the_editor(
+    /// returns `(guarded, order)` without touching `Shell`.
+    pub(crate) fn guard_leaving(
         &mut self,
         event: &Event,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let leaves = matches!(
-            event,
-            Event::Go(_)
-                | Event::OpenSettings
-                | Event::AddAccount
-                | Event::OpenProfile(_)
-                | Event::OpenList { .. }
-                | Event::OpenSet { .. }
-        );
-        if !leaves || !self.is_editing() {
-            return false;
-        }
+    ) -> (bool, Option<Order>) {
         let Some(edit) = self.edit_mut() else {
-            return false;
+            return (false, None);
         };
         match edit.state.leaving() {
-            Leaving::Quietly => false,
-            Leaving::Forget(id) => {
-                self.order(Order::Forget(id), cx);
-                false
-            }
+            Leaving::Quietly => (false, None),
+            Leaving::Forget(id) => (false, Some(Order::Forget(id))),
             Leaving::Ask(_) => {
-                self.try_to_leave(Some(event.clone()), window, cx);
-                true
+                let _ = self.try_to_leave(Some(event.clone()), window, cx);
+                (true, None)
             }
         }
     }
@@ -1613,5 +1642,79 @@ impl Shell {
             return false;
         }
         true
+    }
+}
+
+impl Shell {
+    pub(crate) fn apply_leave_outcome(
+        &mut self,
+        outcome: LeaveOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.automations_editing = outcome.editing;
+        self.automations_open = outcome.open;
+        if let Some(order) = outcome.order {
+            self.order_automation(order, cx);
+        }
+        if outcome.focus_title {
+            window.focus(&self.title, cx);
+        }
+        if let Some(then) = outcome.then {
+            self.happened(then, window, cx);
+        }
+    }
+
+    /// The way back from the editor (Escape, back button): at once when
+    /// what is left can run, else after the question.
+    pub(crate) fn leave_the_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.automations.clone() else {
+            return;
+        };
+        let outcome = page.update(cx, |page, cx| page.try_to_leave(None, window, cx));
+        self.apply_leave_outcome(outcome, window, cx);
+    }
+
+    /// Holds `event` while the editor holds an automation that cannot run:
+    /// the question comes first, and `event` goes on after a discard.
+    pub(crate) fn guard_the_editor(
+        &mut self,
+        event: &Event,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let leaves = matches!(
+            event,
+            Event::Go(_)
+                | Event::OpenSettings
+                | Event::AddAccount
+                | Event::OpenProfile(_)
+                | Event::OpenList { .. }
+                | Event::OpenSet { .. }
+        );
+        if !leaves || !self.is_editing() {
+            return false;
+        }
+        let Some(page) = self.automations.clone() else {
+            return false;
+        };
+        let (guarded, order) = page.update(cx, |page, cx| page.guard_leaving(event, window, cx));
+        if let Some(order) = order {
+            self.order_automation(order, cx);
+        }
+        guarded
+    }
+
+    /// Closes what is open over the editor, the innermost first: the menu,
+    /// the dialog, the question. Whether something was.
+    pub(crate) fn dismiss_an_editor_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(page) = self.automations.clone() else {
+            return false;
+        };
+        page.update(cx, |page, cx| page.dismiss_an_editor_overlay(window, cx))
     }
 }

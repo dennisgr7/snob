@@ -11,7 +11,9 @@
 
 use gpui_kit::base::{ObservedElement, TestSupportExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, FontWeight, Role, SharedString, Stateful, div, px};
+use gpui_kit::{
+    AnyElement, Context, Div, FocusHandle, FontWeight, Role, SharedString, Stateful, div, px,
+};
 use snob_core::Epoch;
 use snob_core::automation::Automation;
 use snob_engine::automation::automations::said;
@@ -24,16 +26,19 @@ use super::words::{
 use crate::backend::{Next, Run};
 use crate::theme::tokens::shape;
 use crate::ui::assets;
-use crate::ui::automations::Item;
+use crate::ui::automations::{AutomationsPage, Item};
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts;
-use crate::ui::shell::{Phase, Shell};
+use crate::ui::shell::Phase;
 
-pub fn page(shell: &mut Shell, phase: Phase, look: &Look, cx: &mut Context<Shell>) -> AnyElement {
+pub fn page(
+    page: &AutomationsPage,
+    title: &FocusHandle,
+    phase: Phase,
+    look: &Look,
+    cx: &mut Context<AutomationsPage>,
+) -> AnyElement {
     let palette = look.palette;
-    let Some(page) = &shell.automations else {
-        return div().into_any_element();
-    };
     let Some(open) = &page.open else {
         return div().into_any_element();
     };
@@ -49,7 +54,7 @@ pub fn page(shell: &mut Shell, phase: Phase, look: &Look, cx: &mut Context<Shell
     let now = crate::ui::now::of(cx);
 
     let run_now = parts::small_button("automation-run", look.tr("automation-run"), true, look)
-        .on_click(cx.listener(|shell, _, window, cx| shell.run_the_automation(window, cx)));
+        .on_click(cx.listener(|page, _, window, cx| page.run_the_automation(window, cx)));
     // As tall as "Run now" beside it; its tip comes with it.
     let pencil = parts::icon_button(
         "automation-edit",
@@ -60,7 +65,7 @@ pub fn page(shell: &mut Shell, phase: Phase, look: &Look, cx: &mut Context<Shell
     )
     .w(sp(30.))
     .h(sp(30.))
-    .on_click(cx.listener(|shell, _, window, cx| shell.edit_the_automation(window, cx)));
+    .on_click(cx.listener(|page, _, window, cx| page.edit_the_automation(window, cx)));
     let back = tool_button(
         "automation-back",
         look.tr("automation-back"),
@@ -68,7 +73,7 @@ pub fn page(shell: &mut Shell, phase: Phase, look: &Look, cx: &mut Context<Shell
         true,
         look,
     )
-    .on_click(cx.listener(|shell, _, window, cx| shell.close_the_automation(window, cx)));
+    .on_click(cx.listener(|page, _, window, cx| page.close_the_automation(window, cx)));
 
     let header = div()
         .flex_none()
@@ -85,7 +90,7 @@ pub fn page(shell: &mut Shell, phase: Phase, look: &Look, cx: &mut Context<Shell
                 .flex_1()
                 .min_w(sp(160.))
                 .flex()
-                .child(parts::title(&shell.title, name, look).text_left()),
+                .child(parts::title(title, name, look).text_left()),
         )
         .child(run_now)
         .child(pencil);

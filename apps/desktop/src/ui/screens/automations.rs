@@ -19,15 +19,15 @@ use gpui_kit::base::{Button, TestSupportExt as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, ContentMask, Context, Corners, Div, FontWeight, Role, Window, canvas, div,
-    fill, point, px, size,
+    AnyElement, Bounds, ContentMask, Context, Corners, Div, FocusHandle, FontWeight, Role, Window,
+    canvas, div, fill, point, px, size,
 };
 
 use crate::state::automations::{self as state, Stage};
 use crate::theme::motion;
 use crate::theme::tokens::{Scheme, shape};
 use crate::ui::assets;
-use crate::ui::automations::{Item, Page};
+use crate::ui::automations::{AutomationsPage, Item};
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, Tone, icon};
 use crate::ui::shell::{Phase, Shell};
@@ -35,7 +35,7 @@ use crate::ui::shell::{Phase, Shell};
 /// How far a stage has come in `since` it was first drawn, asking for the
 /// next frame while it moves: as a screen comes in, inside the screen's
 /// own coming. The first stage drawn does not come in twice.
-fn stage_phase(page: &Page, now: Instant, look: &Look, window: &mut Window) -> Phase {
+fn stage_phase(page: &AutomationsPage, now: Instant, look: &Look, window: &mut Window) -> Phase {
     if page.left.is_none() {
         return Phase::THERE;
     }
@@ -73,17 +73,51 @@ pub fn render(
         .owed_to(shell.active().map(|account| account.named.pk));
     let off_center = shell.panel_off_center(cx);
     let resting = shell.is_resting();
-    let now = cx.background_executor().now();
-    let Some(page) = shell.automations.as_mut() else {
+    let panel_width = shell.panel_width(window, cx);
+    let title = shell.title.clone();
+    let Some(page_entity) = shell.automations.clone() else {
         return div().into_any_element();
     };
+    page_entity.update(cx, |page, cx| {
+        render_page(
+            page,
+            &title,
+            owed,
+            off_center,
+            resting,
+            panel_width,
+            phase,
+            &look,
+            window,
+            cx,
+        )
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "screen phase, shell chrome measurements, and page state"
+)]
+fn render_page(
+    page: &mut AutomationsPage,
+    title: &FocusHandle,
+    owed: bool,
+    off_center: f32,
+    resting: bool,
+    panel_width: f32,
+    phase: Phase,
+    look: &Look,
+    window: &mut Window,
+    cx: &mut Context<AutomationsPage>,
+) -> AnyElement {
+    let now = cx.background_executor().now();
     let stage = state::stage(owed, page.open.is_some(), page.edit.is_some());
     if page.shown != Some(stage) {
         page.left = page.shown;
         page.shown = Some(stage);
         page.since = now;
     }
-    let came = stage_phase(page, now, &look, window);
+    let came = stage_phase(page, now, look, window);
 
     // The grid drifts behind the introduction, and fades behind the list
     // that takes its place.
@@ -107,15 +141,15 @@ pub fn render(
         } else {
             phase.presence * (1.0 - came.presence)
         };
-        drifting_grid(off_center, ran, shown, &look)
+        drifting_grid(off_center, ran, shown, look)
     });
 
     let phase = within(phase, came);
     let body = match stage {
-        Stage::Intro => intro(shell, phase, off_center, &look, cx),
-        Stage::List => list(shell, phase, &look, window, cx),
-        Stage::Page => super::automation_page::page(shell, phase, &look, cx),
-        Stage::Editor => super::automation_editor::editor(shell, phase, &look, window, cx),
+        Stage::Intro => intro(title, phase, off_center, look, cx),
+        Stage::List => list(page, title, panel_width, phase, look, window, cx),
+        Stage::Page => super::automation_page::page(page, title, phase, look, cx),
+        Stage::Editor => super::automation_editor::editor(page, title, phase, look, window, cx),
     };
     div()
         .id("automations")
@@ -176,11 +210,11 @@ fn drifting_grid(off_center: f32, ran: Duration, shown: f32, look: &Look) -> Any
 
 /// The introduction: what automations are, and "Get started".
 fn intro(
-    shell: &mut Shell,
+    title: &FocusHandle,
     phase: Phase,
     off_center: f32,
     look: &Look,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     // Padded on the right by what the rail takes on the left, so that the
     // middle of what is left is the window's.
@@ -203,11 +237,7 @@ fn intro(
                 .relative()
                 .top(px(phase.rise))
                 .opacity(phase.presence)
-                .child(parts::title(
-                    &shell.title,
-                    look.tr("automations-title"),
-                    look,
-                ))
+                .child(parts::title(title, look.tr("automations-title"), look))
                 .child(
                     // As wide as the room at most, so it wraps in it at
                     // any text size.
@@ -224,8 +254,8 @@ fn intro(
                             true,
                             look,
                         )
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            shell.begin_the_automations(window, cx);
+                        .on_click(cx.listener(|page, _, window, cx| {
+                            page.begin_the_automations(window, cx);
                         })),
                     ),
                 ),
@@ -271,17 +301,15 @@ const LIST_SIDE: f32 = 32.0;
 /// The list: the title, a search in the middle, "Create", and the
 /// automations as a grid of cards, each a way to its page.
 fn list(
-    shell: &mut Shell,
+    page: &AutomationsPage,
+    title: &FocusHandle,
+    panel_width: f32,
     phase: Phase,
     look: &Look,
     window: &mut Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     let palette = look.palette;
-    let panel_width = shell.panel_width(window, cx);
-    let Some(page) = &shell.automations else {
-        return div().into_any_element();
-    };
     let search = page.search.clone();
     let typed = search.read(cx).value().to_string();
     let found: Vec<Card> = state::shown(&page.automations, &typed)
@@ -313,7 +341,7 @@ fn list(
     .text_size(sp(13.))
     .child(icon(assets::ADD, 14.).text_color(color(palette.on_accent)))
     .child(create_label)
-    .on_click(cx.listener(|shell, _, window, cx| shell.create_an_automation(window, cx)));
+    .on_click(cx.listener(|page, _, window, cx| page.create_an_automation(window, cx)));
 
     // The search in the middle while the title and "Create" leave room for
     // it; under them when they do not.
@@ -326,11 +354,12 @@ fn list(
         .px(sp(32.))
         .pt(sp(26.))
         .pb(sp(16.))
-        .child(div().flex_1().flex().child(parts::title(
-            &shell.title,
-            look.tr("automations-title"),
-            look,
-        )))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .child(parts::title(title, look.tr("automations-title"), look)),
+        )
         .child(
             div()
                 .w(sp(300.))
@@ -466,7 +495,7 @@ fn list(
 /// lines at most, and when it runs beside a clock, with a badge while a run
 /// of it goes. **The whole card is the way to its page**, and a screen
 /// reader is told all of it.
-fn card_view(at: usize, card: Card, look: &Look, cx: &mut Context<Shell>) -> Button {
+fn card_view(at: usize, card: Card, look: &Look, cx: &mut Context<AutomationsPage>) -> Button {
     let palette = look.palette;
     let Card {
         id,
@@ -549,8 +578,8 @@ fn card_view(at: usize, card: Card, look: &Look, cx: &mut Context<Shell>) -> But
                         })),
                 ),
         )
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.open_an_automation(id.clone(), window, cx);
+        .on_click(cx.listener(move |page, _, window, cx| {
+            page.open_an_automation(id.clone(), window, cx);
         }))
 }
 

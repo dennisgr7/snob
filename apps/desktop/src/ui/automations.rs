@@ -14,12 +14,14 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Bounds, Context, Entity, FocusHandle, Focusable as _, Pixels, Point, Subscription, Task, Window,
+    Bounds, Context, Entity, FocusHandle, Focusable as _, Pixels, Point, Subscription, Task,
+    WeakEntity, Window,
 };
 use snob_core::Pk;
 use snob_core::automation::{Account, Only, Read, Stage as Kind, Step};
@@ -27,7 +29,7 @@ use snob_core::automation::{Account, Only, Read, Stage as Kind, Step};
 use super::assets;
 use super::look::Look;
 use super::shell::Shell;
-use crate::backend::{Automation, Next, Run};
+use crate::backend::{Automation, Backend, Next, Run};
 use crate::state::automations::{
     Canvas, Drift, Glide, Live, Stage, inputs_for, reads_again, snapped,
 };
@@ -247,7 +249,9 @@ impl Awaited {
 
 /// The section while it is shown. **Goes with the screen**: what was typed
 /// in the search and the canvas of an automation not created go with it.
-pub(crate) struct Page {
+pub(crate) struct AutomationsPage {
+    backend: Arc<dyn Backend>,
+    shell: WeakEntity<Shell>,
     pub search: Entity<InputState>,
     /// The automations listed, once read.
     pub automations: Vec<Automation>,
@@ -361,7 +365,7 @@ pub(crate) struct Search {
 impl Editor {
     /// **Held at the triggers** for an automation that has none
     /// (`state::shelf`).
-    pub(crate) fn new(has_a_trigger: bool, cx: &mut Context<Shell>) -> Self {
+    pub(crate) fn new(has_a_trigger: bool, cx: &mut Context<AutomationsPage>) -> Self {
         let now = cx.background_executor().now();
         Self {
             glide: Glide::still(Canvas::default()),
@@ -420,8 +424,13 @@ impl Editor {
     }
 }
 
-impl Page {
-    pub fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+impl AutomationsPage {
+    pub(crate) fn new(
+        backend: Arc<dyn Backend>,
+        shell: WeakEntity<Shell>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let placeholder = Look::now(cx).tr("automations-search");
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let watching = cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
@@ -431,6 +440,8 @@ impl Page {
         });
         let now = cx.background_executor().now();
         Self {
+            backend,
+            shell,
             search,
             automations: Vec::new(),
             loaded: false,
@@ -447,27 +458,27 @@ impl Page {
             _watching: watching,
         }
     }
-}
 
-impl Shell {
+    pub(crate) fn backend(&self) -> &Arc<dyn Backend> {
+        &self.backend
+    }
+
+    pub(crate) fn shell(&self) -> &WeakEntity<Shell> {
+        &self.shell
+    }
+
     /// "Get started": the introduction is not shown to the account in use
     /// again, here or after a restart.
     pub(crate) fn begin_the_automations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pk) = self.active().map(|account| account.named.pk) else {
-            return;
-        };
-        tracing::info!(action = "automations_begin", "action");
-        if self.introduced.begun(pk) {
-            self.backend().remember_introduced(pk);
-        }
-        window.focus(&self.title, cx);
-        cx.notify();
+        self.shell
+            .update(cx, |shell, cx| shell.begin_the_automations(window, cx))
+            .ok();
     }
 
     /// Reads the automations kept, for the list, and which of them have a
     /// run going: all from files, nothing sent.
     pub(crate) fn load_the_automations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = self.backend().clone();
+        let backend = self.backend.clone();
         let reading = backend.automations();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(all) = reading.await else {
@@ -481,12 +492,10 @@ impl Shell {
                 }
             }
             this.update(cx, |this, cx| {
-                if let Some(page) = &mut this.automations {
-                    page.automations = all;
-                    page.running = running;
-                    page.loaded = true;
-                    cx.notify();
-                }
+                this.automations = all;
+                this.running = running;
+                this.loaded = true;
+                cx.notify();
             })
             .ok();
         })
@@ -500,15 +509,22 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(page) = &mut self.automations else {
-            return;
-        };
         tracing::info!(action = "automation_open", "action");
-        page.open = Some(Opened::new(id.clone()));
-        let automation = page.automations.iter().find(|one| one.id == id).cloned();
-        window.focus(&self.title, cx);
+        self.open = Some(Opened::new(id.clone()));
+        let automation = self.automations.iter().find(|one| one.id == id).cloned();
+        self.shell
+            .update(cx, |shell, cx| window.focus(&shell.title, cx))
+            .ok();
         self.read_the_history(id, automation, window, cx);
         cx.notify();
+    }
+
+    fn shell_live_state(&self, cx: &gpui_kit::App) -> (bool, bool) {
+        self.shell
+            .read_with(cx, |shell, _| {
+                (*shell.shown() == Screen::Automations, shell.is_resting())
+            })
+            .unwrap_or((false, false))
     }
 
     /// Reads an open automation's runs, and when it is next due when
@@ -522,7 +538,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let backend = self.backend().clone();
+        let backend = self.backend.clone();
         let runs = backend.automation_runs(id.clone());
         let next = automation.map(|automation| backend.next_automation_run(automation));
         cx.spawn_in(window, async move |this, cx| {
@@ -533,7 +549,7 @@ impl Shell {
             };
             this.update_in(cx, |this, window, cx| {
                 let now = cx.background_executor().now();
-                let Some(open) = this.open_automation_mut() else {
+                let Some(open) = this.open.as_mut() else {
                     return;
                 };
                 if open.id != id {
@@ -558,40 +574,39 @@ impl Shell {
                 if changed {
                     cx.notify();
                 }
-                this.keep_reading_while_live(window, cx);
+                let (on_screen, resting) = this.shell_live_state(cx);
+                this.keep_reading_while_live(on_screen, resting, window, cx);
             })
             .ok();
         })
         .detach();
     }
 
-    fn open_automation_mut(&mut self) -> Option<&mut Opened> {
-        self.automations
-            .as_mut()
-            .and_then(|page| page.open.as_mut())
-    }
-
     /// What decides whether the open page reads its runs again.
-    fn live(&self, cx: &gpui_kit::App) -> Live {
-        let page = self.automations.as_ref();
-        let open = page.and_then(|page| page.open.as_ref());
+    fn live(&self, on_screen: bool, resting: bool, cx: &gpui_kit::App) -> Live {
+        let open = self.open.as_ref();
         Live {
             running: open
                 .and_then(|open| open.runs.as_ref())
                 .is_some_and(|runs| runs.iter().any(|run| run.running)),
             waiting: open.is_some_and(|open| open.awaited.is_some()),
-            shown: *self.shown() == Screen::Automations
-                && page.is_some_and(|page| page.edit.is_none() && page.open.is_some()),
-            resting: self.is_resting(),
+            shown: on_screen && self.edit.is_none() && self.open.is_some(),
+            resting,
             pinned: crate::ui::now::is_fixed(cx),
         }
     }
 
     /// Reads the open page's runs again in [`LIVE_READ_EVERY`], once, while
     /// one goes or is awaited; each read decides on the next.
-    pub(crate) fn keep_reading_while_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let reads = reads_again(self.live(cx));
-        let Some(open) = self.open_automation_mut() else {
+    pub(crate) fn keep_reading_while_live(
+        &mut self,
+        on_screen: bool,
+        resting: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let reads = reads_again(self.live(on_screen, resting, cx));
+        let Some(open) = self.open.as_mut() else {
             return;
         };
         if !reads {
@@ -605,8 +620,9 @@ impl Shell {
         open.live = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(LIVE_READ_EVERY).await;
             this.update_in(cx, |this, window, cx| {
-                let reads = reads_again(this.live(cx));
-                let Some(open) = this.open_automation_mut() else {
+                let (on_screen, resting) = this.shell_live_state(cx);
+                let reads = reads_again(this.live(on_screen, resting, cx));
+                let Some(open) = this.open.as_mut() else {
                     return;
                 };
                 if open.id != id {
@@ -625,9 +641,14 @@ impl Shell {
 
     /// The window looked at again: the open page reads its runs, which a
     /// run started meanwhile, here or by the command line, shows in.
-    pub(crate) fn look_at_the_runs_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.live(cx).shown;
-        let Some(id) = self.open_automation_mut().map(|open| open.id.clone()) else {
+    pub(crate) fn look_at_the_runs_again(
+        &mut self,
+        on_screen: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = on_screen && self.edit.is_none() && self.open.is_some();
+        let Some(id) = self.open.as_ref().map(|open| open.id.clone()) else {
             return;
         };
         if shown {
@@ -637,48 +658,47 @@ impl Shell {
 
     /// The app rests: no read of the runs waits on a timer.
     pub(crate) fn stop_reading_the_runs(&mut self) {
-        if let Some(open) = self.open_automation_mut() {
+        if let Some(open) = self.open.as_mut() {
             open.live = None;
+        }
+    }
+
+    /// Closes an open automation's page without touching `Shell`.
+    pub(crate) fn close_open_automation(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.open.take().is_some() {
+            cx.notify();
+            true
+        } else {
+            false
         }
     }
 
     /// The way back from an automation's page to the list.
     pub(crate) fn close_the_automation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = &mut self.automations else {
-            return;
-        };
-        if page.open.take().is_some() {
-            window.focus(&self.title, cx);
-            cx.notify();
+        if self.close_open_automation(cx) {
+            self.shell
+                .update(cx, |shell, cx| window.focus(&shell.title, cx))
+                .ok();
         }
     }
 
     /// "Run now": the engine starts the automation apart from this program.
     pub(crate) fn run_the_automation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self
-            .automations
-            .as_ref()
-            .and_then(|page| page.open.as_ref())
-            .map(|open| open.id.clone())
-        else {
+        let Some(id) = self.open.as_ref().map(|open| open.id.clone()) else {
             return;
         };
         tracing::info!(action = "automation_run", "action");
-        let runs = self
-            .automations
-            .as_ref()
-            .and_then(|page| page.open.as_ref())
-            .and_then(|open| open.runs.as_ref());
+        let runs = self.open.as_ref().and_then(|open| open.runs.as_ref());
         let awaited = Awaited {
             after: runs.and_then(|runs| runs.iter().map(|run| run.id).max()),
             pressed: runs.is_none().then(snob_core::clock::now),
             since: cx.background_executor().now(),
         };
-        let starting = self.backend().run_automation(id.clone());
+        let starting = self.backend.run_automation(id.clone());
         cx.spawn_in(window, async move |this, cx| {
             let started = starting.await.unwrap_or_else(|_| Err(String::new()));
             this.update_in(cx, |this, window, cx| {
-                let Some(open) = this.open_automation_mut() else {
+                let Some(open) = this.open.as_mut() else {
                     return;
                 };
                 if open.id != id {
@@ -701,11 +721,8 @@ impl Shell {
     /// an empty canvas at its own size. **Nothing is kept until something
     /// is done to it.**
     pub(crate) fn create_an_automation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.automations.is_none() {
-            return;
-        }
         tracing::info!(action = "automation_create", "action");
-        let asking = self.backend().new_automation_id();
+        let asking = self.backend.new_automation_id();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(id) = asking.await else {
                 return;
@@ -721,13 +738,10 @@ impl Shell {
 
     /// The pencil of an automation's page: its editor.
     pub(crate) fn edit_the_automation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = &self.automations else {
-            return;
-        };
-        let Some(automation) = page
+        let Some(automation) = self
             .open
             .as_ref()
-            .and_then(|open| page.automations.iter().find(|one| one.id == open.id))
+            .and_then(|open| self.automations.iter().find(|one| one.id == open.id))
             .cloned()
         else {
             return;
@@ -739,21 +753,17 @@ impl Shell {
     /// Whether the editor is open: what Escape closes when nothing else
     /// is.
     pub(crate) fn is_editing(&self) -> bool {
-        self.automations
-            .as_ref()
-            .is_some_and(|page| page.edit.is_some())
+        self.edit.is_some()
     }
 
     /// Whether an automation's page is open: what Escape closes when the
     /// editor is not.
     pub(crate) fn has_an_automation_open(&self) -> bool {
-        self.automations
-            .as_ref()
-            .is_some_and(|page| page.open.is_some() && page.edit.is_none())
+        self.open.is_some() && self.edit.is_none()
     }
 }
 
-impl Shell {
+impl AutomationsPage {
     /// Moves the canvas to `to`: at once, or with `glides` from where it
     /// is, as a button does.
     fn place_the_canvas(
@@ -764,10 +774,7 @@ impl Shell {
     ) {
         let reduce = Look::now(cx).settings.reduce_motion;
         let now = cx.background_executor().now();
-        let Some(page) = &mut self.automations else {
-            return;
-        };
-        let editor = &mut page.editor;
+        let editor = &mut self.editor;
         let elapsed = now.saturating_duration_since(editor.glide_since);
         let from = editor.glide.at(elapsed, reduce);
         editor.fitted = false;
@@ -780,7 +787,7 @@ impl Shell {
         editor.glide_since = now;
         // The canvas moved under a still pointer: an arrow being drawn
         // sticks again only once the pointer moves.
-        if let Some(wire) = page.edit.as_mut().and_then(|edit| edit.wire.as_mut()) {
+        if let Some(wire) = self.edit.as_mut().and_then(|edit| edit.wire.as_mut()) {
             wire.snapped = None;
         }
         cx.notify();
@@ -790,35 +797,26 @@ impl Shell {
     /// leaves, at once or gliding. Nothing happens before the canvas has
     /// been drawn once, which is what tells how big it is.
     pub(crate) fn fit_the_canvas(&mut self, glides: bool, cx: &mut Context<Self>) {
-        let Some(page) = &self.automations else {
-            return;
-        };
-        let bounds = page.editor.bounds.get();
+        let bounds = self.editor.bounds.get();
         let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         if size.0 <= 0.0 || size.1 <= 0.0 {
             return;
         }
-        let content = page
+        let content = self
             .edit
             .as_ref()
             .and_then(|edit| crate::state::automations::content_of(edit.state.automation()));
         let scale = Look::now(cx).settings.text_scale();
         let target = crate::state::automations::fitting(content, size, scale);
-        page.editor.fitted_for.set(bounds.size);
+        self.editor.fitted_for.set(bounds.size);
         self.place_the_canvas(|_, _| target, glides, cx);
-        if let Some(page) = &mut self.automations {
-            page.editor.fitted = true;
-        }
+        self.editor.fitted = true;
     }
 
     /// Fits the canvas again when it is still as it was fitted: what a
     /// first drawing and a window that changed size ask for.
     pub(crate) fn fit_the_canvas_if_untouched(&mut self, cx: &mut Context<Self>) {
-        if self
-            .automations
-            .as_ref()
-            .is_some_and(|page| page.editor.fitted)
-        {
+        if self.editor.fitted {
             self.fit_the_canvas(false, cx);
         }
     }
@@ -856,24 +854,21 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(page) = &mut self.automations else {
-            return;
-        };
         // A press on a step, or on the handle an arrow starts from, has
         // been taken by it already.
-        if page
+        if self
             .edit
             .as_ref()
             .is_some_and(|edit| edit.grab.is_some() || edit.wire.is_some())
         {
             return;
         }
-        window.focus(&page.editor.focus, cx);
-        let moves = moves || page.editor.space;
+        window.focus(&self.editor.focus, cx);
+        let moves = moves || self.editor.space;
         if moves {
-            page.editor.dragging = Some(at);
+            self.editor.dragging = Some(at);
         }
-        if let Some(edit) = &mut page.edit {
+        if let Some(edit) = &mut self.edit {
             edit.selected = None;
             edit.said = None;
         }
@@ -888,12 +883,9 @@ impl Shell {
         ctrl: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(page) = &mut self.automations else {
-            return;
-        };
-        let world = page.editor.under(at, cx);
-        let zoom = page.editor.canvas_here(cx).zoom();
-        let editor = &mut page.editor;
+        let world = self.editor.under(at, cx);
+        let zoom = self.editor.canvas_here(cx).zoom();
+        let editor = &mut self.editor;
         let changed = editor.ctrl != ctrl;
         editor.ctrl = ctrl;
         if let Some(was) = editor.dragging {
@@ -903,7 +895,7 @@ impl Shell {
             return;
         }
         let mut moved = changed;
-        if let Some(edit) = &mut page.edit {
+        if let Some(edit) = &mut self.edit {
             if let Some(grab) = &mut edit.grab {
                 let next = (
                     (world.0 - grab.offset.0).round() as i32,
@@ -931,12 +923,9 @@ impl Shell {
     /// arrow is drawn to the input it sticks to, else to the step it was
     /// let go on.
     pub(crate) fn let_go_of_the_canvas(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(page) = &mut self.automations else {
-            return;
-        };
-        let mut changed = page.editor.dragging.take().is_some();
-        let world = page.editor.under(at, cx);
-        let Some(edit) = &mut page.edit else {
+        let mut changed = self.editor.dragging.take().is_some();
+        let world = self.editor.under(at, cx);
+        let Some(edit) = &mut self.edit else {
             if changed {
                 cx.notify();
             }
@@ -968,10 +957,8 @@ impl Shell {
 
     /// The space bar held or let go over the canvas.
     pub(crate) fn hold_space_on_the_canvas(&mut self, held: bool, cx: &mut Context<Self>) {
-        if let Some(page) = &mut self.automations
-            && page.editor.space != held
-        {
-            page.editor.space = held;
+        if self.editor.space != held {
+            self.editor.space = held;
             cx.notify();
         }
     }
@@ -984,10 +971,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let now = cx.background_executor().now();
-        let Some(page) = &mut self.automations else {
-            return;
-        };
-        let editor = &mut page.editor;
+        let editor = &mut self.editor;
         if editor.shelf.enter(steps.kind()) {
             editor.shelf_since = Some(now);
             editor.search = None;
@@ -1004,10 +988,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         let now = cx.background_executor().now();
-        let Some(page) = &mut self.automations else {
-            return false;
-        };
-        let editor = &mut page.editor;
+        let editor = &mut self.editor;
         let left = match editor.shelf.at() {
             crate::state::shelf::At::In(kind) => Steps::of(kind),
             crate::state::shelf::At::Kinds => return false,
@@ -1025,11 +1006,7 @@ impl Shell {
     /// The search in the steps shown, opened and focused, or closed and
     /// emptied.
     pub(crate) fn toggle_the_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self
-            .automations
-            .as_ref()
-            .is_some_and(|page| page.editor.search.is_some());
-        if open {
+        if self.editor.search.is_some() {
             self.close_the_search(window, cx);
             return;
         }
@@ -1042,13 +1019,11 @@ impl Shell {
         });
         input.update(cx, |input, cx| input.focus(window, cx));
         let now = cx.background_executor().now();
-        if let Some(page) = &mut self.automations {
-            page.editor.search = Some(Search {
-                input,
-                since: now,
-                _typing: typing,
-            });
-        }
+        self.editor.search = Some(Search {
+            input,
+            since: now,
+            _typing: typing,
+        });
         cx.notify();
     }
 
@@ -1058,9 +1033,7 @@ impl Shell {
         if !self.forget_the_search(cx) {
             return false;
         }
-        if let Some(page) = &self.automations {
-            window.focus(&page.editor.shelf_search, cx);
-        }
+        window.focus(&self.editor.shelf_search, cx);
         true
     }
 
@@ -1073,19 +1046,19 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         let field = self
-            .automations
+            .editor
+            .search
             .as_ref()
-            .and_then(|page| page.editor.search.as_ref())
             .map(|search| search.input.read(cx).focus_handle(cx));
         if !self.forget_the_search(cx) {
             return false;
         }
         // Once the press has given focus to what takes it.
-        cx.defer_in(window, move |shell, window, cx| {
+        cx.defer_in(window, move |page, window, cx| {
             let lost = window
                 .focused(cx)
                 .is_none_or(|now| field.as_ref() == Some(&now));
-            if lost && let Some(page) = &shell.automations {
+            if lost {
                 window.focus(&page.editor.shelf_search, cx);
             }
         });
@@ -1096,14 +1069,102 @@ impl Shell {
     /// back. Whether there was one open.
     fn forget_the_search(&mut self, cx: &mut Context<Self>) -> bool {
         let now = cx.background_executor().now();
-        let Some(page) = &mut self.automations else {
-            return false;
-        };
-        if page.editor.search.take().is_none() {
+        if self.editor.search.take().is_none() {
             return false;
         }
-        page.editor.search_closed = Some(now);
+        self.editor.search_closed = Some(now);
         cx.notify();
         true
+    }
+}
+
+impl Shell {
+    /// "Get started": the introduction is not shown to the account in use
+    /// again, here or after a restart.
+    pub(crate) fn begin_the_automations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pk) = self.active().map(|account| account.named.pk) else {
+            return;
+        };
+        tracing::info!(action = "automations_begin", "action");
+        if self.introduced.begun(pk) {
+            self.backend().remember_introduced(pk);
+        }
+        window.focus(&self.title, cx);
+        cx.notify();
+    }
+
+    /// The window looked at again: the open page reads its runs, which a
+    /// run started meanwhile, here or by the command line, shows in.
+    pub(crate) fn look_at_the_runs_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.automations.clone() else {
+            return;
+        };
+        let on_screen = *self.shown() == Screen::Automations;
+        page.update(cx, |page, cx| {
+            page.look_at_the_runs_again(on_screen, window, cx)
+        });
+    }
+
+    /// The app rests: no read of the runs waits on a timer.
+    pub(crate) fn stop_reading_the_runs(&mut self, cx: &mut gpui_kit::App) {
+        if let Some(page) = &self.automations {
+            page.update(cx, |page, _| page.stop_reading_the_runs());
+        }
+    }
+
+    /// Reads the open page's runs again while one goes or is awaited.
+    pub(crate) fn keep_reading_while_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.automations.clone() else {
+            return;
+        };
+        let on_screen = *self.shown() == Screen::Automations;
+        let resting = self.is_resting();
+        page.update(cx, |page, cx| {
+            page.keep_reading_while_live(on_screen, resting, window, cx);
+        });
+    }
+
+    /// The way back from an automation's page to the list.
+    pub(crate) fn close_the_automation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.automations.clone() else {
+            return;
+        };
+        if page.update(cx, |page, cx| page.close_open_automation(cx)) {
+            self.sync_automations_flags(cx);
+            window.focus(&self.title, cx);
+        }
+    }
+
+    /// Closes the search in the panel, focus back on its magnifier. Whether
+    /// there was one open.
+    pub(crate) fn close_the_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(page) = self.automations.clone() else {
+            return false;
+        };
+        page.update(cx, |page, cx| page.close_the_search(window, cx))
+    }
+
+    /// Back to the kinds of step, the one just left focused.
+    pub(crate) fn back_to_the_kinds(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(page) = self.automations.clone() else {
+            return false;
+        };
+        page.update(cx, |page, cx| page.back_to_the_kinds(window, cx))
+    }
+
+    /// Whether the editor is open: what Escape closes when nothing else
+    /// is.
+    pub(crate) fn is_editing(&self) -> bool {
+        self.automations_editing
+    }
+
+    /// Whether an automation's page is open: what Escape closes when the
+    /// editor is not.
+    pub(crate) fn has_an_automation_open(&self) -> bool {
+        self.automations_open
     }
 }
