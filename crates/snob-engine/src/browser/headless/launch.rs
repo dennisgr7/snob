@@ -162,19 +162,13 @@ pub(super) async fn for_requests(
     Ok(Live {
         cdp,
         profile,
-        tab,
-        origin: "about:blank".to_string(),
-        world: None,
-        page: snob_ig::page_values::PageValues::default(),
+        account: super::live::TabState::new(tab),
         checked: false,
         mark,
         listened,
         armed,
-        account: account_paths,
-        token_named: None,
-        asked_document: None,
+        account_paths,
         mode: None,
-        frame: None,
         dress,
         reels: None,
     })
@@ -257,7 +251,7 @@ pub(super) async fn open_reels_tab(live: &mut Live) -> Result<()> {
         session.clone(),
         target,
         Arc::clone(&live.listened),
-        live.account.clone(),
+        live.account_paths.clone(),
     ));
     live.reels = Some(ReelsTab::new(session));
     Ok(())

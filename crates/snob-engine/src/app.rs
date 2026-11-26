@@ -1,6 +1,6 @@
 //! What every command hangs off.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use anyhow::Result;
 use snob_core::{EpochMs, Pk};
@@ -13,7 +13,7 @@ use snob_store::store::Store;
 use snob_store::store::rate_budget::SqliteRateBudget;
 
 use crate::engine::target;
-use crate::host::{Front, Progress, Wait};
+use crate::host::{Front, Notices, Progress, Wait};
 use crate::sentences::label;
 use crate::system::interrupt;
 
@@ -37,9 +37,19 @@ impl Viewer {
     }
 }
 
+/// Process-independent settings for opening an account run or pacer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenConfig {
+    /// Maximum wait allowed on the rate budget (`--max-wait`).
+    pub max_wait: Option<std::time::Duration>,
+    /// Whether this run must hold the account's `spend.lock` (`--spend-alone`).
+    pub spend_alone: bool,
+}
+
 /// The one place a [`Pacer`] is assembled.
 fn pacer(
     paths: &AccountPaths,
+    max_wait: Option<std::time::Duration>,
     announce: Arc<dyn Fn(std::time::Duration) + Send + Sync>,
     cancel: CancelToken,
 ) -> Result<Pacer> {
@@ -48,22 +58,8 @@ fn pacer(
     Store::open(paths)?;
     Ok(Pacer::new(Arc::new(SqliteRateBudget::open(paths)?))
         .with_cancel(cancel)
-        .waiting_at_most(MAX_WAIT.get().copied().flatten())
+        .waiting_at_most(max_wait)
         .announcing(announce))
-}
-
-/// `--max-wait`, set once by `main` before any command runs.
-static MAX_WAIT: OnceLock<Option<std::time::Duration>> = OnceLock::new();
-
-/// Sets `--max-wait` for every pacer this run builds.
-pub fn wait_at_most(limit: Option<std::time::Duration>) {
-    let _ = MAX_WAIT.set(limit);
-}
-
-/// `--max-wait`, for a check that compares a wait with it without building a
-/// pacer (`follow --check-ahead`). `None` when it was not given.
-pub fn max_wait() -> Option<std::time::Duration> {
-    MAX_WAIT.get().copied().flatten()
 }
 
 /// `--stop-when-stdin-closes`, beside `--max-wait`: the other run-wide
@@ -73,20 +69,6 @@ pub use crate::system::interrupt::stop_when_stdin_closes;
 /// And stopping when the parent goes, which `main` asks of every command and
 /// which watches only where a program drives the run (`parent`).
 pub use crate::system::interrupt::stop_when_parent_exits;
-
-/// `--spend-alone`, set once by `main` before any command runs.
-static SPEND_ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Makes every account this run opens one it sends requests for only while no
-/// other run given `--spend-alone` does ([`App::open`]).
-///
-/// **For runs an agent started** (`snob mcp` gives it to every child that may
-/// reach Instagram): an agent makes its calls in parallel by habit, and two
-/// processes walking one account interleave their requests. A command a person
-/// types does not take it (AGENTS.md, "The MCP server").
-pub fn spend_alone() {
-    SPEND_ALONE.store(true, std::sync::atomic::Ordering::SeqCst);
-}
 
 /// The refusal of a run given `--spend-alone` while another holds the
 /// account: exit 1, with `busy` as the reason a program reads.
@@ -101,13 +83,19 @@ pub fn held_elsewhere() -> anyhow::Error {
     .into()
 }
 
-/// The account's `spend.lock` for a run given `--spend-alone`, taken before
-/// any request: by [`App::open`], and by a command that builds no `App` and
-/// sends a request of its own (`whoami`). Refused as [`held_elsewhere`] while
-/// another run holds it, and `None` when the run was not given the flag. Held
-/// as long as the file is.
-pub fn hold_alone(paths: &AccountPaths) -> Result<Option<std::fs::File>> {
-    if !SPEND_ALONE.load(std::sync::atomic::Ordering::SeqCst) {
+/// The account's `spend.lock` when `spend_alone` is set, taken before any
+/// request: by [`App::open_with`], and by a command that builds no `App` and
+/// sends a request of its own (`whoami`).
+///
+/// **For runs an agent started** (`snob mcp` gives `--spend-alone` to every
+/// child that may reach Instagram): an agent makes its calls in parallel by
+/// habit, and two processes walking one account interleave their requests. A
+/// command a person types does not set it (AGENTS.md, "The MCP server").
+///
+/// Refused as [`held_elsewhere`] while another run holds it, and `None` when
+/// `spend_alone` is false. Held as long as the file is.
+pub fn hold_alone(paths: &AccountPaths, spend_alone: bool) -> Result<Option<std::fs::File>> {
+    if !spend_alone {
         return Ok(None);
     }
     paths.ensure_dirs()?;
@@ -117,13 +105,19 @@ pub fn hold_alone(paths: &AccountPaths) -> Result<Option<std::fs::File>> {
 }
 
 /// `pacer` with the announcement the single-request commands, `login` and
-/// `whoami`, want: one line on standard error, because there is nothing for a
-/// bar to count.
-pub fn pacer_saying_a_line(paths: &AccountPaths, cancel: CancelToken) -> Result<Pacer> {
+/// `whoami`, want: one line on `notices`, because there is nothing for a bar to
+/// count.
+pub fn pacer_saying_a_line(
+    paths: &AccountPaths,
+    cancel: CancelToken,
+    max_wait: Option<std::time::Duration>,
+    notices: Arc<dyn Notices>,
+) -> Result<Pacer> {
     pacer(
         paths,
-        Arc::new(|waited: std::time::Duration| {
-            crate::host::info(&format!(
+        max_wait,
+        Arc::new(move |waited: std::time::Duration| {
+            notices.info(&format!(
                 "The request budget is rationing; waiting {}.",
                 snob_core::duration::format(waited)
             ));
@@ -170,6 +164,8 @@ pub struct App {
     db: Store,
     progress: Arc<dyn Progress>,
     ask: Arc<dyn crate::host::Ask>,
+    notices: Arc<dyn Notices>,
+    config: OpenConfig,
     consent_in_advance: ConsentInAdvance,
     viewer: Viewer,
     /// Where the other accounts are named, for [`App::held`].
@@ -187,7 +183,7 @@ pub struct App {
     /// the next run.
     stop_between_pages: Option<fn() -> bool>,
     /// The account's `spend.lock`, held for as long as the run, under
-    /// `--spend-alone` ([`spend_alone`]). Never read: holding it is the point.
+    /// `--spend-alone` (`OpenConfig::spend_alone`). Never read: holding it is the point.
     _alone: Option<std::fs::File>,
 }
 
@@ -201,7 +197,18 @@ struct Memo {
 }
 
 impl App {
-    /// Opens everything for a run that acts as the account `paths` is.
+    /// Opens everything for a run that acts as the account `paths` is, using
+    /// default [`OpenConfig`].
+    pub fn open(
+        secrets: &SessionStore,
+        paths: &AccountPaths,
+        front: impl FnOnce() -> Front,
+    ) -> Result<Option<Self>> {
+        Self::open_with(secrets, paths, front, OpenConfig::default())
+    }
+
+    /// Opens everything for a run that acts as the account `paths` is, with
+    /// explicit [`OpenConfig`].
     ///
     /// **A session this computer no longer sends as is refused here**, with the
     /// no-session exit and a sentence that says so
@@ -210,10 +217,11 @@ impl App {
     /// request, the backstop for one signed out of while the run goes on.
     /// The run reports to and asks through what `front` makes, once the
     /// session is known to be one it may send as.
-    pub fn open(
+    pub fn open_with(
         secrets: &SessionStore,
         paths: &AccountPaths,
         front: impl FnOnce() -> Front,
+        config: OpenConfig,
     ) -> Result<Option<Self>> {
         let Some(mut session) = secrets.load()? else {
             return Ok(None);
@@ -232,7 +240,7 @@ impl App {
 
         // Before anything that could send a request: a run refused here has
         // spent nothing.
-        let alone = hold_alone(paths)?;
+        let alone = hold_alone(paths, config.spend_alone)?;
 
         // Done here rather than at login because a browser updates long after
         // the session was created, and this is the only moment every command
@@ -247,7 +255,6 @@ impl App {
             pk: session.ds_user_id,
             username: session.username.clone(),
         };
-        crate::sentences::act_as(viewer.clone());
         // Before the client is built: it sends from the browsers.
         crate::browser::owner::ensure(paths);
 
@@ -257,6 +264,7 @@ impl App {
         let Front {
             progress,
             ask,
+            notices,
             cancel,
         } = front();
         // Armed before the pacer opens the store and the budget, so a Ctrl+C
@@ -265,6 +273,7 @@ impl App {
 
         let pacer = pacer(
             paths,
+            config.max_wait,
             {
                 let progress = Arc::clone(&progress);
                 // `waiting` rather than `note`: the number counts down on the
@@ -282,6 +291,8 @@ impl App {
             db,
             progress,
             ask,
+            notices,
+            config,
             viewer,
             app_paths: Some(AppPaths::clone(paths)),
             consented: None,
@@ -295,12 +306,19 @@ impl App {
     /// An app wired by hand, so the engine can be driven against a mock server.
     #[doc(hidden)]
     pub fn for_test(client: IgClient, db: Store, viewer: Viewer) -> Self {
-        let Front { progress, ask, .. } = Front::quiet();
+        let Front {
+            progress,
+            ask,
+            notices,
+            ..
+        } = Front::quiet();
         Self {
             client: Arc::new(client),
             db,
             progress,
             ask,
+            notices,
+            config: OpenConfig::default(),
             viewer,
             app_paths: None,
             consented: None,
@@ -364,6 +382,21 @@ impl App {
 
     pub fn progress(&self) -> &Arc<dyn Progress> {
         &self.progress
+    }
+
+    /// Where notices for this run go.
+    pub fn notices(&self) -> &Arc<dyn Notices> {
+        &self.notices
+    }
+
+    /// The maximum wait allowed on the rate budget for this run, if any.
+    pub fn max_wait(&self) -> Option<std::time::Duration> {
+        self.config.max_wait
+    }
+
+    /// Whether this run holds the account's `spend.lock`.
+    pub fn spend_alone(&self) -> bool {
+        self.config.spend_alone
     }
 
     /// Whether somebody is there to answer the run's questions.
@@ -789,5 +822,61 @@ mod tests {
         assert!(app.resolved_target(None).is_none(), "your own account");
         assert!(app.resolved_target(Some("Someone")).is_none());
         assert!(app.resolved_target(Some("another")).is_none());
+    }
+
+    #[tokio::test]
+    async fn open_config_applies_max_wait_and_spend_alone_per_app() {
+        use super::OpenConfig;
+        use snob_core::session::{Session, SessionOrigin};
+        use std::time::Duration;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+        let secrets = snob_store::secrets::SecretStore::new(paths.clone(), true)
+            .with_service(&format!("snob-ig-test-open-config-{}", std::process::id()));
+        let account = paths.account(Pk::new(42));
+        let store = secrets.session_of(&account);
+        let session =
+            Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
+        account.admit_session(session.created_at).unwrap();
+        store.save(&session).unwrap();
+
+        let config = OpenConfig {
+            max_wait: Some(Duration::from_secs(75)),
+            spend_alone: true,
+        };
+        let first = App::open_with(&store, &account, crate::host::Front::quiet, config.clone())
+            .unwrap()
+            .expect("a session is stored");
+        assert_eq!(first.max_wait(), Some(Duration::from_secs(75)));
+        assert!(first.spend_alone());
+        assert_eq!(
+            first.client().pacer().max_wait(),
+            Some(Duration::from_secs(75))
+        );
+
+        let busy = App::open_with(&store, &account, crate::host::Front::quiet, config)
+            .err()
+            .expect("second spend-alone run is refused while the first holds the lock");
+        let exit_err = busy.downcast_ref::<crate::exit::ExitError>().unwrap();
+        assert_eq!(exit_err.reason(), Some("busy"));
+
+        let shared = App::open_with(
+            &store,
+            &account,
+            crate::host::Front::quiet,
+            OpenConfig {
+                max_wait: Some(Duration::from_secs(10)),
+                spend_alone: false,
+            },
+        )
+        .unwrap()
+        .expect("a run without spend_alone does not take spend.lock");
+        assert_eq!(shared.max_wait(), Some(Duration::from_secs(10)));
+        assert!(!shared.spend_alone());
+
+        drop(shared);
+        drop(first);
+        let _ = store.delete();
     }
 }

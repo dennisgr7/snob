@@ -120,11 +120,6 @@ impl WatchReport {
             ListKind::Following => self.following.as_ref(),
         }
     }
-
-    /// Whether anything at all has ever been walked for this account.
-    pub fn has_anything_stored(&self) -> bool {
-        self.followers.is_some() || self.following.is_some() || self.posts.is_some()
-    }
 }
 
 /// How old a stored capture may be and still be served when the counter polled

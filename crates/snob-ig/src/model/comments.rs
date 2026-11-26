@@ -130,7 +130,8 @@ impl CommentsPage {
     }
 
     /// A thread's replies, from a Relay answer's body.
-    pub fn read_replies(body: &str) -> Option<Self> {
+    #[cfg(test)]
+    fn read_replies(body: &str) -> Option<Self> {
         Self::replies_of(&serde_json::from_str(body).ok()?)
     }
 

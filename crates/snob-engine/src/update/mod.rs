@@ -67,8 +67,7 @@ pub(crate) const TARGET: Option<&str> = if cfg!(all(target_os = "linux", target_
 
 /// Whether this process may check for and apply updates at all.
 pub fn enabled(sandboxed: bool) -> bool {
-    let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    if set("SNOB_NO_UPDATE_CHECK") || set("CI") {
+    if crate::system::env::flag("SNOB_NO_UPDATE_CHECK") || crate::system::env::flag("CI") {
         return false;
     }
     if Version::current().is_none() || TARGET.is_none() {

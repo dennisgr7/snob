@@ -20,9 +20,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use snob_core::Pk;
 use snob_core::session::Session;
-use snob_ig::client::page::{
-    AskFuture, Page, PageError, PageFactory, PageFuture, PageRequest, PageResponse, PushedBack,
-};
+use snob_ig::client::page::{AskFuture, Page, PageError, PageFactory, PushedBack};
 use snob_ig::web::{Call, Told};
 use snob_store::paths::AppPaths;
 use snob_store::secrets::SecretStore;
@@ -232,6 +230,7 @@ pub async fn quit(paths: &AppPaths) {
 }
 
 /// Whether an owner is running for these paths. For the tests.
+#[cfg(any(test, feature = "testing"))]
 pub async fn is_running(paths: &AppPaths) -> bool {
     Link::open(paths, None, Arc::default()).await.is_ok()
 }
@@ -365,39 +364,8 @@ impl Remote {
         crate::browser::headless::alone(&self.paths)
     }
 
-    /// Sends `request` as `session`: through the owner, or from this
-    /// process's own browser when the owner could not be reached.
-    async fn send_as(
-        &self,
-        session: &Session,
-        request: PageRequest,
-    ) -> Result<PageResponse, PageError> {
-        self.still_signed_in(session).await?;
-        let Some(link) = self.through(session).await else {
-            self.mind(session);
-            return self.here().send_as(session, request).await;
-        };
-        let patience = Duration::from_millis(request.timeout_ms) + ALLOWANCE;
-        let session = Box::new(session.clone());
-        let said = link
-            .call(
-                move |id| wire::ToOwner::Send {
-                    id,
-                    session,
-                    request,
-                },
-                patience,
-            )
-            .await;
-        match owner_said(said)? {
-            wire::FromOwner::Answer { answer, .. } => answer,
-            other => Err(unexpected(&other)),
-        }
-    }
-
     /// Answers `call` as `session`: through the owner, or from this
-    /// process's own browser when the owner could not be reached, as
-    /// [`Self::send_as`] sends.
+    /// process's own browser when the owner could not be reached.
     async fn ask_as(&self, session: &Session, call: Call) -> Result<Told, PageError> {
         self.still_signed_in(session).await?;
         let Some(link) = self.through(session).await else {
@@ -504,10 +472,6 @@ struct AsSession {
 }
 
 impl Page for AsSession {
-    fn send(&self, request: PageRequest) -> PageFuture<'_> {
-        Box::pin(self.remote.send_as(&self.session, request))
-    }
-
     fn ask(&self, call: Call) -> AskFuture<'_> {
         Box::pin(self.remote.ask_as(&self.session, call))
     }
@@ -1035,7 +999,6 @@ mod tests {
     /// reach a browser, so none is needed: what is not refused fails as
     /// unreachable or as no browser, never as no session.
     async fn refused_everywhere(paths: &AppPaths, session: &Session, when: &str) {
-        use snob_ig::client::page::Method;
         use snob_ig::web::Ask;
 
         let call = || Call {
@@ -1046,16 +1009,6 @@ mod tests {
             cap: 1024,
             timeout_ms: 1_000,
         };
-        let request = || PageRequest {
-            method: Method::Get,
-            url: "http://127.0.0.1:9/api/v1/users/42/info/".to_string(),
-            headers: Vec::new(),
-            referrer: "/".to_string(),
-            body: None,
-            navigate: false,
-            cap: 1024,
-            timeout_ms: 1_000,
-        };
 
         for start in [None, Some(vec![OsString::from("--list")])] {
             let remote = Remote::new(paths.clone(), start);
@@ -1063,11 +1016,6 @@ mod tests {
             assert!(
                 matches!(asked, Err(PageError::SignedOutHere)),
                 "{when}: {asked:?}"
-            );
-            let sent = remote.send_as(session, request()).await;
-            assert!(
-                matches!(sent, Err(PageError::SignedOutHere)),
-                "{when}: {sent:?}"
             );
             assert!(remote.leave().await.is_empty());
         }
@@ -1080,35 +1028,21 @@ mod tests {
         let Handshake::Ours(mut stream) = reach(paths, &wire::build()).await else {
             panic!("an owner of this build is ours");
         };
-        let asked = [
-            wire::ToOwner::Ask {
-                id: 1,
-                session: Box::new(session.clone()),
-                call: Box::new(call()),
-            },
-            wire::ToOwner::Send {
-                id: 2,
-                session: Box::new(session.clone()),
-                request: request(),
-            },
-        ];
-        for message in asked {
-            wire::write(&mut stream, &wire::frame(&message).unwrap())
-                .await
-                .unwrap();
-        }
-        let mut answered = Vec::new();
-        while answered.len() < 2 {
+        let message = wire::ToOwner::Ask {
+            id: 1,
+            session: Box::new(session.clone()),
+            call: Box::new(call()),
+        };
+        wire::write(&mut stream, &wire::frame(&message).unwrap())
+            .await
+            .unwrap();
+        loop {
             match wire::read::<wire::FromOwner>(&mut stream).await.unwrap() {
                 Some(wire::FromOwner::Heard { .. }) => {}
                 Some(wire::FromOwner::Told {
                     id: 1,
                     told: Err(PageError::SignedOutHere),
-                }) => answered.push(1),
-                Some(wire::FromOwner::Answer {
-                    id: 2,
-                    answer: Err(PageError::SignedOutHere),
-                }) => answered.push(2),
+                }) => break,
                 other => panic!("{when}: {other:?}"),
             }
         }

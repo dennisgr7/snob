@@ -176,14 +176,25 @@ pub async fn fetched_item(
     Ok(path)
 }
 
-/// Saves item `index` of `post` where the user works: the copy already fetched
-/// to look at, when there is one and it is what would be saved, and otherwise
-/// the CDN's.
+/// What [`keep_post`] saved across a post's items.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptPost {
+    pub code: String,
+    pub total: usize,
+    pub kept: usize,
+    pub failed: usize,
+    pub smaller: usize,
+    pub canceled: bool,
+}
+
+/// Saves item `index` of `post` into `dir`: the copy already fetched to look
+/// at, when there is one and it is what would be saved, and otherwise the CDN's.
 pub async fn keep_item(
     client: &IgClient,
     post: &Post,
     index: usize,
     opened: &Opened,
+    dir: &Path,
 ) -> Result<Kept> {
     let at_its_best = kept_file(post, index)?.best.is_some();
     if !at_its_best
@@ -191,7 +202,7 @@ pub async fn keep_item(
         && seen.is_file()
         && let Some(name) = seen.file_name()
     {
-        let target = Path::new(".").join(name);
+        let target = dir.join(name);
         let mut out = files::create_new(&target)?;
         let mut from = std::fs::File::open(&seen)?;
         std::io::copy(&mut from, &mut out)?;
@@ -200,21 +211,29 @@ pub async fn keep_item(
             said: None,
         });
     }
-    match keep_one(client, post, index, Path::new(".")).await? {
+    match keep_one(client, post, index, dir).await? {
         (Saved::Now(path), said) => Ok(Kept { path, said }),
         (Saved::Already(path), _) => Err(anyhow!("{} is already here", path.display())),
     }
 }
 
-/// Saves every item of `post` where the user works, one at a time.
-pub async fn keep_post(client: &IgClient, post: &Post) -> (String, bool) {
+/// Saves every item of `post` into `dir`, one at a time, returning what was
+/// saved.
+pub async fn keep_post(client: &IgClient, post: &Post, dir: &Path) -> KeptPost {
     let total = post.items.len();
     let (mut kept, mut failed, mut smaller) = (0usize, 0usize, 0usize);
     for index in 0..total {
         if client.pacer().cancel_token().is_canceled() {
-            return (format!("Stopped after {kept} of {total}"), kept > 0);
+            return KeptPost {
+                code: post.code.clone(),
+                total,
+                kept,
+                failed,
+                smaller,
+                canceled: true,
+            };
         }
-        match keep_one(client, post, index, Path::new(".")).await {
+        match keep_one(client, post, index, dir).await {
             Ok((_, said)) => {
                 kept += 1;
                 smaller += usize::from(said.is_some());
@@ -222,16 +241,12 @@ pub async fn keep_post(client: &IgClient, post: &Post) -> (String, bool) {
             Err(_) => failed += 1,
         }
     }
-    let mut note = if failed == 0 {
-        format!("Saved {kept} of {total} from {} here", post.code)
-    } else {
-        format!(
-            "Saved {kept} of {total} from {}; {failed} failed",
-            post.code
-        )
-    };
-    if smaller > 0 {
-        note.push_str(&format!("; {smaller} as the app's smaller file"));
+    KeptPost {
+        code: post.code.clone(),
+        total,
+        kept,
+        failed,
+        smaller,
+        canceled: false,
     }
-    (note, kept > 0)
 }

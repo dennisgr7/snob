@@ -287,6 +287,15 @@ impl IgError {
                 | Self::Checkpoint { .. }
         )
     }
+
+    /// Whether this error must stop an entire batch rather than count as one
+    /// item failing: a cancel, a wait past the limit, a push-back or cooldown,
+    /// or an invalidated session.
+    pub fn stops_a_batch(&self) -> bool {
+        matches!(self, Self::Canceled | Self::WaitTooLong { .. })
+            || self.is_push_back()
+            || self.invalidates_session()
+    }
 }
 
 /// Instagram's error bodies. Every field is optional: the shape varies by

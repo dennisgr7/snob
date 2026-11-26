@@ -118,9 +118,15 @@ pub async fn rewalk<T>(
 
 /// Opens the app, or refuses because there is no session.
 pub fn app(secrets: &SessionStore, paths: &AccountPaths, with_progress: bool) -> Result<Box<App>> {
-    App::open(secrets, paths, || crate::front::front(with_progress))?
-        .map(Box::new)
-        .ok_or_else(no_session)
+    let opened = App::open_with(
+        secrets,
+        paths,
+        || crate::front::front(with_progress),
+        crate::front::open_config(),
+    )?
+    .ok_or_else(no_session)?;
+    crate::front::act_as(opened.viewer().clone());
+    Ok(Box::new(opened))
 }
 
 /// Records what an agent was told yes to through `snob mcp`, for a run given
@@ -368,7 +374,7 @@ pub async fn switch<T>(
 ) -> Result<Switched<(Box<App>, T)>> {
     let refused = |e: anyhow::Error| {
         // `App::open` made `to` the account a failure is told as.
-        snob_engine::sentences::act_as(from.clone());
+        crate::front::act_as(from.clone());
         Switched::Refused(format!("Could not switch to {}: {e}", to.label()))
     };
     let account = paths.account(to.pk);

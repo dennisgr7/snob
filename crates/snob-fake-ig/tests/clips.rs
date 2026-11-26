@@ -111,7 +111,12 @@ async fn a_cold_reels_document_preloads_its_first_page_and_its_app_asks_the_next
     for path in ["/reels/".to_string(), format!("/reels/{}/", reel_code(3))] {
         let rendered = world.render(Some(42), &path, "");
         assert_eq!(rendered.status, 200);
-        let first = Connection::preloaded_in(&rendered.html).unwrap();
+        let preloaded = snob_ig::model::clips::preloaded(
+            &rendered.html,
+            snob_ig::allowlist::Operation::ClipsHome,
+        )
+        .unwrap();
+        let first = Connection::of(&preloaded).unwrap();
         assert_eq!(first.items.len(), FIRST_PAGE);
         let apps = rendered
             .forms

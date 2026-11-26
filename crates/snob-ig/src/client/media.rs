@@ -7,6 +7,7 @@
 //! further than a play (`headless::guard`), a file past [`PAGE_ASSET_BYTES`],
 //! and whatever the tab could not read.
 
+use base64::Engine as _;
 use url::Url;
 
 use crate::error::IgError;
@@ -30,35 +31,7 @@ fn is_video(url: &Url) -> bool {
 
 /// Standard base64, as the tab hands a file back. `None` for anything else.
 fn decode_base64(text: &str) -> Option<Vec<u8>> {
-    fn sextet(byte: u8) -> Option<u32> {
-        Some(u32::from(match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        }))
-    }
-    let text = text.as_bytes();
-    if !text.len().is_multiple_of(4) {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(text.len() / 4 * 3);
-    for (at, group) in text.chunks(4).enumerate() {
-        let last = at + 1 == text.len() / 4;
-        let padding = group.iter().rev().take_while(|b| **b == b'=').count();
-        if padding > 2 || (padding > 0 && !last) {
-            return None;
-        }
-        let mut word = 0;
-        for byte in &group[..4 - padding] {
-            word = word << 6 | sextet(*byte)?;
-        }
-        word <<= 6 * padding;
-        bytes.extend_from_slice(&word.to_be_bytes()[1..4 - padding]);
-    }
-    Some(bytes)
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
 }
 
 impl IgClient {
@@ -123,15 +96,7 @@ impl IgClient {
         };
         let told = match self.ask_page(ask, "/").await {
             Ok(told) => told,
-            Err(
-                e @ (IgError::Canceled
-                | IgError::WaitTooLong { .. }
-                | IgError::InCooldown { .. }
-                | IgError::RateLimited
-                | IgError::FeedbackRequired
-                | IgError::Challenge { .. }
-                | IgError::Checkpoint { .. }),
-            ) => return Err(e),
+            Err(e) if e.stops_a_batch() => return Err(e),
             Err(e) => {
                 tracing::debug!(error = %e, %url, "the tab could not fetch the asset; asked directly");
                 return Ok(None);
@@ -216,20 +181,7 @@ mod tests {
 
     /// Standard base64, for the tab's answers in these tests.
     fn encoded(bytes: &[u8]) -> String {
-        const DIGITS: &[u8; 64] =
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut text = String::new();
-        for group in bytes.chunks(3) {
-            let word = group
-                .iter()
-                .enumerate()
-                .fold(0u32, |word, (at, b)| word | u32::from(*b) << (16 - 8 * at));
-            for at in 0..=group.len() {
-                text.push(char::from(DIGITS[(word >> (18 - 6 * at) & 63) as usize]));
-            }
-            text.push_str(&"=".repeat(3 - group.len()));
-        }
-        text
+        base64::engine::general_purpose::STANDARD.encode(bytes)
     }
 
     #[test]

@@ -7,15 +7,16 @@ use serde_json::{Value, json};
 use snob_ig::client::page::{PageError, PageRequest, PageResponse};
 use snob_ig::page_values::{self, PageValues};
 
-use super::live::Live;
+use super::listen;
+use super::live::TabState;
 use super::site::origin_of;
 use super::{COMMAND_TIMEOUT, LOAD_TIMEOUT, PAGE_WIRE_CAP, SETTLE, broken};
 use crate::browser::cdp::Cdp;
 
 /// Sends the tab somewhere, waits for it to finish loading, and gives the
 /// app the moment it takes to start.
-pub(super) async fn navigate(live: &mut Live, url: &str) -> Result<(), PageError> {
-    navigate_tab(&live.cdp, &live.tab, url).await?;
+pub(super) async fn navigate(cdp: &Cdp, tab: &str, url: &str) -> Result<(), PageError> {
+    navigate_tab(cdp, tab, url).await?;
     tokio::time::sleep(SETTLE).await;
     Ok(())
 }
@@ -57,14 +58,16 @@ pub(super) async fn navigate_tab(cdp: &Cdp, tab: &str, url: &str) -> Result<(), 
 /// challenge page, has to reach the client as what it is, not as a page with no
 /// tokens in it.
 pub(super) async fn navigate_and_read(
-    live: &mut Live,
+    cdp: &Cdp,
+    listened: &listen::Shared,
+    state: &mut TabState,
     url: &str,
 ) -> Result<PageResponse, PageError> {
-    navigate(live, url).await?;
-    let world = isolated_world(live).await?;
+    navigate(cdp, &state.tab, url).await?;
+    let world = isolated_world(cdp, listened, state).await?;
     let page = evaluate_in(
-        &live.cdp,
-        &live.tab,
+        cdp,
+        &state.tab,
         Some(world),
         &format!(
             "(() => {{ const n = performance.getEntriesByType('navigation')[0] || {{}}; \
@@ -82,7 +85,7 @@ pub(super) async fn navigate_and_read(
         .and_then(Value::as_str)
         .unwrap_or(url)
         .to_string();
-    live.origin = origin_of(&landed).map_err(broken)?;
+    state.origin = origin_of(&landed).map_err(broken)?;
     let status = page
         .get("status")
         .and_then(Value::as_u64)
@@ -211,7 +214,8 @@ fn note_the_claim(answer: &Value) {
 
 /// Sends `request` from `world`, which [`isolated_world`] made.
 pub(super) async fn fetch(
-    live: &mut Live,
+    cdp: &Cdp,
+    tab: &str,
     world: i64,
     request: &PageRequest,
 ) -> Result<PageResponse, PageError> {
@@ -231,7 +235,7 @@ pub(super) async fn fetch(
         super::listen::OWN_SCRIPT
     );
     let timeout = Duration::from_millis(request.timeout_ms) + Duration::from_secs(10);
-    let answer = evaluate_in(&live.cdp, &live.tab, Some(world), &expression, timeout)
+    let answer = evaluate_in(cdp, tab, Some(world), &expression, timeout)
         .await
         .map_err(broken)?;
     if let Some(error) = answer.get("error").and_then(Value::as_str) {
@@ -328,7 +332,8 @@ const FETCH_ASSET: &str = r#"(async (q) => {
 /// Fetches `url` from `world`, which [`isolated_world`] made, and hands it back
 /// as [`FETCH_ASSET`] does: the body base64.
 pub(super) async fn fetch_asset(
-    live: &mut Live,
+    cdp: &Cdp,
+    tab: &str,
     world: i64,
     url: &str,
     cap: u64,
@@ -347,7 +352,7 @@ pub(super) async fn fetch_asset(
         super::listen::OWN_SCRIPT
     );
     let timeout = Duration::from_millis(timeout_ms) + Duration::from_secs(10);
-    let answer = evaluate_in(&live.cdp, &live.tab, Some(world), &expression, timeout)
+    let answer = evaluate_in(cdp, tab, Some(world), &expression, timeout)
         .await
         .map_err(broken)?;
     if let Some(error) = answer.get("error").and_then(Value::as_str) {
@@ -448,19 +453,24 @@ thread_local! {
 /// `Runtime.evaluate` runs in the page's main world by default, where the
 /// site's scripts run too: a `fetch` they have wrapped sees every call snob
 /// makes, and the page's resource timing lists each one — both measured.
-pub(super) async fn isolated_world(live: &mut Live) -> Result<i64, PageError> {
+pub(super) async fn isolated_world(
+    cdp: &Cdp,
+    listened: &listen::Shared,
+    state: &mut TabState,
+) -> Result<i64, PageError> {
+    #[cfg(not(test))]
+    let _ = listened;
     #[cfg(test)]
     if STALL_FRAME_TREE.replace(false) {
         if let Some(cause) = HEARD_BEFORE_STALL.take() {
-            live.listened.latch.claim(cause);
+            listened.latch.claim(cause);
         }
         return Err(PageError::Browser(
             "the browser stopped answering (Page.getFrameTree)".to_string(),
         ));
     }
-    let tree = live
-        .cdp
-        .page_call(&live.tab, "Page.getFrameTree", json!({}), COMMAND_TIMEOUT)
+    let tree = cdp
+        .page_call(&state.tab, "Page.getFrameTree", json!({}), COMMAND_TIMEOUT)
         .await
         .map_err(broken)?;
     let frame = tree
@@ -473,16 +483,15 @@ pub(super) async fn isolated_world(live: &mut Live) -> Result<i64, PageError> {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    live.frame = Some(frame.clone());
-    if let Some((made_in, world)) = &live.world
+    state.frame = Some(frame.clone());
+    if let Some((made_in, world)) = &state.world
         && *made_in == loader
     {
         return Ok(*world);
     }
-    let made = live
-        .cdp
+    let made = cdp
         .page_call(
-            &live.tab,
+            &state.tab,
             "Page.createIsolatedWorld",
             json!({ "frameId": frame, "worldName": "" }),
             COMMAND_TIMEOUT,
@@ -493,8 +502,8 @@ pub(super) async fn isolated_world(live: &mut Live) -> Result<i64, PageError> {
         .get("executionContextId")
         .and_then(Value::as_i64)
         .ok_or_else(|| PageError::Browser("the browser made no world".to_string()))?;
-    live.world = Some((loader, world));
-    live.page = page_values(&live.cdp, &live.tab, world).await;
+    state.world = Some((loader, world));
+    state.page = page_values(cdp, &state.tab, world).await;
     Ok(world)
 }
 
@@ -560,11 +569,15 @@ const TRAY_MARKER: &str = r#""xdt_api__v1__feed__reels_tray""#;
 
 /// The path of the tab's document, read from the isolated world: where the
 /// tab really is. `None` when it cannot be read.
-pub(super) async fn path_of(live: &mut Live) -> Option<String> {
-    let world = isolated_world(live).await.ok()?;
+pub(super) async fn path_of(
+    cdp: &Cdp,
+    listened: &listen::Shared,
+    state: &mut TabState,
+) -> Option<String> {
+    let world = isolated_world(cdp, listened, state).await.ok()?;
     let path = evaluate_in(
-        &live.cdp,
-        &live.tab,
+        cdp,
+        &state.tab,
         Some(world),
         "location.pathname",
         COMMAND_TIMEOUT,
@@ -578,21 +591,20 @@ pub(super) async fn path_of(live: &mut Live) -> Option<String> {
 /// `history.pushState`, from the isolated world, as the app's router moves
 /// it between its screens: no document is loaded and nothing is sent.
 /// Hands back the path the tab is then at.
-pub(super) async fn push_state(live: &mut Live, path: &str) -> Result<String, PageError> {
-    let world = isolated_world(live).await?;
+pub(super) async fn push_state(
+    cdp: &Cdp,
+    listened: &listen::Shared,
+    state: &mut TabState,
+    path: &str,
+) -> Result<String, PageError> {
+    let world = isolated_world(cdp, listened, state).await?;
     let expression = format!(
         "(() => {{ history.pushState(null, '', {}); return location.pathname; }})()",
         json!(path)
     );
-    let at = evaluate_in(
-        &live.cdp,
-        &live.tab,
-        Some(world),
-        &expression,
-        COMMAND_TIMEOUT,
-    )
-    .await
-    .map_err(broken)?;
+    let at = evaluate_in(cdp, &state.tab, Some(world), &expression, COMMAND_TIMEOUT)
+        .await
+        .map_err(broken)?;
     at.as_str()
         .map(str::to_string)
         .ok_or_else(|| PageError::Browser("the tab said no address".to_string()))
@@ -602,19 +614,17 @@ pub(super) async fn push_state(live: &mut Live, path: &str) -> Result<String, Pa
 /// document was served with (`snob_ig::model::web::tray_ids`): `None` on a
 /// document that preloads none, which is every one but the home page. Read
 /// from the isolated world; nothing is sent.
-pub(super) async fn tray(live: &mut Live) -> Result<Option<Vec<String>>, PageError> {
-    let world = isolated_world(live).await?;
+pub(super) async fn tray(
+    cdp: &Cdp,
+    listened: &listen::Shared,
+    state: &mut TabState,
+) -> Result<Option<Vec<String>>, PageError> {
+    let world = isolated_world(cdp, listened, state).await?;
     // The one script that reads a document's inline scripts, for one marker.
     let expression = format!("{DEFINITIONS}({}, {TRAY_REACH})[0]", json!([TRAY_MARKER]));
-    let found = evaluate_in(
-        &live.cdp,
-        &live.tab,
-        Some(world),
-        &expression,
-        COMMAND_TIMEOUT,
-    )
-    .await
-    .map_err(broken)?;
+    let found = evaluate_in(cdp, &state.tab, Some(world), &expression, COMMAND_TIMEOUT)
+        .await
+        .map_err(broken)?;
     Ok(found.as_str().and_then(snob_ig::model::web::tray_ids))
 }
 

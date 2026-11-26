@@ -190,23 +190,13 @@ impl From<PushedBack> for crate::error::IgError {
     }
 }
 
-pub type PageFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<PageResponse, PageError>> + Send + 'a>>;
-
 pub type AskFuture<'a> = Pin<Box<dyn Future<Output = Result<Told, PageError>> + Send + 'a>>;
 
-/// A browser tab on Instagram that sends what it is given.
+/// A browser tab on Instagram that answers intents.
 pub trait Page: Send + Sync {
-    fn send(&self, request: PageRequest) -> PageFuture<'_>;
-
     /// Answers an intent: the tab builds the request from its document's
     /// values right before sending it ([`crate::web::build_call`]).
-    fn ask(&self, call: Call) -> AskFuture<'_> {
-        let _ = call;
-        Box::pin(std::future::ready(Err(PageError::Browser(
-            "this page answers no intents".into(),
-        ))))
-    }
+    fn ask(&self, call: Call) -> AskFuture<'_>;
 
     /// A push-back the browser has already heard and written down. Asked
     /// before anything is paid for.
@@ -256,14 +246,6 @@ pub(crate) fn allowlisted(page: Arc<dyn Page>) -> Arc<dyn Page> {
 struct Allowlisted(Arc<dyn Page>);
 
 impl Page for Allowlisted {
-    fn send(&self, request: PageRequest) -> PageFuture<'_> {
-        if let Some(what) = crate::allowlist::refused(&request) {
-            tracing::error!(request = %what, "refused a call snob may not send");
-            return Box::pin(std::future::ready(Err(PageError::NotAllowed(what))));
-        }
-        self.0.send(request)
-    }
-
     fn ask(&self, call: Call) -> AskFuture<'_> {
         if let Some(what) = crate::allowlist::refused_ask(&call.ask) {
             tracing::error!(request = %what, "refused a call snob may not send");
@@ -300,17 +282,19 @@ pub(crate) fn used_off_instagram() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use snob_core::Pk;
+
     use super::super::harness::{Scripted, page_said};
     use super::*;
+    use crate::allowlist::{Operation, Rest};
+    use crate::web::Ask;
 
-    fn request(method: Method, path: &str) -> PageRequest {
-        PageRequest {
-            method,
-            url: format!("https://www.instagram.com{path}"),
-            headers: Vec::new(),
-            referrer: "https://www.instagram.com/".into(),
-            body: Some("fb_dtsg=relay%3Atoken".into()),
-            navigate: false,
+    fn call(ask: Ask) -> Call {
+        Call {
+            ask,
+            origin: "https://www.instagram.com".into(),
+            referrer: "/".into(),
+            claim: "0".into(),
             cap: 1 << 20,
             timeout_ms: 30_000,
         }
@@ -335,40 +319,42 @@ mod tests {
 
     #[tokio::test]
     async fn a_call_snob_may_not_send_never_reaches_the_browser() {
-        let browser = Scripted::new(|_| Ok(page_said(200, "{}")));
+        let browser = Scripted::telling(|_| Ok(Told::Answer(page_said(200, "{}"))));
         let page = allowlisted(browser.clone());
 
         let error = page
-            .send(request(Method::Post, "/api/v1/web/something/"))
+            .ask(call(Ask::Query {
+                operation: Operation::Follow,
+                variables: r#"{"secret":"relay:token"}"#.into(),
+            }))
             .await
             .unwrap_err();
-        assert!(
-            matches!(&error, PageError::NotAllowed(what) if what == "POST /api/v1/web/something/"),
-            "{error:?}"
-        );
-        assert!(browser.asked().is_empty());
+        assert!(matches!(&error, PageError::NotAllowed(_)), "{error:?}");
+        assert!(browser.asks().is_empty());
         let said = crate::error::IgError::from(error).to_string();
-        assert!(said.contains("POST /api/v1/web/something/"), "{said}");
         assert!(!said.contains("relay:token"), "{said}");
 
-        // A GET is a friendship list's, or it is not sent either.
         let error = page
-            .send(request(Method::Get, "/api/v1/friendships/pending/"))
+            .ask(call(Ask::Rest {
+                read: Rest::Following(Pk::new(2345678901)),
+                query: vec![("search_surface".into(), "follow_list_page".into())],
+            }))
             .await
             .unwrap_err();
-        assert!(
-            matches!(&error, PageError::NotAllowed(what) if what == "GET /api/v1/friendships/pending/"),
-            "{error:?}"
-        );
-        assert!(browser.asked().is_empty());
-        let answer = page
-            .send(request(
-                Method::Get,
-                "/api/v1/friendships/2345678901/following/",
-            ))
+        assert!(matches!(&error, PageError::NotAllowed(_)), "{error:?}");
+        assert!(browser.asks().is_empty());
+
+        let Told::Answer(answer) = page
+            .ask(call(Ask::Rest {
+                read: Rest::Following(Pk::new(2345678901)),
+                query: Vec::new(),
+            }))
             .await
-            .unwrap();
+            .unwrap()
+        else {
+            panic!("expected an Answer");
+        };
         assert_eq!(answer.status, 200);
-        assert_eq!(browser.asked().len(), 1);
+        assert_eq!(browser.asks().len(), 1);
     }
 }

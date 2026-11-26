@@ -63,7 +63,7 @@ pub(crate) fn situation(detached_command: bool) -> Situation {
         hangup_ignored: hangup_ignored(),
         session_leader: platform::session_leader(),
         detached_command,
-        opted_out: std::env::var_os("SNOB_NO_PARENT_WATCH").is_some(),
+        opted_out: crate::system::env::flag("SNOB_NO_PARENT_WATCH"),
         parent_is_init: platform::parent_is_init(),
     }
 }

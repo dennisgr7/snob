@@ -340,23 +340,6 @@ async fn serve_commands<R: AsyncRead + Unpin>(
         };
         match message {
             ToOwner::Hello { .. } => {}
-            ToOwner::Send {
-                id,
-                session,
-                request,
-            } => {
-                if super::signed_out(&state.paths, &session) {
-                    let answer = Err(PageError::SignedOutHere);
-                    let _ = outgoing.send(FromOwner::Answer { id, answer });
-                    continue;
-                }
-                uses(engine, state, used, session.ds_user_id, *attended);
-                let (engine, outgoing) = (Arc::clone(engine), outgoing.clone());
-                tokio::spawn(async move {
-                    let answer = engine.send_as(&session, request).await;
-                    let _ = outgoing.send(FromOwner::Answer { id, answer });
-                });
-            }
             ToOwner::Ask { id, session, call } => {
                 if super::signed_out(&state.paths, &session) {
                     let told = Err(PageError::SignedOutHere);

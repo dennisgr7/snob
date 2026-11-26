@@ -295,7 +295,8 @@ impl Connection {
 
     /// The first page a cold `/reels/` document embeds, from its container's
     /// preloader; nothing is sent to read it.
-    pub fn preloaded_in(document: &str) -> Option<Self> {
+    #[cfg(test)]
+    fn preloaded_in(document: &str) -> Option<Self> {
         Self::of(&preloaded(document, Operation::ClipsHome)?)
     }
 }

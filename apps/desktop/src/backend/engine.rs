@@ -463,7 +463,10 @@ async fn done(paths: &AppPaths, secrets: &SecretStore, viewer: Viewer) -> SignIn
         snob_engine::account::username(&registry, viewer.pk).map(str::to_string)
     });
     let opened =
-        snob_engine::app::App::open(&secrets.session_of(&account), &account, host::Front::quiet);
+        snob_engine::app::App::open(&secrets.session_of(&account), &account, || host::Front {
+            notices: host::current_notices(),
+            ..host::Front::quiet()
+        });
     match opened {
         Ok(Some(app)) => {
             snob_engine::viewer::look_again(app.client(), &account).await;
@@ -510,6 +513,7 @@ fn opened(
         host::Front {
             progress: progress.unwrap_or(quiet.progress),
             ask: quiet.ask,
+            notices: host::current_notices(),
             cancel: stop,
         }
     };
@@ -1279,11 +1283,13 @@ impl Backend for Engine {
                 Prefs::change(&paths, |prefs| prefs.expired = Some(pk));
                 Some(named())
             };
-            let opened = snob_engine::app::App::open(
-                &secrets.session_of(&account),
-                &account,
-                host::Front::quiet,
-            );
+            let opened =
+                snob_engine::app::App::open(&secrets.session_of(&account), &account, || {
+                    host::Front {
+                        notices: host::current_notices(),
+                        ..host::Front::quiet()
+                    }
+                });
             let app = match opened {
                 Ok(Some(app)) => app,
                 // Signed in, and no session kept: as good as dead.
@@ -1726,11 +1732,13 @@ impl Backend for Engine {
             let account = paths.account(viewer);
             // Not `opened`: what was stored is served in a pause too, as
             // `--offline` serves it.
-            let opened = snob_engine::app::App::open(
-                &secrets.session_of(&account),
-                &account,
-                host::Front::quiet,
-            );
+            let opened =
+                snob_engine::app::App::open(&secrets.session_of(&account), &account, || {
+                    host::Front {
+                        notices: host::current_notices(),
+                        ..host::Front::quiet()
+                    }
+                });
             let mut app = match opened {
                 Ok(Some(app)) => app,
                 Ok(None) => return None,

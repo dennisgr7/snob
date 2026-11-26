@@ -479,7 +479,9 @@ async fn an_account_with_nothing_walked_reports_nothing_stored() {
     let mut app = app(&server, db);
 
     let report = watch::record_from_store(&mut app, None).unwrap();
-    assert!(!report.has_anything_stored());
+    assert!(report.followers.is_none());
+    assert!(report.following.is_none());
+    assert!(report.posts.is_none());
     assert!(report.changes().is_empty());
 }
 

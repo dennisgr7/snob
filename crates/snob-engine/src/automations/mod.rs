@@ -264,12 +264,11 @@ pub fn watched(reads: &[Planned], in_use: Option<Pk>) -> Vec<Watched> {
 pub fn run_now(paths: &AppPaths, id: &str, globals: &[OsString]) -> Result<()> {
     // Unnamed, the program is the one asking, which may be an app that has
     // no `watch` to run.
-    if !crate::system::exe::was_named() && !cfg!(test) {
-        let running = std::env::current_exe().unwrap_or_default();
-        let is_snob = running
-            .file_stem()
-            .is_some_and(|stem| stem.eq_ignore_ascii_case("snob"));
-        anyhow::ensure!(is_snob, "there is no snob beside this program to run it");
+    if !cfg!(test) {
+        anyhow::ensure!(
+            crate::system::exe::has_snob(),
+            "there is no snob beside this program to run it"
+        );
     }
     let program = crate::system::exe::program().context("could not find snob to start it")?;
     let dir = paths.data_dir().join("logs");
@@ -362,7 +361,13 @@ mod tests {
             SecretStore::new(paths.clone(), true).with_service("snob-ig-test-automations");
         let id = new_id(&paths);
         let mut automation = Automation::new(id.clone(), "Mine");
-        automation.insert(Step::new_read(Read::Fans), (0, 0));
+        automation.insert(
+            Step::Read {
+                account: None,
+                what: Read::Fans,
+            },
+            (0, 0),
+        );
         save(&paths, &secrets, &automation).unwrap();
         assert_eq!(find(&paths, &id).unwrap(), Some(automation.clone()));
         assert_eq!(all(&paths).automations, [automation]);

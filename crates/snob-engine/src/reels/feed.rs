@@ -343,14 +343,7 @@ impl Feed {
 /// Whether `error` stops the feed: a push-back, a cooldown, a dead session
 /// or a cancel, after which nothing of the section is sent.
 pub(super) fn stops(error: &IgError) -> bool {
-    snob_ig::error::cooldown_for(error).is_some()
-        || matches!(
-            error,
-            IgError::InCooldown { .. }
-                | IgError::Canceled
-                | IgError::SessionExpired
-                | IgError::SignedOutHere
-        )
+    error.stops_a_batch()
 }
 
 #[cfg(test)]

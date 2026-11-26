@@ -1,9 +1,7 @@
 //! What a request to Instagram says about itself.
 //!
-//! One list per transport: [`IgClient::dressed`] for what `reqwest` sends,
-//! whatever its method, and [`IgClient::page_request`] for a read the browser
-//! sends, which names only what the app's own script adds. The `reqwest` list
-//! is the divergent one (`SNOB_NO_BROWSER`): it reaches endpoints the web app
+//! [`IgClient::dressed`] builds the headers for what `reqwest` sends,
+//! whatever its method (`SNOB_NO_BROWSER`): it reaches endpoints the web app
 //! never calls. Every value is the page's or computed from the User-Agent; see
 //! "Talking to Instagram" in `AGENTS.md`.
 
@@ -13,7 +11,6 @@ use crate::client_hints;
 use crate::{BASE_URL, IG_APP_ID};
 
 use super::IgClient;
-use super::page::Method;
 
 /// Which of the two things a browser does on instagram.com a request is.
 ///
@@ -138,45 +135,6 @@ impl IgClient {
             None => request,
         };
         self.dressed(request, referer, style)
-    }
-
-    /// The GET [`Self::dressed`] would build, for the browser to send. Only
-    /// what the site's own script adds goes in the list; the browser adds the
-    /// rest itself. `X-CSRFToken` goes in empty and the page writes in the
-    /// cookie it holds at that moment, since it rotates. A
-    /// [`Surface::Document`] comes out as a navigation, which the process
-    /// holding the browser refuses.
-    pub(super) fn page_request(
-        &self,
-        url: &Url,
-        referer: &str,
-        style: Surface<'_>,
-    ) -> super::page::PageRequest {
-        debug_assert!(
-            !matches!(style, Surface::Relay { .. }),
-            "a Relay call from the page is asked of the tab"
-        );
-        let mut headers: Vec<(String, String)> = Vec::new();
-        if style.announces_the_app() {
-            headers.push(("X-IG-App-ID".into(), IG_APP_ID.into()));
-            headers.push(("X-ASBD-ID".into(), client_hints::ASBD_ID.into()));
-            headers.push(("Accept".into(), style.accept().into()));
-            headers.push(("X-CSRFToken".into(), String::new()));
-        }
-        if matches!(style, Surface::App) {
-            headers.push(("X-IG-WWW-Claim".into(), self.claim()));
-            headers.push(("X-Requested-With".into(), "XMLHttpRequest".into()));
-        }
-        super::page::PageRequest {
-            method: Method::Get,
-            url: url.to_string(),
-            headers,
-            referrer: format!("{}{referer}", self.base),
-            body: None,
-            navigate: matches!(style, Surface::Document),
-            cap: super::transport::MAX_BODY_BYTES,
-            timeout_ms: super::transport::REQUEST_TIMEOUT.as_millis() as u64,
-        }
     }
 
     /// The headers every request `reqwest` sends to Instagram carries, the

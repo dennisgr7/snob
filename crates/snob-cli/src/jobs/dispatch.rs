@@ -48,7 +48,7 @@ pub async fn dispatch(
     let viewer =
         snob_engine::account::resolve_if_any(cli.account.as_deref(), env.as_deref(), &registry)?
             .ok_or_else(snob_engine::sentences::no_session)?;
-    snob_engine::sentences::act_as(viewer.clone());
+    crate::front::act_as(viewer.clone());
     let account = app.account(viewer.pk);
     // What reads the jobs sweeps what is past its keeping first, when the
     // lock is free: a start sweeps under it, and a supervisor touches only

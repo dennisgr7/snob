@@ -1382,12 +1382,6 @@ mod tests {
     }
 
     impl Page for HeardAfterThePage {
-        fn send(
-            &self,
-            request: crate::client::page::PageRequest,
-        ) -> crate::client::page::PageFuture<'_> {
-            self.page.send(request)
-        }
         fn ask(&self, call: web::Call) -> crate::client::page::AskFuture<'_> {
             self.page.ask(call)
         }

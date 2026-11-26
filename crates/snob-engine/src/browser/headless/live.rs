@@ -1,12 +1,12 @@
-//! One account's browser while it runs: its tab, the document the tab is on,
-//! and the requests built beside that document's values, as the app's own
+//! One account's browser while it runs: its tabs, the document each tab is
+//! on, and the requests built beside that document's values, as the app's own
 //! are.
 //!
 //! **A second tab is the Reels section's** ([`ReelsTab`]), opened the first
-//! time the section asks for something: `Live` sends from it while
-//! [`Live::on_reels`] is held, as it sends from the account's tab otherwise,
-//! and a call of the section's is built only from where that tab's own
-//! navigation moved it ([`Entered`]).
+//! time the section asks for something: [`Live`] keeps the account's tab in
+//! `account` and the reels tab in `reels`, passing `&mut TabState` to shared
+//! tab operations without swapping fields, and a call of the section's is
+//! built only from where the reels tab's own navigation moved it ([`Entered`]).
 //!
 //! **A page of the feed, a reel's comments and a play report name only reels
 //! snob's own pages served on the tab's document** ([`Served`]), a thread
@@ -16,7 +16,7 @@
 //! process that sends them, whatever handed the call over. **A reel's like
 //! names only a reel the tab's document served it**: the feed's, from its
 //! address, or the one a reel's document snob loaded preloads, when it is a
-//! reel ([`Live::like_made_from`]).
+//! reel ([`ReelsTab::like_made_from`]).
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
@@ -41,15 +41,8 @@ pub(super) struct Live {
     pub(super) cdp: Cdp,
     /// The profile it runs on: the account's own.
     pub(super) profile: std::path::PathBuf,
-    /// The DevTools session of the tab the requests are sent from.
-    pub(super) tab: String,
-    /// The origin the tab is on. `about:blank` until the first request.
-    pub(super) origin: String,
-    /// The isolated world the requests are sent from, with the loader of the
-    /// document it was made in; `None` until one is made.
-    pub(super) world: Option<(String, i64)>,
-    /// The values the document that world was made in carries, read with it.
-    pub(super) page: snob_ig::page_values::PageValues,
+    /// The primary account tab: the home page or a profile.
+    pub(super) account: TabState,
     /// Whether its cookies have been checked
     /// ([`super::profile::sync_cookies`]): from then on the mark names the
     /// session the browser holds ([`Live::held`]).
@@ -63,20 +56,10 @@ pub(super) struct Live {
     /// (`answer::built_and_sent`); see [`guard::Armed`].
     pub(super) armed: Arc<guard::Armed>,
     /// Where a push-back heard on it is recorded: the account's own.
-    pub(super) account: AccountPaths,
-    /// The loader of the last document whose token the owner log named
-    /// ([`Live::build`]), so that each document's is named once.
-    pub(super) token_named: Option<String>,
-    /// The document the last [`Ask::Document`] loaded, by its loader, and
-    /// the path it was asked for: the only one a write may be built on
-    /// ([`Live::build`]).
-    pub(super) asked_document: Option<(String, String)>,
+    pub(super) account_paths: AccountPaths,
     /// What it was last moved to (`power::qos`), and when; `None` until it
     /// has been. See [`super::Headless::keep_mode`].
     pub(super) mode: Option<(crate::system::power::qos::Mode, std::time::Instant)>,
-    /// The main frame of the tab's document, as the browser names it, read
-    /// with its world: what a request armed for the guard is paused from.
-    pub(super) frame: Option<String>,
     /// What every tab of this browser is given as it is attached: its
     /// identity and the guard's pauses (`launch::dressed`).
     pub(super) dress: Vec<(&'static str, serde_json::Value)>,
@@ -90,11 +73,10 @@ pub(super) struct Live {
 /// **A visit is its life** (the spec's A.8.11): it stays on its document
 /// while the person is elsewhere, and closes with the browser.
 pub(super) struct ReelsTab {
-    /// The other tab's state: the reels tab's own while `Live` sends from
-    /// the account's, and the account's while [`Live::on_reels`] is held.
-    other: TabState,
+    /// The reels tab's own state.
+    pub(super) state: TabState,
     /// How far the section has entered on the document the tab is on.
-    entered: Entered,
+    pub(super) entered: Entered,
     /// What snob's own pages served on that document, and the play ids
     /// reported from the tab.
     served: Served,
@@ -108,15 +90,7 @@ impl ReelsTab {
     /// The tab `session` names, on `about:blank`, entered nowhere.
     pub(super) fn new(session: String) -> Self {
         Self {
-            other: TabState {
-                tab: session,
-                origin: "about:blank".to_string(),
-                world: None,
-                page: snob_ig::page_values::PageValues::default(),
-                frame: None,
-                token_named: None,
-                asked_document: None,
-            },
+            state: TabState::new(session),
             entered: Entered::No,
             served: Served::default(),
             seeded: None,
@@ -264,15 +238,46 @@ fn reel_at(path: &str) -> Option<MediaPk> {
     shortcode::pk_of(code)
 }
 
-/// What `Live` keeps of the tab it sends from.
-struct TabState {
-    tab: String,
-    origin: String,
-    world: Option<(String, i64)>,
-    page: snob_ig::page_values::PageValues,
-    frame: Option<String>,
-    token_named: Option<String>,
-    asked_document: Option<(String, String)>,
+/// Per-tab browser state shared between the primary account tab and the
+/// Reels section's tab.
+pub(super) struct TabState {
+    pub(super) tab: String,
+    pub(super) origin: String,
+    pub(super) world: Option<(String, i64)>,
+    pub(super) page: snob_ig::page_values::PageValues,
+    pub(super) frame: Option<String>,
+    pub(super) token_named: Option<String>,
+    pub(super) asked_document: Option<(String, String)>,
+}
+
+impl TabState {
+    pub(super) fn new(tab: impl Into<String>) -> Self {
+        Self {
+            tab: tab.into(),
+            origin: "about:blank".to_string(),
+            world: None,
+            page: snob_ig::page_values::PageValues::default(),
+            frame: None,
+            token_named: None,
+            asked_document: None,
+        }
+    }
+
+    /// The loader of the document the tab is on, as the world was last made.
+    pub(super) fn loader(&self) -> String {
+        self.world
+            .as_ref()
+            .map(|(loader, _)| loader.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether the document `loader` names is the one the last
+    /// [`Ask::Document`] loaded at `path`.
+    fn made_from(&self, loader: &str, path: &str) -> bool {
+        self.asked_document
+            .as_ref()
+            .is_some_and(|(asked, at)| !loader.is_empty() && asked == loader && at == path)
+    }
 }
 
 /// How far the Reels section has entered on the reels tab's document, by
@@ -290,89 +295,22 @@ pub(super) enum Entered {
     Moved { loader: String, address: String },
 }
 
-/// `Live`, sending from the reels tab until dropped, which hands the
-/// account's tab back to it, a call given up included.
-pub(super) struct OnReels<'a>(&'a mut Live);
-
-impl std::ops::Deref for OnReels<'_> {
-    type Target = Live;
-    fn deref(&self) -> &Live {
-        self.0
-    }
-}
-
-impl std::ops::DerefMut for OnReels<'_> {
-    fn deref_mut(&mut self) -> &mut Live {
-        self.0
-    }
-}
-
-impl Drop for OnReels<'_> {
-    fn drop(&mut self) {
-        self.0.exchange();
-    }
-}
-
-impl Live {
-    /// `Live`, sending from the reels tab while the guard handed back is
-    /// held; `None` before that tab is opened.
-    pub(super) fn on_reels(&mut self) -> Option<OnReels<'_>> {
-        self.reels.as_ref()?;
-        self.exchange();
-        Some(OnReels(self))
-    }
-
-    /// Exchanges the state of the tab sent from with the reels tab's
-    /// `other`.
-    fn exchange(&mut self) {
-        let Some(reels) = self.reels.as_mut() else {
-            return;
-        };
-        let other = &mut reels.other;
-        std::mem::swap(&mut self.tab, &mut other.tab);
-        std::mem::swap(&mut self.origin, &mut other.origin);
-        std::mem::swap(&mut self.world, &mut other.world);
-        std::mem::swap(&mut self.page, &mut other.page);
-        std::mem::swap(&mut self.frame, &mut other.frame);
-        std::mem::swap(&mut self.token_named, &mut other.token_named);
-        std::mem::swap(&mut self.asked_document, &mut other.asked_document);
-    }
-
-    /// How far the section has entered on the reels tab; [`Entered::No`]
-    /// before it is opened.
-    pub(super) fn entered(&self) -> Entered {
-        self.reels
-            .as_ref()
-            .map_or(Entered::No, |reels| reels.entered.clone())
-    }
-
-    /// Writes down how far the section has entered on the reels tab.
-    pub(super) fn enter(&mut self, entered: Entered) {
-        if let Some(reels) = self.reels.as_mut() {
-            reels.entered = entered;
-        }
-    }
-
+impl ReelsTab {
     /// Writes down the reel the reels tab's `loader` document, a reel's
     /// snob loaded, preloads, when it is a reel; `None` forgets it.
     pub(super) fn seed(&mut self, seeded: Option<(String, MediaPk)>) {
-        if let Some(reels) = self.reels.as_mut() {
-            reels.seeded = seeded;
-        }
+        self.seeded = seeded;
     }
 
     /// Whether the reels tab's `loader` document is the feed's, moved to a
     /// reel's address, and its pages served the reel `pk`.
     pub(super) fn feed_serves(&self, loader: &str, pk: Option<MediaPk>) -> bool {
-        let Some(reels) = self.reels.as_ref() else {
-            return false;
-        };
         let moved =
-            matches!(&reels.entered, Entered::Moved { loader: moved, .. } if moved == loader);
+            matches!(&self.entered, Entered::Moved { loader: moved, .. } if moved == loader);
         moved
             && !loader.is_empty()
-            && reels.served.loader == loader
-            && pk.is_some_and(|pk| reels.served.reels.contains(&pk))
+            && self.served.loader == loader
+            && pk.is_some_and(|pk| self.served.reels.contains(&pk))
     }
 
     /// Whether `call`, a reel's like or its undo, is made from where the
@@ -384,19 +322,16 @@ impl Live {
         let (Some(liked), Some(at)) = (call.ask.liked(), reel_at(&call.referrer)) else {
             return false;
         };
-        let Some(reels) = self.reels.as_ref() else {
-            return false;
-        };
         if loader.is_empty() || liked != at {
             return false;
         }
-        let by_link = self.made_from(loader, &call.referrer)
-            && reels
+        let by_link = self.state.made_from(loader, &call.referrer)
+            && self
                 .seeded
                 .as_ref()
                 .is_some_and(|(seeded, pk)| seeded == loader && *pk == liked);
         let in_the_feed = matches!(
-            &reels.entered,
+            &self.entered,
             Entered::Moved { loader: moved, address } if moved == loader && *address == call.referrer
         ) && self.feed_serves(loader, Some(liked));
         by_link || in_the_feed
@@ -405,28 +340,21 @@ impl Live {
     /// Takes in what the answer `body` of snob's own container (`anew`) or
     /// next page served on the reels tab's `loader` document ([`Served`]).
     pub(super) fn served(&mut self, loader: &str, body: &str, anew: bool) {
-        if let Some(reels) = self.reels.as_mut() {
-            reels.served.took(loader, body, anew);
-        }
+        self.served.took(loader, body, anew);
     }
 
     /// Takes in what the answer `body` of snob's own first or next page of
     /// `reel`'s comments served on the reels tab's `loader` document
     /// ([`Served`]).
     pub(super) fn served_comments(&mut self, loader: &str, reel: MediaPk, body: &str) {
-        if let Some(reels) = self.reels.as_mut() {
-            reels.served.took_comments(loader, reel, body);
-        }
+        self.served.took_comments(loader, reel, body);
     }
 
     /// Why `call`, sent from the reels tab on `loader`'s document, names a
     /// reel snob's own pages did not serve there, or reports a play from
     /// another address or again ([`Served::refused`]).
     pub(super) fn named_unserved(&mut self, loader: &str, call: &Call) -> Option<String> {
-        match self.reels.as_mut() {
-            Some(reels) => reels.served.refused(loader, call),
-            None => Some("a call of the feed with no reels tab".into()),
-        }
+        self.served.refused(loader, call)
     }
 
     /// Whether `call`, one of the section's, is made from where the reels
@@ -443,7 +371,7 @@ impl Live {
         if loader.is_empty() {
             return false;
         }
-        match (asked, self.entered()) {
+        match (asked, &self.entered) {
             (Some(ReelsAsk::Home), Entered::No) => call.referrer == "/",
             (Some(ReelsAsk::Navigation), Entered::Homed { loader: homed }) => {
                 homed == loader && call.referrer == snob_ig::allowlist::REELS
@@ -454,8 +382,26 @@ impl Live {
                     loader: moved,
                     address,
                 },
-            ) => moved == loader && address == call.referrer,
+            ) => moved == loader && *address == call.referrer,
             _ => false,
+        }
+    }
+}
+
+impl Live {
+    /// State of the tab `tab`, if open.
+    pub(super) fn tab_state(&self, tab: Tab) -> Option<&TabState> {
+        match tab {
+            Tab::Account => Some(&self.account),
+            Tab::Reels => self.reels.as_ref().map(|reels| &reels.state),
+        }
+    }
+
+    /// Mutable state of the tab `tab`, if open.
+    pub(super) fn tab_state_mut(&mut self, tab: Tab) -> Option<&mut TabState> {
+        match tab {
+            Tab::Account => Some(&mut self.account),
+            Tab::Reels => self.reels.as_mut().map(|reels| &mut reels.state),
         }
     }
 
@@ -496,7 +442,7 @@ impl Live {
         Some(write_back::Rotated::new(pk, handed, jar))
     }
 
-    /// The values the tab's current document carries, with the web session id
+    /// The values `tab`'s current document carries, with the web session id
     /// its app last sent from that document: what a request built like the
     /// app's is built from.
     ///
@@ -505,31 +451,26 @@ impl Live {
     /// go out beside the new one's calls.
     pub(super) async fn page_values(
         &mut self,
+        tab: Tab,
     ) -> Result<snob_ig::page_values::PageValues, PageError> {
-        tab::isolated_world(self).await?;
-        let mut values = self.page.clone();
-        values.web_session = self.world.as_ref().and_then(|(loader, _)| {
+        let state = match tab {
+            Tab::Account => &mut self.account,
+            Tab::Reels => {
+                &mut self
+                    .reels
+                    .as_mut()
+                    .ok_or_else(|| PageError::NotReady("the reels tab".into()))?
+                    .state
+            }
+        };
+        tab::isolated_world(&self.cdp, &self.listened, state).await?;
+        let mut values = state.page.clone();
+        values.web_session = state.world.as_ref().and_then(|(loader, _)| {
             lock(&self.listened.documents)
                 .get(loader)
                 .and_then(|document| document.web_session.clone())
         });
         Ok(values)
-    }
-
-    /// The loader of the document the tab is on, as the world was last made.
-    pub(super) fn loader(&self) -> String {
-        self.world
-            .as_ref()
-            .map(|(loader, _)| loader.clone())
-            .unwrap_or_default()
-    }
-
-    /// Whether the document `loader` names is the one the last
-    /// [`Ask::Document`] loaded at `path`.
-    fn made_from(&self, loader: &str, path: &str) -> bool {
-        self.asked_document
-            .as_ref()
-            .is_some_and(|(asked, at)| !loader.is_empty() && asked == loader && at == path)
     }
 
     /// The request `call` asks for, built as `session` from the tab's current
@@ -562,19 +503,24 @@ impl Live {
         session: &Session,
         call: &Call,
     ) -> Result<PageRequest, PageError> {
+        let tab = call.ask.tab();
         let deadline = tokio::time::Instant::now() + APP_CALLS_PATIENCE;
         loop {
-            let page = self.page_values().await?;
-            let loader = self.loader();
+            let page = self.page_values(tab).await?;
+            let loader = self
+                .tab_state(tab)
+                .map_or_else(String::new, TabState::loader);
             if let Ask::Write { mutation, .. } = &call.ask {
                 let (made, from) = if mutation.of_a_reel() {
                     (
-                        self.like_made_from(&loader, call),
+                        self.reels
+                            .as_ref()
+                            .is_some_and(|reels| reels.like_made_from(&loader, call)),
                         "the reel this like is made to",
                     )
                 } else {
                     (
-                        self.made_from(&loader, &call.referrer),
+                        self.account.made_from(&loader, &call.referrer),
                         "the profile this write is made from",
                     )
                 };
@@ -583,13 +529,18 @@ impl Live {
                     return Err(PageError::NotReady(from.into()));
                 }
             }
-            if call.ask.tab() == Tab::Reels && !self.reels_made_from(&loader, call) {
+            if tab == Tab::Reels
+                && !self
+                    .reels
+                    .as_ref()
+                    .is_some_and(|reels| reels.reels_made_from(&loader, call))
+            {
                 tracing::debug!("a call of the Reels section asked from where its tab is not");
                 return Err(PageError::NotReady(
                     "the reels tab, where this call is made from".into(),
                 ));
             }
-            let call = self.made_from_where_the_tab_is(call).await;
+            let call = self.made_from_where_the_tab_is(tab, call).await;
             // A std lock, released before anything is awaited.
             let (built, token, apps) = {
                 let mut documents = lock(&self.listened.documents);
@@ -604,7 +555,7 @@ impl Live {
                     .and_then(|operation| documents.rediscovered().get(operation))
                     .map(str::to_string);
                 let rest_token = documents.rest_token().map(str::to_string);
-                let document = documents.entry(call.ask.tab(), &loader);
+                let document = documents.entry(tab, &loader);
                 let token = document.calls.sent_token(&page);
                 let built = snob_ig::web::build_call(
                     &call,
@@ -626,12 +577,15 @@ impl Live {
                 };
                 (built, token, apps)
             };
-            if token != SentToken::NotYet && self.token_named.as_deref() != Some(&loader) {
+            if token != SentToken::NotYet
+                && let Some(state) = self.tab_state_mut(tab)
+                && state.token_named.as_deref() != Some(&loader)
+            {
                 tracing::debug!(
                     ?token,
                     "the token the app's Relay and Comet calls carry on this document"
                 );
-                self.token_named = Some(loader);
+                state.token_named = Some(loader);
             }
             match built {
                 Err(Unbuilt::Missing(missing))
@@ -657,8 +611,17 @@ impl Live {
     /// `call`, made from the page the tab is on ([`snob_ig::web::made_from`]),
     /// which is read from the tab itself: a page that could not be read
     /// leaves the call as it was asked.
-    async fn made_from_where_the_tab_is(&mut self, call: &Call) -> Call {
-        let Some(path) = tab::path_of(self).await else {
+    async fn made_from_where_the_tab_is(&mut self, tab: Tab, call: &Call) -> Call {
+        let state = match tab {
+            Tab::Account => &mut self.account,
+            Tab::Reels => {
+                let Some(reels) = self.reels.as_mut() else {
+                    return call.clone();
+                };
+                &mut reels.state
+            }
+        };
+        let Some(path) = tab::path_of(&self.cdp, &self.listened, state).await else {
             return call.clone();
         };
         let made = snob_ig::web::made_from(call, &path);

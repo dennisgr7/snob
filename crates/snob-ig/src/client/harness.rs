@@ -12,7 +12,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::IgClient;
-use super::page::{AskFuture, Page, PageError, PageFuture, PageRequest, PageResponse};
+use super::page::{AskFuture, Page, PageError, PageRequest, PageResponse};
 use crate::graphql;
 use crate::model::web::route_answer;
 use crate::pace::Pacer;
@@ -165,8 +165,6 @@ type Telling = dyn Fn(&Call) -> Result<Told, PageError> + Send + Sync;
 
 /// What a [`Scripted`] page does with an intent.
 enum Intents {
-    /// Nothing: it is a page that only sends.
-    None,
     /// Whatever the closure says.
     Told(Box<Telling>),
     /// Builds the request as the tab does, from invented page values and
@@ -186,12 +184,6 @@ pub(crate) struct Scripted {
 }
 
 impl Scripted {
-    pub(super) fn new(
-        answer: impl Fn(&PageRequest) -> Result<PageResponse, PageError> + Send + Sync + 'static,
-    ) -> Arc<Self> {
-        Self::made(Box::new(answer), Intents::None)
-    }
-
     /// A page that answers each intent as `tell` says, and sends nothing.
     pub(crate) fn telling(
         tell: impl Fn(&Call) -> Result<Told, PageError> + Send + Sync + 'static,
@@ -334,14 +326,8 @@ fn page_of_the_session() -> crate::page_values::PageValues {
 }
 
 impl Page for Scripted {
-    fn send(&self, request: PageRequest) -> PageFuture<'_> {
-        let answer = self.sent(request);
-        Box::pin(async move { answer })
-    }
-
     fn ask(&self, call: Call) -> AskFuture<'_> {
         let told = match &self.intents {
-            Intents::None => Err(PageError::Browser("this page answers no intents".into())),
             Intents::Told(tell) => tell(&call),
             Intents::Building(app, tray) => self.built(app, tray, &call),
         };

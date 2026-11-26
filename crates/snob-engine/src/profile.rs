@@ -244,24 +244,16 @@ async fn of(client: &IgClient, info: WebProfileInfo, viewer: Pk, reads: Reads) -
         Some(Visibility::Hidden)
     };
 
-    let said = |text: Option<&str>| text.map(printable).filter(|s| !s.is_empty());
+    let text = sanitize(&info);
     Ok(Profile {
         pk: info.id,
-        username: printable(&info.username),
-        full_name: said(info.full_name.as_deref()),
-        // Filtered a line at a time: `printable` turns a newline into a space,
-        // and a bio is the one text here whose line breaks are its author's.
-        biography: info
-            .biography
-            .as_deref()
-            .map(|bio| bio.lines().map(printable).collect::<Vec<_>>().join("\n"))
-            .filter(|s| !s.trim().is_empty()),
-        // A URL is server-supplied text, and a control character in it
-        // reaches a terminal all the same.
-        external_url: said(info.external_url.as_deref()),
+        username: text.username,
+        full_name: text.full_name,
+        biography: text.biography,
+        external_url: text.external_url,
         is_private,
         is_verified: info.is_verified.unwrap_or(false),
-        category: said(info.category_name.as_deref()),
+        category: text.category,
         followers: info.follower_count(),
         following: info.following_count(),
         posts: info.posts.map(|e| e.count),
@@ -392,10 +384,44 @@ pub enum Source {
     Smaller { why: Option<String> },
 }
 
+/// Printable text fields of [`WebProfileInfo`], shared with `crate::cache`.
+pub(crate) struct Sanitized {
+    pub(crate) username: String,
+    pub(crate) full_name: Option<String>,
+    pub(crate) biography: Option<String>,
+    pub(crate) external_url: Option<String>,
+    pub(crate) category: Option<String>,
+}
+
+/// Sanitizes the text fields of `info` for terminal and view display.
+pub(crate) fn sanitize(info: &WebProfileInfo) -> Sanitized {
+    let said = |text: Option<&str>| text.map(printable).filter(|s| !s.is_empty());
+    Sanitized {
+        username: printable(&info.username),
+        full_name: said(info.full_name.as_deref()),
+        // Filtered a line at a time: `printable` turns a newline into a space,
+        // and a bio is the one text here whose line breaks are its author's.
+        biography: info
+            .biography
+            .as_deref()
+            .map(|bio| bio.lines().map(printable).collect::<Vec<_>>().join("\n"))
+            .filter(|s| !s.trim().is_empty()),
+        // A URL is server-supplied text, and a control character in it
+        // reaches a terminal all the same.
+        external_url: said(info.external_url.as_deref()),
+        category: said(info.category_name.as_deref()),
+    }
+}
+
 /// The picture of the account named `typed`, at the best size the web
 /// serves: the profile, then the picture.
 pub async fn picture_named(client: &IgClient, typed: &str, known: Option<Pk>) -> Result<Picture> {
     let profile = client.profile_named(target::clean(typed), known).await?;
+    picture_of(client, profile).await
+}
+
+/// The picture of an already-read `profile`, at the best size the web serves.
+pub(crate) async fn picture_of(client: &IgClient, profile: WebProfileInfo) -> Result<Picture> {
     if profile.anonymous_picture == Some(true) {
         return Err(no_picture(&profile.username));
     }

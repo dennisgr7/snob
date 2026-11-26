@@ -57,8 +57,32 @@ pub async fn run(app: &mut App, verb: Verb, typed: &str, confirmed: bool) -> Res
 /// What would refuse this write before a profile is read: no CSRF token, a
 /// cooldown, or nobody to ask and no yes given. Nothing is sent.
 pub fn refuse_ahead(app: &App, verb: Verb, confirmed: bool) -> Result<()> {
+    write_gate(
+        app,
+        verb.present(),
+        None,
+        Some(&format!("{}ed", verb.present())),
+        confirmed,
+    )
+}
+
+/// Checks shared by writes before anything is sent: a CSRF token, an optional
+/// browser requirement, any active cooldown, and confirmation availability
+/// when `unattended_past` is given.
+pub(crate) fn write_gate(
+    app: &App,
+    verb: &str,
+    no_browser: Option<&dyn Fn() -> anyhow::Error>,
+    unattended_past: Option<&str>,
+    confirmed: bool,
+) -> Result<()> {
     if !app.client().can_write() {
-        return Err(cannot_write(verb));
+        return Err(refuse_no_csrf(verb));
+    }
+    if !app.client().has_page()
+        && let Some(err) = no_browser
+    {
+        return Err(err());
     }
     if let Some(held) = app.held()? {
         return Err(crate::sentences::refuse_held(&held, NOTHING_SENT));
@@ -67,9 +91,12 @@ pub fn refuse_ahead(app: &App, verb: Verb, confirmed: bool) -> Result<()> {
     // run that will refuse for want of an answer should not pay for a lookup
     // first. The advice goes in the message: a hint on exit 130 is never
     // shown.
-    if !confirmed && !app.can_ask() {
+    if let Some(past) = unattended_past
+        && !confirmed
+        && !app.can_ask()
+    {
         return Err(crate::sentences::refuse_unattended(
-            format!("nothing was {}ed: it needs confirmation", verb.present()),
+            format!("nothing was {past}: it needs confirmation"),
             "Pass -y to confirm in advance.".to_string(),
         ));
     }
@@ -142,12 +169,14 @@ pub async fn write(
 
 /// The refusal of a session that has no CSRF token to write with.
 pub fn cannot_write(verb: Verb) -> anyhow::Error {
+    refuse_no_csrf(verb.present())
+}
+
+/// The refusal of a session with no CSRF token to send the write `verb`.
+pub(crate) fn refuse_no_csrf(verb: &str) -> anyhow::Error {
     ExitError::new(
         ExitCode::NoSession,
-        format!(
-            "this session can read but not {}: it has no CSRF token",
-            verb.present()
-        ),
+        format!("this session can read but not {verb}: it has no CSRF token"),
     )
     .with_hint(
         "run \"snob login --browser\", which captures it, or \

@@ -26,7 +26,7 @@ pub fn run(
     account: Option<AccountPaths>,
     sandboxed: bool,
 ) -> Result<ExitCode> {
-    let viewer = snob_engine::sentences::acting_as().map(|viewer| viewer.json());
+    let viewer = crate::front::acting_as().map(|viewer| viewer.json());
     // Where the session was found, not where this run would put a new one:
     // on a machine with no keyring, `login` fell back to the file, and every
     // later run reads it from there.

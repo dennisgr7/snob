@@ -24,6 +24,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 url.workspace = true
+# Decodes asset bytes returned as standard base64 by the browser tab (`client::media`).
+base64.workspace = true
 
 # Which TLS stack the client is built on. `rustls` everywhere except one
 # target, and that target is the whole reason this is split at all.

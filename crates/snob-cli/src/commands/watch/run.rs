@@ -48,10 +48,14 @@ pub(super) async fn run_viewers(
         timing,
         &cancel,
         |account| {
-            let opened = App::open(&secrets.session_of(account), account, || {
-                crate::front::front(with_progress)
-            })?;
+            let opened = App::open_with(
+                &secrets.session_of(account),
+                account,
+                || crate::front::front(with_progress),
+                crate::front::open_config(),
+            )?;
             Ok(opened.map(|mut app| {
+                crate::front::act_as(app.viewer().clone());
                 app.stops_on_a_critical_battery(snob_engine::system::power::battery::critical);
                 Box::new(app)
             }))
@@ -411,7 +415,7 @@ impl Tally {
             report::print_error_as(&earlier, printing.wording(), viewer.as_ref());
         }
         let failed = failed.map(|(viewer, e)| {
-            snob_engine::sentences::set_acting_as(viewer);
+            crate::front::set_acting_as(viewer);
             e
         });
         RunSummary {

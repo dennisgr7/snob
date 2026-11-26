@@ -23,7 +23,7 @@ pub(super) async fn check(
     let report = preflight(&args, &secrets, paths, account).await?;
 
     if args.output.json {
-        let viewer = snob_engine::sentences::acting_as();
+        let viewer = crate::front::acting_as();
         crate::ui::say!(
             "{}",
             serde_json::to_string_pretty(&check_json(&report, viewer.as_ref()))?

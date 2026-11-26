@@ -641,7 +641,7 @@ mod tests {
     use super::*;
     use crate::allowlist::{Operation, Rest, refused_ask};
     use crate::client::harness::{Scripted, page_said, spending_client};
-    use crate::client::page::{AskFuture, Page, PageError, PageFuture, PageRequest};
+    use crate::client::page::{AskFuture, Page, PageError};
     use crate::graphql::Mutation;
     use crate::model::web::RouteAnswer;
     use crate::pace::Pacer;
@@ -944,10 +944,6 @@ mod tests {
     struct Stalled;
 
     impl Page for Stalled {
-        fn send(&self, _: PageRequest) -> PageFuture<'_> {
-            Box::pin(std::future::pending())
-        }
-
         fn ask(&self, _: Call) -> AskFuture<'_> {
             Box::pin(std::future::pending())
         }
@@ -957,10 +953,6 @@ mod tests {
     struct Slow;
 
     impl Page for Slow {
-        fn send(&self, _: PageRequest) -> PageFuture<'_> {
-            Box::pin(std::future::pending())
-        }
-
         fn ask(&self, _: Call) -> AskFuture<'_> {
             Box::pin(async {
                 tokio::time::sleep(std::time::Duration::from_millis(200)).await;

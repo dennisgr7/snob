@@ -17,9 +17,7 @@ use crate::output::{self, Presentation};
 pub(crate) fn whose(stored: &history::Stored) -> String {
     match &stored.named {
         Some(name) => format!("@{}", snob_core::model::printable(name)),
-        None => {
-            snob_engine::sentences::acting_as().map_or_else(|| "your account".into(), |v| v.label())
-        }
+        None => crate::front::acting_as().map_or_else(|| "your account".into(), |v| v.label()),
     }
 }
 

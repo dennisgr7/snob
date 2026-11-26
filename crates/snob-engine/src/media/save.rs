@@ -378,7 +378,16 @@ pub(crate) async fn save_file_saying(
             return Ok((Saved::Already(existing), None));
         }
         sweep_stale_parts(dir, &file.stem);
-        match joined(client, &file.stem, best, file.ffmpeg.as_deref(), dir).await {
+        match join_best(
+            client,
+            &file.stem,
+            best,
+            file.ffmpeg.as_deref(),
+            dir,
+            || async { Ok(()) },
+        )
+        .await
+        {
             Ok(part) => {
                 let placed = files::place_new(&part, dir, &file.stem, "mp4")?;
                 return Ok((Saved::Now(placed), None));
@@ -413,7 +422,16 @@ pub async fn save_file_to(client: &IgClient, file: &Named, path: &Path) -> Resul
             .parent()
             .filter(|dir| !dir.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        match joined(client, &file.stem, best, file.ffmpeg.as_deref(), dir).await {
+        match join_best(
+            client,
+            &file.stem,
+            best,
+            file.ffmpeg.as_deref(),
+            dir,
+            || async { Ok(()) },
+        )
+        .await
+        {
             Ok(part) => {
                 return std::fs::rename(&part, path).map_err(|e| {
                     let _ = std::fs::remove_file(&part);
@@ -434,7 +452,7 @@ pub async fn save_file_to(client: &IgClient, file: &Named, path: &Path) -> Resul
 }
 
 /// The sentence for a video saved as the app's file because `why`.
-fn smaller(file: &Named, why: &str) -> String {
+pub(crate) fn smaller(file: &Named, why: &str) -> String {
     format!("{} is saved as the app's smaller file: {why}", file.what)
 }
 
@@ -442,7 +460,7 @@ fn smaller(file: &Named, why: &str) -> String {
 /// the sound can be joined (or there is none to join), and they weigh no
 /// more than [`MAX_BEST_BYTES`]; with the sentence that says so when they
 /// do not, for the caller to say where it can.
-pub(super) fn joinable(file: &Named) -> (Option<&Best>, Option<String>) {
+pub(crate) fn joinable(file: &Named) -> (Option<&Best>, Option<String>) {
     let Some(best) = file.best.as_ref() else {
         return (None, None);
     };
@@ -462,6 +480,7 @@ pub(super) fn joinable(file: &Named) -> (Option<&Best>, Option<String>) {
 
 /// The best tracks of `stem` fetched into `dir` and joined into one MP4,
 /// answered as the finished `.part` the caller moves into place.
+#[cfg(test)]
 pub(super) async fn joined(
     client: &IgClient,
     stem: &str,
@@ -469,12 +488,31 @@ pub(super) async fn joined(
     ffmpeg: Option<&Ffmpeg>,
     dir: &Path,
 ) -> Result<PathBuf> {
+    join_best(client, stem, best, ffmpeg, dir, || async { Ok(()) }).await
+}
+
+/// The best tracks of `stem` fetched into `dir` and joined into one MP4,
+/// calling `before_track` before each track is fetched from the CDN, answered
+/// as the finished `.part` the caller moves into place.
+pub(crate) async fn join_best<F, Fut>(
+    client: &IgClient,
+    stem: &str,
+    best: &Best,
+    ffmpeg: Option<&Ffmpeg>,
+    dir: &Path,
+    mut before_track: F,
+) -> Result<PathBuf>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
     files::usable_stem(stem)?;
     let pid = std::process::id();
     let video = dir.join(format!("{stem}.{pid}.v.part"));
     let audio = dir.join(format!("{stem}.{pid}.a.part"));
     let out = dir.join(format!("{stem}.{pid}.part"));
     let result = async {
+        before_track().await?;
         let fetched = fetch_track(client, &best.video.url, MAX_BEST_BYTES, &video).await?;
         let (Some(track), Some(ffmpeg)) = (best.audio.as_ref(), ffmpeg) else {
             // A video with no sound is its video track alone.
@@ -482,6 +520,7 @@ pub(super) async fn joined(
                 .with_context(|| format!("could not move {}", video.display()))?;
             return Ok(());
         };
+        before_track().await?;
         fetch_track(
             client,
             &track.url,
@@ -614,16 +653,7 @@ pub fn was_canceled(e: &anyhow::Error) -> bool {
 /// for, and the run end as a success, against "a hard stop on the first
 /// push-back" (AGENTS.md).
 pub(crate) fn ends_the_run(e: &IgError) -> bool {
-    matches!(
-        e,
-        IgError::Canceled
-            | IgError::WaitTooLong { .. }
-            | IgError::InCooldown { .. }
-            | IgError::RateLimited
-            | IgError::FeedbackRequired
-            | IgError::Challenge { .. }
-            | IgError::Checkpoint { .. }
-    )
+    e.stops_a_batch()
 }
 
 /// [`ends_the_run`], for an error with its context around it.

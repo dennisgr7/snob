@@ -113,15 +113,6 @@ impl Step {
             Self::Webhook(_) => Stage::Output,
         }
     }
-
-    /// A step of `stage` as it is first put on the canvas, before anything
-    /// is said about it.
-    pub fn new_read(what: Read) -> Self {
-        Self::Read {
-            account: None,
-            what,
-        }
-    }
 }
 
 /// Whose account an action reads, read as which signed-in account, and the
@@ -1027,7 +1018,13 @@ mod tests {
             },
             (0, 0),
         );
-        let action = automation.insert(Step::new_read(Read::Lists), (200, 0));
+        let action = automation.insert(
+            Step::Read {
+                account: None,
+                what: Read::Lists,
+            },
+            (200, 0),
+        );
         let stranger = automation.insert(reading(Read::Fans, Some("friend")), (200, 100));
         let output = automation.insert(Step::Webhook(Webhook::default()), (400, 0));
         automation.connect(trigger, action).unwrap();

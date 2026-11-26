@@ -66,7 +66,7 @@ pub(super) async fn sync_cookies(
         // 153, and on a tab's it clears.
         live.cdp
             .page_call(
-                &live.tab,
+                &live.account.tab,
                 "Storage.clearDataForOrigin",
                 json!({ "origin": origin, "storageTypes": "all" }),
                 COMMAND_TIMEOUT,

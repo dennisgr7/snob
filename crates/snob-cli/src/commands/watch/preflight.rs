@@ -80,9 +80,12 @@ pub(super) async fn preflight(
     // `App::open` gives with the no-session code.
     let mut problem = check::Problem::NoSession;
     let opened = match account {
-        Some(account) => match App::open(&secrets.session_of(account), account, || {
-            crate::front::front(false)
-        }) {
+        Some(account) => match App::open_with(
+            &secrets.session_of(account),
+            account,
+            || crate::front::front(false),
+            crate::front::open_config(),
+        ) {
             Err(e)
                 if snob_engine::exit::from_chain(&e)
                     == Some(snob_engine::exit::ExitCode::NoSession) =>
@@ -94,6 +97,9 @@ pub(super) async fn preflight(
         },
         None => None,
     };
+    if let Some(app) = &opened {
+        crate::front::act_as(app.viewer().clone());
+    }
     match opened {
         Some(app) => {
             // Only the entries read as this account: another account's would

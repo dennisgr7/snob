@@ -630,7 +630,13 @@ impl<'a> Session<'a> {
                     .run(
                         tui,
                         client.pacer().cancel_token(),
-                        posts::keep_item(client, &detail.post, at, &detail.opened),
+                        posts::keep_item(
+                            client,
+                            &detail.post,
+                            at,
+                            &detail.opened,
+                            std::path::Path::new("."),
+                        ),
                     )
                     .await;
                 let said = result.as_ref().ok().and_then(|kept| kept.said.clone());
@@ -854,14 +860,30 @@ impl<'a> Session<'a> {
             self.frame(frame, list, viewer, colors, seen);
         })?;
         let client = self.client;
-        let (kept, stopped) = busy
+        let (summary, stopped) = busy
             .run(
                 tui,
                 client.pacer().cancel_token(),
-                posts::keep_post(client, post),
+                posts::keep_post(client, post, std::path::Path::new(".")),
             )
             .await;
-        let (note, saved) = kept;
+        let saved = summary.kept > 0;
+        let mut note = if summary.canceled {
+            format!("Stopped after {} of {}", summary.kept, summary.total)
+        } else if summary.failed == 0 {
+            format!(
+                "Saved {} of {} from {} here",
+                summary.kept, summary.total, summary.code
+            )
+        } else {
+            format!(
+                "Saved {} of {} from {}; {} failed",
+                summary.kept, summary.total, summary.code, summary.failed
+            )
+        };
+        if !summary.canceled && summary.smaller > 0 {
+            note.push_str(&format!("; {} as the app's smaller file", summary.smaller));
+        }
         if saved {
             self.receipts.push(note.clone());
         }

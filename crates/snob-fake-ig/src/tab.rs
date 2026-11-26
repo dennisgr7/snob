@@ -21,9 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::allowlist::Operation;
-use snob_ig::client::page::{
-    AskFuture, Method, Page, PageError, PageFuture, PageRequest, PageResponse,
-};
+use snob_ig::client::page::{AskFuture, Method, Page, PageError, PageRequest, PageResponse};
 use snob_ig::model::web::{RouteAnswer, document_pk, route_answer, tray_ids};
 use snob_ig::page_values::PageValues;
 use snob_ig::web::{AppCalls, Ask, Call, Seen, Told, build_call, made_from};
@@ -386,13 +384,13 @@ impl TestTab {
             });
         }
     }
+    /// Sends a built `PageRequest` directly through this tab.
+    pub async fn send(&self, request: PageRequest) -> Result<PageResponse, PageError> {
+        self.send_now(request).await
+    }
 }
 
 impl Page for TestTab {
-    fn send(&self, request: PageRequest) -> PageFuture<'_> {
-        Box::pin(self.send_now(request))
-    }
-
     fn ask(&self, call: Call) -> AskFuture<'_> {
         Box::pin(self.answer(call))
     }

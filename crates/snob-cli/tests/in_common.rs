@@ -5,13 +5,15 @@
 //! `following` list, with no request spent. A unit test over two vectors would
 //! prove the intersection and miss that entirely.
 
+use std::time::Duration;
+
 use snob_core::Pk;
 use snob_core::model::{ListKind, StopReason, User};
 use snob_store::store::{Store, accounts, snapshots, users};
 use wiremock::MockServer;
 
 use snob_engine::app::App;
-use snob_engine::engine::people;
+use snob_engine::engine::people::{self, FollowedBy};
 
 mod common;
 use common::{ME, user};
@@ -55,6 +57,18 @@ async fn app_over(db: Store) -> (MockServer, App) {
     (server, app)
 }
 
+fn followed_by(app: &App, theirs: &[User]) -> FollowedBy {
+    people::followed_by(
+        app.db(),
+        ME,
+        theirs,
+        false,
+        Duration::from_secs(6 * 3600),
+        snob_core::clock::now(),
+    )
+    .unwrap()
+}
+
 fn names(people: &[User]) -> Vec<&str> {
     people.iter().map(|u| u.username.as_str()).collect()
 }
@@ -78,7 +92,9 @@ async fn it_names_the_accounts_you_follow_who_follow_them_too() {
     // Their followers: two people I follow, one I do not.
     let theirs = vec![user(2, "luis"), user(9, "stranger"), user(1, "ana")];
 
-    let found = people::in_common(&app, &theirs).unwrap().unwrap();
+    let FollowedBy::Current(found) = followed_by(&app, &theirs) else {
+        panic!("expected a current overlap");
+    };
 
     // Ordered by my own following list, not by theirs: these are names I am
     // meant to recognize, and that is the list I know.
@@ -100,9 +116,8 @@ async fn nobody_in_common_is_not_the_same_as_nothing_stored() {
 
     let (_server, app) = app_over(db).await;
     let strangers = vec![user(9, "stranger")];
-    let found = people::in_common(&app, &strangers).unwrap();
     assert!(
-        found.is_some_and(|f| f.people.is_empty()),
+        matches!(followed_by(&app, &strangers), FollowedBy::Current(f) if f.people.is_empty()),
         "an empty overlap is an answer"
     );
 
@@ -110,7 +125,7 @@ async fn nobody_in_common_is_not_the_same_as_nothing_stored() {
     let empty = tempfile::tempdir().unwrap();
     let (_server, app) = app_over(Store::open_at(&empty.path().join("test.db")).unwrap()).await;
     assert!(
-        people::in_common(&app, &strangers).unwrap().is_none(),
+        matches!(followed_by(&app, &strangers), FollowedBy::NothingStored),
         "with nothing stored there is no answer to give"
     );
 }
@@ -127,7 +142,7 @@ async fn a_half_finished_list_of_my_own_is_not_used() {
     let theirs = vec![user(1, "ana")];
 
     assert!(
-        people::in_common(&app, &theirs).unwrap().is_none(),
+        matches!(followed_by(&app, &theirs), FollowedBy::NothingStored),
         "an incomplete list of my own would understate the overlap"
     );
 }
@@ -142,9 +157,10 @@ async fn the_wrong_list_of_mine_does_not_answer() {
 
     let (_server, app) = app_over(db).await;
     assert!(
-        people::in_common(&app, &[user(1, "ana")])
-            .unwrap()
-            .is_none(),
+        matches!(
+            followed_by(&app, &[user(1, "ana")]),
+            FollowedBy::NothingStored
+        ),
         "only my own following list can answer this"
     );
 }
@@ -181,7 +197,9 @@ async fn my_own_writes_since_the_capture_change_who_i_follow_in_common() {
 
     let (server, app) = app_over(db).await;
     let theirs = vec![user(1, "ana"), user(2, "luis"), user(3, "eva")];
-    let found = people::in_common(&app, &theirs).unwrap().unwrap();
+    let FollowedBy::Current(found) = followed_by(&app, &theirs) else {
+        panic!("expected a current overlap");
+    };
 
     assert_eq!(names(&found.people), vec!["eva", "ana"]);
     assert!(

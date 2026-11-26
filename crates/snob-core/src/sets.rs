@@ -128,11 +128,6 @@ impl ScanSet {
             Self::Following | Self::Unfollowers => ListKind::Following,
         }
     }
-
-    /// Whether it is shown only for an account other than the viewer's.
-    pub fn of_another_only(self) -> bool {
-        self == Self::FollowedBy
-    }
 }
 
 #[cfg(test)]
@@ -163,11 +158,6 @@ mod tests {
         }
         assert_eq!(ScanSet::FollowedBy.base(), ListKind::Followers);
         assert_eq!(ScanSet::Unfollowers.base(), ListKind::Following);
-        let another_only: Vec<ScanSet> = ScanSet::ALL
-            .into_iter()
-            .filter(|set| set.of_another_only())
-            .collect();
-        assert_eq!(another_only, [ScanSet::FollowedBy]);
     }
 
     /// Plain numbers in, ids out: the arithmetic under test is about which

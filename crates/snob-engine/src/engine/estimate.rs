@@ -248,17 +248,9 @@ pub fn compute(inputs: &Inputs) -> Estimate {
     }
 }
 
-/// The time the pace alone gives one walk of `pages`, the fewest and the most,
-/// in seconds: its dwell, its steps and the rests its sitting owes, from
-/// `into_sitting` pages already in the sitting and `rest_owed_ms` left of a
-/// rest already owed.
-pub fn walk_seconds(pages: (u64, u64), into_sitting: u64, rest_owed_ms: u64) -> (u64, u64) {
-    walks_seconds(&[pages], into_sitting, rest_owed_ms)
-}
-
-/// [`walk_seconds`] for walks one after the other, as a crossing reads its
-/// two lists: each its dwell, and the sitting carried from one to the next,
-/// since it is the account's.
+/// The time the pace alone gives walks one after the other in seconds, as a
+/// crossing reads its two lists: each its dwell, and the sitting carried from
+/// one to the next, since it is the account's.
 pub fn walks_seconds(walks: &[(u64, u64)], into_sitting: u64, rest_owed_ms: u64) -> (u64, u64) {
     let time = |scenario, pick: fn(&(u64, u64)) -> u64| {
         let mut run = Run::unpaced(scenario, into_sitting, rest_owed_ms);
@@ -1072,21 +1064,25 @@ mod tests {
     /// page.
     #[test]
     fn a_walk_is_timed_from_the_sitting_it_starts_in() {
-        let (least, most) = walk_seconds((3, 3), 0, 0);
+        let (least, most) = walks_seconds(&[(3, 3)], 0, 0);
         assert_eq!((least, most), (1 + 2, 4 + 2 * 3), "a dwell and two steps");
 
-        assert_eq!(walk_seconds((3, 3), 0, 60_000), (60 + 3, 60 + 10));
+        assert_eq!(walks_seconds(&[(3, 3)], 0, 60_000), (60 + 3, 60 + 10));
         assert_eq!(
-            walk_seconds((2, 2), 39, 0),
+            walks_seconds(&[(2, 2)], 39, 0),
             (1 + 300 + 1, 4 + 900 + 3),
             "the first page fills the sitting, the second waits for the rest"
         );
         assert_eq!(
-            walk_seconds((1, 1), 39, 0),
+            walks_seconds(&[(1, 1)], 39, 0),
             (1, 4),
             "a walk that ends on a full sitting leaves the rest owed"
         );
-        assert_eq!(walk_seconds((0, 0), 0, 60_000), (0, 0), "no walk, no rest");
+        assert_eq!(
+            walks_seconds(&[(0, 0)], 0, 60_000),
+            (0, 0),
+            "no walk, no rest"
+        );
     }
 
     /// The day's bucket moves the time once it runs out.

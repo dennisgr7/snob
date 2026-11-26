@@ -1097,7 +1097,10 @@ mod tests {
     #[test]
     fn a_cold_reels_document_preloads_its_first_page_and_its_app_pages_on() {
         let (preloads, variables) = document("/reels/", invented).unwrap();
-        let first = Connection::preloaded_in(&preloads).unwrap();
+        let first = Connection::of(
+            &snob_ig::model::clips::preloaded(&preloads, Operation::ClipsHome).unwrap(),
+        )
+        .unwrap();
         assert_eq!(first.items.len(), FIRST_PAGE);
         assert_eq!(
             variables_wrong(Operation::ClipsHomePage, Some(&variables)),

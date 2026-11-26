@@ -9,8 +9,6 @@ use snob_core::sets;
 use snob_core::{Epoch, Pk};
 use snob_store::store::{Store, own_writes, snapshots};
 
-use crate::app::App;
-
 /// The overlap, and when the list it was worked out from was captured.
 #[derive(Debug)]
 pub struct InCommon {
@@ -24,11 +22,6 @@ impl InCommon {
     pub fn is_current(&self, max_age: std::time::Duration, now: Epoch) -> bool {
         self.taken_at + max_age >= now
     }
-}
-
-/// The accounts you follow that are among `followers`.
-pub fn in_common(app: &App, followers: &[User]) -> Result<Option<InCommon>> {
-    in_common_in(app.db(), app.viewer().pk, followers)
 }
 
 /// Who of the viewer's following follow an account, as a scan shows it.
@@ -45,7 +38,7 @@ pub enum FollowedBy {
     Current(InCommon),
 }
 
-/// [`in_common`] of `target_followers` as `viewer` in `store`, held to
+/// Stored overlap of the viewer's following with `target_followers`, held to
 /// `max_age` at `now` as every stored answer beside a walked list is. **Sends
 /// nothing and writes nothing.**
 pub fn followed_by(

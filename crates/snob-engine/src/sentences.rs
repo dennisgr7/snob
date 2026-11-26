@@ -5,8 +5,7 @@ use snob_core::model::{ListKind, printable};
 use snob_core::{Epoch, EpochMs, Pk};
 
 use crate::exit::{ExitCode, ExitError};
-use crate::facts::{ConsentInAdvance, Held, Provenance, Viewer};
-use crate::system::sync::lock;
+use crate::facts::{ConsentInAdvance, Held, Provenance};
 
 /// What a session stored here that this computer no longer sends as is
 /// (`owner::signed_out`): its account was signed out of here, by a `logout`
@@ -18,24 +17,6 @@ pub const SIGNED_OUT_HERE: &str = "the session stored was signed out on this com
 /// The advice for a session this computer no longer sends as, which only a
 /// login lets in again.
 pub const SIGN_IN_AGAIN: &str = "run \"snob login\"";
-
-/// The account this run acts as, for a failure told in JSON to name.
-static ACTING_AS: std::sync::Mutex<Option<Viewer>> = std::sync::Mutex::new(None);
-
-/// Records the account this run acts as.
-pub fn act_as(viewer: Viewer) {
-    set_acting_as(Some(viewer));
-}
-
-/// Records the account this run acts as, or that it acts as none.
-pub fn set_acting_as(viewer: Option<Viewer>) {
-    *lock(&ACTING_AS) = viewer;
-}
-
-/// The account this run acts as, once one has been resolved.
-pub fn acting_as() -> Option<Viewer> {
-    lock(&ACTING_AS).clone()
-}
 
 /// How to name any account to a person: `@someone`, or the id when the name has
 /// not been learned yet.

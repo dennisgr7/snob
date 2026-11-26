@@ -63,6 +63,17 @@ pub fn was_named() -> bool {
     PROGRAM.get().is_some()
 }
 
+/// Whether a `snob` binary is available to start: named via [`start_as`], or
+/// this running binary itself is `snob`.
+pub fn has_snob() -> bool {
+    was_named()
+        || std::env::current_exe().is_ok_and(|running| {
+            running
+                .file_stem()
+                .is_some_and(|stem| stem.eq_ignore_ascii_case("snob"))
+        })
+}
+
 /// The binary the engine starts for its own processes ([`start_as`]).
 pub fn program() -> std::io::Result<PathBuf> {
     match PROGRAM.get() {

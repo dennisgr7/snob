@@ -82,19 +82,19 @@ pub const RECONNECT_WAITS_SECS: [u64; 5] = [5, 10, 20, 40, 60];
 /// answers, which keeps snob's share of the server's time to a third. With
 /// ordinary answers (under half a second) it changes nothing. Scrapling's
 /// AutoThrottle waits once the answer's time; twice is slower.
-pub const SLOW_FACTOR: u32 = 2;
+const SLOW_FACTOR: u32 = 2;
 
 /// The median is over the latest five healthy answers and needs three
 /// ([`SlowRule::least`]): one slow answer is noise.
-pub const SLOW_SAMPLES: usize = 5;
+const SLOW_SAMPLES: usize = 5;
 
 /// How far back an answer still counts. Shorter than the longest rest, so a
 /// sitting that rested starts with the server as it is now.
-pub const SLOW_WINDOW: Duration = Duration::from_secs(10 * 60);
+const SLOW_WINDOW: Duration = Duration::from_secs(10 * 60);
 
 /// The longest floor slow answers set. Answers of thirty seconds are a
 /// failing server, which retries and push-back handling already answer.
-pub const SLOW_CEILING: Duration = Duration::from_secs(60);
+const SLOW_CEILING: Duration = Duration::from_secs(60);
 
 /// Enough for [`SLOW_SAMPLES`], and for a push-back's log line.
 const ANSWERS_KEPT: usize = 8;
@@ -112,7 +112,7 @@ pub struct Pace {
     pub sitting_pause_ms: (u64, u64),
     /// [`PAGES_PER_SITTING`].
     pub pages_per_sitting: u32,
-    /// [`SLOW_FACTOR`], [`SLOW_SAMPLES`], [`SLOW_WINDOW`], [`SLOW_CEILING`].
+    /// Slow-answer rule (`SLOW_FACTOR`, `SLOW_SAMPLES`, `SLOW_WINDOW`, `SLOW_CEILING`).
     pub slow: SlowRule,
     /// How many times a network failure is retried before giving up.
     pub network_retries: u32,

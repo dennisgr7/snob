@@ -79,7 +79,7 @@ pub fn estimate_for(
         kinds,
         snob_ig::client::page::a_client_would_use_a_page(),
     )?;
-    snob_engine::sentences::act_as(found.0.clone());
+    crate::front::act_as(found.0.clone());
     Ok(found)
 }
 

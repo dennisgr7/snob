@@ -59,7 +59,7 @@ pub fn snob_beside_the_app() -> Option<PathBuf> {
 /// Returns the notices and whether a `snob` to start was found.
 pub fn hand_over() -> (Lines, bool) {
     let lines = Lines::default();
-    snob_engine::host::tell_notices_to(Box::new(lines.clone()));
+    snob_engine::host::tell_notices_to(Arc::new(lines.clone()));
     let found = match snob_beside_the_app() {
         Some(program) => {
             snob_engine::system::exe::start_as(program);

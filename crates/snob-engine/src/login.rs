@@ -8,6 +8,7 @@
 //! it, before any of this starts.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use snob_core::session::Session;
@@ -18,12 +19,12 @@ use snob_store::paths::{self, AccountPaths, AppPaths};
 use snob_store::registry::Registry;
 use snob_store::secrets::SecretStore;
 
-use crate::app::{Held, Viewer};
+use crate::app::{Held, OpenConfig, Viewer};
 use crate::browser::Browser;
 use crate::browser::headless::ProfileMark;
 use crate::browser::headless::profile::{self, ProfileSwap};
 use crate::browser::{cdp, owner};
-use crate::host::{self, Progress, Wait};
+use crate::host::{self, Notices, Progress, Wait};
 
 /// Where a session came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +139,28 @@ pub async fn by_browser(
     cancel: &CancelToken,
     capture: impl AsyncFnOnce(Opened<'_>) -> Result<(BrowserCookies, String)>,
 ) -> Result<Option<Stored>> {
+    by_browser_with(
+        login,
+        store,
+        paths,
+        cancel,
+        OpenConfig::default(),
+        host::current_notices(),
+        capture,
+    )
+    .await
+}
+
+/// [`by_browser`] with explicit [`OpenConfig`] and [`Notices`] sink.
+pub async fn by_browser_with(
+    login: ByBrowser<'_>,
+    store: SecretStore,
+    paths: &AppPaths,
+    cancel: &CancelToken,
+    config: OpenConfig,
+    notices: Arc<dyn Notices>,
+    capture: impl AsyncFnOnce(Opened<'_>) -> Result<(BrowserCookies, String)>,
+) -> Result<Option<Stored>> {
     let ByBrowser {
         browser,
         user_agent_pinned,
@@ -173,7 +196,8 @@ pub async fn by_browser(
         // Off the worker: the removal retries with sleeps adding up to five
         // seconds, and a worker has to stay free for what stops the run.
         let profile = profile.clone();
-        tokio::task::spawn_blocking(move || discard_profile(&profile))
+        let notices = Arc::clone(&notices);
+        tokio::task::spawn_blocking(move || discard_profile(&profile, &*notices))
             .await
             .context("the profile could not be removed")?;
     }
@@ -191,7 +215,7 @@ pub async fn by_browser(
         && previous.pk != session.ds_user_id
     {
         let previous = previous.label();
-        host::warn(&format!(
+        notices.warn(&format!(
             "account {} signed in on the browser profile of {previous}, which is now \
              {}'s: Instagram has seen both sign in from it. {previous} starts from a \
              fresh profile when it logs in again.",
@@ -214,7 +238,7 @@ pub async fn by_browser(
     let swap = match ProfileSwap::replace(paths, &profile, session.ds_user_id) {
         Ok(swap) => Some(swap),
         Err(e) => {
-            host::warn(&format!(
+            notices.warn(&format!(
                 "{e:#}\n\
                  The profile the login happened in stays at {}, holding the session, \
                  and the account's requests go out from another; \"snob logout\" \
@@ -230,7 +254,17 @@ pub async fn by_browser(
     // The profile made this session, and is the browser's to keep current from
     // now on: the next run must not write the stored copy back over it.
     ProfileMark::after_login(made_it, browser, &session);
-    let finished = finish(session, store, method, paths, renewing.as_ref(), cancel).await;
+    let finished = finish_with(
+        session,
+        store,
+        method,
+        paths,
+        renewing.as_ref(),
+        cancel,
+        config,
+        notices,
+    )
+    .await;
     if let Some(swap) = swap {
         match &finished {
             Ok(_) => swap.keep(),
@@ -243,12 +277,12 @@ pub async fn by_browser(
 /// Removes a profile a login created and did not finish.
 ///
 /// **About 90 MB, and possibly a half-finished session.**
-fn discard_profile(profile: &Path) {
+fn discard_profile(profile: &Path, notices: &dyn Notices) {
     if !profile.exists() {
         return;
     }
     if !paths::is_safe_to_remove(profile) {
-        host::warn(&format!(
+        notices.warn(&format!(
             "{} is too close to the root to remove; delete it by hand",
             profile.display()
         ));
@@ -256,7 +290,7 @@ fn discard_profile(profile: &Path) {
     }
 
     if let Err(e) = paths::remove_tree_patiently(profile) {
-        host::warn(&format!(
+        notices.warn(&format!(
             "the browser profile at {} could not be removed ({e}). It holds a \
              logged-in session; delete it by hand, or run \
              \"snob logout\" later.",
@@ -275,8 +309,37 @@ pub async fn in_a_window(
     cancel: &CancelToken,
     progress: &dyn Progress,
 ) -> Result<(BrowserCookies, String)> {
+    let notices = host::current_notices();
+    in_a_window_with(
+        browser,
+        requested_user_agent,
+        profile,
+        cancel,
+        progress,
+        &*notices,
+    )
+    .await
+}
+
+/// [`in_a_window`] sending notices to `notices`.
+pub async fn in_a_window_with(
+    browser: &Browser,
+    requested_user_agent: Option<String>,
+    profile: &Path,
+    cancel: &CancelToken,
+    progress: &dyn Progress,
+    notices: &dyn Notices,
+) -> Result<(BrowserCookies, String)> {
     let cdp = cdp::Cdp::connect(cdp::launch(browser, profile)?, cancel).await?;
-    let outcome = collect(&cdp, browser, requested_user_agent, cancel, progress).await;
+    let outcome = collect(
+        &cdp,
+        browser,
+        requested_user_agent,
+        cancel,
+        progress,
+        notices,
+    )
+    .await;
     cdp.close().await;
     outcome
 }
@@ -287,6 +350,7 @@ async fn collect(
     requested_user_agent: Option<String>,
     cancel: &CancelToken,
     progress: &dyn Progress,
+    notices: &dyn Notices,
 ) -> Result<(BrowserCookies, String)> {
     // Asked for rather than reconstructed: this is the browser the cookie will
     // belong to, and Instagram checks that the two agree.
@@ -302,7 +366,7 @@ async fn collect(
     // browser that still has a session straight past the login page.
     let cookies = match cdp.instagram_cookies().await? {
         Some(existing) => {
-            host::info(STILL_LOGGED_IN);
+            notices.info(STILL_LOGGED_IN);
             existing
         }
         None => {
@@ -335,6 +399,31 @@ pub async fn by_paste(
     paths: &AppPaths,
     cancel: &CancelToken,
 ) -> Result<Stored> {
+    by_paste_with(
+        sessionid,
+        agent,
+        csrftoken,
+        store,
+        paths,
+        cancel,
+        OpenConfig::default(),
+        host::current_notices(),
+    )
+    .await
+}
+
+/// [`by_paste`] with explicit [`OpenConfig`] and [`Notices`] sink.
+#[allow(clippy::too_many_arguments)]
+pub async fn by_paste_with(
+    sessionid: &str,
+    agent: Agent,
+    csrftoken: Option<&str>,
+    store: SecretStore,
+    paths: &AppPaths,
+    cancel: &CancelToken,
+    config: OpenConfig,
+    notices: Arc<dyn Notices>,
+) -> Result<Stored> {
     let mut session = login::session_from_paste(sessionid, &agent.user_agent)?;
     session.user_agent_pinned = agent.pinned;
     session.browser = agent.browser;
@@ -347,7 +436,7 @@ pub async fn by_paste(
         && maker.is_file()
         && crate::browser::detect_named(named).is_some_and(|b| b.path != maker)
     {
-        host::info(&format!(
+        notices.info(&format!(
             "Requests for this account go out from {}, the browser that made its profile, \
              rather than from {named}: a profile opens only in the browser that made it.",
             maker.display()
@@ -363,13 +452,29 @@ pub async fn by_paste(
     // clock said when the one it held was made (`headless::newer_login`).
     owner::release(paths, Some(session.ds_user_id)).await;
     ProfileMark::forget_session(&paths.browser_profile_for(session.ds_user_id));
-    finish(session, store, Method::Paste, paths, None, cancel).await
+    finish_with(
+        session,
+        store,
+        Method::Paste,
+        paths,
+        None,
+        cancel,
+        config,
+        notices,
+    )
+    .await
 }
 
 /// Says whose session is about to be replaced.
 pub fn announce_replacement(stored: &Session) {
+    let notices = host::current_notices();
+    announce_replacement_to(stored, &*notices);
+}
+
+/// [`announce_replacement`] sent to `notices`.
+pub fn announce_replacement_to(stored: &Session, notices: &dyn Notices) {
     let who = who(stored);
-    host::info(&format!(
+    notices.info(&format!(
         "There is already a session for {who}. Logging in as {who} again replaces it."
     ));
 }
@@ -394,12 +499,37 @@ fn who(session: &Session) -> String {
 /// stored before stays, and an account directory made for a session Instagram
 /// rejected goes.
 pub async fn finish(
+    session: Session,
+    secrets: SecretStore,
+    method: Method,
+    paths: &AppPaths,
+    renewing: Option<&Viewer>,
+    cancel: &CancelToken,
+) -> Result<Stored> {
+    finish_with(
+        session,
+        secrets,
+        method,
+        paths,
+        renewing,
+        cancel,
+        OpenConfig::default(),
+        host::current_notices(),
+    )
+    .await
+}
+
+/// [`finish`] with explicit [`OpenConfig`] and [`Notices`] sink.
+#[allow(clippy::too_many_arguments)]
+pub async fn finish_with(
     mut session: Session,
     secrets: SecretStore,
     method: Method,
     paths: &AppPaths,
     renewing: Option<&Viewer>,
     cancel: &CancelToken,
+    config: OpenConfig,
+    notices: Arc<dyn Notices>,
 ) -> Result<Stored> {
     let pk = session.ds_user_id;
     let account = paths.account(pk);
@@ -409,7 +539,7 @@ pub async fn finish(
     let adopted = match snob_store::layout::adopt(paths, pk) {
         Ok(adopted) => adopted,
         Err(e) => {
-            host::warn(&format!(
+            notices.warn(&format!(
                 "{e}\nThe data kept from before several accounts could be signed in stays at {}.",
                 paths.unclaimed_dir().display()
             ));
@@ -425,7 +555,7 @@ pub async fn finish(
     if let Some(previous) = &previous
         && renewing.is_none_or(|renewing| renewing.pk != pk)
     {
-        announce_replacement(previous);
+        announce_replacement_to(previous, &*notices);
     }
     // Neither method hands over a username.
     let kept = previous.as_ref().map(|previous| previous.created_at);
@@ -435,12 +565,17 @@ pub async fn finish(
 
     // Checking a session is a request like any other, charged to the budget
     // of the account that signed in: repeated logins spend.
-    let pacer = crate::app::pacer_saying_a_line(&account, cancel.clone())?;
+    let pacer = crate::app::pacer_saying_a_line(
+        &account,
+        cancel.clone(),
+        config.max_wait,
+        Arc::clone(&notices),
+    )?;
     // Let in before the check, which goes out as any request does: a logout or
     // purge of the account signed out every session it had then, and this one
     // is a login's own (`owner::signed_out`).
     account.admit_login(session.created_at, kept)?;
-    host::info("Checking the session against Instagram...");
+    notices.info("Checking the session against Instagram...");
     // The check goes out from the browsers, as every request does.
     crate::browser::owner::ensure(paths);
     let validated = login::validate_seeing(&mut session, pacer).await;
@@ -488,12 +623,12 @@ pub async fn finish(
             // put back under it.
             owner::release(paths, Some(pk)).await;
             ProfileMark::forget_session(&paths.browser_profile_for(pk));
-            forget_the_attempt(&account, adopted, !existed && rejected);
+            forget_the_attempt(&account, adopted, !existed && rejected, &*notices);
             return Err(e);
         }
     };
     if adopted {
-        host::info(&format!(
+        notices.info(&format!(
             "The data kept from before several accounts could be signed in is {}'s now.",
             who(&session)
         ));
@@ -518,14 +653,19 @@ pub async fn finish(
         // Asked again, as the check's pacer is spent: what held it may be the
         // brake on every account rather than a cooldown of its own.
         ValidationOutcome::Skipped { until_ms } => Check::Skipped(
-            crate::app::pacer_saying_a_line(&account, cancel.clone())
-                .and_then(|pacer| crate::app::held(&pacer, Some(paths)))
-                .ok()
-                .flatten()
-                .unwrap_or(Held {
-                    until_ms,
-                    braked: Vec::new(),
-                }),
+            crate::app::pacer_saying_a_line(
+                &account,
+                cancel.clone(),
+                config.max_wait,
+                Arc::clone(&notices),
+            )
+            .and_then(|pacer| crate::app::held(&pacer, Some(paths)))
+            .ok()
+            .flatten()
+            .unwrap_or(Held {
+                until_ms,
+                braked: Vec::new(),
+            }),
         ),
     };
     // A browser login meant for another account that signed in as this one
@@ -552,7 +692,12 @@ pub async fn finish(
 /// Undoes what a login that did not happen left for an account nothing signs in
 /// as, so the id stays nobody's: the data it adopted goes back to waiting, and
 /// a directory it made for a session Instagram rejected goes.
-fn forget_the_attempt(account: &AccountPaths, adopted: bool, made_for_nothing: bool) {
+fn forget_the_attempt(
+    account: &AccountPaths,
+    adopted: bool,
+    made_for_nothing: bool,
+    notices: &dyn Notices,
+) {
     let listed =
         Registry::load(account).map_or(true, |registry| registry.get(account.pk()).is_some());
     if listed {
@@ -560,7 +705,7 @@ fn forget_the_attempt(account: &AccountPaths, adopted: bool, made_for_nothing: b
     }
     if adopted {
         if let Err(e) = snob_store::layout::unadopt(account, account.pk()) {
-            host::warn(&format!(
+            notices.warn(&format!(
                 "{e}\nThe data kept from before several accounts could be signed in stays at {}.",
                 account.dir().display()
             ));
@@ -569,7 +714,7 @@ fn forget_the_attempt(account: &AccountPaths, adopted: bool, made_for_nothing: b
         && paths::is_safe_to_remove(&account.dir())
         && let Err(e) = paths::remove_tree_patiently(&account.dir())
     {
-        host::warn(&format!(
+        notices.warn(&format!(
             "{} could not be removed: {e}",
             account.dir().display()
         ));

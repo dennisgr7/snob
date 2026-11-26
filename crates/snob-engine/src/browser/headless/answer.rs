@@ -3,7 +3,7 @@
 //! document's values ([`Live::build`]) and sent from the isolated world.
 //!
 //! **Every answer of snob's own is read for push-back on its way back**
-//! ([`own_answer`]), and nothing the allowlist refuses is sent ([`refuse`]).
+//! ([`own_answer`]), and nothing the allowlist refuses is sent ([`refuse_from`]).
 //!
 //! **The Reels section's calls are answered by the reels tab**
 //! ([`section`]), entering as a person clicks in from home: the container
@@ -29,14 +29,10 @@ use super::tab::{self, fetch, navigate_and_read};
 use super::{APP_CALLS_PATIENCE, APP_CALLS_POLL, APP_CALLS_QUIET, listen};
 use crate::system::sync::lock;
 
-/// `request`, unless the allowlist refuses it, a read under a number the app
-/// was seen to send it under (`found`) as well as under the registry's:
-/// then nothing is sent, and it is said as the defect of snob's it is.
-pub(super) fn refuse(request: &PageRequest, found: &Rediscovered) -> Result<(), PageError> {
-    refuse_from(Tab::Account, request, found)
-}
-
-/// [`refuse`], for a request of `tab`.
+/// `request` from `tab`, unless the allowlist refuses it, a read under a
+/// number the app was seen to send it under (`found`) as well as under the
+/// registry's: then nothing is sent, and it is said as the defect of snob's
+/// it is.
 fn refuse_from(tab: Tab, request: &PageRequest, found: &Rediscovered) -> Result<(), PageError> {
     match snob_ig::allowlist::refused_from(tab, request, found) {
         Some(what) => {
@@ -56,16 +52,20 @@ pub(super) async fn answer_on(
     call: &Call,
 ) -> Result<Told, PageError> {
     match &call.ask {
-        Ask::Viewer => signed_in(live, session).await.map(Told::Viewer),
+        Ask::Viewer => signed_in(live, Tab::Account, session)
+            .await
+            .map(Told::Viewer),
         Ask::Tray => {
-            signed_in(live, session).await?;
-            tab::tray(live).await.map(Told::Tray)
+            signed_in(live, Tab::Account, session).await?;
+            tab::tray(&live.cdp, &live.listened, &mut live.account)
+                .await
+                .map(Told::Tray)
         }
         Ask::Pk { name } => {
-            signed_in(live, session).await?;
+            signed_in(live, Tab::Account, session).await?;
             let route = format!("/{name}/");
             let envelope = {
-                let loader = live.loader();
+                let loader = live.account.loader();
                 lock(&live.listened.documents)
                     .get(&loader)
                     .is_some_and(|document| document.calls.made_a_route_call())
@@ -82,28 +82,27 @@ pub(super) async fn answer_on(
             Ok(Told::Pk { answer, pk })
         }
         Ask::Document { path } if call.ask.tab() == Tab::Reels => {
-            let Some(mut reels) = live.on_reels() else {
-                return Err(PageError::NotReady("the reels tab".into()));
-            };
-            reels_document(&mut reels, session, call, path).await
+            reels_document(live, session, call, path).await
         }
         Ask::Document { path } => {
-            live.asked_document = None;
+            live.account.asked_document = None;
             let mut answer = loaded(live, call, path).await?;
             let bundles = snob_ig::graphql::bundles_in(&answer.body);
             answer.body.clear();
             if (200..300).contains(&answer.status) {
-                signed_in(live, session).await?;
+                signed_in(live, Tab::Account, session).await?;
                 if path != "/" {
-                    let sent = the_apps_query(live, Operation::ProfilePage).await;
-                    let settled = the_apps_calls_paused(live).await;
+                    let loader = live.account.loader();
+                    let sent =
+                        the_apps_query(&live.listened, &loader, Operation::ProfilePage).await;
+                    let settled = the_apps_calls_paused(&live.listened, &loader).await;
                     tracing::debug!(
                         sent = sent.is_some(),
                         settled,
                         "the app's profile query on the profile document, and its calls paused"
                     );
                 }
-                live.asked_document = Some((live.loader(), path.clone()));
+                live.account.asked_document = Some((live.account.loader(), path.clone()));
             }
             Ok(Told::Document { answer, bundles })
         }
@@ -114,35 +113,20 @@ pub(super) async fn answer_on(
             }
             asset(live, call, url).await.map(Told::Asset)
         }
-        Ask::Write { .. } if call.ask.tab() == Tab::Reels => {
-            let Some(mut reels) = live.on_reels() else {
-                return Err(PageError::NotReady("the reels tab".into()));
-            };
-            a_like(&mut reels, session, call).await
-        }
+        Ask::Write { .. } if call.ask.tab() == Tab::Reels => a_like(live, session, call).await,
         Ask::Query { .. }
         | Ask::Rest { .. }
         | Ask::Navigation { .. }
         | Ask::Statuses { .. }
         | Ask::Write { .. } => built_and_sent(live, session, call).await.map(Told::Answer),
-        Ask::Reels(asked) => {
-            let Some(mut reels) = live.on_reels() else {
-                return Err(PageError::NotReady("the reels tab".into()));
-            };
-            section(&mut reels, session, call, asked).await
-        }
-        Ask::Played(_) => {
-            let Some(mut reels) = live.on_reels() else {
-                return Err(PageError::NotReady("the reels tab".into()));
-            };
-            from_a_reel(&mut reels, session, call).await
-        }
+        Ask::Reels(asked) => section(live, session, call, asked).await,
+        Ask::Played(_) => from_a_reel(live, session, call).await,
     }
 }
 
-/// The reels tab's answer to one of the Reels section's calls, `live`
-/// sending from that tab: sent from where a person's clicks would have
-/// moved it, or nothing sent.
+/// The reels tab's answer to one of the Reels section's calls, sent from
+/// that tab: from where a person's clicks would have moved it, or nothing
+/// sent.
 ///
 /// **A visit is the tab's life**: the container asked again starts another,
 /// on a home document loaded again. A page asked of a tab whose visit
@@ -154,47 +138,67 @@ async fn section(
     call: &Call,
     asked: &ReelsAsk,
 ) -> Result<Told, PageError> {
+    if live.reels.is_none() {
+        return Err(PageError::NotReady("the reels tab".into()));
+    }
     match asked {
         ReelsAsk::Home => {
             let home = format!("{}/", call.origin);
-            if live.entered() != Entered::No || tab::path_of(live).await.as_deref() != Some("/") {
-                live.enter(Entered::No);
-                tab::navigate(live, &home).await?;
+            let needs_nav = {
+                let reels = live.reels.as_mut().expect("checked above");
+                reels.entered != Entered::No
+                    || tab::path_of(&live.cdp, &live.listened, &mut reels.state)
+                        .await
+                        .as_deref()
+                        != Some("/")
+            };
+            if needs_nav {
+                let reels = live.reels.as_mut().expect("checked above");
+                reels.entered = Entered::No;
+                tab::navigate(&live.cdp, &reels.state.tab, &home).await?;
                 if let Some(cause) = live.listened.latch.get() {
                     return Err(PageError::PushedBack(cause));
                 }
             }
             let answer = built_and_sent(live, session, call).await?;
             if (200..300).contains(&answer.status) {
-                let loader = live.loader();
-                live.served(&loader, &answer.body, true);
-                live.enter(Entered::Homed { loader });
+                let reels = live.reels.as_mut().expect("checked above");
+                let loader = reels.state.loader();
+                reels.served(&loader, &answer.body, true);
+                reels.entered = Entered::Homed { loader };
             }
             Ok(Told::Answer(answer))
         }
         ReelsAsk::Navigation => {
-            tab::isolated_world(live).await?;
-            let loader = live.loader();
-            if live.entered()
-                != (Entered::Homed {
-                    loader: loader.clone(),
-                })
-            {
-                return Err(PageError::NotReady(
-                    "the reels tab, on the document the feed's container left from".into(),
-                ));
-            }
-            if tab::push_state(live, REELS).await? != REELS {
-                return Err(PageError::Browser(
-                    "the reels tab did not move to the feed".into(),
-                ));
-            }
+            let loader = {
+                let reels = live.reels.as_mut().expect("checked above");
+                tab::isolated_world(&live.cdp, &live.listened, &mut reels.state).await?;
+                let loader = reels.state.loader();
+                if reels.entered
+                    != (Entered::Homed {
+                        loader: loader.clone(),
+                    })
+                {
+                    return Err(PageError::NotReady(
+                        "the reels tab, on the document the feed's container left from".into(),
+                    ));
+                }
+                if tab::push_state(&live.cdp, &live.listened, &mut reels.state, REELS).await?
+                    != REELS
+                {
+                    return Err(PageError::Browser(
+                        "the reels tab did not move to the feed".into(),
+                    ));
+                }
+                loader
+            };
             let answer = built_and_sent(live, session, call).await?;
             if (200..300).contains(&answer.status) {
-                live.enter(Entered::Moved {
+                let reels = live.reels.as_mut().expect("checked above");
+                reels.entered = Entered::Moved {
                     loader,
                     address: REELS.to_string(),
-                });
+                };
             }
             Ok(Told::Answer(answer))
         }
@@ -208,52 +212,61 @@ async fn section(
 /// reel's info, one of its comment calls or a play report: sent on the
 /// document the tab's own navigation moved from, once the tab is at that
 /// address, a page, a comment call or a report only when it names reels
-/// snob's own pages served there ([`Live::named_unserved`]), or nothing
+/// snob's own pages served there ([`ReelsTab::named_unserved`]), or nothing
 /// sent.
 async fn from_a_reel(live: &mut Live, session: &Session, call: &Call) -> Result<Told, PageError> {
-    tab::isolated_world(live).await?;
-    let loader = live.loader();
-    let Entered::Moved {
-        loader: moved,
-        address,
-    } = live.entered()
-    else {
-        return Err(visit_over());
+    let loader = {
+        let reels = live
+            .reels
+            .as_mut()
+            .ok_or_else(|| PageError::NotReady("the reels tab".into()))?;
+        tab::isolated_world(&live.cdp, &live.listened, &mut reels.state).await?;
+        let loader = reels.state.loader();
+        let Entered::Moved {
+            loader: moved,
+            address,
+        } = reels.entered.clone()
+        else {
+            return Err(visit_over());
+        };
+        // The app's calls are kept for the last few documents of each tab:
+        // once the reels document's are gone, its token is too.
+        if moved != loader || lock(&live.listened.documents).get(&loader).is_none() {
+            reels.entered = Entered::No;
+            return Err(visit_over());
+        }
+        if !snob_ig::web::reels_address(&call.referrer) {
+            tracing::error!("refused a call of the feed from an address no reel has");
+            return Err(PageError::NotAllowed(
+                "a call of the feed from another page than a reel's".into(),
+            ));
+        }
+        if let Some(why) = reels.named_unserved(&loader, call) {
+            tracing::error!(request = %why, "refused a call snob may not send");
+            return Err(PageError::NotAllowed(why));
+        }
+        if address != call.referrer {
+            let at = tab::push_state(&live.cdp, &live.listened, &mut reels.state, &call.referrer)
+                .await?;
+            reels.entered = Entered::Moved {
+                loader: loader.clone(),
+                address: at,
+            };
+        }
+        loader
     };
-    // The app's calls are kept for the last few documents of each tab:
-    // once the reels document's are gone, its token is too.
-    if moved != loader || lock(&live.listened.documents).get(&loader).is_none() {
-        live.enter(Entered::No);
-        return Err(visit_over());
-    }
-    if !snob_ig::web::reels_address(&call.referrer) {
-        tracing::error!("refused a call of the feed from an address no reel has");
-        return Err(PageError::NotAllowed(
-            "a call of the feed from another page than a reel's".into(),
-        ));
-    }
-    if let Some(why) = live.named_unserved(&loader, call) {
-        tracing::error!(request = %why, "refused a call snob may not send");
-        return Err(PageError::NotAllowed(why));
-    }
-    if address != call.referrer {
-        let at = tab::push_state(live, &call.referrer).await?;
-        live.enter(Entered::Moved {
-            loader: loader.clone(),
-            address: at,
-        });
-    }
     let answer = built_and_sent(live, session, call).await?;
     if (200..300).contains(&answer.status) {
+        let reels = live.reels.as_mut().expect("checked above");
         match &call.ask {
-            Ask::Reels(ReelsAsk::Page(_)) => live.served(&loader, &answer.body, false),
+            Ask::Reels(ReelsAsk::Page(_)) => reels.served(&loader, &answer.body, false),
             Ask::Reels(ReelsAsk::Comments(comments))
                 if matches!(
                     comments.read(),
                     CommentsRead::First | CommentsRead::After(_)
                 ) =>
             {
-                live.served_comments(&loader, comments.reel(), &answer.body);
+                reels.served_comments(&loader, comments.reel(), &answer.body);
             }
             _ => {}
         }
@@ -261,27 +274,34 @@ async fn from_a_reel(live: &mut Live, session: &Session, call: &Call) -> Result<
     Ok(Told::Answer(answer))
 }
 
-/// The reels tab's answer to a reel's document asked for a like by link,
-/// `live` sending from that tab: the tab loads it, which ends any visit of
-/// the feed, and the answer carries the bundles it names and the `result`
-/// of its seed preloader, never its HTML. The reel it preloads is kept as
-/// the one a like may be made to on that document, when it is a reel.
+/// The reels tab's answer to a reel's document asked for a like by link:
+/// the tab loads it, which ends any visit of the feed, and the answer
+/// carries the bundles it names and the `result` of its seed preloader,
+/// never its HTML. The reel it preloads is kept as the one a like may be
+/// made to on that document, when it is a reel.
 async fn reels_document(
     live: &mut Live,
     session: &Session,
     call: &Call,
     path: &str,
 ) -> Result<Told, PageError> {
-    live.asked_document = None;
-    live.seed(None);
-    live.enter(Entered::No);
+    {
+        let reels = live
+            .reels
+            .as_mut()
+            .ok_or_else(|| PageError::NotReady("the reels tab".into()))?;
+        reels.state.asked_document = None;
+        reels.seed(None);
+        reels.entered = Entered::No;
+    }
     let mut answer = loaded_from(live, call, path, Tab::Reels).await?;
     let bundles = snob_ig::graphql::bundles_in(&answer.body);
     let seed = preloaded(&answer.body, Operation::ClipsSeedMedia);
     answer.body.clear();
     if (200..300).contains(&answer.status) {
-        signed_in(live, session).await?;
-        let loader = live.loader();
+        signed_in(live, Tab::Reels, session).await?;
+        let reels = live.reels.as_mut().expect("checked above");
+        let loader = reels.state.loader();
         let reel = seed
             .as_ref()
             .and_then(Seed::of)
@@ -292,8 +312,8 @@ async fn reels_document(
             reel = reel.is_some(),
             "a reel's document, for a like"
         );
-        live.seed(reel);
-        live.asked_document = Some((loader, path.to_string()));
+        reels.seed(reel);
+        reels.state.asked_document = Some((loader, path.to_string()));
     }
     Ok(Told::Reel {
         answer,
@@ -302,28 +322,36 @@ async fn reels_document(
     })
 }
 
-/// The reels tab's answer to a reel's like or its undo, `live` sending
-/// from that tab: from the feed, the tab first moved to the reel's address
-/// by its own `pushState` as a page would be, the reel one the feed's pages
-/// served there ([`Live::named_unserved`]); or on the reel's document the
-/// tab loaded for it. [`Live::build`] holds either again, and the guard
-/// lets out only the request armed for it.
+/// The reels tab's answer to a reel's like or its undo: from the feed, the
+/// tab first moved to the reel's address by its own `pushState` as a page
+/// would be, the reel one the feed's pages served there
+/// ([`ReelsTab::named_unserved`]); or on the reel's document the tab loaded
+/// for it. [`Live::build`] holds either again, and the guard lets out only
+/// the request armed for it.
 async fn a_like(live: &mut Live, session: &Session, call: &Call) -> Result<Told, PageError> {
-    tab::isolated_world(live).await?;
-    let loader = live.loader();
-    if live.feed_serves(&loader, call.ask.liked()) {
-        if let Some(why) = live.named_unserved(&loader, call) {
-            tracing::error!(request = %why, "refused a call snob may not send");
-            return Err(PageError::NotAllowed(why));
-        }
-        if let Entered::Moved { address, .. } = live.entered()
-            && address != call.referrer
-        {
-            let at = tab::push_state(live, &call.referrer).await?;
-            live.enter(Entered::Moved {
-                loader: loader.clone(),
-                address: at,
-            });
+    {
+        let reels = live
+            .reels
+            .as_mut()
+            .ok_or_else(|| PageError::NotReady("the reels tab".into()))?;
+        tab::isolated_world(&live.cdp, &live.listened, &mut reels.state).await?;
+        let loader = reels.state.loader();
+        if reels.feed_serves(&loader, call.ask.liked()) {
+            if let Some(why) = reels.named_unserved(&loader, call) {
+                tracing::error!(request = %why, "refused a call snob may not send");
+                return Err(PageError::NotAllowed(why));
+            }
+            if let Entered::Moved { address, .. } = &reels.entered
+                && *address != call.referrer
+            {
+                let at =
+                    tab::push_state(&live.cdp, &live.listened, &mut reels.state, &call.referrer)
+                        .await?;
+                reels.entered = Entered::Moved {
+                    loader,
+                    address: at,
+                };
+            }
         }
     }
     built_and_sent(live, session, call).await.map(Told::Answer)
@@ -342,20 +370,30 @@ async fn asset(live: &mut Live, call: &Call, url: &str) -> Result<PageResponse, 
     if let Some(cause) = live.listened.latch.get() {
         return Err(PageError::PushedBack(cause));
     }
-    let world = tab::isolated_world(live).await?;
-    match tab::fetch_asset(live, world, url, call.cap, call.timeout_ms).await {
+    let world = tab::isolated_world(&live.cdp, &live.listened, &mut live.account).await?;
+    match tab::fetch_asset(
+        &live.cdp,
+        &live.account.tab,
+        world,
+        url,
+        call.cap,
+        call.timeout_ms,
+    )
+    .await
+    {
         Ok(response) => Ok(response),
         Err(e) => Err(live.listened.latch.get().map_or(e, PageError::PushedBack)),
     }
 }
 
-/// Who the tab's document was served to, when that is `session`'s account
+/// Who `tab`'s document was served to, when that is `session`'s account
 /// ([`snob_ig::web::viewer_of`], as a built call checks it).
 async fn signed_in(
     live: &mut Live,
+    tab: Tab,
     session: &Session,
 ) -> Result<snob_ig::page_values::Viewer, PageError> {
-    let page = live.page_values().await?;
+    let page = live.page_values(tab).await?;
     Ok(snob_ig::web::viewer_of(&page, session.ds_user_id)?.clone())
 }
 
@@ -369,7 +407,22 @@ async fn built_and_sent(
     let request = live.build(session, call).await?;
     let from = call.ask.tab();
     refuse_from(from, &request, &live.rediscovered())?;
-    let world = tab::isolated_world(live).await?;
+    let (world, tab_id, frame) = {
+        let cdp = &live.cdp;
+        let listened = &live.listened;
+        let state = match from {
+            Tab::Account => &mut live.account,
+            Tab::Reels => {
+                &mut live
+                    .reels
+                    .as_mut()
+                    .ok_or_else(|| PageError::NotReady("the reels tab".into()))?
+                    .state
+            }
+        };
+        let world = tab::isolated_world(cdp, listened, state).await?;
+        (world, state.tab.clone(), state.frame.clone())
+    };
     // The guard refuses every follow, unfollow and like, every call of the
     // feed, every comment call of a reel and every play report, but the one
     // it expects from this tab's frame, until the fetch has answered or is
@@ -382,13 +435,10 @@ async fn built_and_sent(
             )
             | Ask::Played(_)
     );
-    let expecting = held.then(|| {
-        live.armed
-            .expect_from(&request, from, live.frame.as_deref())
-    });
-    let response = fetch(live, world, &request).await;
+    let expecting = held.then(|| live.armed.expect_from(&request, from, frame.as_deref()));
+    let response = fetch(&live.cdp, &tab_id, world, &request).await;
     drop(expecting);
-    own_answer(live, &request, response?).await
+    own_answer(live, from, &request, response?).await
 }
 
 /// The tab goes to `path` on the call's origin, a navigation the allowlist
@@ -416,8 +466,22 @@ async fn loaded_from(
         timeout_ms: call.timeout_ms,
     };
     refuse_from(tab, &request, &Rediscovered::default())?;
-    let response = navigate_and_read(live, &request.url).await?;
-    own_answer(live, &request, response).await
+    let response = {
+        let cdp = &live.cdp;
+        let listened = &live.listened;
+        let state = match tab {
+            Tab::Account => &mut live.account,
+            Tab::Reels => {
+                &mut live
+                    .reels
+                    .as_mut()
+                    .ok_or_else(|| PageError::NotReady("the reels tab".into()))?
+                    .state
+            }
+        };
+        navigate_and_read(cdp, listened, state, &request.url).await?
+    };
+    own_answer(live, tab, &request, response).await
 }
 
 /// The pk behind `route`, read from the profile document the tab loads for it:
@@ -438,7 +502,8 @@ async fn pk_of_the_document(live: &mut Live, call: &Call, route: &str) -> Result
             pk: RouteAnswer::Error,
         });
     }
-    let from_the_app = the_apps_query(live, Operation::ProfilePage)
+    let loader = live.account.loader();
+    let from_the_app = the_apps_query(&live.listened, &loader, Operation::ProfilePage)
         .await
         .and_then(|sent| id_in(&sent));
     let witnesses = match (from_the_document, from_the_app) {
@@ -457,15 +522,18 @@ async fn pk_of_the_document(live: &mut Live, call: &Call, route: &str) -> Result
     Ok(Told::Pk { answer, pk })
 }
 
-/// The variables the app sent with its own `operation` on the tab's
+/// The variables the app sent with its own `operation` on `loader`'s
 /// document, waited for up to [`APP_CALLS_PATIENCE`]; `None` when it sent
 /// none by then.
-async fn the_apps_query(live: &Live, operation: Operation) -> Option<String> {
-    let loader = live.loader();
+async fn the_apps_query(
+    listened: &listen::Shared,
+    loader: &str,
+    operation: Operation,
+) -> Option<String> {
     let deadline = tokio::time::Instant::now() + APP_CALLS_PATIENCE;
     loop {
-        let sent = lock(&live.listened.documents)
-            .get(&loader)
+        let sent = lock(&listened.documents)
+            .get(loader)
             .and_then(|document| document.calls.variables_sent(operation))
             .map(str::to_string);
         if sent.is_some() || tokio::time::Instant::now() >= deadline {
@@ -475,14 +543,13 @@ async fn the_apps_query(live: &Live, operation: Operation) -> Option<String> {
     }
 }
 
-/// Waits until the app has sent no call from the tab's document for
+/// Waits until the app has sent no call from `loader`'s document for
 /// [`APP_CALLS_QUIET`], up to [`APP_CALLS_PATIENCE`]; says whether it paused by
 /// then.
-async fn the_apps_calls_paused(live: &Live) -> bool {
-    let loader = live.loader();
+async fn the_apps_calls_paused(listened: &listen::Shared, loader: &str) -> bool {
     let heard = || {
-        lock(&live.listened.documents)
-            .get(&loader)
+        lock(&listened.documents)
+            .get(loader)
             .map_or(0, |document| document.heard)
     };
     let deadline = tokio::time::Instant::now() + APP_CALLS_PATIENCE;
@@ -515,8 +582,9 @@ fn id_in(variables: &str) -> Option<Pk> {
 }
 
 /// One of snob's own answers, on its way back to the client.
-pub(super) async fn own_answer(
+async fn own_answer(
     live: &Live,
+    tab: Tab,
     request: &PageRequest,
     response: PageResponse,
 ) -> Result<PageResponse, PageError> {
@@ -525,11 +593,14 @@ pub(super) async fn own_answer(
         && let Some(error) = listen::pushed_back(&request.url, &response)
     {
         listen::noted_own(&request.url, &response);
+        let tab_id = live
+            .tab_state(tab)
+            .map_or(live.account.tab.as_str(), |state| state.tab.as_str());
         let recording = listen::heard(
             live.cdp.connection(),
-            &live.tab,
+            tab_id,
             &live.listened,
-            &live.account,
+            &live.account_paths,
             &error,
         );
         if let Some(recording) = recording {

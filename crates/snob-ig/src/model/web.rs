@@ -444,7 +444,8 @@ fn erred(value: &Value) -> bool {
 
 /// The pk a route definition carries for `route_url`, when it names a
 /// profile.
-pub fn route_pk(body: &str, route_url: &str) -> Option<Pk> {
+#[cfg(test)]
+fn route_pk(body: &str, route_url: &str) -> Option<Pk> {
     match route_answer(body, route_url) {
         RouteAnswer::Pk(pk) => Some(pk),
         RouteAnswer::NoProfile | RouteAnswer::Error => None,

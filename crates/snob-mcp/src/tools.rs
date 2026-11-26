@@ -5774,7 +5774,7 @@ mod tests {
             snob_engine::engine::walk::pages_to_walk(2_000),
             snob_engine::engine::walk::pages_to_walk_at_most(2_000),
         );
-        let (least, most) = snob_engine::engine::estimate::walk_seconds(pages, 0, 0);
+        let (least, most) = snob_engine::engine::estimate::walks_seconds(&[pages], 0, 0);
         assert!(least <= 3600 && 3600 <= most, "{least} to {most}");
         let list = specs(READS)
             .into_iter()

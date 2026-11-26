@@ -56,7 +56,7 @@ fn list(
         Err(refused) => return Err(refused.into_error()),
     };
     if let Some(viewer) = &viewer {
-        snob_engine::sentences::act_as(viewer.clone());
+        crate::front::act_as(viewer.clone());
     }
 
     let active = registry.active_account().map(|account| account.pk);

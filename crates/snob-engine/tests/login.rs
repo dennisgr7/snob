@@ -450,7 +450,13 @@ async fn a_look_again_from_the_tab_keeps_a_new_picture_and_asks_instagram_nothin
     let client = |page: bool| {
         let client = snob_ig::client::IgClient::new(
             stored.clone(),
-            snob_engine::app::pacer_saying_a_line(&account, CancelToken::default()).unwrap(),
+            snob_engine::app::pacer_saying_a_line(
+                &account,
+                CancelToken::default(),
+                None,
+                snob_engine::host::stderr_notices(),
+            )
+            .unwrap(),
         )
         .unwrap();
         if page {
@@ -511,7 +517,13 @@ async fn the_picture_is_fetched_once_and_goes_with_the_session() {
     let client = || {
         snob_ig::client::IgClient::new(
             stored_session(&sandbox, world::ME).unwrap(),
-            snob_engine::app::pacer_saying_a_line(&account, CancelToken::default()).unwrap(),
+            snob_engine::app::pacer_saying_a_line(
+                &account,
+                CancelToken::default(),
+                None,
+                snob_engine::host::stderr_notices(),
+            )
+            .unwrap(),
         )
         .unwrap()
     };

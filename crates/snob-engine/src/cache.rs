@@ -192,21 +192,16 @@ impl Keeper {
     /// Keeps what a profile read answered.
     pub fn profile(&self, info: &WebProfileInfo) {
         let own = info.id == self.account.pk();
-        let said = |text: Option<&str>| text.map(printable).filter(|text| !text.is_empty());
+        let text = crate::profile::sanitize(info);
         let counted = info.counters_are_knowable();
         self.merge(
             info.id,
             Shown {
-                username: said(Some(&info.username)),
-                full_name: said(info.full_name.as_deref()),
-                // A line at a time: a bio's line breaks are its author's.
-                biography: info
-                    .biography
-                    .as_deref()
-                    .map(|bio| bio.lines().map(printable).collect::<Vec<_>>().join("\n"))
-                    .filter(|bio| !bio.trim().is_empty()),
-                external_url: said(info.external_url.as_deref()),
-                category: said(info.category_name.as_deref()),
+                username: (!text.username.is_empty()).then_some(text.username),
+                full_name: text.full_name,
+                biography: text.biography,
+                external_url: text.external_url,
+                category: text.category,
                 is_private: info.is_private,
                 is_verified: info.is_verified,
                 // The search route counts nothing: unknown, not zero.

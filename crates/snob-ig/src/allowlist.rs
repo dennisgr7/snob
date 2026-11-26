@@ -794,7 +794,8 @@ fn comments_variables_hold(operation: Operation, variables: &str) -> bool {
 
 /// The keys of a reel like's `input`, in the recorded order (the recording
 /// of 2026-11-22); the unlike's lack `container_module`.
-pub const LIKE_INPUT: [&str; 5] = [
+#[cfg(test)]
+const LIKE_INPUT: [&str; 5] = [
     "actor_id",
     "client_mutation_id",
     "container_module",
@@ -804,7 +805,7 @@ pub const LIKE_INPUT: [&str; 5] = [
 
 /// Whether `variables` are a reel like's or unlike's (`operation`) exactly
 /// as the web writes them, compact: one `input` holding exactly
-/// [`LIKE_INPUT`]'s keys in their order (the unlike's without
+/// `LIKE_INPUT`'s keys in their order (the unlike's without
 /// `container_module`), each a string: the actor and the media as digits,
 /// the count of mutations as digits from 1, the container
 /// [`crate::graphql::LIKED_FROM`], and a token. **Rebuilt and compared

@@ -66,12 +66,21 @@ pub async fn run(
 
     let name = printable(&done.profile.username);
     if done.outcome == Outcome::Declined {
-        tell(&args, verb, &done.profile, &name, done.outcome, None)?;
+        tell(
+            &args,
+            verb,
+            app.viewer(),
+            &done.profile,
+            &name,
+            done.outcome,
+            None,
+        )?;
         return Ok(ExitCode::Interrupted);
     }
     tell(
         &args,
         verb,
+        app.viewer(),
         &done.profile,
         &name,
         done.outcome,
@@ -119,7 +128,7 @@ fn check_ahead(
     // the write bucket on top, so its wait is the longest of the run's.
     let owed = budget.next_write_at.get().saturating_sub(now.get());
     let wait = std::time::Duration::from_millis(u64::try_from(owed).unwrap_or(0));
-    if let Some(limit) = snob_engine::app::max_wait()
+    if let Some(limit) = crate::front::open_config().max_wait
         && wait > limit
     {
         return Err(snob_ig::error::IgError::WaitTooLong { wait, limit }.into());
@@ -144,7 +153,7 @@ fn check_ahead(
                 "changed": false,
                 "following": true,
                 "requested": null,
-                "viewer": snob_engine::sentences::acting_as().map(|viewer| viewer.json()),
+                "viewer": crate::front::acting_as().map(|viewer| viewer.json()),
                 "as_stored": taken_at,
                 "message": format!(
                     "nothing was asked or sent: the following list read at {} (as_stored) \
@@ -165,6 +174,7 @@ fn check_ahead(
 fn tell(
     args: &FollowArgs,
     verb: Verb,
+    viewer: &snob_engine::app::Viewer,
     profile: &snob_ig::model::WebProfileInfo,
     name: &str,
     outcome: Outcome,
@@ -192,7 +202,7 @@ fn tell(
                 "changed": outcome.changed(),
                 "following": following,
                 "requested": requested,
-                "viewer": snob_engine::sentences::acting_as().map(|viewer| viewer.json()),
+                "viewer": Some(viewer.json()),
             }))?
         );
     } else if let Some(sentence) = outcome.sentence(verb, name) {

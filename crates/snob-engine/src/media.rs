@@ -27,10 +27,11 @@ pub use save::{
     was_canceled,
 };
 pub(crate) use save::{
-    Listed, already_saved, best_weight, ends_the_run, keep_listed, save_file_saying, save_named,
+    Listed, already_saved, best_weight, ends_the_run, join_best, joinable, keep_listed,
+    save_file_saying, save_named, smaller,
 };
 #[cfg(test)]
-use save::{joinable, joined, without_addresses};
+use save::{joined, without_addresses};
 
 /// Ceiling on one downloaded story.
 ///
@@ -215,8 +216,6 @@ pub async fn small_pictures(
     client: &IgClient,
     wanted: Vec<(usize, Option<String>)>,
 ) -> Result<Vec<serde_json::Value>> {
-    use base64::Engine as _;
-
     let mut pictures = Vec::with_capacity(wanted.len());
     let mut total = 0usize;
     for (of, address) in wanted {
@@ -230,18 +229,13 @@ pub async fn small_pictures(
             continue;
         }
         match client.download_capped(&address, MAX_SMALL_PICTURE).await {
-            Ok(bytes) => match picture_type(&bytes) {
-                Some(mime) => {
+            Ok(bytes) => {
+                let entry = picture_entry(of, &bytes);
+                if entry.get("bytes").is_some() {
                     total += bytes.len();
-                    pictures.push(serde_json::json!({
-                        "of": of,
-                        "mime": mime,
-                        "bytes": bytes.len(),
-                        "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
-                    }));
                 }
-                None => pictures.push(missing("what came is not a picture")),
-            },
+                pictures.push(entry);
+            }
             Err(IgError::Canceled) => {
                 return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
             }

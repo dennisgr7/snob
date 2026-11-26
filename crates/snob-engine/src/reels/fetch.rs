@@ -21,7 +21,7 @@
 //! The page's own player never plays one: the tab's guard refuses every
 //! video address the page would load (`guard::video_patterns`).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
@@ -239,9 +239,11 @@ impl Fetcher {
             return Ok(path);
         }
         client.pacer().clear_for_the_person().await?;
-        Part::create(self.dir.join(format!("{name}.part")))?
-            .fetched(&self.cdn, &track.url, &path)
+        let mut part = crate::files::Replacing::open(&path)?;
+        self.cdn
+            .download_to(&track.url, MAX_POST_BYTES, part.file())
             .await?;
+        part.commit()?;
         self.kept.push((pk, path.clone()));
         Ok(path)
     }
@@ -267,45 +269,6 @@ impl Fetcher {
 impl Drop for Fetcher {
     fn drop(&mut self) {
         self.clear();
-    }
-}
-
-/// A file being fetched, removed unless it was kept under its own name: on
-/// a failure, and when the fetch is dropped half-way, as the viewer moves
-/// on. Closed before it is removed, which Windows needs.
-struct Part {
-    path: PathBuf,
-    file: Option<std::fs::File>,
-}
-
-impl Part {
-    fn create(path: PathBuf) -> Result<Self> {
-        let file = std::fs::File::create(&path)
-            .with_context(|| format!("could not write {}", path.display()))?;
-        Ok(Self {
-            path,
-            file: Some(file),
-        })
-    }
-
-    /// Fetches `url` whole from `cdn` into it, then keeps it as `to`.
-    async fn fetched(mut self, cdn: &CdnClient, url: &str, to: &Path) -> Result<()> {
-        let file = self
-            .file
-            .as_mut()
-            .ok_or_else(|| anyhow!("the file being fetched was closed"))?;
-        cdn.download_to(url, MAX_POST_BYTES, file).await?;
-        if let Some(file) = self.file.take() {
-            file.sync_all()?;
-        }
-        std::fs::rename(&self.path, to).with_context(|| format!("could not keep {}", to.display()))
-    }
-}
-
-impl Drop for Part {
-    fn drop(&mut self) {
-        drop(self.file.take());
-        let _ = std::fs::remove_file(&self.path);
     }
 }
 

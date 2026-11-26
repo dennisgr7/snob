@@ -105,14 +105,8 @@ pub fn start(
     scan: &ScanJob,
     started_by: &str,
 ) -> Result<Started, NotStarted> {
-    if !crate::system::exe::was_named() {
-        let running = std::env::current_exe().unwrap_or_default();
-        if !running
-            .file_stem()
-            .is_some_and(|stem| stem.eq_ignore_ascii_case("snob"))
-        {
-            return Err(NotStarted::NoSnob);
-        }
+    if !crate::system::exe::has_snob() {
+        return Err(NotStarted::NoSnob);
     }
     let failed = |message: String| NotStarted::Refused(ExitError::new(ExitCode::Error, message));
     let program = crate::system::exe::program()

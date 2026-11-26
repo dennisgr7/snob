@@ -4,9 +4,10 @@
 use snob_core::model::{ListKind, StopReason, User, printable};
 use snob_engine::app::Viewer;
 use snob_engine::exit::{ExitCode, ExitError};
-use snob_engine::sentences::{acting_as, advice_for, and_list, cooldown_ends_at, stored_on};
+use snob_engine::sentences::{advice_for, and_list, cooldown_ends_at, stored_on};
 use snob_ig::pager::{Limited, Warning};
 
+use crate::front::acting_as;
 use crate::ui::theme::Role;
 
 /// What a machine with no `watch.toml` is told, by both things that look: `snob

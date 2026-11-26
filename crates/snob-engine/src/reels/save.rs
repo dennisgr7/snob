@@ -22,13 +22,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use snob_ig::client::IgClient;
 
 use super::fetch;
 use super::reel::Reel;
 use crate::ffmpeg::Ffmpeg;
-use crate::media::{self, Best, MAX_BEST_BYTES, Named, Saved, Videos};
+use crate::media::{self, Named, Saved, Videos};
 
 /// What a save of a reel came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +66,12 @@ pub async fn save(
     let reel = fetch::refreshed(client, reel, from).await?;
     let (file, mut said) = held_to_the_best_ceiling(named(&reel, stem, ffmpeg));
     if let (Some(best), Some(ffmpeg)) = (&file.best, &file.ffmpeg) {
-        match joined(client, &file.stem, best, ffmpeg, dir).await {
+        match media::join_best(client, &file.stem, best, Some(ffmpeg), dir, || async {
+            client.pacer().clear_for_the_person().await?;
+            Ok(())
+        })
+        .await
+        {
             Ok(part) => {
                 let path = crate::files::place_new(&part, dir, &file.stem, "mp4")?;
                 return Ok(Outcome::Saved { path, said: None });
@@ -74,12 +79,7 @@ pub async fn save(
             // A stop and a push-back: neither is a reason to go on to the
             // smaller file, which would be one more fetch after a refusal.
             Err(e) if media::stopped_the_run(&e) => return Err(e),
-            Err(e) => {
-                said = Some(format!(
-                    "{} is saved as the app's smaller file: {e:#}",
-                    file.what
-                ));
-            }
+            Err(e) => said = Some(media::smaller(&file, &format!("{e:#}"))),
         }
     }
     client.pacer().clear_for_the_person().await?;
@@ -98,55 +98,6 @@ pub async fn save(
     })
 }
 
-/// `best`'s tracks fetched into `dir`, the two together held to
-/// [`MAX_BEST_BYTES`], and joined by `ffmpeg` into one MP4: the finished
-/// `.part` the caller moves into place. Nothing of them is left on a
-/// failure.
-async fn joined(
-    client: &IgClient,
-    stem: &str,
-    best: &Best,
-    ffmpeg: &Ffmpeg,
-    dir: &Path,
-) -> Result<PathBuf> {
-    let pid = std::process::id();
-    let video = dir.join(format!("{stem}.{pid}.v.part"));
-    let audio = dir.join(format!("{stem}.{pid}.a.part"));
-    let out = dir.join(format!("{stem}.{pid}.part"));
-    let most = MAX_BEST_BYTES;
-    let result = async {
-        let fetched = track(client, &best.video.url, most, &video).await?;
-        let Some(sound) = &best.audio else {
-            // A reel with no sound is its video track alone.
-            return std::fs::rename(&video, &out)
-                .with_context(|| format!("could not move {}", video.display()));
-        };
-        track(client, &sound.url, most.saturating_sub(fetched), &audio).await?;
-        ffmpeg
-            .join(&video, &audio, &out, client.pacer().cancel_token())
-            .await
-    }
-    .await;
-    let _ = std::fs::remove_file(&video);
-    let _ = std::fs::remove_file(&audio);
-    if result.is_err() {
-        let _ = std::fs::remove_file(&out);
-    }
-    result.map(|()| out)
-}
-
-/// One track from `url` into `part`, a file this makes, at most `cap`
-/// bytes, after the person's pace: what it weighed.
-async fn track(client: &IgClient, url: &str, cap: u64, part: &Path) -> Result<u64> {
-    client.pacer().clear_for_the_person().await?;
-    let mut file = crate::files::create_new(part)?;
-    let cap = usize::try_from(cap).unwrap_or(usize::MAX);
-    let fetched = client.download_track_to(url, cap, &mut file).await?;
-    file.sync_all()
-        .with_context(|| format!("could not finish writing {}", part.display()))?;
-    Ok(fetched.len)
-}
-
 /// `reel`'s one item as a file saved under `stem`, its best tracks kept with
 /// `ffmpeg` to join them.
 fn named(reel: &Reel, stem: String, ffmpeg: Arc<Ffmpeg>) -> Named {
@@ -160,26 +111,13 @@ fn named(reel: &Reel, stem: String, ffmpeg: Arc<Ffmpeg>) -> Named {
     file
 }
 
-/// `file` with best tracks said to weigh more than [`MAX_BEST_BYTES`]
+/// `file` with best tracks said to weigh more than [`media::MAX_BEST_BYTES`]
 /// dropped, and the sentence that says so.
 fn held_to_the_best_ceiling(file: Named) -> (Named, Option<String>) {
-    let weight = file.best.as_ref().map_or(0, |best| {
-        let sound = best.audio.as_ref().and_then(|audio| audio.bytes);
-        best.video
-            .bytes
-            .unwrap_or(0)
-            .saturating_add(sound.unwrap_or(0))
-    });
-    if weight <= MAX_BEST_BYTES {
-        return (file, None);
+    match media::joinable(&file) {
+        (Some(_), None) => (file, None),
+        (_, said) => (Named { best: None, ..file }, said),
     }
-    let said = format!(
-        "{} is saved as the app's smaller file: its best tracks weigh {} MB, past {} MB",
-        file.what,
-        weight / 1_000_000,
-        MAX_BEST_BYTES / 1_000_000
-    );
-    (Named { best: None, ..file }, Some(said))
 }
 
 #[cfg(test)]
@@ -189,6 +127,7 @@ mod tests {
     use snob_ig::model::clips::Connection;
 
     use super::*;
+    use crate::media::MAX_BEST_BYTES;
     use crate::posts::MAX_POST_BYTES;
 
     /// A reel by `owner`, its manifest's best track declared `bytes` long,

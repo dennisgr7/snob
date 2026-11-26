@@ -13,6 +13,7 @@
 //! reported** (`store::automation_marks`), moved only by [`commit`], once
 //! the report is made.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
@@ -23,7 +24,6 @@ use snob_store::store::{automation_marks, users};
 
 use crate::app::App;
 use crate::engine::{self, ListOutcome, ListQuery, Provenance};
-use crate::exit::{ExitCode, ExitError};
 
 /// What one action found.
 #[derive(Debug, Clone)]
@@ -118,32 +118,35 @@ pub async fn read(app: &mut App, automation: &str, planned: &Planned) -> Result<
             return Err(anyhow!("lists and posts are read by the monitor's tick"));
         }
         Read::Unfollowers => {
-            let (base, against, since) =
-                crossed(app, &query(username.clone(), yes), ListKind::Following).await?;
+            let (accounts, since) = crossed(
+                app,
+                &query(username.clone(), yes),
+                sets::Crossing::Unfollowers,
+            )
+            .await?;
             stored_since = since;
-            sets::difference(&base, &against)
+            accounts
         }
         Read::Fans => {
-            let (base, against, since) =
-                crossed(app, &query(username.clone(), yes), ListKind::Followers).await?;
+            let (accounts, since) =
+                crossed(app, &query(username.clone(), yes), sets::Crossing::Fans).await?;
             stored_since = since;
-            sets::difference(&base, &against)
+            accounts
         }
         Read::Friends => {
-            let (base, against, since) =
-                crossed(app, &query(username.clone(), yes), ListKind::Followers).await?;
+            let (accounts, since) =
+                crossed(app, &query(username.clone(), yes), sets::Crossing::Friends).await?;
             stored_since = since;
-            sets::intersection(&base, &against)
+            accounts
         }
         Read::FriendsInCommon => {
             let name = username.clone().ok_or_else(about_another)?;
-            let (followers, following, theirs) =
-                crossed(app, &query(Some(name), yes), ListKind::Followers).await?;
-            let their_friends = sets::intersection(&followers, &following);
-            let (followers, following, mine) =
-                crossed(app, &query(None, false), ListKind::Followers).await?;
+            let (their_friends, theirs) =
+                crossed(app, &query(Some(name), yes), sets::Crossing::Friends).await?;
+            let (my_friends, mine) =
+                crossed(app, &query(None, false), sets::Crossing::Friends).await?;
             stored_since = theirs.into_iter().chain(mine).min();
-            sets::intersection(&their_friends, &sets::intersection(&followers, &following))
+            sets::intersection(&their_friends, &my_friends)
         }
         Read::KnownFollowers => {
             let name = username.clone().ok_or_else(about_another)?;
@@ -177,67 +180,60 @@ fn about_another() -> anyhow::Error {
     anyhow!("this action is about another account, and names none")
 }
 
-/// Both lists of an account, the one crossed against read first and refused
-/// unless whole, and the two refused unless of the same moment: the base
-/// list, the other, and when they were read when not in this run.
+/// Both lists of an account, crossed through [`engine::cross::cross`] and
+/// refused unless both were read whole: the crossing result, and when they were
+/// read when not in this run.
 async fn crossed(
     app: &mut App,
     query: &ListQuery,
-    base: ListKind,
-) -> Result<(Vec<User>, Vec<User>, Option<Epoch>)> {
-    let against_kind = match base {
-        ListKind::Followers => ListKind::Following,
-        ListKind::Following => ListKind::Followers,
-    };
-    let (against, against_outcome) = engine::list(app, query, against_kind).await?;
-    whole(against_kind, &against_outcome)?;
-    let walked = engine::list(app, query, base).await;
+    crossing: sets::Crossing,
+) -> Result<(Vec<User>, Option<Epoch>)> {
+    let outcome = engine::cross::cross(app, query, crossing, async |app, query, kind| {
+        engine::list(app, query, kind).await
+    })
+    .await;
     app.progress().finish();
-    let (users, base_outcome) = walked?;
-    whole(base, &base_outcome)?;
-    engine::cooldown::check_same_moment_dated(&against_outcome, &base_outcome, || {
-        app.held().ok().flatten().map(|held| held.until_ms)
-    })?;
-    let since = [&against_outcome, &base_outcome]
+    let crossed = match outcome {
+        Ok(crossed) => crossed,
+        Err(e) => match e.downcast::<engine::cross::Incomplete>() {
+            Ok(incomplete) => return Err(incomplete_error(incomplete.kind, &incomplete.outcome)),
+            Err(other) => return Err(other),
+        },
+    };
+    if !crossed.base_outcome.is_complete() {
+        return Err(incomplete_error(crossing.base(), &crossed.base_outcome));
+    }
+    let since = [&crossed.against_outcome, &crossed.base_outcome]
         .iter()
         .filter(|outcome| !matches!(outcome.provenance, Provenance::Walked))
         .map(|outcome| outcome.taken_at)
         .min();
-    Ok((users, against, since))
+    Ok((crossed.result, since))
 }
 
 /// Refuses a list that was not read whole: crossed, every account missing
 /// from it would be reported as what it is not.
-fn whole(kind: ListKind, outcome: &ListOutcome) -> Result<()> {
-    if outcome.is_complete() {
-        return Ok(());
-    }
+fn incomplete_error(kind: ListKind, outcome: &ListOutcome) -> anyhow::Error {
     let why = match outcome.limited {
         Some(_) => crate::sentences::LIMITED_BY_INSTAGRAM,
         None => outcome.reason.as_str(),
     };
-    Err(outcome
+    outcome
         .refusal(format!(
             "the {} list was not read whole ({why}), so it is not crossed with the other",
             kind.as_str(),
         ))
-        .into())
+        .into()
 }
 
 /// The people you follow who follow `name`, as its page's "Followed by"
 /// lists them: its profile, then the mutual list a page at a time.
 async fn known_followers(app: &mut App, name: &str) -> Result<Vec<User>> {
     if let Some(held) = app.held()? {
-        return Err(ExitError::new(
-            ExitCode::RateLimited,
-            format!(
-                "nothing is sent until {}: Instagram pushed back",
-                crate::sentences::stored_on(Epoch::new(held.until_ms.get() / 1000))
-            ),
-        )
-        .into());
+        return Err(crate::sentences::refuse_held(&held, "nothing can be sent"));
     }
-    let info = app.profile_named(name, None).await?;
+    let known = engine::target::known_pk(app, name)?;
+    let info = app.profile_named(name, known).await?;
     let count = info.mutual.as_ref().map_or(0, |mutual| mutual.count);
     let mutual =
         crate::profile::mutuals(app.client(), info.id, &info.username, count, Vec::new()).await?;
@@ -252,41 +248,24 @@ async fn save_picture(
     save_to: Option<&PathBuf>,
 ) -> Result<SavedPicture> {
     if let Some(held) = app.held()? {
-        return Err(ExitError::new(
-            ExitCode::RateLimited,
-            format!(
-                "nothing is sent until {}: Instagram pushed back",
-                crate::sentences::stored_on(Epoch::new(held.until_ms.get() / 1000))
-            ),
-        )
-        .into());
+        return Err(crate::sentences::refuse_held(&held, "nothing can be sent"));
     }
-    let typed = match name {
-        Some(name) => name.to_string(),
-        None => match app.viewer().username.clone() {
-            Some(own) => own,
-            None => app
-                .client()
-                .resolve_username(app.viewer().pk)
-                .await?
-                .ok_or_else(|| anyhow!("your account's name is not known"))?,
-        },
+    let (typed, known) = match name {
+        Some(name) => (name.to_string(), engine::target::known_pk(app, name)?),
+        None => {
+            let own = match app.viewer().username.clone() {
+                Some(own) => own,
+                None => app
+                    .client()
+                    .resolve_username(app.viewer().pk)
+                    .await?
+                    .ok_or_else(|| anyhow!("your account's name is not known"))?,
+            };
+            (own, Some(app.viewer().pk))
+        }
     };
-    let info = app.profile_named(&typed, None).await?;
-    if info.anonymous_picture == Some(true) {
-        return Err(crate::profile::no_picture(&info.username));
-    }
-    let full_size = crate::profile::full_size_of(&info);
-    let picture = crate::profile::picture(
-        app.client(),
-        info.id,
-        &info.username,
-        info.profile_pic_url_hd
-            .clone()
-            .or(info.profile_pic_url.clone()),
-        full_size,
-    )
-    .await?;
+    let info = app.profile_named(&typed, known).await?;
+    let picture = crate::profile::picture_of(app.client(), info).await?;
     let Some(dir) = save_to else {
         return Ok(SavedPicture {
             path: None,
@@ -322,15 +301,17 @@ fn changes_since(app: &App, automation: &str, node: u32, accounts: &[User]) -> R
     let Some(mark) = automation_marks::get(conn, automation, node)? else {
         return Ok(Changes::Baseline);
     };
+    let marked: HashSet<Pk> = mark.members.iter().copied().collect();
+    let current: HashSet<Pk> = accounts.iter().map(|user| user.pk).collect();
     let added = accounts
         .iter()
-        .filter(|user| !mark.members.contains(&user.pk))
+        .filter(|user| !marked.contains(&user.pk))
         .cloned()
         .collect();
     let removed = mark
         .members
         .iter()
-        .filter(|pk| !accounts.iter().any(|user| user.pk == **pk))
+        .filter(|pk| !current.contains(pk))
         .map(|pk| -> Result<User> {
             let name = users::name(conn, *pk)?.unwrap_or_default();
             Ok(User::named(*pk, name))

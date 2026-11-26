@@ -3,7 +3,7 @@
 //! goes. The command line hands its bars, its prompt and standard error; an
 //! app hands its own views.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use snob_core::Epoch;
@@ -91,6 +91,8 @@ pub trait Ask: Send + Sync {
 pub struct Front {
     pub progress: Arc<dyn Progress>,
     pub ask: Arc<dyn Ask>,
+    /// Where notices for the person go during this run.
+    pub notices: Arc<dyn Notices>,
     /// What stops this run and no other: a child of the process's token
     /// (`interrupt::install().child()`), for a program that outlives its
     /// runs. `None` is the process's own, which a command line wants.
@@ -98,11 +100,12 @@ pub struct Front {
 }
 
 impl Front {
-    /// Nothing drawn, warnings as notices, and nobody to ask.
+    /// Nothing drawn, notices on standard error, and nobody to ask.
     pub fn quiet() -> Self {
         Self {
             progress: Arc::new(Unwatched),
             ask: Arc::new(NobodyToAsk),
+            notices: stderr_notices(),
             cancel: None,
         }
     }
@@ -145,28 +148,130 @@ pub trait Notices: Send + Sync {
     fn warn(&self, line: &str);
 }
 
-static NOTICES: OnceLock<Box<dyn Notices>> = OnceLock::new();
+/// Notices written to standard error, the default when no sink is supplied.
+pub struct StderrNotices;
 
-/// Sends every notice of this process to `notices`, once; a second call
-/// changes nothing.
-pub fn tell_notices_to(notices: Box<dyn Notices>) {
-    let _ = NOTICES.set(notices);
-}
+impl Notices for StderrNotices {
+    fn info(&self, line: &str) {
+        eprintln!("{line}");
+    }
 
-/// A line for the person; on standard error until [`tell_notices_to`] says
-/// otherwise.
-pub fn info(line: &str) {
-    match NOTICES.get() {
-        Some(notices) => notices.info(line),
-        None => eprintln!("{line}"),
+    fn warn(&self, line: &str) {
+        eprintln!("warning: {line}");
     }
 }
 
-/// A warning for the person; on standard error, after `warning:`, until
-/// [`tell_notices_to`] says otherwise.
+/// A [`Notices`] sink writing to standard error.
+pub fn stderr_notices() -> Arc<dyn Notices> {
+    Arc::new(StderrNotices)
+}
+
+tokio::task_local! {
+    static TASK_NOTICES: Arc<dyn Notices>;
+}
+
+/// Process-wide fallback sink for OS and detached paths (`system::exe`,
+/// `browser::owner`) and synchronous CLI startup outside an async task scope.
+static FALLBACK_NOTICES: RwLock<Option<Arc<dyn Notices>>> = RwLock::new(None);
+
+/// Sets the fallback notice sink used when no task-local scope is active.
+pub fn tell_notices_to(notices: Arc<dyn Notices>) {
+    let mut guard = FALLBACK_NOTICES
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    *guard = Some(notices);
+}
+
+/// Runs `future` with `notices` scoped as the active sink for this task.
+pub async fn with_notices<F: std::future::Future>(
+    notices: Arc<dyn Notices>,
+    future: F,
+) -> F::Output {
+    TASK_NOTICES.scope(notices, future).await
+}
+
+/// Runs `f` synchronously with `notices` scoped as the active sink.
+pub fn with_notices_sync<R>(notices: Arc<dyn Notices>, f: impl FnOnce() -> R) -> R {
+    TASK_NOTICES.sync_scope(notices, f)
+}
+
+/// The active [`Notices`] sink: the task-local scope if one is active, else the
+/// fallback sink installed by [`tell_notices_to`], else [`stderr_notices`].
+pub fn current_notices() -> Arc<dyn Notices> {
+    if let Ok(scoped) = TASK_NOTICES.try_with(Arc::clone) {
+        return scoped;
+    }
+    FALLBACK_NOTICES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .unwrap_or_else(stderr_notices)
+}
+
+/// A line for the person; routed to the active [`Notices`] sink, or standard
+/// error until [`tell_notices_to`] or [`with_notices`] says otherwise.
+pub fn info(line: &str) {
+    current_notices().info(line);
+}
+
+/// A warning for the person; routed to the active [`Notices`] sink, or standard
+/// error after `warning:` until [`tell_notices_to`] or [`with_notices`] says
+/// otherwise.
 pub fn warn(line: &str) {
-    match NOTICES.get() {
-        Some(notices) => notices.warn(line),
-        None => eprintln!("warning: {line}"),
+    current_notices().warn(line);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct RecordingNotices(Mutex<Vec<String>>);
+
+    impl Notices for RecordingNotices {
+        fn info(&self, line: &str) {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(format!("info:{line}"));
+        }
+
+        fn warn(&self, line: &str) {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(format!("warn:{line}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_tasks_keep_their_own_notice_sinks_without_colliding() {
+        let first = Arc::new(RecordingNotices::default());
+        let second = Arc::new(RecordingNotices::default());
+
+        let (a, b) = (Arc::clone(&first), Arc::clone(&second));
+        let task_a = tokio::spawn(with_notices(a, async {
+            info("from-a");
+            tokio::task::yield_now().await;
+            warn("warn-a");
+        }));
+        let task_b = tokio::spawn(with_notices(b, async {
+            info("from-b");
+            tokio::task::yield_now().await;
+            warn("warn-b");
+        }));
+
+        task_a.await.unwrap();
+        task_b.await.unwrap();
+
+        assert_eq!(
+            *first.0.lock().unwrap_or_else(PoisonError::into_inner),
+            ["info:from-a", "warn:warn-a"]
+        );
+        assert_eq!(
+            *second.0.lock().unwrap_or_else(PoisonError::into_inner),
+            ["info:from-b", "warn:warn-b"]
+        );
     }
 }

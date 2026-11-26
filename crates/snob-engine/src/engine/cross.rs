@@ -146,18 +146,64 @@ impl Scanned {
     /// The [`Tally`] with no filter, then under each [`Narrow`], in
     /// `Narrow::ALL`'s order: what `scan --hide/--only` counts.
     pub fn tallies(&self, followed_by: Option<&[User]>) -> Vec<(Option<Narrow>, Tally)> {
-        std::iter::once(None)
+        let friends = Crossing::Friends.of(&self.followers, &self.following);
+        let fans = Crossing::Fans.of(&self.followers, &self.following);
+        let unfollowers = Crossing::Unfollowers.of(&self.followers, &self.following);
+
+        let mut tallies: Vec<(Option<Narrow>, Tally)> = std::iter::once(None)
             .chain(Narrow::ALL.map(Some))
             .map(|narrow| {
-                let filter = narrow.map(Narrow::filter).unwrap_or_default();
-                let tally = Tally {
-                    counts: self.counts(|u| filter.allows(u)),
-                    followed_by: followed_by
-                        .map(|people| people.iter().filter(|u| filter.allows(u)).count()),
-                };
-                (narrow, tally)
+                (
+                    narrow,
+                    Tally {
+                        counts: Counts::default(),
+                        followed_by: followed_by.map(|_| 0),
+                    },
+                )
             })
-            .collect()
+            .collect();
+        let filters: Vec<Filter> = tallies
+            .iter()
+            .map(|(narrow, _)| narrow.map(Narrow::filter).unwrap_or_default())
+            .collect();
+
+        for user in &friends {
+            for (filter, (_, tally)) in filters.iter().zip(&mut tallies) {
+                if filter.allows(user) {
+                    tally.counts.friends += 1;
+                    tally.counts.followers += 1;
+                    tally.counts.following += 1;
+                }
+            }
+        }
+        for user in &fans {
+            for (filter, (_, tally)) in filters.iter().zip(&mut tallies) {
+                if filter.allows(user) {
+                    tally.counts.fans += 1;
+                    tally.counts.followers += 1;
+                }
+            }
+        }
+        for user in &unfollowers {
+            for (filter, (_, tally)) in filters.iter().zip(&mut tallies) {
+                if filter.allows(user) {
+                    tally.counts.unfollowers += 1;
+                    tally.counts.following += 1;
+                }
+            }
+        }
+        if let Some(people) = followed_by {
+            for user in people {
+                for (filter, (_, tally)) in filters.iter().zip(&mut tallies) {
+                    if filter.allows(user)
+                        && let Some(count) = tally.followed_by.as_mut()
+                    {
+                        *count += 1;
+                    }
+                }
+            }
+        }
+        tallies
     }
 }
 

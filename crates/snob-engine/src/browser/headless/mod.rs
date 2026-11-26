@@ -46,8 +46,7 @@ use std::time::Duration;
 
 use snob_core::Pk;
 use snob_core::session::Session;
-use snob_ig::allowlist::Rediscovered;
-use snob_ig::client::page::{PageError, PageRequest, PageResponse, PushedBack, Tab};
+use snob_ig::client::page::{PageError, PushedBack, Tab};
 use snob_ig::web::{Call, Told};
 use snob_store::paths::AppPaths;
 
@@ -64,14 +63,14 @@ mod site;
 mod tab;
 pub(crate) mod write_back;
 
-use answer::{answer_on, own_answer, refuse};
+use answer::answer_on;
 pub use launch::{RemoteLogin, for_a_remote_login};
 pub(crate) use launch::{SCREEN, refuse_root};
 use live::Live;
 pub use profile::ProfileMark;
 use profile::sync_cookies;
 use site::{host_of, on_the_site};
-use tab::{fetch, navigate};
+use tab::navigate;
 
 /// How long a navigation may take to finish loading.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(45);
@@ -137,7 +136,7 @@ pub(crate) fn local(paths: &AppPaths) -> Arc<Headless> {
         .clone()
 }
 
-/// The browsers of a process with no owner to send through (`owner::Remote::send_as` sends through
+/// The browsers of a process with no owner to send through (`owner::Remote::ask_as` sends through
 /// this when it has none), each closed once it has been idle for [`IDLE`]: a walk asleep on the
 /// day's budget would otherwise hold its profile against every other command for hours.
 ///
@@ -469,28 +468,6 @@ impl Headless {
         Reaped { open, next }
     }
 
-    /// Sends `request` as `session`, from the account's own browser
-    /// ([`Self::on_ready_tab`]).
-    ///
-    /// **A navigation is never a plain request.**
-    pub(crate) async fn send_as(
-        &self,
-        session: &Session,
-        request: PageRequest,
-    ) -> Result<PageResponse, PageError> {
-        if request.navigate {
-            tracing::error!("refused a navigation sent as a request");
-            return Err(PageError::NotAllowed(
-                "a navigation is asked as a document".into(),
-            ));
-        }
-        let origin = on_the_site(&request.url)?;
-        self.on_ready_tab(session, &origin, Tab::Account, async |live, world| {
-            self.send_on(live, &request, world).await
-        })
-        .await
-    }
-
     /// Answers `call` as `session`, from the account's own browser
     /// ([`Self::on_ready_tab`]): the request it asks for built in the tab
     /// beside the page's values and sent, or what the tab's document says
@@ -514,7 +491,7 @@ impl Headless {
         self.on_ready_tab(session, &origin, call.ask.tab(), async |live, _| {
             let told = answer_on(live, session, &call).await;
             // Whatever failed once a push-back was heard, the push-back is
-            // the answer, as in `send_on`.
+            // the answer.
             told.map_err(|e| live.listened.latch.get().map_or(e, PageError::PushedBack))
         })
         .await
@@ -569,7 +546,7 @@ impl Headless {
             let live = slot.as_mut().expect("a browser was started above");
             let ready = self.ready(live, session, origin, tab).await;
             // Whatever failed once a push-back was heard, the push-back is the
-            // answer, as in `send_on`.
+            // answer.
             let ready =
                 ready.map_err(|e| live.listened.latch.get().map_or(e, PageError::PushedBack));
             match ready {
@@ -634,9 +611,9 @@ impl Headless {
             // session is not written in again.
             if carried {
                 // A tab already on the site loaded as whoever was there before.
-                live.origin = String::new();
-                if let Some(mut reels) = live.on_reels() {
-                    reels.origin = String::new();
+                live.account.origin = String::new();
+                if let Some(reels) = live.reels.as_mut() {
+                    reels.state.origin = String::new();
                 }
             }
             live.checked = true;
@@ -650,55 +627,39 @@ impl Headless {
             if live.reels.is_none() {
                 launch::open_reels_tab(live).await.map_err(broken)?;
             }
-            let Some(mut reels) = live.on_reels() else {
+            let Some(reels) = live.reels.as_mut() else {
                 return Err(PageError::Browser("the reels tab did not open".into()));
             };
-            if reels.origin != origin {
+            if reels.state.origin != origin {
                 // A visit starts on the home page, as a person's does.
-                *lock(&reels.listened.site) = host_of(&origin);
-                reels.enter(live::Entered::No);
-                navigate(&mut reels, &format!("{origin}/")).await?;
-                reels.origin = origin;
-                if let Some(cause) = reels.listened.latch.get() {
+                *lock(&live.listened.site) = host_of(&origin);
+                reels.entered = live::Entered::No;
+                navigate(&live.cdp, &reels.state.tab, &format!("{origin}/")).await?;
+                reels.state.origin = origin;
+                if let Some(cause) = live.listened.latch.get() {
                     return Err(PageError::PushedBack(cause));
                 }
             }
-            return tab::isolated_world(&mut reels).await;
+            return tab::isolated_world(&live.cdp, &live.listened, &mut reels.state).await;
         }
-        if live.origin != origin {
+        if live.account.origin != origin {
             // The site the listener counts, when it is not Instagram's own.
             *lock(&live.listened.site) = host_of(&origin);
-            navigate(live, &format!("{origin}/")).await?;
+            navigate(&live.cdp, &live.account.tab, &format!("{origin}/")).await?;
             // What the first load handed this profile, for the live check:
             // device cookies are never made up, only kept and noted.
             if let (Ok(jar), Some(host)) = (live.cdp.cookies().await, host_of(&origin)) {
                 let (held, missing) = profile::device_cookies(&jar, &host);
                 tracing::debug!(?held, ?missing, "the device cookies the profile holds");
             }
-            live.origin = origin;
+            live.account.origin = origin;
             // The app has been running on the page since it loaded, and may
             // have been told no in the meantime.
             if let Some(cause) = live.listened.latch.get() {
                 return Err(PageError::PushedBack(cause));
             }
         }
-        tab::isolated_world(live).await
-    }
-
-    /// Writes `request` from `world`, and reads its answer.
-    async fn send_on(
-        &self,
-        live: &mut Live,
-        request: &PageRequest,
-        world: i64,
-    ) -> Result<PageResponse, PageError> {
-        refuse(request, &Rediscovered::default())?;
-        match fetch(live, world, request).await {
-            Ok(response) => own_answer(live, request, response).await,
-            // A failure while the listener stopped the tab under it is that
-            // push-back, not the network's.
-            Err(e) => Err(live.listened.latch.get().map_or(e, PageError::PushedBack)),
-        }
+        tab::isolated_world(&live.cdp, &live.listened, &mut live.account).await
     }
 
     /// Starts the browser, in a process with no owner once no other snob's
@@ -811,7 +772,6 @@ fn newer_login(held_since: Option<snob_core::Epoch>, session: &Session) -> bool 
 mod tests {
     use serde_json::json;
     use snob_ig::allowlist::Operation;
-    use snob_ig::client::page::Method;
     use snob_ig::model::web::RouteAnswer;
     use snob_ig::web::Ask;
     use snob_store::paths::AccountPaths;
@@ -864,34 +824,9 @@ mod tests {
         assert_eq!(headless.heard_for(pk), None);
     }
 
-    /// A navigation sent as a request, to a profile the allowlist lets the
-    /// tab go to, is refused before a browser is started for it: a document
-    /// is asked as one, and its HTML never leaves the tab.
-    #[tokio::test]
-    async fn a_navigation_sent_as_a_request_starts_no_browser() {
-        let server = wiremock::MockServer::start().await;
-        let root = tempfile::tempdir().unwrap();
-        let headless = Headless::new(never_signed_out(root.path()));
-        let request = PageRequest {
-            url: format!("{}/someone/", server.uri()),
-            navigate: true,
-            ..answer(&server)
-        };
-        let error = headless
-            .send_as(&made("42%3Anavigation%3A1", 1_000), request)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(&error, PageError::NotAllowed(what) if what == "a navigation is asked as a document"),
-            "{error:?}"
-        );
-        assert!(headless.account(Pk::new(42)).live.lock().await.is_none());
-        assert!(server.received_requests().await.unwrap().is_empty());
-    }
-
-    /// A request or a call that names another site than snob's is refused
-    /// before a browser is started for it, however well its method and path
-    /// read to the allowlist: the tab would have gone there to send it.
+    /// A call that names another site than snob's is refused before a browser
+    /// is started for it, however well its intent reads to the allowlist: the
+    /// tab would have gone there to send it.
     #[tokio::test]
     async fn a_request_to_another_site_starts_no_browser() {
         let root = tempfile::tempdir().unwrap();
@@ -914,19 +849,8 @@ mod tests {
             "data:text/html,x",
             "not an address",
         ] {
-            let request = PageRequest {
-                method: Method::Get,
-                url: format!("{elsewhere}/api/v1/friendships/42/following/"),
-                headers: Vec::new(),
-                referrer: "https://www.instagram.com/".into(),
-                body: None,
-                navigate: false,
-                cap: 1024,
-                timeout_ms: 1_000,
-            };
-            refused(headless.send_as(&session, request).await.unwrap_err());
             let call = Call {
-                ask: Ask::Viewer,
+                ask: snob_ig::web::Ask::Viewer,
                 origin: elsewhere.to_string(),
                 referrer: "/".into(),
                 claim: "0".into(),
@@ -957,7 +881,7 @@ mod tests {
         paths.account(pk).sign_out().unwrap();
 
         let error = headless
-            .send_as(&made("42%3Asigned%3A1", 1_000), answer(&server))
+            .ask_as(&made("42%3Asigned%3A1", 1_000), answer(&server))
             .await
             .unwrap_err();
         assert!(matches!(error, PageError::SignedOutHere), "{error:?}");
@@ -1008,7 +932,7 @@ mod tests {
         let server = MockServer::start().await;
         let mut page = ResponseTemplate::new(200)
             .insert_header("Content-Type", "text/html")
-            .set_body_string("<!doctype html><title>site</title>");
+            .set_body_string(shaped(42, "me", 1, "relay", ""));
         if let Some(cookie) = cookie {
             page = page.insert_header("Set-Cookie", cookie);
         }
@@ -1025,14 +949,15 @@ mod tests {
         server
     }
 
-    fn answer(server: &wiremock::MockServer) -> PageRequest {
-        PageRequest {
-            method: snob_ig::client::page::Method::Get,
-            url: format!("{}/api/v1/friendships/42/following/", server.uri()),
-            headers: Vec::new(),
-            referrer: format!("{}/", server.uri()),
-            body: None,
-            navigate: false,
+    fn answer(server: &wiremock::MockServer) -> Call {
+        Call {
+            ask: snob_ig::web::Ask::Rest {
+                read: snob_ig::allowlist::Rest::Following(Pk::new(42)),
+                query: Vec::new(),
+            },
+            origin: server.uri(),
+            referrer: "/".into(),
+            claim: "0".into(),
             cap: 1024 * 1024,
             timeout_ms: 20_000,
         }
@@ -1049,13 +974,13 @@ mod tests {
         session
     }
 
-    /// Sends the first request as `session`, which starts the browser, and
+    /// Sends the first intent as `session`, which starts the browser, and
     /// says whether it did.
-    async fn started(headless: &Headless, session: &Session, request: PageRequest) -> bool {
+    async fn started(headless: &Headless, session: &Session, call: Call) -> bool {
         if !a_browser_is_installed() {
             return false;
         }
-        match headless.send_as(session, request).await {
+        match headless.ask_as(session, call).await {
             Ok(_) => true,
             Err(PageError::Browser(e)) => {
                 skip(&format!("the browser found here will not start ({e})"));
@@ -1080,7 +1005,7 @@ mod tests {
         if !started(&headless, &later, answer(&server)).await {
             return;
         }
-        headless.send_as(&older, answer(&server)).await.unwrap();
+        headless.ask_as(&older, answer(&server)).await.unwrap();
         let cookie = last_sessionid(&server).await;
         assert!(cookie.contains("sessionid=42%3Alater%3A1"), "{cookie}");
 
@@ -1122,7 +1047,7 @@ mod tests {
             .expect("the renamed session, to store");
         assert_eq!(stored.sessionid.expose(), "42%3Arotated%3A2");
 
-        headless.send_as(&stored, answer(&server)).await.unwrap();
+        headless.ask_as(&stored, answer(&server)).await.unwrap();
         let held = headless
             .cookies_of(pk, &stored.fingerprint())
             .await
@@ -1136,23 +1061,29 @@ mod tests {
 
     impl wiremock::Respond for RotatesEach {
         fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
-            let page = wiremock::ResponseTemplate::new(200)
-                .insert_header("Content-Type", "text/html")
-                .set_body_string("<!doctype html><title>site</title>");
             let cookie = request
                 .headers
                 .get("cookie")
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or_default();
-            match ["42", "43"]
+            let pk = ["42", "43"]
                 .into_iter()
-                .find(|pk| cookie.contains(&format!("sessionid={pk}%3Ahanded%3A1")))
-            {
-                Some(pk) => page.insert_header(
+                .find(|pk| {
+                    cookie.contains(&format!("sessionid={pk}%3Ahanded%3A1"))
+                        || cookie.contains(&format!("sessionid={pk}%3Arotated%3A2"))
+                })
+                .and_then(|pk| pk.parse::<u64>().ok())
+                .unwrap_or(42);
+            let page = wiremock::ResponseTemplate::new(200)
+                .insert_header("Content-Type", "text/html")
+                .set_body_string(shaped(pk, &format!("user{pk}"), 1, "relay", ""));
+            if cookie.contains(&format!("sessionid={pk}%3Ahanded%3A1")) {
+                page.insert_header(
                     "Set-Cookie",
                     format!("sessionid={pk}%3Arotated%3A2; Path=/; HttpOnly"),
-                ),
-                None => page,
+                )
+            } else {
+                page
             }
         }
     }
@@ -1189,7 +1120,7 @@ mod tests {
             return;
         }
         headless
-            .send_as(&sessions[1], answer(&server))
+            .ask_as(&sessions[1], answer(&server))
             .await
             .unwrap();
         // What a command leaving the owner is handed, account by account:
@@ -1242,10 +1173,10 @@ mod tests {
         let server = site(None).await;
         Mock::given(method("GET"))
             .and(path("/"))
-            .respond_with(ResponseTemplate::new(200).set_body_raw(
-                format!("<!doctype html><title>site</title><script>{script}</script>"),
-                "text/html",
-            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(shaped(42, "me", 1, "relay", script), "text/html"),
+            )
             .with_priority(1)
             .mount(&server)
             .await;
@@ -1333,7 +1264,7 @@ mod tests {
         let (paths, headless) = two_accounts(tmp.path());
         let session = made("42%3Aown%3A1", 1_000);
 
-        match headless.send_as(&session, answer(&server)).await {
+        match headless.ask_as(&session, answer(&server)).await {
             Err(PageError::PushedBack(PushedBack::RateLimited)) => {}
             Err(PageError::Browser(e)) => {
                 skip(&format!("the browser found here will not start ({e})"));
@@ -1345,7 +1276,7 @@ mod tests {
         assert_eq!(cooldown_left(&paths.account(Pk::new(43))), None);
 
         assert!(matches!(
-            headless.send_as(&session, answer(&server)).await,
+            headless.ask_as(&session, answer(&server)).await,
             Err(PageError::PushedBack(PushedBack::RateLimited))
         ));
         assert_eq!(asked(&server).await, 1, "nothing more was sent");
@@ -1406,7 +1337,7 @@ mod tests {
         let (paths, headless) = two_accounts(tmp.path());
 
         match headless
-            .send_as(&made("42%3Aheard%3A1", 1_000), answer(&server))
+            .ask_as(&made("42%3Aheard%3A1", 1_000), answer(&server))
             .await
         {
             Err(PageError::PushedBack(PushedBack::RateLimited)) => {}
@@ -1478,7 +1409,7 @@ mod tests {
         let answered = std::sync::atomic::AtomicBool::new(false);
         let (first_sent, released) = tokio::join!(
             async {
-                let result = headless.send_as(&first, answer(&server)).await;
+                let result = headless.ask_as(&first, answer(&server)).await;
                 answered.store(true, std::sync::atomic::Ordering::SeqCst);
                 result
             },
@@ -1488,7 +1419,7 @@ mod tests {
                 }
                 headless.release(Some(Pk::new(42))).await;
                 let waited = answered.load(std::sync::atomic::Ordering::SeqCst);
-                (waited, headless.send_as(&second, answer(&server)).await)
+                (waited, headless.ask_as(&second, answer(&server)).await)
             }
         );
         first_sent.expect("the request in flight is answered");
@@ -1518,7 +1449,7 @@ mod tests {
         headless.release(Some(Pk::new(42))).await;
         let loaded = loads(&server).await;
         tab::STALL_FRAME_TREE.set(true);
-        let sent = headless.send_as(&session, answer(&server)).await;
+        let sent = headless.ask_as(&session, answer(&server)).await;
         assert!(!tab::STALL_FRAME_TREE.get(), "the stall was never met");
         sent.expect("a second browser sends it");
         // Each browser started loads the site; the stalled one again would not.
@@ -1548,7 +1479,7 @@ mod tests {
         let loaded = loads(&server).await;
         tab::HEARD_BEFORE_STALL.set(Some(PushedBack::RateLimited));
         tab::STALL_FRAME_TREE.set(true);
-        let sent = headless.send_as(&session, answer(&server)).await;
+        let sent = headless.ask_as(&session, answer(&server)).await;
         assert!(!tab::STALL_FRAME_TREE.get(), "the stall was never met");
         assert!(
             matches!(sent, Err(PageError::PushedBack(PushedBack::RateLimited))),
@@ -1742,7 +1673,9 @@ mod tests {
             let account = headless.account(Pk::new(42));
             let mut slot = account.live.lock().await;
             let live = slot.as_mut().expect("the browser");
-            live.page_values().await.expect("the page's values")
+            live.page_values(Tab::Account)
+                .await
+                .expect("the page's values")
         };
 
         let first = read().await;
@@ -1827,13 +1760,18 @@ mod tests {
         let account = headless.account(Pk::new(42));
         let mut slot = account.live.lock().await;
         let live = slot.as_mut().expect("the browser");
-        let first = live.page_values().await.unwrap();
+        let first = live.page_values(Tab::Account).await.unwrap();
         assert_eq!(first.viewer.expect("the viewer").username, "first.viewer");
-        let first_loader = live.world.clone().expect("the first document's world").0;
+        let first_loader = live
+            .account
+            .world
+            .clone()
+            .expect("the first document's world")
+            .0;
 
         tab::evaluate(
             &live.cdp,
-            &live.tab,
+            &live.account.tab,
             "setTimeout(() => location.reload(), 0)",
             COMMAND_TIMEOUT,
         )
@@ -1842,7 +1780,7 @@ mod tests {
         // Until the reloaded document's app has sent its call.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         let reloaded = loop {
-            let values = live.page_values().await.unwrap();
+            let values = live.page_values(Tab::Account).await.unwrap();
             if values.web_session.as_deref() == Some("abc123:def456:jkl012") {
                 break values;
             }
@@ -1854,6 +1792,7 @@ mod tests {
         };
         // The first document's calls are its own still, and not the new one's.
         let loader = &live
+            .account
             .world
             .as_ref()
             .expect("the reloaded document's world")
@@ -2008,8 +1947,8 @@ mod tests {
         let hover = snob_ig::allowlist::Operation::HoverCard;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         loop {
-            let values = live.page_values().await.unwrap();
-            let loader = live.world.clone().expect("the document's world").0;
+            let values = live.page_values(Tab::Account).await.unwrap();
+            let loader = live.account.world.clone().expect("the document's world").0;
             let calls = lock(&live.listened.documents)
                 .get(&loader)
                 .map(|document| document.calls.clone());
@@ -2232,35 +2171,16 @@ mod tests {
             "{told:?}"
         );
 
-        // A plain request the allowlist refuses: nothing reaches the site.
-        for refused in [
-            PageRequest {
-                method: Method::Post,
-                url: format!("{}/api/v1/web/something/", server.uri()),
-                body: Some("a=b".into()),
-                ..answer(&server)
+        // A document the allowlist refuses: nothing reaches the site.
+        let error = ask(
+            Ask::Document {
+                path: "/stories/someone/".into(),
             },
-            PageRequest {
-                url: format!("{}/stories/someone/", server.uri()),
-                navigate: true,
-                ..answer(&server)
-            },
-        ] {
-            let error = headless.send_as(&session, refused).await.unwrap_err();
-            assert!(matches!(error, PageError::NotAllowed(_)), "{error:?}");
-        }
-        // A navigation the allowlist lets out, sent as a request rather than
-        // asked as a document: refused, and the profile is not loaded.
-        let navigation = PageRequest {
-            url: format!("{}/someone/", server.uri()),
-            navigate: true,
-            ..answer(&server)
-        };
-        let error = headless.send_as(&session, navigation).await.unwrap_err();
-        assert!(
-            matches!(&error, PageError::NotAllowed(what) if what == "a navigation is asked as a document"),
-            "{error:?}"
-        );
+            "/",
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, PageError::NotAllowed(_)), "{error:?}");
         let received = server.received_requests().await.unwrap_or_default();
         assert!(
             received.iter().all(|r| r.url.path() != "/someone/"),
@@ -3080,11 +3000,23 @@ mod tests {
     /// a route call no CSRF token, as the app sends them.
     #[tokio::test]
     async fn the_page_adds_no_header_a_request_does_not_carry() {
-        use snob_ig::client::page::Method::{Get, Post};
+        use snob_ig::allowlist::{Operation, Rest};
+        use snob_ig::web::Ask;
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, ResponseTemplate};
 
         let server = site(Some("csrftoken=from-the-cookie; Path=/")).await;
+        Mock::given(method("GET"))
+            .and(path("/"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("Content-Type", "text/html")
+                    .insert_header("Set-Cookie", "csrftoken=from-the-cookie; Path=/")
+                    .set_body_string(document(42, "me", 1, "relay", "abc123:def456:ghi789")),
+            )
+            .with_priority(1)
+            .mount(&server)
+            .await;
         for posted in ["/api/graphql", "/ajax/bulk-route-definitions/"] {
             Mock::given(method("POST"))
                 .and(path(posted))
@@ -3092,6 +3024,11 @@ mod tests {
                 .mount(&server)
                 .await;
         }
+        Mock::given(method("GET"))
+            .and(path("/api/v1/boot/"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+            .mount(&server)
+            .await;
         let tmp = tempfile::tempdir().unwrap();
         let headless = Headless::new(never_signed_out(tmp.path()));
         let session = made("42%3Aheaders%3A1", 1_000);
@@ -3104,62 +3041,39 @@ mod tests {
             let live = slot.as_ref().expect("the browser");
             tab::evaluate(
                 &live.cdp,
-                &live.tab,
+                &live.account.tab,
                 "sessionStorage.setItem('www-claim-v2', 'hmac.kept-by-the-page')",
                 COMMAND_TIMEOUT,
             )
             .await
             .unwrap();
         }
-        let request = |target: &str, method, headers: &[(&str, &str)], body: Option<String>| {
-            let mut request = answer(&server);
-            request.url = format!("{}{target}", server.uri());
-            request.method = method;
-            request.headers = headers
-                .iter()
-                .map(|(n, v)| (n.to_string(), v.to_string()))
-                .collect();
-            request.body = body;
-            request
-        };
-        let form = ("Content-Type", "application/x-www-form-urlencoded");
-        // Forms the tab's guard lets through: one of the registry's queries,
-        // and the route definitions.
-        let hover = snob_ig::allowlist::Operation::HoverCard;
-        let relay = url::form_urlencoded::Serializer::new(String::new())
-            .extend_pairs([
-                ("fb_api_req_friendly_name", hover.friendly_name()),
-                ("variables", r#"{"id":"2345678901"}"#),
-                ("doc_id", hover.doc_id()),
-            ])
-            .finish();
-        let routes = "route_urls[0]=%2Fsomeone%2F&routing_namespace=igx_www&__a=1".to_string();
         for sent in [
-            request(
-                "/api/graphql",
-                Post,
-                &[
-                    ("X-FB-LSD", "lsd"),
-                    ("X-CSRFToken", ""),
-                    ("X-FB-Friendly-Name", hover.friendly_name()),
-                    form,
-                ],
-                Some(relay),
+            intent(
+                &server,
+                Ask::Query {
+                    operation: Operation::HoverCard,
+                    variables: r#"{"id":"2345678901"}"#.into(),
+                },
+                "/",
             ),
-            request(
-                "/ajax/bulk-route-definitions/",
-                Post,
-                &[("X-FB-LSD", "lsd"), ("X-IG-D", "www"), form],
-                Some(routes),
+            intent(
+                &server,
+                Ask::Pk {
+                    name: "someone".into(),
+                },
+                "/",
             ),
-            request(
-                "/api/v1/friendships/42/following/",
-                Get,
-                &[("X-CSRFToken", ""), ("X-IG-WWW-Claim", "0")],
-                None,
+            intent(
+                &server,
+                Ask::Rest {
+                    read: Rest::Following(Pk::new(42)),
+                    query: Vec::new(),
+                },
+                "/",
             ),
         ] {
-            headless.send_as(&session, sent).await.unwrap();
+            headless.ask_as(&session, sent).await.unwrap();
         }
 
         let received = server.received_requests().await.unwrap_or_default();
@@ -3194,7 +3108,8 @@ mod tests {
     /// claim.
     #[tokio::test]
     async fn which_claim_a_read_carried_is_named_in_the_owner_log() {
-        use snob_ig::client::page::Method::Get;
+        use snob_ig::allowlist::Rest;
+        use snob_ig::web::Ask;
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, ResponseTemplate};
 
@@ -3225,6 +3140,12 @@ mod tests {
             )
             .mount(&server)
             .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let headless = Headless::new(never_signed_out(tmp.path()));
+        let session = made("42%3Aclaims%3A1", 1_000);
+        if !started(&headless, &session, answer(&server)).await {
+            return;
+        }
         let lines = Lines::default();
         let writer = lines.clone();
         let subscriber = tracing_subscriber::fmt()
@@ -3237,30 +3158,25 @@ mod tests {
         // thread meanwhile from caching the claim's line as unwanted.
         let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         let _logged = tracing::subscriber::set_default(subscriber);
-        let tmp = tempfile::tempdir().unwrap();
-        let headless = Headless::new(never_signed_out(tmp.path()));
-        let session = made("42%3Aclaims%3A1", 1_000);
-        if !started(&headless, &session, answer(&server)).await {
-            return;
-        }
-        let read = |list: &str, claim: &str| {
-            let mut request = answer(&server);
-            request.url = format!("{}/api/v1/friendships/42/{list}/", server.uri());
-            request.method = Get;
-            request.headers = vec![
-                ("X-CSRFToken".to_string(), String::new()),
-                ("X-IG-WWW-Claim".to_string(), claim.to_string()),
-            ];
-            request.body = None;
-            request
+        let read = |read: Rest, claim: &str| Call {
+            ask: Ask::Rest {
+                read,
+                query: Vec::new(),
+            },
+            origin: server.uri(),
+            referrer: "/".into(),
+            claim: claim.to_string(),
+            cap: 1024 * 1024,
+            timeout_ms: 20_000,
         };
-        for (list, claim) in [
-            ("followers", "0"),
-            ("followers", "hmac.kept-by-snob"),
-            ("mutual_followers", "0"),
-            ("followers", "0"),
+        let pk = Pk::new(42);
+        for (rest, claim) in [
+            (Rest::Followers(pk), "0"),
+            (Rest::Followers(pk), "hmac.kept-by-snob"),
+            (Rest::MutualFollowers(pk), "0"),
+            (Rest::Followers(pk), "0"),
         ] {
-            headless.send_as(&session, read(list, claim)).await.unwrap();
+            headless.ask_as(&session, read(rest, claim)).await.unwrap();
         }
         headless.release(None).await;
 
@@ -3919,12 +3835,22 @@ mod tests {
             let mut slot = account.live.lock().await;
             let live = slot.as_mut().expect("the browser started above");
             for document in &cold {
-                tab::navigate(live, document).await.unwrap();
+                tab::navigate(&live.cdp, &live.account.tab, document)
+                    .await
+                    .unwrap();
             }
             launch::open_reels_tab(live).await.unwrap();
-            let mut reels = live.on_reels().expect("the reels tab opened");
+            let reels_tab = live
+                .reels
+                .as_ref()
+                .expect("the reels tab opened")
+                .state
+                .tab
+                .clone();
             for document in &cold {
-                tab::navigate(&mut reels, document).await.unwrap();
+                tab::navigate(&live.cdp, &reels_tab, document)
+                    .await
+                    .unwrap();
             }
         }
         // The app's boot calls leave as each document loads, its page of the
@@ -4008,10 +3934,17 @@ mod tests {
             let account = headless.account(pk);
             let mut slot = account.live.lock().await;
             let live = slot.as_mut().expect("the browser started above");
-            let reels = live.on_reels().expect("the reels tab opened").loader();
+            let reels = live
+                .reels
+                .as_ref()
+                .expect("the reels tab opened")
+                .state
+                .loader();
             let kept = |live: &Live| lock(&live.listened.documents).get(&reels).is_some();
             for _ in 0..(listen::KEPT_DOCUMENTS + 2) {
-                tab::navigate(live, &format!("{origin}/")).await.unwrap();
+                tab::navigate(&live.cdp, &live.account.tab, &format!("{origin}/"))
+                    .await
+                    .unwrap();
             }
             assert!(
                 kept(&*live),
@@ -4027,7 +3960,12 @@ mod tests {
             let account = headless.account(pk);
             let mut slot = account.live.lock().await;
             let live = slot.as_mut().expect("the browser started above");
-            let reels = live.on_reels().expect("the reels tab opened").loader();
+            let reels = live
+                .reels
+                .as_ref()
+                .expect("the reels tab opened")
+                .state
+                .loader();
             let mut documents = lock(&live.listened.documents);
             for n in 0..listen::KEPT_DOCUMENTS {
                 documents.entry(Tab::Reels, &format!("evict-{n}"));

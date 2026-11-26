@@ -260,11 +260,7 @@ impl IgClient {
         referer: &str,
         style: Surface<'_>,
     ) -> Result<Answer, IgError> {
-        if let Some(page) = &self.page {
-            return self
-                .get_body_in_page(page.as_ref(), path, query, referer, style)
-                .await;
-        }
+        debug_assert!(self.page.is_none(), "browser reads use ask_page");
 
         let mut url = self.base.join(path)?;
         let mut query: Option<&[(&str, &str)]> = Some(query);
@@ -344,56 +340,6 @@ impl IgClient {
                 served,
             });
         }
-    }
-
-    /// [`Self::get_body`], sent from the browser tab. Paid for first; the
-    /// page follows no redirect on an API call, so one comes back as status 0
-    /// and is refused; a document navigation's hops are charged and held to
-    /// the origin in [`Self::answer_from_page`].
-    async fn get_body_in_page(
-        &self,
-        page: &dyn super::page::Page,
-        path: &str,
-        query: &[(&str, &str)],
-        referer: &str,
-        style: Surface<'_>,
-    ) -> Result<Answer, IgError> {
-        let mut url = self.base.join(path)?;
-        if !query.is_empty() {
-            url.query_pairs_mut().extend_pairs(query);
-        }
-        tracing::debug!(%url, "GET from the page");
-
-        // Before paying: a push-back the browser already heard stops this
-        // with its cause, and is not written down again.
-        if let Some(cause) = page.heard() {
-            return Err(cause.into());
-        }
-        self.pacer.clear_to_send().await?;
-        let request = self.page_request(&url, referer, style);
-        let response = tokio::select! {
-            biased;
-            () = self.pacer.cancel_token().canceled() => return Err(IgError::Canceled),
-            sent = page.send(request) => sent.map_err(IgError::from)?,
-        };
-        // An opaque redirect the page did not follow: an `Abort` everywhere.
-        if response.status == 0 && !response.redirected {
-            return Err(IgError::Unexpected {
-                status: 0,
-                body: "Instagram answered with a redirect, which is not followed".into(),
-            });
-        }
-        if let Some(operation) = named(url.path(), &style) {
-            self.timed(
-                operation,
-                response.status,
-                response.waited(),
-                response.load(),
-                Via::Browser,
-            )
-            .await;
-        }
-        self.answer_from_page(&url, response).await
     }
 
     /// What the page said, read the way an answer off the wire is read.
@@ -972,7 +918,7 @@ mod tests {
     }
 
     impl crate::client::page::Page for Pushed {
-        fn send(&self, _: crate::client::page::PageRequest) -> crate::client::page::PageFuture<'_> {
+        fn ask(&self, _: crate::web::Call) -> crate::client::page::AskFuture<'_> {
             self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Box::pin(async {
                 Err(crate::client::page::PageError::PushedBack(
@@ -1000,10 +946,13 @@ mod tests {
         let client = client.through(page.clone());
 
         let error = client
-            .get_body("/api/v1/friendships/42/following/", &[], "", Surface::App)
+            .rest_read::<serde_json::Value>(
+                crate::allowlist::Rest::Following(snob_core::Pk::new(42)),
+                &[],
+                "/",
+            )
             .await
-            .err()
-            .expect("it was refused");
+            .expect_err("it was refused");
         assert!(
             matches!(error, IgError::Challenge { url: Some(_) }),
             "{error:?}"
@@ -1030,10 +979,13 @@ mod tests {
         let client = client.through(page.clone());
 
         let error = client
-            .get_body("/api/v1/friendships/42/following/", &[], "", Surface::App)
+            .rest_read::<serde_json::Value>(
+                crate::allowlist::Rest::Following(snob_core::Pk::new(42)),
+                &[],
+                "/",
+            )
             .await
-            .err()
-            .expect("it was refused");
+            .expect_err("it was refused");
         assert!(matches!(error, IgError::RateLimited), "{error:?}");
         assert_eq!(page.sent.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(
@@ -1236,15 +1188,15 @@ mod tests {
         }
     }
 
-    /// One GET from `page`, the way every endpoint sends one: a friendship
-    /// list, the one kind of GET the page sends.
-    async fn get_from(client: &IgClient) -> Result<Answer, IgError> {
+    /// One read from `page`: a friendship list, asked as an intent.
+    async fn ask_from(client: &IgClient) -> Result<crate::web::Told, IgError> {
         client
-            .get_body(
-                "/api/v1/friendships/2345678901/following/",
-                &[],
-                "",
-                Surface::App,
+            .ask_page(
+                crate::web::Ask::Rest {
+                    read: crate::allowlist::Rest::Following(snob_core::Pk::new(2345678901)),
+                    query: Vec::new(),
+                },
+                "/",
             )
             .await
     }
@@ -1255,10 +1207,10 @@ mod tests {
     #[tokio::test]
     async fn an_opaque_redirect_from_the_page_is_refused_with_nothing_more_sent() {
         let (client, budget) = watching(PAGE_BASE);
-        let page = Scripted::new(|_| Ok(page_said(0, "")));
+        let page = Scripted::telling(|_| Ok(crate::web::Told::Answer(page_said(0, ""))));
         let client = client.through(page.clone());
 
-        let Err(error) = get_from(&client).await else {
+        let Err(error) = ask_from(&client).await else {
             panic!("an opaque redirect is not an answer");
         };
         assert!(
@@ -1266,7 +1218,7 @@ mod tests {
             "{error:?}"
         );
         assert_eq!(error.reaction(), crate::error::Reaction::Abort);
-        assert_eq!(page.asked().len(), 1);
+        assert_eq!(page.asks().len(), 1);
         assert_eq!(client.pacer().spent(), 1);
         assert!(budget.calls().is_empty(), "{:?}", budget.calls());
     }
@@ -1276,10 +1228,16 @@ mod tests {
     #[tokio::test]
     async fn a_page_answer_off_the_origin_is_refused() {
         let (client, _) = watching(PAGE_BASE);
-        let page = Scripted::new(|_| Ok(landed("https://example.invalid/collect", 1, 200)));
+        let page = Scripted::telling(|_| {
+            Ok(crate::web::Told::Answer(landed(
+                "https://example.invalid/collect",
+                1,
+                200,
+            )))
+        });
         let client = client.through(page);
 
-        let Err(error) = get_from(&client).await else {
+        let Err(error) = ask_from(&client).await else {
             panic!("another origin is not an answer");
         };
         assert!(
@@ -1294,10 +1252,16 @@ mod tests {
     #[tokio::test]
     async fn a_page_that_landed_on_the_challenge_is_a_challenge() {
         let (client, budget) = watching(PAGE_BASE);
-        let page = Scripted::new(|_| Ok(landed("http://127.0.0.1:9/challenge/abc/", 1, 200)));
+        let page = Scripted::telling(|_| {
+            Ok(crate::web::Told::Answer(landed(
+                "http://127.0.0.1:9/challenge/abc/",
+                1,
+                200,
+            )))
+        });
         let client = client.through(page);
 
-        let Err(error) = get_from(&client).await else {
+        let Err(error) = ask_from(&client).await else {
             panic!("the challenge is not an answer");
         };
         assert!(matches!(error, IgError::Challenge { .. }), "{error:?}");
@@ -1316,17 +1280,28 @@ mod tests {
     #[tokio::test]
     async fn every_hop_the_page_followed_is_paid_for() {
         let (client, _) = watching(PAGE_BASE);
-        let page = Scripted::new(|_| Ok(landed("http://127.0.0.1:9/api/v1/y/", 2, 200)));
+        let page = Scripted::telling(|_| {
+            Ok(crate::web::Told::Answer(landed(
+                "http://127.0.0.1:9/api/v1/y/",
+                2,
+                200,
+            )))
+        });
         let client = client.through(page);
-        assert!(get_from(&client).await.is_ok());
+        assert!(ask_from(&client).await.is_ok());
         assert_eq!(client.pacer().spent(), 3, "the request and its two hops");
 
         let (client, _) = watching(PAGE_BASE);
         let too_many = MAX_HOPS as u32 + 1;
-        let page =
-            Scripted::new(move |_| Ok(landed("http://127.0.0.1:9/api/v1/y/", too_many, 200)));
+        let page = Scripted::telling(move |_| {
+            Ok(crate::web::Told::Answer(landed(
+                "http://127.0.0.1:9/api/v1/y/",
+                too_many,
+                200,
+            )))
+        });
         let client = client.through(page);
-        let Err(error) = get_from(&client).await else {
+        let Err(error) = ask_from(&client).await else {
             panic!("a chain that long is a loop");
         };
         assert!(matches!(error, IgError::TooManyRedirects), "{error:?}");
@@ -1359,24 +1334,17 @@ mod tests {
     #[tokio::test]
     async fn the_claim_a_page_answer_sets_is_sent_next() {
         let (client, _) = watching(PAGE_BASE);
-        let page = Scripted::new(|_| {
+        let page = Scripted::telling(|_| {
             let mut answer = page_said(200, "{}");
             answer.headers = vec![("x-ig-set-www-claim".into(), "hmac.fresh".into())];
-            Ok(answer)
+            Ok(crate::web::Told::Answer(answer))
         });
         let client = client.through(page.clone());
-        assert!(get_from(&client).await.is_ok());
-        assert!(get_from(&client).await.is_ok());
+        assert!(ask_from(&client).await.is_ok());
+        assert!(ask_from(&client).await.is_ok());
 
-        let claim = |request: &super::super::page::PageRequest| {
-            request
-                .headers
-                .iter()
-                .find(|(name, _)| name == "X-IG-WWW-Claim")
-                .map(|(_, value)| value.clone())
-        };
-        let asked = page.asked();
-        assert_eq!(claim(&asked[0]).as_deref(), Some("0"));
-        assert_eq!(claim(&asked[1]).as_deref(), Some("hmac.fresh"));
+        let asks = page.asks();
+        assert_eq!(asks[0].claim, "0");
+        assert_eq!(asks[1].claim, "hmac.fresh");
     }
 }

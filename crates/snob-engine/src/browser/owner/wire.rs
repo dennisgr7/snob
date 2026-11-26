@@ -18,7 +18,7 @@
 use serde::{Deserialize, Serialize};
 use snob_core::Pk;
 use snob_core::session::Session;
-use snob_ig::client::page::{PageError, PageRequest, PageResponse, PushedBack};
+use snob_ig::client::page::{PageError, PushedBack};
 use snob_ig::login::BrowserCookies;
 use snob_ig::web::{Call, Told};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -69,12 +69,6 @@ pub(super) fn older(theirs: &str, ours: &str) -> bool {
 pub(super) enum ToOwner {
     /// The first message on every connection.
     Hello { build: String },
-    /// A request, to send as `session` from the account's browser.
-    Send {
-        id: u64,
-        session: Box<Session>,
-        request: PageRequest,
-    },
     /// An intent, to answer as `session` from the account's browser: the
     /// request it names built in the tab and sent, or read from the tab's
     /// document.
@@ -112,11 +106,6 @@ pub(super) enum FromOwner {
         #[serde(default)]
         others: usize,
     },
-    /// The answer to `Send`.
-    Answer {
-        id: u64,
-        answer: Result<PageResponse, PageError>,
-    },
     /// The answer to `Ask`.
     Told {
         id: u64,
@@ -138,10 +127,7 @@ impl FromOwner {
     /// The request this answers, if it answers one.
     pub(super) fn id(&self) -> Option<u64> {
         match self {
-            Self::Answer { id, .. }
-            | Self::Told { id, .. }
-            | Self::Cookies { id, .. }
-            | Self::Done { id } => Some(*id),
+            Self::Told { id, .. } | Self::Cookies { id, .. } | Self::Done { id } => Some(*id),
             Self::Welcome { .. } | Self::Heard { .. } => None,
         }
     }
@@ -152,7 +138,6 @@ impl FromOwner {
     pub(super) fn kind(&self) -> &'static str {
         match self {
             Self::Welcome { .. } => "welcome",
-            Self::Answer { .. } => "answer",
             Self::Told { .. } => "told",
             Self::Cookies { .. } => "cookies",
             Self::Done { .. } => "done",
@@ -243,7 +228,7 @@ pub(super) async fn read_body(
 mod tests {
     use super::*;
     use snob_core::session::SessionOrigin;
-    use snob_ig::client::page::Method;
+    use snob_ig::client::page::PageResponse;
 
     fn session() -> Session {
         Session::from_sessionid(
@@ -253,51 +238,6 @@ mod tests {
             SessionOrigin::Paste,
         )
         .expect("a valid session")
-    }
-
-    fn request() -> PageRequest {
-        PageRequest {
-            method: Method::Post,
-            url: "https://www.instagram.com/api/v1/x/".to_string(),
-            headers: vec![("x-ig-app-id".to_string(), "936619743392459".to_string())],
-            referrer: "https://www.instagram.com/".to_string(),
-            body: Some("a=1".to_string()),
-            navigate: false,
-            cap: 1024,
-            timeout_ms: 30_000,
-        }
-    }
-
-    #[tokio::test]
-    async fn a_request_arrives_as_it_was_sent() {
-        let sent = ToOwner::Send {
-            id: 7,
-            session: Box::new(session()),
-            request: request(),
-        };
-        let bytes = frame(&sent).unwrap();
-        assert_eq!(
-            bytes.len(),
-            bytes.capacity(),
-            "one allocation, the size of the frame"
-        );
-        let mut reader = &bytes[..];
-        let Some(ToOwner::Send {
-            id,
-            session: got,
-            request: asked,
-        }) = read::<ToOwner>(&mut reader).await.unwrap()
-        else {
-            panic!("not a request");
-        };
-        assert_eq!(id, 7);
-        assert_eq!(got.sessionid.expose(), "42%3Aabc%3A1");
-        assert_eq!(got.fingerprint(), session().fingerprint());
-        assert_eq!(asked.method, Method::Post);
-        assert_eq!(asked.body.as_deref(), Some("a=1"));
-        assert_eq!(asked.headers, request().headers);
-        // Nothing left over: one frame is one message.
-        assert!(read::<ToOwner>(&mut reader).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -315,8 +255,8 @@ mod tests {
 
     #[tokio::test]
     async fn every_answer_comes_back_as_itself() {
-        let answers: Vec<Result<PageResponse, PageError>> = vec![
-            Ok(PageResponse {
+        let answers: Vec<Result<Box<Told>, PageError>> = vec![
+            Ok(Box::new(Told::Answer(PageResponse {
                 status: 200,
                 headers: vec![("content-type".to_string(), "application/json".to_string())],
                 body: "{\"ok\":\"\u{e9}\u{1f600}\\u0000\"}".to_string(),
@@ -325,7 +265,7 @@ mod tests {
                 hops: 2,
                 too_large: false,
                 waited_ms: Some(840),
-            }),
+            }))),
             Err(PageError::Unreachable("dns".to_string())),
             Err(PageError::NoCsrfToken),
             Err(PageError::Browser("gone".to_string())),
@@ -333,15 +273,15 @@ mod tests {
                 url: Some("https://www.instagram.com/challenge/".to_string()),
             })),
         ];
-        for answer in answers {
-            let wanted = format!("{answer:?}");
-            let bytes = frame(&FromOwner::Answer { id: 1, answer }).unwrap();
-            let Some(FromOwner::Answer { answer, .. }) =
+        for told in answers {
+            let wanted = format!("{told:?}");
+            let bytes = frame(&FromOwner::Told { id: 1, told }).unwrap();
+            let Some(FromOwner::Told { told, .. }) =
                 read::<FromOwner>(&mut &bytes[..]).await.unwrap()
             else {
                 panic!("not an answer");
             };
-            assert_eq!(format!("{answer:?}"), wanted);
+            assert_eq!(format!("{told:?}"), wanted);
         }
     }
 
@@ -370,17 +310,26 @@ mod tests {
             call: Box::new(call.clone()),
         };
         let bytes = frame(&sent).unwrap();
+        assert_eq!(
+            bytes.len(),
+            bytes.capacity(),
+            "one allocation, the size of the frame"
+        );
+        let mut reader = &bytes[..];
         let Some(ToOwner::Ask {
             id,
             session: got,
             call: asked,
-        }) = read::<ToOwner>(&mut &bytes[..]).await.unwrap()
+        }) = read::<ToOwner>(&mut reader).await.unwrap()
         else {
             panic!("not an intent");
         };
         assert_eq!(id, 9);
+        assert_eq!(got.sessionid.expose(), "42%3Aabc%3A1");
         assert_eq!(got.fingerprint(), session().fingerprint());
         assert_eq!(*asked, call);
+        // Nothing left over: one frame is one message.
+        assert!(read::<ToOwner>(&mut reader).await.unwrap().is_none());
 
         let answer = PageResponse {
             status: 200,
@@ -445,19 +394,6 @@ mod tests {
         let mut bytes = (json.len() as u32).to_be_bytes().to_vec();
         bytes.extend_from_slice(json.as_bytes());
         bytes
-    }
-
-    #[tokio::test]
-    async fn only_the_two_methods_cross() {
-        let mut sent = serde_json::to_value(ToOwner::Send {
-            id: 1,
-            session: Box::new(session()),
-            request: request(),
-        })
-        .unwrap();
-        sent["request"]["method"] = "DELETE".into();
-        let bytes = framed(&sent.to_string());
-        assert!(read::<ToOwner>(&mut &bytes[..]).await.is_err());
     }
 
     /// What another build says still reads: a field added later is ignored by

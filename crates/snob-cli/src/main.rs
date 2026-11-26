@@ -39,7 +39,11 @@ async fn main() -> std::process::ExitCode {
     // Awaited in place, the future of `run` would be part of this function's
     // own, which a debug build copies from frame to frame on its way into
     // the runtime (`boxed`, below, has the numbers).
-    let code = match boxed(|| run(cli)).await {
+    let code = match boxed(|| {
+        snob_engine::host::with_notices(snob_cli::front::notices(), boxed(|| run(cli)))
+    })
+    .await
+    {
         Ok(code) => code,
         Err(e) => {
             snob_cli::report::print_error(&e, wording);
@@ -259,7 +263,10 @@ fn wiring(cli: &Cli) -> anyhow::Result<(AppPaths, bool, Option<String>)> {
 
 async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let (paths, no_keyring, keyring_namespace) = wiring(&cli)?;
-    snob_engine::app::wait_at_most(cli.max_wait);
+    snob_cli::front::set_open_config(snob_engine::app::OpenConfig {
+        max_wait: cli.max_wait,
+        spend_alone: cli.spend_alone,
+    });
     let sandboxed = keyring_namespace.is_some();
 
     // The updater: its own processes, `snob update`, and every other command
@@ -308,9 +315,6 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             | Command::Job(snob_cli::cli::JobCommand::Run(_))
             | Command::Updater(_)
     ));
-    if cli.spend_alone {
-        snob_engine::app::spend_alone();
-    }
     if cli.progress_json {
         snob_cli::progress::progress_json();
     }
@@ -482,7 +486,7 @@ async fn dispatch(
             &registry,
         )?;
         if let Some(found) = &found {
-            snob_engine::sentences::act_as(found.clone());
+            snob_cli::front::act_as(found.clone());
         }
         Ok::<_, anyhow::Error>(found.map(|found| paths.account(found.pk)))
     };
@@ -534,7 +538,7 @@ async fn dispatch(
                     &registry,
                 ) {
                     Ok(found) => {
-                        snob_engine::sentences::act_as(found.clone());
+                        snob_cli::front::act_as(found.clone());
                         Some(found)
                     }
                     Err(Unresolved::NoAccount | Unresolved::NoneChosen) => None,

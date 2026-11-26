@@ -26,7 +26,7 @@ pub async fn run(
 ) -> Result<ExitCode> {
     let store = account.as_ref().map(|paths| secrets.session_of(paths));
     // The account asked about, whether or not it has a session to report on.
-    let viewer = snob_engine::sentences::acting_as().map(|viewer| viewer.json());
+    let viewer = crate::front::acting_as().map(|viewer| viewer.json());
     // Where the session was found, which is where it is written back and
     // what is reported: on a machine with no keyring, `login` fell back to
     // the file, and this run's store would still say the keyring.
@@ -93,9 +93,12 @@ pub async fn run(
     } else if !args.offline {
         // Through `app::pacer_saying_a_line`, so Ctrl+C reaches the request
         // and a wait the budget imposes is announced.
+        let config = crate::front::open_config();
         let pacer = snob_engine::app::pacer_saying_a_line(
             paths,
             snob_engine::system::interrupt::install(),
+            config.max_wait,
+            crate::front::notices(),
         )?;
 
         // A cooldown means nothing is spent, and checking a session is a
@@ -110,7 +113,7 @@ pub async fn run(
         } else {
             // Under `--spend-alone`, as every command that sends is: this one
             // builds no `App` to take it.
-            let _alone = snob_engine::app::hold_alone(paths)?;
+            let _alone = snob_engine::app::hold_alone(paths, config.spend_alone)?;
             let client = IgClient::new(session.clone(), pacer)?;
             match client.whoami().await {
                 Ok(identity) => {

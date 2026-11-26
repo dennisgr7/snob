@@ -315,11 +315,17 @@ async fn read_others(
             continue;
         };
         let account = paths.account(pk);
-        let opened = App::open(&secrets.session_of(&account), &account, || {
-            crate::front::front(with_progress)
-        });
+        let opened = App::open_with(
+            &secrets.session_of(&account),
+            &account,
+            || crate::front::front(with_progress),
+            crate::front::open_config(),
+        );
         let mut app = match opened {
-            Ok(Some(app)) => app,
+            Ok(Some(app)) => {
+                crate::front::act_as(app.viewer().clone());
+                app
+            }
             Ok(None) => {
                 fold(
                     &mut summary,

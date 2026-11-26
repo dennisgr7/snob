@@ -2,14 +2,55 @@
 //! the terminal, its notices on standard error, and its terminal put back
 //! before a forced exit.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use snob_core::model::ListKind;
+use snob_engine::app::{OpenConfig, Viewer};
 use snob_engine::host::{self, Front, Wait};
 use snob_ig::pager::Event;
 
 use crate::progress::Progress;
+
+static OPEN_CONFIG: RwLock<Option<OpenConfig>> = RwLock::new(None);
+static ACTING_AS: RwLock<Option<Viewer>> = RwLock::new(None);
+
+/// Records the `--max-wait` and `--spend-alone` flags for this CLI process.
+pub fn set_open_config(config: OpenConfig) {
+    *OPEN_CONFIG.write().unwrap_or_else(PoisonError::into_inner) = Some(config);
+}
+
+/// The `--max-wait` and `--spend-alone` flags recorded for this CLI process.
+pub fn open_config() -> OpenConfig {
+    OPEN_CONFIG
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .unwrap_or_default()
+}
+
+/// Records the account this CLI run acts as.
+pub fn act_as(viewer: Viewer) {
+    set_acting_as(Some(viewer));
+}
+
+/// Records the account this CLI run acts as, or that it acts as none.
+pub fn set_acting_as(viewer: Option<Viewer>) {
+    *ACTING_AS.write().unwrap_or_else(PoisonError::into_inner) = viewer;
+}
+
+/// The account this CLI run acts as, once one has been resolved.
+pub fn acting_as() -> Option<Viewer> {
+    ACTING_AS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// The CLI's notice sink, writing to standard error.
+pub fn notices() -> Arc<dyn host::Notices> {
+    Arc::new(Lines)
+}
 
 /// A run's front: the bars (`with_progress` says whether they draw), and a
 /// question on the terminal with the bars out of its way.
@@ -20,6 +61,7 @@ pub fn front(with_progress: bool) -> Front {
             progress: Arc::clone(&progress),
         }),
         progress,
+        notices: notices(),
         // One run a process: Ctrl+C stops it.
         cancel: None,
     }
@@ -27,7 +69,7 @@ pub fn front(with_progress: bool) -> Front {
 
 /// Hands the engine this process's notices and its terminal's restoring.
 pub fn install() {
-    host::tell_notices_to(Box::new(Lines));
+    host::tell_notices_to(notices());
     snob_engine::system::interrupt::before_a_forced_exit(crate::ui::restore_terminal);
 }
 
@@ -87,5 +129,36 @@ impl host::Notices for Lines {
     }
     fn warn(&self, line: &str) {
         crate::ui::warn(line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_front_stores_config_and_viewer_without_touching_engine_globals() {
+        let _front = front(false);
+        set_open_config(OpenConfig {
+            max_wait: Some(Duration::from_secs(45)),
+            spend_alone: true,
+        });
+        assert_eq!(
+            open_config(),
+            OpenConfig {
+                max_wait: Some(Duration::from_secs(45)),
+                spend_alone: true,
+            }
+        );
+
+        let viewer = Viewer {
+            pk: snob_core::Pk::new(7),
+            username: Some("alice".into()),
+        };
+        act_as(viewer.clone());
+        assert_eq!(acting_as().as_ref().map(|v| v.pk), Some(viewer.pk));
+        set_acting_as(None);
+        assert!(acting_as().is_none());
+        set_open_config(OpenConfig::default());
     }
 }

@@ -26,7 +26,7 @@ use snob_ig::shortcode::{MediaPk, Opens, Shortcode};
 
 use crate::app::App;
 use crate::exit::{ExitCode, ExitError};
-use crate::follow::RememberedIds;
+use crate::follow::{RememberedIds, refuse_no_csrf, write_gate};
 
 /// A like, or its undo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,7 +51,7 @@ impl Verb {
 }
 
 /// What a like refused in a cooldown says it did not do.
-pub const NOTHING_SENT: &str = "nothing can be sent";
+pub const NOTHING_SENT: &str = crate::follow::NOTHING_SENT;
 
 /// The code of the reel `typed` names: a reel's link (`/reel/<code>/`,
 /// `/reels/<code>/`, with or without the site) or the bare code. **A post's
@@ -110,21 +110,13 @@ pub async fn run(app: &mut App, verb: Verb, typed: &str, confirmed: bool) -> Res
 /// and no yes given. The reel's code when nothing does.
 pub fn refuse_ahead(app: &App, verb: Verb, typed: &str, confirmed: bool) -> Result<String> {
     let code = reel_code(typed).map_err(not_a_reel)?;
-    if !app.client().can_write() {
-        return Err(cannot_write(verb));
-    }
-    if !app.client().has_page() {
-        return Err(no_browser(verb));
-    }
-    if let Some(held) = app.held()? {
-        return Err(crate::sentences::refuse_held(&held, NOTHING_SENT));
-    }
-    if !confirmed && !app.can_ask() {
-        return Err(crate::sentences::refuse_unattended(
-            format!("nothing was {}d: it needs confirmation", verb.present()),
-            "Pass -y to confirm in advance.".to_string(),
-        ));
-    }
+    write_gate(
+        app,
+        verb.present(),
+        Some(&|| no_browser(verb)),
+        Some(&format!("{}d", verb.present())),
+        confirmed,
+    )?;
     Ok(code)
 }
 
@@ -228,18 +220,7 @@ pub fn question(verb: Verb, code: &str) -> String {
 
 /// The refusal of a session that has no CSRF token to like with.
 pub fn cannot_write(verb: Verb) -> anyhow::Error {
-    ExitError::new(
-        ExitCode::NoSession,
-        format!(
-            "this session can read but not {}: it has no CSRF token",
-            verb.present()
-        ),
-    )
-    .with_hint(
-        "run \"snob login --browser\", which captures it, or \
-         \"snob login --paste --csrftoken <token>\"",
-    )
-    .into()
+    refuse_no_csrf(verb.present())
 }
 
 /// The refusal of a like without a browser: it goes from the reels tab
@@ -446,12 +427,7 @@ pub async fn send(
     } else {
         Verb::Unlike
     };
-    if !app.client().can_write() {
-        return Err(cannot_write(verb));
-    }
-    if let Some(held) = app.held()? {
-        return Err(crate::sentences::refuse_held(&held, NOTHING_SENT));
-    }
+    write_gate(app, verb.present(), None, None, true)?;
     let client = app.client_shared();
     let ids = Known::of(&RememberedIds { db: app.db() });
     let (said, hears) = tokio::sync::oneshot::channel();

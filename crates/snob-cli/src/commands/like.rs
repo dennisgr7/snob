@@ -50,7 +50,7 @@ pub async fn run(
 
     let reel = like::reel_by_link(&app, &code).await?;
     let done = like::write(&mut app, verb, reel, args.consent.yes).await?;
-    tell(&args, verb, &done)?;
+    tell(&args, verb, app.viewer(), &done)?;
     if done.outcome == Outcome::Declined {
         return Ok(ExitCode::Interrupted);
     }
@@ -92,7 +92,7 @@ fn check_ahead(
     // bucket on top, so the page's wait is the run's.
     let owed = budget.next_request_at().get().saturating_sub(now.get());
     let wait = std::time::Duration::from_millis(u64::try_from(owed).unwrap_or(0));
-    if let Some(limit) = snob_engine::app::max_wait()
+    if let Some(limit) = crate::front::open_config().max_wait
         && wait > limit
     {
         return Err(snob_ig::error::IgError::WaitTooLong { wait, limit }.into());
@@ -103,9 +103,9 @@ fn check_ahead(
 
 /// Says how the run ended, as a sentence on standard error or, with
 /// `--json`, as one object on standard output.
-fn tell(args: &LikeArgs, verb: Verb, done: &Done) -> Result<()> {
+fn tell(args: &LikeArgs, verb: Verb, viewer: &snob_engine::app::Viewer, done: &Done) -> Result<()> {
     if args.output.json {
-        let viewer = snob_engine::sentences::acting_as().map(|viewer| viewer.json());
+        let viewer = Some(viewer.json());
         ui::say!(
             "{}",
             serde_json::to_string_pretty(&as_json(verb, done, viewer))?
