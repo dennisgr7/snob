@@ -7573,6 +7573,85 @@ async fn an_agent_saves_a_highlights_items_by_their_ids() {
     assert_eq!(std::fs::read_dir(&into).unwrap().count(), 1);
 }
 
+/// A save in which one file of two fails is a failure, as the command line's
+/// `-d --json` is, and still says what was saved, what failed and why, and
+/// what was left: a post's, the stories' and a highlight's alike.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agents_save_with_a_file_that_failed_keeps_its_document() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    Mock::given(method("GET"))
+        .and(url_path("/clip.mp4"))
+        .respond_with(ResponseTemplate::new(403))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    with_downloadable_highlights(&instagram).await;
+    with_a_post(&instagram).await;
+    with_downloadable_stories(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let into = tmp.path().join("for the agent");
+    std::fs::create_dir(&into).unwrap();
+    let mut client = McpClient::start(
+        tmp.path(),
+        &instagram,
+        &["--downloads-dir", into.to_str().unwrap()],
+    )
+    .await;
+
+    for (tool, arguments, photo) in [
+        (
+            "snob_post_download",
+            serde_json::json!({ "link": POST_CODE }),
+            format!("me-{POST_CODE}-1.jpg"),
+        ),
+        (
+            "snob_stories_download",
+            serde_json::json!({}),
+            "me-story-1.jpg".to_string(),
+        ),
+        (
+            "snob_highlights_download",
+            serde_json::json!({ "account": "me", "highlight": 1 }),
+            "me-highlight-1.jpg".to_string(),
+        ),
+    ] {
+        let told = client.call(tool, arguments).await;
+        assert_eq!(told["isError"], true, "{tool}: {told}");
+        let error = &told["structuredContent"]["error"];
+        assert_eq!(error["code"], "error", "{tool}: {told}");
+        assert_eq!(
+            error["message"], "1 of 2 files could not be downloaded",
+            "{tool}: {told}"
+        );
+        let partial = &error["partial"];
+        assert_eq!(
+            partial["saved"].as_array().map(Vec::len),
+            Some(1),
+            "{tool}: {told}"
+        );
+        assert_eq!(
+            partial["saved"][0]["file"],
+            photo.as_str(),
+            "{tool}: {told}"
+        );
+        assert_eq!(
+            partial["failed"].as_array().map(Vec::len),
+            Some(1),
+            "{tool}: {told}"
+        );
+        assert_eq!(partial["failed"][0]["item"], 2, "{tool}: {told}");
+        assert!(partial["failed"][0]["why"].is_string(), "{tool}: {told}");
+        assert_eq!(partial["left"], serde_json::json!([]), "{tool}: {told}");
+        assert!(into.join(&photo).is_file(), "{tool}");
+        assert!(
+            !told.to_string().contains(&instagram.uri()),
+            "{tool}: {told}"
+        );
+    }
+}
+
 /// A profile picture comes back as an image, from every server, and is saved
 /// only by one given a directory, once.
 #[cfg(feature = "mcp")]

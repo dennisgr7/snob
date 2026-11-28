@@ -1570,14 +1570,7 @@ async fn answered(
                 mcp_bounds(),
             )
             .await?;
-            if failed > 0 {
-                return Err(ExitError::new(
-                    ExitCode::Error,
-                    format!("{failed} of {total} files could not be downloaded"),
-                )
-                .into());
-            }
-            Ok(answer::json_object(document))
+            Ok(told_saved(document, failed, total))
         }
         ContentCall::Stories { target, pictures } => {
             let app = env.open_online(acting_account, max_wait, &front)?;
@@ -1651,16 +1644,9 @@ async fn answered(
             let (told, failed) =
                 media::save_telling(app.client(), files, Path::new(&directory), mcp_bounds())
                     .await?;
-            if failed > 0 {
-                return Err(ExitError::new(
-                    ExitCode::Error,
-                    format!("{failed} of {total} files could not be downloaded"),
-                )
-                .into());
-            }
             let mut document = Map::from_iter([("username".to_string(), stories.username.into())]);
             document.extend(told);
-            Ok(answer::json_object(Value::Object(document)))
+            Ok(told_saved(Value::Object(document), failed, total))
         }
         ContentCall::Highlights {
             target,
@@ -1760,13 +1746,6 @@ async fn answered(
             let (told, failed) =
                 media::save_telling(app.client(), files, Path::new(&directory), mcp_bounds())
                     .await?;
-            if failed > 0 {
-                return Err(ExitError::new(
-                    ExitCode::Error,
-                    format!("{failed} of {total} files could not be downloaded"),
-                )
-                .into());
-            }
             let mut document = Map::from_iter([
                 ("username".to_string(), tray.username.into()),
                 (
@@ -1775,7 +1754,7 @@ async fn answered(
                 ),
             ]);
             document.extend(told);
-            Ok(answer::json_object(Value::Object(document)))
+            Ok(told_saved(Value::Object(document), failed, total))
         }
     }
 }
@@ -1826,6 +1805,22 @@ fn check_canceled(app: &App) -> Result<()> {
         return Err(IgError::Canceled.into());
     }
     Ok(())
+}
+
+/// What a save answers: its document, or, when any of its `total` files
+/// failed, the failure with the document as its `partial`, as the command
+/// line prints the document and then fails: what was saved, what failed and
+/// why, and what was left are kept either way.
+fn told_saved(document: Value, failed: usize, total: usize) -> Answer {
+    if failed == 0 {
+        return answer::json_object(document);
+    }
+    let error = ExitError::new(
+        ExitCode::Error,
+        format!("{failed} of {total} files could not be downloaded"),
+    )
+    .into();
+    answer::from_error(&error, &[], Some(document))
 }
 
 fn mcp_bounds() -> media::Bounds {
