@@ -137,6 +137,16 @@ impl ServerEnv {
         }
     }
 
+    /// Writes back what the browsers kept current for the accounts a call
+    /// sent as, with every browser and the link to their owner left as they
+    /// are: **a server runs for days, or is killed**, and would otherwise
+    /// store what they rotated only when it leaves ([`Self::shutdown`]).
+    pub async fn write_back(&self) {
+        if self.owner_ready.initialized() {
+            owner::write_back(&self.secrets, &self.paths).await;
+        }
+    }
+
     /// Resolves the account named by `acting_account` (already combining
     /// `as_account` and server `pinned`), or the active one, returning
     /// `sentences::no_session` when none is registered.

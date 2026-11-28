@@ -1026,6 +1026,69 @@ async fn a_session_the_browser_rotated_survives_losing_the_profile() {
     );
 }
 
+/// The fake site's page, handing the browser a session rotated anew at each
+/// load: `42%3Arotated%3A<n>`, `n` counting the loads.
+#[cfg(feature = "mcp")]
+struct RotatesAtEachLoad(World, Arc<std::sync::atomic::AtomicUsize>);
+
+#[cfg(feature = "mcp")]
+impl wiremock::Respond for RotatesAtEachLoad {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let n = self.1.fetch_add(1, Ordering::SeqCst) + 1;
+        self.0.document_answer(request, "", true).append_header(
+            "Set-Cookie",
+            format!("sessionid=42%3Arotated%3A{n}; Path=/; Max-Age=31536000; HttpOnly"),
+        )
+    }
+}
+
+/// A server that runs for days stores what its browser kept current after
+/// each call that sent anything, not only when it leaves: the session the
+/// browser was handed during an agent's call is the stored one while the
+/// server still runs, and would be lost were it killed.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn a_server_stores_what_the_browser_rotated_while_it_runs() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(RotatesAtEachLoad(world.clone(), Arc::clone(&loads)))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+    let paths = AppPaths::rooted_at(tmp.path());
+    let stored = || {
+        snob_engine::runtime::secrets::SecretStore::new(paths.clone(), true)
+            .with_service("snob-ig-test-headless-rotated-while-it-runs")
+            .session_of(&paths.account(snob_core::Pk::new(42)))
+            .load()
+            .unwrap()
+            .expect("a session stored")
+            .sessionid
+            .expose()
+            .to_string()
+    };
+    let at_the_login = stored();
+    let loaded_before = loads.load(Ordering::SeqCst);
+
+    let mut agent = Agent::start(tmp.path(), &instagram, &[]).await;
+    let checked = agent.call("snob_whoami", serde_json::json!({})).await;
+    assert_eq!(checked["structuredContent"]["alive"], true, "{checked}");
+    let loaded = loads.load(Ordering::SeqCst);
+    assert!(loaded > loaded_before, "the call's browser loaded the site");
+
+    let now = stored();
+    assert_eq!(now, format!("42%3Arotated%3A{loaded}"), "while it runs");
+    assert_ne!(now, at_the_login);
+    drop(agent);
+}
+
 /// The site's page, running a script of the app's.
 fn page_running(world: &World, script: &str) -> ig::WorldPage {
     world.page(script)

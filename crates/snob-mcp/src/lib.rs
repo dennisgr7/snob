@@ -817,6 +817,7 @@ impl ServerHandler for Server {
                 let writes = self.writes;
                 let any_account = self.any_account;
                 let max_wait = self.waits.call;
+                let sends = plan.spends != tools::Spends::Nothing;
                 let confirmed_owned = confirmed.map(|c| tools::OwnedConfirmed {
                     via: c.via,
                     client: c.client.map(str::to_string),
@@ -841,7 +842,7 @@ impl ServerHandler for Server {
                         let confirmed_ref = confirmed_owned
                             .as_ref()
                             .map(tools::OwnedConfirmed::as_borrowed);
-                        tools::execute_inline(
+                        let told = tools::execute_inline(
                             action,
                             &env,
                             acting_owned.as_deref(),
@@ -850,7 +851,13 @@ impl ServerHandler for Server {
                             &work_front,
                             max_wait,
                         )
-                        .await
+                        .await;
+                        // What the call's requests rotated is stored now,
+                        // not only when the server leaves.
+                        if sends {
+                            env.write_back().await;
+                        }
+                        told
                     }),
                 )
                 .await;

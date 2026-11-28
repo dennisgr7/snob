@@ -152,6 +152,21 @@ pub async fn finish(secrets: &SecretStore, paths: &AppPaths) {
     crate::browser::headless::write_back::keep(secrets, paths, held);
 }
 
+/// Writes back what each browser this process sent as an account through
+/// holds, **leaving the link and the browsers as they are**: for a program
+/// that runs the engine for days (a server, the app), which reaches
+/// [`finish`] only when it leaves, and never when it is killed. Only the
+/// accounts sent as since the last write-back are asked, and a request
+/// another call has in flight on a browser is waited for, never cut.
+pub async fn write_back(secrets: &SecretStore, paths: &AppPaths) {
+    let mut held = match REMOTE.get() {
+        Some(remote) => remote.kept().await,
+        None => Vec::new(),
+    };
+    held.extend(crate::browser::headless::jars_own().await);
+    crate::browser::headless::write_back::keep(secrets, paths, held);
+}
+
 /// Closes the account's browser, or every one, and waits for it to close:
 /// before something removes or replaces the profiles they are on, or when a
 /// browser holds a session that is not to be sent again.
@@ -447,32 +462,34 @@ impl Remote {
         } else {
             used
         };
-        let mut held = Vec::new();
-        for (pk, handed) in used {
-            let asked = handed.clone();
-            match link
-                .call(
-                    |id| wire::ToOwner::Cookies {
-                        id,
-                        pk,
-                        handed: asked,
-                    },
-                    LEAVING,
-                )
-                .await
-            {
-                Ok(wire::FromOwner::Cookies {
-                    cookies: Some(cookies),
-                    ..
-                }) => held.push(Rotated::new(pk, handed, cookies)),
-                Ok(_) => {}
-                Err(e) => tracing::debug!(error = %e, "could not read the browser's cookies"),
-            }
-        }
+        let held = cookies_of(&link, used).await;
         if let Err(e) = link.call(|id| wire::ToOwner::Leave { id }, LEAVING).await {
             tracing::debug!(error = %e, "the owner of the browsers did not see this command leave");
         }
         held
+    }
+
+    /// What each browser this command sent through holds, for the accounts
+    /// sent as since it last asked ([`write_back`]), the link kept open for
+    /// the requests still to come.
+    async fn kept(&self) -> Vec<Rotated> {
+        let used: Vec<(Pk, String)> = lock(&self.used).drain().collect();
+        if used.is_empty() {
+            return Vec::new();
+        }
+        // Not held while the owner answers: another call's request on the
+        // link must not wait for this.
+        let link = self
+            .link
+            .lock()
+            .await
+            .as_ref()
+            .filter(|link| link.alive())
+            .map(Arc::clone);
+        match link {
+            Some(link) => cookies_of(&link, used).await,
+            None => Vec::new(),
+        }
     }
 
     /// What was heard for the account, by the owner or by this process's own
@@ -500,6 +517,34 @@ impl Remote {
         }
         Some(heard)
     }
+}
+
+/// What the owner's browser holds for each account of `used`, as the session
+/// handed to it, for [`write_back::keep`].
+async fn cookies_of(link: &Link, used: Vec<(Pk, String)>) -> Vec<Rotated> {
+    let mut held = Vec::new();
+    for (pk, handed) in used {
+        let asked = handed.clone();
+        match link
+            .call(
+                |id| wire::ToOwner::Cookies {
+                    id,
+                    pk,
+                    handed: asked,
+                },
+                LEAVING,
+            )
+            .await
+        {
+            Ok(wire::FromOwner::Cookies {
+                cookies: Some(cookies),
+                ..
+            }) => held.push(Rotated::new(pk, handed, cookies)),
+            Ok(_) => {}
+            Err(e) => tracing::debug!(error = %e, "could not read the browser's cookies"),
+        }
+    }
+    held
 }
 
 /// The page one client sends from: the owner, as the session the client was
@@ -913,6 +958,64 @@ mod tests {
             remote.heard.lock().unwrap().is_empty(),
             "and it is let go of"
         );
+    }
+
+    /// A program that runs for days writes back what the browsers hold
+    /// without leaving: the accounts sent as since it last did are asked,
+    /// once, and the link to the owner stays open for the calls still to
+    /// come, the owner serving it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_write_back_while_running_keeps_the_link_and_asks_each_account_once() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(root.path());
+        let owner = tokio::spawn({
+            let paths = paths.clone();
+            async move { server::run(&paths, Linger::for_a_sandbox(), wire::build()).await }
+        });
+        let deadline = tokio::time::Instant::now() + REACH;
+        // So the owner, which leaves with its last command, stays.
+        let keeper = loop {
+            match Link::open(&paths, None, Arc::default()).await {
+                Ok(link) => break link,
+                Err(e) if tokio::time::Instant::now() >= deadline => panic!("{e:#}"),
+                Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
+            }
+        };
+
+        // `--list` would be this test binary, listing its tests and gone,
+        // were the running owner not found.
+        let start = vec![OsString::from("--list")];
+        let remote = Remote::new(paths.clone(), Some(start.clone()));
+        let link = remote.link(&start).await.unwrap();
+        remote
+            .used
+            .lock()
+            .unwrap()
+            .insert(Pk::new(42), "handed".to_string());
+
+        // The owner has no browser for it, so nothing to write.
+        assert!(remote.kept().await.is_empty());
+        assert!(remote.used.lock().unwrap().is_empty(), "asked once");
+        assert!(link.alive(), "the link is left open");
+        let still = remote.link(&start).await.unwrap();
+        assert!(Arc::ptr_eq(&link, &still), "and is the one handed out");
+        assert!(!owner.is_finished(), "the owner still serves it");
+        assert!(matches!(
+            still
+                .call(|id| wire::ToOwner::Release { id, pk: None }, LEAVING)
+                .await
+                .unwrap(),
+            wire::FromOwner::Done { .. }
+        ));
+
+        drop((link, still));
+        assert!(remote.leave().await.is_empty());
+        drop(keeper);
+        tokio::time::timeout(Duration::from_secs(10), owner)
+            .await
+            .expect("the owner leaves with its last command")
+            .unwrap()
+            .unwrap();
     }
 
     /// Says why a test that needs a browser does not run, or fails it where

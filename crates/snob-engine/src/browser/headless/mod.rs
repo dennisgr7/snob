@@ -221,6 +221,15 @@ pub(crate) async fn close_own() -> Vec<write_back::Rotated> {
     }
 }
 
+/// What each browser this process runs itself holds, as [`close_own`] hands
+/// it back, **with every browser left open** (`owner::write_back`).
+pub(crate) async fn jars_own() -> Vec<write_back::Rotated> {
+    match HEADLESS.get() {
+        Some(headless) => headless.jars().await,
+        None => Vec::new(),
+    }
+}
+
 /// The browsers, each started on first use.
 pub(crate) struct Headless {
     paths: AppPaths,
@@ -452,6 +461,21 @@ impl Headless {
                 held.push(rotated);
             }
             account.close(&mut slot).await;
+        }
+        held
+    }
+
+    /// What every open browser holds, each left open, after the request in
+    /// flight on it.
+    async fn jars(&self) -> Vec<write_back::Rotated> {
+        let mut held = Vec::new();
+        for (pk, account) in self.every_account() {
+            let slot = account.live.lock().await;
+            if let Some(live) = slot.as_ref()
+                && let Some(rotated) = live.jar(pk).await
+            {
+                held.push(rotated);
+            }
         }
         held
     }
