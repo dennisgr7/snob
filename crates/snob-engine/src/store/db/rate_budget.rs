@@ -117,7 +117,7 @@ const MAX_COOLDOWN_MS: i64 = 24 * 3600 * 1000;
 /// cannot lock anyone out.
 const IGNORE_COOLDOWN_ENV: &str = "SNOB_IGNORE_COOLDOWN";
 
-fn ignoring_cooldowns() -> bool {
+pub(crate) fn ignoring_cooldowns() -> bool {
     std::env::var(IGNORE_COOLDOWN_ENV).is_ok_and(|value| is_affirmative(&value))
 }
 

@@ -26,10 +26,10 @@ pub struct EngineConfig {
     pub secrets: SecretStore,
     /// What every Instagram client trusts; the platform's roots by default.
     pub trust: Trust,
-    /// The binary the engine starts for its own processes, with the globals each
-    /// takes first: the browsers' owner (`__browser-owner`), a scan's job
-    /// (`__job start`), its supervisor (`__job run`), an automation's run
-    /// (`watch once --automation`), the update fetch (`__update fetch`).
+    /// The binary the engine starts for its own processes: the browsers'
+    /// owner (`__browser-owner`), a scan's job (`__job start`), its
+    /// supervisor (`__job run`), an automation's run (`watch once
+    /// --automation`), the update fetch (`__update fetch`).
     pub helper: Option<Helper>,
     pub transport: Transport,
     pub layout: Layout,
@@ -64,19 +64,35 @@ impl EngineConfig {
 }
 
 /// The binary the engine starts for its own processes, and the flags each
-/// takes ahead of its command.
+/// takes ahead of its command. **Two sets**, as each front has them today:
+/// a job, a supervisor or an automation's run is started with `globals`
+/// (`exe::start_with`) and adds its own flags after them, while the owner
+/// of the browsers is started with `owner_globals` alone. The command line
+/// sets no `globals` (its lines carry its flags already) and starts the
+/// owner with its sandbox root and `--verbose`; the MCP server's `globals`
+/// are its settings without `--account` and `--max-wait`, and its owner's
+/// the sandbox root and `--verbose`; the app gives both its sandbox's
+/// flags.
 #[derive(Clone, Debug)]
 pub struct Helper {
     pub program: PathBuf,
+    /// Ahead of every line the engine starts but the owner's. Empty sets
+    /// nothing.
     pub globals: Vec<OsString>,
+    /// Ahead of `__browser-owner`.
+    pub owner_globals: Vec<OsString>,
 }
 
 impl Helper {
     /// The running binary, which has the hidden commands itself.
-    pub fn this_binary(globals: Vec<OsString>) -> std::io::Result<Self> {
+    pub fn this_binary(
+        globals: Vec<OsString>,
+        owner_globals: Vec<OsString>,
+    ) -> std::io::Result<Self> {
         Ok(Self {
             program: std::env::current_exe()?,
             globals,
+            owner_globals,
         })
     }
 }
@@ -124,6 +140,18 @@ pub enum Who {
     /// By username or id, as typed; never widened to another.
     Named(String),
     Pk(Pk),
+}
+
+impl Who {
+    /// The account a front was told to act as: `name` when one was given,
+    /// else (absent, empty or blank, as `--account ""` is today) the active
+    /// one.
+    pub fn given(name: Option<&str>) -> Self {
+        match name.map(str::trim).filter(|name| !name.is_empty()) {
+            Some(name) => Self::Named(name.to_string()),
+            None => Self::Active,
+        }
+    }
 }
 
 /// What a use case does when its account is in a cooldown.
@@ -182,7 +210,9 @@ impl Engine {
         }
         if let Some(helper) = &helper {
             crate::platform::system::exe::start_as(helper.program.clone());
-            crate::platform::system::exe::start_with(helper.globals.clone());
+            if !helper.globals.is_empty() {
+                crate::platform::system::exe::start_with(helper.globals.clone());
+            }
         }
         crate::runtime::host::tell_notices_to(notices);
         // Before anything reads the layout, with no browser of an older
@@ -200,7 +230,7 @@ impl Engine {
         };
         match (transport, &helper) {
             (Transport::Owner, Some(helper)) => {
-                let mut start = helper.globals.clone();
+                let mut start = helper.owner_globals.clone();
                 start.push(crate::browser::owner::COMMAND.into());
                 crate::browser::owner::install(&paths, Some(start));
             }
@@ -209,7 +239,10 @@ impl Engine {
             }
             (Transport::PlainHttp | Transport::Nothing, _) => {}
         }
-        crate::browser::owner::attended(attended);
+        // A run that sends nothing has no browser to pace.
+        if transport != Transport::Nothing {
+            crate::browser::owner::attended(attended);
+        }
         Ok(Opened {
             engine: Self(Arc::new(Inner {
                 paths,
@@ -264,7 +297,8 @@ impl Engine {
 
     /// Which account `who` is, from files only: `None` when nobody is
     /// signed in here. A name or a pk not signed in here is
-    /// `no_such_account`, never another account.
+    /// `no_such_account`, never another account, and so is an empty name
+    /// ([`Who::given`] reads one as the active account).
     pub fn resolve(&self, who: &Who) -> Result<Option<Viewer>, Failure> {
         let registry = Registry::load(self.paths()).map_err(anyhow::Error::from)?;
         let found = match who {
@@ -333,9 +367,10 @@ impl Account {
     }
 
     /// The account opened for a run, on the engine's secrets and limits.
-    /// Under [`WhenHeld::Refuse`] a cooldown is refused **before the account
-    /// is opened**, so no browser starts. A front with no cancel of its own
-    /// is stopped by the engine's root.
+    /// Under [`WhenHeld::Refuse`] a missing session and then a cooldown are
+    /// refused **before the account is opened**, so no browser starts
+    /// (`gate`). A front with no cancel of its own is stopped by the
+    /// engine's root.
     pub fn begin(&self, front: Front, held: WhenHeld) -> Result<App, Failure> {
         self.begin_with(front, held, self.engine.limits())
     }
@@ -346,13 +381,7 @@ impl Account {
         held: WhenHeld,
         config: OpenConfig,
     ) -> Result<App, Failure> {
-        if held == WhenHeld::Refuse
-            && let Some(held) = self.held()?
-        {
-            return Err(
-                crate::runtime::sentences::refuse_held(&held, "nothing can be sent").into(),
-            );
-        }
+        self.gate(held, crate::store::db::rate_budget::ignoring_cooldowns())?;
         if front.cancel.is_none() {
             front.cancel = Some(self.engine.stop().child());
         }
@@ -360,7 +389,35 @@ impl Account {
         App::open_with(&secrets, &self.paths, move || front, config)?
             .ok_or_else(|| crate::runtime::sentences::no_session().into())
     }
+
+    /// What [`begin`](Self::begin) refuses under [`WhenHeld::Refuse`], from
+    /// files: no session stored here, or one signed out of, first (exit 3,
+    /// as `App::open_with` refuses them), then a cooldown in
+    /// [`REFUSED_IN_A_COOLDOWN`]'s words, **unless `SNOB_IGNORE_COOLDOWN`
+    /// is set** (`ignoring_cooldowns`), which the pacer's own check skips
+    /// the same way.
+    fn gate(&self, held: WhenHeld, ignoring_cooldowns: bool) -> Result<(), Failure> {
+        if held != WhenHeld::Refuse {
+            return Ok(());
+        }
+        let secrets = self.engine.secrets().session_of(&self.paths);
+        crate::runtime::mcp_acts::session_ahead(&secrets, &self.paths)?;
+        if ignoring_cooldowns {
+            return Ok(());
+        }
+        match self.held()? {
+            Some(held) => {
+                Err(crate::runtime::sentences::refuse_held(&held, REFUSED_IN_A_COOLDOWN).into())
+            }
+            None => Ok(()),
+        }
+    }
 }
+
+/// What [`Account::begin`] says is not done in a cooldown: the words the
+/// command line's reads (`profile`, `pfp`, `stories`, `highlights`) say
+/// today.
+pub(crate) const REFUSED_IN_A_COOLDOWN: &str = "no request can be made";
 
 #[cfg(test)]
 mod tests {
@@ -416,6 +473,102 @@ mod tests {
         assert!(!engine.sends_from_a_browser());
         assert!(!engine.has_helper());
         let _ = secrets.session_of(&me).delete();
+    }
+
+    /// An engine on `tmp` with nothing installed, and account 42 signed in
+    /// there when `signed_in`.
+    fn engine_with_one_account(
+        tmp: &std::path::Path,
+        name: &str,
+        signed_in: bool,
+    ) -> (Engine, AccountPaths) {
+        use snob_core::session::{Session, SessionOrigin};
+        let paths = AppPaths::rooted_at(tmp);
+        paths.ensure_dirs().unwrap();
+        let secrets = SecretStore::new(paths.clone(), true).with_service(&format!(
+            "snob-ig-test-engine-{name}-{}",
+            std::process::id()
+        ));
+        let me = paths.account(Pk::new(42));
+        if signed_in {
+            let session =
+                Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste)
+                    .unwrap();
+            me.admit_session(session.created_at).unwrap();
+            secrets.session_of(&me).save(&session).unwrap();
+        }
+        let engine = Engine(Arc::new(Inner {
+            paths,
+            secrets,
+            helper: None,
+            transport: Transport::Nothing,
+            limits: OpenConfig::default(),
+            stop: CancelToken::default(),
+        }));
+        (engine, me)
+    }
+
+    fn me() -> Viewer {
+        Viewer {
+            pk: Pk::new(42),
+            username: Some("me".into()),
+        }
+    }
+
+    #[test]
+    fn a_cooldown_is_refused_ahead_unless_the_escape_hatch_is_set() {
+        use crate::runtime::exit::ExitCode;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, me_paths) = engine_with_one_account(tmp.path(), "hatch", true);
+        crate::runtime::budget::start_cooldown_for_test(
+            &me_paths,
+            "throttled",
+            std::time::Duration::from_secs(7_200),
+        )
+        .unwrap();
+        let account = engine.account_of(me());
+
+        let refused = account
+            .gate(WhenHeld::Refuse, false)
+            .expect_err("a cooldown refuses");
+        assert_eq!(refused.kind(), ExitCode::RateLimited);
+        assert!(
+            refused.to_string().ends_with(REFUSED_IN_A_COOLDOWN),
+            "{refused}"
+        );
+        account
+            .gate(WhenHeld::Refuse, true)
+            .expect("SNOB_IGNORE_COOLDOWN lets it through, as the pacer does");
+        account.gate(WhenHeld::Serve, false).unwrap();
+        account.gate(WhenHeld::Answer, false).unwrap();
+        let _ = engine.secrets().session_of(&me_paths).delete();
+    }
+
+    #[test]
+    fn no_session_is_said_before_a_cooldown() {
+        use crate::runtime::exit::ExitCode;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, me_paths) = engine_with_one_account(tmp.path(), "no-session", false);
+        crate::runtime::budget::start_cooldown_for_test(
+            &me_paths,
+            "throttled",
+            std::time::Duration::from_secs(7_200),
+        )
+        .unwrap();
+
+        let refused = engine
+            .account_of(me())
+            .gate(WhenHeld::Refuse, false)
+            .expect_err("nobody is signed in");
+        assert_eq!(refused.kind(), ExitCode::NoSession, "{refused}");
+    }
+
+    #[test]
+    fn an_empty_or_blank_name_is_the_active_account() {
+        assert_eq!(Who::given(None), Who::Active);
+        assert_eq!(Who::given(Some("")), Who::Active);
+        assert_eq!(Who::given(Some("  ")), Who::Active);
+        assert_eq!(Who::given(Some(" me ")), Who::Named("me".into()));
     }
 
     #[tokio::test]
