@@ -169,11 +169,13 @@ pub trait Reels: Send + Sync + 'static {
     /// Reports one play start for `id` (once per time it became current).
     fn played(&self, id: ReelId, start: PlayStart) -> Answer<Result<(), ReelsError>>;
 
-    /// Sends one like or unlike for `id` on a task of its own (leaving the
-    /// screen does not abandon an in-flight like). **`wanted` is what the
-    /// app's heart asks for** (`HeartState`, which keeps one in flight and
-    /// coalesces presses): it is sent as asked, and nothing is coalesced
-    /// here.
+    /// Asks for `id` liked or not (`wanted`), sent on a task of its own
+    /// (leaving the screen does not abandon an in-flight like), and answers
+    /// with what Instagram said. **At most one like of a reel is in flight,
+    /// whoever asks** (`like::Heart`): asked while one is, it is sent once
+    /// that one answers, only if it still differs from what Instagram said,
+    /// and answered with what they came to. Asked for what Instagram already
+    /// says, nothing is sent.
     fn like(&self, id: ReelId, wanted: bool) -> Answer<Result<Liked, ReelsError>>;
 
     /// Opens the first page of comments for `id`.

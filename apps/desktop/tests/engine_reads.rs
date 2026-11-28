@@ -1413,14 +1413,17 @@ fn reels_backend_likes_reads_comments_replies_and_saves_without_overwriting() {
     reels.leave();
 }
 
-/// The app's heart is the one that coalesces presses (`HeartState`): every
-/// like it asks for goes to Instagram and comes back as Instagram's answer,
-/// one asked while another is in flight too, and the heart is never left
-/// waiting on a like that was never sent.
+/// **At most one like of a reel is in flight, whoever asks**: a like asked
+/// while another is in flight is not sent beside it, but once it answers,
+/// and only if it still differs from what Instagram said; every call is
+/// answered with what Instagram said, one asked for what Instagram already
+/// says with nothing sent, and the heart is never left waiting on a like
+/// that was never sent.
 #[test]
-fn every_like_the_apps_heart_asks_for_is_sent_and_answered_by_instagram() {
+fn a_reel_has_at_most_one_like_in_flight_and_every_answer_is_instagram_s() {
     use snob_desktop::backend::reels::Liked;
     use snob_fake_ig::clips::reel_pk;
+    use std::time::{Duration, Instant};
 
     let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("reels-one-heart") else {
         return;
@@ -1435,28 +1438,55 @@ fn every_like_the_apps_heart_asks_for_is_sent_and_answered_by_instagram() {
         .blocking_recv()
         .unwrap()
         .expect("make_current 1");
-    let before = fake().world.likes().len();
-
-    fake()
-        .world
-        .hold_likes(Some(std::time::Duration::from_millis(500)));
-    let liking = reels.like(id, true);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while fake().world.likes().len() == before && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    fake().world.hold_likes(None);
-    let unliking = reels.like(id, false);
-
+    let sent = || fake().world.likes().len();
+    let before = sent();
+    // Held long enough for what is asked meanwhile to be looked at.
+    let held_in_flight = |count: usize| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while sent() < count && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(sent(), count, "the like went");
+    };
     let liked = |liked| Ok(Liked { id, liked });
-    assert_eq!(liking.blocking_recv().unwrap(), liked(true));
+
+    fake().world.hold_likes(Some(Duration::from_millis(1_500)));
+    let liking = reels.like(id, true);
+    held_in_flight(before + 1);
+    let unliking = reels.like(id, false);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(sent(), before + 1, "nothing beside the like in flight");
+    fake().world.hold_likes(None);
+    assert_eq!(liking.blocking_recv().unwrap(), liked(false));
     assert_eq!(unliking.blocking_recv().unwrap(), liked(false));
-    assert_eq!(fake().world.likes().len() - before, 2, "both went");
+    let likes = fake().world.likes();
+    assert_eq!(
+        likes.len() - before,
+        2,
+        "the undo went once the like answered"
+    );
+    assert!(likes[before].like && !likes[before + 1].like);
     assert!(!fake().world.is_liked(id.get()));
 
+    // Pressed away and back while one is in flight: nothing more is sent.
+    fake().world.hold_likes(Some(Duration::from_millis(1_500)));
+    let liking = reels.like(id, true);
+    held_in_flight(before + 3);
+    let unliking = reels.like(id, false);
+    let liking_again = reels.like(id, true);
+    std::thread::sleep(Duration::from_millis(300));
+    fake().world.hold_likes(None);
+    for answer in [liking, unliking, liking_again] {
+        assert_eq!(answer.blocking_recv().unwrap(), liked(true));
+    }
+    assert_eq!(sent(), before + 3, "as Instagram said: nothing more");
+    assert!(fake().world.is_liked(id.get()));
+
     assert_eq!(reels.like(id, true).blocking_recv().unwrap(), liked(true));
-    assert!(fake().world.is_liked(id.get()), "the heart was never stuck");
+    assert_eq!(sent(), before + 3, "already liked: nothing sent");
     assert_eq!(reels.like(id, false).blocking_recv().unwrap(), liked(false));
+    assert_eq!(sent(), before + 4, "the heart was never stuck");
+    assert!(!fake().world.is_liked(id.get()));
     reels.leave();
 }
 

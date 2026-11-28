@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use snob_core::{Epoch, Pk};
-use snob_engine::actions::writes::like::{self, Heart};
+use snob_engine::actions::writes::like::{self, Heart, Press};
 use snob_engine::platform::ffmpeg::play::{FrameRate, Source, When};
 use snob_engine::platform::ffmpeg::{self, Ffmpeg};
 use snob_engine::platform::log;
@@ -197,6 +197,19 @@ impl Drop for Visit {
     }
 }
 
+/// What the likes of a reel in flight came to, once none is.
+type Settled = tokio::sync::watch::Sender<Option<Result<bool, ReelsError>>>;
+
+/// A reel's heart (`like::Heart`), which keeps **at most one like of the
+/// reel in flight, whoever asks**: a like asked meanwhile is only what is
+/// wanted, sent once the one in flight is answered if it still differs
+/// from what Instagram said, and every call is answered with what Instagram
+/// said once none is in flight.
+struct Hearted {
+    heart: Heart,
+    settled: Arc<Settled>,
+}
+
 /// Engine-backed implementation of [`Reels`].
 #[derive(Clone)]
 pub(super) struct EngineReels {
@@ -204,6 +217,11 @@ pub(super) struct EngineReels {
     paths: AppPaths,
     secrets: SecretStore,
     visit: Arc<Mutex<Visit>>,
+    /// The hearts of the visit's reels, by the account liking and the
+    /// reel's media pk, and those of a visit before with a like still in
+    /// flight: **kept apart from the visit**, so leaving does not let a
+    /// second like of a reel go beside the first.
+    hearts: Arc<Mutex<HashMap<(Pk, u64), Hearted>>>,
     /// One fetcher per visit era, serialized across concurrent `prepare` and
     /// `keep_only` calls so a second fetch never drops the first's scratch files.
     fetcher: Arc<tokio::sync::Mutex<Option<(u64, fetch::Fetcher)>>>,
@@ -222,6 +240,7 @@ impl EngineReels {
             paths,
             secrets,
             visit: Arc::new(Mutex::new(Visit::new(scratch_dir))),
+            hearts: Arc::new(Mutex::new(HashMap::new())),
             fetcher: Arc::new(tokio::sync::Mutex::new(None)),
             sources: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(feature = "testing")]
@@ -233,6 +252,54 @@ impl EngineReels {
     pub(super) fn still_reels(mut self) -> Self {
         self.still_reels = true;
         self
+    }
+
+    /// Forgets the hearts of the visit left, but those with a like in
+    /// flight.
+    fn let_go_of_hearts(&self) {
+        lock(&self.hearts).retain(|_, hearted| hearted.heart.in_flight());
+    }
+
+    /// Sends `press`, then each like its answer leads to, as `viewer`, until
+    /// the reel's heart has none in flight, and says what they came to to
+    /// every call waiting on `settled`. **What comes back is Instagram's
+    /// answer, or why none came**: nothing is answered for a like not sent.
+    async fn send_likes(
+        &self,
+        id: ReelId,
+        viewer: Pk,
+        mut press: Press,
+        settled: &Settled,
+    ) -> Result<bool, ReelsError> {
+        let refused = |err: ReelsError| {
+            if let Some(hearted) = lock(&self.hearts).get_mut(&(viewer, id.get())) {
+                hearted.heart.refused();
+            }
+            err
+        };
+        // No visit cancel token: leaving the screen never abandons a like.
+        let came = match opened_as(&self.paths, &self.secrets, viewer, None, None) {
+            Ok((viewer, app)) => loop {
+                let said = match like::send(&app, press).await {
+                    Ok(answer) => match answer.await {
+                        Ok(said) => said,
+                        Err(_) => break Err(refused(ReelsError::Failed(String::new()))),
+                    },
+                    Err(err) => break Err(refused(from_anyhow(&self.paths, viewer, err))),
+                };
+                let next = lock(&self.hearts)
+                    .get_mut(&(viewer, id.get()))
+                    .and_then(|hearted| hearted.heart.answered(&said));
+                match (said, next) {
+                    (Ok(_), Some(next)) => press = next,
+                    (Ok(liked), None) => break Ok(liked),
+                    (Err(err), _) => break Err(from_anyhow(&self.paths, viewer, err)),
+                }
+            },
+            Err(err) => Err(refused(from_unread(err))),
+        };
+        settled.send_replace(Some(came.clone()));
+        came
     }
 
     fn snapshot(feed: &Feed) -> FeedUpdate {
@@ -376,6 +443,7 @@ impl Reels for EngineReels {
                 let mut v = lock(&this.visit);
                 v.reset();
                 lock(&this.sources).clear();
+                this.let_go_of_hearts();
                 let want = v.feed.start();
                 (v.era, v.cancel.clone(), want, v.scratch_dir.clone())
             };
@@ -666,49 +734,71 @@ impl Reels for EngineReels {
     }
 
     fn like(&self, id: ReelId, wanted: bool) -> Answer<Result<Liked, ReelsError>> {
+        /// What a press of the reel's heart leads to.
+        enum Then {
+            /// The like to send, nothing being in flight.
+            Send(Press, Arc<Settled>),
+            /// One is in flight: what it comes to answers this too.
+            Wait(tokio::sync::watch::Receiver<Option<Result<bool, ReelsError>>>),
+        }
+        let refused = |why| crate::backend::answered(Err(why));
+        // **Pressed here, before anything runs**, so presses count in the
+        // order they are asked for.
+        let (viewer, then) = {
+            let v = lock(&self.visit);
+            // As the account the feed was entered as, or nobody.
+            let Some(viewer) = v.viewer else {
+                return refused(ReelsError::NoSession);
+            };
+            let mut hearts = lock(&self.hearts);
+            let hearted = match hearts.entry((viewer, id.get())) {
+                std::collections::hash_map::Entry::Occupied(kept) => kept.into_mut(),
+                std::collections::hash_map::Entry::Vacant(none) => {
+                    let Some(reel) = v.feed.loaded().iter().find(|r| r.pk().get() == id.get())
+                    else {
+                        return refused(ReelsError::Failed(String::new()));
+                    };
+                    let Some(liked_reel) = reel.liked() else {
+                        return refused(ReelsError::Failed(log::failed(&anyhow!(
+                            "reel has no like seed"
+                        ))));
+                    };
+                    none.insert(Hearted {
+                        heart: Heart::new(liked_reel, reel.address(), reel.has_liked()),
+                        settled: Arc::new(Settled::new(None)),
+                    })
+                }
+            };
+            let in_flight = hearted.heart.in_flight();
+            let then = match hearted.heart.press(wanted) {
+                Some(press) => {
+                    hearted.settled = Arc::new(Settled::new(None));
+                    Then::Send(press, Arc::clone(&hearted.settled))
+                }
+                None if in_flight => Then::Wait(hearted.settled.subscribe()),
+                // Pressed for what Instagram last said of it, nothing is
+                // sent; a heart that knows nothing sends whatever is pressed.
+                None => {
+                    return match hearted.heart.said() {
+                        Some(liked) => crate::backend::answered(Ok(Liked { id, liked })),
+                        None => refused(ReelsError::Failed(String::new())),
+                    };
+                }
+            };
+            (viewer, then)
+        };
         let this = self.clone();
         self.runtime.run(move || async move {
-            // **The app's heart is the one that coalesces presses**
-            // (`state::reels`, `HeartState`), which keeps one in flight and
-            // sends the press its answer leads to: what it asks for is sent
-            // here once, as asked. The engine's heart only mints that like,
-            // starting from the other state.
-            let (viewer, press) = {
-                let v = lock(&this.visit);
-                let viewer = v.viewer.ok_or(ReelsError::NoSession)?;
-                let Some(reel) = v
-                    .feed
-                    .loaded()
-                    .iter()
-                    .find(|r| r.pk().get() == id.get())
-                    .cloned()
-                else {
-                    return Err(ReelsError::Failed(String::new()));
-                };
-                let Some(liked_reel) = reel.liked() else {
-                    return Err(ReelsError::Failed(log::failed(&anyhow!(
-                        "reel has no like seed"
-                    ))));
-                };
-                (
-                    viewer,
-                    Heart::new(liked_reel, reel.address(), Some(!wanted)).press(wanted),
-                )
+            let liked = match then {
+                Then::Send(press, settled) => this.send_likes(id, viewer, press, &settled).await?,
+                Then::Wait(mut came) => match came.wait_for(Option::is_some).await {
+                    Ok(came) => came
+                        .clone()
+                        .unwrap_or(Err(ReelsError::Failed(String::new())))?,
+                    Err(_) => return Err(ReelsError::Failed(String::new())),
+                },
             };
-            let Some(press) = press else {
-                return Ok(Liked { id, liked: wanted });
-            };
-            // No visit cancel token: leaving the screen never abandons an in-flight like.
-            let (viewer, app) =
-                opened_as(&this.paths, &this.secrets, viewer, None, None).map_err(from_unread)?;
-            let answer = like::send(&app, press)
-                .await
-                .map_err(|err| from_anyhow(&this.paths, viewer, err))?;
-            match answer.await {
-                Ok(Ok(liked)) => Ok(Liked { id, liked }),
-                Ok(Err(err)) => Err(from_anyhow(&this.paths, viewer, err)),
-                Err(_) => Err(ReelsError::Failed(String::new())),
-            }
+            Ok(Liked { id, liked })
         })
     }
 
@@ -878,6 +968,7 @@ impl Reels for EngineReels {
             (v.era, v.scratch_dir.clone())
         };
         lock(&self.sources).clear();
+        self.let_go_of_hearts();
         let_go_of(&self.fetcher, era, &self.runtime);
         let _ = std::fs::remove_dir_all(&scratch_dir);
     }
