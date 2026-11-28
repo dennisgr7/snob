@@ -1668,6 +1668,9 @@ async fn answered(
                 }
             };
             check_canceled(&app)?;
+            // An empty tray is the answer whatever number was asked for, as
+            // `snob highlights someone 1` prints it: the account has none.
+            let highlight = highlight.filter(|_| !tray.entries.is_empty());
             match highlight {
                 None => {
                     let pics = if pictures && !tray.entries.is_empty() {

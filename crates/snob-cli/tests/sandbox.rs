@@ -8417,6 +8417,48 @@ async fn an_agent_reads_highlights_and_what_one_holds() {
     assert_nothing_marks_seen(&instagram, "highlights through the MCP server").await;
 }
 
+/// A highlight's number on an account with none is answered with the empty
+/// tray, by an agent's call as by `snob highlights me 1`: the account has
+/// no highlights, which is no failure.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn a_highlight_asked_of_an_empty_tray_is_answered_with_the_tray() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    Mock::given(method("GET"))
+        .and(url_path(format!(
+            "/api/v1/highlights/{PK}/highlights_tray/"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"tray":[],"status":"ok"}"#))
+        .mount(&instagram)
+        .await;
+    log_in(tmp.path(), &instagram);
+
+    let typed = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["highlights", "me", "1", "--format", "json"],
+    );
+    assert_eq!(typed.status.code(), Some(0), "{}", stderr(&typed));
+    let printed = json(&typed);
+    assert_eq!(printed["highlights"], serde_json::json!([]), "{printed}");
+
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let told = client
+        .call(
+            "snob_highlights",
+            serde_json::json!({ "account": "me", "highlight": 1 }),
+        )
+        .await;
+    assert_eq!(told["isError"], false, "{told}");
+    assert_eq!(told["structuredContent"]["username"], "me", "{told}");
+    assert_eq!(
+        told["structuredContent"]["highlights"],
+        serde_json::json!([]),
+        "{told}"
+    );
+}
+
 /// The acts recorded in the sandbox account's database, of any age.
 #[cfg(feature = "mcp")]
 fn acts_recorded(root: &Path) -> i64 {
