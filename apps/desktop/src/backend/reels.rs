@@ -170,7 +170,10 @@ pub trait Reels: Send + Sync + 'static {
     fn played(&self, id: ReelId, start: PlayStart) -> Answer<Result<(), ReelsError>>;
 
     /// Sends one like or unlike for `id` on a task of its own (leaving the
-    /// screen does not abandon an in-flight like).
+    /// screen does not abandon an in-flight like). **`wanted` is what the
+    /// app's heart asks for** (`HeartState`, which keeps one in flight and
+    /// coalesces presses): it is sent as asked, and nothing is coalesced
+    /// here.
     fn like(&self, id: ReelId, wanted: bool) -> Answer<Result<Liked, ReelsError>>;
 
     /// Opens the first page of comments for `id`.

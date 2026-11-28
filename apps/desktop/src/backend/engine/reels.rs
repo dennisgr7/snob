@@ -158,7 +158,6 @@ struct Visit {
     feed: Feed,
     shown: HashMap<u64, ShownReel>,
     chosen: HashMap<u64, fetch::Chosen>,
-    hearts: HashMap<u64, Heart>,
     comments: HashMap<u64, Comments>,
     scratch_dir: PathBuf,
     cancel: CancelToken,
@@ -172,7 +171,6 @@ impl Visit {
             feed: Feed::new(),
             shown: HashMap::new(),
             chosen: HashMap::new(),
-            hearts: HashMap::new(),
             comments: HashMap::new(),
             scratch_dir,
             cancel: CancelToken::default(),
@@ -187,7 +185,6 @@ impl Visit {
         self.feed = Feed::new();
         self.shown.clear();
         self.chosen.clear();
-        self.hearts.clear();
         self.comments.clear();
         let _ = std::fs::remove_dir_all(&self.scratch_dir);
     }
@@ -675,8 +672,13 @@ impl Reels for EngineReels {
     fn like(&self, id: ReelId, wanted: bool) -> Answer<Result<Liked, ReelsError>> {
         let this = self.clone();
         self.runtime.run(move || async move {
-            let (era, press) = {
-                let mut v = lock(&this.visit);
+            // **The app's heart is the one that coalesces presses**
+            // (`state::reels`, `HeartState`), which keeps one in flight and
+            // sends the press its answer leads to: what it asks for is sent
+            // here once, as asked. The engine's heart only mints that like,
+            // starting from the other state.
+            let press = {
+                let v = lock(&this.visit);
                 let Some(reel) = v
                     .feed
                     .loaded()
@@ -691,64 +693,21 @@ impl Reels for EngineReels {
                         "reel has no like seed"
                     ))));
                 };
-                let heart = v
-                    .hearts
-                    .entry(id.get())
-                    .or_insert_with(|| Heart::new(liked_reel, reel.address(), reel.has_liked()));
-                let Some(press) = heart.press(wanted) else {
-                    return Ok(Liked {
-                        id,
-                        liked: heart.shows(),
-                    });
-                };
-                (v.era, press)
+                Heart::new(liked_reel, reel.address(), Some(!wanted)).press(wanted)
+            };
+            let Some(press) = press else {
+                return Ok(Liked { id, liked: wanted });
             };
             // No visit cancel token: leaving the screen never abandons an in-flight like.
-            let (viewer, app) = opened(&this.paths, &this.secrets, None, None).map_err(|err| {
-                let mut v = lock(&this.visit);
-                if v.era == era
-                    && let Some(heart) = v.hearts.get_mut(&id.get())
-                {
-                    heart.refused();
-                }
-                from_unread(err)
-            })?;
-            let rx = match like::send(&app, press).await {
-                Ok(rx) => rx,
-                Err(err) => {
-                    let mut v = lock(&this.visit);
-                    if v.era == era
-                        && let Some(heart) = v.hearts.get_mut(&id.get())
-                    {
-                        heart.refused();
-                    }
-                    return Err(from_anyhow(&this.paths, viewer, err));
-                }
-            };
-            match rx.await {
-                Ok(said) => {
-                    {
-                        let mut v = lock(&this.visit);
-                        if v.era == era
-                            && let Some(heart) = v.hearts.get_mut(&id.get())
-                        {
-                            let _ = heart.answered(&said);
-                        }
-                    }
-                    match said {
-                        Ok(liked) => Ok(Liked { id, liked }),
-                        Err(err) => Err(from_anyhow(&this.paths, viewer, err)),
-                    }
-                }
-                Err(_) => {
-                    let mut v = lock(&this.visit);
-                    if v.era == era
-                        && let Some(heart) = v.hearts.get_mut(&id.get())
-                    {
-                        heart.refused();
-                    }
-                    Err(ReelsError::Failed(String::new()))
-                }
+            let (viewer, app) =
+                opened(&this.paths, &this.secrets, None, None).map_err(from_unread)?;
+            let answer = like::send(&app, press)
+                .await
+                .map_err(|err| from_anyhow(&this.paths, viewer, err))?;
+            match answer.await {
+                Ok(Ok(liked)) => Ok(Liked { id, liked }),
+                Ok(Err(err)) => Err(from_anyhow(&this.paths, viewer, err)),
+                Err(_) => Err(ReelsError::Failed(String::new())),
             }
         })
     }

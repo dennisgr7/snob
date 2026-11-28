@@ -1390,6 +1390,53 @@ fn reels_backend_likes_reads_comments_replies_and_saves_without_overwriting() {
     reels.leave();
 }
 
+/// The app's heart is the one that coalesces presses (`HeartState`): every
+/// like it asks for goes to Instagram and comes back as Instagram's answer,
+/// one asked while another is in flight too, and the heart is never left
+/// waiting on a like that was never sent.
+#[test]
+fn every_like_the_apps_heart_asks_for_is_sent_and_answered_by_instagram() {
+    use snob_desktop::backend::reels::Liked;
+    use snob_fake_ig::clips::reel_pk;
+
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("reels-one-heart") else {
+        return;
+    };
+    let engine = engine.still_reels();
+    let reels = engine.reels();
+    let first = reels.enter().blocking_recv().unwrap().expect("enter reels");
+    let id = first.items[1].id;
+    assert_eq!(id.get(), reel_pk(1));
+    let _ = reels
+        .make_current(1)
+        .blocking_recv()
+        .unwrap()
+        .expect("make_current 1");
+    let before = fake().world.likes().len();
+
+    fake()
+        .world
+        .hold_likes(Some(std::time::Duration::from_millis(500)));
+    let liking = reels.like(id, true);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while fake().world.likes().len() == before && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    fake().world.hold_likes(None);
+    let unliking = reels.like(id, false);
+
+    let liked = |liked| Ok(Liked { id, liked });
+    assert_eq!(liking.blocking_recv().unwrap(), liked(true));
+    assert_eq!(unliking.blocking_recv().unwrap(), liked(false));
+    assert_eq!(fake().world.likes().len() - before, 2, "both went");
+    assert!(!fake().world.is_liked(id.get()));
+
+    assert_eq!(reels.like(id, true).blocking_recv().unwrap(), liked(true));
+    assert!(fake().world.is_liked(id.get()), "the heart was never stuck");
+    assert_eq!(reels.like(id, false).blocking_recv().unwrap(), liked(false));
+    reels.leave();
+}
+
 #[test]
 fn concurrent_prepare_calls_share_one_fetcher_and_keep_active_files() {
     use snob_fake_ig::clips::reel_pk;
