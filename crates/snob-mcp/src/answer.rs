@@ -1407,6 +1407,54 @@ pub fn without_media_addresses(value: Value) -> Value {
     }
 }
 
+/// A content tool's answer as an agent is handed it, whatever built it: no
+/// address off instagram.com ([`without_media_addresses`]) and no field of
+/// [`LEFT_OUT`] on any object, in its body and in the list held for its later
+/// pages. **The one door every content answer leaves through**
+/// (`tools::content::execute`), so no tool can choose a builder that keeps
+/// one.
+pub fn for_an_agent(mut told: Answer) -> Answer {
+    told.body = left_out_everywhere(None, told.body);
+    if let Some(whole) = &mut told.whole {
+        for item in &mut whole.items {
+            if let Ok(value) = serde_json::from_str::<Value>(item) {
+                *item = left_out_everywhere(None, value).to_string();
+            }
+        }
+        for (key, value) in &mut whole.about {
+            *value = left_out_everywhere(Some(key), value.take());
+        }
+    }
+    told
+}
+
+/// The key whose address is no media of Instagram's: the link an account
+/// puts on its profile, which it shows anyone, as it shows its biography.
+const OWN_LINK: &str = "external_url";
+
+fn left_out_everywhere(key: Option<&str>, value: Value) -> Value {
+    match value {
+        Value::String(text) if key != Some(OWN_LINK) && is_a_media_address(&text) => Value::Null,
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| left_out_everywhere(None, item))
+                .collect(),
+        ),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .filter(|(key, _)| !LEFT_OUT.contains(&key.as_str()))
+                .map(|(key, value)| {
+                    let value = left_out_everywhere(Some(&key), value);
+                    (key, value)
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 /// An `http` or `https` address anywhere but instagram.com.
 fn is_a_media_address(text: &str) -> bool {
     let Ok(address) = url::Url::parse(text) else {
@@ -1710,6 +1758,59 @@ mod tests {
             !text.contains("cdninstagram") && !text.contains("fbcdn"),
             "{text}"
         );
+    }
+
+    /// Whatever built a content answer, the door it leaves through takes out
+    /// every account's picture and every media address, at any depth, a
+    /// failure's partial document and the list held for later pages
+    /// included; an account's own link on its profile is no file and stays.
+    #[test]
+    fn no_content_answer_leaves_with_a_picture_address() {
+        let picture = "https://scontent-mad1-1.cdninstagram.com/v/t51.jpg?oh=y";
+        let likers = json!({
+            "code": "DTYHCKvDNxy",
+            "accounts": [{ "pk": 1, "username": "close", "pfp_url": picture }],
+        });
+        let told = for_an_agent(json_object(likers));
+        assert!(
+            told.body["accounts"][0].get("pfp_url").is_none(),
+            "{}",
+            told.body
+        );
+        assert_eq!(told.body["accounts"][0]["username"], "close");
+
+        let failed = for_an_agent(from_error(
+            &anyhow::anyhow!("1 of 2 files could not be downloaded"),
+            &[],
+            Some(json!({ "saved": [{ "file": "a.jpg", "url": picture }], "failed": [] })),
+        ));
+        assert_eq!(
+            failed.body["error"]["partial"]["saved"][0]["url"],
+            Value::Null
+        );
+        assert_eq!(failed.body["error"]["partial"]["saved"][0]["file"], "a.jpg");
+
+        let profile = for_an_agent(json_object(json!({
+            "external_url": "https://example.com/shop",
+            "followed_by": { "accounts": [{ "username": "a", "pfp_url": picture }] },
+        })));
+        assert_eq!(profile.body["external_url"], "https://example.com/shop");
+
+        let mut paged = Answer {
+            failed: false,
+            body: json!({ "items": [] }),
+            whole: Some(Whole {
+                items: vec![json!({ "pk": 1, "thumb": picture, "pfp_url": picture }).to_string()],
+                about: serde_json::Map::from_iter([("cover".to_string(), json!(picture))]),
+                pictures: Vec::new(),
+                limit: None,
+            }),
+            pictures: Vec::new(),
+        };
+        paged = for_an_agent(paged);
+        let whole = paged.whole.expect("still held");
+        assert_eq!(whole.items, [json!({ "pk": 1, "thumb": null }).to_string()]);
+        assert_eq!(whole.about["cover"], Value::Null);
     }
 
     /// The grid's posts are paged out of its document, which every page

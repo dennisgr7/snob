@@ -7123,6 +7123,130 @@ async fn an_agents_likers_read_is_asked_and_recorded() {
     );
 }
 
+/// Where in `value` an address off instagram.com or an account's picture
+/// is, as `at` and the path below it.
+#[cfg(feature = "mcp")]
+fn media_addresses_in(value: &serde_json::Value, at: &str, found: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(text) => {
+            let host = text
+                .strip_prefix("https://")
+                .or_else(|| text.strip_prefix("http://"))
+                .map(|rest| rest.split(['/', ':', '?', '#']).next().unwrap_or_default());
+            if host.is_some_and(|host| host != "instagram.com" && !host.ends_with(".instagram.com"))
+            {
+                found.push(format!("{at}: {text}"));
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                media_addresses_in(item, &format!("{at}/{index}"), found);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for (key, item) in fields {
+                if key == "pfp_url" {
+                    found.push(format!("{at}/{key}"));
+                }
+                media_addresses_in(item, &format!("{at}/{key}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// No content tool hands an agent an address off instagram.com or an
+/// account's picture, in what it answers or in the text beside it: every
+/// content tool the fake Instagram serves, whose answers name the pictures
+/// of a post's likers, the files of a post, of stories and of highlights,
+/// and the accounts' pictures, a save's and a listing's alike.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn no_content_answer_hands_an_agent_a_media_address() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    let base = instagram.uri();
+    Mock::given(method("GET"))
+        .and(url_path(format!("/api/v1/media/{POST_PK}/likers/")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            r#"{{"users":[
+                {{"pk":"5001","username":"close","profile_pic_url":"{base}/big.jpg",
+                 "friendship_status":{{"following":true,"followed_by":true}}}}],
+               "user_count":12,"status":"ok"}}"#
+        )))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/api/v1/users/web_profile_info/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            r#"{{"data":{{"user":{{"id":"{PK}","username":"me",
+                "profile_pic_url":"{base}/big.jpg","profile_pic_url_hd":"{base}/big.jpg",
+                "edge_followed_by":{{"count":3}},"edge_follow":{{"count":2}}}}}}}}"#
+        )))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    with_downloadable_highlights(&instagram).await;
+    with_a_post(&instagram).await;
+    with_downloadable_stories(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let into = tmp.path().join("for the agent");
+    std::fs::create_dir(&into).unwrap();
+    let mut client = McpClient::start(
+        tmp.path(),
+        &instagram,
+        &["--downloads-dir", into.to_str().unwrap()],
+    )
+    .await;
+
+    let likers = confirmed_in_chat(
+        &mut client,
+        "snob_post_likers",
+        serde_json::json!({ "link": POST_CODE }),
+    )
+    .await;
+    let mut answers = vec![("snob_post_likers", likers)];
+    for (tool, arguments) in [
+        ("snob_profile", serde_json::json!({})),
+        (
+            "snob_post",
+            serde_json::json!({ "link": POST_CODE, "pictures": true }),
+        ),
+        ("snob_pfp", serde_json::json!({ "account": "me" })),
+        ("snob_stories", serde_json::json!({ "pictures": true })),
+        ("snob_highlights", serde_json::json!({ "pictures": true })),
+        (
+            "snob_highlights",
+            serde_json::json!({ "account": "me", "highlight": 1, "pictures": true }),
+        ),
+        (
+            "snob_post_download",
+            serde_json::json!({ "link": POST_CODE }),
+        ),
+        ("snob_stories_download", serde_json::json!({})),
+        (
+            "snob_highlights_download",
+            serde_json::json!({ "account": "me", "highlight": 1 }),
+        ),
+    ] {
+        answers.push((tool, client.call(tool, arguments).await));
+    }
+
+    for (tool, told) in answers {
+        assert_eq!(told["isError"], false, "{tool}: {told}");
+        let mut found = Vec::new();
+        media_addresses_in(&told["structuredContent"], tool, &mut found);
+        assert!(found.is_empty(), "{found:?}: {told}");
+        // The text beside it, and anything else of the result: no picture's
+        // field, and no file of the fake's by its address.
+        let whole = told.to_string();
+        assert!(!whole.contains("pfp_url"), "{tool}: {told}");
+        assert!(!whole.contains(&base), "{tool}: {told}");
+    }
+    assert_nothing_marks_seen(&instagram, "every content tool").await;
+}
+
 /// How many times the fake Instagram was asked for the file at `path`.
 async fn fetched(instagram: &MockServer, path: &str) -> usize {
     instagram

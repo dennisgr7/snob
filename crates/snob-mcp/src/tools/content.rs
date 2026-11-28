@@ -1340,7 +1340,23 @@ pub fn refused_ahead(
 }
 
 /// Executes a content, media, or download call in-process over `snob-engine`.
+/// **Every answer, a failure's included, leaves through
+/// [`answer::for_an_agent`]**, so none hands an agent a media address.
 pub async fn execute(
+    call: ContentCall,
+    env: &ServerEnv,
+    front: McpFront,
+    acting_account: Option<&str>,
+    confirmed: Option<&Confirmed<'_>>,
+    max_wait: Duration,
+) -> Result<Answer> {
+    let told = answered(call, env, front, acting_account, confirmed, max_wait)
+        .await
+        .unwrap_or_else(|error| answer::from_error(&error, &[], None));
+    Ok(answer::for_an_agent(told))
+}
+
+async fn answered(
     call: ContentCall,
     env: &ServerEnv,
     front: McpFront,
