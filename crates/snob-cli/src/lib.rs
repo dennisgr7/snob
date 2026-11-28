@@ -1,6 +1,7 @@
 //! snob's command line: the commands, how their results are written, the
 //! terminal's views, and the front it hands the engine.
 
+pub mod case;
 pub mod cli;
 pub mod commands;
 pub mod front;
