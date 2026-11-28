@@ -74,17 +74,19 @@ pub fn find(paths: &AppPaths, id: &str) -> Result<Option<Automation>> {
 /// What keeps `automation` from running among the others: its own problems,
 /// then each list or grid another automation already reads.
 pub fn problems(paths: &AppPaths, automation: &Automation) -> Vec<Problem> {
+    problems_among(automation, &all(paths).automations)
+}
+
+/// [`problems`] among `kept`, the automations a front already holds: reads
+/// nothing.
+pub fn problems_among(automation: &Automation, kept: &[Automation]) -> Vec<Problem> {
     let mut problems = automation.problems();
     if automation.id == WATCH_TOML
         && let Err(more) = files::to_watch(automation)
     {
         problems.extend(more);
     }
-    for other in all(paths)
-        .automations
-        .iter()
-        .filter(|other| other.id != automation.id)
-    {
+    for other in kept.iter().filter(|other| other.id != automation.id) {
         problems.extend(automation.clashes_with(other));
     }
     problems

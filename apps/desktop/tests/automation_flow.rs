@@ -1389,6 +1389,36 @@ async fn an_unfinished_automation_offers_no_run_now_and_says_why(cx: &mut TestAp
     );
 }
 
+/// An automation whose lists another already reads cannot run either, as
+/// the engine finds it among the others (`problems_among`), not from the
+/// automation alone: "Run now" is not offered, and the backend refuses it.
+#[gpui_kit::test]
+async fn an_automation_reading_lists_another_reads_offers_no_run_now(cx: &mut TestAppContext) {
+    let mut again = daily();
+    again.id = "a2".to_string();
+    again.name = "Lists again".to_string();
+    assert!(again.problems().is_empty(), "finished, alone");
+    let backend = scripted(vec![daily(), again]);
+    let app = in_list(cx, backend.clone()).await;
+    click(&app, cx, ("automation", 0usize));
+    settle(&app, cx);
+
+    assert!(disabled(&app, cx, "automation-run"));
+    app.in_window(cx, |window, _| {
+        let said = window
+            .find("automation-unfinished")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(said.contains("already read by"), "{said}");
+    });
+    use snob_desktop::backend::AutomationsBackend as _;
+    let refused = backend.run_automation("a2".to_string());
+    cx.run_until_parked();
+    let refused = refused.await.unwrap().expect_err("not started");
+    assert!(refused.contains("cannot run"), "{refused}");
+}
+
 /// The page of `daily`, told the moment it is an hour after [`STARTED`].
 async fn on_the_page_an_hour_later(
     cx: &mut TestAppContext,

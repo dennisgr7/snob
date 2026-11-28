@@ -819,3 +819,62 @@ fn an_automation_that_cannot_run_is_refused_as_the_command_line_refuses_it() {
         "no run began"
     );
 }
+
+/// One whose lists another already reads is refused too, from **one read of
+/// its problems among the others**, and a finished one is not started by a
+/// test build: no run of either begins.
+#[test]
+fn an_automation_another_already_reads_for_is_refused_and_none_is_started() {
+    use snob_core::automation::{Account as Whose, Automation, Read, Step};
+    use snob_core::watch::schedule::Spec;
+
+    let Some((_root, sandbox, engine)) = backend() else {
+        return;
+    };
+    let lists = |id: &str| {
+        let mut automation = Automation::new(id, id);
+        let trigger = automation.insert(
+            Step::Schedule {
+                when: Spec {
+                    every: Some(std::time::Duration::from_secs(6 * 3600)),
+                    ..Spec::default()
+                },
+            },
+            (0, 0),
+        );
+        let action = automation.insert(
+            Step::Read {
+                account: Some(Whose::own(Some(Pk::new(world::ME)))),
+                what: Read::Lists,
+            },
+            (260, 0),
+        );
+        automation.connect(trigger, action).unwrap();
+        automation
+    };
+    let run = |id: &str| {
+        engine
+            .run_automation(id.to_string())
+            .blocking_recv()
+            .unwrap()
+            .expect_err("not started")
+    };
+    snob_engine::fixtures::save_automation_file(&sandbox.paths, &lists("a1")).unwrap();
+    assert!(!run("a1").contains("cannot run"), "finished alone");
+    snob_engine::fixtures::save_automation_file(&sandbox.paths, &lists("a2")).unwrap();
+    for id in ["a1", "a2"] {
+        let refused = run(id);
+        assert!(refused.contains("cannot run"), "{refused}");
+        assert!(
+            snob_engine::automation::automations::runs(
+                &sandbox.paths,
+                id,
+                5,
+                snob_core::clock::now()
+            )
+            .unwrap_or_default()
+            .is_empty(),
+            "no run began"
+        );
+    }
+}

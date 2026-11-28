@@ -78,18 +78,28 @@ impl AutomationsBackend for Engine {
         self.runtime.run(move || async move {
             use snob_engine::automation::automations;
             // A test build's files are a sandbox's, and the `snob` it would
-            // start knows nothing of it: nothing is started. What the engine
-            // refuses without starting anything, an automation not finished,
-            // it still refuses as it says.
+            // start knows nothing of it: **nothing is started**, the door
+            // below never reached. What the engine refuses without starting
+            // anything, an automation not finished, it still refuses as the
+            // door says it, from one read of its problems.
             if cfg!(feature = "testing") {
-                let finished = automations::all(&paths)
-                    .automations
-                    .iter()
-                    .find(|automation| automation.id == id)
-                    .is_none_or(|automation| automations::problems(&paths, automation).is_empty());
-                if finished {
-                    return Err("a test build starts no run of an automation".to_string());
-                }
+                let kept = automations::all(&paths).automations;
+                let unfinished =
+                    kept.iter()
+                        .find(|automation| automation.id == id)
+                        .and_then(|automation| {
+                            let problem = automations::problems_among(automation, &kept)
+                                .into_iter()
+                                .next()?;
+                            let printable = snob_core::model::printable;
+                            Some(format!(
+                                "\"{}\" cannot run: {}",
+                                printable(&automation.id),
+                                printable(&problem.to_string())
+                            ))
+                        });
+                return Err(unfinished
+                    .unwrap_or_else(|| "a test build starts no run of an automation".to_string()));
             }
             // `watch start`'s and `snob_automation_run`'s door: one that is
             // not finished is refused, and nothing is started.

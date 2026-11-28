@@ -1,6 +1,7 @@
 //! Scripted automations, schedules, problems, history and on-demand runs.
 
 use snob_core::{Epoch, Pk};
+use snob_engine::automation::automations::problems_among;
 
 use super::{Asked, Script, Scripted};
 use crate::backend::{Answer, Automation, AutomationsBackend, Next, Problem, Run, answered};
@@ -68,7 +69,8 @@ impl AutomationsBackend for Scripted {
     }
 
     fn automation_problems(&self, automation: Automation) -> Answer<Vec<Problem>> {
-        answered(automation.problems())
+        let kept = self.state().automations.clone();
+        answered(problems_among(&automation, &kept))
     }
 
     fn save_automation(&self, automation: Automation) -> Answer<Result<(), String>> {
@@ -120,12 +122,13 @@ impl AutomationsBackend for Scripted {
 
     fn run_automation(&self, id: String) -> Answer<Result<(), String>> {
         self.answer(Asked::RunAutomation(id.clone()), move |state| {
-            // Refused as the engine refuses one that is not finished.
+            // Refused as the engine refuses one that is not finished, by
+            // the engine's own reading of what keeps it from running.
             let unfinished = state
                 .automations
                 .iter()
                 .find(|kept| kept.id == id)
-                .and_then(|kept| kept.problems().into_iter().next());
+                .and_then(|kept| problems_among(kept, &state.automations).into_iter().next());
             if let Some(problem) = unfinished {
                 return Err(format!("\"{id}\" cannot run: {problem}"));
             }
