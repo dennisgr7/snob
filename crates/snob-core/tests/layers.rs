@@ -377,7 +377,7 @@ const ENGINE_SRC: &str = "crates/snob-engine/src/";
 
 /// What a part of the engine may name of the rest of it, for the parts held
 /// to a list. A part not listed is held to [`ENGINE_NAMED_ONLY_BY`] alone.
-const ENGINE_MAY_NAME: [(&str, &[&str]); 13] = [
+const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
     // Private storage stands on nothing else in the engine.
     ("store", &[]),
     // What the engine is handed, and what it answers with, stand on nothing.
@@ -443,23 +443,52 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 13] = [
             "store",
         ],
     ),
+    // The door: the process-wide state a host opens the engine with, and an
+    // account it acts as. Never an action, a use case or the monitor.
+    (
+        "engine",
+        &[
+            "browser",
+            "platform::system",
+            "runtime::account",
+            "runtime::app",
+            "runtime::exit",
+            "runtime::facts",
+            "runtime::host",
+            "runtime::layout",
+            "runtime::sentences",
+            "runtime::tls",
+            "store",
+        ],
+    ),
 ];
 
-/// The parts only these others may name: the monitor is a front's and the
-/// automations', an automation is a front's alone, and so is the Reels
-/// section's feed, the app's alone ([`the_feed_and_the_report_are_the_apps_alone`]),
-/// a reel's like, and a follow or an unfollow.
-const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 6] = [
+/// The parts only these others may name: the use cases are the fronts'
+/// alone, the door is the use cases', the monitor is a front's and the
+/// automations', an automation is a front's and its use cases', and so is
+/// the Reels section's feed, the app's alone
+/// ([`the_feed_and_the_report_are_the_apps_alone`]), a reel's like, and a
+/// follow or an unfollow.
+const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 8] = [
+    // Everything a front calls: nothing in the engine stands on it.
+    ("api", &[]),
+    // The door: no runtime or action reaches back up to it.
+    ("engine", &["api"]),
     ("automation::watch", &["automation::automations"]),
-    ("automation::automations", &[]),
+    ("automation::automations", &["api"]),
     ("reels", &[]),
     // A reel's like: no schedule, monitor or automation ever likes.
-    ("actions::writes::like", &[]),
+    ("actions::writes::like", &["api"]),
     // A follow or an unfollow: no schedule, monitor or automation ever
     // follows. The like shares its gate (`write_gate`, `refuse_no_csrf`).
-    ("actions::writes::follow", &["actions::writes::like"]),
-    ("actions::writes", &[]),
+    ("actions::writes::follow", &["actions::writes::like", "api"]),
+    ("actions::writes", &["api"]),
 ];
+
+/// Whether `part` is the writes or one of them (`actions::writes::<item>`).
+fn is_a_write(part: &str) -> bool {
+    part == "actions::writes" || part.starts_with("actions::writes::")
+}
 
 /// Maps module segments under `crates/snob-engine/src/` to their canonical
 /// layering part.
@@ -607,10 +636,13 @@ fn engine_broken(named: &[(String, Vec<String>)]) -> Vec<String> {
             if may.is_some_and(|may| !may.contains(&name.as_str())) {
                 broken.push(format!("{part} names crate::{name}, which it stands under"));
             }
+            // A write of the engine's without a row of its own is held as
+            // the writes are: named by the use cases and by the writes.
             let only = ENGINE_NAMED_ONLY_BY
                 .iter()
                 .find(|(kept, _)| kept == name)
-                .map(|(_, only)| *only);
+                .map(|(_, only)| *only)
+                .or_else(|| (is_a_write(name) && !is_a_write(part)).then_some(&["api"][..]));
             if only.is_some_and(|only| !only.contains(&part.as_str())) {
                 broken.push(format!(
                     "{part} names crate::{name}, which is not its to name"
@@ -1074,6 +1106,60 @@ mod tests {
             "runtime::exit names crate::runtime::app, which it stands under",
             "runtime::sentences names crate::actions::posts, which it stands under",
             "store names crate::runtime::host, which it stands under",
+        ]
+    );
+}
+
+/// The use cases stand on everything and nothing stands on them; the door
+/// is theirs alone, and so is every write, a write the rows do not list
+/// included.
+#[test]
+fn a_part_that_names_the_door_or_a_write_is_caught() {
+    assert_eq!(
+        engine_part("crates/snob-engine/src/api/content/profile.rs").as_deref(),
+        Some("api")
+    );
+    assert_eq!(
+        engine_part("crates/snob-engine/src/engine.rs").as_deref(),
+        Some("engine")
+    );
+    let of = |part: &str, names: &[&str]| {
+        (
+            part.to_string(),
+            names.iter().map(|name| name.to_string()).collect(),
+        )
+    };
+    assert!(
+        engine_broken(&[
+            of(
+                "api",
+                &[
+                    "engine",
+                    "actions::writes::follow",
+                    "actions::writes::like",
+                    "actions::writes::gate",
+                    "automation::automations",
+                    "runtime::app",
+                ]
+            ),
+            of("engine", &["runtime::app", "browser", "store"]),
+            of("actions::writes::like", &["actions::writes::gate"]),
+        ])
+        .is_empty()
+    );
+    assert_eq!(
+        engine_broken(&[
+            of("runtime::app", &["api", "engine"]),
+            of("actions::profile", &["actions::writes::gate"]),
+            of("automation::watch", &["actions::writes::like"]),
+            of("engine", &["actions::lists"]),
+        ]),
+        [
+            "actions::profile names crate::actions::writes::gate, which is not its to name",
+            "automation::watch names crate::actions::writes::like, which is not its to name",
+            "engine names crate::actions::lists, which it stands under",
+            "runtime::app names crate::api, which is not its to name",
+            "runtime::app names crate::engine, which is not its to name",
         ]
     );
 }
