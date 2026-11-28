@@ -1,0 +1,245 @@
+//! One command of a flow: what it is, how it reads when printed, and running
+//! a flow's commands in order until one fails.
+
+use std::env;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+/// Where a command runs: the repository's workspace or the app's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+    Root,
+    Desktop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Program {
+    Cargo,
+    /// Git's bash on Windows, never the one in System32, which is WSL's.
+    Bash,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub dir: Dir,
+    pub env: Vec<(&'static str, &'static str)>,
+    pub program: Program,
+    pub args: Vec<String>,
+}
+
+impl Step {
+    pub fn cargo<S: AsRef<str>>(dir: Dir, args: &[S]) -> Self {
+        Step {
+            dir,
+            env: Vec::new(),
+            program: Program::Cargo,
+            args: args.iter().map(|arg| arg.as_ref().to_string()).collect(),
+        }
+    }
+
+    pub fn bash<S: AsRef<str>>(args: &[S]) -> Self {
+        Step {
+            program: Program::Bash,
+            ..Step::cargo(Dir::Root, args)
+        }
+    }
+
+    #[must_use]
+    pub fn with_env(mut self, name: &'static str, value: &'static str) -> Self {
+        self.env.push((name, value));
+        self
+    }
+
+    #[must_use]
+    pub fn with_args<S: AsRef<str>>(mut self, args: &[S]) -> Self {
+        self.args
+            .extend(args.iter().map(|arg| arg.as_ref().to_string()));
+        self
+    }
+
+    /// The command as a person would type it at the repository's root in a
+    /// POSIX shell.
+    pub fn shown(&self) -> String {
+        let mut words: Vec<String> = self
+            .env
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        words.push(
+            match self.program {
+                Program::Cargo => "cargo",
+                Program::Bash => "bash",
+            }
+            .to_string(),
+        );
+        words.extend(self.args.iter().map(|arg| quoted(arg)));
+        let line = words.join(" ");
+        match self.dir {
+            Dir::Root => line,
+            Dir::Desktop => format!("(cd apps/desktop && {line})"),
+        }
+    }
+}
+
+/// An argument quoted for a POSIX shell when it needs to be.
+fn quoted(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_=./:,@+%".contains(c));
+    if plain {
+        arg.to_string()
+    } else {
+        format!("'{}'", arg.replace('\'', r"'\''"))
+    }
+}
+
+/// Prints every step, then runs them in order unless only printing, and
+/// stops at the first that fails with its exit code.
+pub fn run_all(root: &Path, steps: &[Step], print: bool) -> ExitCode {
+    if steps.is_empty() {
+        println!("nothing to run");
+        return ExitCode::SUCCESS;
+    }
+    for step in steps {
+        println!("  {}", step.shown());
+    }
+    if print {
+        return ExitCode::SUCCESS;
+    }
+    let total = steps.len();
+    for (at, step) in steps.iter().enumerate() {
+        println!("\n[{}/{total}] {}", at + 1, step.shown());
+        let code = match command_of(root, step).and_then(|mut command| {
+            command
+                .status()
+                .map_err(|e| format!("cannot start `{}`: {e}", step.shown()))
+        }) {
+            Ok(status) => status.code(),
+            Err(why) => {
+                eprintln!("xtask: {why}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if code != Some(0) {
+            let said = code.map_or("no exit code".to_string(), |code| format!("exit {code}"));
+            eprintln!(
+                "\nxtask: step {} of {total} failed ({said}): {}",
+                at + 1,
+                step.shown()
+            );
+            return exit_code_from(code);
+        }
+    }
+    if total == 1 {
+        println!("\nxtask: the step passed");
+    } else {
+        println!("\nxtask: all {total} steps passed");
+    }
+    ExitCode::SUCCESS
+}
+
+fn command_of(root: &Path, step: &Step) -> Result<Command, String> {
+    let program = match step.program {
+        Program::Cargo => {
+            env::var_os("CARGO").map_or_else(|| PathBuf::from("cargo"), PathBuf::from)
+        }
+        Program::Bash => bash()?,
+    };
+    let mut command = Command::new(program);
+    command.current_dir(match step.dir {
+        Dir::Root => root.to_path_buf(),
+        Dir::Desktop => root.join("apps").join("desktop"),
+    });
+    command.args(&step.args);
+    for (name, value) in &step.env {
+        command.env(name, value);
+    }
+    Ok(command)
+}
+
+#[cfg(not(windows))]
+fn bash() -> Result<PathBuf, String> {
+    Ok(PathBuf::from("bash"))
+}
+
+/// Git for Windows' bash, found from `git --exec-path`: a bare `bash` would
+/// start WSL's from System32 first.
+#[cfg(windows)]
+fn bash() -> Result<PathBuf, String> {
+    let out = Command::new("git")
+        .arg("--exec-path")
+        .output()
+        .map_err(|e| format!("cannot run git to find its bash: {e}"))?;
+    let exec_path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    exec_path
+        .ancestors()
+        .flat_map(|dir| {
+            [
+                dir.join("bin").join("bash.exe"),
+                dir.join("usr").join("bin").join("bash.exe"),
+            ]
+        })
+        .find(|bash| bash.is_file())
+        .ok_or_else(|| format!("no bash.exe near git's {}", exec_path.display()))
+}
+
+pub fn exit_code_from(code: Option<i32>) -> ExitCode {
+    match code {
+        Some(0) => ExitCode::SUCCESS,
+        Some(n) if (1..=255).contains(&n) => ExitCode::from(n as u8),
+        _ => ExitCode::FAILURE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_reads_as_the_line_a_person_would_type_at_the_root() {
+        let step = Step::cargo(
+            Dir::Root,
+            &["nextest", "run", "-E", "package(snob-core) & kind(test)"],
+        )
+        .with_env("SNOB_TEST_REQUIRE_BROWSER", "1");
+        assert_eq!(
+            step.shown(),
+            "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run -E 'package(snob-core) & kind(test)'"
+        );
+    }
+
+    #[test]
+    fn a_step_of_the_app_says_it_runs_in_the_apps_directory() {
+        let step = Step::cargo(Dir::Desktop, &["fmt", "--check"]);
+        assert_eq!(step.shown(), "(cd apps/desktop && cargo fmt --check)");
+    }
+
+    #[test]
+    fn a_quote_inside_an_argument_survives_the_shell() {
+        assert_eq!(quoted("it's"), r"'it'\''s'");
+        assert_eq!(quoted(""), "''");
+        assert_eq!(quoted("--profile=ci"), "--profile=ci");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_bash_found_on_windows_is_gits_and_not_wsls() {
+        let bash = bash().unwrap();
+        assert!(bash.is_file(), "{}", bash.display());
+        let system = env::var("SystemRoot").unwrap().to_lowercase();
+        assert!(
+            !bash.to_string_lossy().to_lowercase().starts_with(&system),
+            "{}",
+            bash.display()
+        );
+    }
+
+    #[test]
+    fn an_exit_code_outside_a_byte_is_a_plain_failure() {
+        assert_eq!(exit_code_from(Some(0)), ExitCode::SUCCESS);
+        assert_eq!(exit_code_from(Some(101)), ExitCode::from(101));
+        assert_eq!(exit_code_from(Some(-1073741819)), ExitCode::FAILURE);
+        assert_eq!(exit_code_from(None), ExitCode::FAILURE);
+    }
+}

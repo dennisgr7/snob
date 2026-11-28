@@ -1,0 +1,464 @@
+//! `affected`: the tests the changed files can reach.
+//!
+//! In the repository's workspace, the reverse dependencies of each changed
+//! crate and the source-reading guards. **The app is a second workspace, so a
+//! second cargo**: its tests run after the workspace's when a change is under
+//! `apps/desktop/`, in a crate it links, or in what builds both. When only the
+//! app changed, the workspace's run is the guards alone (they read the app's
+//! sources too), then the app's tests.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use crate::args::Args;
+use crate::git;
+use crate::parts::{self, Browsers, Selection};
+use crate::step::Step;
+
+/// Nextest filter matching the source-reading guards that walk the repository.
+pub const GUARDS_FILTER: &str = "package(snob-core) & kind(test)";
+
+/// Root paths whose changes affect how the whole workspace builds or tests.
+const BUILD_WIDE_FILES: [&str; 5] = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "deny.toml",
+    ".config/nextest.toml",
+];
+
+/// Directory prefixes whose changes invalidate the whole workspace.
+const BUILD_WIDE_PREFIXES: [&str; 2] = [".cargo/", "xtask/"];
+
+/// What the app builds with from the root: the workspace's dependency table,
+/// the compiler, and the build settings.
+const BUILDS_THE_APP_TOO: [&str; 3] = ["Cargo.toml", "rust-toolchain.toml", ".cargo/"];
+
+/// The workspace's crates the app links, directly or through another:
+/// `apps/desktop/Cargo.toml`'s path dependencies and theirs, held to it by
+/// a test.
+const THE_APP_LINKS: [&str; 4] = ["snob-core", "snob-ig", "snob-engine", "snob-fake-ig"];
+
+const APP_DIR: &str = "apps/desktop/";
+
+/// Workspace directories that hold member crates (`crates/<dir>/` and
+/// `testing/<dir>/`).
+const PACKAGE_ROOTS: [&str; 2] = ["crates/", "testing/"];
+
+/// What a set of changed paths runs.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reach {
+    /// The workspace's nextest filter, `None` when nothing changed.
+    pub filter: Option<String>,
+    pub app: bool,
+}
+
+pub fn steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
+    if let Some(word) = args.words.first() {
+        return Err(format!("affected takes no part (`{word}`); `test` does"));
+    }
+    let packages = crate_packages(root)?;
+    let changed = git::changed_files(root, args.base.as_deref())?;
+    let refs: Vec<&str> = changed.iter().map(String::as_str).collect();
+    let reach = reach_of(&refs, &packages);
+    let mut steps = Vec::new();
+    if let Some(filter) = reach.filter {
+        let selection = Selection {
+            filter: (filter != "all()").then_some(filter),
+            whole_workspace: true,
+            ..Selection::default()
+        };
+        let browsers = if args.browser {
+            Browsers::Required
+        } else {
+            Browsers::Skipped
+        };
+        steps.push(parts::nextest(&selection, browsers, &args.extra));
+    }
+    if reach.app {
+        steps.push(parts::desktop_tests(&[]));
+    }
+    Ok(steps)
+}
+
+/// Reads `Cargo.toml` under each workspace package root (`crates/<dir>/` and
+/// `testing/<dir>/`) to map `<root><dir>` -> `[package].name` without assuming
+/// directory and package names match.
+pub fn crate_packages(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    let mut map = BTreeMap::new();
+    for prefix in PACKAGE_ROOTS {
+        let dir_path = root.join(prefix.trim_end_matches('/'));
+        let entries = fs::read_dir(&dir_path)
+            .map_err(|e| format!("cannot read {}: {e}", dir_path.display()))?;
+
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("reading {prefix} dir: {e}"))?;
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let manifest_path = path.join("Cargo.toml");
+            if !manifest_path.is_file() {
+                continue;
+            }
+            let dir = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| format!("non-UTF8 directory under {prefix}"))?;
+            let manifest = fs::read_to_string(&manifest_path)
+                .map_err(|e| format!("cannot read {}: {e}", manifest_path.display()))?;
+            let name = package_name(&manifest)
+                .ok_or_else(|| format!("missing [package].name in {}", manifest_path.display()))?;
+            map.insert(format!("{prefix}{dir}"), name);
+        }
+    }
+    Ok(map)
+}
+
+/// Extracts `name` from the `[package]` table of a `Cargo.toml`.
+fn package_name(manifest: &str) -> Option<String> {
+    let mut in_package = false;
+    for raw in manifest.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_package = line[1..line.len() - 1].trim() == "package";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
+        if let Some((key, val)) = line.split_once('=')
+            && key.trim() == "name"
+        {
+            let trimmed = val.trim();
+            if let Some(unquoted) = trimmed
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .or_else(|| {
+                    trimmed
+                        .strip_prefix('\'')
+                        .and_then(|s| s.strip_suffix('\''))
+                })
+            {
+                return Some(unquoted.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// What a list of repository-relative paths runs.
+pub fn reach_of(paths: &[&str], packages: &BTreeMap<String, String>) -> Reach {
+    let app = paths.iter().any(|path| {
+        path.starts_with(APP_DIR)
+            || BUILDS_THE_APP_TOO
+                .iter()
+                .any(|wide| path == wide || (wide.ends_with('/') && path.starts_with(wide)))
+            || package_of(path, packages).is_some_and(|package| THE_APP_LINKS.contains(&package))
+    });
+    Reach {
+        filter: filter_for(paths, packages),
+        app,
+    }
+}
+
+/// The package a path under a package root belongs to.
+fn package_of<'a>(path: &str, packages: &'a BTreeMap<String, String>) -> Option<&'a str> {
+    let (prefix, rest) = PACKAGE_ROOTS
+        .iter()
+        .find_map(|prefix| path.strip_prefix(prefix).map(|rest| (*prefix, rest)))?;
+    let (dir, _) = rest.split_once('/')?;
+    packages
+        .get(&path[..prefix.len() + dir.len()])
+        .map(String::as_str)
+}
+
+/// Decides the nextest `-E` filter expression for a list of repository-relative paths.
+/// Returns `None` when nothing changed.
+fn filter_for(paths: &[&str], packages: &BTreeMap<String, String>) -> Option<String> {
+    if paths.is_empty() {
+        return None;
+    }
+
+    let mut affected = BTreeSet::new();
+    for &path in paths {
+        if BUILD_WIDE_FILES.contains(&path)
+            || BUILD_WIDE_PREFIXES.iter().any(|p| path.starts_with(p))
+        {
+            return Some("all()".to_string());
+        }
+        // A test in snob-cli reads the README (the monitor's payload it
+        // publishes).
+        if path == "README.md"
+            && let Some(cli) = packages.get("crates/snob-cli")
+        {
+            affected.insert(cli.as_str());
+            continue;
+        }
+        if let Some((prefix, rest)) = PACKAGE_ROOTS
+            .iter()
+            .find_map(|prefix| path.strip_prefix(prefix).map(|rest| (*prefix, rest)))
+        {
+            let Some((dir, _)) = rest.split_once('/') else {
+                // Top-level files inside a package root do not belong to a known crate.
+                return Some("all()".to_string());
+            };
+            let key = &path[..prefix.len() + dir.len()];
+            let Some(pkg) = packages.get(key) else {
+                // Unknown or removed crate directory: fall back safely.
+                return Some("all()".to_string());
+            };
+            affected.insert(pkg.as_str());
+        }
+    }
+
+    if affected.is_empty() {
+        return Some(GUARDS_FILTER.to_string());
+    }
+
+    let mut terms: Vec<String> = affected
+        .into_iter()
+        .map(|p| format!("rdeps({p})"))
+        .collect();
+    terms.push(format!("({GUARDS_FILTER})"));
+    Some(terms.join(" | "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::args::{Flag, parse};
+
+    fn sample_packages() -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("crates/snob-core".into(), "snob-core".into()),
+            ("crates/snob-ig".into(), "snob-ig".into()),
+            ("crates/snob-engine".into(), "snob-engine".into()),
+            ("crates/snob-mcp".into(), "snob-mcp".into()),
+            ("crates/snob-cli".into(), "snob-cli".into()),
+            ("crates/dir-alias".into(), "renamed-pkg".into()),
+            ("testing/fake-ig".into(), "snob-fake-ig".into()),
+        ])
+    }
+
+    #[test]
+    fn no_changed_files_returns_no_filter() {
+        assert_eq!(filter_for(&[], &sample_packages()), None);
+        assert!(!reach_of(&[], &sample_packages()).app);
+    }
+
+    #[test]
+    fn build_wide_files_select_the_whole_workspace() {
+        let pkgs = sample_packages();
+        for path in [
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            "deny.toml",
+            ".config/nextest.toml",
+            ".cargo/config.toml",
+            "xtask/src/main.rs",
+        ] {
+            assert_eq!(filter_for(&[path], &pkgs).as_deref(), Some("all()"));
+        }
+    }
+
+    #[test]
+    fn crate_changes_select_reverse_dependencies_and_source_guards() {
+        let pkgs = sample_packages();
+        assert_eq!(
+            filter_for(&["crates/snob-ig/src/lib.rs"], &pkgs).as_deref(),
+            Some("rdeps(snob-ig) | (package(snob-core) & kind(test))")
+        );
+    }
+
+    #[test]
+    fn testing_crate_changes_select_reverse_dependencies_and_source_guards() {
+        let pkgs = sample_packages();
+        assert_eq!(
+            filter_for(&["testing/fake-ig/src/world.rs"], &pkgs).as_deref(),
+            Some("rdeps(snob-fake-ig) | (package(snob-core) & kind(test))")
+        );
+    }
+
+    #[test]
+    fn directory_maps_to_declared_package_name() {
+        let pkgs = sample_packages();
+        assert_eq!(
+            filter_for(&["crates/dir-alias/src/lib.rs"], &pkgs).as_deref(),
+            Some("rdeps(renamed-pkg) | (package(snob-core) & kind(test))")
+        );
+    }
+
+    #[test]
+    fn unknown_crate_directory_falls_back_to_all() {
+        let pkgs = sample_packages();
+        assert_eq!(
+            filter_for(&["crates/deleted-crate/src/lib.rs"], &pkgs).as_deref(),
+            Some("all()")
+        );
+        assert_eq!(
+            filter_for(&["testing/deleted-helper/src/lib.rs"], &pkgs).as_deref(),
+            Some("all()")
+        );
+    }
+
+    #[test]
+    fn crate_packages_discovers_crates_and_testing_members() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let pkgs = crate_packages(root).unwrap();
+        assert_eq!(
+            pkgs.get("crates/snob-core").map(String::as_str),
+            Some("snob-core")
+        );
+        assert_eq!(
+            pkgs.get("crates/snob-cli").map(String::as_str),
+            Some("snob-cli")
+        );
+        assert_eq!(
+            pkgs.get("testing/fake-ig").map(String::as_str),
+            Some("snob-fake-ig")
+        );
+    }
+
+    #[test]
+    fn docs_and_non_crate_files_run_only_source_reading_guards() {
+        let pkgs = sample_packages();
+        let paths = ["AGENTS.md", ".github/workflows/ci.yml", "web/index.html"];
+        assert_eq!(
+            reach_of(&paths, &pkgs),
+            Reach {
+                filter: Some("package(snob-core) & kind(test)".to_string()),
+                app: false,
+            }
+        );
+    }
+
+    #[test]
+    fn mixed_crate_and_doc_changes_deduplicate_rdeps_and_keep_guards() {
+        let pkgs = sample_packages();
+        assert_eq!(
+            filter_for(
+                &[
+                    "crates/snob-cli/src/main.rs",
+                    "crates/snob-cli/README.md",
+                    "crates/snob-ig/src/pace.rs",
+                    "AGENTS.md",
+                ],
+                &pkgs,
+            )
+            .as_deref(),
+            Some("rdeps(snob-cli) | rdeps(snob-ig) | (package(snob-core) & kind(test))")
+        );
+    }
+
+    #[test]
+    fn the_readme_reaches_the_test_that_reads_it() {
+        let pkgs = sample_packages();
+        assert_eq!(
+            filter_for(&["README.md"], &pkgs).as_deref(),
+            Some("rdeps(snob-cli) | (package(snob-core) & kind(test))")
+        );
+    }
+
+    #[test]
+    fn a_change_to_the_app_alone_runs_the_guards_then_the_apps_tests() {
+        assert_eq!(
+            reach_of(&["apps/desktop/src/ui/shell.rs"], &sample_packages()),
+            Reach {
+                filter: Some(GUARDS_FILTER.to_string()),
+                app: true,
+            }
+        );
+    }
+
+    #[test]
+    fn a_change_to_a_crate_the_app_links_runs_the_apps_tests_too() {
+        let pkgs = sample_packages();
+        for path in [
+            "crates/snob-core/src/lib.rs",
+            "crates/snob-ig/src/pace.rs",
+            "crates/snob-engine/src/reels/feed.rs",
+            "testing/fake-ig/src/world.rs",
+            "Cargo.toml",
+            "rust-toolchain.toml",
+            ".cargo/config.toml",
+        ] {
+            assert!(reach_of(&[path], &pkgs).app, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_change_the_app_cannot_see_leaves_its_tests_out() {
+        let pkgs = sample_packages();
+        for path in [
+            "crates/snob-cli/src/main.rs",
+            "crates/snob-mcp/src/lib.rs",
+            "Cargo.lock",
+            "xtask/src/main.rs",
+            ".config/nextest.toml",
+            "apps/desktop-other/x.rs",
+        ] {
+            assert!(!reach_of(&[path], &pkgs).app, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_crates_the_app_links_are_what_its_manifest_names_and_what_they_name() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let dir_of: BTreeMap<String, String> = crate_packages(root)
+            .unwrap()
+            .into_iter()
+            .map(|(dir, name)| (name, dir))
+            .collect();
+        let mut reached = BTreeSet::new();
+        let mut manifests = vec![root.join("apps/desktop/Cargo.toml")];
+        while let Some(manifest) = manifests.pop() {
+            let text = fs::read_to_string(&manifest).unwrap();
+            for line in text.lines() {
+                let key = line.split(['=', '.', ' ']).next().unwrap_or("");
+                let Some(dir) = dir_of.get(key) else {
+                    continue;
+                };
+                if reached.insert(key.to_string()) {
+                    manifests.push(root.join(dir).join("Cargo.toml"));
+                }
+            }
+        }
+        let named: BTreeSet<String> = THE_APP_LINKS.iter().map(|name| name.to_string()).collect();
+        assert_eq!(reached, named);
+    }
+
+    #[test]
+    fn package_name_reads_only_the_package_table() {
+        let manifest = r#"
+[workspace]
+name = "wrong"
+
+[package] # comment
+# name = "ignored"
+version = "0.1.0"
+name = "snob-example" # inline
+
+[dependencies]
+name = "also-wrong"
+"#;
+        assert_eq!(package_name(manifest).as_deref(), Some("snob-example"));
+    }
+
+    #[test]
+    fn args_parser_handles_base_print_and_extra_nextest_args() {
+        let raw: Vec<String> = ["--base", "0144733", "--print", "--", "--profile", "agent"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let parsed = parse(&raw, &[Flag::Base, Flag::Browser]).unwrap();
+        assert_eq!(parsed.base.as_deref(), Some("0144733"));
+        assert!(parsed.print);
+        assert_eq!(parsed.extra, ["--profile", "agent"]);
+    }
+}

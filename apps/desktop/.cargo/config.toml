@@ -3,3 +3,6 @@
 # still holds here: Cargo reads both.
 [alias]
 harness = "run --quiet --features testing --example harness --"
+# The repository's test flows, which live in the other workspace. An alias
+# path is read from where cargo runs, so this holds in this directory alone.
+xtask = "run --quiet --manifest-path ../../xtask/Cargo.toml --"
