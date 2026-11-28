@@ -33,8 +33,7 @@ use snob_ig::shortcode::MediaPk;
 use super::reel::Reel;
 use crate::actions::posts::MAX_POST_BYTES;
 
-/// How long a changed decode size holds before the tracks are chosen again
-/// (the spec's D.2.14).
+/// How long a changed decode size holds before the tracks are chosen again.
 pub const SETTLE: Duration = Duration::from_millis(500);
 
 /// How old a reel's addresses may be before they are read again: the

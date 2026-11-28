@@ -2,7 +2,7 @@
 //! allowed to conclude from it.
 //!
 //! A run ([`tick`]) reads the account's lists as any command does, through
-//! `engine::list`, and its posts ([`posts`]), compares them (`stored`) against
+//! `actions::lists::list`, and its posts ([`posts`]), compares them (`stored`) against
 //! what was last reported, and is recorded once its report is queued ([`commit`]).
 //! [`check`] says what a run would find, writing nothing; [`webhook`] gets a
 //! report to wherever the person wants it.
@@ -370,7 +370,7 @@ pub enum Skipped {
     /// of them would be reported as somebody who left.
     Incomplete(StopReason, Option<ExitCode>),
     /// Instagram said it shows only part of the list
-    /// (`engine::ListOutcome::limited`): never a baseline, whatever its size.
+    /// (`actions::lists::ListOutcome::limited`): never a baseline, whatever its size.
     Limited(crate::actions::lists::Limited),
 }
 

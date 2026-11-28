@@ -55,7 +55,7 @@ pub enum WaitKind {
 /// wakes up, so it does not wake for every page as the day frees up.
 pub(crate) const PAGES_AFTER_A_PAUSE: u32 = 8;
 
-/// Well inside the claim's lifetime in `snob-store`'s `snapshots`, so a
+/// Well inside the claim's lifetime in the engine's `store/db/snapshots.rs`, so a
 /// sleeping walk is never taken for a dead one.
 const HEARTBEAT: Duration = Duration::from_secs(10 * 60);
 

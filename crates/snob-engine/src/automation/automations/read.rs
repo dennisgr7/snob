@@ -4,7 +4,7 @@
 //! follow follow an account (its "Followed by", a page of twelve at a time),
 //! and its profile picture.
 //!
-//! **Every list comes out of `engine::list`**, so its consent (the
+//! **Every list comes out of `actions::lists::list`**, so its consent (the
 //! automation's stored yes, as `watch.toml`'s), its pace, the day's budget
 //! and a cooldown hold as for any command, and a list crossed against
 //! another is refused when it was not read whole, or not at the same moment.

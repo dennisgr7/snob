@@ -1,5 +1,5 @@
 //! The feed the viewer moves through, as instagram.com's reels page keeps it
-//! (the recordings of 2026-11-21 and 2026-11-22, the spec's B.1):
+//! (the recordings of 2026-11-21 and 2026-11-22):
 //!
 //! - **Entered from home**: the container's first page of two, then the
 //!   navigation to `/reels/` ([`Entry`]).

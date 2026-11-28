@@ -7,7 +7,7 @@
 //! ([`Keeper::fetch_thumb`]). It is filled where an answer already arrives: a
 //! profile read ([`crate::runtime::app::App::profile_named`], and its highlights'
 //! tray in [`crate::actions::profile::read`]), the first page of a grid or a tab
-//! ([`crate::actions::posts::first_page`]), a counter poll (`engine::freshness`), a
+//! ([`crate::actions::posts::first_page`]), a counter poll (`actions::lists::freshness`), a
 //! picture a view downloads from the CDN for itself
 //! ([`Keeper::fetch_picture`], [`Keeper::fetch_drawing`]). Nothing else
 //! reads it to decide whether to ask: a view shows it, then shows what the

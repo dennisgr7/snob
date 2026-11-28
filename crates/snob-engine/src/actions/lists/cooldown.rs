@@ -28,8 +28,8 @@ pub fn serve(
 /// The stored capture a cooldown serves the list of `kind` that `args` asks
 /// for from, as `viewer`, or the refusal when there is none to serve.
 /// **Reads only**: [`serve`]'s decision, and what `snob __job start --check`
-/// asks before `snob mcp` asks the person for a yes to a walk, so nobody says
-/// yes to one a cooldown then refuses.
+/// and `snob mcp` ask ([`refused_if_held`]) before the person is asked for a
+/// yes to a walk, so nobody says yes to one a cooldown then refuses.
 pub(crate) fn stored(
     store: &Store,
     viewer: Pk,

@@ -5,8 +5,8 @@
 //! **A play start is the feed's to say** (`Feed::presented`): the first frame
 //! a reel shows once it was made current, by entering it or by returning to
 //! it. A loop, a resume after a pause, a restart after the player let go or
-//! the column changed, and a mute or an unmute send nothing (B.2.1 and B.2.2
-//! of the reels spec, still to record: the defaults until then). A reel
+//! the column changed, and a mute or an unmute send nothing (still to
+//! record: the defaults until then). A reel
 //! moved past before its first frame is named by the next page and reported
 //! by nothing.
 //!

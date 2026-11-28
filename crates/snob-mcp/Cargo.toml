@@ -1,6 +1,6 @@
 [package]
 name = "snob-mcp"
-description = "snob as an MCP server: every tool call a child snob, over stdio or, behind a key, over HTTP on loopback"
+description = "snob as an MCP server on the engine in process, over stdio or, behind a key, over HTTP on loopback"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -31,8 +31,9 @@ snob-core.workspace = true
 snob-engine.workspace = true
 # The server's own arguments (`args`), which the command line embeds.
 clap.workspace = true
-# `process` is how each tool call runs its child `snob` and is told when it
-# ends, without a thread per call; `net` and `io-util` serve the HTTP half;
+# `process` is how a long walk's job (`snob __job start`) is started and
+# told of when it ends, without a thread per job: every other call runs on
+# the engine in process; `net` and `io-util` serve the HTTP half;
 # `sync` for the permits and the answers a call waits on.
 tokio = { workspace = true, features = ["process", "net", "io-util", "sync"] }
 anyhow.workspace = true

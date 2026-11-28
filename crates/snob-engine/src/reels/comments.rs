@@ -1,5 +1,5 @@
 //! A reel's comments as the Reels section's panel reads them, as `/reels/`
-//! does (the recordings of 2026-11-21, the spec's C.6):
+//! does (the recordings of 2026-11-21):
 //!
 //! - **Opened with the popover's count and the first page**, from the reel's
 //!   own address, under the feed's route ([`Comments::open`]).
@@ -9,8 +9,7 @@
 //!   Instagram says they do.
 //! - **A thread's first page of replies** when the person opens it
 //!   ([`Comments::replies`]); its next page is not asked, its shape never
-//!   having been recorded (the spec's B.2.7), and the thread says whether
-//!   Instagram has more.
+//!   having been recorded, and the thread says whether Instagram has more.
 //! - **One request in flight at a time**, paid as the person's pace in
 //!   `IgClient::ask_page` (`Pacer::clear_for_the_person`): no wait, budget,
 //!   sitting or cap of snob's.
@@ -21,8 +20,7 @@
 //!
 //! A push-back, a cooldown, a dead session or a cancel stops the panel:
 //! nothing more is wanted of it. The cooldown it started stops the rest of
-//! the section, which asks the budget before anything is sent (the spec's
-//! C.7).
+//! the section, which asks the budget before anything is sent.
 
 use snob_core::Pk;
 use snob_core::model::printable;

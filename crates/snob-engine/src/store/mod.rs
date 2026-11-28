@@ -1,4 +1,4 @@
-//! Internal storage layer absorbed from `snob-store`: SQLite databases and
+//! Internal storage layer: SQLite databases and
 //! migrations, platform directories, filesystem security, credential storage,
 //! account registry, view cache, disk measurement, layout migration, and
 //! `watch.toml` / automation file I/O.

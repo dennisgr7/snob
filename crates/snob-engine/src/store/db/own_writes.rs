@@ -1,7 +1,7 @@
 //! The follows and unfollows the account made through snob, so that a stored
 //! following list can be handed out with them applied.
 //!
-//! **Applied and said, never passed off as a walk** (`engine::serve_stored`):
+//! **Applied and said, never passed off as a walk** (`actions::lists::serve_stored`):
 //! only to a stored list of the account's own following, only the writes
 //! newer than its walk, and the run says how many it applied. One row per
 //! write Instagram took that changed the relationship, a follow that became

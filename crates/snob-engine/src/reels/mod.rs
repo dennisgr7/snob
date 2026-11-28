@@ -5,7 +5,7 @@
 //! ([`played`]), a reel's comments as its panel reads them ([`comments`]),
 //! and a reel saved into the folder the front names ([`save`]).
 //!
-//! **The feed goes out as instagram.com's does** (the spec's C.2): entered
+//! **The feed goes out as instagram.com's does**: entered
 //! from home, paged as the person nears its end, each page naming the reels
 //! made current since the one before. Every ask is the reels tab's
 //! (`snob_ig::client::page::Tab::Reels`), paid as the person's pace in

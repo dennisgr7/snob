@@ -14,7 +14,7 @@
 //!   `budget::accounts_per_day`, not a pace, and it is the one that binds.
 //! - **The first push-back is a hard stop and a cooldown**, never a retry.
 //!
-//! The request budget's pace bucket (`snob-store`'s `rate_budget.rs`) sits
+//! The request budget's pace bucket (the engine's `store/db/rate_budget.rs`) sits
 //! under all of it. With the app's `show_many` a list page is two requests, so
 //! the bucket starts pacing a sitting after about fourteen pages, not forty,
 //! which is slower and is left so.
@@ -65,7 +65,7 @@ pub const PAGES_PER_SITTING: u32 = 40;
 
 /// The rest after a full sitting: five to fifteen minutes. Long enough to
 /// refill the pace bucket, short enough to stay inside a walk's claim
-/// (`CLAIM_TTL_SECS` in `snob-store`'s `snapshots.rs`).
+/// (`CLAIM_TTL_SECS` in the engine's `store/db/snapshots.rs`).
 ///
 /// **The rest is owed, not taken on the spot** ([`snob_core::budget::Sitting`]):
 /// whatever walks the account next pays what is left of it. The longest of

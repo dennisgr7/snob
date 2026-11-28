@@ -2,8 +2,9 @@
 //! what it came to.
 //!
 //! **What it runs is checked here, again**, and is this binary (`exe::program`):
-//! `job.json` names no program, and its command line passes `argv::check` or
-//! the job ends `failed` with `refused_argv` and nothing run.
+//! `job.json` names no program, and its command line passes the front's
+//! [`Check`](super::Check) or the job ends `failed` with `refused_argv` and
+//! nothing run.
 //!
 //! **A walk it killed ended as asked** ([`status_for`]), whatever exit the kill
 //! left it with: none on Unix, 1 on Windows, where a kill is

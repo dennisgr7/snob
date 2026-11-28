@@ -705,8 +705,8 @@ fn the_parts_of_the_engine_name_nothing_above_them() {
 /// What only the app's Reels section reaches: the engine's part holding the
 /// feed, the feed itself and its token of a reel shown, the builders of a
 /// page of the feed and of a play report, the token they are built from,
-/// and the report itself: its kind, its path, a play start and its id
-/// (the spec's C.8). The list of reels shown is named here through its
+/// and the report itself: its kind, its path, a play start and its id.
+/// The list of reels shown is named here through its
 /// constant's name, `crates/snob-core/tests/no_seen.rs` holding its spelling
 /// to one line.
 ///

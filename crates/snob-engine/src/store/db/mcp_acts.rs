@@ -2,7 +2,7 @@
 //! agent's writes in a day (AGENTS.md, "The MCP server": nobody can prove who
 //! said yes, so the person sees what was done and the volume stays human).
 //!
-//! One row per command a child of `snob mcp` ran on a yes, written **before
+//! One row per act `snob mcp` ran on a yes, written **before
 //! its first request**: a write Instagram then refused still counts. The cap
 //! and the record are one transaction, so two runs cannot both take the last
 //! write of the day. Only follow, unfollow, like and unlike (a reel's) are
@@ -147,7 +147,7 @@ pub fn record(
 }
 
 /// Whether one more write at `now` would be past `cap`, **writing nothing**.
-/// Asked ahead of the person's yes (`follow --check-ahead`); [`record`]
+/// Asked ahead of the person's yes (`runtime::mcp_acts::check_ahead`); [`record`]
 /// decides again inside its transaction.
 pub fn over_the_cap(
     conn: &Connection,

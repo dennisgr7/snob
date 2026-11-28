@@ -108,8 +108,7 @@ pub fn reel_comments_after(reel: &ServedReel, after: &CommentsCursor) -> Ask {
 }
 
 /// The first page of the replies under `comment`, one of `reel`'s. The
-/// thread's next page is not built: its shape was never recorded (the
-/// reels spec's B.2.7).
+/// thread's next page is not built: its shape was never recorded.
 pub fn reel_replies(reel: &ServedReel, comment: CommentPk) -> Ask {
     comments_ask(reel, CommentsRead::Replies(comment))
 }

@@ -1,8 +1,8 @@
 //! What a run knows of itself and of a list it hands back, as plain data:
 //! who it acts as, until when it is held, how a yes was given ahead, where a
 //! list came from. **It stands on nothing of the engine's**, so the words
-//! (`sentences`) and the parts under them can name it; `app` and `engine`
-//! hand these out under their own names.
+//! (`sentences`) and the parts under them can name it; `app` and
+//! `actions::lists` hand these out under their own names.
 
 use snob_core::{EpochMs, Pk};
 

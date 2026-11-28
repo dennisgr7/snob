@@ -6,7 +6,7 @@
 //!   that file and written back to it ([`save`]).
 //! - **What one reads** is [`read`]: the monitor's tick for lists and posts
 //!   (`watch`, through [`watched`]), and [`read::read`] for the
-//!   rest, every list through `engine::list` with its consent, pace, budget
+//!   rest, every list through `actions::lists::list` with its consent, pace, budget
 //!   and cooldown. **Nothing here writes to Instagram.**
 //! - **When one runs**: on its schedules, through `snob watch` (the scheduled
 //!   mode, or a timer running `snob watch once --when-due`), or at once

@@ -389,7 +389,7 @@ impl WebProfileInfo {
             is_private: user.is_private,
             is_verified: user.is_verified,
             // Search's spelling of the two facts the private-account refusal
-            // in `engine::target` turns on.
+            // in the engine's `actions::lists::target` turns on.
             followed_by_viewer: user.friendship_status.as_ref().map(|f| f.following),
             requested_by_viewer: user.friendship_status.as_ref().map(|f| f.outgoing_request),
             profile_pic_url: user.profile_pic_url,

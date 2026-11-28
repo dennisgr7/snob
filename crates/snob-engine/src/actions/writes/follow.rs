@@ -322,7 +322,7 @@ fn outcome(verb: Verb, status: &FriendshipStatus) -> Outcome {
 /// Writes down a write that changed how the account stands with another, a
 /// follow that became a request included, so a stored list is handed out with
 /// it applied until the next walk reads it (`own_writes`,
-/// `engine::serve_stored`).
+/// `actions::lists::serve_stored`).
 ///
 /// **Not a reason to fail the run**: the write has happened, and saying it
 /// failed would invite sending it again.

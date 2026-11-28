@@ -1,5 +1,6 @@
-//! Agent act auditing, write-cap enforcement, and pre-confirmation checks
-//! (`--check-ahead` / `--check`) shared across commands and jobs.
+//! Agent act auditing, write-cap enforcement, and the checks `snob mcp`
+//! makes in process before it asks the person for a yes ([`check_ahead`]),
+//! shared across commands and jobs.
 
 use std::time::Duration;
 
@@ -36,7 +37,7 @@ pub fn record(
     let Some(confirmation) = confirmation else {
         return Ok(None);
     };
-    // A walk in a cooldown reads nothing of the account: `engine::list` serves
+    // A walk in a cooldown reads nothing of the account: `actions::lists::list` serves
     // what is stored, or refuses, so there is no act to record, and recording
     // one would show the person a walk that never ran.
     if !mcp_acts::is_write(action) && app.held()?.is_some() {
@@ -125,7 +126,7 @@ pub fn session_ahead(secrets: &SessionStore, paths: &AccountPaths) -> Result<Ses
 }
 
 /// The half of a check made before `snob mcp` asks the person for a yes
-/// (`--check-ahead`: `follow`, `like`, `likers`) that every such call shares,
+/// ([`check_ahead`]: `follow`, `like`, `likers`) that every such call shares,
 /// **sending nothing and writing nothing**: the session stored, this
 /// account's own and not one this computer signed out of, and nothing else of
 /// the account's using it on Instagram, neither a job walking a list nor a run
@@ -188,7 +189,7 @@ pub struct Ahead {
     pub budget: BudgetState,
 }
 
-/// Unified `--check-ahead` pre-check: checks [`alone_ahead`], runs
+/// The check made before `snob mcp` asks for a yes: checks [`alone_ahead`], runs
 /// `after_session` (for command-specific session/browser requirements), reads
 /// standing budget state, refuses active cooldowns, enforces any agent write
 /// cap, and checks `max_wait`. Sends nothing and writes nothing.

@@ -181,7 +181,7 @@ pub fn served_lines(dir: &Path) -> Vec<Value> {
 
 /// How long the walk has left, the fewest and the most seconds, from where its
 /// newest progress line puts it, timed by the pace alone
-/// (`engine::estimate::walks_seconds`):
+/// (`actions::lists::estimate::walks_seconds`):
 ///
 /// - the pages left of the list it is on, **no more than its `--max-pages` and
 ///   `HARD_PAGE_CAP` let it read**, and **of the lists of a crossing it has not

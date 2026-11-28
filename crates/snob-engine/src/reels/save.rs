@@ -1,7 +1,7 @@
-//! A reel of the feed saved into the folder the front names (the spec's
-//! C.6): **its best video track and its sound, joined by ffmpeg**, as a
-//! post's video is saved at its best, under `<user>-reel-<pk>.mp4`
-//! (`media::stable_stem`); its progressive file when they cannot be.
+//! A reel of the feed saved into the folder the front names: **its best
+//! video track and its sound, joined by ffmpeg**, as a post's video is saved
+//! at its best, under `<user>-reel-<pk>.mp4` (`media::stable_stem`); its
+//! progressive file when they cannot be.
 //!
 //! - **Never over a file**: a name already there is [`Outcome::AlreadySaved`],
 //!   told before anything is sent.

@@ -190,7 +190,7 @@ pub async fn fetch(
         ListOutcome {
             provenance: Provenance::Walked,
             reason: summary.reason,
-            // Filled in by `engine::list` from the pacer.
+            // Filled in by `actions::lists::list` from the pacer.
             requests: 0,
             started_at: opened.started_at,
             taken_at,
@@ -256,7 +256,7 @@ fn past_the_day(
 fn walk_failed(app: &App, error: WalkError, target: &Target, kind: ListKind) -> anyhow::Error {
     match error {
         // Reachable only when the cooldown lands between the check in
-        // `engine::list` and the walk: set by another process, or by a 429 on
+        // `actions::lists::list` and the walk: set by another process, or by a 429 on
         // the counter poll just before it (`freshness`).
         WalkError::Cooldown { until_ms, .. } => {
             let held = app

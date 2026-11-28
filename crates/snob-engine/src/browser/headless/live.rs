@@ -73,7 +73,7 @@ pub(super) struct Live {
 /// The Reels section's tab: a second target of the account's browser, with
 /// the same identity, guard and listener as the first.
 ///
-/// **A visit is its life** (the spec's A.8.11): it stays on its document
+/// **A visit is its life**: it stays on its document
 /// while the person is elsewhere, and closes with the browser.
 pub(super) struct ReelsTab {
     /// The reels tab's own state.

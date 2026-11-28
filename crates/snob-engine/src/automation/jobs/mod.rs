@@ -3,8 +3,9 @@
 //! **Three processes, and the job's state is files.**
 //!
 //! **One job running per account, and nothing in one runs that was not checked
-//! where it runs** (`argv.rs`): the supervisor runs itself, never a program
-//! named on disk, and checks the stored command line again.
+//! where it runs** (the [`Check`] the front hands in): the supervisor runs
+//! itself, never a program named on disk, and checks the stored command line
+//! again.
 //!
 //! **Stopping is a file, never a signal.**
 //!

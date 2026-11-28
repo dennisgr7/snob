@@ -362,7 +362,7 @@ pub fn refuse_declined(shown: &str) -> anyhow::Error {
 }
 
 /// A stored following list handed out with the account's own writes since
-/// its walk applied (`engine::serve_stored`): what was applied, by name, and
+/// its walk applied (`actions::lists::serve_stored`): what was applied, by name, and
 /// that the list was not read again. Never "updated": nothing was walked.
 pub fn own_writes_applied(
     taken_at: Epoch,
@@ -509,7 +509,7 @@ pub fn advice_for(error: &snob_ig::error::IgError) -> Option<&'static str> {
 /// One line: what Instagram's client said, and what to do about it.
 ///
 /// The `hint:` line is what a **reported failure** gets, and the two places
-/// that print an `IgError` are not that: `engine::walk` warns about what
+/// that print an `IgError` are not that: `actions::lists::walk` warns about what
 /// stopped a walk while the walk's own refusal is still to come, and
 /// `watch::check` puts the answer in a column of its own.
 pub fn what_instagram_said(error: &snob_ig::error::IgError) -> String {
