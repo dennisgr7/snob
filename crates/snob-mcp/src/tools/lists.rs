@@ -55,12 +55,12 @@ impl ListTarget {
         }
     }
 
+    /// The lists it walks, in the order they are walked.
     fn kinds(self) -> &'static [ListKind] {
-        const BOTH: &[ListKind] = &[ListKind::Followers, ListKind::Following];
         match self {
             Self::List(ListKind::Followers) => &[ListKind::Followers],
             Self::List(ListKind::Following) => &[ListKind::Following],
-            Self::Crossing(_) => BOTH,
+            Self::Crossing(crossing) => crossing.walk_order(),
         }
     }
 }

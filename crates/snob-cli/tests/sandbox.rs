@@ -5518,6 +5518,78 @@ async fn a_dry_run_estimates_and_sends_nothing() {
     );
 }
 
+/// A crossing is priced over its two lists in the order its walk reads
+/// them, the list it is crossed against first, by the command line's dry
+/// run and by an agent's alike: what an estimate says of a list depends on
+/// the lists before it.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn every_crossing_is_priced_in_the_order_it_is_walked() {
+    let lists_of = |said: &serde_json::Value| -> Vec<String> {
+        said["lists"]
+            .as_array()
+            .unwrap_or_else(|| panic!("an estimate: {said}"))
+            .iter()
+            .map(|list| list["list"].as_str().unwrap().to_string())
+            .collect()
+    };
+    for crossing in ["unfollowers", "fans", "friends"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let instagram = fake_instagram(3, 2).await;
+        log_in(tmp.path(), &instagram);
+
+        let priced = snob(
+            tmp.path(),
+            Some(&instagram),
+            &[crossing, "--dry-run", "--format", "json"],
+        );
+        assert!(priced.status.success(), "{}", stderr(&priced));
+        let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+        let agents = client
+            .call(
+                "snob_list",
+                serde_json::json!({ "list": crossing, "dry_run": true }),
+            )
+            .await;
+        assert_eq!(agents["isError"], false, "{agents}");
+        drop(client);
+
+        let before = instagram.received_requests().await.unwrap().len();
+        let out = snob(
+            tmp.path(),
+            Some(&instagram),
+            &[crossing, "--format", "json", "--no-interactive"],
+        );
+        assert!(out.status.success(), "{}", stderr(&out));
+        let mut walked: Vec<String> = Vec::new();
+        for request in &instagram.received_requests().await.unwrap()[before..] {
+            let Some(list) = request
+                .url
+                .path()
+                .strip_prefix(&format!("/api/v1/friendships/{PK}/"))
+                .and_then(|rest| rest.strip_suffix('/'))
+            else {
+                continue;
+            };
+            // The session's check asks for one account, and is no walk.
+            let checks = request
+                .url
+                .query_pairs()
+                .any(|(key, value)| key == "count" && value == "1");
+            if !checks && !walked.iter().any(|seen| seen == list) {
+                walked.push(list.to_string());
+            }
+        }
+        assert_eq!(walked.len(), 2, "{crossing}: {walked:?}");
+        assert_eq!(lists_of(&json(&priced)), walked, "{crossing}: typed");
+        assert_eq!(
+            lists_of(&agents["structuredContent"]),
+            walked,
+            "{crossing}: an agent's"
+        );
+    }
+}
+
 /// Somebody else's lists: no consent is asked, since nothing is enumerated,
 /// and an account never seen here is said to be of unknown size.
 #[tokio::test]

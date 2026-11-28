@@ -9,6 +9,7 @@ use std::ffi::OsString;
 use clap::Parser;
 use snob_core::Pk;
 use snob_core::model::ListKind;
+use snob_core::sets::Crossing;
 // The flags a job's command may carry are the engine's, which reads a stored
 // line without clap (`jobs::line`).
 use snob_engine::automation::jobs::line::{ALLOWED, TAKES_A_VALUE};
@@ -65,19 +66,14 @@ pub fn check(args: &[String]) -> Result<Checked, String> {
         ),
         Command::Unfollowers(list) => (
             "unfollowers",
-            &[ListKind::Followers, ListKind::Following][..],
+            Crossing::Unfollowers.walk_order(),
             list.target,
             list.walk,
         ),
-        Command::Fans(list) => (
-            "fans",
-            &[ListKind::Followers, ListKind::Following][..],
-            list.target,
-            list.walk,
-        ),
+        Command::Fans(list) => ("fans", Crossing::Fans.walk_order(), list.target, list.walk),
         Command::Friends(list) => (
             "friends",
-            &[ListKind::Followers, ListKind::Following][..],
+            Crossing::Friends.walk_order(),
             list.target,
             list.walk,
         ),
@@ -302,7 +298,29 @@ mod tests {
         assert_eq!(checked.target.as_deref(), Some("follow"));
         let checked = check(&line("fans @status")).expect("a list of an account");
         assert_eq!(checked.target.as_deref(), Some("status"));
-        assert_eq!(checked.kinds, [ListKind::Followers, ListKind::Following]);
+        assert_eq!(checked.kinds, [ListKind::Following, ListKind::Followers]);
+    }
+
+    /// A job's estimate and its time left are priced over `kinds`, so the
+    /// lists of a crossing come in the order the crossing walks them, from
+    /// either reader of a job's line.
+    #[test]
+    fn a_crossing_job_reads_its_lists_in_the_order_they_are_walked() {
+        for crossing in snob_core::sets::Crossing::ALL {
+            let line = line(crossing.as_str());
+            assert_eq!(
+                check(&line).unwrap().kinds,
+                crossing.walk_order(),
+                "{crossing:?}"
+            );
+            assert_eq!(
+                snob_engine::automation::jobs::line::read(&line)
+                    .unwrap()
+                    .kinds,
+                crossing.walk_order(),
+                "{crossing:?}"
+            );
+        }
     }
 
     #[test]

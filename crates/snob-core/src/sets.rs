@@ -42,7 +42,7 @@ impl Crossing {
     pub const ALL: [Self; 3] = [Self::Unfollowers, Self::Fans, Self::Friends];
 
     /// The list the result comes out of.
-    pub fn base(self) -> ListKind {
+    pub const fn base(self) -> ListKind {
         match self {
             Self::Unfollowers => ListKind::Following,
             Self::Fans | Self::Friends => ListKind::Followers,
@@ -51,10 +51,21 @@ impl Crossing {
 
     /// The list it is crossed against, **which must be whole**: an account
     /// missing from it shows up in the result without deserving to.
-    pub fn against(self) -> ListKind {
+    pub const fn against(self) -> ListKind {
         match self {
             Self::Unfollowers => ListKind::Followers,
             Self::Fans | Self::Friends => ListKind::Following,
+        }
+    }
+
+    /// The two lists in the order a crossing walks them, which is the order
+    /// it is priced in: the one crossed against first, so an incomplete one
+    /// is found out before the second walk is spent.
+    pub const fn walk_order(self) -> &'static [ListKind] {
+        match self {
+            Self::Unfollowers => const { &[Self::Unfollowers.against(), Self::Unfollowers.base()] },
+            Self::Fans => const { &[Self::Fans.against(), Self::Fans.base()] },
+            Self::Friends => const { &[Self::Friends.against(), Self::Friends.base()] },
         }
     }
 
@@ -158,6 +169,21 @@ mod tests {
         }
         assert_eq!(ScanSet::FollowedBy.base(), ListKind::Followers);
         assert_eq!(ScanSet::Unfollowers.base(), ListKind::Following);
+    }
+
+    #[test]
+    fn a_crossing_walks_the_list_it_is_crossed_against_first() {
+        for crossing in Crossing::ALL {
+            assert_eq!(
+                crossing.walk_order(),
+                [crossing.against(), crossing.base()],
+                "{crossing:?}"
+            );
+        }
+        assert_eq!(
+            Crossing::Fans.walk_order(),
+            [ListKind::Following, ListKind::Followers]
+        );
     }
 
     /// Plain numbers in, ids out: the arithmetic under test is about which

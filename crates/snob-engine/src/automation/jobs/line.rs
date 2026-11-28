@@ -5,6 +5,7 @@
 //! accepts.
 
 use snob_core::model::ListKind;
+use snob_core::sets::Crossing;
 
 use super::Walk;
 
@@ -45,10 +46,10 @@ pub fn command(name: &str) -> Option<(&'static str, &'static [ListKind])> {
     Some(match name {
         "followers" => ("followers", &[ListKind::Followers]),
         "following" => ("following", &[ListKind::Following]),
-        "unfollowers" => ("unfollowers", BOTH),
-        "fans" => ("fans", BOTH),
+        "unfollowers" => ("unfollowers", Crossing::Unfollowers.walk_order()),
+        "fans" => ("fans", Crossing::Fans.walk_order()),
         // The earlier name, a hidden alias of the command line's.
-        "friends" | "mutuals" => ("friends", BOTH),
+        "friends" | "mutuals" => ("friends", Crossing::Friends.walk_order()),
         "scan" => ("scan", BOTH),
         _ => return None,
     })
