@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use snob_core::Pk;
 use snob_core::secret::Secret;
 use snob_core::session::Session;
-use snob_desktop::backend::engine::Engine;
+use snob_desktop::backend::engine::EngineBackend as Engine;
 use snob_desktop::backend::{
     AuthBackend, Crossable, Fate, Going, Listed, Mutuals, Narrow, Person, ProfileBackend,
     ReelsBackend, Scan, ScanEnd, ScanSet, ScansBackend, SignIn, StorageBackend, Tiles, Unread,
@@ -162,10 +162,17 @@ fn signed_in_as_me(tag: &str) -> Option<(MutexGuard<'static, ()>, TempDir, Sandb
     let sandbox = Sandbox::under(root.path(), None, false).unwrap();
     sandbox.paths.ensure_dirs().unwrap();
     let (_, detail, files) = logged();
-    let engine = Engine::new(
-        Arc::new(Runtime::start().unwrap()),
+    let runtime = Arc::new(Runtime::start().unwrap());
+    let opened = snob_desktop::backend::engine::open(
+        &runtime,
         sandbox.paths.clone(),
         sandbox.secrets(),
+        None,
+    )
+    .expect("the engine opens");
+    let engine = Engine::new(
+        opened,
+        runtime,
         (detail.clone(), Arc::clone(files)),
         "snob desktop, in a test".to_string(),
     );

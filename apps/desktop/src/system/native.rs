@@ -55,6 +55,8 @@ pub struct Native {
     /// What was said before anybody listened, kept for the first who does.
     first: RefCell<Option<mpsc::UnboundedReceiver<Event>>>,
     _listening: Vec<Subscription>,
+    /// What is told whether somebody waits on the app.
+    engine: snob_engine::Engine,
     #[cfg(windows)]
     windows: super::windows::Windows,
 }
@@ -80,7 +82,7 @@ impl Says {
 }
 
 impl Native {
-    pub fn new(cx: &mut App) -> Self {
+    pub fn new(engine: snob_engine::Engine, cx: &mut App) -> Self {
         let settings = Arc::new(Mutex::new(Settings {
             dark: is_dark(cx.window_appearance()),
             locale: locale(),
@@ -130,6 +132,7 @@ impl Native {
             visible: AtomicBool::new(true),
             first: RefCell::new(Some(heard)),
             _listening: vec![sleeping, waking],
+            engine,
             #[cfg(windows)]
             windows,
         }
@@ -206,7 +209,7 @@ impl System for Native {
     }
 
     fn attended(&self, attended: bool) {
-        snob_engine::browser::owner::attended(attended);
+        self.engine.set_attended(attended);
     }
 
     fn rest(&self, resting: bool) {

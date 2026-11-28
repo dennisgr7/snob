@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 
 use snob_core::Pk;
 use snob_core::secret::Secret;
-use snob_desktop::backend::engine::Engine;
+use snob_desktop::backend::engine::EngineBackend as Engine;
 use snob_desktop::backend::{
     Account, AuthBackend, AutomationsBackend, ProfileBackend, ScansBackend, SignIn, Storage,
     StorageBackend,
@@ -74,6 +74,14 @@ fn logged() -> &'static (TempDir, log::Detail, Arc<log::Files>) {
 /// An app's backend in a sandbox of its own, or none, said, where no
 /// browser is installed.
 fn backend() -> Option<(TempDir, Sandbox, Engine)> {
+    let (root, sandbox) = sandbox()?;
+    let engine = opened_on(&sandbox);
+    Some((root, sandbox, engine))
+}
+
+/// A sandbox of its own with nothing in it yet, or none, said, where no
+/// browser is installed.
+fn sandbox() -> Option<(TempDir, Sandbox)> {
     world();
     if browser::detect().is_none() {
         let required = snob_engine::platform::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
@@ -84,15 +92,27 @@ fn backend() -> Option<(TempDir, Sandbox, Engine)> {
     let root = tempfile::tempdir().unwrap();
     let sandbox = Sandbox::under(root.path(), None, false).unwrap();
     sandbox.paths.ensure_dirs().unwrap();
+    Some((root, sandbox))
+}
+
+/// The app's backend on the engine of `sandbox`, opened as the app opens it,
+/// with no `snob` beside it.
+fn opened_on(sandbox: &Sandbox) -> Engine {
+    let runtime = Arc::new(Runtime::start().unwrap());
     let (_, detail, files) = logged();
-    let engine = Engine::new(
-        Arc::new(Runtime::start().unwrap()),
+    let engine = snob_desktop::backend::engine::open(
+        &runtime,
         sandbox.paths.clone(),
         sandbox.secrets(),
+        None,
+    )
+    .expect("the engine opens");
+    Engine::new(
+        engine,
+        runtime,
         (detail.clone(), Arc::clone(files)),
         "snob desktop, in a test".to_string(),
-    );
-    Some((root, sandbox, engine))
+    )
 }
 
 /// A `sessionid` of `pk`, told apart from every other test's by `tag`.
@@ -142,13 +162,13 @@ fn a_new_computer_has_nobody_and_a_pasted_id_signs_its_account_in() {
 
 /// A computer a snob from before several accounts signed in on: one session
 /// and one database in the data directory, and no list of accounts. The
-/// app's start moves them under the account, as the command line's does,
-/// before anything reads who is signed in.
+/// app's start opens the engine, which moves them under the account, as the
+/// command line's does, before anything reads who is signed in.
 #[test]
-fn the_single_account_layout_is_moved_at_the_start_and_its_account_is_signed_in() {
+fn an_app_started_on_an_old_layout_finds_its_account() {
     use snob_core::session::{Session, SessionOrigin};
 
-    let Some((_root, sandbox, engine)) = backend() else {
+    let Some((_root, sandbox)) = sandbox() else {
         return;
     };
     let paths = &sandbox.paths;
@@ -167,7 +187,7 @@ fn the_single_account_layout_is_moved_at_the_start_and_its_account_is_signed_in(
     std::fs::remove_dir_all(me.dir()).unwrap();
     assert!(snob_engine::runtime::layout::pending(paths));
 
-    snob_desktop::backend::engine::start(&Runtime::start().unwrap(), paths, &secrets);
+    let engine = opened_on(&sandbox);
 
     assert!(!snob_engine::runtime::layout::pending(paths));
     let loaded = engine.load().blocking_recv().unwrap();
@@ -182,15 +202,10 @@ fn the_single_account_layout_is_moved_at_the_start_and_its_account_is_signed_in(
 /// written in the app's log once it has started, where a diagnostic report
 /// finds them: the app has no standard error to write them to.
 #[test]
-fn what_the_engine_warns_of_is_in_the_apps_log() {
-    let Some((_root, sandbox, _engine)) = backend() else {
+fn engine_notices_reach_the_log() {
+    let Some((_root, _sandbox, _engine)) = backend() else {
         return;
     };
-    snob_desktop::backend::engine::start(
-        &Runtime::start().unwrap(),
-        &sandbox.paths,
-        &sandbox.secrets(),
-    );
     snob_engine::runtime::host::warn("a warning told in a test, Qx7");
 
     let (_, _, files) = logged();

@@ -30,15 +30,17 @@
 //! `history::scans`, the same pairs with the same counts.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use snob_core::{Epoch, Pk};
+use snob_engine::api::{WhenHeld, Who};
 use snob_engine::platform::log;
 use snob_engine::runtime::account;
-use snob_engine::runtime::app::App;
+use snob_engine::runtime::app::{App, OpenConfig};
 use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::{CancelToken, host};
+use snob_engine::runtime::{CancelToken, Settled, host};
+use snob_engine::{EngineConfig, Helper, Layout, Transport};
 
 use super::{Account, Unread};
 use crate::runtime::Runtime;
@@ -51,8 +53,13 @@ mod reels;
 mod scans;
 mod storage;
 
-/// The engine, for the data directory `paths` is.
-pub struct Engine {
+/// The name the other files of this backend still give it.
+type Engine = EngineBackend;
+
+/// The views' backend on the engine of one data directory (`open`), and
+/// the runtime that engine runs on.
+pub struct EngineBackend {
+    engine: snob_engine::Engine,
     runtime: Arc<Runtime>,
     paths: AppPaths,
     secrets: SecretStore,
@@ -79,20 +86,23 @@ pub struct Engine {
     fixed_storage: bool,
 }
 
-impl Engine {
+impl EngineBackend {
+    /// The backend on `engine`, which `runtime` runs.
     pub fn new(
+        engine: snob_engine::Engine,
         runtime: Arc<Runtime>,
-        paths: AppPaths,
-        secrets: SecretStore,
         log: (log::Detail, Arc<log::Files>),
         about: String,
     ) -> Self {
+        let (paths, secrets) = (engine.paths().clone(), engine.secrets().clone());
         let reels = Arc::new(reels::EngineReels::new(
             Arc::clone(&runtime),
             paths.clone(),
             secrets.clone(),
         ));
+        opened_here().push(engine.clone());
         Self {
+            engine,
             runtime,
             paths,
             secrets,
@@ -108,6 +118,11 @@ impl Engine {
             #[cfg(feature = "testing")]
             fixed_storage: false,
         }
+    }
+
+    /// The engine this backend acts on.
+    pub fn engine(&self) -> &snob_engine::Engine {
+        &self.engine
     }
 
     /// Uses deterministic synthetic video frames and silence instead of
@@ -159,7 +174,7 @@ impl Engine {
 
 /// Where the engine's notices for the person go in the app, which has no
 /// standard error: its log, at the level they are said at.
-struct ToTheLog;
+pub struct ToTheLog;
 
 impl host::Notices for ToTheLog {
     fn info(&self, line: &str) {
@@ -171,50 +186,87 @@ impl host::Notices for ToTheLog {
     }
 }
 
-/// What the engine is told once, before anything reads who is signed in, as
-/// the command line's start does: its notices go to the log, the
-/// single-account layout moves under its account, and every client from
-/// now on sends from the browsers, so a walk is priced as it will be sent
-/// (`a_client_would_use_a_page`) before any client is built. **The move
-/// runs on the runtime, never the window's thread**, which waits for it
-/// before there is a window.
-pub fn start(runtime: &Runtime, paths: &AppPaths, secrets: &SecretStore) {
-    host::tell_notices_to(Arc::new(ToTheLog));
-    let (paths, secrets) = (paths.clone(), secrets.clone());
-    let started = runtime.run(move || async move {
-        settle_the_layout(&paths, &secrets).await;
-        snob_engine::browser::owner::ensure(&paths);
-    });
-    if started.blocking_recv().is_err() {
-        tracing::warn!("the engine's start did not answer");
+/// Opens the engine of `paths` for the app, once, before anything reads who
+/// is signed in, as the command line's start does: its notices go to the
+/// log, the single-account layout moves under its account, every client
+/// from now on sends from the browsers (the owner `helper` starts, else
+/// this process's own), so a walk is priced as it will be sent
+/// (`a_client_would_use_a_page`), and somebody waits. **Before there is a
+/// window**, on the calling thread. A layout that does not move is said in
+/// the log and left as it is, and the app starts all the same.
+pub fn open(
+    runtime: &Runtime,
+    paths: AppPaths,
+    secrets: SecretStore,
+    helper: Option<Helper>,
+) -> anyhow::Result<snob_engine::Engine> {
+    let config = |layout| EngineConfig {
+        helper: helper.clone(),
+        // Without a helper the engine sends from a browser of this
+        // process's own, and still from none under `SNOB_NO_BROWSER`.
+        transport: Transport::from_env(),
+        layout,
+        attended: true,
+        limits: OpenConfig::default(),
+        notices: Arc::new(ToTheLog),
+        stop: CancelToken::default(),
+        ..EngineConfig::new(paths.clone(), secrets.clone())
+    };
+    let opened = match runtime.block_on(snob_engine::Engine::open(config(Layout::Settle))) {
+        Ok(opened) => opened,
+        Err(e) if snob_engine::runtime::layout::pending(&paths) => {
+            log::failed(&e.context("the old layout was not moved"));
+            runtime.block_on(snob_engine::Engine::open(config(Layout::LeaveAsIs)))?
+        }
+        Err(e) => return Err(e),
+    };
+    if let Some(settled) = &opened.settled {
+        say_settled(settled);
+    }
+    Ok(opened.engine)
+}
+
+/// What moving the single-account layout did, said in the log where a
+/// terminal would tell the person.
+fn say_settled(settled: &Settled) {
+    if settled.parked.is_some() {
+        tracing::warn!(
+            "a database from before several accounts could be signed in was set \
+             aside, because its account already had one"
+        );
+    }
+    if settled.unreadable.is_some() {
+        tracing::warn!(
+            "the session stored before several accounts could be signed in did \
+             not read, so it was set aside and nobody is signed in"
+        );
     }
 }
 
-/// Moves the single-account layout under its account, once, saying in the
-/// log what the person would be told at a terminal.
-async fn settle_the_layout(paths: &AppPaths, secrets: &SecretStore) {
-    if !snob_engine::runtime::layout::pending(paths) {
-        return;
-    }
-    // No browser of an older layout's owner still writes into it.
-    snob_engine::browser::owner::quit(paths).await;
-    match snob_engine::runtime::layout::settle(paths, secrets) {
-        Ok(settled) => {
-            if settled.parked.is_some() {
-                tracing::warn!(
-                    "a database from before several accounts could be signed in was set \
-                     aside, because its account already had one"
-                );
-            }
-            if settled.unreadable.is_some() {
-                tracing::warn!(
-                    "the session stored before several accounts could be signed in did \
-                     not read, so it was set aside and nobody is signed in"
-                );
-            }
-        }
-        Err(e) => {
-            log::failed(&anyhow::Error::new(e).context("the old layout was not moved"));
+/// The engines this process's backends act on: the app's one, or one per
+/// sandbox in a test.
+fn opened_here() -> MutexGuard<'static, Vec<snob_engine::Engine>> {
+    static OPENED: Mutex<Vec<snob_engine::Engine>> = Mutex::new(Vec::new());
+    OPENED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The engine a backend acts on for the data directory of `paths`.
+fn engine_of(paths: &AppPaths) -> Option<snob_engine::Engine> {
+    opened_here()
+        .iter()
+        .rev()
+        .find(|engine| engine.paths().data_dir() == paths.data_dir())
+        .cloned()
+}
+
+impl Drop for EngineBackend {
+    fn drop(&mut self) {
+        let mut opened = opened_here();
+        if let Some(at) = opened
+            .iter()
+            .rposition(|engine| engine.paths().data_dir() == self.paths.data_dir())
+        {
+            opened.remove(at);
         }
     }
 }
@@ -250,35 +302,35 @@ fn in_use(paths: &AppPaths) -> Option<Pk> {
     account::load_registry(paths).ok()?.active
 }
 
-/// The engine, opened as the account in use, saying nothing and asking
-/// nobody: `stop` ends what it does. **Refused in a pause**, before
-/// anything is sent.
+/// The engine, begun as the account in use, saying nothing and asking
+/// nobody: `stop` ends what it does, else the engine's own stop. **Refused
+/// in a pause**, before the account is opened and anything is sent
+/// (`WhenHeld::Refuse`). The secrets are the engine's, which are the ones
+/// its backend was made with.
 fn opened(
     paths: &AppPaths,
-    secrets: &SecretStore,
+    _secrets: &SecretStore,
     stop: Option<CancelToken>,
     progress: Option<Arc<dyn host::Progress>>,
 ) -> Result<(Pk, App), Unread> {
     let viewer = in_use(paths).ok_or(Unread::NoSession)?;
-    let account = paths.account(viewer);
-    let front = move || {
-        let quiet = host::Front::quiet();
-        host::Front {
-            progress: progress.unwrap_or(quiet.progress),
-            ask: quiet.ask,
-            notices: host::current_notices(),
-            cancel: stop,
-        }
+    let engine = engine_of(paths).ok_or_else(|| {
+        Unread::Failed(log::failed(&anyhow::anyhow!(
+            "no engine was opened for this data directory"
+        )))
+    })?;
+    let quiet = host::Front::quiet();
+    let front = host::Front {
+        progress: progress.unwrap_or(quiet.progress),
+        ask: quiet.ask,
+        notices: host::current_notices(),
+        cancel: stop,
     };
-    let app = match App::open(&secrets.session_of(&account), &account, front) {
-        Ok(Some(app)) => app,
-        Ok(None) => return Err(Unread::NoSession),
-        Err(e) => return Err(unread(paths, viewer, &e)),
-    };
-    if let Some(until) = paused(paths, viewer) {
-        return Err(Unread::Paused(Some(until)));
-    }
-    Ok((viewer, app))
+    engine
+        .account(&Who::Pk(viewer))
+        .and_then(|account| account.begin(front, WhenHeld::Refuse))
+        .map(|app| (viewer, app))
+        .map_err(|failure| unread(paths, viewer, failure.error()))
 }
 
 /// What a failed read is said as: its code logged, never its words.

@@ -11,18 +11,20 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::QuitMode;
-use snob_desktop::backend::engine::Engine;
+use snob_desktop::backend::engine::EngineBackend;
 use snob_desktop::instance::{self, Instance};
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::prefs::{Placement, Prefs};
 use snob_desktop::system::native::Native;
 use snob_desktop::system::{Event, Settings, System};
 use snob_desktop::ui::assets::Assets;
-use snob_desktop::{front, ui};
+use snob_desktop::{backend, front, ui};
+use snob_engine::Engine;
 use snob_engine::platform::log;
 use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
@@ -33,6 +35,9 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 struct Wiring {
     paths: AppPaths,
     secrets: SecretStore,
+    /// What every `snob` the engine starts for the app is started with
+    /// first: a test build's sandbox, nothing in a release.
+    globals: Vec<OsString>,
     /// A test build says so in its band.
     testing: bool,
 }
@@ -43,6 +48,7 @@ fn wiring(_: &[String]) -> anyhow::Result<Wiring> {
     Ok(Wiring {
         secrets: SecretStore::new(paths.clone(), false),
         paths,
+        globals: Vec::new(),
         testing: false,
     })
 }
@@ -77,11 +83,11 @@ fn wiring(args: &[String]) -> anyhow::Result<Wiring> {
     if through_the_browser {
         globals.push("--through-the-browser".into());
     }
-    snob_engine::platform::system::exe::start_with(globals);
     let sandbox = snob_engine::sandbox::Sandbox::under(&root, instagram, through_the_browser)?;
     Ok(Wiring {
         secrets: sandbox.secrets(),
         paths: sandbox.paths,
+        globals,
         testing: true,
     })
 }
@@ -129,9 +135,10 @@ type Spoken = Option<snob_desktop::system::simulated::Simulated>;
 #[cfg(not(feature = "testing"))]
 type Spoken = ();
 
-/// The real system, which also follows the theme the window is drawn in.
-fn native(cx: &mut gpui_kit::App) -> (Wired, Rc<Native>) {
-    let native = Rc::new(Native::new(cx));
+/// The real system, which also follows the theme the window is drawn in and
+/// tells `engine` whether somebody waits.
+fn native(engine: &Engine, cx: &mut gpui_kit::App) -> (Wired, Rc<Native>) {
+    let native = Rc::new(Native::new(engine.clone(), cx));
     let says = native.says();
     let activate = Box::new(move || says.say(Event::Activate));
     ((native.clone(), activate), native)
@@ -140,6 +147,7 @@ fn native(cx: &mut gpui_kit::App) -> (Wired, Rc<Native>) {
 #[cfg(feature = "testing")]
 fn system(
     simulated: Option<(Settings, bool)>,
+    engine: &Engine,
     cx: &mut gpui_kit::App,
 ) -> (Wired, Option<Rc<Native>>, Spoken) {
     use snob_desktop::system::simulated::Simulated;
@@ -159,7 +167,7 @@ fn system(
             ((Rc::new(system.clone()), activate), None, Some(system))
         }
         None => {
-            let (wired, native) = native(cx);
+            let (wired, native) = native(engine, cx);
             (wired, Some(native), None)
         }
     }
@@ -168,9 +176,10 @@ fn system(
 #[cfg(not(feature = "testing"))]
 fn system(
     _: Option<(Settings, bool)>,
+    engine: &Engine,
     cx: &mut gpui_kit::App,
 ) -> (Wired, Option<Rc<Native>>, Spoken) {
-    let (wired, native) = native(cx);
+    let (wired, native) = native(engine, cx);
     (wired, Some(native), ())
 }
 
@@ -236,6 +245,7 @@ fn main() -> anyhow::Result<()> {
     let Wiring {
         paths,
         secrets,
+        globals,
         testing,
     } = wiring(&args)?;
     paths.ensure_dirs()?;
@@ -253,9 +263,10 @@ fn main() -> anyhow::Result<()> {
             return Ok(());
         }
     };
-    let snob_found = front::hand_over();
+    let helper = front::helper(globals);
+    let snob_found = helper.is_some();
     tracing::info!(about = about(), testing, snob_found, "the app started");
-    snob_desktop::backend::engine::start(&runtime, &paths, &secrets);
+    let engine = backend::engine::open(&runtime, paths.clone(), secrets, helper)?;
     // Held until the process ends: while the app is open no command applies
     // an update under it, and the app and the `snob` beside it stay one
     // version (`snob_engine::platform::update::edition`).
@@ -305,7 +316,7 @@ fn main() -> anyhow::Result<()> {
         // click opens it again; everywhere else closing the window is
         // leaving.
         cx.set_quit_mode(QuitMode::Default);
-        let ((system, activate), native, spoken) = system(simulated, cx);
+        let ((system, activate), native, spoken) = system(simulated, &engine, cx);
         runtime.handle().spawn(instance::serve(listener, activate));
 
         let chosen = prefs.appearance();
@@ -329,10 +340,9 @@ fn main() -> anyhow::Result<()> {
             locale = settings.locale,
             "the system's settings"
         );
-        let backend = Engine::new(
+        let backend = EngineBackend::new(
+            engine.clone(),
             Arc::clone(&runtime),
-            paths.clone(),
-            secrets.clone(),
             (detail, files),
             about(),
         );
@@ -396,14 +406,12 @@ fn main() -> anyhow::Result<()> {
         }));
         // The browsers kept each session current while the app ran: the stored
         // copy learns what they kept before the process goes
-        // (`headless::write_back`).
-        let leaving = (Arc::clone(&runtime), paths.clone(), secrets.clone());
+        // (`headless::write_back`), and what still runs on the engine stops.
+        let leaving = (Arc::clone(&runtime), engine.clone());
         cx.on_app_quit(move |_| {
-            let (runtime, paths, secrets) = leaving.clone();
+            let (runtime, engine) = leaving.clone();
             async move {
-                let finished = runtime.handle().spawn(async move {
-                    snob_engine::browser::owner::finish(&secrets, &paths).await
-                });
+                let finished = runtime.handle().spawn(async move { engine.close().await });
                 let _ = finished.await;
                 tracing::info!("the app stopped");
             }
