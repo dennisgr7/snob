@@ -3,43 +3,18 @@
 //!
 //! **What it checks**, reading every `.rs` file of the repository but its
 //! comments: each `with_reason(..)` is given a literal, or a constant whose
-//! value is one, that [`KNOWN`] holds, or a value [`CHECKED_ELSEWHERE`] says
-//! is checked where it is made. A token a script, an agent or the app reads
-//! cannot be misspelled into a new one.
-//!
-//! [`KNOWN`] is a copy of `snob_core::doc::error::Reason`'s tokens until that
-//! type is in this crate; then the check is `Reason::parse`.
+//! value is one, that `Reason::parse` reads, or a value [`CHECKED_ELSEWHERE`]
+//! says is checked where it is made. A token a script, an agent or the app
+//! reads cannot be misspelled into a new one.
 
 mod common;
 use common::{relative, repo_root, source_files};
+use snob_core::doc::error::Reason;
 
-/// The tokens of `Reason`: today's, then the ones the design adds.
-const KNOWN: [&str; 24] = [
-    "busy",
-    "mcp_write_cap",
-    "walked_elsewhere",
-    "nothing_stored",
-    "stored_moments",
-    "different_moments",
-    "budget_wait",
-    "consent_required",
-    "declined",
-    "no_such_account",
-    "no_such_snapshot",
-    "not_delivered",
-    "not_this_account",
-    "too_many_jobs",
-    "job_stopping",
-    "no_such_job",
-    "refused_argv",
-    "list_limited",
-    "not_a_reel",
-    "not_for_this_call",
-    "no_helper",
-    "engine_open",
-    "account_moved",
-    "not_all_saved",
-];
+/// Whether `token` is one of `Reason`'s.
+fn known(token: &str) -> bool {
+    Reason::parse(token).is_some()
+}
 
 /// A reason given as a value rather than a token: its file, the value, the
 /// constants it is chosen from (each checked as a reason given), and why it
@@ -102,14 +77,24 @@ fn every_reason_given_is_known() {
     );
 }
 
+/// Every token is snake case, read back as itself, and written by serde
+/// as the token `as_str` says.
 #[test]
-fn every_known_reason_is_a_token() {
-    for (at, token) in KNOWN.iter().enumerate() {
+fn every_reason_round_trips() {
+    for (at, reason) in Reason::ALL.iter().enumerate() {
+        let token = reason.as_str();
         assert!(
             !token.is_empty() && token.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
             "{token} is not snake case"
         );
-        assert!(!KNOWN[..at].contains(token), "{token} twice");
+        assert!(
+            !Reason::ALL[..at].iter().any(|r| r.as_str() == token),
+            "{token} twice"
+        );
+        assert_eq!(Reason::parse(token), Some(*reason));
+        let written = serde_json::to_value(reason).unwrap();
+        assert_eq!(written, serde_json::Value::from(token));
+        assert_eq!(serde_json::from_value::<Reason>(written).unwrap(), *reason);
     }
 }
 
@@ -118,7 +103,7 @@ fn every_known_reason_is_a_token() {
 fn refused(file: &str, reason: &str, constants: &[(String, String)]) -> Option<String> {
     if let Some(literal) = reason.strip_prefix('"') {
         let token = literal.strip_suffix('"').unwrap_or(literal);
-        return (!KNOWN.contains(&token)).then(|| format!("\"{token}\" is not known"));
+        return (!known(token)).then(|| format!("\"{token}\" is not known"));
     }
     let last = reason.rsplit("::").next().unwrap_or(reason);
     if last
@@ -132,7 +117,7 @@ fn refused(file: &str, reason: &str, constants: &[(String, String)]) -> Option<S
             .collect();
         return match values[..] {
             [] => Some(format!("no `const {last}: &str` holds a literal")),
-            [value] if KNOWN.contains(&value) => None,
+            [value] if known(value) => None,
             [value] => Some(format!("{last} is \"{value}\", which is not known")),
             _ => Some(format!("{last} is defined more than once")),
         };
