@@ -556,7 +556,10 @@ mod tests {
         });
         assert!(!backend.has_snob());
         assert_eq!(
-            backend.start_scan(someone()).blocking_recv().unwrap(),
+            backend
+                .start_scan(someone(), Pk::new(42))
+                .blocking_recv()
+                .unwrap(),
             Err(NotStarted::NoSnob)
         );
     }
@@ -574,7 +577,7 @@ mod tests {
             script.scan_goes(9001, vec![step(0), step(12)]);
         });
         let started = backend
-            .start_scan(someone())
+            .start_scan(someone(), Pk::new(42))
             .blocking_recv()
             .unwrap()
             .unwrap();
@@ -605,7 +608,7 @@ mod tests {
         assert!(!backend.stop_scan(started).blocking_recv().unwrap(), "over");
 
         let next = backend
-            .start_scan(someone())
+            .start_scan(someone(), Pk::new(42))
             .blocking_recv()
             .unwrap()
             .unwrap();
@@ -670,7 +673,13 @@ mod tests {
         );
         let (walked, _) = watch::channel(Walked::default());
         let read = backend
-            .list(me.clone(), Side::Followers, walked, CancelToken::default())
+            .list(
+                me.clone(),
+                Side::Followers,
+                me.pk,
+                walked,
+                CancelToken::default(),
+            )
             .blocking_recv()
             .unwrap()
             .unwrap();

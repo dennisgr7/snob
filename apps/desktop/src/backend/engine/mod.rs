@@ -310,9 +310,30 @@ fn paused(paths: &AppPaths, pk: Pk) -> Option<Epoch> {
     snob_engine::runtime::budget::paused_until(paths, pk)
 }
 
-/// The account the views act as: the one in use.
+/// The account the views act as: the one in use, **only while it is signed
+/// in here**. One signed out by another process is nobody, never the
+/// account the engine would repair the pointer to (`signed_in_accounts`):
+/// the views still believe they act as the first until they read again
+/// who is signed in.
 fn in_use(paths: &AppPaths) -> Option<Pk> {
-    account::load_registry(paths).ok()?.active
+    account::load_registry(paths)
+        .ok()?
+        .active
+        .filter(|pk| paths.account(*pk).anybody_signed_in())
+}
+
+/// `viewer`, the account a view believes it acts as, when it is still the
+/// one in use here. **Anybody else is refused**: a view asks whether a list
+/// needs a yes from its own idea of the viewer (`state::profile::asks_first`),
+/// so a call acting as another account could walk somebody's lists with no
+/// question. The view reads again who is signed in.
+fn acting_as(paths: &AppPaths, viewer: Pk) -> Option<Pk> {
+    let now = in_use(paths);
+    if now != Some(viewer) {
+        tracing::info!("the account in use is not the one the view acts as");
+        return None;
+    }
+    now
 }
 
 /// The engine, begun as the account in use, saying nothing and asking
@@ -322,11 +343,34 @@ fn in_use(paths: &AppPaths) -> Option<Pk> {
 /// its backend was made with.
 fn opened(
     paths: &AppPaths,
-    _secrets: &SecretStore,
+    secrets: &SecretStore,
     stop: Option<CancelToken>,
     progress: Option<Arc<dyn host::Progress>>,
 ) -> Result<(Pk, App), Unread> {
     let viewer = in_use(paths).ok_or(Unread::NoSession)?;
+    open_as(paths, secrets, viewer, stop, progress)
+}
+
+/// [`opened`] as `viewer`, the account the view believes it acts as, and
+/// **refused when that is no longer the one in use** ([`acting_as`]).
+fn opened_as(
+    paths: &AppPaths,
+    secrets: &SecretStore,
+    viewer: Pk,
+    stop: Option<CancelToken>,
+    progress: Option<Arc<dyn host::Progress>>,
+) -> Result<(Pk, App), Unread> {
+    let viewer = acting_as(paths, viewer).ok_or(Unread::NoSession)?;
+    open_as(paths, secrets, viewer, stop, progress)
+}
+
+fn open_as(
+    paths: &AppPaths,
+    _secrets: &SecretStore,
+    viewer: Pk,
+    stop: Option<CancelToken>,
+    progress: Option<Arc<dyn host::Progress>>,
+) -> Result<(Pk, App), Unread> {
     let engine = engine_of(paths).ok_or_else(|| {
         Unread::Failed(log::failed(&anyhow::anyhow!(
             "no engine was opened for this data directory"

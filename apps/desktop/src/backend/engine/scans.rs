@@ -15,7 +15,7 @@ use snob_engine::runtime::paths::{AccountPaths, AppPaths, JobId};
 use snob_engine::runtime::{CancelToken, host};
 use tokio::sync::watch;
 
-use super::{Engine, in_use, opened, paused, unread};
+use super::{Engine, acting_as, in_use, opened_as, paused, unread};
 use crate::backend::{
     Answer, Cost, Crossable, Fate, Going, ListCost, Listed, Mutuals, Narrow, NotStarted, Person,
     Scan, ScanEnd, ScanProgress, ScanRow, ScanSet, Scanning, ScansBackend, Short, Tally, Unread,
@@ -514,6 +514,7 @@ impl ScansBackend for Engine {
         &self,
         owner: Named,
         side: Side,
+        viewer: Pk,
         walked: watch::Sender<Walked>,
         stop: CancelToken,
     ) -> Answer<Result<Listed, Unread>> {
@@ -521,7 +522,7 @@ impl ScansBackend for Engine {
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
             let kind = kind_of(side);
-            let viewer = in_use(&paths).ok_or(Unread::NoSession)?;
+            let viewer = acting_as(&paths, viewer).ok_or(Unread::NoSession)?;
             let showing = Arc::new(Showing {
                 owner: owner.pk,
                 kind,
@@ -531,7 +532,8 @@ impl ScansBackend for Engine {
                 walked: walked.clone(),
             });
             let progress: Arc<dyn host::Progress> = showing;
-            let (viewer, mut app) = opened(&paths, &secrets, Some(stop), Some(progress))?;
+            let (viewer, mut app) =
+                opened_as(&paths, &secrets, viewer, Some(stop), Some(progress))?;
             let own = owner.pk == viewer;
             let target = if own {
                 None
@@ -579,11 +581,11 @@ impl ScansBackend for Engine {
         })
     }
 
-    fn scan_cost(&self, owner: Named) -> Answer<Result<Cost, Unread>> {
+    fn scan_cost(&self, owner: Named, viewer: Pk) -> Answer<Result<Cost, Unread>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
             use snob_core::model::ListKind;
-            let viewer = in_use(&paths).ok_or(Unread::NoSession)?;
+            let viewer = acting_as(&paths, viewer).ok_or(Unread::NoSession)?;
             let account = paths.account(viewer);
             let job = scan_job(viewer, &owner).ok_or(Unread::Nobody)?;
             // Whether the walk sends from a page, as the command line's dry
@@ -600,11 +602,11 @@ impl ScansBackend for Engine {
         })
     }
 
-    fn start_scan(&self, owner: Named) -> Answer<Result<Scanning, NotStarted>> {
+    fn start_scan(&self, owner: Named, viewer: Pk) -> Answer<Result<Scanning, NotStarted>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             use snob_engine::automation::jobs::scan;
-            let viewer = in_use(&paths).ok_or(NotStarted::NoSession)?;
+            let viewer = acting_as(&paths, viewer).ok_or(NotStarted::NoSession)?;
             let account = paths.account(viewer);
             let Some(job) = scan_job(viewer, &owner) else {
                 return Err(NotStarted::Failed(1));

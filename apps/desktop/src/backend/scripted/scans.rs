@@ -407,9 +407,13 @@ impl ScansBackend for Scripted {
         &self,
         owner: Named,
         side: Side,
+        viewer: Pk,
         walked: watch::Sender<Walked>,
         stop: CancelToken,
     ) -> Answer<Result<Listed, Unread>> {
+        if self.state().viewer() != viewer {
+            return self.answer(Asked::List(owner.pk, side), |_| Err(Unread::NoSession));
+        }
         let all = {
             let mut state = self.state();
             state.list_stop = Some(stop.clone());
@@ -444,8 +448,11 @@ impl ScansBackend for Scripted {
         })
     }
 
-    fn scan_cost(&self, owner: Named) -> Answer<Result<Cost, Unread>> {
+    fn scan_cost(&self, owner: Named, viewer: Pk) -> Answer<Result<Cost, Unread>> {
         self.answer(Asked::ScanCost(owner.pk), move |state| {
+            if state.viewer() != viewer {
+                return Err(Unread::NoSession);
+            }
             Ok(state
                 .scan_costs
                 .get(&owner.pk)
@@ -454,15 +461,17 @@ impl ScansBackend for Scripted {
         })
     }
 
-    fn start_scan(&self, owner: Named) -> Answer<Result<Scanning, NotStarted>> {
+    fn start_scan(&self, owner: Named, viewer: Pk) -> Answer<Result<Scanning, NotStarted>> {
         self.answer(Asked::StartScan(owner.pk), move |state| {
+            if state.viewer() != viewer {
+                return Err(NotStarted::NoSession);
+            }
             if let Some(why) = state.start_fails.clone() {
                 return Err(why);
             }
             if state.private == Some(owner.pk) {
                 return Err(NotStarted::Hidden);
             }
-            let viewer = state.viewer();
             state.scans_made += 1;
             let scanning = Scanning {
                 id: job_id(state.scans_made),

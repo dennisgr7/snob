@@ -306,6 +306,84 @@ fn accounts_are_changed_between_and_signed_out_one_at_a_time() {
     assert_eq!(engine.load().blocking_recv().unwrap().found, Found::Nobody);
 }
 
+/// The account in use signed out by another process (a `snob logout` in a
+/// terminal) while the view still believes it acts as it: **a call that
+/// acts as an account is refused** rather than made as the account still
+/// signed in here, whose lists would then be walked with no question asked
+/// (the view asks from its own idea of the viewer). Once the view reads
+/// again who is signed in, it acts as that one.
+#[test]
+fn a_call_as_an_account_signed_out_elsewhere_is_refused_not_made_as_another() {
+    use snob_desktop::backend::{NotStarted, Unread, Walked};
+    use snob_desktop::state::flow::Named;
+    use snob_desktop::state::profile::Side;
+    use snob_engine::runtime::CancelToken;
+
+    let Some((_root, sandbox, engine)) = backend() else {
+        return;
+    };
+    let me = signed_in(&engine, &session_id(world::ME, "left")).named;
+    let gone = signed_in(&engine, &session_id(world::SOMEONE, "gone")).named;
+    snob_engine::browser::owner::sign_out(&sandbox.paths, &[gone.pk]);
+    let active = || {
+        snob_engine::runtime::account::load_registry(&sandbox.paths)
+            .unwrap()
+            .active
+    };
+    assert_eq!(active(), Some(gone.pk), "the pointer still names it");
+
+    // The view believes it is `gone`, and asks for `me`'s lists: another
+    // account's to it, whose yes it gave as `gone`.
+    let (walked, shown) = tokio::sync::watch::channel(Walked::default());
+    let listed = engine
+        .list(
+            me.clone(),
+            Side::Followers,
+            gone.pk,
+            walked,
+            CancelToken::default(),
+        )
+        .blocking_recv()
+        .unwrap();
+    assert_eq!(listed, Err(Unread::NoSession));
+    assert!(shown.borrow().people.is_empty(), "nothing was read");
+    let cost = engine
+        .scan_cost(me.clone(), gone.pk)
+        .blocking_recv()
+        .unwrap();
+    assert_eq!(cost.map(|_| ()), Err(Unread::NoSession));
+    let started = engine
+        .start_scan(me.clone(), gone.pk)
+        .blocking_recv()
+        .unwrap();
+    assert_eq!(started.map(|_| ()), Err(NotStarted::NoSession));
+    for pk in [me.pk, gone.pk] {
+        let going = snob_engine::automation::jobs::scan::going(&sandbox.paths.account(pk));
+        assert!(matches!(going, Ok(None)), "no job was started: {going:?}");
+    }
+    // Nor is anything else read as the account left.
+    let someone = Named {
+        pk: gone.pk,
+        username: Some("someone".to_string()),
+    };
+    assert_eq!(
+        engine.profile(someone).blocking_recv().unwrap().map(|_| ()),
+        Err(Unread::NoSession)
+    );
+    // The view believing `me` is refused too, while `me` is not in use.
+    let cost = engine.scan_cost(me.clone(), me.pk).blocking_recv().unwrap();
+    assert_eq!(cost.map(|_| ()), Err(Unread::NoSession));
+
+    // The view reads again who is signed in: `me`, which it acts as now.
+    let loaded = engine.load().blocking_recv().unwrap();
+    assert_eq!(loaded.found, Found::SignedIn(me.clone()));
+    assert_eq!(active(), Some(me.pk));
+    let cost = engine.scan_cost(me.clone(), me.pk).blocking_recv().unwrap();
+    assert!(cost.is_ok(), "{cost:?}");
+    let cost = engine.scan_cost(me, gone.pk).blocking_recv().unwrap();
+    assert_eq!(cost.map(|_| ()), Err(Unread::NoSession), "never as `gone`");
+}
+
 /// What happened on a real machine: Instagram pushed back on the login's
 /// second request, the one that reads the name, so the session came back
 /// with none, and the welcome and the menu named the account by its number
@@ -672,10 +750,13 @@ fn a_scan_is_priced_as_the_command_line_prices_the_same_walk() {
     .unwrap();
 
     let cost = engine
-        .scan_cost(Named {
-            pk: someone,
-            username: Some("someone".to_string()),
-        })
+        .scan_cost(
+            Named {
+                pk: someone,
+                username: Some("someone".to_string()),
+            },
+            Pk::new(world::ME),
+        )
         .blocking_recv()
         .unwrap()
         .expect("a cost");

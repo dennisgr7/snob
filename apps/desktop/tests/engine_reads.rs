@@ -221,7 +221,13 @@ fn read_on_in(engine: &Engine, who: &Named, tab: Tab, tiles: &Tiles) -> Result<T
 fn walked(engine: &Engine, owner: &Named, side: Side) -> Listed {
     let (walked, _) = watch::channel(Walked::default());
     engine
-        .list(owner.clone(), side, walked, CancelToken::default())
+        .list(
+            owner.clone(),
+            side,
+            Pk::new(world::ME),
+            walked,
+            CancelToken::default(),
+        )
         .blocking_recv()
         .expect("the engine answers")
         .expect("the list is read")
@@ -416,7 +422,13 @@ fn a_list_walked_under_a_name_another_account_took_since_is_shown_for_neither() 
 
     let (walked, shown) = watch::channel(Walked::default());
     let read = engine
-        .list(drawn, Side::Followers, walked, CancelToken::default())
+        .list(
+            drawn,
+            Side::Followers,
+            Pk::new(world::ME),
+            walked,
+            CancelToken::default(),
+        )
         .blocking_recv()
         .expect("the engine answers");
     assert_eq!(read, Err(Unread::Nobody));
@@ -707,7 +719,7 @@ fn a_scan_s_cost_is_read_from_what_is_stored_with_nothing_sent() {
     let cost = || {
         let before = requests();
         let cost = engine
-            .scan_cost(owner.clone())
+            .scan_cost(owner.clone(), Pk::new(world::ME))
             .blocking_recv()
             .expect("the engine answers")
             .expect("a cost");

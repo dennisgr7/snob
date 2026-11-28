@@ -281,27 +281,33 @@ pub trait ScansBackend: Send + Sync + 'static {
     /// account's list needs. None when nothing whole is stored.
     fn list_kept(&self, owner: Named, side: Side) -> Answer<Option<Listed>>;
 
-    /// Reads `owner`'s `side` list, telling `walked` what is read as each
-    /// page comes, until `stop`. **Another account's only after the person
-    /// said yes** (`state::profile::asks_first`): the view asks, and this is
-    /// the engine's list with that yes given in advance.
+    /// Reads `owner`'s `side` list as `viewer`, telling `walked` what is
+    /// read as each page comes, until `stop`. **Another account's only after
+    /// the person said yes** (`state::profile::asks_first`): the view asks,
+    /// and this is the engine's list with that yes given in advance. **Refused
+    /// as `NoSession` when `viewer`, the account the view asked as, is no
+    /// longer the one in use here**: the view reads again who is signed in.
     fn list(
         &self,
         owner: Named,
         side: Side,
+        viewer: Pk,
         walked: watch::Sender<Walked>,
         stop: CancelToken,
     ) -> Answer<Result<Listed, Unread>>;
 
-    /// What scanning `owner`'s two lists would cost, as the account in use:
-    /// `snob scan --dry-run`'s estimate, **from what is stored and the
-    /// session, nothing sent**, so it is answered in a pause too.
-    fn scan_cost(&self, owner: Named) -> Answer<Result<Cost, Unread>>;
+    /// What scanning `owner`'s two lists would cost, as `viewer`, the
+    /// account in use: `snob scan --dry-run`'s estimate, **from what is
+    /// stored and the session, nothing sent**, so it is answered in a pause
+    /// too. Refused as `NoSession` when `viewer` is no longer the one in use.
+    fn scan_cost(&self, owner: Named, viewer: Pk) -> Answer<Result<Cost, Unread>>;
 
-    /// Starts a scan of `owner`'s two lists as a job of the account in use,
-    /// through the `snob` beside the app. **Only after the app's question was
-    /// answered yes**: another account's is started with that yes given.
-    fn start_scan(&self, owner: Named) -> Answer<Result<Scanning, NotStarted>>;
+    /// Starts a scan of `owner`'s two lists as a job of `viewer`, the account
+    /// in use, through the `snob` beside the app. **Only after the app's
+    /// question, asked as `viewer`, was answered yes**: another account's is
+    /// started with that yes given. Refused as `NoSession` when `viewer` is
+    /// no longer the one in use.
+    fn start_scan(&self, owner: Named, viewer: Pk) -> Answer<Result<Scanning, NotStarted>>;
 
     /// The job of the account in use that is going, if one is: a scan, or
     /// another walk and the lists it reads. **From the job's files alone.**

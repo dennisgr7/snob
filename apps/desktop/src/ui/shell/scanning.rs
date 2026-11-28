@@ -219,7 +219,7 @@ impl ScanTracker {
     /// The profile's Scan: **its cost is read first, sending nothing**, and
     /// the question opens once it is known.
     pub(crate) fn press_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((owner, row)) = self
+        let Some((owner, viewer, row)) = self
             .shell
             .read_with(cx, |shell, cx| {
                 let page_entity = shell.profile_page()?;
@@ -237,7 +237,7 @@ impl ScanTracker {
                     shell.band.paused_until(),
                     shell.band.offline(),
                 );
-                Some((owner, row))
+                Some((owner, viewer?, row))
             })
             .ok()
             .flatten()
@@ -250,7 +250,7 @@ impl ScanTracker {
         tracing::info!(action = "scan", "action");
         self.counting = Some(owner.pk);
         self.refused = None;
-        let costing = self.backend.scan_cost(owner.clone());
+        let costing = self.backend.scan_cost(owner.clone(), viewer);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let cost = costing
@@ -261,25 +261,35 @@ impl ScanTracker {
                     return;
                 }
                 this.counting = None;
+                // Asked as another account than the one in use: who is
+                // signed in is read again, and nothing is asked.
+                if matches!(cost, Err(Unread::NoSession)) {
+                    this.shell
+                        .update(cx, |shell, cx| shell.look_again(window, cx))
+                        .ok();
+                }
                 let info = this
                     .shell
                     .read_with(cx, |shell, cx| {
-                        let viewer = shell.active().map(|account| account.named.pk)?;
+                        let now = shell.active().map(|account| account.named.pk)?;
                         let reading_here =
                             matches!(&shell.shown, Screen::Profile(who) if who.pk == owner.pk)
                                 .then(|| shell.reading_here(owner.pk, cx));
-                        Some((viewer, reading_here))
+                        Some((now, reading_here))
                     })
                     .ok()
                     .flatten();
-                let Some((viewer, reading_here)) = info else {
+                // The account in use changed since Scan was pressed: its
+                // question is not the one this cost was read for.
+                let Some((now, reading_here)) = info.filter(|(now, _)| *now == viewer) else {
+                    cx.notify();
                     return;
                 };
                 let Some(reading_here) = reading_here else {
                     cx.notify();
                     return;
                 };
-                let question = scan::question(owner, viewer, &cost, &reading_here);
+                let question = scan::question(owner, now, &cost, &reading_here);
                 let from = window.focused(cx);
                 let (focus, cancel) = (cx.focus_handle(), cx.focus_handle());
                 window.focus(&cancel, cx);
@@ -324,7 +334,7 @@ impl ScanTracker {
             cx.notify();
             return;
         }
-        let owner = asked.question.owner;
+        let (owner, viewer) = (asked.question.owner, asked.question.viewer);
         tracing::info!(action = "start_scan", own = asked.question.own, "action");
         self.stop_takes_focus = asked.from.as_ref() == Some(&self.focus.button);
         self.starting = Some(owner.pk);
@@ -360,7 +370,8 @@ impl ScanTracker {
                 .ok();
                 return;
             }
-            let Ok(starting) = this.update(cx, |this, _| this.backend.start_scan(owner.clone()))
+            let Ok(starting) =
+                this.update(cx, |this, _| this.backend.start_scan(owner.clone(), viewer))
             else {
                 return;
             };
@@ -407,6 +418,13 @@ impl ScanTracker {
                 self.read_the_scan(window, cx);
             }
             Err(why) => {
+                // Started as another account than the one in use: who is
+                // signed in is read again.
+                if why == NotStarted::NoSession {
+                    self.shell
+                        .update(cx, |shell, cx| shell.look_again(window, cx))
+                        .ok();
+                }
                 let now = crate::ui::now::of(cx);
                 let said = not_started_words(&why, now, &look);
                 let (viewer, is_home) = self

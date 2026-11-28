@@ -123,6 +123,8 @@ pub fn button(facts: &Facts<'_>) -> Button {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
     pub owner: Named,
+    /// The account it is asked as, which the scan is started as.
+    pub viewer: Pk,
     /// It is the account in use's own.
     pub own: bool,
     /// What it says, in order.
@@ -225,6 +227,7 @@ pub fn question(
     lines.push(Said::GoesOn);
     Question {
         owner,
+        viewer,
         own,
         lines,
         can_go,

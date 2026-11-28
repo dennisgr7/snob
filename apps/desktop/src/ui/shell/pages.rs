@@ -2496,12 +2496,13 @@ impl Shell {
     ) {
         let stop = CancelToken::default();
         let (said, mut heard) = watch::channel(Walked::default());
-        let (id, owner, side) = list.update(cx, |list, cx| {
+        let (id, owner, side, viewer) = list.update(cx, |list, cx| {
             let id = list.start_reading(stop.clone());
             cx.notify();
-            (id, list.owner.clone(), list.side)
+            (id, list.owner.clone(), list.side, list.viewer)
         });
-        let walking = self.backend.list(owner, side, said, stop);
+        // **As the account the list was opened as**, whose question it was.
+        let walking = self.backend.list(owner, side, viewer, said, stop);
         self.engine_asked(cx);
         let weak = list.downgrade();
         cx.spawn_in(window, async move |this, cx| {
@@ -2525,6 +2526,9 @@ impl Shell {
             let ended = walking
                 .await
                 .unwrap_or_else(|_| Err(Unread::Failed(String::new())));
+            // Refused as an account no longer in use here: who is signed
+            // in is read again.
+            let look_again = matches!(ended, Err(Unread::NoSession));
             let said = weak
                 .update(cx, |list, cx| {
                     list.read_ended(id, ended, cx).then(|| {
@@ -2535,10 +2539,13 @@ impl Shell {
                 })
                 .ok()
                 .flatten();
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.engine_answered(cx);
                 if let Some(said) = said {
                     this.announce(said, cx);
+                }
+                if look_again {
+                    this.look_again(window, cx);
                 }
             })
             .ok();

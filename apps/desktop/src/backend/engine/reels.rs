@@ -27,7 +27,7 @@ use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::shortcode::{CommentPk, MediaPk};
 
-use super::{Engine, in_use, opened, unread};
+use super::{Engine, opened, opened_as, unread};
 use crate::backend::reels::{
     CommentId, CommentItem, CommentsPage, FeedUpdate, Liked, PlayStart, Prepared, ReelId, ReelItem,
     Reels, ReelsError, RepliesPage, Saved,
@@ -447,12 +447,9 @@ impl Reels for EngineReels {
             let Some(mut want) = want else {
                 return Ok(None);
             };
-            let (viewer, app) = match viewer {
-                Some(_) => {
-                    opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?
-                }
-                None => return Err(ReelsError::NoSession),
-            };
+            let viewer = viewer.ok_or(ReelsError::NoSession)?;
+            let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
+                .map_err(from_unread)?;
             loop {
                 let answer = want.send(app.client()).await;
                 let mut v = lock(&this.visit);
@@ -471,22 +468,23 @@ impl Reels for EngineReels {
     fn prepare(&self, at: usize, column: (u32, u32)) -> Answer<Result<Prepared, ReelsError>> {
         let this = self.clone();
         self.runtime.run(move || async move {
-            let (era, cancel, reel, prev_chosen, from_addr) = {
+            let (era, viewer, cancel, reel, prev_chosen, from_addr) = {
                 let v = lock(&this.visit);
                 let Some(reel) = v.feed.loaded().get(at).cloned() else {
                     return Err(ReelsError::Failed(String::new()));
                 };
                 let prev = v.chosen.get(&reel.pk().get()).cloned();
                 let from = v.feed.current_address().unwrap_or_else(|| reel.address());
-                (v.era, v.cancel.clone(), reel, prev, from)
+                (v.era, v.viewer, v.cancel.clone(), reel, prev, from)
             };
             let id = ReelId(reel.pk().get());
             let decode = fetch::Size {
                 width: column.0.max(2),
                 height: column.1.max(2),
             };
-            let (viewer, app) =
-                opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
+            let viewer = viewer.ok_or(ReelsError::NoSession)?;
+            let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
+                .map_err(from_unread)?;
 
             // Refresh addresses older than REFRESH_AFTER before fetching.
             let age_ms = snob_core::clock::now_ms()
@@ -635,7 +633,7 @@ impl Reels for EngineReels {
     fn played(&self, id: ReelId, start: PlayStart) -> Answer<Result<(), ReelsError>> {
         // Mint `Play` synchronously while `id` is still current so a fast step
         // to the next reel cannot clear `owed` before the async task runs.
-        let (era, cancel, play) = {
+        let (era, viewer, cancel, play) = {
             let mut v = lock(&self.visit);
             let Some(shown) = v.shown.get(&id.get()).cloned() else {
                 return crate::backend::answered(Ok(()));
@@ -648,15 +646,13 @@ impl Reels for EngineReels {
             let Some(play) = v.feed.presented(&shown, ig_start) else {
                 return crate::backend::answered(Ok(()));
             };
-            (v.era, v.cancel.clone(), play)
+            (v.era, v.viewer, v.cancel.clone(), play)
         };
         let this = self.clone();
         self.runtime.run(move || async move {
-            let Some(viewer) = in_use(&this.paths) else {
-                return Err(ReelsError::NoSession);
-            };
-            let (_, app) =
-                opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
+            let viewer = viewer.ok_or(ReelsError::NoSession)?;
+            let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
+                .map_err(from_unread)?;
             let sent = play.send(app.client()).await;
             let mut v = lock(&this.visit);
             if v.era != era {
@@ -677,8 +673,9 @@ impl Reels for EngineReels {
             // sends the press its answer leads to: what it asks for is sent
             // here once, as asked. The engine's heart only mints that like,
             // starting from the other state.
-            let press = {
+            let (viewer, press) = {
                 let v = lock(&this.visit);
+                let viewer = v.viewer.ok_or(ReelsError::NoSession)?;
                 let Some(reel) = v
                     .feed
                     .loaded()
@@ -693,14 +690,17 @@ impl Reels for EngineReels {
                         "reel has no like seed"
                     ))));
                 };
-                Heart::new(liked_reel, reel.address(), Some(!wanted)).press(wanted)
+                (
+                    viewer,
+                    Heart::new(liked_reel, reel.address(), Some(!wanted)).press(wanted),
+                )
             };
             let Some(press) = press else {
                 return Ok(Liked { id, liked: wanted });
             };
             // No visit cancel token: leaving the screen never abandons an in-flight like.
             let (viewer, app) =
-                opened(&this.paths, &this.secrets, None, None).map_err(from_unread)?;
+                opened_as(&this.paths, &this.secrets, viewer, None, None).map_err(from_unread)?;
             let answer = like::send(&app, press)
                 .await
                 .map_err(|err| from_anyhow(&this.paths, viewer, err))?;
@@ -715,7 +715,7 @@ impl Reels for EngineReels {
     fn comments(&self, id: ReelId) -> Answer<Result<CommentsPage, ReelsError>> {
         let this = self.clone();
         self.runtime.run(move || async move {
-            let (era, cancel, want) = {
+            let (era, viewer, cancel, want) = {
                 let mut v = lock(&this.visit);
                 let Some(reel) = v
                     .feed
@@ -733,10 +733,11 @@ impl Reels for EngineReels {
                 let Some(want) = comments.open() else {
                     return Ok(to_comments_page(id, comments));
                 };
-                (v.era, v.cancel.clone(), want)
+                (v.era, v.viewer, v.cancel.clone(), want)
             };
-            let (viewer, app) =
-                opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
+            let viewer = viewer.ok_or(ReelsError::NoSession)?;
+            let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
+                .map_err(from_unread)?;
             let answer = want.send(app.client()).await;
             let mut v = lock(&this.visit);
             if v.era != era {
@@ -759,7 +760,7 @@ impl Reels for EngineReels {
     ) -> Answer<Result<Option<CommentsPage>, ReelsError>> {
         let this = self.clone();
         self.runtime.run(move || async move {
-            let (era, cancel, want) = {
+            let (era, viewer, cancel, want) = {
                 let mut v = lock(&this.visit);
                 let Some(comments) = v.comments.get_mut(&id.get()) else {
                     return Ok(None);
@@ -767,10 +768,11 @@ impl Reels for EngineReels {
                 let Some(want) = comments.nearing(at) else {
                     return Ok(None);
                 };
-                (v.era, v.cancel.clone(), want)
+                (v.era, v.viewer, v.cancel.clone(), want)
             };
-            let (viewer, app) =
-                opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
+            let viewer = viewer.ok_or(ReelsError::NoSession)?;
+            let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
+                .map_err(from_unread)?;
             let answer = want.send(app.client()).await;
             let mut v = lock(&this.visit);
             if v.era != era {
@@ -790,7 +792,7 @@ impl Reels for EngineReels {
         let this = self.clone();
         self.runtime.run(move || async move {
             let cpk = CommentPk::new(comment.get());
-            let (era, cancel, want) = {
+            let (era, viewer, cancel, want) = {
                 let mut v = lock(&this.visit);
                 let Some(comments) = v.comments.get_mut(&id.get()) else {
                     return Err(ReelsError::Failed(String::new()));
@@ -805,10 +807,11 @@ impl Reels for EngineReels {
                         more: false,
                     });
                 };
-                (v.era, v.cancel.clone(), want)
+                (v.era, v.viewer, v.cancel.clone(), want)
             };
-            let (viewer, app) =
-                opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
+            let viewer = viewer.ok_or(ReelsError::NoSession)?;
+            let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
+                .map_err(from_unread)?;
             let answer = want.send(app.client()).await;
             let mut v = lock(&this.visit);
             if v.era != era {
@@ -839,7 +842,7 @@ impl Reels for EngineReels {
                     command: ffmpeg::install_command().to_string(),
                 });
             };
-            let (cancel, reel, from) = {
+            let (viewer, cancel, reel, from) = {
                 let v = lock(&this.visit);
                 let Some(reel) = v
                     .feed
@@ -851,10 +854,11 @@ impl Reels for EngineReels {
                     return Err(ReelsError::Failed(String::new()));
                 };
                 let from = v.feed.current_address().unwrap_or_else(|| reel.address());
-                (v.cancel.clone(), reel, from)
+                (v.viewer, v.cancel.clone(), reel, from)
             };
-            let (viewer, app) =
-                opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
+            let viewer = viewer.ok_or(ReelsError::NoSession)?;
+            let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
+                .map_err(from_unread)?;
             match save::save(app.client(), &reel, &from, Arc::new(ffmpeg), &folder).await {
                 Ok(save::Outcome::Saved { path, .. }) => Ok(Saved::Saved {
                     name: file_name(&path),
