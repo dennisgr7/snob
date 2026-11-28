@@ -1451,6 +1451,22 @@ fn a_job_run_on_a_yes_is_told_how_it_was_given_after_the_binding() {
     );
 }
 
+/// An inline act is recorded with the yes it ran on, as it was given, and a
+/// call with none records no yes at all: never one "given in the chat" that
+/// nobody gave.
+#[test]
+fn an_act_is_recorded_with_the_yes_it_had_and_none_is_made_up() {
+    assert!(confirmed_record(None).is_none());
+    let given = Confirmed {
+        via: ConfirmedVia::Form,
+        client: Some("Claude Code 2.1"),
+        writes_a_day: 10,
+    };
+    let recorded = confirmed_record(Some(&given)).expect("the yes it had");
+    assert_eq!(recorded.via, ConfirmedVia::Form);
+    assert_eq!(recorded.client, Some("Claude Code 2.1"));
+}
+
 #[test]
 fn a_client_is_named_in_a_few_plain_characters() {
     assert_eq!(

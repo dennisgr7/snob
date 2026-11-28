@@ -568,17 +568,15 @@ pub async fn execute_inline(
     }
 }
 
-pub(crate) fn confirmed_record<'a>(confirmed: Option<&'a Confirmed<'a>>) -> Confirmation<'a> {
-    match confirmed {
-        Some(c) => Confirmation {
-            via: c.via,
-            client: c.client,
-        },
-        None => Confirmation {
-            via: ConfirmedVia::Chat,
-            client: None,
-        },
-    }
+/// How the yes a call ran on was given, as `mcp_acts` records it: **nothing
+/// when there was none**, never a yes nobody gave.
+pub(crate) fn confirmed_record<'a>(
+    confirmed: Option<&'a Confirmed<'a>>,
+) -> Option<Confirmation<'a>> {
+    confirmed.map(|c| Confirmation {
+        via: c.via,
+        client: c.client,
+    })
 }
 
 pub(crate) fn confirmation() -> Value {

@@ -1502,13 +1502,7 @@ async fn answered(
             let mut app = env.open_online(acting_account, max_wait, &front)?;
             posts::refuse_short_day(app.client().pacer().accounts_left()?.into())?;
             let confirmation = super::confirmed_record(confirmed);
-            mcp_acts::record(
-                &mut app,
-                Some(confirmation),
-                "likers",
-                Some(link.code()),
-                None,
-            )?;
+            mcp_acts::record(&mut app, confirmation, "likers", Some(link.code()), None)?;
             let post = posts::fetch_link(app.client(), &link).await?;
             check_canceled(&app)?;
             let likers = posts::likers(app.client(), &post).await?;

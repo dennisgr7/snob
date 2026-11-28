@@ -9,7 +9,7 @@ use snob_engine::actions::writes::follow::{self, Outcome as FollowOutcome, Verb 
 use snob_engine::actions::writes::like::{self, Done as LikeDone, Verb as LikeVerb};
 use snob_engine::runtime::app::Viewer;
 use snob_engine::runtime::ig::a_client_would_use_a_page;
-use snob_engine::runtime::mcp_acts::{self, AheadOptions, Confirmation, WaitKind};
+use snob_engine::runtime::mcp_acts::{self, AheadOptions, WaitKind};
 use snob_engine::runtime::sentences;
 
 use crate::answer::{self, Answer};
@@ -327,10 +327,7 @@ pub async fn execute(
     let mut app = env
         .open_app(&account, front, max_wait)?
         .ok_or_else(sentences::no_session)?;
-    let confirmation = confirmed.map(|c| Confirmation {
-        via: c.via,
-        client: c.client,
-    });
+    let confirmation = super::confirmed_record(confirmed);
     let write_cap = confirmed.map(|c| c.writes_a_day);
 
     match call {
