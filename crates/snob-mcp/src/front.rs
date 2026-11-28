@@ -163,8 +163,9 @@ impl ServerEnv {
         list_accounts(&self.secrets, &self.paths, acting_account, None)
     }
 
-    /// Opens an [`App`] on `account` with MCP's spend-alone lock and request wait
-    /// bound.
+    /// Opens an [`App`] on `account` with the call's request wait bound, and
+    /// the account's spend lock when the call may reach Instagram
+    /// ([`McpFront::spends_alone`]).
     pub fn open_app(
         &self,
         account: &AccountPaths,
@@ -177,7 +178,7 @@ impl ServerEnv {
             || front.to_host(),
             OpenConfig {
                 max_wait: Some(max_wait),
-                spend_alone: true,
+                spend_alone: front.spends_alone,
             },
         )
     }
@@ -187,21 +188,12 @@ impl ServerEnv {
     pub fn open_online(
         &self,
         acting_account: Option<&str>,
-        max_wait: Option<Duration>,
-        spend_alone: bool,
-        front: McpFront,
+        max_wait: Duration,
+        front: &McpFront,
     ) -> Result<App> {
         let account = self.resolve_account(acting_account)?;
-        App::open_with(
-            &self.secrets.session_of(&account),
-            &account,
-            || front.to_host(),
-            OpenConfig {
-                max_wait,
-                spend_alone,
-            },
-        )?
-        .ok_or_else(sentences::no_session)
+        self.open_app(&account, front, max_wait)?
+            .ok_or_else(sentences::no_session)
     }
 }
 
@@ -434,11 +426,19 @@ pub struct McpFront {
     pub progress: Arc<McpProgress>,
     pub notices: Arc<McpNotices>,
     pub cancel: CancelToken,
+    /// The call may reach Instagram (`tools::Plan::spends`), so it takes the
+    /// account's `spend.lock` and refuses while another run holds it. **A
+    /// call that sends nothing never takes it**: a stored list, a dry run,
+    /// the history, the status.
+    pub spends_alone: bool,
 }
 
 impl McpFront {
     /// Creates a new front and its progress update receiver for one call.
-    pub fn new(cancel: CancelToken) -> (Self, mpsc::UnboundedReceiver<ProgressUpdate>) {
+    pub fn new(
+        cancel: CancelToken,
+        spends_alone: bool,
+    ) -> (Self, mpsc::UnboundedReceiver<ProgressUpdate>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let notices = Arc::new(McpNotices::new());
         let progress = Arc::new(McpProgress::new(tx, Arc::clone(&notices)));
@@ -447,6 +447,7 @@ impl McpFront {
                 progress,
                 notices,
                 cancel,
+                spends_alone,
             },
             rx,
         )
@@ -661,7 +662,7 @@ mod tests {
 
     #[test]
     fn progress_maps_events_and_records_served_lists() {
-        let (front, mut rx) = McpFront::new(CancelToken::default());
+        let (front, mut rx) = McpFront::new(CancelToken::default(), false);
         front.progress.event(&Event::Started {
             estimated: Some(120),
             resumed: false,
@@ -746,7 +747,7 @@ mod tests {
 
     #[test]
     fn host_ask_is_nobody_to_ask() {
-        let (front, _rx) = McpFront::new(CancelToken::default());
+        let (front, _rx) = McpFront::new(CancelToken::default(), false);
         let host = front.to_host();
         assert!(!host.ask.can_ask());
         assert!(!host.ask.confirm("Continue?").unwrap());

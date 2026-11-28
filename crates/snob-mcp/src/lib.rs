@@ -783,7 +783,10 @@ impl ServerHandler for Server {
                 }
             }
             Run::Inline => {
-                let (front, rx) = front::McpFront::new(CancelToken::default());
+                let (front, rx) = front::McpFront::new(
+                    CancelToken::default(),
+                    plan.spends != tools::Spends::Nothing,
+                );
                 let work_front = front.clone();
                 let env = Arc::clone(&self.env);
                 let acting_owned = acting.clone();
