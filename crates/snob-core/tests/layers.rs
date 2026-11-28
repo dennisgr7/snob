@@ -448,13 +448,16 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 13] = [
 /// The parts only these others may name: the monitor is a front's and the
 /// automations', an automation is a front's alone, and so is the Reels
 /// section's feed, the app's alone ([`the_feed_and_the_report_are_the_apps_alone`]),
-/// and a reel's like.
-const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 5] = [
+/// a reel's like, and a follow or an unfollow.
+const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 6] = [
     ("automation::watch", &["automation::automations"]),
     ("automation::automations", &[]),
     ("reels", &[]),
     // A reel's like: no schedule, monitor or automation ever likes.
     ("actions::writes::like", &[]),
+    // A follow or an unfollow: no schedule, monitor or automation ever
+    // follows. The like shares its gate (`write_gate`, `refuse_no_csrf`).
+    ("actions::writes::follow", &["actions::writes::like"]),
     ("actions::writes", &[]),
 ];
 
@@ -1042,6 +1045,7 @@ mod tests {
                 &["automation::watch", "actions::lists"]
             ),
             of("actions::posts", &["actions::media", "actions::lists"]),
+            of("actions::writes::like", &["actions::writes::follow"]),
         ])
         .is_empty()
     );
@@ -1055,12 +1059,14 @@ mod tests {
             of("runtime::exit", &["runtime::app"]),
             of("runtime::app", &["automation::watch"]),
             of("automation::watch", &["automation::automations"]),
+            of("automation::automations", &["actions::writes::follow"]),
             of("store", &["runtime::host"]),
         ]),
         [
             "actions::lists names crate::automation::watch, which is not its to name",
             "actions::lists names crate::automation::watch, which it stands under",
             "actions::media names crate::actions::posts, which it stands under",
+            "automation::automations names crate::actions::writes::follow, which is not its to name",
             "automation::watch names crate::automation::automations, which is not its to name",
             "browser reaches crate::actions::posts through what it names, which it stands under",
             "platform::system names crate::runtime::app, which it stands under",
