@@ -253,6 +253,10 @@ impl IgClient {
     /// [`Reaction::Abort`]**, hence `OffOrigin` and `TooManyRedirects` rather
     /// than `Network`, which is retried. The query goes on the first request
     /// only.
+    ///
+    /// **Refused, with nothing sent or paid, on a client that has a page**:
+    /// its reads go through the tab (`ask_page`), and this would send the
+    /// session past the browser and its guard.
     pub(super) async fn get_body(
         &self,
         path: &str,
@@ -260,7 +264,15 @@ impl IgClient {
         referer: &str,
         style: Surface<'_>,
     ) -> Result<Answer, IgError> {
-        debug_assert!(self.page.is_none(), "browser reads use ask_page");
+        if self.page.is_some() {
+            tracing::error!(
+                path,
+                "refused a read past the browser this client sends from"
+            );
+            return Err(IgError::NotAllowed(
+                "a read past the browser this client sends from".into(),
+            ));
+        }
 
         let mut url = self.base.join(path)?;
         let mut query: Option<&[(&str, &str)]> = Some(query);
@@ -559,6 +571,38 @@ mod tests {
             .unwrap();
 
         assert!(client.pacer().latest_answers().is_empty());
+    }
+
+    /// A client that sends from a browser never reads with `reqwest`: the
+    /// session would leave past the browser and its guard. Refused before
+    /// anything is paid, and nothing reaches the server or the page.
+    #[tokio::test]
+    async fn a_client_with_a_page_sends_nothing_past_it() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+            .mount(&server)
+            .await;
+        let (client, budget) = crate::client::harness::counting_client_of(&server);
+        let page = Scripted::telling(|_| Ok(crate::web::Told::Answer(page_said(200, "{}"))));
+        let client = client.through(page.clone());
+
+        let refused = |error: IgError| {
+            assert!(matches!(error, IgError::NotAllowed(_)), "{error:?}");
+        };
+        refused(client.user_info(Pk::new(42)).await.unwrap_err());
+        refused(client.page("/someone/").await.unwrap_err());
+        let Err(error) = client
+            .get_body("/api/v1/friendships/42/following/", &[], "", Surface::App)
+            .await
+        else {
+            panic!("a read past the page was sent");
+        };
+        refused(error);
+
+        assert!(server.received_requests().await.unwrap().is_empty());
+        assert_eq!(budget.reserved(), (0, 0), "nothing paid");
+        assert!(page.asks().is_empty(), "nor handed to the page");
     }
 
     #[test]
