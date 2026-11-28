@@ -6298,6 +6298,35 @@ async fn the_mcp_status_without_a_session_is_an_answer_with_a_hint() {
     assert!(posted(&instagram).await.is_empty(), "nothing was sent");
 }
 
+/// `snob_status` says whether an update waits, as `snob status --json` does
+/// with no section named, signed in or not: the agent has no `update` tool,
+/// and this is how it learns one is waiting.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn the_mcp_status_says_whether_an_update_waits_as_the_command_line_does() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    let typed = |tmp: &Path| {
+        let out = snob(tmp, None, &["status", "--json"]);
+        json(&out)["update"].clone()
+    };
+
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let nobody = client.call("snob_status", serde_json::json!({})).await;
+    let update = &nobody["structuredContent"]["update"];
+    assert!(update.is_object(), "{nobody}");
+    assert_eq!(*update, typed(tmp.path()), "{nobody}");
+    drop(client);
+
+    log_in(tmp.path(), &instagram);
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let signed_in = client.call("snob_status", serde_json::json!({})).await;
+    assert_eq!(signed_in["isError"], false, "{signed_in}");
+    let update = &signed_in["structuredContent"]["update"];
+    assert!(update.is_object(), "{signed_in}");
+    assert_eq!(*update, typed(tmp.path()), "{signed_in}");
+}
+
 /// The usernames on a page a list call handed back.
 #[cfg(feature = "mcp")]
 fn usernames(told: &serde_json::Value) -> Vec<String> {

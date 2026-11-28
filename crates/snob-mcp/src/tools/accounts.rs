@@ -489,17 +489,19 @@ fn run_status(env: &ServerEnv, acting_account: Option<&str>) -> Result<Answer> {
     let viewer = resolve_viewer(env, acting_account)?;
     let account = viewer.as_ref().map(|v| env.paths.account(v.pk));
     let sections = Sections::all();
+    // Every section, and so whether an update waits, as `snob status --json`
+    // says it when no section is named.
     let read = status::read(
         &env.secrets,
         &env.paths,
         account.as_ref(),
         sections,
-        false,
+        true,
         env.isolated,
     )?;
     let viewer_json = viewer.as_ref().map(Viewer::json).unwrap_or(Value::Null);
     match read {
-        Status::NoSession { why, .. } => {
+        Status::NoSession { why, update } => {
             let mut out = serde_json::Map::new();
             for key in sections.names() {
                 out.insert(key.into(), Value::Null);
@@ -512,6 +514,9 @@ fn run_status(env: &ServerEnv, acting_account: Option<&str>) -> Result<Answer> {
                 }),
             );
             out.insert("viewer".into(), viewer_json);
+            if let Some(update) = update {
+                out.insert("update".into(), update);
+            }
             Ok(answer::status_result(
                 Value::Object(out),
                 ExitCode::NoSession,
@@ -526,6 +531,9 @@ fn run_status(env: &ServerEnv, acting_account: Option<&str>) -> Result<Answer> {
             let mut doc = status_json(&snapshot);
             if let Some(obj) = doc.as_object_mut() {
                 obj.insert("viewer".into(), viewer_json);
+                if let Some(update) = snapshot.update {
+                    obj.insert("update".into(), update);
+                }
             }
             Ok(answer::status_result(doc, exit))
         }
