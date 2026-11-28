@@ -58,6 +58,17 @@ const LEAVING: Duration = Duration::from_secs(30);
 /// browser: nobody else can reach it to.
 const SIGN_OUT_LOOK: Duration = Duration::from_secs(2);
 
+/// How long a push-back the owner told of stops this command's requests as
+/// the account's: **no longer than the shortest cooldown one starts**, which
+/// the browser that heard it wrote down where every request reads it first.
+/// Past it the cooldown holds what still has to be held, and a program that
+/// runs the engine for days (a server, the app) is not stopped by a push-back
+/// whose cooldown is over.
+const HEARD_HOLDS: Duration = snob_core::budget::CHALLENGE_COOLDOWN;
+
+/// What the owner said it heard, per account, and when it said so.
+type Heard = Arc<Mutex<HashMap<Pk, (PushedBack, std::time::Instant)>>>;
+
 /// This process's way to the owner, once something has asked for a page.
 static REMOTE: OnceLock<Arc<Remote>> = OnceLock::new();
 
@@ -244,8 +255,9 @@ struct Remote {
     /// browsers itself for good.
     start: Option<Vec<OsString>>,
     link: tokio::sync::Mutex<Option<Arc<Link>>>,
-    /// What the owner said it heard, per account, until this command leaves.
-    heard: Arc<Mutex<HashMap<Pk, PushedBack>>>,
+    /// What the owner said it heard, per account, until this command leaves
+    /// or for [`HEARD_HOLDS`].
+    heard: Heard,
     /// The accounts whose push-back the owner heard this command was pointed
     /// to its log for, once each.
     told: Mutex<HashSet<Pk>>,
@@ -469,7 +481,17 @@ impl Remote {
         if self.through_the_owner().is_none() {
             return crate::browser::headless::local(&self.paths).heard_for(pk);
         }
-        let heard = lock(&self.heard).get(&pk).cloned()?;
+        let heard = {
+            let mut heard = lock(&self.heard);
+            match heard.get(&pk) {
+                Some((cause, at)) if at.elapsed() < HEARD_HOLDS => cause.clone(),
+                Some(_) => {
+                    heard.remove(&pk);
+                    return None;
+                }
+                None => return None,
+            }
+        };
         if lock(&self.told).insert(pk) {
             tracing::warn!(
                 "Instagram pushed back on the page's own calls; which call, and what it answered, is in {}",
@@ -549,11 +571,7 @@ impl Drop for Forget<'_> {
 impl Link {
     /// Connects, starting the owner when nobody is listening and `start` says
     /// how, and checks it is an owner of this build.
-    async fn open(
-        paths: &AppPaths,
-        start: Option<&[OsString]>,
-        heard: Arc<Mutex<HashMap<Pk, PushedBack>>>,
-    ) -> Result<Self> {
+    async fn open(paths: &AppPaths, start: Option<&[OsString]>, heard: Heard) -> Result<Self> {
         let deadline = tokio::time::Instant::now() + REACH;
         let mut started: Option<spawn::Started> = None;
         let mut retired = false;
@@ -634,7 +652,7 @@ impl Link {
         }
     }
 
-    fn over(stream: socket::Stream, heard: Arc<Mutex<HashMap<Pk, PushedBack>>>) -> Self {
+    fn over(stream: socket::Stream, heard: Heard) -> Self {
         let owner = socket::owner_of(&stream);
         let (mut from, mut to) = tokio::io::split(stream);
         let pending: Pending = Arc::default();
@@ -665,7 +683,7 @@ impl Link {
                     // read; the link is not lost over it.
                     match serde_json::from_slice::<wire::FromOwner>(&body) {
                         Ok(wire::FromOwner::Heard { pk, cause }) => {
-                            lock(&heard).insert(pk, cause);
+                            lock(&heard).insert(pk, (cause, std::time::Instant::now()));
                         }
                         Ok(message) => {
                             let waiting = message.id().and_then(|id| lock(&pending).remove(&id));
@@ -864,10 +882,37 @@ mod tests {
             .heard
             .lock()
             .unwrap()
-            .insert(pk, PushedBack::RateLimited);
+            .insert(pk, (PushedBack::RateLimited, std::time::Instant::now()));
         assert_eq!(remote.heard_for(pk), Some(PushedBack::RateLimited));
         assert!(remote.leave().await.is_empty());
         assert_eq!(remote.heard_for(pk), None);
+    }
+
+    /// A program that runs the engine for days and never leaves (a server,
+    /// the app) is not stopped by a push-back the owner told of once the
+    /// shortest cooldown one starts is over: the cooldown written down holds
+    /// what still has to be held.
+    #[tokio::test]
+    async fn a_push_back_the_owner_told_of_stops_no_request_past_its_cooldown() {
+        let root = tempfile::tempdir().unwrap();
+        let remote = Remote::new(AppPaths::rooted_at(root.path()), Some(Vec::new()));
+        let pk = Pk::new(42);
+        let Some(long_ago) =
+            std::time::Instant::now().checked_sub(HEARD_HOLDS + Duration::from_secs(1))
+        else {
+            eprintln!("this machine's clock started too recently to say; skipping");
+            return;
+        };
+        remote
+            .heard
+            .lock()
+            .unwrap()
+            .insert(pk, (PushedBack::RateLimited, long_ago));
+        assert_eq!(remote.heard_for(pk), None);
+        assert!(
+            remote.heard.lock().unwrap().is_empty(),
+            "and it is let go of"
+        );
     }
 
     /// Says why a test that needs a browser does not run, or fails it where
