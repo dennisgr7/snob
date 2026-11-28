@@ -472,17 +472,34 @@ impl McpFront {
 /// browsers, its reader and writer, the browsers this process runs itself),
 /// and a runtime dropped after one call would leave the next one a link
 /// whose tasks are gone.
+///
+/// **A caller that stops waiting stops the work** (`front.cancel`): the SDK
+/// drops a call's handler when its client goes, and work nobody waits for
+/// would run on unseen while the server leaves under it.
 pub async fn on_the_engine<T, Fut>(
-    notices: Arc<dyn Notices>,
+    front: &McpFront,
     work: impl FnOnce() -> Fut + Send + 'static,
 ) -> Result<T>
 where
     T: Send + 'static,
     Fut: std::future::Future<Output = Result<T>>,
 {
+    struct StopsUnwatched(Option<CancelToken>);
+    impl Drop for StopsUnwatched {
+        fn drop(&mut self) {
+            if let Some(cancel) = self.0.take() {
+                cancel.cancel();
+            }
+        }
+    }
+    let mut unwatched = StopsUnwatched(Some(front.cancel.clone()));
+    let notices = Arc::clone(&front.notices) as Arc<dyn Notices>;
     let handle = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || handle.block_on(host::with_notices(notices, work())))
-        .await?
+    let done =
+        tokio::task::spawn_blocking(move || handle.block_on(host::with_notices(notices, work())))
+            .await;
+    unwatched.0 = None;
+    done?
 }
 
 /// Runs `future` inside the originating request task with task-scoped engine

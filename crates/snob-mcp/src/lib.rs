@@ -176,7 +176,8 @@ pub struct Settings {
 ///
 /// **Then waits for the calls still running**, which the SDK does not: it
 /// cancels their handlers and returns, and a process that exited then would
-/// take its children's pipes with it before any had stopped in order.
+/// take its children's pipes with it before any had stopped in order, or
+/// leave an inline call's engine work, told to stop, halfway.
 ///
 /// `--confirm-in-chat`, **not given, is `all` here**: over standard input and
 /// output the client is a program the person started themselves, and refusing
@@ -198,8 +199,8 @@ pub async fn serve(launch: Launch, settings: Settings) -> anyhow::Result<ExitCod
     Ok(ExitCode::Ok)
 }
 
-/// How many calls are running a child, so the server can wait for them on
-/// its way out.
+/// How many calls are running a child or engine work, so the server can wait
+/// for them on its way out.
 #[derive(Default)]
 struct InFlight {
     count: std::sync::atomic::AtomicUsize,
@@ -601,7 +602,7 @@ impl ServerHandler for Server {
             )
             .into());
         }
-        let _permits = match self.limits.take(plan.spends) {
+        let permits = match self.limits.take(plan.spends) {
             Ok(permits) => permits,
             Err(busy) => return Ok(refusal("busy", &busy.why()).into()),
         };
@@ -788,6 +789,11 @@ impl ServerHandler for Server {
                     plan.spends != tools::Spends::Nothing,
                 );
                 let work_front = front.clone();
+                let watched = front.clone();
+                // Held by the work itself, so the server leaving waits for it
+                // even once the SDK has dropped this call's handler, and no
+                // other call takes its permits while it still runs.
+                let still_running = (self.in_flight.enter(), permits);
                 let env = Arc::clone(&self.env);
                 let acting_owned = acting.clone();
                 let pinned_owned = self.pinned.clone();
@@ -808,31 +814,28 @@ impl ServerHandler for Server {
                     self.closing.clone(),
                     context.peer.clone(),
                     context.meta.get_progress_token(),
-                    front::on_the_engine(
-                        Arc::clone(&work_front.notices)
-                            as Arc<dyn snob_engine::runtime::host::Notices>,
-                        move || async move {
-                            let offer = tools::Offer {
-                                writes,
-                                downloads: downloads_owned.as_deref(),
-                                accounts: any_account,
-                                pinned: pinned_owned.as_deref(),
-                            };
-                            let confirmed_ref = confirmed_owned
-                                .as_ref()
-                                .map(tools::OwnedConfirmed::as_borrowed);
-                            tools::execute_inline(
-                                action,
-                                &env,
-                                acting_owned.as_deref(),
-                                offer,
-                                confirmed_ref.as_ref(),
-                                &work_front,
-                                max_wait,
-                            )
-                            .await
-                        },
-                    ),
+                    front::on_the_engine(&watched, move || async move {
+                        let _still_running = still_running;
+                        let offer = tools::Offer {
+                            writes,
+                            downloads: downloads_owned.as_deref(),
+                            accounts: any_account,
+                            pinned: pinned_owned.as_deref(),
+                        };
+                        let confirmed_ref = confirmed_owned
+                            .as_ref()
+                            .map(tools::OwnedConfirmed::as_borrowed);
+                        tools::execute_inline(
+                            action,
+                            &env,
+                            acting_owned.as_deref(),
+                            offer,
+                            confirmed_ref.as_ref(),
+                            &work_front,
+                            max_wait,
+                        )
+                        .await
+                    }),
                 )
                 .await;
                 let mut told = match outcome {
