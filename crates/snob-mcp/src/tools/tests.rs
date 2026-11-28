@@ -1,5 +1,18 @@
 use super::*;
 
+mod autojobs;
+mod case;
+mod likers;
+mod lists;
+mod media;
+mod posts;
+mod profile;
+mod scan;
+mod sign_out;
+mod status;
+mod whoami;
+mod writes;
+
 fn plan(name: &str, args: &Map<String, Value>, offer: Offer<'_>) -> Result<Plan, Unplannable> {
     prepare(name, args, offer).map(|prepared| prepared.plan)
 }

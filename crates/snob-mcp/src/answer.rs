@@ -14,6 +14,8 @@
 //! they leave it here, to go out as image content beside the answer (`lib.rs`,
 //! `saying`) rather than as text a model would read letter by letter.
 
+pub mod document;
+
 use serde_json::{Value, json};
 use snob_core::model::User;
 use snob_engine::runtime::exit::{ExitError, exit_code_for};
