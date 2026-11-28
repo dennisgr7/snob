@@ -143,24 +143,24 @@ pub(crate) fn local(paths: &AppPaths) -> Arc<Headless> {
 ///
 /// **The reaper wakes when there is something to close, not on a timer.**
 pub(crate) fn alone(paths: &AppPaths) -> Arc<Headless> {
-    static REAPING: std::sync::Once = std::sync::Once::new();
     let headless = local(paths);
     headless.waits.store(true, Ordering::SeqCst);
     headless
         .attended_otherwise
         .store(crate::browser::owner::is_attended(), Ordering::SeqCst);
-    REAPING.call_once(|| {
-        let reaped = Arc::clone(&headless);
-        tokio::spawn(async move {
-            loop {
-                match reaped.reap(|open| open.idle >= IDLE).await.next {
-                    Some(wait) => tokio::time::sleep(wait).await,
-                    None => reaped.started.notified().await,
-                }
-            }
-        });
-    });
+    headless.keep_reaping();
     headless
+}
+
+/// Says the reaper ([`Headless::keep_reaping`]) is no longer going, when its
+/// task ends however it ends: a task dropped with the runtime it ran on never
+/// reaches its last line.
+struct NotReaping(Arc<AtomicBool>);
+
+impl Drop for NotReaping {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Whether anybody waits on the browsers this process runs itself, when it
@@ -235,7 +235,9 @@ pub(crate) struct Headless {
     waits: AtomicBool,
     /// Poked when a browser starts, for [`alone`]'s reaper asleep with none
     /// open.
-    started: tokio::sync::Notify,
+    started: Arc<tokio::sync::Notify>,
+    /// Whether that reaper is going.
+    reaping: Arc<AtomicBool>,
     /// Per account, whether anybody waits on its browser, as the owner works
     /// it out from the commands connected ([`Headless::attend`]).
     attended: std::sync::Mutex<HashMap<Pk, bool>>,
@@ -268,6 +270,13 @@ impl Account {
 
     fn idle(&self) -> Duration {
         lock(&self.used).map_or(Duration::MAX, |at| at.elapsed())
+    }
+
+    /// Whether its browser has gone [`IDLE`] since its last request, which
+    /// the reaper of a process without an owner closes it after, what it
+    /// heard with it.
+    fn idled_out(&self) -> bool {
+        lock(&self.used).is_some_and(|at| at.elapsed() >= IDLE)
     }
 
     /// Closes the browser in `slot`, if there is one, and forgets what its
@@ -320,10 +329,39 @@ impl Headless {
             accounts: std::sync::Mutex::new(HashMap::new()),
             heard: tokio::sync::broadcast::Sender::new(16),
             waits: AtomicBool::new(false),
-            started: tokio::sync::Notify::new(),
+            started: Arc::default(),
+            reaping: Arc::default(),
             attended: std::sync::Mutex::new(HashMap::new()),
             attended_otherwise: AtomicBool::new(false),
         }
+    }
+
+    /// Closes each browser once it has been idle for [`IDLE`], on a task of
+    /// the runtime this is called on. **Started again when that task is
+    /// gone**: a host that drops the runtime it first ran the engine on
+    /// (one per call, as a server might) would otherwise keep every browser,
+    /// and what each heard, for as long as it lives.
+    fn keep_reaping(self: &Arc<Self>) {
+        if self.reaping.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let stops = NotReaping(Arc::clone(&self.reaping));
+        let reaped = Arc::downgrade(self);
+        let started = Arc::clone(&self.started);
+        tokio::spawn(async move {
+            let _stops = stops;
+            loop {
+                let Some(headless) = reaped.upgrade() else {
+                    return;
+                };
+                let next = headless.reap(|open| open.idle >= IDLE).await.next;
+                drop(headless);
+                match next {
+                    Some(wait) => tokio::time::sleep(wait).await,
+                    None => started.notified().await,
+                }
+            }
+        });
     }
 
     fn account(&self, pk: Pk) -> Arc<Account> {
@@ -389,8 +427,18 @@ impl Headless {
     }
 
     /// What the account's browser has heard, if it is open and heard anything.
+    ///
+    /// **No longer than the browser would have been kept**: one idle for
+    /// [`IDLE`] is closed before its next request ([`Self::on_ready_tab`])
+    /// whether or not the reaper got to it, and what it heard goes with it.
+    /// A push-back stops the requests that would have kept it open, so a
+    /// host that runs the engine for days is not stopped for good by one;
+    /// the cooldown the browser wrote down holds what still has to be held.
     pub(crate) fn heard_for(&self, pk: Pk) -> Option<PushedBack> {
         let account = lock(&self.accounts).get(&pk).cloned()?;
+        if account.idled_out() {
+            return None;
+        }
         account.listened()?.latch.get()
     }
 
@@ -517,6 +565,11 @@ impl Headless {
     ) -> Result<T, PageError> {
         let account = self.account(session.ds_user_id);
         let mut slot = account.live.lock().await;
+        if slot.is_some() && account.idled_out() {
+            // What the reaper would have closed: not used again, and not
+            // held to what it heard.
+            account.close(&mut slot).await;
+        }
         let mut starts = 0;
         let ready = loop {
             if crate::browser::owner::signed_out(&self.paths, session) {
@@ -827,6 +880,70 @@ mod tests {
 
         headless.release(Some(pk)).await;
         assert_eq!(headless.heard_for(pk), None);
+    }
+
+    /// A program that runs its browsers itself for days (the app, a server
+    /// with no owner) is not stopped for good by a push-back: once its
+    /// browser has idled out it is let go of, whether or not the reaper got
+    /// to it, and the cooldown written down holds what still has to be held.
+    #[tokio::test]
+    async fn a_push_back_heard_here_stops_nothing_past_its_browsers_idle() {
+        let root = tempfile::tempdir().unwrap();
+        let headless = Headless::new(never_signed_out(root.path()));
+        let pk = Pk::new(42);
+        let shared = Arc::new(listen::Shared::default());
+        assert!(shared.latch.claim(PushedBack::RateLimited));
+        let account = headless.account(pk);
+        *account.listened.lock().unwrap() = Some(shared);
+        account.touch();
+        assert_eq!(headless.heard_for(pk), Some(PushedBack::RateLimited));
+
+        let Some(long_ago) = std::time::Instant::now().checked_sub(IDLE + Duration::from_secs(1))
+        else {
+            eprintln!("this machine's clock started too recently to say; skipping");
+            return;
+        };
+        *account.used.lock().unwrap() = Some(long_ago);
+        assert_eq!(headless.heard_for(pk), None);
+    }
+
+    /// A program that runs the engine on a runtime it then drops (one per
+    /// call, as a server might) finds the reaper of its own browsers started
+    /// again by the next request, not gone for good with that runtime.
+    #[tokio::test]
+    async fn a_reaper_whose_runtime_is_gone_is_started_again() {
+        let root = tempfile::tempdir().unwrap();
+        let headless = Headless::apart(&never_signed_out(root.path()));
+
+        let elsewhere = Arc::clone(&headless);
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                elsewhere.keep_reaping();
+                tokio::task::yield_now().await;
+            });
+            assert!(
+                elsewhere.reaping.load(Ordering::SeqCst),
+                "going while its runtime is"
+            );
+            drop(runtime);
+        })
+        .join()
+        .unwrap();
+        assert!(
+            !headless.reaping.load(Ordering::SeqCst),
+            "it went with its runtime"
+        );
+
+        headless.keep_reaping();
+        tokio::task::yield_now().await;
+        assert!(
+            headless.reaping.load(Ordering::SeqCst),
+            "and is started again here"
+        );
     }
 
     /// A call that names another site than snob's is refused before a browser
