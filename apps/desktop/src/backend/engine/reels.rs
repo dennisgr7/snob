@@ -909,18 +909,37 @@ impl Reels for EngineReels {
     }
 
     fn leave(&self) {
-        let scratch_dir = {
+        let (era, scratch_dir) = {
             let mut v = lock(&self.visit);
             v.reset();
-            v.scratch_dir.clone()
+            (v.era, v.scratch_dir.clone())
         };
         lock(&self.sources).clear();
-        if let Ok(mut guard) = self.fetcher.try_lock()
-            && let Some((_, mut old)) = guard.take()
-        {
-            old.clear();
-        }
+        let_go_of(&self.fetcher, era, &self.runtime);
         let _ = std::fs::remove_dir_all(&scratch_dir);
+    }
+}
+
+/// Lets go of the fetcher in `slot` when it is of a visit before `era`,
+/// which removes its files (`Fetcher`'s drop): at once when nothing holds
+/// it, else on `runtime` as soon as the fetch holding it lets go. **Leaving
+/// always clears them**; a fetcher of the visit after is never touched.
+fn let_go_of<T: Send + 'static>(
+    slot: &Arc<tokio::sync::Mutex<Option<(u64, T)>>>,
+    era: u64,
+    runtime: &Runtime,
+) {
+    fn older<T>(kept: &mut Option<(u64, T)>, era: u64) {
+        if kept.as_ref().is_some_and(|(of, _)| *of < era) {
+            drop(kept.take());
+        }
+    }
+    match slot.try_lock() {
+        Ok(mut kept) => older(&mut kept, era),
+        Err(_) => {
+            let slot = Arc::clone(slot);
+            drop(runtime.run(move || async move { older(&mut *slot.lock().await, era) }));
+        }
     }
 }
 
@@ -934,5 +953,63 @@ impl ReelsBackend for Engine {
         drop(self.runtime.run(move || async move {
             Prefs::change(&paths, |prefs| prefs.reels_muted = muted);
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    /// A fetcher's files, which say when they are let go of.
+    struct Files(Arc<AtomicBool>);
+
+    impl Drop for Files {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    type Slot = Arc<tokio::sync::Mutex<Option<(u64, Files)>>>;
+
+    fn kept_by(era: u64) -> (Slot, Arc<AtomicBool>) {
+        let cleared = Arc::new(AtomicBool::new(false));
+        let slot = Arc::new(tokio::sync::Mutex::new(Some((
+            era,
+            Files(Arc::clone(&cleared)),
+        ))));
+        (slot, cleared)
+    }
+
+    #[test]
+    fn leaving_while_a_fetch_holds_the_fetcher_clears_it_once_the_fetch_lets_go() {
+        let runtime = Runtime::start().unwrap();
+        let (slot, cleared) = kept_by(1);
+        let fetching = slot.blocking_lock();
+
+        let_go_of(&slot, 2, &runtime);
+        assert!(!cleared.load(Ordering::SeqCst), "the fetch still holds it");
+
+        drop(fetching);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !cleared.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cleared.load(Ordering::SeqCst), "its files went");
+        assert!(slot.blocking_lock().is_none());
+    }
+
+    #[test]
+    fn leaving_clears_a_fetcher_nothing_holds_at_once_and_never_one_of_the_visit_after() {
+        let runtime = Runtime::start().unwrap();
+        let (slot, cleared) = kept_by(1);
+        let_go_of(&slot, 2, &runtime);
+        assert!(cleared.load(Ordering::SeqCst));
+
+        let (after, kept) = kept_by(2);
+        let_go_of(&after, 2, &runtime);
+        assert!(!kept.load(Ordering::SeqCst));
+        assert!(after.blocking_lock().is_some());
     }
 }
