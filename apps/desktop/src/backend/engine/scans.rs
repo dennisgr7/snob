@@ -554,6 +554,12 @@ impl ScansBackend for Engine {
             let (users, outcome) = snob_engine::actions::lists::list(&mut app, &query, kind)
                 .await
                 .map_err(|e| unread(&paths, viewer, &e))?;
+            // A name that has moved to another account since its row was
+            // drawn: that account's list is never shown as this one's.
+            if outcome.account_pk != owner.pk {
+                tracing::info!("the name now answers to another account");
+                return Err(Unread::Nobody);
+            }
             let people: Vec<Person> = users
                 .iter()
                 .map(|user| {

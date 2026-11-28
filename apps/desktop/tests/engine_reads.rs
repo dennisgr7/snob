@@ -392,6 +392,30 @@ fn a_list_read_before_is_served_from_storage_with_nothing_sent() {
     );
 }
 
+/// A name drawn on a row as one account's and taken since by another: the
+/// walk answers for the other account, and none of its list is shown as
+/// this one's.
+#[test]
+fn a_list_walked_under_a_name_another_account_took_since_is_shown_for_neither() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("moved") else {
+        return;
+    };
+    let world = &fake().world;
+    world.person(4_050, |person| person.username = "moved_away".into());
+    world.person(4_051, |person| person.username = "took_the_name".into());
+    world.person(4_052, |person| person.following = vec![4_051]);
+    // The row was drawn when 4_051's name was 4_050's.
+    let drawn = named(4_050, "took_the_name");
+
+    let (walked, shown) = watch::channel(Walked::default());
+    let read = engine
+        .list(drawn, Side::Followers, walked, CancelToken::default())
+        .blocking_recv()
+        .expect("the engine answers");
+    assert_eq!(read, Err(Unread::Nobody));
+    assert!(shown.borrow().people.is_empty(), "nothing of it was shown");
+}
+
 /// An account of its own, `faces` (4_010), followed by `user0`, `user5`,
 /// `user10`, `user12` and `user29`: `me` follows the first two, has asked to
 /// follow `user12`, and `user29` keeps the default avatar.
