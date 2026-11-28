@@ -151,7 +151,6 @@ pub async fn execute(
             })))
         }
         AutomationCall::Run { id } => {
-            env.ensure_ready().await?;
             let account = match acting_account {
                 Some(_) => Some(env.resolve_account(acting_account)?),
                 None => env.resolve_optional_account(None).ok().flatten(),

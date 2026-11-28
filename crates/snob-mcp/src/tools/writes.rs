@@ -323,7 +323,6 @@ pub async fn execute(
     front: &McpFront,
     max_wait: Duration,
 ) -> Result<Answer> {
-    env.ensure_ready().await?;
     let account = env.resolve_account(acting_account)?;
     let mut app = env
         .open_app(&account, front, max_wait)?

@@ -605,6 +605,12 @@ impl ServerHandler for Server {
             Ok(permits) => permits,
             Err(busy) => return Ok(refusal("busy", &busy.why()).into()),
         };
+        // Before anything reads the engine's process-wide wiring: the checks
+        // ahead and a dry run ask whether a request would go from the
+        // browser, which is so only once the owner is installed.
+        if let Err(error) = self.env.ensure_ready().await {
+            return Ok(result(answer::from_error(&error, &[], None), &request.name).into());
+        }
         let acting = plan
             .acting_as
             .clone()

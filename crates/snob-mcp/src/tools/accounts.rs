@@ -760,7 +760,6 @@ async fn run_whoami(
             "message": sentences::SIGNED_OUT_HERE,
         }));
     } else if !offline {
-        env.ensure_ready().await?;
         let pacer = app::pacer_saying_a_line(
             paths,
             front.cancel.clone(),

@@ -104,8 +104,8 @@ impl ServerEnv {
     }
 
     /// Initializes process-wide binary/globals wiring, settles any single-account
-    /// layout migration, and installs the browser owner lazily before the first
-    /// inline engine call.
+    /// layout migration, and installs the browser owner, once, before the first
+    /// call reads any of it (`Server::call_tool`).
     pub async fn ensure_ready(&self) -> Result<()> {
         self.owner_ready
             .get_or_try_init(|| async {
@@ -182,16 +182,15 @@ impl ServerEnv {
         )
     }
 
-    /// Ensures the lazy engine/owner runtime is ready, resolves `acting_account`,
-    /// and opens an [`App`] ready for online requests.
-    pub async fn open_online(
+    /// Resolves `acting_account` and opens an [`App`] ready for online
+    /// requests.
+    pub fn open_online(
         &self,
         acting_account: Option<&str>,
         max_wait: Option<Duration>,
         spend_alone: bool,
         front: McpFront,
     ) -> Result<App> {
-        self.ensure_ready().await?;
         let account = self.resolve_account(acting_account)?;
         App::open_with(
             &self.secrets.session_of(&account),

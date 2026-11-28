@@ -1353,9 +1353,7 @@ pub async fn execute(
             execute_fetch(env, acting_account, &url, Path::new(&directory)).await
         }
         ContentCall::Profile { target } => {
-            let app = env
-                .open_online(acting_account, Some(max_wait), true, front)
-                .await?;
+            let app = env.open_online(acting_account, Some(max_wait), true, front)?;
             let typed = target_or_own(&app, target.as_deref()).await?;
             let known = target::known_pk_of(&app, target.as_deref(), &typed)?;
             let profile = profile::read(
@@ -1377,9 +1375,7 @@ pub async fn execute(
             pictures,
             offset,
         } => {
-            let app = env
-                .open_online(acting_account, Some(max_wait), true, front)
-                .await?;
+            let app = env.open_online(acting_account, Some(max_wait), true, front)?;
             let typed = target_or_own(&app, target.as_deref()).await?;
             let known = target::known_pk_of(&app, target.as_deref(), &typed)?;
             let (fetched, read) = match tab {
@@ -1449,9 +1445,7 @@ pub async fn execute(
             replies,
             replies_of,
         } => {
-            let app = env
-                .open_online(acting_account, Some(max_wait), true, front)
-                .await?;
+            let app = env.open_online(acting_account, Some(max_wait), true, front)?;
             let (post, first) = posts::open_link(app.client(), &link).await?;
             check_canceled(&app)?;
             let first = first?;
@@ -1489,9 +1483,7 @@ pub async fn execute(
             Ok(answer::media_document(document, pics, true, true))
         }
         ContentCall::PostLikers { link } => {
-            let mut app = env
-                .open_online(acting_account, Some(max_wait), true, front)
-                .await?;
+            let mut app = env.open_online(acting_account, Some(max_wait), true, front)?;
             posts::refuse_short_day(app.client().pacer().accounts_left()?.into())?;
             let confirmation = super::confirmed_record(confirmed);
             mcp_acts::record(
@@ -1507,9 +1499,7 @@ pub async fn execute(
             Ok(answer::json_object(serde_json::to_value(&likers)?))
         }
         ContentCall::Pfp { target, save } => {
-            let app = env
-                .open_online(acting_account, Some(max_wait), true, front)
-                .await?;
+            let app = env.open_online(acting_account, Some(max_wait), true, front)?;
             let typed = target_or_own(&app, Some(&target)).await?;
             let known = target::known_pk_of(&app, Some(&target), &typed)?;
             let picture = profile::picture_named(app.client(), &typed, known).await?;
@@ -1540,9 +1530,7 @@ pub async fn execute(
             directory,
         } => {
             let videos = posts::Videos::resolve(quality.as_engine(), None)?;
-            let app = env
-                .open_online(acting_account, Some(max_wait), true, front)
-                .await?;
+            let app = env.open_online(acting_account, Some(max_wait), true, front)?;
             let (post, first) = posts::open_link(app.client(), &link).await?;
             check_canceled(&app)?;
             let _ = first?;
@@ -1576,9 +1564,7 @@ pub async fn execute(
             Ok(answer::json_object(document))
         }
         ContentCall::Stories { target, pictures } => {
-            let app = env
-                .open_online(acting_account, Some(max_wait), true, front)
-                .await?;
+            let app = env.open_online(acting_account, Some(max_wait), true, front)?;
             let typed = target_or_own(&app, target.as_deref()).await?;
             let known = target::known_pk_of(&app, target.as_deref(), &typed)?;
             let stories = stories::named(app.client(), &typed, known).await?;
@@ -1623,9 +1609,7 @@ pub async fn execute(
             directory,
         } => {
             let videos = media::Videos::resolve(quality.as_engine(), None)?;
-            let app = env
-                .open_online(acting_account, Some(max_wait), true, front)
-                .await?;
+            let app = env.open_online(acting_account, Some(max_wait), true, front)?;
             let typed = target_or_own(&app, target.as_deref()).await?;
             let known = target::known_pk_of(&app, target.as_deref(), &typed)?;
             let stories = stories::named(app.client(), &typed, known).await?;
@@ -1667,9 +1651,7 @@ pub async fn execute(
             highlight,
             pictures,
         } => {
-            let app = env
-                .open_online(acting_account, Some(max_wait), true, front)
-                .await?;
+            let app = env.open_online(acting_account, Some(max_wait), true, front)?;
             let typed = target_or_own(&app, target.as_deref()).await?;
             let known = target::known_pk_of(&app, target.as_deref(), &typed)?;
             let tray = match highlights::tray(app.client(), &typed, app.viewer().pk, known).await? {
@@ -1728,9 +1710,7 @@ pub async fn execute(
             numbers,
             directory,
         } => {
-            let app = env
-                .open_online(acting_account, Some(max_wait), true, front)
-                .await?;
+            let app = env.open_online(acting_account, Some(max_wait), true, front)?;
             let typed = target_or_own(&app, Some(&target)).await?;
             let known = target::known_pk_of(&app, Some(&target), &typed)?;
             let tray = match highlights::tray(app.client(), &typed, app.viewer().pk, known).await? {
