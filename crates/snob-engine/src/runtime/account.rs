@@ -354,6 +354,7 @@ pub fn signed_in_accounts(paths: &AppPaths) -> Vec<SignedInAccount> {
 
 /// Registers an account in the registry for integration tests without exposing
 /// raw `Registry::update` callbacks publicly.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn register_for_test(
     paths: &AppPaths,
@@ -371,6 +372,7 @@ pub fn register_for_test(
 }
 
 /// Clears the active account pointer in the registry for integration tests.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn clear_active_for_test(paths: &AppPaths) -> Result<(), RegistryError> {
     Registry::update(paths, |registry| {

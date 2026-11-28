@@ -127,6 +127,7 @@ impl Shared {
 
     /// The connection, for a test that moves a moment kept here by hand, as
     /// tests move the account database's ([`super::Store::conn`]).
+    #[cfg(any(test, feature = "fixtures"))]
     #[doc(hidden)]
     pub fn conn(&self) -> &Connection {
         &self.conn

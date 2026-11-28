@@ -12,6 +12,14 @@ repository.workspace = true
 # (`headless`, `update`), for the command line's `testing` feature, which is
 # what turns it on. Off by default: a release build has none of it.
 testing = ["snob-ig/testing"]
+# What other crates' tests seed and read the databases with, and the apps
+# and clients they build by hand (`fixtures`, every `*_for_test`): a cooldown
+# lifted, a run recorded, a client pointed at a mock server. Apart from
+# `testing` because the command line's unit tests reach for them in the
+# build that runs snob as it ships, with no seam; turned on only from the
+# `[dev-dependencies]` of the crates whose tests use them, so no build of a
+# front has any of it.
+fixtures = ["snob-ig/fixtures"]
 # Opening Instagram's export as the zip it is sent in (`import`); without it
 # the export is read from the folder it was extracted into. The command line's
 # `xlsx` turns it on, since `rust_xlsxwriter` already brings `zip` along.
@@ -108,6 +116,12 @@ zbus-secret-service-keyring-store.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+# A client pointed at a mock server, paying nothing, for the tests here.
+snob-ig = { workspace = true, features = ["fixtures"] }
+# This crate's own fixtures, for its integration tests (`tests/layout.rs`):
+# `cfg(test)` is not set in the library they link, and without this a run of
+# this crate's tests alone would not build them.
+snob-engine = { path = ".", features = ["fixtures"] }
 # The clock stopped and moved by hand, for the relay's timeouts; already a
 # dependency, as in snob-ig's tests.
 tokio = { workspace = true, features = ["test-util"] }

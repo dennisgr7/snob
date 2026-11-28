@@ -8,7 +8,7 @@
 //! write of the day. Only follow, unfollow, like and unlike (a reel's) are
 //! writes, and only acts recorded here are counted.
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 
 use super::{Store, StoreError, pk_from_sql, pk_to_sql};
 use snob_core::{EpochMs, Pk};
@@ -212,8 +212,11 @@ pub fn last_day(conn: &Connection, now: EpochMs) -> Result<Vec<Act>, StoreError>
 
 /// How many acts are stored, of any age; for the tests that check one was
 /// or was not written.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn count(conn: &Connection) -> Result<i64, StoreError> {
+    use rusqlite::OptionalExtension;
+
     Ok(conn
         .query_row("SELECT count(*) FROM mcp_acts", [], |row| row.get(0))
         .optional()?

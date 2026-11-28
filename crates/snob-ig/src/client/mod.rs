@@ -167,6 +167,7 @@ impl IgClient {
     /// **This is also what turns the waits off**, through [`IgClient::is_live`].
     /// Rebuilds rather than assigns: the redirect policies are decided from
     /// the base URL when the client is made.
+    #[cfg(any(test, feature = "fixtures"))]
     #[doc(hidden)]
     #[must_use]
     pub fn with_base_url(self, base: Url) -> Self {

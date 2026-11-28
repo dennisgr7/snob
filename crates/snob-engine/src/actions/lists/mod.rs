@@ -125,6 +125,7 @@ impl ListOutcome {
 
     /// A walked-or-stored outcome with every other field at its plainest: one
     /// request, epoch zero, account and capture 1.
+    #[cfg(any(test, feature = "fixtures"))]
     #[doc(hidden)]
     pub fn for_test(provenance: Provenance, reason: StopReason) -> Self {
         Self {

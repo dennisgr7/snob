@@ -56,6 +56,7 @@ pub struct Form {
 /// Queues a report of snob's JSON; [`enqueue_as`] queues one with its form.
 /// Runs inside the caller's transaction, with the mark the report makes
 /// stale. `destination` is what [`due`] filters on.
+#[cfg(any(test, feature = "fixtures"))]
 pub fn enqueue(
     conn: &Connection,
     run_id: &str,
@@ -339,7 +340,7 @@ pub struct Owed {
 }
 
 /// What is queued, for `snob watch status`. `destination` is the address the
-/// caller could post to, as [`enqueue`] recorded it; `None` can post nothing,
+/// caller could post to, as [`enqueue_as`] recorded it; `None` can post nothing,
 /// so nothing is owed to it. The age bound is not applied: `prune` expires a
 /// row past it, and filtering here would print 0 over rows still pending.
 pub fn owed(conn: &Connection, destination: Option<&str>) -> Result<Owed, StoreError> {
@@ -365,6 +366,7 @@ pub fn owed(conn: &Connection, destination: Option<&str>) -> Result<Owed, StoreE
 }
 
 /// The whole queue, whoever it belongs to. For tests; people are told [`owed`].
+#[cfg(any(test, feature = "fixtures"))]
 pub fn pending(conn: &Connection) -> Result<usize, StoreError> {
     let count: i64 = conn.query_row(
         "SELECT count(*) FROM watch_deliveries WHERE state = 'pending'",
@@ -375,6 +377,7 @@ pub fn pending(conn: &Connection) -> Result<usize, StoreError> {
 }
 
 /// The state of one report, for tests.
+#[cfg(any(test, feature = "fixtures"))]
 pub fn state(conn: &Connection, id: i64) -> Result<Option<String>, StoreError> {
     Ok(conn
         .query_row(

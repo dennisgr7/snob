@@ -437,6 +437,7 @@ impl Pacer {
 
     /// Grants everything and counts nothing. **Tests only**: against
     /// Instagram it would skip rate control entirely.
+    #[cfg(any(test, feature = "fixtures"))]
     #[doc(hidden)]
     pub fn unlimited() -> Self {
         Self::new(Arc::new(snob_core::budget::UnlimitedRateBudget))

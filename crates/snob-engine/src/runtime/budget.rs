@@ -1,10 +1,13 @@
 //! Safe rate-budget and cooldown inspection facades without exposing `Store`
 //! or `rusqlite`.
 
+#[cfg(any(test, feature = "fixtures"))]
 use std::sync::Arc;
+#[cfg(any(test, feature = "fixtures"))]
 use std::time::Duration;
 
 use anyhow::Result;
+#[cfg(any(test, feature = "fixtures"))]
 use snob_core::budget::RateBudget;
 use snob_core::{Epoch, EpochMs, Pk};
 
@@ -40,6 +43,7 @@ pub fn paused_until(paths: &AppPaths, pk: Pk) -> Option<Epoch> {
 
 /// Opens a persistent [`RateBudget`] for `account`, initializing the database
 /// schema if needed, for integration tests outside `snob-engine`.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn rate_budget_for_test(account: &AccountPaths) -> Result<Arc<dyn RateBudget>> {
     let _schema = crate::store::db::Store::open(account)?;
@@ -49,6 +53,7 @@ pub fn rate_budget_for_test(account: &AccountPaths) -> Result<Arc<dyn RateBudget
 }
 
 /// Starts a rate-limit cooldown on `account` for tests without exposing `Store`.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn start_cooldown_for_test(
     account: &AccountPaths,
@@ -62,6 +67,7 @@ pub fn start_cooldown_for_test(
 }
 
 /// Returns the active cooldown timestamp (if any) stored for `account` for tests.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn cooldown_for_test(account: &AccountPaths) -> Result<Option<EpochMs>> {
     let Some(_) = crate::store::db::Store::read_existing(account)? else {
@@ -72,6 +78,7 @@ pub fn cooldown_for_test(account: &AccountPaths) -> Result<Option<EpochMs>> {
 }
 
 /// Seeds a deterministic session cooldown row for tests and visual baselines.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn seed_session_cooldown_for_test(
     account: &AccountPaths,
@@ -90,6 +97,7 @@ pub fn seed_session_cooldown_for_test(
 }
 
 /// Clears the session cooldown row for tests and visual baselines.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn clear_session_cooldown_for_test(account: &AccountPaths) -> Result<()> {
     let store = crate::store::db::Store::open(account)?;
@@ -100,6 +108,7 @@ pub fn clear_session_cooldown_for_test(account: &AccountPaths) -> Result<()> {
 }
 
 /// Reads the current sitting row for `account` without exposing `Store`.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn sitting_for_test(account: &AccountPaths) -> Result<Option<snob_core::budget::Sitting>> {
     let store = crate::store::db::Store::open(account)?;

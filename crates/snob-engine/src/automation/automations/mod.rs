@@ -254,6 +254,7 @@ fn run_now_line(id: &str, globals: &[OsString]) -> Vec<OsString> {
 }
 
 /// Records the start of an automation run in `shared.db` for tests.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn record_automation_run_for_test(
     paths: &AppPaths,
@@ -265,6 +266,7 @@ pub fn record_automation_run_for_test(
 }
 
 /// Finishes an automation run in `shared.db` for tests.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn finish_automation_run_for_test(
     paths: &AppPaths,
@@ -281,6 +283,7 @@ pub fn finish_automation_run_for_test(
 }
 
 /// Writes a heartbeat for a running automation in `shared.db` for tests.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn beat_automation_run_for_test(paths: &AppPaths, id: i64, at: Epoch) -> Result<()> {
     let shared = Shared::open(paths)?;

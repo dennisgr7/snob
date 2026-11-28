@@ -105,6 +105,10 @@ url.workspace = true
 base64.workspace = true
 
 [dev-dependencies]
+# What the tests seed and read the databases with, and the apps and clients
+# they build by hand (`snob_engine::fixtures`, the `*_for_test`): in the
+# tests' builds alone.
+snob-engine = { workspace = true, features = ["fixtures"] }
 # The sockets the tests stand in for an owner and a page with
 # (`tests/headless.rs`, `tests/sandbox.rs`); already compiled in through the
 # engine.

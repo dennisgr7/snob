@@ -7,6 +7,7 @@ pub use crate::store::layout::{
 
 /// Test-only database fixture helpers for integration tests (`tests/layout.rs`)
 /// so `store::db` and `rusqlite` stay private to `snob-engine`.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub mod testing {
     use std::path::Path;

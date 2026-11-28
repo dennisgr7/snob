@@ -78,6 +78,9 @@ raw-window-handle = { version = "0.6", optional = true, default-features = false
 
 [dev-dependencies]
 tempfile = "3"
+# What the tests and the harness seed the databases with (a cooldown, a
+# scan's moment, an automation's runs): in their builds alone.
+snob-engine = { path = "../../crates/snob-engine", features = ["fixtures"] }
 # The fake Instagram the backend is driven against (`tests/engine.rs`), and
 # the one the harness serves to the app it drives.
 snob-fake-ig = { path = "../../testing/fake-ig" }

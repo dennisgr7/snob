@@ -597,6 +597,7 @@ fn changes_before(store: &Store, target: Pk, now: (Read, Read)) -> Result<Option
 }
 
 /// Shifts snapshot timestamps backward by `seconds` for integration tests.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn shift_snapshot_times_for_test(
     account: &AccountPaths,
@@ -617,6 +618,7 @@ pub fn shift_snapshot_times_for_test(
 
 /// Rewrites the newest complete capture of `owner`'s `kind` by mapping each
 /// member row and storing a fresh complete capture without exposing `Store`.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn rewrite_latest_snapshot_for_test(
     account: &AccountPaths,

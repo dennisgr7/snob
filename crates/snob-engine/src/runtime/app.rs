@@ -316,6 +316,7 @@ impl App {
     }
 
     /// An app wired by hand, so the engine can be driven against a mock server.
+    #[cfg(any(test, feature = "fixtures"))]
     pub(crate) fn for_test(client: IgClient, db: Store, viewer: Viewer) -> Self {
         let Front {
             progress,
@@ -341,12 +342,14 @@ impl App {
     }
 
     /// An in-memory app wired by hand for integration tests outside `snob-engine`.
+    #[cfg(any(test, feature = "fixtures"))]
     #[doc(hidden)]
     pub fn for_test_in_memory(client: IgClient, viewer: Viewer) -> Result<Self> {
         Ok(Self::for_test(client, Store::in_memory()?, viewer))
     }
 
     /// An app wired by hand against a SQLite file at `db_path` for integration tests.
+    #[cfg(any(test, feature = "fixtures"))]
     #[doc(hidden)]
     pub fn for_test_at(
         client: IgClient,
@@ -357,6 +360,7 @@ impl App {
     }
 
     /// An app wired by hand against `account`'s database for integration tests.
+    #[cfg(any(test, feature = "fixtures"))]
     #[doc(hidden)]
     pub fn for_test_account(
         client: IgClient,
@@ -367,6 +371,7 @@ impl App {
     }
 
     /// Seeds a user row in an in-memory test app's database.
+    #[cfg(any(test, feature = "fixtures"))]
     #[doc(hidden)]
     pub fn seed_user_for_test(&self, user: &snob_core::model::User) -> Result<()> {
         crate::store::db::users::upsert(self.db.conn(), user)?;
@@ -374,6 +379,7 @@ impl App {
     }
 
     /// Seeds an account row in an in-memory test app's database.
+    #[cfg(any(test, feature = "fixtures"))]
     #[doc(hidden)]
     pub fn seed_account_for_test(&self, pk: Pk, is_self: bool) -> Result<()> {
         crate::store::db::accounts::upsert(self.db.conn(), pk, is_self)?;
@@ -381,6 +387,7 @@ impl App {
     }
 
     /// Seeds counter poll values in an in-memory test app's database.
+    #[cfg(any(test, feature = "fixtures"))]
     #[doc(hidden)]
     pub fn seed_poll_for_test(
         &self,

@@ -3143,6 +3143,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "snob-core",
+ "snob-engine",
  "snob-fake-ig",
  "snob-ig",
  "tempfile",

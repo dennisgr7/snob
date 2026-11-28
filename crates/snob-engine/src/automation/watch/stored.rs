@@ -16,6 +16,7 @@ pub fn from_store(app: &App, typed: Option<&str>) -> Result<WatchReport> {
 }
 
 /// Reads the report and records having made it, the way a tick does.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub fn record_from_store(app: &mut App, typed: Option<&str>) -> Result<WatchReport> {
     let (pk, compared) = look(app, typed)?;

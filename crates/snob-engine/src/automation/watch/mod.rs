@@ -38,6 +38,7 @@ use crate::runtime::exit::ExitCode;
 
 use stored::compare;
 pub use stored::from_store;
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub use stored::record_from_store;
 #[cfg(test)]
@@ -451,6 +452,7 @@ pub fn commit(
 impl TickReport {
     /// A report that never ran, for a test that only cares what it looks like,
     /// read as the account it reports on.
+    #[cfg(any(test, feature = "fixtures"))]
     #[doc(hidden)]
     pub fn for_test(report: WatchReport, requests: u32, at: Epoch) -> Self {
         Self {

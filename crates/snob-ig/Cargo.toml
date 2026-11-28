@@ -14,6 +14,11 @@ repository.workspace = true
 # feature rather than a hidden flag, is in `client::point_every_client_at`.
 [features]
 testing = []
+# What other crates' tests build their clients with: one pointed at a mock
+# server (`IgClient::with_base_url`, which also turns the waits off) and a
+# pacer that charges nothing (`Pacer::unlimited`). Turned on only from tests,
+# through the engine's own `fixtures`; a release build has neither.
+fixtures = []
 
 [dependencies]
 snob-core.workspace = true

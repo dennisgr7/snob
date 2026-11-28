@@ -18,11 +18,14 @@
 //!   history, import, and follow/unfollow/like writes;
 //! - [`reels`]: the desktop app's isolated Reels feed, play reports and saves;
 //! - [`automation`]: the monitor (`watch`), canvas automations, and jobs;
-//! - `sandbox` (`testing` feature): test isolation under one root directory.
+//! - `sandbox` (`testing` feature): test isolation under one root directory;
+//! - `fixtures` (`fixtures` feature): what other crates' tests seed and read
+//!   the databases with.
 
 pub mod actions;
 pub mod automation;
 pub mod browser;
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub mod fixtures;
 pub mod platform;
