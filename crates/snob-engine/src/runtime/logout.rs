@@ -13,9 +13,12 @@ use crate::store::paths::{AccountPaths, AppPaths};
 use crate::store::registry::Registry;
 use crate::store::secrets::{SecretStore, SecretsError};
 use snob_core::Pk;
+use snob_core::model::printable;
 
 use crate::automation::jobs::Stopping;
 use crate::browser::owner;
+use crate::runtime::account::Unresolved;
+use crate::runtime::exit::{ExitCode, ExitError};
 
 /// Which accounts a sign-out is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +32,9 @@ pub struct Who {
 impl Who {
     /// `account` alone, or with `all` or no account every one found: a
     /// registry that is gone must not leave the sessions behind while the
-    /// profiles are swept.
+    /// profiles are swept. **Never for an account that was named**: that is
+    /// [`Who::named`]'s, which a name that is nobody's never turns into
+    /// everybody.
     pub fn of(paths: &AppPaths, account: Option<Pk>, all: bool) -> Self {
         let everyone = Registry::known_accounts(paths);
         let all = all || account.is_none();
@@ -41,10 +46,42 @@ impl Who {
         Self { leaving, sweep }
     }
 
+    /// The one account `pk` is.
+    pub fn one(paths: &AppPaths, pk: Pk) -> Self {
+        Self::of(paths, Some(pk), false)
+    }
+
+    /// The account `name` names (`--account`, `SNOB_ACCOUNT`, an agent's
+    /// call), by username or pk, **or a refusal**, `no_such_account`, with
+    /// nothing signed out: with no account registered here a name is still
+    /// nobody's, never every account found on disk.
+    pub fn named(paths: &AppPaths, name: &str) -> anyhow::Result<Self> {
+        let registry = Registry::load(paths)?;
+        match crate::runtime::account::named(name, &registry) {
+            Ok(viewer) => Ok(Self::one(paths, viewer.pk)),
+            Err(Unresolved::Unknown(_) | Unresolved::NoAccount) => Err(nobody_named(name)),
+            Err(other) => Err(other.into_error()),
+        }
+    }
+
     /// The accounts whose jobs are stopped first ([`crate::automation::jobs::stop_every_job`]).
     pub fn accounts(&self, paths: &AppPaths) -> Vec<AccountPaths> {
         self.leaving.iter().map(|pk| paths.account(*pk)).collect()
     }
+}
+
+/// The refusal of a sign-out of `name`, which is no account signed in here.
+fn nobody_named(name: &str) -> anyhow::Error {
+    ExitError::new(
+        ExitCode::Error,
+        format!(
+            "no account {} is signed in here, so nothing was signed out",
+            printable(name.trim())
+        ),
+    )
+    .with_reason("no_such_account")
+    .with_hint("see \"snob account list\"")
+    .into()
 }
 
 /// What a sign-out removed, and what refused to go.

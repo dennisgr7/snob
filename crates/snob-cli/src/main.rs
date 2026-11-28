@@ -553,8 +553,20 @@ async fn dispatch(
         }
         Command::Status(args) => commands::status::run(args, &store, paths, resolved()?, sandboxed),
         Command::Logout(args) => {
-            let account = if args.all { None } else { resolved()? };
-            boxed(|| commands::logout::run(args, store, paths, account)).await
+            let given =
+                snob_engine::runtime::account::given(cli.account.as_deref(), env.as_deref());
+            let who = match given {
+                _ if args.all => snob_engine::runtime::logout::Who::of(paths, None, true),
+                // A name signs out the account it names or nobody, whatever
+                // the registry holds.
+                Some(name) => snob_engine::runtime::logout::Who::named(paths, name)?,
+                None => snob_engine::runtime::logout::Who::of(
+                    paths,
+                    resolved()?.map(|account| account.pk()),
+                    false,
+                ),
+            };
+            boxed(|| commands::logout::run(args, store, paths, who)).await
         }
         Command::Purge(args) => match cli.account.as_deref() {
             Some(name) => {

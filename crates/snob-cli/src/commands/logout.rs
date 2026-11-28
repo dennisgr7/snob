@@ -8,25 +8,24 @@
 use anyhow::Result;
 use snob_engine::runtime::exit::ExitCode;
 use snob_engine::runtime::logout::{self, Left, Who};
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
+use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
 
 use crate::cli::LogoutArgs;
 use crate::ui;
 
-/// Deletes the session and the browser profile of `account`, the account
-/// resolved for this run, or of every account with `--all` or with none
-/// resolved.
+/// Deletes the session and the browser profile of the accounts `who` names:
+/// the one named or resolved for this run, or every account with `--all` or
+/// with none resolved.
 pub async fn run(
     args: LogoutArgs,
     secrets: SecretStore,
     paths: &AppPaths,
-    account: Option<AccountPaths>,
+    who: Who,
 ) -> Result<ExitCode> {
     // The profile always goes, whatever the flag says: it holds the live
     // session (`snob_engine::actions::logout`).
     let _ = args.purge_profile;
-    let who = Who::of(paths, account.map(|account| account.pk()), args.all);
     let stopping = crate::jobs::dispatch::stop_before_leaving(who.accounts(paths)).await?;
     let Left {
         had_session,

@@ -509,6 +509,7 @@ pub fn refused_ahead(
         }
         ToolAction::Lists(call) => lists::refused_ahead(call, &prepared.plan, env, acting_account),
         ToolAction::Content(call) => content::refused_ahead(call, env, acting_account),
+        ToolAction::Accounts(call) => accounts::refused_ahead(call, env, acting_account),
         _ => return None,
     };
     match outcome {

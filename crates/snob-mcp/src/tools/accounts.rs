@@ -874,27 +874,50 @@ fn run_account_use(env: &ServerEnv, target: &str) -> Result<Answer> {
     Ok(answer::text_result(&text))
 }
 
-/// Signs `target` out only when it is the account the call acts as: the one
+/// What can be refused of a call before the person is asked, sending
+/// nothing: a sign-out this server could not act on, yes or not.
+pub fn refused_ahead(
+    call: &AccountCall,
+    env: &ServerEnv,
+    acting_account: Option<&str>,
+) -> Result<Option<Answer>> {
+    match call {
+        AccountCall::Logout { target } => {
+            leaving(env, target, acting_account)?;
+            Ok(None)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The account `target` names, when it is the one the call acts as: the one
 /// it named (`--any-account`), the server's own, else the active one. **A
-/// server signs out no account it does not act as**, a yes or not.
+/// server signs out no account it does not act as**, a yes or not, and **a
+/// name that is no account's signs out nobody** (`Who::named`).
+fn leaving(env: &ServerEnv, target: &str, acting_account: Option<&str>) -> Result<Who> {
+    let who = Who::named(&env.paths, target)?;
+    let registry = Registry::load(&env.paths)?;
+    let acting = resolve_if_any(acting_account, None, &registry)?.map(|viewer| viewer.pk);
+    if acting.is_none() || who.leaving != acting.into_iter().collect::<Vec<_>>() {
+        return Err(ExitError::new(
+            ExitCode::Error,
+            "This server acts as another account than the one it was asked to sign out. \
+             Nothing was signed out.",
+        )
+        .with_reason("not_this_account")
+        .into());
+    }
+    Ok(who)
+}
+
+/// Signs `target` out, checked again as [`refused_ahead`] checked it before
+/// the person was asked.
 async fn run_logout_one(
     env: &ServerEnv,
     target: &str,
     acting_account: Option<&str>,
 ) -> Result<Answer> {
-    let registry = Registry::load(&env.paths)?;
-    let named = account::named(target, &registry).ok().map(|named| named.pk);
-    let acting = resolve_if_any(acting_account, None, &registry)?.map(|viewer| viewer.pk);
-    if named.is_none() || named != acting {
-        return Err(ExitError::new(
-            ExitCode::Error,
-            "This server acts as another account than the one it was asked to sign out, or \
-             the account is not one signed in here. Nothing was signed out.",
-        )
-        .with_reason("not_this_account")
-        .into());
-    }
-    let who = Who::of(&env.paths, named, false);
+    let who = leaving(env, target, acting_account)?;
     run_logout_who(env, &who).await
 }
 

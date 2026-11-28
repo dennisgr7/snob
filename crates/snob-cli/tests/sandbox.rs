@@ -4726,6 +4726,52 @@ async fn a_logout_with_no_account_resolved_takes_every_session() {
     assert!(!paths.browser_profile().exists());
 }
 
+/// A logout that names an account signs out that one or nobody: with no list
+/// of accounts to find the name in, it is nobody's, and every account found
+/// on disk keeps its session and its browser profile, typed or asked by an
+/// agent.
+#[tokio::test]
+async fn a_logout_naming_an_account_never_takes_every_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = two_accounts(tmp.path()).await;
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
+    std::fs::remove_file(paths.registry_file()).unwrap();
+    let all_kept = || {
+        [PK, OTHER]
+            .iter()
+            .all(|pk| paths.account(*pk).session_file().exists())
+            && paths.browser_profile().exists()
+    };
+
+    for out in [
+        snob(tmp.path(), None, &["--account", "me", "logout"]),
+        snob_with(tmp.path(), None, &[("SNOB_ACCOUNT", "43")], &["logout"]),
+    ] {
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert!(
+            stderr(&out).contains("nothing was signed out"),
+            "{}",
+            stderr(&out)
+        );
+        assert!(all_kept());
+    }
+
+    #[cfg(feature = "mcp")]
+    {
+        let mut client = McpClient::start(tmp.path(), &instagram, &["--any-account"]).await;
+        let refused = client
+            .call("snob_logout", serde_json::json!({ "account": "me" }))
+            .await;
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"], "no_such_account",
+            "asked nothing: {refused}"
+        );
+        assert!(all_kept());
+    }
+    let _ = instagram;
+}
+
 /// With several accounts and none active there is none to log in again as,
 /// so a login adds the one it is and makes it active.
 #[tokio::test]
@@ -8114,8 +8160,22 @@ async fn an_agent_signs_an_account_out_only_after_a_yes_that_names_it() {
         );
     }
 
-    let asking = client
+    // A server told nothing acts as the active account, `other`, and signs
+    // out no other, a yes or not: which account it may sign out is which it
+    // may act as. **Refused before anybody is asked**, since no yes could
+    // let it run.
+    let not_its_own = client
         .call("snob_logout", serde_json::json!({ "account": "me" }))
+        .await;
+    assert_eq!(not_its_own["isError"], true, "{not_its_own}");
+    assert_eq!(
+        not_its_own["structuredContent"]["error"]["code"], "not_this_account",
+        "{not_its_own}"
+    );
+    assert!(me.session_file().exists() && other.session_file().exists());
+
+    let asking = client
+        .call("snob_logout", serde_json::json!({ "account": "other" }))
         .await;
     let asked = &asking["structuredContent"];
     assert_eq!(asked["status"], "confirmation_required", "{asking}");
@@ -8123,7 +8183,7 @@ async fn an_agent_signs_an_account_out_only_after_a_yes_that_names_it() {
         asked["question"]
             .as_str()
             .unwrap()
-            .starts_with("Sign the account me out of snob"),
+            .starts_with("Sign the account other out of snob"),
         "{asking}"
     );
     assert!(me.session_file().exists() && other.session_file().exists());
@@ -8133,28 +8193,12 @@ async fn an_agent_signs_an_account_out_only_after_a_yes_that_names_it() {
     let another = client
         .call(
             "snob_logout",
-            serde_json::json!({ "account": "other", "confirmation": asked["confirmation"] }),
-        )
-        .await;
-    assert_eq!(
-        another["structuredContent"]["status"], "confirmation_required",
-        "{another}"
-    );
-    assert!(me.session_file().exists() && other.session_file().exists());
-
-    // A server told nothing acts as the active account, `other`, and signs
-    // out no other, a yes or not: which account it may sign out is which it
-    // may act as.
-    let not_its_own = client
-        .call(
-            "snob_logout",
             serde_json::json!({ "account": "me", "confirmation": asked["confirmation"] }),
         )
         .await;
-    assert_eq!(not_its_own["isError"], true, "{not_its_own}");
     assert_eq!(
-        not_its_own["structuredContent"]["error"]["code"], "not_this_account",
-        "{not_its_own}"
+        another["structuredContent"]["error"]["code"], "not_this_account",
+        "{another}"
     );
     assert!(me.session_file().exists() && other.session_file().exists());
 
@@ -8166,6 +8210,17 @@ async fn an_agent_signs_an_account_out_only_after_a_yes_that_names_it() {
         .await;
     let asked = &asking["structuredContent"];
     assert_eq!(asked["status"], "confirmation_required", "{asking}");
+    let swapped = client
+        .call(
+            "snob_logout",
+            serde_json::json!({ "account": "other", "confirmation": asked["confirmation"] }),
+        )
+        .await;
+    assert_eq!(
+        swapped["structuredContent"]["previous"], "not_for_this_call",
+        "{swapped}"
+    );
+    assert!(me.session_file().exists() && other.session_file().exists());
     let done = client
         .call(
             "snob_logout",

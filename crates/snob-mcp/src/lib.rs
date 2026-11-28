@@ -617,7 +617,8 @@ impl ServerHandler for Server {
             .clone()
             .or_else(|| self.pinned.as_deref().map(str::to_string));
         if plan.ask.is_some()
-            && plan.spends != tools::Spends::Nothing
+            && (plan.spends != tools::Spends::Nothing
+                || matches!(action, tools::ToolAction::Accounts(_)))
             && let Some(refused) =
                 self.refused_ahead(&action, &plan, acting.as_deref(), &request.name)
         {
