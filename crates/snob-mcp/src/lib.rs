@@ -665,7 +665,9 @@ impl ServerHandler for Server {
         if canceled || self.closing.is_canceled() {
             return Ok(refusal("canceled", "the call was canceled before it started").into());
         }
-        let _running = self.in_flight.enter();
+        // Held by the handler, or handed to an inline call's work, which
+        // outlives the handler: one count a call.
+        let running = self.in_flight.enter();
 
         // What the call records before its first request: the client as it
         // named itself, on this request or at the handshake.
@@ -809,7 +811,7 @@ impl ServerHandler for Server {
                 // Held by the work itself, so the server leaving waits for it
                 // even once the SDK has dropped this call's handler, and no
                 // other call takes its permits while it still runs.
-                let still_running = (self.in_flight.enter(), permits);
+                let still_running = (running, permits);
                 let env = Arc::clone(&self.env);
                 let acting_owned = acting.clone();
                 let pinned_owned = self.pinned.clone();
