@@ -44,15 +44,42 @@ fn sources(dir: &Path) -> Vec<String> {
     read
 }
 
-/// Whether `source` names `path` whole: `api::content::Profile` is not
-/// named by `api::content::ProfilePage`.
+/// Whether `source`'s code names `path` whole: `api::content::Profile` is
+/// not named by `api::content::ProfilePage` nor by `xapi::content::Profile`,
+/// and a comment or the tests at the bottom of a file name nothing.
 fn names(source: &str, path: &str) -> bool {
-    source.match_indices(path).any(|(at, _)| {
-        !source[at + path.len()..]
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    let code = code_of(source);
+    let part_of_a_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    code.match_indices(path).any(|(at, _)| {
+        !code[..at].chars().next_back().is_some_and(part_of_a_name)
+            && !code[at + path.len()..]
+                .chars()
+                .next()
+                .is_some_and(part_of_a_name)
     })
+}
+
+/// `source` without its line comments and without its `#[cfg(test)]`
+/// module, which this codebase keeps at the bottom of a file.
+fn code_of(source: &str) -> String {
+    let mut code = String::new();
+    let mut lines = source.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.trim() == "#[cfg(test)]"
+            && lines
+                .peek()
+                .is_some_and(|next| next.trim_start().starts_with("mod tests"))
+        {
+            break;
+        }
+        let line = match line.find("//") {
+            Some(at) => &line[..at],
+            None => line,
+        };
+        code.push_str(line);
+        code.push('\n');
+    }
+    code
 }
 
 fn offers(entry: &Entry) -> [(&'static str, Offer); 3] {
@@ -128,5 +155,21 @@ fn a_path_is_named_only_whole() {
     assert!(names(
         "crate::case::run::<api::content::Profile>(request, None)",
         "api::content::Profile"
+    ));
+    assert!(!names("xapi::content::Profile", "api::content::Profile"));
+}
+
+#[test]
+fn a_comment_or_a_test_names_no_use_case() {
+    let path = "api::content::Profile";
+    assert!(!names("// engine.run::<api::content::Profile>", path));
+    assert!(!names("/// calls api::content::Profile", path));
+    assert!(!names(
+        "fn f() {}\n#[cfg(test)]\nmod tests {\n\tuse api::content::Profile;\n}\n",
+        path
+    ));
+    assert!(names(
+        "engine.run::<api::content::Profile>(call, request); // a profile",
+        path
     ));
 }

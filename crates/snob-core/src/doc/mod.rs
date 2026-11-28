@@ -58,10 +58,17 @@ pub enum Carry {
 
 /// `value` as JSON, every object rebuilt with its keys sorted, so a build
 /// whose `serde_json` keeps insertion order prints the same bytes. A value
-/// serde cannot write (a map with keys that are not strings or numbers) is
-/// `null`: no document holds one.
+/// serde cannot write (a map with keys that are not strings or numbers) is a
+/// bug of the document's: it fails its test in a debug build, and is `null`
+/// in a release one, which never panics on a document.
 pub fn json<T: serde::Serialize + ?Sized>(value: &T) -> serde_json::Value {
-    sorted(serde_json::to_value(value).unwrap_or(serde_json::Value::Null))
+    match serde_json::to_value(value) {
+        Ok(value) => sorted(value),
+        Err(error) => {
+            debug_assert!(false, "a document does not serialize: {error}");
+            serde_json::Value::Null
+        }
+    }
 }
 
 fn sorted(value: serde_json::Value) -> serde_json::Value {

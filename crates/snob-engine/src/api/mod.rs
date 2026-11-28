@@ -24,6 +24,8 @@ pub use crate::engine::{Engine, WhenHeld, Who};
 pub use crate::runtime::exit::Failure;
 pub use crate::runtime::facts::Viewer;
 pub use crate::runtime::host::{Ask, Front, Notices, Progress, stderr_notices};
+/// What [`Before::check`] read: the session, and the budget's state.
+pub use crate::runtime::mcp_acts::Ahead as Checked;
 pub use crate::runtime::mcp_acts::{Via, WaitKind};
 pub use cx::Cx;
 pub use entries::{Entry, entries};
@@ -37,8 +39,9 @@ pub trait UseCase: 'static {
     /// secret.
     type Request: Clone + std::fmt::Debug + serde::Serialize + Send + Sync + 'static;
     /// What `run` answers: a document, or an engine value that carries more
-    /// and builds its document in `to_json`.
-    type Out: Document;
+    /// and builds its document in `to_json`. `Send`: a host hands the answer
+    /// back across threads.
+    type Out: Document + Send;
 
     /// What an agent's act is recorded as (the verb, and the target as
     /// typed): by default the spec's name and no target.
@@ -248,12 +251,7 @@ impl Before<'_> {
     /// nothing: the session, nothing else of the account's using it, the
     /// cooldown (`doing` says what is not done in one), the day's cap on an
     /// agent's writes when `cap` is given, and the engine's `max_wait`.
-    pub fn check(
-        &self,
-        wait: WaitKind,
-        cap: Option<u32>,
-        doing: &str,
-    ) -> Result<crate::runtime::mcp_acts::Ahead, Failure> {
+    pub fn check(&self, wait: WaitKind, cap: Option<u32>, doing: &str) -> Result<Checked, Failure> {
         let viewer = self
             .viewer
             .ok_or_else(crate::runtime::sentences::no_session)?;
@@ -273,4 +271,20 @@ impl Before<'_> {
             |_| Ok(()),
         )?)
     }
+}
+
+// What a host moves across threads: the MCP server runs a call on a blocking
+// thread (`spawn_blocking`, then `Handle::block_on`) and the app on a runtime
+// of its own, each handed the engine and the call and answered the result.
+const _: () = {
+    const fn send<T: Send>() {}
+    send::<Engine>();
+    send::<Call>();
+    send::<Failure>();
+};
+
+#[allow(dead_code)]
+fn an_answer_is_send<U: UseCase>() {
+    fn send<T: Send>() {}
+    send::<Result<U::Out, Failure>>();
 }

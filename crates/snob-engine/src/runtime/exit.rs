@@ -195,6 +195,11 @@ impl std::error::Error for ExitError {}
 
 /// A failed action as every front reads it: its document (the outcome, the
 /// reason, what a person reads) and the error chain it was read from.
+///
+/// **Not a `std::error::Error`, on purpose**: anyhow would wrap it whole, and
+/// [`exit_code_for`] would no longer find the [`ExitError`] inside. A front
+/// whose function answers `anyhow::Result` hands it back with
+/// `.map_err(Failure::into_error)?`, which keeps the chain as it was.
 pub struct Failure {
     /// Boxed: a failure travels in every `Result` of the door.
     pub doc: Box<ErrorDoc>,
