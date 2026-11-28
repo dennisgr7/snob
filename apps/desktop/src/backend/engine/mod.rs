@@ -157,6 +157,68 @@ impl Engine {
     }
 }
 
+/// Where the engine's notices for the person go in the app, which has no
+/// standard error: its log, at the level they are said at.
+struct ToTheLog;
+
+impl host::Notices for ToTheLog {
+    fn info(&self, line: &str) {
+        tracing::info!(notice = line, "the engine said");
+    }
+
+    fn warn(&self, line: &str) {
+        tracing::warn!(notice = line, "the engine warned");
+    }
+}
+
+/// What the engine is told once, before anything reads who is signed in, as
+/// the command line's start does: its notices go to the log, the
+/// single-account layout moves under its account, and every client from
+/// now on sends from the browsers, so a walk is priced as it will be sent
+/// (`a_client_would_use_a_page`) before any client is built. **The move
+/// runs on the runtime, never the window's thread**, which waits for it
+/// before there is a window.
+pub fn start(runtime: &Runtime, paths: &AppPaths, secrets: &SecretStore) {
+    host::tell_notices_to(Arc::new(ToTheLog));
+    let (paths, secrets) = (paths.clone(), secrets.clone());
+    let started = runtime.run(move || async move {
+        settle_the_layout(&paths, &secrets).await;
+        snob_engine::browser::owner::ensure(&paths);
+    });
+    if started.blocking_recv().is_err() {
+        tracing::warn!("the engine's start did not answer");
+    }
+}
+
+/// Moves the single-account layout under its account, once, saying in the
+/// log what the person would be told at a terminal.
+async fn settle_the_layout(paths: &AppPaths, secrets: &SecretStore) {
+    if !snob_engine::runtime::layout::pending(paths) {
+        return;
+    }
+    // No browser of an older layout's owner still writes into it.
+    snob_engine::browser::owner::quit(paths).await;
+    match snob_engine::runtime::layout::settle(paths, secrets) {
+        Ok(settled) => {
+            if settled.parked.is_some() {
+                tracing::warn!(
+                    "a database from before several accounts could be signed in was set \
+                     aside, because its account already had one"
+                );
+            }
+            if settled.unreadable.is_some() {
+                tracing::warn!(
+                    "the session stored before several accounts could be signed in did \
+                     not read, so it was set aside and nobody is signed in"
+                );
+            }
+        }
+        Err(e) => {
+            log::failed(&anyhow::Error::new(e).context("the old layout was not moved"));
+        }
+    }
+}
+
 /// Every account signed in here, the one in use first, and which that is.
 /// **From the list of accounts and each one's `signed-in` list**: no keyring
 /// is read and nothing is sent, so this is what a start can afford.

@@ -139,6 +139,69 @@ fn a_new_computer_has_nobody_and_a_pasted_id_signs_its_account_in() {
     assert_eq!(loaded.accounts, [account]);
 }
 
+/// A computer a snob from before several accounts signed in on: one session
+/// and one database in the data directory, and no list of accounts. The
+/// app's start moves them under the account, as the command line's does,
+/// before anything reads who is signed in.
+#[test]
+fn the_single_account_layout_is_moved_at_the_start_and_its_account_is_signed_in() {
+    use snob_core::session::{Session, SessionOrigin};
+
+    let Some((_root, sandbox, engine)) = backend() else {
+        return;
+    };
+    let paths = &sandbox.paths;
+    let me = paths.account(Pk::new(world::ME));
+    let secrets = sandbox.secrets();
+    let session = Session::from_sessionid(
+        &session_id(world::ME, "older"),
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        SessionOrigin::Paste,
+    )
+    .unwrap();
+    // Written as the account's own and moved where the old layout kept it:
+    // the two files are one format.
+    secrets.session_of(&me).save(&session).unwrap();
+    std::fs::rename(me.session_file(), paths.data_dir().join("session.json")).unwrap();
+    std::fs::remove_dir_all(me.dir()).unwrap();
+    assert!(snob_engine::runtime::layout::pending(paths));
+
+    snob_desktop::backend::engine::start(&Runtime::start().unwrap(), paths, &secrets);
+
+    assert!(!snob_engine::runtime::layout::pending(paths));
+    let loaded = engine.load().blocking_recv().unwrap();
+    assert!(
+        matches!(&loaded.found, Found::SignedIn(named) if named.pk == Pk::new(world::ME)),
+        "{:?}",
+        loaded.found
+    );
+}
+
+/// The engine's notices for the person (a warning a walk gives, say) are
+/// written in the app's log once it has started, where a diagnostic report
+/// finds them: the app has no standard error to write them to.
+#[test]
+fn what_the_engine_warns_of_is_in_the_apps_log() {
+    let Some((_root, sandbox, _engine)) = backend() else {
+        return;
+    };
+    snob_desktop::backend::engine::start(
+        &Runtime::start().unwrap(),
+        &sandbox.paths,
+        &sandbox.secrets(),
+    );
+    snob_engine::runtime::host::warn("a warning told in a test, Qx7");
+
+    let (_, _, files) = logged();
+    assert!(
+        files
+            .recent(1000)
+            .iter()
+            .any(|line| line.contains("a warning told in a test, Qx7")),
+        "the warning is in no line of the log"
+    );
+}
+
 #[test]
 fn a_session_instagram_rejects_is_a_failure_with_a_code_the_log_holds() {
     let Some((_root, _sandbox, engine)) = backend() else {

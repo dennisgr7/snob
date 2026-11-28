@@ -2,7 +2,8 @@
 //! in process.
 //!
 //! What `main` does is the order things start in: where the data is, the
-//! log, the one instance, the engine's runtime, and then the window. **A
+//! log, the one instance, the engine's runtime and its start, and then the
+//! window. **A
 //! `testing` build never uses the real data directory or the real keyring**,
 //! whatever it is started with.
 
@@ -254,6 +255,7 @@ fn main() -> anyhow::Result<()> {
     };
     let snob_found = front::hand_over();
     tracing::info!(about = about(), testing, snob_found, "the app started");
+    snob_desktop::backend::engine::start(&runtime, &paths, &secrets);
     // Held until the process ends: while the app is open no command applies
     // an update under it, and the app and the `snob` beside it stay one
     // version (`snob_engine::platform::update::edition`).
