@@ -4,8 +4,8 @@
 //! crate and the source-reading guards. **The app is a second workspace, so a
 //! second cargo**: its tests run after the workspace's when a change is under
 //! `apps/desktop/`, in a crate it links, or in what builds both. When only the
-//! app changed, the workspace's run is the guards alone (they read the app's
-//! sources too), then the app's tests.
+//! app changed, the workspace's run is the guards alone, snob-core built and
+//! nothing else (they read the app's sources too), then the app's tests.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -64,11 +64,7 @@ pub fn steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
     let reach = reach_of(&refs, &packages);
     let mut steps = Vec::new();
     if let Some(filter) = reach.filter {
-        let selection = Selection {
-            filter: (filter != "all()").then_some(filter),
-            whole_workspace: true,
-            ..Selection::default()
-        };
+        let selection = selection_of(filter);
         let browsers = if args.browser {
             Browsers::Required
         } else {
@@ -80,6 +76,23 @@ pub fn steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
         steps.push(parts::desktop_tests(&[]));
     }
     Ok(steps)
+}
+
+/// What nextest builds for a filter: the guards alone are snob-core's, so
+/// only it is built; anything else may reach any crate.
+fn selection_of(filter: String) -> Selection {
+    if filter == GUARDS_FILTER {
+        return Selection {
+            packages: vec!["snob-core"],
+            filter: Some(format!("({GUARDS_FILTER})")),
+            whole_workspace: false,
+        };
+    }
+    Selection {
+        filter: (filter != "all()").then_some(filter),
+        whole_workspace: true,
+        ..Selection::default()
+    }
 }
 
 /// Reads `Cargo.toml` under each workspace package root (`crates/<dir>/` and
@@ -431,6 +444,31 @@ mod tests {
         }
         let named: BTreeSet<String> = THE_APP_LINKS.iter().map(|name| name.to_string()).collect();
         assert_eq!(reached, named);
+    }
+
+    #[test]
+    fn the_guards_alone_build_snob_core_alone_as_test_guards_does() {
+        let reach = reach_of(&["apps/desktop/src/main.rs"], &sample_packages());
+        let step = parts::nextest(&selection_of(reach.filter.unwrap()), Browsers::Skipped, &[]);
+        assert_eq!(
+            step.shown(),
+            "cargo nextest run -p snob-core --all-features --locked --profile agent \
+             -E '(package(snob-core) & kind(test))'"
+        );
+    }
+
+    #[test]
+    fn a_crate_changed_builds_the_workspace_and_filters_to_what_it_reaches() {
+        let reach = reach_of(&["crates/snob-ig/src/pace.rs"], &sample_packages());
+        let selection = selection_of(reach.filter.unwrap());
+        assert!(selection.whole_workspace);
+        assert_eq!(
+            selection.filter.as_deref(),
+            Some("rdeps(snob-ig) | (package(snob-core) & kind(test))")
+        );
+        let everything = selection_of("all()".to_string());
+        assert!(everything.whole_workspace);
+        assert_eq!(everything.filter, None);
     }
 
     #[test]

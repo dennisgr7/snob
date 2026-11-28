@@ -108,7 +108,7 @@ pub fn ci_steps(args: &Args, os: Os) -> Result<Vec<Step>, String> {
                     "warnings",
                 ],
             ),
-            parts::harness_quick(&[]),
+            parts::harness(&[])?,
         ]);
     }
     Ok(steps)
@@ -134,7 +134,12 @@ pub fn docker_steps(args: &Args) -> Result<Vec<Step>, String> {
                 "arguments after `--` go to one container: name cli or desktop alone".to_string(),
             );
         }
-        steps[0] = steps[0].clone().with_args(&args.extra);
+        let extra = if steps[0].args[0] == "tools/ci/run-desktop.sh" {
+            parts::harness_args(&args.extra)?
+        } else {
+            args.extra.clone()
+        };
+        steps[0] = steps[0].clone().with_args(&extra);
     }
     Ok(steps)
 }
@@ -205,5 +210,23 @@ mod tests {
         both.extra = vec!["-E".to_string(), "binary(headless)".to_string()];
         assert!(docker_steps(&both).is_err());
         assert!(docker_steps(&asked(&["windows"])).is_err());
+    }
+
+    #[test]
+    fn the_apps_container_runs_quick_unless_a_suite_is_named_and_never_the_demo() {
+        let mut args = asked(&["desktop"]);
+        args.extra = vec!["--approve".to_string()];
+        assert_eq!(
+            shown(&docker_steps(&args).unwrap()),
+            ["bash tools/ci/run-desktop.sh quick --approve"]
+        );
+        args.extra = vec!["demo".to_string()];
+        assert!(docker_steps(&args).is_err());
+        let mut cli = asked(&["cli"]);
+        cli.extra = vec!["--no-capture".to_string()];
+        assert_eq!(
+            shown(&docker_steps(&cli).unwrap()),
+            ["bash tools/ci/run.sh --no-capture"]
+        );
     }
 }

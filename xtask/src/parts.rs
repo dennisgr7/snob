@@ -238,21 +238,50 @@ pub fn verify_steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
         steps.push(nextest(&selection, Browsers::Required, extra));
     }
     if asked("app") {
-        steps.push(harness_quick(if app_alone { &args.extra } else { &[] }));
+        steps.push(harness(if app_alone { &args.extra } else { &[] })?);
     }
     Ok(steps)
 }
 
-/// `cargo harness quick`, the app's windows kept off the screen wherever
-/// the harness can hide them, whatever `SNOB_HARNESS_WINDOW` says.
-pub fn harness_quick(extra: &[String]) -> Step {
-    let step = Step::cargo(Dir::Desktop, &["harness", "quick"]);
-    let step = if cfg!(windows) {
+/// What the harness is handed: the suites or scenarios named, else `quick`.
+/// **Never a window on the screen**: `demo` and `--window` are refused, as
+/// they are a person's to run with `cargo harness` itself.
+pub fn harness_args(extra: &[String]) -> Result<Vec<String>, String> {
+    let mut names_what_to_run = false;
+    let mut words = extra.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "demo" | "--window" => {
+                return Err(format!(
+                    "`{word}` puts the app on the screen: run `cargo harness` in \
+                     apps/desktop for that"
+                ));
+            }
+            "--out" => {
+                words.next();
+            }
+            flag if flag.starts_with('-') => {}
+            _ => names_what_to_run = true,
+        }
+    }
+    let mut args = Vec::new();
+    if !names_what_to_run {
+        args.push("quick".to_string());
+    }
+    args.extend(extra.iter().cloned());
+    Ok(args)
+}
+
+/// `cargo harness quick` (or what `extra` names), the app's windows kept off
+/// the screen wherever the harness can hide them, whatever
+/// `SNOB_HARNESS_WINDOW` says.
+pub fn harness(extra: &[String]) -> Result<Step, String> {
+    let step = Step::cargo(Dir::Desktop, &["harness"]).with_args(&harness_args(extra)?);
+    Ok(if cfg!(windows) {
         step.with_args(&["--window", "hidden"])
     } else {
         step
-    };
-    step.with_args(extra)
+    })
 }
 
 #[cfg(test)]
@@ -430,7 +459,7 @@ mod tests {
 
     #[test]
     fn the_app_is_verified_with_its_windows_hidden_on_windows() {
-        let shown = harness_quick(&[]).shown();
+        let shown = harness(&[]).unwrap().shown();
         if cfg!(windows) {
             assert_eq!(
                 shown,
@@ -439,6 +468,31 @@ mod tests {
         } else {
             assert_eq!(shown, "(cd apps/desktop && cargo harness quick)");
         }
+    }
+
+    #[test]
+    fn a_suite_or_scenario_named_for_the_harness_takes_the_place_of_quick() {
+        let strings = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(harness_args(&strings(&["behavior"])).unwrap(), ["behavior"]);
+        assert_eq!(harness_args(&strings(&["scan"])).unwrap(), ["scan"]);
+        assert_eq!(
+            harness_args(&strings(&["--approve"])).unwrap(),
+            ["quick", "--approve"]
+        );
+        assert_eq!(
+            harness_args(&strings(&["--out", "target/x"])).unwrap(),
+            ["quick", "--out", "target/x"]
+        );
+    }
+
+    #[test]
+    fn the_harness_is_never_asked_to_put_the_app_on_the_screen() {
+        let strings = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert!(harness_args(&strings(&["demo"])).is_err());
+        assert!(harness_args(&strings(&["quick", "--window", "shown"])).is_err());
+        let mut args = asked(&["app"]);
+        args.extra = strings(&["demo"]);
+        assert!(verify_steps(root(), &args).is_err());
     }
 
     #[test]
