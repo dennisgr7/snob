@@ -2,6 +2,7 @@
 //! without parsing message text.
 
 use snob_core::EpochMs;
+use snob_core::doc::error::{ErrorDoc, Reason};
 use snob_core::model::StopReason;
 use snob_ig::error::IgError;
 
@@ -192,6 +193,115 @@ impl std::fmt::Display for ExitError {
 
 impl std::error::Error for ExitError {}
 
+/// A failed action as every front reads it: its document (the outcome, the
+/// reason, what a person reads) and the error chain it was read from.
+pub struct Failure {
+    /// Boxed: a failure travels in every `Result` of the door.
+    pub doc: Box<ErrorDoc>,
+    source: anyhow::Error,
+}
+
+impl Failure {
+    /// **The one reading of an error chain**: the outcome [`exit_code_for`]
+    /// gives, the reason an [`ExitError`] carries (or the one a wait past
+    /// `--max-wait` and an account not found imply), the hint it carries,
+    /// Instagram's verification address and when a refusal lifts.
+    pub fn of(error: anyhow::Error) -> Self {
+        let instagram = error.chain().find_map(|c| c.downcast_ref::<IgError>());
+        let ours = error.chain().find_map(|c| c.downcast_ref::<ExitError>());
+        let mut chain = error.chain().map(|cause| filtered(&cause.to_string()));
+        let message = chain.next().unwrap_or_default();
+        let causes = chain.collect();
+        let cooldown_until = ours
+            .and_then(ExitError::cooldown_until)
+            .or(match instagram {
+                Some(IgError::InCooldown { until_ms }) => Some(*until_ms),
+                _ => None,
+            })
+            .map(EpochMs::to_epoch);
+        let reason = ours
+            .and_then(ExitError::reason)
+            .and_then(Reason::parse)
+            .or(match instagram {
+                Some(IgError::WaitTooLong { .. }) => Some(Reason::BudgetWait),
+                Some(IgError::NotFound { what: Some(_) }) => Some(Reason::NoSuchAccount),
+                _ => None,
+            });
+        let doc = Box::new(ErrorDoc {
+            code: exit_code_for(&error),
+            message,
+            causes,
+            hint: ours.and_then(ExitError::hint).map(filtered),
+            url: instagram
+                .and_then(IgError::challenge_url)
+                .map(str::to_string),
+            cooldown_until,
+            retry_at: ours
+                .and_then(ExitError::retry_at)
+                .map(EpochMs::to_epoch_not_before),
+            reason,
+        });
+        Self { doc, source: error }
+    }
+
+    /// A run stopped by whoever runs it, with nothing more sent.
+    pub fn interrupted() -> Self {
+        Self::of(ExitError::new(ExitCode::Interrupted, "stopped; nothing more was sent").into())
+    }
+
+    pub fn kind(&self) -> ExitCode {
+        self.doc.code
+    }
+
+    pub fn reason(&self) -> Option<Reason> {
+        self.doc.reason
+    }
+
+    pub fn error(&self) -> &anyhow::Error {
+        &self.source
+    }
+
+    /// The chain it was read from, for a front whose `?` keeps it whole.
+    pub fn into_error(self) -> anyhow::Error {
+        self.source
+    }
+}
+
+impl From<anyhow::Error> for Failure {
+    fn from(error: anyhow::Error) -> Self {
+        Self::of(error)
+    }
+}
+
+impl From<ExitError> for Failure {
+    fn from(error: ExitError) -> Self {
+        Self::of(error.into())
+    }
+}
+
+impl std::fmt::Debug for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Failure")
+            .field("doc", &self.doc)
+            .field("source", &self.source)
+            .finish()
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.source, f)
+    }
+}
+
+/// A line of the chain as a person reads it, each line through `printable`.
+fn filtered(text: &str) -> String {
+    text.split('\n')
+        .map(snob_core::model::printable)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,5 +441,57 @@ mod tests {
     #[test]
     fn an_ordinary_error_carries_no_code() {
         assert_eq!(from_chain(&anyhow::anyhow!("plain")), None);
+    }
+
+    #[test]
+    fn a_failure_reads_its_code_reason_and_hint_from_the_chain() {
+        let error: anyhow::Error = ExitError::new(ExitCode::Error, "held\x1b[2K")
+            .with_reason("busy")
+            .with_hint("wait")
+            .with_retry_at(EpochMs::new(1_500))
+            .into();
+        let failure = Failure::of(error.context("while opening"));
+        assert_eq!(failure.kind(), ExitCode::Error);
+        assert_eq!(failure.reason(), Some(Reason::Busy));
+        assert_eq!(failure.doc.message, "while opening");
+        assert_eq!(failure.doc.causes, ["held[2K"]);
+        assert_eq!(failure.doc.hint.as_deref(), Some("wait"));
+        assert_eq!(failure.doc.retry_at, Some(snob_core::Epoch::new(2)));
+        assert_eq!(failure.doc.cooldown_until, None);
+    }
+
+    /// The reasons nothing carried but what Instagram's client said.
+    #[test]
+    fn a_failure_takes_the_reason_what_instagram_said_implies() {
+        let waited = Failure::of(
+            IgError::WaitTooLong {
+                wait: std::time::Duration::from_secs(9),
+                limit: std::time::Duration::from_secs(1),
+            }
+            .into(),
+        );
+        assert_eq!(waited.kind(), ExitCode::Interrupted);
+        assert_eq!(waited.reason(), Some(Reason::BudgetWait));
+
+        let missing = Failure::of(
+            IgError::NotFound {
+                what: Some("someone".into()),
+            }
+            .into(),
+        );
+        assert_eq!(missing.reason(), Some(Reason::NoSuchAccount));
+
+        let held = Failure::of(
+            IgError::InCooldown {
+                until_ms: EpochMs::new(4_000),
+            }
+            .into(),
+        );
+        assert_eq!(held.kind(), ExitCode::RateLimited);
+        assert_eq!(held.doc.cooldown_until, Some(snob_core::Epoch::new(4)));
+
+        let plain = Failure::of(anyhow::anyhow!("plain"));
+        assert_eq!((plain.kind(), plain.reason()), (ExitCode::Error, None));
+        assert_eq!(plain.into_error().to_string(), "plain");
     }
 }
