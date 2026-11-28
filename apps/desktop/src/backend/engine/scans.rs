@@ -586,14 +586,14 @@ impl ScansBackend for Engine {
             let viewer = in_use(&paths).ok_or(Unread::NoSession)?;
             let account = paths.account(viewer);
             let job = scan_job(viewer, &owner).ok_or(Unread::Nobody)?;
-            // The job's walk sends through a browser unless told not to.
-            let browser = !snob_engine::platform::system::env::flag("SNOB_NO_BROWSER");
+            // Whether the walk sends from a page, as the command line's dry
+            // run and the MCP server ask it.
             let (_, estimate) = snob_engine::actions::lists::estimate::estimate_for(
                 &secrets.session_of(&account),
                 &account,
                 &job.query(),
                 &[ListKind::Followers, ListKind::Following],
-                browser,
+                snob_engine::runtime::ig::a_client_would_use_a_page(),
             )
             .map_err(|e| unread(&paths, viewer, &e))?;
             Ok(cost_of(&estimate))

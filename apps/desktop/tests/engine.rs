@@ -14,7 +14,8 @@ use snob_core::Pk;
 use snob_core::secret::Secret;
 use snob_desktop::backend::engine::Engine;
 use snob_desktop::backend::{
-    Account, AuthBackend, AutomationsBackend, ProfileBackend, SignIn, Storage, StorageBackend,
+    Account, AuthBackend, AutomationsBackend, ProfileBackend, ScansBackend, SignIn, Storage,
+    StorageBackend,
 };
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::{Found, Update};
@@ -611,6 +612,77 @@ fn a_profile_page_reads_through_the_engine_and_keeps_its_pictures_in_the_cache()
         .unwrap()
         .expect("what the read answered is kept");
     assert_eq!(kept.followers, profile.followers);
+}
+
+/// What a scan would cost is priced as the walk will send it, from a page or
+/// not, as the command line's dry run and the MCP server price it
+/// (`a_client_would_use_a_page`): never from the environment alone.
+#[test]
+fn a_scan_is_priced_as_the_command_line_prices_the_same_walk() {
+    use snob_core::model::{ListKind, StopReason, User};
+    use snob_desktop::state::flow::Named;
+    use snob_engine::fixtures::{self, SnapshotSeed};
+
+    let Some((_root, sandbox, engine)) = backend() else {
+        return;
+    };
+    signed_in(&engine, &session_id(world::ME, "priced"));
+    let me = sandbox.paths.account(Pk::new(world::ME));
+    let db = me.db_file();
+    let someone = Pk::new(world::SOMEONE);
+    // Both lists of `someone` stored days ago, two thousand long each: a
+    // walk long enough that sending from a page shows in the time.
+    fixtures::upsert_user_at(&db, &User::named(someone, "someone")).unwrap();
+    for kind in [ListKind::Followers, ListKind::Following] {
+        fixtures::seed_snapshot_at(
+            &db,
+            &SnapshotSeed {
+                account: someone,
+                is_self: false,
+                kind,
+                declared: Some(2_000),
+                members: &[],
+                cursor: None,
+                reason: StopReason::Completed,
+            },
+        )
+        .unwrap();
+    }
+    snob_engine::actions::history::shift_snapshot_times_for_test(
+        &me,
+        Some(someone),
+        None,
+        3 * 24 * 3600,
+    )
+    .unwrap();
+
+    let cost = engine
+        .scan_cost(Named {
+            pk: someone,
+            username: Some("someone".to_string()),
+        })
+        .blocking_recv()
+        .unwrap()
+        .expect("a cost");
+
+    let priced = |browser: bool| {
+        let job = snob_engine::automation::jobs::scan::ScanJob {
+            target: Some("someone".to_string()),
+        };
+        snob_engine::actions::lists::estimate::estimate_for(
+            &sandbox.secrets().session_of(&me),
+            &me,
+            &job.query(),
+            &[ListKind::Followers, ListKind::Following],
+            browser,
+        )
+        .unwrap()
+        .1
+        .seconds
+    };
+    let page = snob_engine::runtime::ig::a_client_would_use_a_page();
+    assert_ne!(priced(page), priced(!page), "the page shows in the time");
+    assert_eq!(cost.seconds, priced(page));
 }
 
 /// "Run now" of an automation that is not finished is refused as `snob
