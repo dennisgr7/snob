@@ -11,15 +11,7 @@ pub use snob_core::watch::RunOutcome as ExitCode;
 
 /// The number the process exits with for `outcome`.
 pub fn code(outcome: ExitCode) -> u8 {
-    match outcome {
-        ExitCode::Ok => 0,
-        ExitCode::Error => 1,
-        ExitCode::NoSession => 3,
-        ExitCode::Challenge => 4,
-        ExitCode::RateLimited => 5,
-        // 128 + SIGINT, the shell convention.
-        ExitCode::Interrupted => 130,
-    }
+    snob_core::doc::error::exit_number(outcome)
 }
 
 /// The outcome a process exit number stands for, read back from a child or a
@@ -153,6 +145,10 @@ impl ExitError {
     /// Adds the finer token a program tells this failure apart by.
     #[must_use]
     pub fn with_reason(mut self, reason: &'static str) -> Self {
+        debug_assert!(
+            Reason::parse(reason).is_some(),
+            "{reason} is no token of Reason"
+        );
         self.reason = Some(reason);
         self
     }
@@ -212,6 +208,19 @@ impl Failure {
     /// `--max-wait` and an account not found imply), the hint it carries,
     /// Instagram's verification address and when a refusal lifts.
     pub fn of(error: anyhow::Error) -> Self {
+        Self {
+            doc: Box::new(Self::read(&error)),
+            source: error,
+        }
+    }
+
+    /// [`Self::of`]'s document, for a front that holds the chain only by
+    /// reference.
+    ///
+    /// The hint is the failure's own; what to do about what Instagram said
+    /// (`sentences::advice_for`) is a person's front's to add, and an
+    /// agent's hint is chosen by the reason.
+    pub fn read(error: &anyhow::Error) -> ErrorDoc {
         let instagram = error.chain().find_map(|c| c.downcast_ref::<IgError>());
         let ours = error.chain().find_map(|c| c.downcast_ref::<ExitError>());
         let mut chain = error.chain().map(|cause| filtered(&cause.to_string()));
@@ -224,6 +233,9 @@ impl Failure {
                 _ => None,
             })
             .map(EpochMs::to_epoch);
+        // A wait past `--max-wait` exits as a stop does (130), and is told
+        // apart from one by its reason: it is the one worth trying again
+        // later.
         let reason = ours
             .and_then(ExitError::reason)
             .and_then(Reason::parse)
@@ -232,8 +244,8 @@ impl Failure {
                 Some(IgError::NotFound { what: Some(_) }) => Some(Reason::NoSuchAccount),
                 _ => None,
             });
-        let doc = Box::new(ErrorDoc {
-            code: exit_code_for(&error),
+        ErrorDoc {
+            code: exit_code_for(error),
             message,
             causes,
             hint: ours.and_then(ExitError::hint).map(filtered),
@@ -245,8 +257,7 @@ impl Failure {
                 .and_then(ExitError::retry_at)
                 .map(EpochMs::to_epoch_not_before),
             reason,
-        });
-        Self { doc, source: error }
+        }
     }
 
     /// A run stopped by whoever runs it, with nothing more sent.
@@ -463,6 +474,23 @@ mod tests {
         assert_eq!(failure.doc.hint.as_deref(), Some("wait"));
         assert_eq!(failure.doc.retry_at, Some(snob_core::Epoch::new(2)));
         assert_eq!(failure.doc.cooldown_until, None);
+    }
+
+    /// A front holding the chain by reference reads the document a failure
+    /// made of it would hold.
+    #[test]
+    fn reading_a_chain_by_reference_is_the_failures_document() {
+        let error = || {
+            anyhow::Error::new(IgError::WaitTooLong {
+                wait: std::time::Duration::from_secs(9),
+                limit: std::time::Duration::from_secs(1),
+            })
+            .context("could not read followers")
+        };
+        let read = Failure::read(&error());
+        assert_eq!(read, *Failure::of(error()).doc);
+        assert_eq!(read.causes.len(), 1);
+        assert_eq!(read.reason, Some(Reason::BudgetWait));
     }
 
     /// The reasons nothing carried but what Instagram's client said.

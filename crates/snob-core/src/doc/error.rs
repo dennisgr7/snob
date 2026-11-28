@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::Sample;
+use super::{Document, json};
 use crate::Epoch;
 use crate::watch::RunOutcome;
 
@@ -130,8 +130,74 @@ pub struct ErrorDoc {
     pub reason: Option<Reason>,
 }
 
-pub fn samples() -> Vec<Sample> {
-    Vec::new()
+impl ErrorDoc {
+    /// The number the process exits with.
+    pub const fn exit(&self) -> u8 {
+        exit_number(self.code)
+    }
+
+    /// The object a command prints as the last line of its standard error
+    /// when its result would have been JSON: the failure with the number it
+    /// exits with, beside the account it acted as (`viewer`, `null` when
+    /// none is known).
+    pub fn printed(&self, viewer: serde_json::Value) -> serde_json::Value {
+        let mut error = json(self);
+        if let Some(fields) = error.as_object_mut() {
+            fields.insert("exit".into(), self.exit().into());
+        }
+        json(&serde_json::json!({ "viewer": viewer, "error": error }))
+    }
+}
+
+impl Document for ErrorDoc {
+    const NAME: &'static str = "error";
+
+    fn outcome(&self) -> RunOutcome {
+        self.code
+    }
+
+    fn reason(&self) -> Option<Reason> {
+        self.reason
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+/// The number a process exits with for `outcome`, as the README's table
+/// gives it.
+pub const fn exit_number(outcome: RunOutcome) -> u8 {
+    match outcome {
+        RunOutcome::Ok => 0,
+        RunOutcome::Error => 1,
+        RunOutcome::NoSession => 3,
+        RunOutcome::Challenge => 4,
+        RunOutcome::RateLimited => 5,
+        // 128 + SIGINT, the shell convention.
+        RunOutcome::Interrupted => 130,
+    }
+}
+
+/// A failure with every field but `url` filled: a walk refused in a
+/// cooldown, met while reading followers.
+#[cfg(any(test, feature = "samples"))]
+pub fn sample() -> ErrorDoc {
+    ErrorDoc {
+        code: RunOutcome::RateLimited,
+        message: "could not read followers".into(),
+        causes: vec!["the walk stopped because the account is in cooldown".into()],
+        hint: Some("try again after the cooldown lifts".into()),
+        url: None,
+        cooldown_until: Some(Epoch::new(1_773_583_200)),
+        retry_at: Some(Epoch::new(1_773_583_200)),
+        reason: Some(Reason::WalkedElsewhere),
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<super::Sample> {
+    vec![(ErrorDoc::NAME, json(&sample()))]
 }
 
 #[cfg(test)]
@@ -182,6 +248,23 @@ mod tests {
                 "not_a_reel",
             ]
         );
+    }
+
+    /// The object a command prints for a failure, pinned whole: its keys
+    /// are the contract a script reads.
+    #[test]
+    fn a_populated_error_object_serializes_to_the_contract_shape() {
+        let viewer = serde_json::json!({ "pk": 42, "username": "me" });
+        insta::assert_snapshot!(
+            ErrorDoc::NAME,
+            serde_json::to_string_pretty(&sample().printed(viewer)).unwrap()
+        );
+    }
+
+    #[test]
+    fn every_outcome_exits_with_its_documented_number() {
+        let numbers: Vec<u8> = RunOutcome::ALL.into_iter().map(exit_number).collect();
+        assert_eq!(numbers, [0, 1, 3, 4, 5, 130]);
     }
 
     #[test]
