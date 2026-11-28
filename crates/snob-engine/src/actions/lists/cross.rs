@@ -148,7 +148,7 @@ impl Scanned {
     pub fn tallies(&self, followed_by: Option<&[User]>) -> Vec<(Option<Narrow>, Tally)> {
         let friends = Crossing::Friends.of(&self.followers, &self.following);
         let fans = Crossing::Fans.of(&self.followers, &self.following);
-        let unfollowers = Crossing::Unfollowers.of(&self.followers, &self.following);
+        let unfollowers = Crossing::Unfollowers.of(&self.following, &self.followers);
 
         let mut tallies: Vec<(Option<Narrow>, Tally)> = std::iter::once(None)
             .chain(Narrow::ALL.map(Some))
@@ -602,6 +602,35 @@ mod tests {
         assert_eq!(order[0], None);
         assert_eq!(order[1..], Narrow::ALL.map(Some));
         assert!(tallies.iter().all(|(_, tally)| tally.followed_by.is_none()));
+    }
+
+    #[test]
+    fn a_scan_s_tallies_cross_each_set_from_its_own_base_list() {
+        // More fans than accounts not following back, so a crossing taken
+        // from the wrong list shows.
+        let scan = scanned(
+            vec![verified(1), user(2), user(3), user(5), user(7)],
+            vec![verified(1), user(2), verified(4)],
+        );
+        let expected = scan.counts(|_| true);
+        assert_eq!(
+            (
+                expected.followers,
+                expected.following,
+                expected.friends,
+                expected.fans,
+                expected.unfollowers
+            ),
+            (5, 3, 2, 3, 1)
+        );
+        for (narrow, tally) in scan.tallies(None) {
+            let filter = narrow.map(Narrow::filter).unwrap_or_default();
+            assert_eq!(
+                tally.counts,
+                scan.counts(|u| filter.allows(u)),
+                "{narrow:?}"
+            );
+        }
     }
 
     #[test]
