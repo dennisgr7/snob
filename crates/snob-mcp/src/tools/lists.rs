@@ -1365,7 +1365,26 @@ fn same_walk(one: &[String], other: &[String]) -> bool {
     strip_confirmed(one) == strip_confirmed(other)
 }
 
+/// Executes an inline list call. **A failure keeps where the lists read
+/// before it came from** (`front`'s served records), as a job's does.
 pub async fn execute_inline(
+    call: ListCall,
+    env: &ServerEnv,
+    acting_account: Option<&str>,
+    front: &McpFront,
+    max_wait: Duration,
+) -> Result<Answer> {
+    Ok(answered(call, env, acting_account, front, max_wait)
+        .await
+        .unwrap_or_else(|error| failed(&error, front)))
+}
+
+fn failed(error: &anyhow::Error, front: &McpFront) -> Answer {
+    let served = answer::served_values(&front.progress.served_records());
+    answer::from_error(error, &served, None)
+}
+
+async fn answered(
     call: ListCall,
     env: &ServerEnv,
     acting_account: Option<&str>,
@@ -1422,14 +1441,17 @@ pub async fn execute_inline(
                     tell_served(&app, kind, &outcome);
                     users
                 }
+                // Each list is told as it is read, as the command line tells
+                // it, so a crossing refused after its first list still says
+                // where that one came from.
                 ListTarget::Crossing(crossing) => {
-                    let crossed = cross::cross(&mut app, &query, crossing, async |app, q, k| {
-                        lists::list(app, q, k).await
+                    cross::cross(&mut app, &query, crossing, async |app, q, k| {
+                        let (users, outcome) = lists::list(app, q, k).await?;
+                        tell_served(app, k, &outcome);
+                        Ok((users, outcome))
                     })
-                    .await?;
-                    tell_served(&app, crossing.against(), &crossed.against_outcome);
-                    tell_served(&app, crossing.base(), &crossed.base_outcome);
-                    crossed.result
+                    .await?
+                    .result
                 }
             };
             let filtered: Vec<User> = users
@@ -1756,4 +1778,41 @@ fn estimate_json(estimate: &Estimate) -> Value {
         "sends_now": estimate.held.is_none(),
         "cooldown_until": estimate.held.map(|until| until.to_epoch_not_before()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use snob_core::model::StopReason;
+    use snob_engine::runtime::CancelToken;
+    use snob_engine::runtime::host::Progress;
+    use snob_engine::runtime::pager::Limited;
+
+    use super::*;
+
+    /// An inline read that fails after a list was served keeps where that
+    /// list came from and how far it went, as a job's failure does.
+    #[test]
+    fn an_inline_failure_keeps_what_was_served_before_it() {
+        let (front, _rx) = McpFront::new(CancelToken::default(), false);
+        front.progress.served(&Served {
+            list: ListKind::Following,
+            from: "walked",
+            taken_at: Epoch::new(1_700_000_000),
+            cooldown_until: None,
+            reason: StopReason::Truncated,
+            own_changes: 0,
+            limited: Some(Limited {
+                shown: 49,
+                declared: Some(60),
+            }),
+        });
+        let error = anyhow::anyhow!("the following list could not be read in full");
+        let told = failed(&error, &front);
+        assert!(told.failed);
+        let error = &told.body["error"];
+        assert_eq!(error["code"], sentences::LIMITED_REASON, "{error}");
+        assert_eq!(error["complete"], false, "{error}");
+        assert_eq!(error["served"][0]["list"], "following", "{error}");
+        assert_eq!(error["served"][0]["stopped"], "truncated", "{error}");
+    }
 }
