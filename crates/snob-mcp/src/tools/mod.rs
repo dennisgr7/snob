@@ -16,6 +16,7 @@
 
 pub mod accounts;
 pub mod automations;
+pub mod cases;
 pub mod content;
 pub mod jobs;
 pub mod lists;
@@ -484,6 +485,9 @@ fn parse_action(
     args: &Map<String, Value>,
     offer: Offer<'_>,
 ) -> Result<(ToolAction, Plan), Unplannable> {
+    if let Some(found) = cases::parse(name, args, offer)? {
+        return Ok(found);
+    }
     if let Some((call, plan)) = accounts::parse(name, args, offer)? {
         return Ok((ToolAction::Accounts(call), plan));
     }
