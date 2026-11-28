@@ -81,6 +81,9 @@ libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# One populated value of every document (`snob_core::doc::samples`), for the
+# tests that hold every answer to the contract and strip it of media.
+snob-core = { workspace = true, features = ["samples"] }
 # The client the HTTP half's tests send with. Already in the tree through
 # snob-engine.
 reqwest.workspace = true

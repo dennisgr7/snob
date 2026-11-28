@@ -14,6 +14,10 @@ repository.workspace = true
 [features]
 # Pure `watch.toml` TOML parsing and rendering for `snob-engine` and `fuzz/`.
 watch-config = ["dep:toml"]
+# One fully populated value of every document (`doc::samples`), for the
+# tests of the crates that print, answer or draw them. Turned on only from
+# `[dev-dependencies]`, so no build of a front carries the values.
+samples = []
 
 [dependencies]
 serde.workspace = true
@@ -41,11 +45,12 @@ sha2.workspace = true
 # Pure `watch.toml` parsing (`watch::config`), only compiled when `watch-config`
 # is turned on so `snob-ig` stays free of it.
 toml = { workspace = true, optional = true }
+# A document's contract as JSON (`doc::json`), the one serialization every
+# front prints, answers or draws. Already in the tree through every crate
+# above this one, so it costs no extra compilation.
+serde_json.workspace = true
 
 [dev-dependencies]
-# Only to assert the wire form of what `serde` derives here: a model whose JSON
-# shape changed silently is a report a receiver stops understanding.
-serde_json.workspace = true
 # Property tests for the model, duration, schedule and filter parsers.
 proptest.workspace = true
 # Snapshots of the JSON output models so field removals or renames fail explicitly.

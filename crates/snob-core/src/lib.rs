@@ -11,6 +11,7 @@
 pub mod automation;
 pub mod budget;
 pub mod clock;
+pub mod doc;
 pub mod duration;
 pub mod filters;
 pub mod model;

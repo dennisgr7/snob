@@ -24,6 +24,9 @@ fixtures = ["snob-ig/fixtures"]
 # the export is read from the folder it was extracted into. The command line's
 # `xlsx` turns it on, since `rust_xlsxwriter` already brings `zip` along.
 dyi-zip = ["dep:zip"]
+# One populated value of every document (`snob_core::doc::samples`), passed
+# down for a crate whose tests reach the documents through the engine.
+samples = ["snob-core/samples"]
 
 [dependencies]
 # Domain models, sets, schedules and pure `watch.toml` parsing.

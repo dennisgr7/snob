@@ -109,6 +109,9 @@ base64.workspace = true
 # they build by hand (`snob_engine::fixtures`, the `*_for_test`): in the
 # tests' builds alone.
 snob-engine = { workspace = true, features = ["fixtures"] }
+# One populated value of every document (`snob_core::doc::samples`), for the
+# tests that hold this front's output to the contract.
+snob-core = { workspace = true, features = ["samples"] }
 # The sockets the tests stand in for an owner and a page with
 # (`tests/headless.rs`, `tests/sandbox.rs`); already compiled in through the
 # engine.
