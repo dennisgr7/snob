@@ -152,6 +152,7 @@ automation-edit = Edit the automation
 automation-run = Run now
 automation-started = Started. The run shows in the history once it begins.
 automation-not-started = It could not be started: { $why }
+automation-unfinished = It cannot run until it is finished. { $why }
 automation-history = History
 automation-reading = Reading the history…
 automation-no-runs = It has not run yet.

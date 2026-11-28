@@ -29,7 +29,7 @@ use snob_core::automation::{Account, Only, Read, Stage as Kind, Step};
 use super::assets;
 use super::look::Look;
 use super::shell::Shell;
-use crate::backend::{Automation, Backend, Next, Run};
+use crate::backend::{Automation, Backend, Next, Problem, Run};
 use crate::state::automations::{
     Canvas, Drift, Glide, Live, Stage, inputs_for, reads_again, snapped,
 };
@@ -197,6 +197,9 @@ pub(crate) struct Opened {
     pub runs: Option<Vec<Run>>,
     /// When it is next due, once asked.
     pub next: Option<Next>,
+    /// What keeps it from running, once asked: "Run now" is offered only
+    /// when nothing does.
+    pub problems: Option<Vec<Problem>>,
     /// Whether "Run now" was pressed, and how it went: said until its run
     /// shows up.
     pub started: Option<Result<(), String>>,
@@ -217,6 +220,7 @@ impl Opened {
             id,
             runs: None,
             next: None,
+            problems: None,
             started: None,
             awaited: None,
             unseen: false,
@@ -540,11 +544,18 @@ impl AutomationsPage {
     ) {
         let backend = self.backend.clone();
         let runs = backend.automation_runs(id.clone());
+        let problems = automation
+            .clone()
+            .map(|automation| backend.automation_problems(automation));
         let next = automation.map(|automation| backend.next_automation_run(automation));
         cx.spawn_in(window, async move |this, cx| {
             let runs = runs.await.unwrap_or_default();
             let next = match next {
                 Some(next) => Some(next.await.ok()),
+                None => None,
+            };
+            let problems = match problems {
+                Some(problems) => problems.await.ok(),
                 None => None,
             };
             this.update_in(cx, |this, window, cx| {
@@ -559,6 +570,10 @@ impl AutomationsPage {
                 if let Some(next) = next {
                     changed |= open.next != next;
                     open.next = next;
+                }
+                if let Some(problems) = problems {
+                    changed |= open.problems.as_ref() != Some(&problems);
+                    open.problems = Some(problems);
                 }
                 if let Some(awaited) = open.awaited {
                     let came = runs.iter().any(|run| awaited.is(run));

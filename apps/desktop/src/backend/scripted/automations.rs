@@ -119,7 +119,16 @@ impl AutomationsBackend for Scripted {
     }
 
     fn run_automation(&self, id: String) -> Answer<Result<(), String>> {
-        self.answer(Asked::RunAutomation(id), |state| {
+        self.answer(Asked::RunAutomation(id.clone()), move |state| {
+            // Refused as the engine refuses one that is not finished.
+            let unfinished = state
+                .automations
+                .iter()
+                .find(|kept| kept.id == id)
+                .and_then(|kept| kept.problems().into_iter().next());
+            if let Some(problem) = unfinished {
+                return Err(format!("\"{id}\" cannot run: {problem}"));
+            }
             let started = std::mem::take(&mut state.started_runs);
             state.runs.splice(0..0, started);
             Ok(())

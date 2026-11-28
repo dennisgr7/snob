@@ -14,7 +14,7 @@ use snob_core::Pk;
 use snob_core::secret::Secret;
 use snob_desktop::backend::engine::Engine;
 use snob_desktop::backend::{
-    Account, AuthBackend, ProfileBackend, SignIn, Storage, StorageBackend,
+    Account, AuthBackend, AutomationsBackend, ProfileBackend, SignIn, Storage, StorageBackend,
 };
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::{Found, Update};
@@ -548,4 +548,43 @@ fn a_profile_page_reads_through_the_engine_and_keeps_its_pictures_in_the_cache()
         .unwrap()
         .expect("what the read answered is kept");
     assert_eq!(kept.followers, profile.followers);
+}
+
+/// "Run now" of an automation that is not finished is refused as `snob
+/// watch start` and `snob_automation_run` refuse it, saying what is
+/// missing, and nothing is started.
+#[test]
+fn an_automation_that_cannot_run_is_refused_as_the_command_line_refuses_it() {
+    use snob_core::automation::{Account as Whose, Automation, Read, Step};
+
+    let Some((_root, sandbox, engine)) = backend() else {
+        return;
+    };
+    let mut unfinished = Automation::new("a1", "Half made");
+    unfinished.insert(
+        Step::Read {
+            account: Some(Whose::own(Some(Pk::new(world::ME)))),
+            what: Read::Lists,
+        },
+        (0, 0),
+    );
+    snob_engine::fixtures::save_automation_file(&sandbox.paths, &unfinished).unwrap();
+
+    let refused = engine
+        .run_automation("a1".to_string())
+        .blocking_recv()
+        .unwrap()
+        .expect_err("not started");
+    assert!(refused.contains("cannot run"), "{refused}");
+    assert!(
+        snob_engine::automation::automations::runs(
+            &sandbox.paths,
+            "a1",
+            5,
+            snob_core::clock::now()
+        )
+        .unwrap_or_default()
+        .is_empty(),
+        "no run began"
+    );
 }

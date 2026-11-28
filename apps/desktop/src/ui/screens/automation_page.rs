@@ -20,8 +20,8 @@ use snob_engine::automation::automations::said;
 
 use super::automations::tool_button;
 use super::words::{
-    automation_name, found_lines, moment_words, next_run_words, outcome_words, stage_name,
-    step_detail, step_name,
+    automation_name, found_lines, moment_words, next_run_words, outcome_words, problem_words,
+    stage_name, step_detail, step_name,
 };
 use crate::backend::{Next, Run};
 use crate::theme::tokens::shape;
@@ -52,9 +52,20 @@ pub fn page(
     let unseen = open.unseen;
     let scroll = open.scroll.clone();
     let now = crate::ui::now::of(cx);
+    // What keeps it from running, as `snob watch start` would refuse it.
+    let unfinished = open
+        .problems
+        .as_ref()
+        .and_then(|problems| problems.first())
+        .map(|problem| problem_words(problem, look));
 
-    let run_now = parts::small_button("automation-run", look.tr("automation-run"), true, look)
-        .on_click(cx.listener(|page, _, window, cx| page.run_the_automation(window, cx)));
+    let run_now = parts::small_button(
+        "automation-run",
+        look.tr("automation-run"),
+        unfinished.is_none(),
+        look,
+    )
+    .on_click(cx.listener(|page, _, window, cx| page.run_the_automation(window, cx)));
     // As tall as "Run now" beside it; its tip comes with it.
     let pencil = parts::icon_button(
         "automation-edit",
@@ -102,7 +113,12 @@ pub fn page(
             look.tr_with("automation-not-started", &[("why", &why)]),
         )),
         None if unseen => Some(("automation-not-seen", look.tr("automation-not-seen"))),
-        None => None,
+        None => unfinished.map(|why| {
+            (
+                "automation-unfinished",
+                look.tr_with("automation-unfinished", &[("why", &why)]),
+            )
+        }),
     };
     // Said as it changes, by a screen reader too.
     let said = said.map(|(id, text)| {

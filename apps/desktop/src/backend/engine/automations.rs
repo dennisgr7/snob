@@ -74,20 +74,32 @@ impl AutomationsBackend for Engine {
     }
 
     fn run_automation(&self, id: String) -> Answer<Result<(), String>> {
-        // A test build's files are a sandbox's, and the `snob` it would start
-        // knows nothing of it: nothing is started.
-        if cfg!(feature = "testing") {
-            return crate::backend::answered(Err(
-                "a test build starts no run of an automation".to_string()
-            ));
-        }
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::run_now(&paths, &id, &[]).map_err(|e| {
-                let why = e.to_string();
-                log::failed(&e.context("an automation could not be started"));
-                why
-            })
+            use snob_engine::automation::automations;
+            // A test build's files are a sandbox's, and the `snob` it would
+            // start knows nothing of it: nothing is started. What the engine
+            // refuses without starting anything, an automation not finished,
+            // it still refuses as it says.
+            if cfg!(feature = "testing") {
+                let finished = automations::all(&paths)
+                    .automations
+                    .iter()
+                    .find(|automation| automation.id == id)
+                    .is_none_or(|automation| automations::problems(&paths, automation).is_empty());
+                if finished {
+                    return Err("a test build starts no run of an automation".to_string());
+                }
+            }
+            // `watch start`'s and `snob_automation_run`'s door: one that is
+            // not finished is refused, and nothing is started.
+            automations::kept::start_automation(&paths, &id, &[])
+                .map(drop)
+                .map_err(|e| {
+                    let why = e.to_string();
+                    log::failed(&e.context("an automation could not be started"));
+                    why
+                })
         })
     }
 

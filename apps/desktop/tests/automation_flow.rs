@@ -1352,6 +1352,43 @@ async fn a_run_that_never_shows_up_after_run_now_is_said_to_have_not(cx: &mut Te
     assert_eq!(reads_of(&backend, "a1"), given_up, "and no longer");
 }
 
+/// An automation that is not finished cannot run, as `snob watch start`
+/// refuses it: "Run now" is not offered, the page says why, and nothing is
+/// asked of the engine.
+#[gpui_kit::test]
+async fn an_unfinished_automation_offers_no_run_now_and_says_why(cx: &mut TestAppContext) {
+    let mut unfinished = Automation::new("a1", "Half made");
+    unfinished.insert(
+        Step::Read {
+            account: Some(Account::own(Some(42.into()))),
+            what: Read::Lists,
+        },
+        (0, 0),
+    );
+    let backend = scripted(vec![unfinished]);
+    let app = in_list(cx, backend.clone()).await;
+    click(&app, cx, ("automation", 0usize));
+    settle(&app, cx);
+
+    assert!(disabled(&app, cx, "automation-run"));
+    app.in_window(cx, |window, _| {
+        let said = window
+            .find("automation-unfinished")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(said.contains("no trigger"), "{said}");
+    });
+    app.click(cx, "automation-run");
+    cx.run_until_parked();
+    assert!(
+        !backend
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::RunAutomation(_)))
+    );
+}
+
 /// The page of `daily`, told the moment it is an hour after [`STARTED`].
 async fn on_the_page_an_hour_later(
     cx: &mut TestAppContext,
