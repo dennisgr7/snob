@@ -935,9 +935,10 @@ mod tests {
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let server = MockServer::start().await;
-        let mut page = ResponseTemplate::new(200)
-            .insert_header("Content-Type", "text/html")
-            .set_body_string(shaped(42, "me", 1, "relay", ""));
+        // `set_body_string` would serve it as text/plain, whatever header was
+        // set before: a page with no scripts, so no viewer.
+        let mut page =
+            ResponseTemplate::new(200).set_body_raw(shaped(42, "me", 1, "relay", ""), "text/html");
         if let Some(cookie) = cookie {
             page = page.insert_header("Set-Cookie", cookie);
         }
@@ -1079,9 +1080,10 @@ mod tests {
                 })
                 .and_then(|pk| pk.parse::<u64>().ok())
                 .unwrap_or(42);
-            let page = wiremock::ResponseTemplate::new(200)
-                .insert_header("Content-Type", "text/html")
-                .set_body_string(shaped(pk, &format!("user{pk}"), 1, "relay", ""));
+            let page = wiremock::ResponseTemplate::new(200).set_body_raw(
+                shaped(pk, &format!("user{pk}"), 1, "relay", ""),
+                "text/html",
+            );
             if cookie.contains(&format!("sessionid={pk}%3Ahanded%3A1")) {
                 page.insert_header(
                     "Set-Cookie",
@@ -3015,9 +3017,11 @@ mod tests {
             .and(path("/"))
             .respond_with(
                 ResponseTemplate::new(200)
-                    .insert_header("Content-Type", "text/html")
                     .insert_header("Set-Cookie", "csrftoken=from-the-cookie; Path=/")
-                    .set_body_string(document(42, "me", 1, "relay", "abc123:def456:ghi789")),
+                    .set_body_raw(
+                        document(42, "me", 1, "relay", "abc123:def456:ghi789"),
+                        "text/html",
+                    ),
             )
             .with_priority(1)
             .mount(&server)
@@ -3269,15 +3273,19 @@ mod tests {
             ),
             "['/api/v1/probe/', {}]".to_string(),
         ];
-        // The picture its policy refuses makes the page report it.
-        let page = format!(
-            "<!doctype html><title>site</title><img src=\"/refused.png\">\
-             <script>(async () => {{ \
+        // The picture its policy refuses makes the page report it. The
+        // document is the viewer's, for the read that starts the browser.
+        let script = format!(
+            "(async () => {{ \
              for (const [to, how] of [{}]) {{ try {{ \
              if (how === 'beacon') navigator.sendBeacon(to, 'a=b'); else await fetch(to, how); \
              }} catch (e) {{}} }} \
-             }})();</script>",
+             }})();",
             calls.join(", ")
+        );
+        let page = format!(
+            "{}<img src=\"/refused.png\">",
+            shaped(42, "me", 1, "relay", &script)
         );
         let server = site(None).await;
         Mock::given(method("GET"))
@@ -3373,7 +3381,7 @@ mod tests {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, ResponseTemplate};
 
-        let page = r#"<!doctype html><title>site</title><script>
+        let script = r#"
             const hosts = [['edge-chat', '/realtime', '/edge-chat'], ['gateway', '/ws/realtime', '/gateway']];
             const attempts = (who) => `(async () => {
                 for (const [host, socketPath, httpPath] of ${JSON.stringify(hosts)}) {
@@ -3390,7 +3398,9 @@ mod tests {
             const code = new Blob([attempts('worker')], { type: 'text/javascript' });
             new Worker(URL.createObjectURL(code));
             eval(attempts('page'));
-        </script>"#;
+        "#;
+        // The viewer's document, for the read that starts the browser.
+        let page = shaped(42, "me", 1, "relay", script);
         let server = site(None).await;
         Mock::given(method("GET"))
             .and(path("/"))
