@@ -87,21 +87,33 @@ pub fn result_gone(walk: &Finished) -> bool {
 /// Derives the [`WalkKind`] and pagination parameters from a job document and
 /// requested `offset`.
 pub fn walk_kind_of(doc: &Value, offset: usize) -> WalkKind {
-    match doc.get("tool").and_then(Value::as_str) {
+    let limit = doc
+        .get("arguments")
+        .and_then(|a| a.get("limit"))
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok());
+    walk_kind_for(doc.get("tool").and_then(Value::as_str), offset, limit)
+}
+
+/// The [`WalkKind`] of a walk started by `tool`, handed back from `offset`
+/// under the call's `limit`: a scan's for `snob_scan`, a list's otherwise.
+pub fn walk_kind_for(tool: Option<&str>, offset: usize, limit: Option<usize>) -> WalkKind {
+    match tool {
         Some("snob_scan") => WalkKind::Scan,
-        _ => {
-            let limit = doc
-                .get("arguments")
-                .and_then(|a| a.get("limit"))
-                .and_then(Value::as_u64)
-                .and_then(|n| usize::try_from(n).ok());
-            WalkKind::List {
-                offset,
-                limit,
-                paginate: true,
-            }
-        }
+        _ => WalkKind::List {
+            offset,
+            limit,
+            paginate: true,
+        },
     }
+}
+
+/// What `snob __job start` printed when it failed with no job to show (no
+/// session, a walk refused before it started), as the call `tool` that
+/// started it is answered: **read as that call's walk**, a list's under its
+/// `offset` and `limit`, never as a scan's.
+pub fn refused_start(tool: &str, offset: usize, limit: Option<usize>, failed: Finished) -> Answer {
+    answer::from_walk(walk_kind_for(Some(tool), offset, limit), failed)
 }
 
 /// The walk's answer, with the job it ran as beside it.
@@ -400,6 +412,37 @@ mod tests {
             answer::from_walk(kind, finished_of(&bare).unwrap()).body["count"],
             1
         );
+    }
+
+    /// A start that failed with what it read is answered as the call that
+    /// made it: a list's partial page under the call's limit, a scan's
+    /// document bounded as a scan's is.
+    #[test]
+    fn a_failed_start_is_read_as_the_walk_of_the_call_that_made_it() {
+        let accounts: Vec<Value> = (0..5)
+            .map(|n| json!({"pk": n, "username": format!("user{n}")}))
+            .collect();
+        let failed = |json: Value| Finished {
+            error: Some(json!({"error": {"code": "error", "message": "x"}})),
+            ..child(ExitCode::Error, Some(json))
+        };
+        let list = refused_start("snob_list", 0, Some(2), failed(json!(accounts)));
+        assert!(list.failed);
+        let partial = &list.body["error"]["partial"];
+        assert_eq!(partial["count"], 2, "{partial}");
+        assert_eq!(partial["items"].as_array().map(Vec::len), Some(2));
+
+        let people: Vec<Value> = (0..300)
+            .map(|n| json!({"pk": n, "username": format!("user{n}")}))
+            .collect();
+        let scan = refused_start(
+            "snob_scan",
+            0,
+            None,
+            failed(json!({"followed_by": {"count": 300, "accounts": people}})),
+        );
+        let partial = &scan.body["error"]["partial"];
+        assert!(partial["followed_by"]["cut"].is_string(), "{partial}");
     }
 
     #[test]

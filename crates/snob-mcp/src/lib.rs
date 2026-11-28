@@ -940,7 +940,11 @@ impl Server {
             Ok(doc) => doc,
             // The child's own failure: no session, a walk refused before it started.
             Err(failed) => {
-                return result(answer::from_walk(answer::WalkKind::Scan, *failed), tool).into();
+                let (offset, limit) = plan
+                    .page
+                    .as_ref()
+                    .map_or((0, None), |page| (page.offset, page.limit));
+                return result(job::refused_start(tool, offset, limit, *failed), tool).into();
             }
         };
         match job::finished_of(&doc) {
