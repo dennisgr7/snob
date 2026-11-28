@@ -117,3 +117,8 @@ testing = ["gpui-kit/test-support", "snob-engine/testing", "dep:raw-window-handl
 [lints.clippy]
 # The root workspace's rule, kept here by hand: this crate is outside it.
 undocumented_unsafe_blocks = "warn"
+
+# Line tables only, as in the repository's workspace and for its reason: with
+# full debug info this workspace's target directory reached 102 GB.
+[profile.dev]
+debug = "line-tables-only"
