@@ -1457,6 +1457,7 @@ dependencies = [
  "hmac",
  "percent-encoding",
  "serde",
+ "serde_json",
  "sha2",
  "thiserror",
  "toml",
