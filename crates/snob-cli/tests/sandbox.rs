@@ -8271,6 +8271,44 @@ async fn an_agent_signs_an_account_out_only_after_a_yes_that_names_it() {
     assert!(other.session_file().exists());
 }
 
+/// What a sign-out could not do on its way reaches the agent beside its
+/// answer, as it reaches the person at the terminal: here marking the
+/// account signed out for every other process, its list a directory that
+/// cannot be written, and the session goes all the same.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agent_is_told_what_a_sign_out_could_not_do() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = two_accounts(tmp.path()).await;
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
+    let me = paths.account(PK);
+    let list = me.signed_in();
+    if list.is_file() {
+        std::fs::remove_file(&list).unwrap();
+    }
+    std::fs::create_dir_all(list.join("in-the-way")).unwrap();
+
+    let mut client = McpClient::start(tmp.path(), &instagram, &["--any-account"]).await;
+    let done = confirmed_in_chat(
+        &mut client,
+        "snob_logout",
+        serde_json::json!({ "account": "me" }),
+    )
+    .await;
+    assert_eq!(done["isError"], false, "{done}");
+    let warnings = done["structuredContent"]["warnings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the warnings: {done}"));
+    assert!(
+        warnings
+            .iter()
+            .any(|line| line.as_str().unwrap().contains("as signed out")),
+        "{done}"
+    );
+    assert!(warnings.len() <= 6, "{done}");
+    assert!(!me.session_file().exists(), "the session went all the same");
+}
+
 /// An agent that has a list walked on two days is told what moved between
 /// the two captures, and which captures there are, for no request at all.
 #[cfg(feature = "mcp")]

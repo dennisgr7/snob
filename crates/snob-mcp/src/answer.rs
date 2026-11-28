@@ -581,6 +581,36 @@ pub fn text_result(printed: &str) -> Answer {
     }
 }
 
+/// The most warnings an answer carries: the last ones, as a child's last
+/// lines were once said back.
+const MOST_WARNINGS: usize = 6;
+
+/// The most characters of one warning an answer carries.
+const MOST_WARNING: usize = 300;
+
+/// `told` with what the engine warned of on the way beside it, under
+/// `warnings`: the last [`MOST_WARNINGS`], each cut to [`MOST_WARNING`]
+/// characters. **Only for a call whose warnings say what it left behind**
+/// (a sign-out, a purge), which no media address is among.
+pub fn with_warnings(mut told: Answer, warnings: &[String]) -> Answer {
+    if warnings.is_empty() {
+        return told;
+    }
+    let kept: Vec<Value> = warnings[warnings.len().saturating_sub(MOST_WARNINGS)..]
+        .iter()
+        .map(|line| {
+            json!(crate::tools::start_of(
+                snob_core::model::printable(line),
+                MOST_WARNING
+            ))
+        })
+        .collect();
+    if let Some(fields) = told.body.as_object_mut() {
+        fields.insert("warnings".into(), Value::Array(kept));
+    }
+    told
+}
+
 /// Formats a paged array result (e.g., `snob_scans`).
 pub fn paged_array(items: &[Value], offset: usize, limit: Option<usize>, paginate: bool) -> Answer {
     let items = compact(items);
@@ -1921,6 +1951,39 @@ mod tests {
             "warning: Instagram asked to slow down \
              warning: the walk stopped after 2 accounts; they are stored"
         );
+    }
+
+    /// What the engine warned of reaches the answer beside it, failed or
+    /// not, bounded as a child's last lines once were: the last few, each
+    /// cut short and made printable.
+    #[test]
+    fn warnings_go_beside_the_answer_bounded() {
+        assert_eq!(
+            with_warnings(text_result("Done."), &[]),
+            text_result("Done.")
+        );
+
+        let said: Vec<String> = (0..10)
+            .map(|n| format!("could not remove {n}\u{202e}: {}", "x".repeat(400)))
+            .collect();
+        let err: anyhow::Error = ExitError::new(ExitCode::Error, "some of it").into();
+        let told = with_warnings(from_error(&err, &[], None), &said);
+        assert!(told.failed);
+        let warnings = told.body["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), MOST_WARNINGS);
+        assert!(
+            warnings[0]
+                .as_str()
+                .unwrap()
+                .starts_with("could not remove 4:")
+        );
+        for line in warnings {
+            let line = line.as_str().unwrap();
+            // With the mark that says it was cut.
+            assert!(line.chars().count() <= MOST_WARNING + 3, "{line}");
+            assert!(!line.contains('\u{202e}'), "{line}");
+        }
+        assert_eq!(told.body["error"]["message"], "some of it");
     }
 
     #[test]

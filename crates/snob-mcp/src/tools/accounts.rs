@@ -474,10 +474,24 @@ pub async fn execute(
         }
         AccountCall::Accounts => run_accounts(env, pinned),
         AccountCall::AccountUse { target } => run_account_use(env, &target),
-        AccountCall::Logout { target } => run_logout_one(env, &target, acting_account).await,
-        AccountCall::LogoutAll => run_logout_all(env).await,
-        AccountCall::Purge { target } => run_purge(env, target.as_deref()).await,
+        AccountCall::Logout { target } => Ok(said_left(
+            run_logout_one(env, &target, acting_account).await,
+            front,
+        )),
+        AccountCall::LogoutAll => Ok(said_left(run_logout_all(env).await, front)),
+        AccountCall::Purge { target } => {
+            Ok(said_left(run_purge(env, target.as_deref()).await, front))
+        }
     }
+}
+
+/// A sign-out's or a purge's answer, failed or not, with what the engine
+/// warned of while it went: what could not be removed and why, a job that
+/// did not stop in time. **The agent is told what was left behind**, as the
+/// person at the terminal is.
+fn said_left(outcome: Result<Answer>, front: &McpFront) -> Answer {
+    let told = outcome.unwrap_or_else(|error| answer::from_error(&error, &[], None));
+    answer::with_warnings(told, &front.notices.warnings())
 }
 
 fn resolve_viewer(env: &ServerEnv, acting_account: Option<&str>) -> Result<Option<Viewer>> {

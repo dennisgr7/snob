@@ -221,7 +221,8 @@ pub struct ProgressUpdate {
 /// `tracing` without touching standard output or colliding across requests.
 #[derive(Debug, Default)]
 pub struct McpNotices {
-    lines: Mutex<Vec<String>>,
+    /// Each line, and whether it was a warning.
+    lines: Mutex<Vec<(bool, String)>>,
 }
 
 impl McpNotices {
@@ -231,29 +232,52 @@ impl McpNotices {
 
     /// Returns any notice lines captured during the call.
     pub fn lines(&self) -> Vec<String> {
+        self.held()
+            .iter()
+            .map(|(warning, line)| {
+                if *warning {
+                    format!("warning: {line}")
+                } else {
+                    line.clone()
+                }
+            })
+            .collect()
+    }
+
+    /// The warnings alone, as the engine said them: what a call that went
+    /// on past something it could not do hands the agent
+    /// (`answer::with_warnings`).
+    pub fn warnings(&self) -> Vec<String> {
+        self.held()
+            .into_iter()
+            .filter_map(|(warning, line)| warning.then_some(line))
+            .collect()
+    }
+
+    fn held(&self) -> Vec<(bool, String)> {
         self.lines
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
-    fn push(&self, line: String) {
+    fn push(&self, warning: bool, line: &str) {
         self.lines
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(line);
+            .push((warning, line.to_string()));
     }
 }
 
 impl Notices for McpNotices {
     fn info(&self, line: &str) {
         tracing::info!(target: "snob_mcp::front", "{line}");
-        self.push(line.to_string());
+        self.push(false, line);
     }
 
     fn warn(&self, line: &str) {
         tracing::warn!(target: "snob_mcp::front", "{line}");
-        self.push(format!("warning: {line}"));
+        self.push(true, line);
     }
 }
 
@@ -737,6 +761,8 @@ mod tests {
         );
         assert_eq!(a.lines(), vec!["from-a", "warning: warn-a"]);
         assert_eq!(b.lines(), vec!["from-b"]);
+        assert_eq!(a.warnings(), vec!["warn-a"]);
+        assert!(b.warnings().is_empty());
     }
 
     #[test]
