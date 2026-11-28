@@ -10,7 +10,7 @@
 //! the data directory, at the level of the command that started the owner: the
 //! app's calls the listener heard refused, among them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -274,8 +274,8 @@ struct Remote {
     /// or for [`HEARD_HOLDS`].
     heard: Heard,
     /// The accounts whose push-back the owner heard this command was pointed
-    /// to its log for, once each.
-    told: Mutex<HashSet<Pk>>,
+    /// to its log for, once each push-back, by when it was heard.
+    told: Mutex<HashMap<Pk, std::time::Instant>>,
     /// The accounts this command sent as, with the fingerprint of the session
     /// it handed: what the owner hands back cookies for only while the
     /// browser holds that very session.
@@ -311,7 +311,7 @@ impl Remote {
             start,
             link: tokio::sync::Mutex::new(None),
             heard: Arc::default(),
-            told: Mutex::new(HashSet::new()),
+            told: Mutex::new(HashMap::new()),
             used: Mutex::new(HashMap::new()),
             alone: AtomicBool::new(false),
             own: Arc::default(),
@@ -498,18 +498,21 @@ impl Remote {
         if self.through_the_owner().is_none() {
             return crate::browser::headless::local(&self.paths).heard_for(pk);
         }
-        let heard = {
+        let (heard, at) = {
             let mut heard = lock(&self.heard);
             match heard.get(&pk) {
-                Some((cause, at)) if at.elapsed() < HEARD_HOLDS => cause.clone(),
+                Some((cause, at)) if at.elapsed() < HEARD_HOLDS => (cause.clone(), *at),
                 Some(_) => {
                     heard.remove(&pk);
+                    lock(&self.told).remove(&pk);
                     return None;
                 }
                 None => return None,
             }
         };
-        if lock(&self.told).insert(pk) {
+        // Once a push-back: one heard after it, past its cooldown or not,
+        // points at the owner's log again.
+        if lock(&self.told).insert(pk, at) != Some(at) {
             tracing::warn!(
                 "Instagram pushed back on the page's own calls; which call, and what it answered, is in {}",
                 log_of(&self.paths).display()
@@ -958,6 +961,52 @@ mod tests {
             remote.heard.lock().unwrap().is_empty(),
             "and it is let go of"
         );
+    }
+
+    /// A push-back the owner tells of after an earlier one points at the
+    /// owner's log again, whether the first was let go of past its cooldown
+    /// or replaced before anything asked: having said so was the first's.
+    #[tokio::test]
+    async fn a_push_back_heard_again_is_pointed_at_the_log_again() {
+        let root = tempfile::tempdir().unwrap();
+        let remote = Remote::new(AppPaths::rooted_at(root.path()), Some(Vec::new()));
+        let pk = Pk::new(42);
+        let Some(long_ago) =
+            std::time::Instant::now().checked_sub(HEARD_HOLDS + Duration::from_secs(1))
+        else {
+            eprintln!("this machine's clock started too recently to say; skipping");
+            return;
+        };
+        let told_at = |remote: &Remote| remote.told.lock().unwrap().get(&pk).copied();
+        let hear = |remote: &Remote, at| {
+            remote
+                .heard
+                .lock()
+                .unwrap()
+                .insert(pk, (PushedBack::RateLimited, at));
+        };
+        remote.told.lock().unwrap().insert(pk, long_ago);
+        hear(&remote, long_ago);
+        assert_eq!(remote.heard_for(pk), None);
+        assert_eq!(told_at(&remote), None);
+
+        let first = std::time::Instant::now();
+        hear(&remote, first);
+        assert_eq!(remote.heard_for(pk), Some(PushedBack::RateLimited));
+        assert_eq!(
+            told_at(&remote),
+            Some(first),
+            "said once more, for the new one"
+        );
+        assert_eq!(remote.heard_for(pk), Some(PushedBack::RateLimited));
+        assert_eq!(told_at(&remote), Some(first), "and once only");
+
+        // Another heard while the first still holds, nothing having asked
+        // in between: said again too.
+        let second = first + Duration::from_millis(1);
+        hear(&remote, second);
+        assert_eq!(remote.heard_for(pk), Some(PushedBack::RateLimited));
+        assert_eq!(told_at(&remote), Some(second));
     }
 
     /// A program that runs for days writes back what the browsers hold
