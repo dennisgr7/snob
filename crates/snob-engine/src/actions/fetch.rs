@@ -226,10 +226,12 @@ mod tests {
         let dir = tmp.path().join("downloads");
         std::fs::create_dir_all(&dir).unwrap();
         let url = url::Url::parse(&format!("{}/v/t51/sample_pic.jpg", server.uri())).unwrap();
+        // On the test server's site, which serves its own pictures as a
+        // local Instagram does; on instagram.com only the CDN would.
         let cdn = CdnClient::new(
             "Mozilla/5.0",
-            url::Url::parse("https://www.instagram.com").unwrap(),
-            crate::platform::system::interrupt::install(),
+            server.uri().parse().unwrap(),
+            snob_ig::pace::CancelToken::default(),
         )
         .unwrap();
 
@@ -237,7 +239,14 @@ mod tests {
         assert_eq!(saved, dir.join("sample_pic.jpg"));
         assert!(saved.is_file());
 
-        // A second download into the same directory refuses to overwrite.
-        assert!(into_dir(&cdn, &url, &dir).await.is_err());
+        // A second download into the same directory refuses to overwrite,
+        // and leaves no part file behind.
+        let error = into_dir(&cdn, &url, &dir).await.unwrap_err().to_string();
+        assert!(error.contains("already exists"), "{error}");
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["sample_pic.jpg"]);
     }
 }
