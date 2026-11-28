@@ -143,6 +143,8 @@ pub(crate) struct SigningOut {
     pub focus: FocusHandle,
     /// The answer focus starts on: the one that changes nothing.
     pub cancel: FocusHandle,
+    /// The code a yes before this one failed under: it was not signed out.
+    pub failed: Option<String>,
 }
 
 /// A screen as the log names it: which one, and nothing of what is on it.
@@ -1087,6 +1089,7 @@ impl Shell {
             account,
             focus,
             cancel,
+            failed: None,
         });
         cx.notify();
     }
@@ -1109,10 +1112,25 @@ impl Shell {
         self.leave_reels(crate::state::reels::PauseCause::SignOut, window, cx);
         let signing_out = self.backend.sign_out(asked.account.pk);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(accounts) = signing_out.await else {
+            let Ok(signed_out) = signing_out.await else {
                 return;
             };
             this.update_in(cx, |this, window, cx| {
+                let accounts = match signed_out {
+                    Ok(accounts) => accounts,
+                    // Still signed in: the question again, saying so.
+                    Err(code) => {
+                        let said =
+                            Look::now(cx).tr_with("sign-out-failed", &[("code", code.as_str())]);
+                        window.focus(&asked.cancel, cx);
+                        this.signing_out = Some(SigningOut {
+                            failed: Some(code),
+                            ..asked
+                        });
+                        this.announce(said, cx);
+                        return;
+                    }
+                };
                 this.accounts = accounts;
                 this.quiet(Band::clear_pause, cx);
                 // Signing out stopped the account's jobs in the engine.

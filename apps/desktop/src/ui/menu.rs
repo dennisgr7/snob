@@ -409,6 +409,10 @@ pub fn sign_out_question(
     let (account, trap) = (handle(&asking.account), asking.focus.clone());
     let question = look.tr_with("sign-out-title", &[("account", &account)]);
     let body = look.tr("sign-out-body");
+    let failed = asking
+        .failed
+        .as_deref()
+        .map(|code| look.tr_with("sign-out-failed", &[("code", code)]));
 
     let dialog = div()
         .id("sign-out")
@@ -449,6 +453,17 @@ pub fn sign_out_question(
                 .text_color(color(palette.secondary))
                 .child(parts::said("sign-out-body", body)),
         )
+        .children(failed.map(|failed| {
+            div()
+                .id("sign-out-failed")
+                .test_support()
+                .role(Role::Alert)
+                .aria_label(failed.clone())
+                .text_size(sp(14.))
+                .line_height(sp(21.))
+                .text_color(color(palette.error))
+                .child(failed)
+        }))
         .child(
             div()
                 .flex()

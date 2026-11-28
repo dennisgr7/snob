@@ -232,6 +232,40 @@ async fn signing_out_asks_first_and_no_is_the_answer_focus_starts_on(cx: &mut Te
     assert!(!shown(&app, cx, "account"));
 }
 
+/// A sign-out the engine could not carry out (the account's jobs would not
+/// stop) signs nobody out: the question stays, saying so, and the account
+/// is still the one in use.
+#[gpui_kit::test]
+async fn a_sign_out_that_did_not_happen_is_said_and_the_account_stays(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.sign_out_fails("E7Q2");
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-sign-out");
+    app.click(cx, "sign-out-confirm");
+    cx.run_until_parked();
+
+    assert!(backend.asked().contains(&Asked::SignOut(42.into())));
+    assert!(shown(&app, cx, "sign-out"), "the question stays");
+    app.in_window(cx, |window, _| {
+        let said = window
+            .find("sign-out-failed")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            said.contains("still signed in") && said.contains("E7Q2"),
+            "{said}"
+        );
+    });
+    assert!(focused(&app, cx, "sign-out-cancel"));
+    app.press(cx, "escape");
+    assert_eq!(app.title(cx).0, "Home");
+    assert!(shown(&app, cx, "account"), "still signed in");
+}
+
 #[gpui_kit::test]
 async fn signing_out_of_one_account_leaves_the_other_in_use(cx: &mut TestAppContext) {
     let app = at_home(cx, two_accounts()).await;

@@ -100,6 +100,39 @@ fn writable(secrets: &SecretStore) -> anyhow::Result<SecretStore> {
     Ok(secrets.clone().using(usable))
 }
 
+/// Signs `who` out once its jobs were `stopped`, and answers with the
+/// accounts left. **Jobs that could not be stopped sign nobody out**, as
+/// `snob logout` fails then: the code it was logged under comes back, for
+/// the person to be told the account is still signed in.
+async fn signed_out(
+    paths: &AppPaths,
+    secrets: &SecretStore,
+    pk: Pk,
+    who: &logout::Who,
+    stopped: anyhow::Result<(Vec<snob_engine::automation::jobs::Stopping>, bool)>,
+) -> Result<Vec<Account>, String> {
+    let (stopping, settled) =
+        stopped.map_err(|e| log::failed(&e.context("its jobs could not be stopped")))?;
+    if !settled {
+        tracing::warn!("a job did not stop in time; what it holds may not all go");
+    }
+    let left = logout::sign_out(secrets, paths, who, &stopping).await;
+    if let Err(e) = &left.sessions {
+        log::failed(&anyhow::anyhow!("the session could not be removed: {e}"));
+    }
+    if let Some((profile, e)) = &left.profile_failure {
+        log::failed(&anyhow::anyhow!(
+            "{} could not be removed: {e}",
+            profile.display()
+        ));
+    }
+    Prefs::change(paths, |prefs| {
+        prefs.expired = prefs.expired.filter(|expired| *expired != pk);
+        prefs.checked.retain(|checked| checked.pk != pk);
+    });
+    Ok(signed_in(paths))
+}
+
 impl AuthBackend for Engine {
     fn load(&self) -> Answer<Loaded> {
         let paths = self.paths.clone();
@@ -267,7 +300,7 @@ impl AuthBackend for Engine {
         })
     }
 
-    fn sign_out(&self, pk: Pk) -> Answer<Vec<Account>> {
+    fn sign_out(&self, pk: Pk) -> Answer<Result<Vec<Account>, String>> {
         lock(&self.cursors).let_go();
         self.reels.leave();
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
@@ -275,28 +308,8 @@ impl AuthBackend for Engine {
             tracing::info!("signing out");
             let who = logout::Who::of(&paths, Some(pk), false);
             // Its jobs first, and their lock held until the session is gone.
-            match snob_engine::automation::jobs::stop_every_job(who.accounts(&paths)).await {
-                Ok((stopping, _)) => {
-                    let left = logout::sign_out(&secrets, &paths, &who, &stopping).await;
-                    if let Err(e) = &left.sessions {
-                        log::failed(&anyhow::anyhow!("the session could not be removed: {e}"));
-                    }
-                    if let Some((profile, e)) = &left.profile_failure {
-                        log::failed(&anyhow::anyhow!(
-                            "{} could not be removed: {e}",
-                            profile.display()
-                        ));
-                    }
-                }
-                Err(e) => {
-                    log::failed(&e);
-                }
-            }
-            Prefs::change(&paths, |prefs| {
-                prefs.expired = prefs.expired.filter(|expired| *expired != pk);
-                prefs.checked.retain(|checked| checked.pk != pk);
-            });
-            signed_in(&paths)
+            let stopped = snob_engine::automation::jobs::stop_every_job(who.accounts(&paths)).await;
+            signed_out(&paths, &secrets, pk, &who, stopped).await
         })
     }
 
@@ -392,5 +405,46 @@ impl AuthBackend for Engine {
                 });
             });
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use snob_core::session::{Session, SessionOrigin};
+
+    use super::*;
+
+    #[test]
+    fn jobs_that_could_not_be_stopped_sign_nobody_out_and_say_so() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(root.path());
+        paths.ensure_dirs().unwrap();
+        let secrets = SecretStore::new(paths.clone(), true).with_service(&format!(
+            "snob-ig-test-desktop-sign-out-{}",
+            std::process::id()
+        ));
+        let pk = Pk::new(42);
+        let account = paths.account(pk);
+        let session =
+            Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
+        account.admit_session(session.created_at).unwrap();
+        secrets.session_of(&account).save(&session).unwrap();
+        account::register_for_test(&paths, pk, "me", true).unwrap();
+        let who = logout::Who::of(&paths, Some(pk), false);
+
+        let runtime = crate::runtime::Runtime::start().unwrap();
+        let answered = runtime.block_on(signed_out(
+            &paths,
+            &secrets,
+            pk,
+            &who,
+            Err(anyhow::anyhow!("the jobs did not answer")),
+        ));
+
+        let code = answered.expect_err("nothing was signed out");
+        assert!(!code.is_empty(), "under the code it was logged as");
+        assert!(account.anybody_signed_in(), "still signed in here");
+        assert!(secrets.session_of(&account).load().unwrap().is_some());
+        assert_eq!(signed_in(&paths).len(), 1);
     }
 }

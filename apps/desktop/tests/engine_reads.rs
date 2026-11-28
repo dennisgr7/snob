@@ -1258,7 +1258,11 @@ fn reels_backend_enters_pages_reports_play_and_clears_scratch_on_leave() {
     fake().world.push_back_on_play_reports(false);
     assert!(matches!(pushed, Err(ReelsError::Paused(_))), "{pushed:?}");
 
-    let _ = engine.sign_out(Pk::new(world::ME)).blocking_recv().unwrap();
+    let _ = engine
+        .sign_out(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .expect("signed out");
     assert!(!scratch_dir.exists(), "sign_out clears scratch directory");
 }
 

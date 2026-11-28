@@ -205,7 +205,11 @@ fn accounts_are_changed_between_and_signed_out_one_at_a_time() {
     );
 
     // Signing the one in use out leaves the other, and in use.
-    let left = engine.sign_out(Pk::new(world::ME)).blocking_recv().unwrap();
+    let left = engine
+        .sign_out(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .expect("signed out");
     assert_eq!(names(&left), [(world::SOMEONE, true)]);
     let me = sandbox.paths.account(Pk::new(world::ME));
     assert!(!me.viewer_card().exists(), "its card went with its session");
@@ -217,7 +221,8 @@ fn accounts_are_changed_between_and_signed_out_one_at_a_time() {
     let nobody = engine
         .sign_out(Pk::new(world::SOMEONE))
         .blocking_recv()
-        .unwrap();
+        .unwrap()
+        .expect("signed out");
     assert!(nobody.is_empty());
     assert_eq!(engine.load().blocking_recv().unwrap().found, Found::Nobody);
 }
@@ -233,7 +238,11 @@ fn a_sign_in_whose_check_read_no_name_is_named_as_the_list_of_accounts_names_it(
         return;
     };
     signed_in(&engine, &session_id(world::ME, "named"));
-    engine.sign_out(Pk::new(world::ME)).blocking_recv().unwrap();
+    engine
+        .sign_out(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .expect("signed out");
 
     let account = sandbox.paths.account(Pk::new(world::ME));
     snob_engine::runtime::budget::start_cooldown_for_test(
@@ -412,7 +421,8 @@ fn what_is_kept_is_measured_for_every_account_here_and_clearing_or_forgetting_ke
     engine
         .sign_out(Pk::new(world::SOMEONE))
         .blocking_recv()
-        .unwrap();
+        .unwrap()
+        .expect("signed out");
 
     let cache = |storage: &Storage| {
         storage

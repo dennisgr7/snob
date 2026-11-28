@@ -43,6 +43,7 @@ account-switched = Ahora usas { $account }
 sign-out-title = ¿Cerrar la sesión de { $account }?
 sign-out-body = La sesión y el perfil de navegador de snob para esta cuenta se borran de este ordenador. La sesión sigue activa en Instagram hasta que la cierres allí.
 sign-out-confirm = Cerrar sesión
+sign-out-failed = La sesión sigue abierta: no se pudo detener lo que se estaba ejecutando para esta cuenta ({ $code }).
 cancel = Cancelar
 back = Volver
 loading = Cargando

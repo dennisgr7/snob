@@ -102,6 +102,8 @@ struct State {
     /// The browser the last paste was said to come from.
     sent_as: Option<String>,
     sign_in: SignIn,
+    /// The code every sign-out fails under, when it does.
+    sign_out_fails: Option<String>,
     update: Update,
     /// The update checks left unanswered, kept so they stay that way.
     stalled: Option<Vec<oneshot::Sender<Update>>>,
@@ -246,6 +248,7 @@ impl Scripted {
             },
             sent_as: None,
             sign_in: SignIn::Done(account(42, "me", true)),
+            sign_out_fails: None,
             update: Update::None,
             stalled: None,
             fetch: (vec![Some(0), Some(50), Some(100)], true),
@@ -718,6 +721,6 @@ mod tests {
         assert!(!switched[1].active);
 
         let left = backend.sign_out(9001.into()).blocking_recv().unwrap();
-        assert_eq!(left, [account(42, "me", true)]);
+        assert_eq!(left, Ok(vec![account(42, "me", true)]));
     }
 }

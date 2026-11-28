@@ -70,6 +70,13 @@ impl Script<'_> {
         self
     }
 
+    /// From now on a sign-out signs nobody out, under this code, as when
+    /// the account's jobs could not be stopped.
+    pub fn sign_out_fails(&mut self, code: &str) -> &mut Self {
+        self.0.sign_out_fails = Some(code.to_string());
+        self
+    }
+
     /// How the next sign-in ends.
     pub fn sign_in(&mut self, outcome: SignIn) -> &mut Self {
         self.0.sign_in = outcome;
@@ -134,16 +141,19 @@ impl AuthBackend for Scripted {
         })
     }
 
-    fn sign_out(&self, pk: Pk) -> Answer<Vec<Account>> {
+    fn sign_out(&self, pk: Pk) -> Answer<Result<Vec<Account>, String>> {
         self.state().cursors.clear();
         let reels = Arc::clone(&self.state().reels);
         reels.leave();
         self.answer(Asked::SignOut(pk), move |state| {
+            if let Some(code) = &state.sign_out_fails {
+                return Err(code.clone());
+            }
             state.accounts.retain(|account| account.named.pk != pk);
             if let Some(first) = state.accounts.first_mut() {
                 first.active = true;
             }
-            state.accounts.clone()
+            Ok(state.accounts.clone())
         })
     }
 

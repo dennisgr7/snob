@@ -174,8 +174,10 @@ pub trait AuthBackend: Send + Sync + 'static {
     /// as given up.
     fn sign_in_in_a_window(&self, renewing: Option<Pk>, stop: CancelToken) -> Answer<SignIn>;
 
-    /// Signs `pk` out of this computer, and answers with the accounts left.
-    fn sign_out(&self, pk: Pk) -> Answer<Vec<Account>>;
+    /// Signs `pk` out of this computer, and answers with the accounts left;
+    /// or, when nothing was signed out because what runs for it could not
+    /// be stopped, with the code that was logged.
+    fn sign_out(&self, pk: Pk) -> Answer<Result<Vec<Account>, String>>;
 
     /// Makes `pk` the account in use, and answers with the accounts.
     fn switch_to(&self, pk: Pk) -> Answer<Vec<Account>>;
