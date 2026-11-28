@@ -263,8 +263,18 @@ struct Remote {
     own: Arc<Mutex<HashMap<Pk, snob_core::Epoch>>>,
     /// Poked when `own` has something again, for the look asleep without.
     minding: Arc<tokio::sync::Notify>,
-    /// Whether that look has been started.
-    looking: AtomicBool,
+    /// Whether that look is going.
+    looking: Arc<AtomicBool>,
+}
+
+/// Says the look for sign-outs ([`Remote::mind`]) is no longer going, when
+/// its task ends however it ends.
+struct NotLooking(Arc<AtomicBool>);
+
+impl Drop for NotLooking {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Remote {
@@ -279,7 +289,7 @@ impl Remote {
             alone: AtomicBool::new(false),
             own: Arc::default(),
             minding: Arc::default(),
-            looking: AtomicBool::new(false),
+            looking: Arc::default(),
         }
     }
 
@@ -299,7 +309,11 @@ impl Remote {
             Arc::clone(&self.own),
             Arc::clone(&self.minding),
         );
+        // A look dropped with the runtime it ran on is started again by the
+        // next request.
+        let stops = NotLooking(Arc::clone(&self.looking));
         tokio::spawn(async move {
+            let _stops = stops;
             loop {
                 if lock(&own).is_empty() {
                     minding.notified().await;
@@ -508,6 +522,20 @@ impl Drop for Link {
     }
 }
 
+/// Held by each of a link's two tasks: **when either ends, however it ends,
+/// the link is dead**, and every request still waiting fails now, every later
+/// one at once. A task dropped with the runtime it ran on never reaches its
+/// last line, and a link that still said it was alive would be handed out
+/// again forever.
+struct Dies(Arc<AtomicBool>, Pending);
+
+impl Drop for Dies {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+        lock(&self.1).clear();
+    }
+}
+
 /// Forgets a request whose caller stopped waiting, so its late answer is
 /// dropped rather than kept.
 struct Forget<'a>(&'a Pending, u64);
@@ -612,16 +640,22 @@ impl Link {
         let pending: Pending = Arc::default();
         let alive = Arc::new(AtomicBool::new(true));
         let (outgoing, mut queue) = mpsc::unbounded_channel::<zeroize::Zeroizing<Vec<u8>>>();
-        let writer = tokio::spawn(async move {
-            while let Some(frame) = queue.recv().await {
-                if wire::write(&mut to, &frame).await.is_err() {
-                    return;
-                }
-            }
-        });
-        let reader = {
-            let (pending, alive) = (Arc::clone(&pending), Arc::clone(&alive));
+        let writer = {
+            let dies = Dies(Arc::clone(&alive), Arc::clone(&pending));
             tokio::spawn(async move {
+                let _dies = dies;
+                while let Some(frame) = queue.recv().await {
+                    if wire::write(&mut to, &frame).await.is_err() {
+                        return;
+                    }
+                }
+            })
+        };
+        let reader = {
+            let dies = Dies(Arc::clone(&alive), Arc::clone(&pending));
+            let pending = Arc::clone(&pending);
+            tokio::spawn(async move {
+                let _dies = dies;
                 loop {
                     let body = match wire::read_body(&mut from).await {
                         Ok(Some(body)) => body,
@@ -644,10 +678,6 @@ impl Link {
                         Err(_) => tracing::debug!("skipped a message from the owner"),
                     }
                 }
-                // Every request still waiting fails now, and every later one
-                // at once.
-                alive.store(false, Ordering::SeqCst);
-                lock(&pending).clear();
             })
         };
         Self {
@@ -661,7 +691,7 @@ impl Link {
     }
 
     fn alive(&self) -> bool {
-        self.alive.load(Ordering::SeqCst)
+        self.alive.load(Ordering::SeqCst) && !self.tasks.iter().any(|task| task.is_finished())
     }
 
     /// Sends `message`, which has no answer, and does not wait.
@@ -1100,6 +1130,69 @@ mod tests {
         let third = login("42%3Athird%3A1", 1_800_000_600);
         assert!(!signed_out(&paths, &third));
         refused_everywhere(&paths, &again, "purged and logged in again").await;
+    }
+
+    /// A program that runs the engine on a runtime it then drops (one per
+    /// call, as a server might) finds the link made there dead, not handed
+    /// out again with no task left to read or write it, and the next link
+    /// reaches the owner.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_whose_runtime_is_gone_is_not_alive() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(root.path());
+        let owner = tokio::spawn({
+            let paths = paths.clone();
+            async move { server::run(&paths, Linger::for_a_sandbox(), wire::build()).await }
+        });
+        let open = async |paths: &AppPaths| {
+            let deadline = tokio::time::Instant::now() + REACH;
+            loop {
+                match Link::open(paths, None, Arc::default()).await {
+                    Ok(link) => return link,
+                    Err(e) if tokio::time::Instant::now() >= deadline => panic!("{e:#}"),
+                    Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
+                }
+            }
+        };
+        // So the owner, which leaves with its last command, stays for the
+        // link made after the stranded one.
+        let keeper = open(&paths).await;
+
+        let elsewhere = paths.clone();
+        let stranded = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let link = runtime.block_on(open(&elsewhere));
+            assert!(link.alive(), "alive while its runtime is");
+            drop(runtime);
+            link
+        })
+        .join()
+        .unwrap();
+        assert!(!stranded.alive(), "its tasks went with its runtime");
+        assert!(
+            stranded
+                .call(|id| wire::ToOwner::Release { id, pk: None }, LEAVING)
+                .await
+                .is_err()
+        );
+        drop(stranded);
+
+        let link = open(&paths).await;
+        assert!(matches!(
+            link.call(|id| wire::ToOwner::Release { id, pk: None }, LEAVING)
+                .await
+                .unwrap(),
+            wire::FromOwner::Done { .. }
+        ));
+        drop((link, keeper));
+        tokio::time::timeout(Duration::from_secs(10), owner)
+            .await
+            .expect("the owner leaves with its last command")
+            .unwrap()
+            .unwrap();
     }
 
     /// A command of another build leaves alone an owner still serving a

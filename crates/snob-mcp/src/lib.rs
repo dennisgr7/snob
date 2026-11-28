@@ -799,40 +799,31 @@ impl ServerHandler for Server {
                     self.closing.clone(),
                     context.peer.clone(),
                     context.meta.get_progress_token(),
-                    async move {
-                        let notices = Arc::clone(&work_front.notices)
-                            as Arc<dyn snob_engine::runtime::host::Notices>;
-                        tokio::task::spawn_blocking(move || {
-                            let rt = tokio::runtime::Builder::new_current_thread()
-                                .enable_all()
-                                .build()?;
-                            rt.block_on(snob_engine::runtime::host::with_notices(
-                                notices,
-                                async move {
-                                    let offer = tools::Offer {
-                                        writes,
-                                        downloads: downloads_owned.as_deref(),
-                                        accounts: any_account,
-                                        pinned: pinned_owned.as_deref(),
-                                    };
-                                    let confirmed_ref = confirmed_owned
-                                        .as_ref()
-                                        .map(tools::OwnedConfirmed::as_borrowed);
-                                    tools::execute_inline(
-                                        action,
-                                        &env,
-                                        acting_owned.as_deref(),
-                                        offer,
-                                        confirmed_ref.as_ref(),
-                                        &work_front,
-                                        max_wait,
-                                    )
-                                    .await
-                                },
-                            ))
-                        })
-                        .await?
-                    },
+                    front::on_the_engine(
+                        Arc::clone(&work_front.notices)
+                            as Arc<dyn snob_engine::runtime::host::Notices>,
+                        move || async move {
+                            let offer = tools::Offer {
+                                writes,
+                                downloads: downloads_owned.as_deref(),
+                                accounts: any_account,
+                                pinned: pinned_owned.as_deref(),
+                            };
+                            let confirmed_ref = confirmed_owned
+                                .as_ref()
+                                .map(tools::OwnedConfirmed::as_borrowed);
+                            tools::execute_inline(
+                                action,
+                                &env,
+                                acting_owned.as_deref(),
+                                offer,
+                                confirmed_ref.as_ref(),
+                                &work_front,
+                                max_wait,
+                            )
+                            .await
+                        },
+                    ),
                 )
                 .await;
                 let mut told = match outcome {

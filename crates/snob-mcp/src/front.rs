@@ -1,7 +1,7 @@
 //! The MCP server's in-process engine environment and per-call [`Front`].
 //!
-//! Every inline tool runs directly on `snob-engine` inside the originating
-//! request task so:
+//! Every inline tool runs on `snob-engine` on the server's one runtime
+//! ([`on_the_engine`]), raced in the originating request task so:
 //! - progress updates from `snob_engine::runtime::host::Progress` flow through
 //!   an unbounded channel to `peer.notify_progress(...)` in the request task;
 //! - notices from `snob_engine::runtime::host::Notices` are scoped via
@@ -462,6 +462,27 @@ impl McpFront {
             cancel: Some(self.cancel.clone()),
         }
     }
+}
+
+/// Runs engine work on the server's own runtime, on a blocking thread of it,
+/// with task-scoped `notices`: an engine future need not be `Send`.
+///
+/// **Never on a runtime of the call's own**: the engine keeps process-wide
+/// state bound to the runtime that made it (the link to the owner of the
+/// browsers, its reader and writer, the browsers this process runs itself),
+/// and a runtime dropped after one call would leave the next one a link
+/// whose tasks are gone.
+pub async fn on_the_engine<T, Fut>(
+    notices: Arc<dyn Notices>,
+    work: impl FnOnce() -> Fut + Send + 'static,
+) -> Result<T>
+where
+    T: Send + 'static,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || handle.block_on(host::with_notices(notices, work())))
+        .await?
 }
 
 /// Runs `future` inside the originating request task with task-scoped engine

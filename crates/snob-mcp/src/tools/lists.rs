@@ -1401,51 +1401,37 @@ pub async fn execute_inline(
             let mut app = env
                 .open_app(&account, front, max_wait)?
                 .ok_or_else(sentences::no_session)?;
-            let notices = std::sync::Arc::clone(&front.notices)
-                as std::sync::Arc<dyn snob_engine::runtime::host::Notices>;
-            let filtered = tokio::task::spawn_blocking(move || -> Result<Vec<User>> {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()?;
-                rt.block_on(snob_engine::runtime::host::with_notices(
-                    notices,
-                    async move {
-                        let query = ListQuery {
-                            target,
-                            yes: true,
-                            refresh: false,
-                            cache: true,
-                            max_age: DEFAULT_MAX_AGE,
-                            no_resume: false,
-                            max_pages: None,
-                            over_budget: None,
-                            walk_at_most_every: None,
-                        };
-                        let users = match what {
-                            ListTarget::List(kind) => {
-                                let (users, outcome) = lists::list(&mut app, &query, kind).await?;
-                                tell_served(&app, kind, &outcome);
-                                users
-                            }
-                            ListTarget::Crossing(crossing) => {
-                                let crossed =
-                                    cross::cross(&mut app, &query, crossing, async |app, q, k| {
-                                        lists::list(app, q, k).await
-                                    })
-                                    .await?;
-                                tell_served(&app, crossing.against(), &crossed.against_outcome);
-                                tell_served(&app, crossing.base(), &crossed.base_outcome);
-                                crossed.result
-                            }
-                        };
-                        Ok(users
-                            .into_iter()
-                            .filter(|user| filter.allows(user))
-                            .collect())
-                    },
-                ))
-            })
-            .await??;
+            let query = ListQuery {
+                target,
+                yes: true,
+                refresh: false,
+                cache: true,
+                max_age: DEFAULT_MAX_AGE,
+                no_resume: false,
+                max_pages: None,
+                over_budget: None,
+                walk_at_most_every: None,
+            };
+            let users = match what {
+                ListTarget::List(kind) => {
+                    let (users, outcome) = lists::list(&mut app, &query, kind).await?;
+                    tell_served(&app, kind, &outcome);
+                    users
+                }
+                ListTarget::Crossing(crossing) => {
+                    let crossed = cross::cross(&mut app, &query, crossing, async |app, q, k| {
+                        lists::list(app, q, k).await
+                    })
+                    .await?;
+                    tell_served(&app, crossing.against(), &crossed.against_outcome);
+                    tell_served(&app, crossing.base(), &crossed.base_outcome);
+                    crossed.result
+                }
+            };
+            let filtered: Vec<User> = users
+                .into_iter()
+                .filter(|user| filter.allows(user))
+                .collect();
             let served = answer::served_values(&front.progress.served_records());
             Ok(answer::list_result(
                 &filtered, &served, offset, limit, paginate,
