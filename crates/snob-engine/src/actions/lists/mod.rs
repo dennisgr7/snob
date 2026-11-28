@@ -4,6 +4,7 @@
 /// served: a day.
 pub const DEFAULT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
+pub mod consent;
 pub mod cooldown;
 pub mod cross;
 pub mod estimate;

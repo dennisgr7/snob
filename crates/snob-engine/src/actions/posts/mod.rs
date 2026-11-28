@@ -36,8 +36,8 @@ use crate::runtime::exit::{ExitCode, ExitError};
 mod comments;
 mod document;
 mod grid;
-mod likers;
-mod save;
+pub mod likers;
+pub mod save;
 
 pub use comments::{
     CommentLine, Comments, MOST_COMMENT_PAGES, MOST_THREADS, Thread, comment_pages, first_comments,

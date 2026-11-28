@@ -1,0 +1,126 @@
+//! What a use case's `run` is handed, and **the only way it reaches an
+//! account**: opened under the spec's cooldown rule and the engine's limits,
+//! with an agent's act recorded before the first request.
+
+use snob_core::Pk;
+
+use super::{Act, Call, Engine, Failure, Front, Sends, Spec, Viewer, WhenHeld, Yes};
+
+use crate::runtime::app::{App, OpenConfig};
+use crate::store::paths::AccountPaths;
+
+pub struct Cx {
+    engine: Engine,
+    spec: Spec,
+    viewer: Option<Viewer>,
+    call: Call,
+    given: bool,
+    act: Act,
+    act_id: Option<i64>,
+    opened: bool,
+}
+
+impl Cx {
+    pub(super) fn new(
+        engine: Engine,
+        spec: Spec,
+        viewer: Option<Viewer>,
+        call: Call,
+        given: bool,
+        act: Act,
+    ) -> Self {
+        Self {
+            engine,
+            spec,
+            viewer,
+            call,
+            given,
+            act,
+            act_id: None,
+            opened: false,
+        }
+    }
+
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    pub fn viewer(&self) -> Option<&Viewer> {
+        self.viewer.as_ref()
+    }
+
+    /// For stored reads: the files of the account the call acts as.
+    pub fn account_paths(&self) -> Option<AccountPaths> {
+        self.viewer
+            .as_ref()
+            .map(|viewer| self.engine.paths().account(viewer.pk))
+    }
+
+    pub fn front(&self) -> &Front {
+        &self.call.front
+    }
+
+    /// Whether the call carried a yes the engine checked.
+    pub fn given(&self) -> bool {
+        self.given
+    }
+
+    /// The account opened to send: refused in a cooldown first when the spec
+    /// says so, under the engine's limits (`spend.lock`), then, for a yes an
+    /// agent gave, **its act recorded before the App is handed back**, so
+    /// before the first request and never for a call refused earlier. Once
+    /// per call.
+    pub fn account(&mut self) -> Result<App, Failure> {
+        if self.spec.sends == Sends::Nothing {
+            return Err(anyhow::anyhow!(
+                "{} sends nothing, and opened its account to send",
+                self.spec.name
+            )
+            .into());
+        }
+        let config = self.engine.limits();
+        let mut app = self.open(self.spec.held, config)?;
+        if let (true, Some(Yes::Agent(yes))) = (self.given, &self.call.yes) {
+            let confirmation = crate::runtime::mcp_acts::Confirmation {
+                via: yes.via,
+                client: yes.client.as_deref(),
+            };
+            self.act_id = crate::runtime::mcp_acts::record(
+                &mut app,
+                Some(confirmation),
+                self.act.action,
+                self.act.target.as_deref(),
+                Some(yes.writes_a_day),
+            )?;
+        }
+        Ok(app)
+    }
+
+    /// The account opened to read what is stored: no `spend.lock` and no
+    /// act. Once per call.
+    pub fn reader(&mut self) -> Result<App, Failure> {
+        let config = OpenConfig {
+            spend_alone: false,
+            ..self.engine.limits()
+        };
+        self.open(self.spec.held, config)
+    }
+
+    /// Records on this call's act the account it turned out to be about.
+    pub fn resolved(&self, app: &App, pk: Pk) {
+        crate::runtime::mcp_acts::resolved(app, self.act_id, pk);
+    }
+
+    fn open(&mut self, held: WhenHeld, config: OpenConfig) -> Result<App, Failure> {
+        if std::mem::replace(&mut self.opened, true) {
+            return Err(anyhow::anyhow!("{} opened its account twice", self.spec.name).into());
+        }
+        let viewer = self
+            .viewer
+            .clone()
+            .ok_or_else(crate::runtime::sentences::no_session)?;
+        self.engine
+            .account_of(viewer)
+            .begin_with(self.call.front.clone(), held, config)
+    }
+}

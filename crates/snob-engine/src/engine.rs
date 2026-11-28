@@ -1,0 +1,442 @@
+//! The engine of one data directory, opened once per process. **The only code
+//! that sets the process-wide state** (trust, the helper binary, where requests
+//! leave from, the layout, attended, where notices go, the root stop).
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use snob_core::Pk;
+use snob_ig::pace::CancelToken;
+
+use crate::runtime::account::{Registry, Unresolved};
+use crate::runtime::app::{App, OpenConfig};
+use crate::runtime::exit::{ExitError, Failure};
+use crate::runtime::facts::{Held, Viewer};
+use crate::runtime::host::{Front, Notices};
+use crate::runtime::layout::Settled;
+use crate::runtime::tls::Trust;
+use crate::store::paths::{AccountPaths, AppPaths};
+use crate::store::secrets::SecretStore;
+
+/// What a host opens the engine with.
+pub struct EngineConfig {
+    pub paths: AppPaths,
+    /// With `.with_service(..)` in a sandbox.
+    pub secrets: SecretStore,
+    /// What every Instagram client trusts; the platform's roots by default.
+    pub trust: Trust,
+    /// The binary the engine starts for its own processes, with the globals each
+    /// takes first: the browsers' owner (`__browser-owner`), a scan's job
+    /// (`__job start`), its supervisor (`__job run`), an automation's run
+    /// (`watch once --automation`), the update fetch (`__update fetch`).
+    pub helper: Option<Helper>,
+    pub transport: Transport,
+    pub layout: Layout,
+    /// Somebody waits on this host now, for the pace its browsers run at.
+    pub attended: bool,
+    /// This host's `max_wait` and `spend_alone`, for every account it opens.
+    pub limits: OpenConfig,
+    /// Where notices said outside any call go.
+    pub notices: Arc<dyn Notices>,
+    /// The host's root stop. Every call's cancel is a child of it.
+    pub stop: CancelToken,
+}
+
+impl EngineConfig {
+    /// `paths` and `secrets`, with nothing to start, every request from a
+    /// browser of this process's own, a pending layout settled, nobody
+    /// waiting, no limits, notices on standard error and a stop of its own.
+    pub fn new(paths: AppPaths, secrets: SecretStore) -> Self {
+        Self {
+            paths,
+            secrets,
+            trust: Trust::default(),
+            helper: None,
+            transport: Transport::InProcess,
+            layout: Layout::Settle,
+            attended: false,
+            limits: OpenConfig::default(),
+            notices: crate::runtime::host::stderr_notices(),
+            stop: CancelToken::default(),
+        }
+    }
+}
+
+/// The binary the engine starts for its own processes, and the flags each
+/// takes ahead of its command.
+#[derive(Clone, Debug)]
+pub struct Helper {
+    pub program: PathBuf,
+    pub globals: Vec<OsString>,
+}
+
+impl Helper {
+    /// The running binary, which has the hidden commands itself.
+    pub fn this_binary(globals: Vec<OsString>) -> std::io::Result<Self> {
+        Ok(Self {
+            program: std::env::current_exe()?,
+            globals,
+        })
+    }
+}
+
+/// Where the requests of every client built from now on leave from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transport {
+    /// The owner process's browsers (needs a helper; without one, `InProcess`).
+    Owner,
+    /// A browser of this process's own (`SNOB_NO_OWNER`).
+    InProcess,
+    /// No browser (`SNOB_NO_BROWSER`).
+    PlainHttp,
+    /// Nothing installed: a run that sends nothing (a job's dispatch).
+    Nothing,
+}
+
+impl Transport {
+    /// **The one reader of `SNOB_NO_BROWSER` and `SNOB_NO_OWNER`** in a front.
+    pub fn from_env() -> Self {
+        use crate::platform::system::env::flag;
+        if flag("SNOB_NO_BROWSER") {
+            Self::PlainHttp
+        } else if flag("SNOB_NO_OWNER") {
+            Self::InProcess
+        } else {
+            Self::Owner
+        }
+    }
+}
+
+/// Whether a pending single-account layout is moved under its account at
+/// open (`Settle`), or left for the command (`purge`, `import`, `fetch`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Settle,
+    LeaveAsIs,
+}
+
+/// Which account a call acts as.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Who {
+    /// The account in use here: the active one, else the only one.
+    Active,
+    /// By username or id, as typed; never widened to another.
+    Named(String),
+    Pk(Pk),
+}
+
+/// What a use case does when its account is in a cooldown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhenHeld {
+    /// Refused before the account is opened: no browser starts.
+    Refuse,
+    /// Opened anyway, to serve what is stored with its date.
+    Serve,
+    /// Opened anyway, to answer how the account stands.
+    Answer,
+}
+
+/// The engine, opened, and what settling a pending layout did.
+pub struct Opened {
+    pub engine: Engine,
+    pub settled: Option<Settled>,
+}
+
+/// The engine of one data directory. Cloned freely: one per process.
+#[derive(Clone)]
+pub struct Engine(Arc<Inner>);
+
+struct Inner {
+    paths: AppPaths,
+    secrets: SecretStore,
+    helper: Option<Helper>,
+    transport: Transport,
+    limits: OpenConfig,
+    stop: CancelToken,
+}
+
+impl Engine {
+    /// Sets trust, the helper, the notices sink and the transport, settles a
+    /// pending layout (quitting an old owner first), and sets attended, in
+    /// the order the command line always has. Sends nothing.
+    pub async fn open(config: EngineConfig) -> anyhow::Result<Opened> {
+        let EngineConfig {
+            paths,
+            secrets,
+            trust,
+            helper,
+            transport,
+            layout,
+            attended,
+            limits,
+            notices,
+            stop,
+        } = config;
+        // Before any client exists: a run cannot change what it trusts
+        // halfway through.
+        if let Err(already) = crate::runtime::tls::use_trust(trust.clone())
+            && already != trust
+        {
+            anyhow::bail!("the trust store was already decided for this run");
+        }
+        if let Some(helper) = &helper {
+            crate::platform::system::exe::start_as(helper.program.clone());
+            crate::platform::system::exe::start_with(helper.globals.clone());
+        }
+        crate::runtime::host::tell_notices_to(notices);
+        // Before anything reads the layout, with no browser of an older
+        // layout's owner still writing into it.
+        let settled = match layout {
+            Layout::Settle if crate::runtime::layout::pending(&paths) => {
+                crate::browser::owner::quit(&paths).await;
+                Some(crate::runtime::layout::settle(&paths, &secrets)?)
+            }
+            Layout::Settle | Layout::LeaveAsIs => None,
+        };
+        let transport = match (transport, &helper) {
+            (Transport::Owner, None) => Transport::InProcess,
+            (transport, _) => transport,
+        };
+        match (transport, &helper) {
+            (Transport::Owner, Some(helper)) => {
+                let mut start = helper.globals.clone();
+                start.push(crate::browser::owner::COMMAND.into());
+                crate::browser::owner::install(&paths, Some(start));
+            }
+            (Transport::Owner | Transport::InProcess, _) => {
+                crate::browser::owner::install(&paths, None);
+            }
+            (Transport::PlainHttp | Transport::Nothing, _) => {}
+        }
+        crate::browser::owner::attended(attended);
+        Ok(Opened {
+            engine: Self(Arc::new(Inner {
+                paths,
+                secrets,
+                helper,
+                transport,
+                limits,
+                stop,
+            })),
+            settled,
+        })
+    }
+
+    /// Writes back what the browsers kept of each session and leaves them
+    /// (`owner::finish`), then stops whatever still runs under the root.
+    pub async fn close(&self) {
+        crate::browser::owner::finish(&self.0.secrets, &self.0.paths).await;
+        self.0.stop.cancel();
+    }
+
+    pub fn paths(&self) -> &AppPaths {
+        &self.0.paths
+    }
+
+    pub fn secrets(&self) -> &SecretStore {
+        &self.0.secrets
+    }
+
+    pub fn limits(&self) -> OpenConfig {
+        self.0.limits.clone()
+    }
+
+    pub fn stop(&self) -> &CancelToken {
+        &self.0.stop
+    }
+
+    /// Whether the engine has a binary to start for its own processes.
+    pub fn has_helper(&self) -> bool {
+        self.0.helper.is_some()
+    }
+
+    /// Whether a request built now leaves from a browser: decided by the
+    /// transport the engine was opened with.
+    pub fn sends_from_a_browser(&self) -> bool {
+        matches!(self.0.transport, Transport::Owner | Transport::InProcess)
+    }
+
+    /// Somebody waits on this host now, or nobody does.
+    pub fn set_attended(&self, attended: bool) {
+        crate::browser::owner::attended(attended);
+    }
+
+    /// Which account `who` is, from files only: `None` when nobody is
+    /// signed in here. A name or a pk not signed in here is
+    /// `no_such_account`, never another account.
+    pub fn resolve(&self, who: &Who) -> Result<Option<Viewer>, Failure> {
+        let registry = Registry::load(self.paths()).map_err(anyhow::Error::from)?;
+        let found = match who {
+            Who::Active => crate::runtime::account::resolve(None, None, &registry),
+            Who::Named(name) => crate::runtime::account::named(name, &registry),
+            Who::Pk(_) if registry.accounts.is_empty() => Err(Unresolved::NoAccount),
+            Who::Pk(pk) => registry
+                .get(*pk)
+                .map(Viewer::from)
+                .ok_or_else(|| Unresolved::Unknown(pk.to_string())),
+        };
+        match found {
+            Ok(viewer) => Ok(Some(viewer)),
+            Err(Unresolved::NoAccount) => Ok(None),
+            Err(unknown @ Unresolved::Unknown(_)) => {
+                let error = unknown.into_error();
+                Err(Failure::of(match error.downcast::<ExitError>() {
+                    Ok(exit) => exit.with_reason("no_such_account").into(),
+                    Err(error) => error,
+                }))
+            }
+            Err(other) => Err(Failure::of(other.into_error())),
+        }
+    }
+
+    /// One account to act as, resolved once; no session stored here is the
+    /// refusal every command gives.
+    pub fn account(&self, who: &Who) -> Result<Account, Failure> {
+        let viewer = self
+            .resolve(who)?
+            .ok_or_else(crate::runtime::sentences::no_session)?;
+        Ok(self.account_of(viewer))
+    }
+
+    /// The account `viewer` resolved to.
+    pub(crate) fn account_of(&self, viewer: Viewer) -> Account {
+        Account {
+            engine: self.clone(),
+            paths: self.paths().account(viewer.pk),
+            viewer,
+        }
+    }
+}
+
+/// One account the engine can act as.
+pub struct Account {
+    engine: Engine,
+    viewer: Viewer,
+    paths: AccountPaths,
+}
+
+impl Account {
+    pub fn viewer(&self) -> &Viewer {
+        &self.viewer
+    }
+
+    pub fn paths(&self) -> &AccountPaths {
+        &self.paths
+    }
+
+    /// From files: until when this account may send nothing.
+    pub fn held(&self) -> Result<Option<Held>, Failure> {
+        let now = snob_core::clock::now_ms();
+        let (_, budget) = crate::runtime::app::standing(&self.paths, now)?;
+        Ok(crate::runtime::app::held_in(&budget, &self.paths, now))
+    }
+
+    /// The account opened for a run, on the engine's secrets and limits.
+    /// Under [`WhenHeld::Refuse`] a cooldown is refused **before the account
+    /// is opened**, so no browser starts. A front with no cancel of its own
+    /// is stopped by the engine's root.
+    pub fn begin(&self, front: Front, held: WhenHeld) -> Result<App, Failure> {
+        self.begin_with(front, held, self.engine.limits())
+    }
+
+    pub(crate) fn begin_with(
+        &self,
+        mut front: Front,
+        held: WhenHeld,
+        config: OpenConfig,
+    ) -> Result<App, Failure> {
+        if held == WhenHeld::Refuse
+            && let Some(held) = self.held()?
+        {
+            return Err(
+                crate::runtime::sentences::refuse_held(&held, "nothing can be sent").into(),
+            );
+        }
+        if front.cancel.is_none() {
+            front.cancel = Some(self.engine.stop().child());
+        }
+        let secrets = self.engine.secrets().session_of(&self.paths);
+        App::open_with(&secrets, &self.paths, move || front, config)?
+            .ok_or_else(|| crate::runtime::sentences::no_session().into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn opening_the_engine_settles_an_old_layout() {
+        use snob_core::session::{Session, SessionOrigin};
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        paths.ensure_dirs().unwrap();
+        let secrets = SecretStore::new(paths.clone(), true).with_service(&format!(
+            "snob-ig-test-engine-layout-{}",
+            std::process::id()
+        ));
+        // The single-account layout: its database and its session file.
+        crate::runtime::layout::testing::write_marker(&paths.data_dir().join("snob.db"), "old");
+        let me = paths.account(Pk::new(42));
+        let session =
+            Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
+        secrets.session_of(&me).save(&session).unwrap();
+        std::fs::rename(me.session_file(), paths.data_dir().join("session.json")).unwrap();
+        let _ = std::fs::remove_file(me.signed_in());
+        let _ = std::fs::remove_file(me.dir().join(".session.json.tmp.lock"));
+        let _ = std::fs::remove_dir(me.dir());
+        assert!(
+            crate::runtime::layout::pending(&paths),
+            "an old layout is laid"
+        );
+
+        let Opened { engine, settled } = Engine::open(EngineConfig {
+            transport: Transport::Nothing,
+            ..EngineConfig::new(paths.clone(), secrets.clone())
+        })
+        .await
+        .unwrap();
+
+        assert!(settled.is_some(), "the open said it settled one");
+        assert!(!crate::runtime::layout::pending(&paths));
+        assert!(!paths.data_dir().join("snob.db").exists());
+        assert_eq!(
+            crate::runtime::layout::testing::read_marker(&me.db_file()).as_deref(),
+            Some("old"),
+            "the database moved under its account"
+        );
+        assert_eq!(
+            engine
+                .resolve(&Who::Active)
+                .unwrap()
+                .map(|viewer| viewer.pk),
+            Some(Pk::new(42))
+        );
+        assert!(!engine.sends_from_a_browser());
+        assert!(!engine.has_helper());
+        let _ = secrets.session_of(&me).delete();
+    }
+
+    #[tokio::test]
+    async fn a_layout_left_as_is_is_not_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        paths.ensure_dirs().unwrap();
+        let secrets = SecretStore::new(paths.clone(), true)
+            .with_service(&format!("snob-ig-test-engine-as-is-{}", std::process::id()));
+        crate::runtime::layout::testing::write_marker(&paths.data_dir().join("snob.db"), "old");
+        assert!(crate::runtime::layout::pending(&paths));
+
+        let Opened { settled, .. } = Engine::open(EngineConfig {
+            transport: Transport::Nothing,
+            layout: Layout::LeaveAsIs,
+            ..EngineConfig::new(paths.clone(), secrets)
+        })
+        .await
+        .unwrap();
+
+        assert!(settled.is_none());
+        assert!(crate::runtime::layout::pending(&paths));
+    }
+}

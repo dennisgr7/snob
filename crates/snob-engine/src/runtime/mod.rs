@@ -22,6 +22,7 @@ pub mod purge;
 pub mod relay;
 pub mod secrets;
 pub mod sentences;
+pub mod session;
 pub mod shortcode;
 pub mod status;
 pub mod storage;

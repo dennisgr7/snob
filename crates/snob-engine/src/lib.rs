@@ -6,6 +6,11 @@
 //! nothing itself**: whoever runs it hands it a front ([`runtime::host`]), the
 //! command line its bars and prompts, an app its own views.
 //!
+//! **The door is [`Engine`] and [`api`]**: a host opens the engine once
+//! ([`Engine::open`]) and calls each action as a use case
+//! (`engine.run::<api::<area>::<Type>>(call, request)`), answered with a
+//! document of `snob_core::doc` or an [`api::Failure`].
+//!
 //! Organized into six blocks plus the isolated Reels section and test sandbox:
 //!
 //! - [`platform`]: operating system plumbing, files, ffmpeg, logging, updates;
@@ -23,8 +28,10 @@
 //!   the databases with.
 
 pub mod actions;
+pub mod api;
 pub mod automation;
 pub mod browser;
+mod engine;
 #[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub mod fixtures;
@@ -34,3 +41,5 @@ pub mod runtime;
 #[cfg(feature = "testing")]
 pub mod sandbox;
 pub(crate) mod store;
+
+pub use engine::{Account, Engine, EngineConfig, Helper, Layout, Opened, Transport};

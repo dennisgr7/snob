@@ -1,0 +1,602 @@
+//! [`Engine::run`] and [`Engine::ahead`]: **the one order of checks** every
+//! call of every front goes through. Who the call acts as, from files; what
+//! the use case decides ahead, from files; the yes; the action, which reaches
+//! its account only through [`Cx`]; one line logged, never the request.
+
+use std::sync::Arc;
+
+use super::{
+    Ahead, AskAt, Before, By, Call, Cx, Document, Engine, Failure, Question, UseCase, Viewer, Yes,
+};
+use crate::runtime::exit::{ExitCode, ExitError};
+
+impl Engine {
+    /// Who the call acts as and what the use case decides ahead, from files
+    /// only, sending nothing: MCP's check before it asks.
+    pub fn ahead<U: UseCase>(
+        &self,
+        call: &Call,
+        request: &U::Request,
+    ) -> Result<Ahead<U::Out>, Failure> {
+        let viewer = self.resolve(&call.who)?;
+        U::ahead(
+            &Before {
+                engine: self,
+                viewer: viewer.as_ref(),
+                call,
+            },
+            request,
+        )
+    }
+
+    /// Runs one use case in the order every call takes, with its notices
+    /// going where the call's front says.
+    pub async fn run<U: UseCase>(
+        &self,
+        call: Call,
+        request: U::Request,
+    ) -> Result<U::Out, Failure> {
+        let notices = Arc::clone(&call.front.notices);
+        let ran =
+            crate::runtime::host::with_notices(notices, self.in_order::<U>(call, request)).await;
+        match &ran {
+            Ok(out) => tracing::debug!(
+                target: "snob_engine::api",
+                case = U::SPEC.name,
+                outcome = out.outcome().as_str(),
+                "ran"
+            ),
+            Err(failure) => tracing::debug!(
+                target: "snob_engine::api",
+                case = U::SPEC.name,
+                outcome = failure.kind().as_str(),
+                reason = failure.reason().map(|reason| reason.as_str()),
+                "ran"
+            ),
+        }
+        ran
+    }
+
+    async fn in_order<U: UseCase>(
+        &self,
+        call: Call,
+        request: U::Request,
+    ) -> Result<U::Out, Failure> {
+        let viewer = self.resolve(&call.who)?;
+        let ahead = U::ahead(
+            &Before {
+                engine: self,
+                viewer: viewer.as_ref(),
+                call: &call,
+            },
+            &request,
+        )?;
+        let given = match ahead {
+            Ahead::Go => false,
+            Ahead::Settled(out) => return Ok(out),
+            Ahead::Ask { question, at } => {
+                given(&call, viewer.as_ref(), &question, at, U::SPEC.name).await?
+            }
+        };
+        let act = U::act(&request);
+        U::run(
+            Cx::new(self.clone(), U::SPEC, viewer, call, given, act),
+            request,
+        )
+        .await
+    }
+}
+
+/// Whether the call goes on with a yes (`true`), goes on to be asked inside
+/// or with none needed (`false`), or is refused.
+async fn given(
+    call: &Call,
+    viewer: Option<&Viewer>,
+    question: &Question,
+    at: AskAt,
+    name: &str,
+) -> Result<bool, Failure> {
+    match &call.yes {
+        Some(Yes::Agent(yes)) if viewer.map(|viewer| viewer.pk) != Some(yes.bound_to) => {
+            Err(not_for_this_call())
+        }
+        Some(_) => Ok(true),
+        None => match at {
+            AskAt::OfAnAgent if call.by == By::Person => Ok(false),
+            AskAt::Inside if call.front.ask.can_ask() => Ok(false),
+            AskAt::Now if call.front.ask.can_ask() => {
+                if let Some(warning) = &question.warning {
+                    call.front.progress.warn(warning);
+                }
+                let ask = Arc::clone(&call.front.ask);
+                let text = question.text.clone();
+                // As `App::confirm` asks: never holding a worker while the
+                // person thinks.
+                let yes = tokio::task::spawn_blocking(move || ask.confirm(&text))
+                    .await
+                    .map_err(anyhow::Error::from)??;
+                if yes { Ok(true) } else { Err(declined(name)) }
+            }
+            AskAt::Now | AskAt::Inside | AskAt::OfAnAgent => Err(consent_required(name)),
+        },
+    }
+}
+
+fn not_for_this_call() -> Failure {
+    ExitError::new(
+        ExitCode::Error,
+        "the yes was given for another account or another call; nothing was sent",
+    )
+    .with_reason("not_for_this_call")
+    .with_hint("ask again")
+    .into()
+}
+
+fn consent_required(name: &str) -> Failure {
+    crate::runtime::sentences::refuse_unattended(
+        format!("{name} needs a yes"),
+        "Give the yes with the call.".to_string(),
+    )
+    .into()
+}
+
+fn declined(name: &str) -> Failure {
+    ExitError::new(
+        ExitCode::Interrupted,
+        format!("nothing was done: {name} was not confirmed"),
+    )
+    .with_reason("declined")
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use snob_core::doc::error::Reason;
+    use snob_core::session::{Session, SessionOrigin};
+    use snob_core::{Epoch, Pk};
+
+    use super::super::*;
+    use crate::engine::{EngineConfig, Transport};
+    use crate::runtime::app::OpenConfig;
+    use crate::runtime::exit::ExitCode;
+    use crate::store::paths::{AccountPaths, AppPaths};
+    use crate::store::registry::Registry;
+    use crate::store::secrets::SecretStore;
+
+    const ME: Pk = Pk::new(42);
+
+    /// What happened, in order, as the fake use case and the fake person saw it.
+    #[derive(Clone, Debug, Default)]
+    struct Log(Arc<Mutex<Vec<String>>>);
+
+    impl Log {
+        fn push(&self, line: String) {
+            self.0.lock().unwrap().push(line);
+        }
+        fn lines(&self) -> Vec<String> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, serde::Serialize)]
+    enum Opens {
+        Account,
+        Reader,
+    }
+
+    #[derive(Clone, Debug, serde::Serialize)]
+    struct Request {
+        #[serde(skip)]
+        log: Log,
+        #[serde(skip)]
+        me: Option<AccountPaths>,
+        #[serde(skip)]
+        ask: Option<AskAt>,
+        settle: bool,
+        opens: Opens,
+        asks_inside: bool,
+    }
+
+    impl Request {
+        fn new(log: &Log, me: &AccountPaths, opens: Opens) -> Self {
+            Self {
+                log: log.clone(),
+                me: Some(me.clone()),
+                ask: None,
+                settle: false,
+                opens,
+                asks_inside: false,
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct Done;
+
+    impl super::super::Document for Done {
+        const NAME: &'static str = "done";
+        fn to_json(&self) -> serde_json::Value {
+            serde_json::Value::Null
+        }
+    }
+
+    fn acts(me: &AccountPaths) -> i64 {
+        let store = crate::store::db::Store::open(me).unwrap();
+        crate::store::db::mcp_acts::count(store.conn()).unwrap()
+    }
+
+    fn ahead_of(request: &Request) -> Result<Ahead<Done>, Failure> {
+        request.log.push("ahead".into());
+        if request.settle {
+            return Ok(Ahead::Settled(Done));
+        }
+        Ok(match request.ask {
+            Some(at) => Ahead::Ask {
+                question: Question {
+                    text: "go on?".into(),
+                    warning: None,
+                    about: About::Walk,
+                },
+                at,
+            },
+            None => Ahead::Go,
+        })
+    }
+
+    fn run_of(mut cx: Cx, request: Request) -> Run<Done> {
+        Box::pin(async move {
+            let log = request.log.clone();
+            log.push(format!("run, given {}", cx.given()));
+            let app = match request.opens {
+                Opens::Account => cx.account()?,
+                Opens::Reader => cx.reader()?,
+            };
+            let me = request.me.as_ref().unwrap();
+            log.push(format!("opened, {} acts", acts(me)));
+            if request.asks_inside {
+                let yes = app.confirm("inside?".into()).await?;
+                log.push(format!("answered {yes} inside"));
+            }
+            Ok(Done)
+        })
+    }
+
+    macro_rules! fake {
+        ($name:ident, $sends:expr, $held:expr) => {
+            struct $name;
+            impl UseCase for $name {
+                const SPEC: Spec = Spec {
+                    name: stringify!($name),
+                    sends: $sends,
+                    held: $held,
+                    fronts: Fronts::ALL,
+                };
+                type Request = Request;
+                type Out = Done;
+                fn ahead(_: &Before<'_>, request: &Request) -> Result<Ahead<Done>, Failure> {
+                    ahead_of(request)
+                }
+                fn run(cx: Cx, request: Request) -> Run<Done> {
+                    run_of(cx, request)
+                }
+            }
+        };
+    }
+
+    fake!(Reads, Sends::Reads, WhenHeld::Refuse);
+    fake!(Stored, Sends::Nothing, WhenHeld::Answer);
+
+    /// A person who answers `yes` to every question, writing it down.
+    struct Person {
+        log: Log,
+        yes: bool,
+    }
+
+    impl Ask for Person {
+        fn can_ask(&self) -> bool {
+            true
+        }
+        fn confirm(&self, question: &str) -> anyhow::Result<bool> {
+            self.log.push(format!("asked {question}"));
+            Ok(self.yes)
+        }
+    }
+
+    struct Sandbox {
+        _tmp: tempfile::TempDir,
+        engine: Engine,
+        me: AccountPaths,
+        secrets: SecretStore,
+    }
+
+    impl Drop for Sandbox {
+        fn drop(&mut self) {
+            let _ = self.secrets.session_of(&self.me).delete();
+        }
+    }
+
+    async fn sandbox(name: &str, spend_alone: bool) -> Sandbox {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        paths.ensure_dirs().unwrap();
+        let secrets = SecretStore::new(paths.clone(), true)
+            .with_service(&format!("snob-ig-test-api-{name}-{}", std::process::id()));
+        let me = paths.account(ME);
+        let session =
+            Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
+        me.admit_session(session.created_at).unwrap();
+        secrets.session_of(&me).save(&session).unwrap();
+        Registry::update(&paths, |registry| {
+            registry.upsert(ME, "me", Epoch::new(1));
+            registry.active = Some(ME);
+        })
+        .unwrap();
+        let engine = Engine::open(EngineConfig {
+            transport: Transport::Nothing,
+            limits: OpenConfig {
+                max_wait: None,
+                spend_alone,
+            },
+            ..EngineConfig::new(paths, secrets.clone())
+        })
+        .await
+        .unwrap()
+        .engine;
+        Sandbox {
+            _tmp: tmp,
+            engine,
+            me,
+            secrets,
+        }
+    }
+
+    fn agents_yes(bound_to: Pk) -> Yes {
+        Yes::Agent(AgentYes {
+            via: Via::Form,
+            client: Some("a client".into()),
+            writes_a_day: 10,
+            bound_to,
+        })
+    }
+
+    fn agent(yes: Option<Yes>) -> Call {
+        Call {
+            by: By::Agent,
+            yes,
+            ..Call::quiet(Who::Active)
+        }
+    }
+
+    fn person_asked(log: &Log, yes: bool) -> Call {
+        let mut call = Call::quiet(Who::Active);
+        call.front.ask = Arc::new(Person {
+            log: log.clone(),
+            yes,
+        });
+        call
+    }
+
+    fn reason(failure: &Failure) -> Option<Reason> {
+        failure.reason()
+    }
+
+    mod the_order_of_checks_is_fixed {
+        use super::*;
+
+        #[tokio::test]
+        async fn a_use_case_that_sends_nothing_takes_no_spend_lock() {
+            let sandbox = sandbox("nothing", true).await;
+            let _held = crate::store::fs_security::try_lock_file(&sandbox.me.spend_lock())
+                .unwrap()
+                .expect("nothing else holds it");
+            let log = Log::default();
+
+            sandbox
+                .engine
+                .run::<Stored>(
+                    Call::quiet(Who::Active),
+                    Request::new(&log, &sandbox.me, Opens::Reader),
+                )
+                .await
+                .expect("a stored read takes no spend.lock");
+            let refused = sandbox
+                .engine
+                .run::<Reads>(
+                    Call::quiet(Who::Active),
+                    Request::new(&log, &sandbox.me, Opens::Account),
+                )
+                .await
+                .expect_err("a read that may send takes it");
+            assert_eq!(reason(&refused), Some(Reason::Busy));
+        }
+
+        #[tokio::test]
+        async fn a_cooldown_is_refused_before_the_account_is_opened() {
+            let sandbox = sandbox("held", true).await;
+            crate::runtime::budget::start_cooldown_for_test(
+                &sandbox.me,
+                "throttled",
+                std::time::Duration::from_secs(7_200),
+            )
+            .unwrap();
+            // Opening would refuse as busy: the cooldown is refused first.
+            let _held = crate::store::fs_security::try_lock_file(&sandbox.me.spend_lock())
+                .unwrap()
+                .expect("nothing else holds it");
+            let log = Log::default();
+
+            let refused = sandbox
+                .engine
+                .run::<Reads>(
+                    Call::quiet(Who::Active),
+                    Request::new(&log, &sandbox.me, Opens::Account),
+                )
+                .await
+                .expect_err("a cooldown refuses");
+            assert_eq!(refused.kind(), ExitCode::RateLimited);
+            assert!(refused.doc.cooldown_until.is_some());
+            assert_eq!(log.lines(), ["ahead", "run, given false"]);
+        }
+
+        #[tokio::test]
+        async fn with_no_yes_there_is_no_act_and_no_request() {
+            let sandbox = sandbox("no-yes", false).await;
+            let log = Log::default();
+            let mut request = Request::new(&log, &sandbox.me, Opens::Account);
+            request.ask = Some(AskAt::Now);
+
+            let refused = sandbox
+                .engine
+                .run::<Reads>(agent(None), request)
+                .await
+                .expect_err("nobody gave a yes");
+            assert_eq!(refused.kind(), ExitCode::Interrupted);
+            assert_eq!(reason(&refused), Some(Reason::ConsentRequired));
+            assert_eq!(log.lines(), ["ahead"], "the use case never ran");
+            assert_eq!(acts(&sandbox.me), 0);
+        }
+
+        #[tokio::test]
+        async fn an_agents_yes_bound_to_another_account_is_refused() {
+            let sandbox = sandbox("bound", false).await;
+            let log = Log::default();
+            let mut request = Request::new(&log, &sandbox.me, Opens::Account);
+            request.ask = Some(AskAt::Inside);
+
+            let refused = sandbox
+                .engine
+                .run::<Reads>(agent(Some(agents_yes(Pk::new(99)))), request)
+                .await
+                .expect_err("a yes for another account");
+            assert_eq!(reason(&refused), Some(Reason::NotForThisCall));
+            assert_eq!(log.lines(), ["ahead"]);
+            assert_eq!(acts(&sandbox.me), 0);
+        }
+
+        #[tokio::test]
+        async fn the_act_is_recorded_before_the_first_request() {
+            let sandbox = sandbox("act", false).await;
+            let log = Log::default();
+            let mut request = Request::new(&log, &sandbox.me, Opens::Account);
+            request.ask = Some(AskAt::Now);
+
+            sandbox
+                .engine
+                .run::<Reads>(agent(Some(agents_yes(ME))), request)
+                .await
+                .unwrap();
+            assert_eq!(
+                log.lines(),
+                ["ahead", "run, given true", "opened, 1 acts"],
+                "recorded as the account is handed over, before anything is sent"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_question_asked_inside_is_asked_inside_and_never_before() {
+            let sandbox = sandbox("inside", false).await;
+            let log = Log::default();
+            let mut request = Request::new(&log, &sandbox.me, Opens::Account);
+            request.ask = Some(AskAt::Inside);
+            request.asks_inside = true;
+
+            sandbox
+                .engine
+                .run::<Reads>(person_asked(&log, true), request)
+                .await
+                .unwrap();
+            assert_eq!(
+                log.lines(),
+                [
+                    "ahead",
+                    "run, given false",
+                    "opened, 0 acts",
+                    "asked inside?",
+                    "answered true inside"
+                ]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_asked_now_is_asked_by_the_engine_before_the_run() {
+        let sandbox = sandbox("now", false).await;
+        let log = Log::default();
+        let mut request = Request::new(&log, &sandbox.me, Opens::Account);
+        request.ask = Some(AskAt::Now);
+
+        sandbox
+            .engine
+            .run::<Reads>(person_asked(&log, true), request.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            log.lines(),
+            ["ahead", "asked go on?", "run, given true", "opened, 0 acts"]
+        );
+
+        let declined = sandbox
+            .engine
+            .run::<Reads>(person_asked(&log, false), request)
+            .await
+            .expect_err("a no");
+        assert_eq!(declined.kind(), ExitCode::Interrupted);
+        assert_eq!(reason(&declined), Some(Reason::Declined));
+    }
+
+    #[tokio::test]
+    async fn a_settled_answer_runs_nothing_and_a_signing_out_question_asks_only_an_agent() {
+        let sandbox = sandbox("settled", false).await;
+        let log = Log::default();
+        let mut settled = Request::new(&log, &sandbox.me, Opens::Account);
+        settled.settle = true;
+        sandbox
+            .engine
+            .run::<Reads>(agent(None), settled)
+            .await
+            .unwrap();
+        assert_eq!(log.lines(), ["ahead"]);
+
+        let mut agents = Request::new(&log, &sandbox.me, Opens::Reader);
+        agents.ask = Some(AskAt::OfAnAgent);
+        sandbox
+            .engine
+            .run::<Stored>(Call::quiet(Who::Active), agents.clone())
+            .await
+            .expect("a person goes on");
+        let refused = sandbox
+            .engine
+            .run::<Stored>(agent(None), agents)
+            .await
+            .expect_err("an agent needs a yes");
+        assert_eq!(reason(&refused), Some(Reason::ConsentRequired));
+    }
+
+    #[tokio::test]
+    async fn a_name_not_signed_in_here_is_no_such_account_and_never_another() {
+        let sandbox = sandbox("unknown", false).await;
+        let log = Log::default();
+        for who in [Who::Named("someone".into()), Who::Pk(Pk::new(7))] {
+            let refused = sandbox
+                .engine
+                .run::<Reads>(
+                    Call::quiet(who),
+                    Request::new(&log, &sandbox.me, Opens::Account),
+                )
+                .await
+                .expect_err("nobody by that name");
+            assert_eq!(reason(&refused), Some(Reason::NoSuchAccount));
+        }
+        assert!(log.lines().is_empty(), "nothing was decided");
+        assert_eq!(
+            sandbox
+                .engine
+                .resolve(&Who::Named("@ME".into()))
+                .unwrap()
+                .map(|viewer| viewer.pk),
+            Some(ME)
+        );
+    }
+}
