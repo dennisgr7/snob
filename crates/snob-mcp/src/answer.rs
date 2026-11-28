@@ -17,9 +17,9 @@
 pub mod document;
 
 use serde_json::{Value, json};
+use snob_core::doc::error::{ErrorDoc, Reason};
 use snob_core::model::User;
-use snob_engine::runtime::exit::{ExitError, exit_code_for};
-use snob_engine::runtime::ig::IgError;
+use snob_engine::runtime::exit::Failure;
 
 use super::child::Finished;
 use super::front::ServedRecord;
@@ -349,45 +349,21 @@ fn failed_walk_answer(finished: &Finished, offset: usize, limit: Option<usize>) 
     }
 }
 
-/// Formats an in-process [`anyhow::Error`] into the MCP error contract.
+/// Formats an in-process [`anyhow::Error`] into the MCP error contract, read
+/// as the door reads it (`Failure::read`).
 pub fn from_error(err: &anyhow::Error, served_raw: &[Value], partial: Option<Value>) -> Answer {
-    let code = exit_code_for(err);
-    let mut chain = err
-        .chain()
-        .map(|cause| snob_core::model::printable(&cause.to_string()));
-    let message = chain.next().unwrap_or_default();
-    let instagram = err.chain().find_map(|c| c.downcast_ref::<IgError>());
-    let ours = err.chain().find_map(|c| c.downcast_ref::<ExitError>());
-    let lifts = ours
-        .and_then(ExitError::cooldown_until)
-        .or_else(|| {
-            instagram.and_then(|e| match e {
-                IgError::InCooldown { until_ms } => Some(*until_ms),
-                _ => None,
-            })
-        })
-        .map(|until_ms| until_ms.to_epoch());
-    let retry_at = ours
-        .and_then(ExitError::retry_at)
-        .map(|at| at.to_epoch_not_before());
-    let url = instagram.and_then(|e| e.challenge_url());
-    let reason = ours.and_then(ExitError::reason).or(match instagram {
-        Some(IgError::WaitTooLong { .. }) => Some("budget_wait"),
-        Some(IgError::NotFound { what: Some(_) }) => Some("no_such_account"),
-        _ => None,
-    });
-    let mut hint = ours
-        .and_then(ExitError::hint)
-        .or_else(|| {
-            instagram.and_then(|e| match e {
-                IgError::InCooldown { until_ms } => {
-                    let _ = until_ms;
-                    None
-                }
-                _ => None,
-            })
-        })
-        .map(str::to_string);
+    from_error_doc(&Failure::read(err), served_raw, partial)
+}
+
+/// A failure's document as the MCP error contract (a `Failure`'s is
+/// `failure.doc`): its `code` is the reason, else the outcome; its hint is
+/// the agent's for the reason, the outcome or a push-back with no date,
+/// else the failure's own; `causes` are left out, and a key with no value
+/// too.
+pub fn from_error_doc(doc: &ErrorDoc, served_raw: &[Value], partial: Option<Value>) -> Answer {
+    let code = doc.code;
+    let reason = doc.reason.map(Reason::as_str);
+    let mut hint = doc.hint.clone();
     if let Some(reason) = reason
         && let Some(translated) = agent_hint(reason)
     {
@@ -396,7 +372,7 @@ pub fn from_error(err: &anyhow::Error, served_raw: &[Value], partial: Option<Val
     if code == ExitCode::NoSession {
         hint = Some(SIGN_IN.to_string());
     }
-    if code == ExitCode::RateLimited && lifts.is_none() {
+    if code == ExitCode::RateLimited && doc.cooldown_until.is_none() {
         hint = Some(PUSHED_BACK.to_string());
     }
 
@@ -405,17 +381,17 @@ pub fn from_error(err: &anyhow::Error, served_raw: &[Value], partial: Option<Val
         "code".into(),
         json!(reason.unwrap_or_else(|| code.as_str())),
     );
-    failure.insert("message".into(), json!(message));
+    failure.insert("message".into(), json!(doc.message));
     if let Some(hint) = hint {
         failure.insert("hint".into(), json!(hint));
     }
-    if let Some(url) = url {
+    if let Some(url) = &doc.url {
         failure.insert("url".into(), json!(url));
     }
-    if let Some(lifts) = lifts {
+    if let Some(lifts) = doc.cooldown_until {
         failure.insert("cooldown_until".into(), json!(lifts));
     }
-    if let Some(retry_at) = retry_at {
+    if let Some(retry_at) = doc.retry_at {
         failure.insert("retry_at".into(), json!(retry_at));
     }
     if let Some(reason) = reason {
@@ -1517,6 +1493,7 @@ pub fn cleaned(value: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use snob_engine::runtime::exit::ExitError;
 
     fn list_kind(offset: usize, limit: Option<usize>) -> WalkKind {
         WalkKind::List {
@@ -1932,6 +1909,38 @@ mod tests {
             .into();
         let told = from_error(&err, &[], None);
         assert_eq!(told.body["error"]["hint"], "wait");
+    }
+
+    /// An error and the failure the door made of it are told alike, and
+    /// the advice a person is given for what Instagram said is not an
+    /// agent's.
+    #[test]
+    fn an_error_and_its_failure_are_told_alike() {
+        use snob_engine::runtime::ig::IgError;
+
+        let errors = || -> [anyhow::Error; 3] {
+            [
+                anyhow::Error::new(IgError::NoCsrfToken).context("could not follow"),
+                anyhow::Error::new(IgError::WaitTooLong {
+                    wait: std::time::Duration::from_secs(9),
+                    limit: std::time::Duration::from_secs(1),
+                }),
+                ExitError::new(ExitCode::Error, "held\nelsewhere")
+                    .with_reason("busy")
+                    .into(),
+            ]
+        };
+        for (error, failure) in errors().iter().zip(errors().map(Failure::of)) {
+            let told = from_error(error, &[], None);
+            assert_eq!(told, from_error_doc(&failure.doc, &[], None));
+            assert!(told.body["error"].get("causes").is_none(), "{}", told.body);
+        }
+        let [csrf, waited, busy] = errors().map(|e| from_error(&e, &[], None).body);
+        assert!(csrf["error"].get("hint").is_none(), "{csrf}");
+        assert_eq!(csrf["error"]["code"], "error");
+        assert_eq!(waited["error"]["code"], "budget_wait");
+        assert_eq!(waited["exit"], "interrupted");
+        assert_eq!(busy["error"]["message"], "held elsewhere");
     }
 
     /// The records of the log a failed walk wrote are no part of what the

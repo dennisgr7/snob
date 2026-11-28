@@ -3,7 +3,7 @@
 
 use snob_core::model::{ListKind, StopReason, User, printable};
 use snob_engine::runtime::app::Viewer;
-use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::runtime::exit::{ExitCode, ExitError, Failure};
 use snob_engine::runtime::ig::IgError;
 use snob_engine::runtime::pager::{Limited, Warning};
 use snob_engine::runtime::sentences::{advice_for, and_list, cooldown_ends_at, stored_on};
@@ -43,51 +43,17 @@ pub enum Wording {
 }
 
 /// The failure as one JSON object, for a caller that asked for JSON.
+///
+/// The failure's document (`Failure::read`), with the advice a person is
+/// given for what Instagram said when the failure carries none of its own.
 fn error_json_for(error: &anyhow::Error, viewer: Option<&Viewer>) -> serde_json::Value {
-    let code = snob_engine::runtime::exit::exit_code_for(error);
-    let mut chain = error
-        .chain()
-        .map(|cause| filtered(&cause.to_string(), "\n"));
-    let message = chain.next().unwrap_or_default();
-    let causes: Vec<String> = chain.collect();
-    let instagram = instagram_in(error);
-    let hint = advice_in(error).map(|hint| filtered(hint, "\n"));
-    let url = instagram.and_then(|e| e.challenge_url());
-    let ours = error.chain().find_map(|c| c.downcast_ref::<ExitError>());
-    let lifts = ours
-        .and_then(ExitError::cooldown_until)
-        .or_else(|| {
-            instagram.and_then(|e| match e {
-                IgError::InCooldown { until_ms } => Some(*until_ms),
-                _ => None,
-            })
-        })
-        .map(|until_ms| until_ms.to_epoch());
-    let retry_at = ours
-        .and_then(ExitError::retry_at)
-        .map(|at| at.to_epoch_not_before());
-    // A wait past `--max-wait` exits as a stop does (130), and is told apart
-    // from one by this: it is the one worth trying again later.
-    let reason = ours.and_then(ExitError::reason).or(match instagram {
-        Some(IgError::WaitTooLong { .. }) => Some("budget_wait"),
-        Some(IgError::NotFound { what: Some(_) }) => Some("no_such_account"),
-        _ => None,
-    });
-
-    serde_json::json!({
-        "viewer": viewer.map(Viewer::json),
-        "error": {
-            "code": code.as_str(),
-            "exit": snob_engine::runtime::exit::code(code),
-            "message": message,
-            "causes": causes,
-            "hint": hint,
-            "url": url,
-            "cooldown_until": lifts,
-            "retry_at": retry_at,
-            "reason": reason,
-        }
-    })
+    let mut doc = Failure::read(error);
+    if doc.hint.is_none() {
+        doc.hint = instagram_in(error)
+            .and_then(advice_for)
+            .map(|hint| filtered(hint, "\n"));
+    }
+    doc.printed(viewer.map_or(serde_json::Value::Null, Viewer::json))
 }
 
 /// `hint:` as every hint is labeled: bold, in the color of an aside.
@@ -1274,6 +1240,8 @@ third",
         }
     }
 
+    /// The object pinned in snob-core (`doc::error`'s snapshot) is the one
+    /// printed for the failure it describes.
     #[test]
     fn a_populated_error_object_serializes_to_the_contract_shape() {
         let viewer = Viewer {
@@ -1290,6 +1258,9 @@ third",
         .with_retry_at(snob_core::EpochMs::new(1_773_583_200_000));
         let wrapped = anyhow::Error::new(exit_err).context("could not read followers");
         let object = error_json_for(&wrapped, Some(&viewer));
-        insta::assert_snapshot!(serde_json::to_string_pretty(&object).unwrap());
+        assert_eq!(
+            object,
+            snob_core::doc::error::sample().printed(viewer.json())
+        );
     }
 }
