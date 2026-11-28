@@ -6847,6 +6847,41 @@ async fn nothing_is_asked_for_a_call_a_running_job_would_refuse() {
     assert_eq!(stopped["isError"], false, "{stopped}");
 }
 
+/// The same walk of another account's list, called again while its job
+/// runs, is asked about and handed that job, never refused as another: the
+/// check made before asking compares the call with the line its job
+/// stored, as starting the job does.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn the_same_walk_called_again_is_handed_its_running_job() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram_slow(3, std::time::Duration::from_secs(120), 1).await;
+    log_in(tmp.path(), &instagram);
+    let _jobs = Jobs {
+        root: tmp.path(),
+        instagram: &instagram,
+    };
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let theirs =
+        serde_json::json!({ "list": "followers", "account": "someone", "wait_seconds": 1 });
+
+    let started = confirmed_in_chat(&mut client, "snob_list", theirs.clone()).await;
+    let told = &started["structuredContent"];
+    assert_eq!(told["status"], "running", "{started}");
+    let id = told["job_id"].as_str().unwrap().to_string();
+
+    let again = confirmed_in_chat(&mut client, "snob_list", theirs).await;
+    let told = &again["structuredContent"];
+    assert_eq!(told["status"], "running", "{again}");
+    assert_eq!(told["job_id"], id.as_str(), "{again}");
+    assert_eq!(told["reused"], true, "{again}");
+
+    let stopped = client
+        .call("snob_job_cancel", serde_json::json!({ "job_id": id }))
+        .await;
+    assert_eq!(stopped["isError"], false, "{stopped}");
+}
+
 /// A child given `--spend-alone` refuses, before any request, while another
 /// run holds the account, with exit 1 and `busy` as the reason; the server
 /// gives the flag to the children that may reach Instagram, and an agent is

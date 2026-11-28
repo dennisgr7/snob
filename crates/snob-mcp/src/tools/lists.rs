@@ -1263,12 +1263,16 @@ pub fn refused_ahead(
     })?;
     let now = snob_core::clock::now_ms();
     let existing = jobs::all(&account, now.get())?;
-    vet_walk(&existing, &checked, &plan.args, now.get())?;
+    vet_walk(&existing, &checked, now.get())?;
     cooldown::refused_if_held(&account, kinds, query, now)?;
     Ok(None)
 }
 
-fn vet_walk(jobs: &[jobs::Seen], checked: &Walk, args: &[String], now: i64) -> Result<()> {
+/// Whether the walk `checked` may start among the account's `jobs`, as
+/// `snob __job start` decides it: **the running job is compared with the
+/// line as a job stores it** (`line::read`, less `--no-progress`), so the
+/// same call made again is handed that job.
+fn vet_walk(jobs: &[jobs::Seen], checked: &Walk, now: i64) -> Result<()> {
     if let Some(running) = jobs.iter().find(|seen| !seen.status.is_over()) {
         if running.stop_asked {
             return Err(ExitError::new(
@@ -1290,7 +1294,7 @@ fn vet_walk(jobs: &[jobs::Seen], checked: &Walk, args: &[String], now: i64) -> R
         if running
             .job
             .as_ref()
-            .is_some_and(|other| same_walk(&other.argv, args))
+            .is_some_and(|other| same_walk(&other.argv, &checked.args))
         {
             return Ok(());
         }
