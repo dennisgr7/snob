@@ -22,8 +22,11 @@ jobs=$(( mem_bytes / (2 * 1024 * 1024 * 1024) ))
 
 docker build -q -t snob-ci tools/ci >/dev/null
 docker build -q -t snob-ci-desktop -f tools/ci/desktop.Dockerfile tools/ci >/dev/null
+# The browser's needs, as run.sh says.
 exec docker run --rm \
     -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$jobs}" \
+    --security-opt seccomp=unconfined \
+    --shm-size=1g \
     -v "$root:/src" \
     -v snob-ci-cargo:/cargo \
     -v snob-ci-target-desktop:/target-desktop \

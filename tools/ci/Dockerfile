@@ -15,8 +15,14 @@ FROM rust:1.100.0-bookworm
 # on the Linux runners: the distribution's (bookworm's, the 5.1 series,
 # which has the `-fps_mode` they pass), checked by apt against the archive's
 # signed index.
+#
+# And `chromium`, the same way, so the browser-driven tests run here
+# instead of skipping: the Linux runners have none, the container does.
+# With a display that exists nowhere (`xvfb`), for the one test that opens
+# the login window, which is never headless.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         musl-tools gnome-keyring dbus-x11 libdbus-1-3 file curl ca-certificates ffmpeg \
+        chromium xvfb xauth \
     && rm -rf /var/lib/apt/lists/*
 # Pinned to the version .github/workflows/ci.yml installs, into /usr/local/bin
 # because run.sh mounts the registry volume over /cargo at start.
@@ -37,10 +43,23 @@ RUN set -eu; \
 RUN rustup target add "$(uname -m)-unknown-linux-musl" \
     && rustup component add rustfmt clippy
 
+# **The suite runs as a user, not root**: the browser tests refuse root, as
+# snob does, and Chromium will not sandbox itself as root. The registry and
+# target directories are made here and owned by that user, each with a
+# file in it, so a new named volume mounted over one is filled from it and
+# starts owned by that user too. The source is a bind mount owned by
+# somebody else, which git would otherwise refuse to read.
+RUN useradd --create-home --uid 1000 snob \
+    && install -d -o snob -g snob /cargo /target \
+    && install -o snob -g snob /dev/null /cargo/.volume \
+    && install -o snob -g snob /dev/null /target/.volume \
+    && git config --system --add safe.directory /src
+
 ENV CARGO_TERM_COLOR=always \
     CARGO_INCREMENTAL=0 \
     CARGO_HOME=/cargo \
     CARGO_TARGET_DIR=/target
 WORKDIR /src
 COPY ci.sh /ci.sh
+USER snob
 ENTRYPOINT ["bash", "/ci.sh"]

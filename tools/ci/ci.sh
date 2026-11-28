@@ -3,6 +3,9 @@
 # jobs run, in the same order, against the same target. Keep this in step with
 # .github/workflows/ci.yml -- a local check that drifts from the remote one
 # is a check that passes here and fails there.
+#
+# Arguments are nextest's, and run one part alone: the test line with every
+# feature, and no lint (`bash tools/ci/run.sh -E 'binary(headless)'`).
 set -euo pipefail
 
 # The musl target is the container's own architecture. On an ARM64 host the
@@ -14,21 +17,32 @@ set -euo pipefail
 # tests it here as the ARM64 runner does remotely.
 target="$(uname -m)-unknown-linux-musl"
 
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warnings
-cargo test --doc -p snob-ig --locked
+if (( $# == 0 )); then
+  cargo fmt --all --check
+  cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+  cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warnings
+  cargo test --doc -p snob-ig --locked
+fi
 
 # The keyring daemon needs a session bus, and the suite needs the daemon:
 # without one the secret store falls back to a file and the backend under
 # test is not the one users get. Same as CI.
 #
-# The image installs ffmpeg (Dockerfile), so the tests that play a reel
-# through it must run, as on the Linux runners.
+# The image installs ffmpeg and Chromium (Dockerfile), so the tests that play
+# a reel through one and those driven through the other must run. **Here
+# the browser is required where the Linux runners have none**: a browser
+# that does not start fails the run instead of skipping its tests. The
+# login window is never headless, so the suite runs on a display that
+# exists nowhere (Xvfb).
 export SNOB_TEST_REQUIRE_FFMPEG=1
-dbus-run-session -- bash -c '
+export SNOB_TEST_REQUIRE_BROWSER=1
+dbus-run-session -- xvfb-run -a bash -c '
   set -euo pipefail
   echo "" | gnome-keyring-daemon --unlock --components=secrets
-  cargo nextest run --profile ci --workspace --locked --target '"$target"'
-  cargo nextest run --profile ci --workspace --all-features --locked --target '"$target"'
-'
+  target="$1"
+  shift
+  if (( $# == 0 )); then
+    cargo nextest run --profile ci --workspace --locked --target "$target"
+  fi
+  cargo nextest run --profile ci --workspace --all-features --locked --target "$target" "$@"
+' ci "$target" "$@"
