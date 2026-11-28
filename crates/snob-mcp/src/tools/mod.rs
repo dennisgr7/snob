@@ -254,6 +254,17 @@ impl Plan {
     }
 }
 
+/// What a yes is bound to: the call's [`Plan::binding`] and, once resolved
+/// before asking, the pk of the account the call acts as, so that **a yes
+/// given as one account is no yes once the call would act as another** (the
+/// active account changed while a chat token waited).
+pub fn bound_as(binding: String, account: Option<snob_core::Pk>) -> String {
+    match account {
+        None => binding,
+        Some(pk) => json!([binding, { "account": pk.get() }]).to_string(),
+    }
+}
+
 /// A call's arguments as a job records it was started with: without those
 /// that only shaped how the call was answered ([`DELIVERY`]).
 pub fn recorded(arguments: &Map<String, Value>) -> Map<String, Value> {

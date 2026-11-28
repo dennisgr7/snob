@@ -329,10 +329,17 @@ impl Server {
 
     /// What a child of `plan`, run as `run`, is started with ahead of its
     /// command, as every global flag goes: how long it may wait for the
-    /// budget, and the account it acts as when the call named one.
-    fn ahead_of(&self, plan: &tools::Plan, run: Run) -> Vec<String> {
+    /// budget, and the account it acts as when the call named one, or, on a
+    /// server started for none, the one its yes was bound to (`bound`).
+    fn ahead_of(&self, plan: &tools::Plan, run: Run, bound: Option<snob_core::Pk>) -> Vec<String> {
         let mut line = vec![self.waits.flag(run)];
         line.extend(plan.globals());
+        if plan.acting_as.is_none()
+            && self.pinned.is_none()
+            && let Some(pk) = bound
+        {
+            line.push(format!("--account={pk}"));
+        }
         line
     }
 
@@ -616,6 +623,14 @@ impl ServerHandler for Server {
             .acting_as
             .clone()
             .or_else(|| self.pinned.as_deref().map(str::to_string));
+        // **The account a call that asks acts as is resolved once, now**: the
+        // yes is bound to it and the call runs as it, by its pk, so a yes
+        // given while one account was active is no yes once another is.
+        let tool: &str = &request.name;
+        let bound = (plan.ask.is_some() && !tools::ACCOUNT_TOOLS.contains(&tool))
+            .then(|| self.env.resolve_pk(acting.as_deref()).ok().flatten())
+            .flatten();
+        let acting = bound.map(|pk| pk.to_string()).or(acting);
         if plan.ask.is_some()
             && (plan.spends != tools::Spends::Nothing
                 || matches!(action, tools::ToolAction::Accounts(_)))
@@ -632,7 +647,7 @@ impl ServerHandler for Server {
             let asked = Asked {
                 tool: &request.name,
                 question,
-                binding: plan.binding(&request.name),
+                binding: tools::bound_as(plan.binding(&request.name), bound),
                 offered: offered.as_deref(),
                 session: session.as_deref(),
             };
@@ -699,7 +714,7 @@ impl ServerHandler for Server {
                         None,
                     ));
                 };
-                let mut line = self.ahead_of(&plan, plan.run);
+                let mut line = self.ahead_of(&plan, plan.run, bound);
                 line.extend(command);
                 let stop = self.stopped(&context);
                 let finished = self

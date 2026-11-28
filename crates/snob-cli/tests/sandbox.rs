@@ -8135,6 +8135,47 @@ async fn an_agent_acts_as_the_account_it_names_where_the_server_lets_it() {
     assert_eq!(both.status.code(), Some(2), "{}", stderr(&both));
 }
 
+/// A yes given in the chat for a call that names no account is a yes for
+/// the account active when it was asked, and for no other: brought back
+/// once the person made another account active, it runs nothing, and the
+/// call is asked about again, as the new account.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn a_yes_given_as_one_account_is_no_yes_once_another_is_active() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = two_accounts(tmp.path()).await;
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let walk = serde_json::json!({ "list": "followers", "account": "someone" });
+
+    let asking = client.call("snob_list", walk.clone()).await;
+    let asked = &asking["structuredContent"];
+    assert_eq!(asked["status"], "confirmation_required", "{asking}");
+
+    let out = snob(tmp.path(), None, &["account", "use", "me"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let before = posted(&instagram).await.len();
+    let mut yes = walk.clone();
+    yes["confirmation"] = asked["confirmation"].clone();
+    let again = client.call("snob_list", yes).await;
+    assert_eq!(
+        again["structuredContent"]["status"], "confirmation_required",
+        "{again}"
+    );
+    assert_eq!(
+        again["structuredContent"]["previous"], "not_for_this_call",
+        "{again}"
+    );
+    assert_eq!(posted(&instagram).await.len(), before, "nothing was sent");
+    for pk in [PK, OTHER] {
+        let jobs = paths.account(pk).jobs_dir();
+        let started = std::fs::read_dir(&jobs)
+            .map(|entries| entries.flatten().any(|entry| entry.path().is_dir()))
+            .unwrap_or(false);
+        assert!(!started, "no job of {pk}'s was started");
+    }
+}
+
 /// An agent signs an account out of snob only by naming it, and only after
 /// a yes to a question that names it: the session and the browser profile
 /// of that account go, and the other account's stay.

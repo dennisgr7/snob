@@ -1071,6 +1071,21 @@ fn a_yes_is_bound_to_the_command_however_the_call_spells_it() {
     );
 }
 
+/// The account a call resolved to before its question is part of what the
+/// yes is bound to: the same call as another account is another call.
+#[test]
+fn a_yes_is_bound_to_the_account_resolved_before_asking() {
+    let plain = call("snob_follow", json!({"account": "someone"}))
+        .unwrap()
+        .binding("snob_follow");
+    assert_eq!(bound_as(plain.clone(), None), plain);
+    let as_one = bound_as(plain.clone(), Some(snob_core::Pk::new(42)));
+    let as_another = bound_as(plain.clone(), Some(snob_core::Pk::new(43)));
+    assert_ne!(as_one, plain);
+    assert_ne!(as_one, as_another);
+    assert_eq!(as_one, bound_as(plain, Some(snob_core::Pk::new(42))));
+}
+
 #[test]
 fn another_accounts_list_asks_unless_it_is_only_read_from_storage() {
     let walked = call("snob_list", json!({"list": "following", "account": "x"})).unwrap();

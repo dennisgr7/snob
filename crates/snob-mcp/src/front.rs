@@ -158,6 +158,13 @@ impl ServerEnv {
             .map(|viewer| self.paths.account(viewer.pk)))
     }
 
+    /// The pk of the account `acting_account` resolves to now, the active
+    /// one when it names none; `None` when no account is registered.
+    pub fn resolve_pk(&self, acting_account: Option<&str>) -> Result<Option<snob_core::Pk>> {
+        let registry = Registry::load(&self.paths)?;
+        Ok(resolve_if_any(acting_account, None, &registry)?.map(|viewer| viewer.pk))
+    }
+
     /// Lists every registered account on this computer.
     pub fn list_accounts(&self, acting_account: Option<&str>) -> Result<AccountList> {
         list_accounts(&self.secrets, &self.paths, acting_account, None)
