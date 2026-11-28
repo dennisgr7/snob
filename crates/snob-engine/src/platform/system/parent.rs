@@ -619,17 +619,22 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn waiting_on_a_process_returns_once_it_has_exited() {
+        // The program itself, never through a shell: killing `cmd` would
+        // leave its `ping` running on, holding the test's output open.
         #[cfg(unix)]
-        let mut child = std::process::Command::new("sleep")
-            .arg("60")
-            .spawn()
-            .expect("sleep runs");
+        let mut command = std::process::Command::new("sleep");
+        #[cfg(unix)]
+        command.arg("60");
         #[cfg(windows)]
-        let mut child = std::process::Command::new("cmd")
-            .args(["/c", "ping", "-n", "60", "127.0.0.1"])
+        let mut command = std::process::Command::new("ping");
+        #[cfg(windows)]
+        command.args(["-n", "60", "127.0.0.1"]);
+        let mut child = command
+            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
-            .expect("cmd runs");
+            .expect("the child runs");
 
         #[cfg(unix)]
         let pid = libc::pid_t::try_from(child.id()).unwrap();
