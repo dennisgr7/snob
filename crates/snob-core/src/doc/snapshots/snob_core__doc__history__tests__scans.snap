@@ -1,6 +1,6 @@
 ---
-source: crates/snob-cli/src/commands/scans.rs
-expression: "serde_json::to_string_pretty(&document(&sample())).unwrap()"
+source: crates/snob-core/src/doc/history.rs
+expression: "serde_json::to_string_pretty(&scans().to_json()).unwrap()"
 ---
 [
   {
@@ -48,7 +48,7 @@ expression: "serde_json::to_string_pretty(&document(&sample())).unwrap()"
   {
     "account": {
       "pk": 9001,
-      "username": "someone"
+      "username": null
     },
     "changes": null,
     "counts": null,

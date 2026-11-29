@@ -16,7 +16,9 @@ use std::collections::HashSet;
 use crate::store::db::{Store, accounts, snapshots, watch as watch_store};
 use crate::store::paths::AccountPaths;
 use anyhow::{Result, bail};
-use snob_core::model::{ListKind, User, printable};
+use snob_core::doc::history as doc;
+use snob_core::doc::{Document, json};
+use snob_core::model::{ListKind, User, printable, scans};
 use snob_core::watch::{ListDiff, Rename};
 use snob_core::{Epoch, Pk};
 
@@ -254,7 +256,7 @@ impl Stored {
 }
 
 /// Which two captures of a list to compare.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Pick {
     /// The two newest whole ones.
     Newest,
@@ -643,10 +645,443 @@ pub fn rewrite_latest_snapshot_for_test(
     Ok(())
 }
 
+/// How the account a stored report is about is named: `@name` as it was
+/// asked by, or `viewer`'s label.
+pub fn whose(stored: &Stored, viewer: Option<&crate::runtime::app::Viewer>) -> String {
+    match &stored.named {
+        Some(name) => format!("@{}", printable(name)),
+        None => viewer.map_or_else(|| "your account".into(), |viewer| viewer.label()),
+    }
+}
+
+/// An account's captures as a front is handed them ([`Stored::captures`]).
+#[derive(Debug, Clone)]
+pub struct Captures {
+    /// How the account is named ([`whose`]).
+    pub account: String,
+    pub listed: Vec<Listed>,
+}
+
+impl Captures {
+    /// One row a capture, newest first.
+    pub fn document(&self) -> doc::Captures {
+        doc::Captures(
+            self.listed
+                .iter()
+                .map(|listed| {
+                    let snapshot = &listed.snapshot;
+                    doc::Capture {
+                        id: snapshot.id.max(0).unsigned_abs(),
+                        list: snapshot.kind,
+                        taken_at: snapshot.taken_at,
+                        started_at: snapshot.started_at,
+                        source: listed.source.clone(),
+                        accounts: snapshot.member_count,
+                        declared: snapshot.declared_count,
+                        complete: listed.complete,
+                        stopped: listed.stopped_by.clone(),
+                        limited: listed.limited,
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Document for Captures {
+    const NAME: &'static str = "captures";
+    fn to_json(&self) -> serde_json::Value {
+        json(&self.document())
+    }
+}
+
+/// Who came and went between two captures of each list asked about, as a
+/// front is handed it ([`Stored::compare_all`]).
+#[derive(Debug, Clone)]
+pub struct Changed {
+    /// How the account is named ([`whose`]).
+    pub account: String,
+    pub compared: Vec<Compared>,
+}
+
+impl Changed {
+    /// One entry a list, with the two captures it compares, **and what a
+    /// person is told beside them**: that it was compared from the oldest
+    /// capture for want of one as old as asked, or the one capture there
+    /// was nothing to compare with. Every name goes through `printable`:
+    /// the document is read by programs that hand it on.
+    pub fn document(&self) -> doc::Changes {
+        let capture = |snapshot: &Snapshot| doc::CaptureRef {
+            id: snapshot.id,
+            taken_at: snapshot.taken_at,
+        };
+        let readable = |users: &[User]| -> Vec<User> {
+            users
+                .iter()
+                .map(|user| User {
+                    username: user.safe_username(),
+                    full_name: user.safe_full_name(),
+                    ..user.clone()
+                })
+                .collect()
+        };
+        doc::Changes {
+            account: printable(&self.account),
+            lists: self
+                .compared
+                .iter()
+                .map(|one| doc::ListChanges {
+                    list: one.kind,
+                    from: one.between.as_ref().map(|(before, _)| capture(before)),
+                    to: one.between.as_ref().map(|(_, after)| capture(after)),
+                    gained: readable(&one.diff.gained),
+                    lost: readable(&one.diff.lost),
+                    renamed: one
+                        .renamed
+                        .iter()
+                        .map(|rename| doc::Renamed {
+                            pk: rename.pk,
+                            from: printable(&rename.from),
+                            to: printable(&rename.to),
+                            at: rename.at,
+                        })
+                        .collect(),
+                    oldest_instead: one.oldest_instead.as_ref().map(capture),
+                    alone: one.alone.as_ref().map(|(snapshot, missing)| doc::Alone {
+                        id: snapshot.id,
+                        taken_at: snapshot.taken_at,
+                        missing: match missing {
+                            Missing::Later => doc::Missing::Later,
+                            Missing::Earlier => doc::Missing::Earlier,
+                        },
+                    }),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Document for Changed {
+    const NAME: &'static str = "changes";
+    fn to_json(&self) -> serde_json::Value {
+        json(&self.document())
+    }
+}
+
+/// Every account's scan as a front is handed them ([`scans`]), the viewer's
+/// own first.
+#[derive(Debug, Clone)]
+pub struct Scans {
+    pub scans: Vec<StoredScan>,
+}
+
+impl Scans {
+    /// `scans` as `viewer` lists them. **The account's own name is the
+    /// viewer's**, where the store has none for it yet: its row is never a
+    /// nameless one.
+    pub fn named_by(
+        mut scans: Vec<StoredScan>,
+        viewer: Option<&crate::runtime::app::Viewer>,
+    ) -> Self {
+        if let Some(name) = viewer.and_then(|viewer| viewer.safe_username()) {
+            for scan in &mut scans {
+                if scan.own && scan.username.is_none() {
+                    scan.username = Some(name.clone());
+                }
+            }
+        }
+        Self { scans }
+    }
+
+    /// One object a scan, in the shape `snob_core::model::scans` holds.
+    pub fn document(&self) -> doc::Scans {
+        doc::Scans(self.scans.iter().map(listing).collect())
+    }
+}
+
+impl Document for Scans {
+    const NAME: &'static str = "scans";
+    fn to_json(&self) -> serde_json::Value {
+        json(&self.document())
+    }
+}
+
+fn listing(scan: &StoredScan) -> scans::StoredScan {
+    let read = |read: Option<Read>| {
+        read.map(|read| scans::ListRead {
+            taken_at: read.taken_at.get(),
+            count: read.count,
+        })
+    };
+    let moved = |diff: &ListDiff| scans::Moved {
+        gained: diff.gained.len(),
+        lost: diff.lost.len(),
+    };
+    scans::StoredScan {
+        account: scans::ScannedAccount {
+            pk: scan.pk,
+            username: scan.username.clone(),
+        },
+        own: scan.own,
+        followers: read(scan.followers),
+        following: read(scan.following),
+        one_moment: scan.one_moment,
+        crossed_at: scan.crossed_at.map(|at| at.get()),
+        counts: scan.counts.map(|counts| scans::ScanCounts {
+            followers: counts.followers,
+            following: counts.following,
+            friends: counts.friends,
+            fans: counts.fans,
+            unfollowers: counts.unfollowers,
+        }),
+        changes: scan
+            .changes
+            .as_ref()
+            .map(|[followers, following]| scans::ScanChanges {
+                followers: moved(followers),
+                following: moved(following),
+            }),
+        unfinished: scan
+            .unfinished
+            .iter()
+            .map(|capture| scans::UnfinishedRead {
+                list: capture.snapshot.kind.as_str().to_string(),
+                taken_at: capture
+                    .snapshot
+                    .taken_at
+                    .unwrap_or(capture.snapshot.started_at)
+                    .get(),
+                stopped_by: capture.stopped_by.clone(),
+                limited: capture.limited,
+            })
+            .collect(),
+    }
+}
+
+/// The viewer's own scan with what moved since the one before and a walk
+/// after it that ended short, and another account's lists read apart.
+#[cfg(any(test, feature = "samples"))]
+pub fn populated_scans() -> Vec<StoredScan> {
+    let people = |pks: &[u64]| -> Vec<User> {
+        pks.iter()
+            .map(|&pk| User::named(Pk::new(pk), format!("user{pk}")))
+            .collect()
+    };
+    let read = |snapshot_id, taken_at, count| Read {
+        snapshot_id,
+        taken_at: Epoch::new(taken_at),
+        count,
+    };
+    let own = StoredScan {
+        pk: Pk::new(42),
+        username: Some("me".into()),
+        own: true,
+        followers: Some(read(31, 1_773_576_000, 1_204)),
+        following: Some(read(32, 1_773_576_300, 380)),
+        one_moment: true,
+        crossed_at: Some(Epoch::new(1_773_576_400)),
+        counts: Some(Counts {
+            followers: 1_204,
+            following: 380,
+            friends: 120,
+            fans: 1_084,
+            unfollowers: 260,
+        }),
+        changes: Some([
+            ListDiff {
+                gained: people(&[1, 2]),
+                lost: people(&[3]),
+            },
+            ListDiff {
+                gained: people(&[4]),
+                lost: Vec::new(),
+            },
+        ]),
+        unfinished: vec![Listed {
+            snapshot: Snapshot {
+                id: 40,
+                account_pk: Pk::new(42),
+                kind: ListKind::Following,
+                started_at: Epoch::new(1_773_660_000),
+                taken_at: Some(Epoch::new(1_773_660_600)),
+                member_count: 150,
+                declared_count: Some(390),
+                next_cursor: None,
+            },
+            source: "live".into(),
+            complete: false,
+            stopped_by: Some("truncated".into()),
+            limited: true,
+        }],
+    };
+    let theirs = StoredScan {
+        pk: Pk::new(9001),
+        username: Some("someone".into()),
+        own: false,
+        followers: Some(read(12, 1_773_400_000, 9_870)),
+        following: None,
+        one_moment: false,
+        crossed_at: None,
+        counts: None,
+        changes: None,
+        unfinished: Vec::new(),
+    };
+    vec![own, theirs]
+}
+
+/// A whole capture and a newer one Instagram showed only part of.
+#[cfg(any(test, feature = "samples"))]
+pub fn populated_captures() -> Captures {
+    let capture = |id, taken_at: i64, accounts, complete: bool| Listed {
+        snapshot: Snapshot {
+            id,
+            account_pk: Pk::new(9001),
+            kind: ListKind::Followers,
+            started_at: Epoch::new(taken_at - 400),
+            taken_at: Some(Epoch::new(taken_at)),
+            member_count: accounts,
+            declared_count: Some(120),
+            next_cursor: None,
+        },
+        source: "live".into(),
+        complete,
+        stopped_by: Some(if complete { "completed" } else { "truncated" }.into()),
+        limited: !complete,
+    };
+    Captures {
+        account: "@someone".into(),
+        listed: vec![
+            capture(41, 1_773_660_600, 49, false),
+            capture(40, 1_773_576_400, 120, true),
+        ],
+    }
+}
+
+/// The followers compared from the oldest capture stored, and a following
+/// with one whole capture and nothing newer to compare it with.
+#[cfg(any(test, feature = "samples"))]
+pub fn populated_changes() -> Changed {
+    let capture = |id, kind, taken_at| Snapshot {
+        id,
+        account_pk: Pk::new(9001),
+        kind,
+        started_at: Epoch::new(taken_at - 400),
+        taken_at: Some(Epoch::new(taken_at)),
+        member_count: 120,
+        declared_count: Some(120),
+        next_cursor: None,
+    };
+    let oldest = capture(12, ListKind::Followers, 1_773_400_000);
+    Changed {
+        account: "@someone".into(),
+        compared: vec![
+            Compared {
+                kind: ListKind::Followers,
+                between: Some((
+                    oldest.clone(),
+                    capture(40, ListKind::Followers, 1_773_576_400),
+                )),
+                diff: ListDiff {
+                    gained: vec![User {
+                        full_name: Some("New One".into()),
+                        is_private: Some(true),
+                        ..User::named(Pk::new(5003), "newcomer")
+                    }],
+                    lost: vec![User::named(Pk::new(5002), "other")],
+                },
+                renamed: vec![Rename {
+                    pk: Pk::new(5001),
+                    history_id: 7,
+                    from: "close".into(),
+                    to: "closer".into(),
+                    at: Epoch::new(1_773_500_000),
+                }],
+                oldest_instead: Some(oldest),
+                alone: None,
+            },
+            Compared {
+                kind: ListKind::Following,
+                between: None,
+                diff: ListDiff::default(),
+                renamed: Vec::new(),
+                oldest_instead: None,
+                alone: Some((
+                    capture(39, ListKind::Following, 1_773_576_500),
+                    Missing::Later,
+                )),
+            },
+        ],
+    }
+}
+
+/// Read by no code: it exists for the documents guard (`snob-core`'s
+/// `tests/documents.rs`), which wants a sample beside every `impl Document`,
+/// these engine values' included.
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<snob_core::doc::Sample> {
+    let captures: Captures = populated_captures();
+    let changed: Changed = populated_changes();
+    let scans = Scans {
+        scans: populated_scans(),
+    };
+    vec![
+        ("captures", captures.to_json()),
+        ("changes", changed.to_json()),
+        ("scans", scans.to_json()),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use snob_core::model::{StopReason, User};
+
+    #[test]
+    fn a_populated_scans_listing_serializes_to_the_contract_shape() {
+        let scans = Scans {
+            scans: populated_scans(),
+        };
+        insta::assert_snapshot!(serde_json::to_string_pretty(&scans.to_json()).unwrap());
+    }
+
+    /// The viewer names its own scan where the store does not, and nobody
+    /// else's.
+    #[test]
+    fn the_own_scan_takes_its_name_from_the_viewer_when_none_is_stored() {
+        let mut scans = populated_scans();
+        scans[0].username = None;
+        scans[1].username = None;
+        let viewer = crate::runtime::app::Viewer {
+            pk: scans[0].pk,
+            username: Some("me".into()),
+        };
+        let named = Scans::named_by(scans.clone(), Some(&viewer)).scans;
+        assert_eq!(named[0].username.as_deref(), Some("me"));
+        assert_eq!(named[1].username, None);
+        assert_eq!(Scans::named_by(scans, None).scans[0].username, None);
+        let stored = Scans::named_by(populated_scans(), Some(&viewer)).scans;
+        assert_eq!(stored, populated_scans(), "a stored name stands");
+    }
+
+    #[test]
+    fn the_captures_serialize_to_the_contract_shape() {
+        assert_eq!(samples().len(), 3);
+        insta::assert_snapshot!(
+            serde_json::to_string_pretty(&populated_captures().to_json()).unwrap()
+        );
+    }
+
+    /// The changes say in the document what a person is told beside it:
+    /// the oldest capture compared from instead, and a capture alone.
+    #[test]
+    fn the_changes_serialize_to_the_contract_shape() {
+        let json = populated_changes().to_json();
+        assert_eq!(json["lists"][0]["oldest_instead"]["id"], 12, "{json}");
+        assert_eq!(json["lists"][0]["alone"], serde_json::Value::Null, "{json}");
+        assert_eq!(json["lists"][1]["alone"]["missing"], "later", "{json}");
+        assert_eq!(json["lists"][1]["from"], serde_json::Value::Null, "{json}");
+        insta::assert_snapshot!(serde_json::to_string_pretty(&json).unwrap());
+    }
 
     const ME: Pk = Pk::new(7);
 

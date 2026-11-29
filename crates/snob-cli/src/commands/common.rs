@@ -60,16 +60,6 @@ pub fn shows_progress(walk: &WalkArgs) -> bool {
     !walk.progress.no_progress && !walk.offline
 }
 
-/// The account whose lists a list view shows, by the name another account
-/// walks them again with: the one typed, or else the one stored for `pk`,
-/// the account the walk was of. `None` when neither is known.
-pub fn walked_name(app: &App, typed: Option<&str>, pk: Pk) -> Result<Option<String>> {
-    Ok(match typed {
-        Some(typed) => Some(engine::target::clean(typed).to_string()),
-        None => app.known_username(pk)?,
-    })
-}
-
 /// About how many requests walking these lists of `pk` again takes as
 /// another account, counted as `--dry-run` counts them
 /// (`engine::estimate::rewalk_requests`): finding the account by its name,
@@ -133,23 +123,6 @@ pub fn app(secrets: &SessionStore, paths: &AccountPaths, with_progress: bool) ->
     .ok_or_else(no_session)?;
     crate::front::act_as(opened.viewer().clone());
     Ok(Box::new(opened))
-}
-
-/// Records what an agent was told yes to through `snob mcp`, for a run given
-/// `--confirmed-via` (`cli::AgentArgs`), **before the run sends anything**, and
-/// refuses a write past the day's cap with nothing sent.
-pub fn record_agent_act(
-    app: &mut App,
-    agent: &AgentArgs,
-    action: &str,
-    target: Option<&str>,
-    write_cap: Option<u32>,
-) -> Result<Option<i64>> {
-    let confirmation = agent.confirmed_via.map(|via| mcp_acts::Confirmation {
-        via,
-        client: agent.confirmed_for.as_deref(),
-    });
-    mcp_acts::record(app, confirmation, action, target, write_cap)
 }
 
 /// The part of the command line the engine is asked with.

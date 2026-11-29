@@ -1,17 +1,20 @@
-//! `snob scan`: the whole-account summary.
+//! `snob scan`: the whole-account summary, the use cases `api::lists::Scan`
+//! and, with `--offline`, `api::lists::StoredScan`, in every format. The
+//! browser keeps an account open for what its keys start, and reads the
+//! same scan through it (`scan::read`).
 
 use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::filters::Filter;
-use snob_core::model::{ListKind, User, printable};
-use snob_core::sets::ScanSet;
+use snob_core::model::{ListKind, User};
+use snob_engine::actions::lists::scan::{self as scanning, Scan};
 use snob_engine::actions::lists::{self as engine, ListOutcome, people};
+use snob_engine::api::{self, Call};
 use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::facts::Held;
+use snob_engine::runtime::exit::ExitCode;
 use snob_engine::runtime::paths::AccountPaths;
 use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::sentences::{self, Blocked};
+use snob_engine::runtime::sentences;
 
 use crate::cli::{Format, ScanArgs};
 use crate::commands::common::{self, Destination};
@@ -74,227 +77,102 @@ pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Re
     }
     let (filter, destination, browses) = common::prepare(&args.filter, &args.output, &args.browse)?;
 
-    let mut app = common::open(&args.walk, &store.session_of(paths), paths)?;
-    common::record_agent_act(&mut app, &args.agent, "scan", args.target.as_deref(), None)?;
-
-    let explicit_target = args.target.is_some();
-    let viewer = app.viewer().clone();
-    let scanned = scan(&mut app, engine::ListQuery::from(&args)).await?;
-    let Scanned {
-        target,
-        followers,
-        following,
-        followers_outcome,
-        following_outcome,
-        ..
-    } = &scanned;
-
-    // Your own account is excluded rather than unsupported: "who you both know"
-    // about yourself is the whole of `snob friends`.
-    // Held to the same age bound as every other stored answer in this object.
-    let found = people::followed_by(
-        &app,
-        viewer.pk,
-        followers,
-        followers_outcome.is_own(&viewer),
-        args.walk.max_age,
-        snob_core::clock::now(),
-    )?;
-    let note = match &found {
-        people::FollowedBy::Stale { .. } => Some(
-            "Who you both follow is not shown: the stored list of your own following is older \
-             than --max-age. Run \"snob following\" to bring it up to date.",
-        ),
-        people::FollowedBy::NothingStored => Some(
-            "Who you both follow is not shown: nothing of your own following is stored yet. \
-             Run \"snob following\" once and it will appear from then on.",
-        ),
-        people::FollowedBy::Own | people::FollowedBy::Current(_) => None,
-    };
-    if let Some(note) = note
-        && destination.is_interactive()
-    {
-        ui::info(note);
-    }
-    let followed_by = match found {
-        people::FollowedBy::Current(found) => Some(found),
-        _ => None,
-    };
-
-    let filtered = !filter.is_empty();
-    // Cut by the same filter as the five counts, which the footer promises
-    // ("filters active: the counts reflect them"): `--hide verified` still
-    // named verified accounts on this one line, in the text and in the JSON.
-    let followed_by_people = followed_by
-        .as_ref()
-        .map(|f| engine::cross::set(&[], &[], ScanSet::FollowedBy, Some(&f.people), &filter));
-    let summary = Summary {
-        counts: summarize(followers, following, &filter),
-        target,
-        explicit_target,
-        filtered,
-        followed_by: followed_by_people.as_deref(),
-        followed_by_at: followed_by.as_ref().map(|f| f.taken_at),
-        followers: followers_outcome,
-        following: following_outcome,
-    };
-
-    // The browser instead of the document — the default at a terminal, the
-    // decision made above.
-    if browses {
+    // The browser instead of the document: the default at a terminal, the
+    // decision made above. A run an agent's yes started is never browsed.
+    if browses && args.agent.confirmed_via.is_none() {
+        let mut app = common::open(&args.walk, &store.session_of(paths), paths)?;
+        let scanned = scan(&mut app, engine::ListQuery::from(&args), &filter).await?;
+        not_shown(&scanned, &destination);
         return browse(app, scanned, &args, &filter, &store, paths).await;
     }
-    render_to(&summary, &destination)?;
-    closing_line(&scanned, filtered, None);
+
+    let call = Call {
+        who: crate::front::who(),
+        front: crate::front::front(common::shows_progress(&args.walk)),
+        yes: common::yes(&args.walk, &args.agent, paths.pk()),
+        by: crate::front::by(),
+    };
+    let engine = crate::front::engine();
+    let scanned = if args.walk.offline {
+        let request = api::lists::stored_scan::Request {
+            target: args.target.clone(),
+            filter,
+            max_age: args.walk.max_age,
+        };
+        engine.run::<api::lists::StoredScan>(call, request).await
+    } else {
+        let request = api::lists::scan::Request {
+            walk: common::walk_of(&args.target, &args.walk),
+            filter,
+        };
+        engine.run::<api::lists::Scan>(call, request).await
+    }
+    .map_err(|failure| common::in_a_walks_words(failure, args.target.as_deref()))?;
+
+    not_shown(&scanned, &destination);
+    render_to(&summary(&scanned, args.target.is_some()), &destination)?;
+    closing_line(&scanned, None);
     Ok(ExitCode::Ok)
 }
 
-/// Both lists of one account, walked as one account.
-struct Scanned {
-    /// How the summary names the account.
-    target: String,
-    /// Its name, for another account to scan it with.
-    name: Option<String>,
-    followers: Vec<User>,
-    following: Vec<User>,
-    followers_outcome: ListOutcome,
-    following_outcome: ListOutcome,
-}
-
-/// Walks both lists `query` asks for as `app`, and refuses what cannot be
-/// crossed.
-async fn scan(app: &mut App, query: engine::ListQuery) -> Result<Scanned> {
-    // The label of the account being summarized, worked out up front so the
-    // hints can name it.
-    let typed = query.target.clone();
-    let target = summary_target(typed.as_deref(), app.viewer());
-
-    if query.cache {
-        return kept(app, typed, target);
-    }
-    // Followers first, mirroring the order `unfollowers` consumes the cache
-    // in, and so an incomplete list is found out before the second walk is
-    // spent.
-    let subject = engine::target::label(app, typed.as_deref());
-    let scanned = engine::cross::scan(app, &query, async |app, query, kind| {
-        common::walk_named(app, query, kind, &subject, |_| Ok(())).await
-    })
-    .await;
-    app.progress().finish();
-    let engine::cross::Scanned {
-        followers,
-        following,
-        followers_outcome,
-        following_outcome,
-        ..
-    } = scanned.map_err(|e| match e.downcast::<engine::cross::Incomplete>() {
-        Ok(short) => common::require_complete(short.kind, &short.outcome, NOT_THERE).unwrap_err(),
-        Err(other) => other,
-    })?;
-    let name = common::walked_name(app, typed.as_deref(), followers_outcome.account_pk)?;
-    Ok(Scanned {
-        target,
-        name,
-        followers,
-        following,
-        followers_outcome,
-        following_outcome,
-    })
-}
-
-/// `--offline`: **the stored scan, the newest pair of whole captures of one
-/// moment** (`engine::cross::kept_in`), as the app and `snob_scan` with mode
-/// `stored` show it; a list read alone since leaves it as it was. Two lists
-/// of different moments, or one never stored whole, are refused as a walk
-/// served from storage refuses them.
-fn kept(app: &mut App, typed: Option<String>, target: String) -> Result<Scanned> {
-    let found = engine::target::from_store(app, typed.as_deref(), ListKind::Followers)?;
-    let held = app.held()?;
-    let viewer = app.viewer().pk;
-    // In a cooldown both lists are served for it, as `engine::list` serves
-    // them, so a refusal says when it lifts rather than to drop the flag.
-    let served_for = if held.is_some() {
-        engine::Provenance::Cooldown
-    } else {
-        engine::Provenance::CacheFlag
+/// Why who you both follow is not shown, said to a person reading along.
+fn not_shown(scanned: &Scan, destination: &Destination) {
+    let note = match &scanned.in_common {
+        people::FollowedBy::Stale { .. } => {
+            "Who you both follow is not shown: the stored list of your own following is older \
+             than --max-age. Run \"snob following\" to bring it up to date."
+        }
+        people::FollowedBy::NothingStored => {
+            "Who you both follow is not shown: nothing of your own following is stored yet. \
+             Run \"snob following\" once and it will appear from then on."
+        }
+        people::FollowedBy::Own | people::FollowedBy::Current(_) => return,
     };
-    let scanned = match engine::cross::kept_for_app(app, viewer, found.pk)? {
-        engine::cross::Kept::Pair(scanned) => scanned,
-        engine::cross::Kept::Apart {
+    if destination.is_interactive() {
+        ui::info(note);
+    }
+}
+
+/// What every format prints of `scanned`.
+fn summary(scanned: &Scan, explicit_target: bool) -> Summary<'_> {
+    let engine::cross::Counts {
+        followers,
+        following,
+        friends,
+        fans,
+        unfollowers,
+    } = scanned.counts;
+    Summary {
+        counts: ScanCounts {
             followers,
             following,
-        } => {
-            let refused = sentences::refuse_different_moments(
-                served_for,
-                served_for,
-                followers.taken_at.unwrap_or_default(),
-                following.taken_at.unwrap_or_default(),
-            );
-            return Err(match &held {
-                Some(held) => dated(refused, held),
-                None => refused,
-            });
-        }
-        engine::cross::Kept::Missing(kind) => {
-            return Err(match &held {
-                Some(held) => sentences::refuse_in_cooldown(held, Blocked::NothingStored(kind)),
-                None => sentences::refuse_nothing_stored(kind, typed.as_deref()),
-            });
-        }
-    };
-    let engine::cross::Scanned {
-        followers,
-        following,
-        mut followers_outcome,
-        mut following_outcome,
-        own_writes,
-        ..
-    } = scanned;
-    if !own_writes.is_empty() {
-        app.warn(&sentences::own_writes_applied(
-            following_outcome.taken_at,
-            &own_writes,
-        ));
+            friends,
+            fans,
+            unfollowers,
+        },
+        target: &scanned.target,
+        explicit_target,
+        filtered: scanned.filtered,
+        followed_by: scanned.followed_by.as_deref(),
+        followed_by_at: scanned.followed_by_at(),
+        followers: &scanned.scanned.followers_outcome,
+        following: &scanned.scanned.following_outcome,
     }
-    for (kind, outcome) in [
-        (ListKind::Followers, &mut followers_outcome),
-        (ListKind::Following, &mut following_outcome),
-    ] {
-        if let Some(held) = &held {
-            outcome.provenance = engine::Provenance::Cooldown;
-            app.warn(&sentences::serving_stored_in_cooldown(
-                held,
-                kind,
-                outcome.taken_at,
-            ));
-        }
-        engine::tell_served(app, kind, outcome);
-    }
-    let name = common::walked_name(app, typed.as_deref(), followers_outcome.account_pk)?;
-    Ok(Scanned {
-        target,
-        name,
-        followers,
-        following,
-        followers_outcome,
-        following_outcome,
-    })
 }
 
-/// A refusal a cooldown is behind, dated by when it lifts, as every such
-/// refusal is (`ExitError::with_cooldown_until`).
-fn dated(refused: anyhow::Error, held: &Held) -> anyhow::Error {
-    match refused.downcast::<ExitError>() {
-        Ok(refused) => refused.with_cooldown_until(held.until_ms).into(),
-        Err(refused) => refused,
-    }
+/// The scan `query` asks for, read as `app` for the browser, a list read
+/// short refused in the command line's words.
+async fn scan(app: &mut App, query: engine::ListQuery, filter: &Filter) -> Result<Scan> {
+    scanning::read(app, &query, filter)
+        .await
+        .map_err(common::incomplete_in_words)
 }
 
 /// The scan in the browser, as the account the command runs as and then as each
 /// account it is scanned again as.
 async fn browse(
     app: Box<App>,
-    scanned: Scanned,
+    scanned: Scan,
     args: &ScanArgs,
     filter: &Filter,
     store: &SecretStore,
@@ -302,12 +180,12 @@ async fn browse(
 ) -> Result<ExitCode> {
     common::switching(
         (app, scanned),
-        async |(app, scanned): &mut (Box<App>, Scanned), note: String| {
-            let Scanned {
+        async |(app, scanned): &mut (Box<App>, Scan), note: String| {
+            let engine::cross::Scanned {
                 followers,
                 following,
                 ..
-            } = &*scanned;
+            } = &scanned.scanned;
             let sets = ui::people::scan_sets(followers, following, filter);
             let shelf = ui::people::Shelf::tray(
                 format!("scan of @{}", scanned.target),
@@ -320,7 +198,7 @@ async fn browse(
                 what: format!("followers and following of @{}", scanned.target),
                 requests: common::rewalk_cost(
                     app,
-                    scanned.followers_outcome.account_pk,
+                    scanned.scanned.followers_outcome.account_pk,
                     &[
                         (ListKind::Followers, followers.len()),
                         (ListKind::Following, following.len()),
@@ -329,7 +207,7 @@ async fn browse(
             };
             ui::people::browse(app, &shelf, &rewalk, note).await
         },
-        async |(app, scanned): &(Box<App>, Scanned), to: Viewer| {
+        async |(app, scanned): &(Box<App>, Scan), to: Viewer| {
             common::rewalk(
                 store,
                 paths,
@@ -342,13 +220,13 @@ async fn browse(
                         target: Some(name),
                         ..engine::ListQuery::from(args)
                     };
-                    scan(app, query).await
+                    scan(app, query, filter).await
                 },
             )
             .await
         },
-        |(app, scanned): &(Box<App>, Scanned), several: bool| {
-            closing_line(scanned, !filter.is_empty(), several.then(|| app.viewer()));
+        |(app, scanned): &(Box<App>, Scan), several: bool| {
+            closing_line(scanned, several.then(|| app.viewer()));
         },
     )
     .await
@@ -356,29 +234,16 @@ async fn browse(
 
 /// The line said once the summary or the browser is done with, naming the
 /// account it was walked as when the browser showed it as more than one.
-fn closing_line(scanned: &Scanned, filtered: bool, whom: Option<&Viewer>) {
+fn closing_line(scanned: &Scan, whom: Option<&Viewer>) {
     let mut line = format!("account summary of @{}", scanned.target);
     if let Some(whom) = whom {
         line.push_str(&format!(" as {}", whom.label()));
     }
-    line.push_str(&format!(
-        " - {}",
-        report::requests(scanned.followers_outcome.requests + scanned.following_outcome.requests)
-    ));
-    if filtered {
+    line.push_str(&format!(" - {}", report::requests(scanned.requests())));
+    if scanned.filtered {
         line.push_str(" - filters active: the counts reflect them");
     }
     ui::info(&line);
-}
-
-/// How this summary names the account it is about.
-fn summary_target(typed: Option<&str>, viewer: &Viewer) -> String {
-    match typed {
-        Some(raw) => printable(engine::target::clean(raw)),
-        None => viewer
-            .safe_username()
-            .unwrap_or_else(|| viewer.pk.to_string()),
-    }
 }
 
 /// What an account missing from either list would be made to look like.
@@ -387,6 +252,7 @@ pub(crate) const NOT_THERE: &str = "they were not there at all";
 /// The counts go through the same pipeline as the set commands — cross by pk
 /// first, then filter — so each derived count is exactly what the matching
 /// command prints with the same flags.
+#[cfg(test)]
 fn summarize(followers: &[User], following: &[User], filter: &Filter) -> ScanCounts {
     let engine::cross::Counts {
         followers,
@@ -426,31 +292,7 @@ fn render(summary: &Summary<'_>, format: Format, hints: bool) -> Result<Rendered
     Ok(Rendered::Text(match format {
         Format::Table => text_table(summary, hints),
         Format::Json | Format::Ndjson => {
-            // Every value here is a stable token, never a human-facing
-            // string: rewording a message must not be able to break this
-            // contract.
-            let object = serde_json::json!({
-                "target": summary.target,
-                "filtered": summary.filtered,
-                "counts": {
-                    "followers": summary.counts.followers,
-                    "following": summary.counts.following,
-                    "friends": summary.counts.friends,
-                    "fans": summary.counts.fans,
-                    "unfollowers": summary.counts.unfollowers,
-                },
-                "followed_by": summary.followed_by.map(|people| serde_json::json!({
-                    "count": people.len(),
-                    "accounts": people,
-                    // Dated like every other figure here: nothing refreshes
-                    // the capture it comes from.
-                    "taken_at": summary.followed_by_at,
-                })),
-                "lists": {
-                    "followers": list_object(summary.followers),
-                    "following": list_object(summary.following),
-                },
-            });
+            let object = snob_core::doc::json(&document(summary));
             let mut s = if format == Format::Json {
                 serde_json::to_string_pretty(&object)?
             } else {
@@ -623,12 +465,32 @@ fn labeled(summary: &Summary<'_>) -> Vec<(&'static str, usize)> {
     ]
 }
 
-fn list_object(outcome: &ListOutcome) -> serde_json::Value {
-    serde_json::json!({
-        "source": source_token(outcome),
-        "taken_at": outcome.taken_at,
-        "requests": outcome.requests,
-    })
+/// The scan's document, built by the engine from what the other formats
+/// print (`scanning::document`).
+fn document(summary: &Summary<'_>) -> snob_core::doc::scan::Scan {
+    let ScanCounts {
+        followers,
+        following,
+        friends,
+        fans,
+        unfollowers,
+    } = summary.counts;
+    scanning::document(
+        summary.target,
+        summary.filtered,
+        engine::cross::Counts {
+            followers,
+            following,
+            friends,
+            fans,
+            unfollowers,
+        },
+        summary
+            .followed_by
+            .map(|people| (people, summary.followed_by_at)),
+        summary.followers,
+        summary.following,
+    )
 }
 
 fn source_token(outcome: &ListOutcome) -> &'static str {
@@ -662,15 +524,15 @@ mod tests {
             username: Some("me\u{1b}[2K".into()),
         };
 
-        assert_eq!(summary_target(Some("@gh\u{1b}[2K"), &viewer), "gh[2K");
-        assert_eq!(summary_target(None, &viewer), "me[2K");
+        assert_eq!(scanning::named(Some("@gh\u{1b}[2K"), &viewer), "gh[2K");
+        assert_eq!(scanning::named(None, &viewer), "me[2K");
 
         // No name learned yet, so the id stands in for one.
         let nameless = Viewer {
             pk: Pk::new(7),
             username: None,
         };
-        assert_eq!(summary_target(None, &nameless), "7");
+        assert_eq!(scanning::named(None, &nameless), "7");
     }
 
     fn user(pk: u64, name: &str) -> User {

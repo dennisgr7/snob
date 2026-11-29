@@ -1,44 +1,48 @@
 //! `snob changes`: who joined, left or was renamed between two stored captures
-//! of a list.
+//! of a list, the use case `api::history::Changes`.
 //!
-//! **Sends nothing and writes nothing** (`snob_engine::actions::history`): no request,
-//! so it answers in a cooldown too, and no mark moved, so it is not the
-//! monitor and asking twice gets one answer.
+//! **Sends nothing and writes nothing**: no request, so it answers in a
+//! cooldown too, and no mark moved, so it is not the monitor and asking
+//! twice gets one answer.
 
 use anyhow::Result;
-use serde_json::{Value as Json, json};
 use snob_core::model::{ListKind, User};
-use snob_engine::actions::history::{self, Compared, Missing, Pick, Snapshot};
+use snob_engine::actions::history::{Compared, Missing, Pick};
+use snob_engine::api::{self, Document as _};
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AccountPaths;
 use snob_engine::runtime::sentences;
 
 use crate::cli::{ChangesArgs, Format};
 use crate::output::grid::{Grid, Value};
 use crate::output::{self, Presentation, Rendered};
 
-pub fn run(args: ChangesArgs, account: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: ChangesArgs) -> Result<ExitCode> {
     let destination = args.output.path.as_deref();
     let format = output::effective_format(args.output.format, destination);
     output::check_destination(format, destination)?;
 
-    let stored = history::open_or_refuse(account, args.target.as_deref())?;
-    let whose = crate::commands::snapshots::whose(&stored);
-    let pick = pick(&args, snob_core::clock::now());
-    let kinds = stored.kinds(args.list.map(ListKind::from), &pick)?;
-    let compared = stored.compare_all(&kinds, &pick)?;
+    let changed = crate::case::run::<api::history::Changes>(
+        api::history::changes::Request {
+            target: args.target.clone(),
+            list: args.list.map(ListKind::from),
+            pick: pick(&args, snob_core::clock::now()),
+        },
+        None,
+    )
+    .await?;
+    let (whose, compared) = (&changed.account, &changed.compared);
 
     let rendered = match format {
         Format::Json => {
-            let mut text = serde_json::to_string_pretty(&document(&whose, &compared))?;
+            let mut text = serde_json::to_string_pretty(&changed.to_json())?;
             text.push('\n');
             Rendered::Text(text)
         }
-        other => grid(&compared).render(other, Presentation::detect(destination))?,
+        other => grid(compared).render(other, Presentation::detect(destination))?,
     };
     output::write_rendered(&rendered, destination)?;
-    for one in &compared {
-        crate::ui::info(&said(&whose, one));
+    for one in compared {
+        crate::ui::info(&said(whose, one));
         if let Some(oldest) = &one.oldest_instead {
             crate::ui::warn(&format!(
                 "no {} capture is that old; compared from the oldest one stored, of {}",
@@ -99,27 +103,6 @@ fn said(whose: &str, one: &Compared) -> String {
         sentences::stored_on(after.taken_at.unwrap_or_default()),
         after.id,
     )
-}
-
-/// `--format json`: one entry per list, with the two captures it compares.
-fn document(whose: &str, compared: &[Compared]) -> Json {
-    let capture = |snapshot: &Snapshot| json!({ "id": snapshot.id, "taken_at": snapshot.taken_at });
-    json!({
-        "account": snob_core::model::printable(whose),
-        "lists": compared.iter().map(|one| json!({
-            "list": one.kind.as_str(),
-            "from": one.between.as_ref().map(|(before, _)| capture(before)),
-            "to": one.between.as_ref().map(|(_, after)| capture(after)),
-            "gained": output::readable(&one.diff.gained),
-            "lost": output::readable(&one.diff.lost),
-            "renamed": one.renamed.iter().map(|rename| json!({
-                "pk": rename.pk,
-                "from": snob_core::model::printable(&rename.from),
-                "to": snob_core::model::printable(&rename.to),
-                "at": rename.at,
-            })).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
-    })
 }
 
 /// Every other format: one row per change.

@@ -1,0 +1,61 @@
+---
+source: crates/snob-engine/src/actions/history.rs
+expression: "serde_json::to_string_pretty(&json).unwrap()"
+---
+{
+  "account": "@someone",
+  "lists": [
+    {
+      "alone": null,
+      "from": {
+        "id": 12,
+        "taken_at": 1773400000
+      },
+      "gained": [
+        {
+          "full_name": "New One",
+          "is_private": true,
+          "pk": 5003,
+          "username": "newcomer"
+        }
+      ],
+      "list": "followers",
+      "lost": [
+        {
+          "pk": 5002,
+          "username": "other"
+        }
+      ],
+      "oldest_instead": {
+        "id": 12,
+        "taken_at": 1773400000
+      },
+      "renamed": [
+        {
+          "at": 1773500000,
+          "from": "close",
+          "pk": 5001,
+          "to": "closer"
+        }
+      ],
+      "to": {
+        "id": 40,
+        "taken_at": 1773576400
+      }
+    },
+    {
+      "alone": {
+        "id": 39,
+        "missing": "later",
+        "taken_at": 1773576500
+      },
+      "from": null,
+      "gained": [],
+      "list": "following",
+      "lost": [],
+      "oldest_instead": null,
+      "renamed": [],
+      "to": null
+    }
+  ]
+}

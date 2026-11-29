@@ -1,0 +1,45 @@
+---
+source: crates/snob-engine/src/actions/lists/scan.rs
+expression: "serde_json::to_string_pretty(&scan.to_json()).unwrap()"
+---
+{
+  "counts": {
+    "fans": 60,
+    "followers": 120,
+    "following": 80,
+    "friends": 60,
+    "unfollowers": 20
+  },
+  "filtered": true,
+  "followed_by": {
+    "accounts": [
+      {
+        "full_name": "Close Friend",
+        "is_private": false,
+        "is_verified": true,
+        "pfp_url": "https://scontent.cdninstagram.com/v/pfp.jpg",
+        "pk": 5001,
+        "username": "close"
+      },
+      {
+        "pk": 5002,
+        "username": "other"
+      }
+    ],
+    "count": 2,
+    "taken_at": 1773576000
+  },
+  "lists": {
+    "followers": {
+      "requests": 1,
+      "source": "cached",
+      "taken_at": 1773583200
+    },
+    "following": {
+      "requests": 5,
+      "source": "fetched",
+      "taken_at": 1773583260
+    }
+  },
+  "target": "someone"
+}

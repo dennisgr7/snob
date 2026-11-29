@@ -620,9 +620,18 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
             let account = required()?;
             boxed(|| commands::scan::run(args, store, &account)).await
         }
-        Command::Snapshots(args) => commands::snapshots::run(args, &required()?),
-        Command::Scans(args) => commands::scans::run(args, &required()?),
-        Command::Changes(args) => commands::changes::run(args, &required()?),
+        Command::Snapshots(args) => {
+            required()?;
+            boxed(|| commands::snapshots::run(args)).await
+        }
+        Command::Scans(args) => {
+            required()?;
+            boxed(|| commands::scans::run(args)).await
+        }
+        Command::Changes(args) => {
+            required()?;
+            boxed(|| commands::changes::run(args)).await
+        }
         Command::Unfollowers(args) => {
             let account = required()?;
             boxed(|| commands::sets::run(args, store, &account, SetOp::Unfollowers)).await

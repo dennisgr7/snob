@@ -109,7 +109,7 @@ base64.workspace = true
 # What the tests seed and read the databases with, and the apps and clients
 # they build by hand (`snob_engine::fixtures`, the `*_for_test`): in the
 # tests' builds alone.
-snob-engine = { workspace = true, features = ["fixtures"] }
+snob-engine = { workspace = true, features = ["fixtures", "samples"] }
 # One populated value of every document (`snob_core::doc::samples`), for the
 # tests that hold this front's output to the contract.
 snob-core = { workspace = true, features = ["samples"] }

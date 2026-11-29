@@ -1,36 +1,34 @@
-//! `snob snapshots`: the captures of an account's lists stored here.
+//! `snob snapshots`: the captures of an account's lists stored here, the
+//! use case `api::history::Snapshots`.
 //!
-//! **Sends nothing and writes nothing** (`snob_engine::actions::history`).
+//! **Sends nothing and writes nothing.**
 
 use anyhow::Result;
 use snob_core::model::ListKind;
-use snob_engine::actions::history::{self, Listed};
+use snob_engine::actions::history::Listed;
+use snob_engine::api;
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AccountPaths;
 
 use crate::cli::SnapshotsArgs;
 use crate::output::grid::{Grid, Value};
 use crate::output::{self, Presentation};
 
-/// How the account a stored report is about is named: the viewer's label,
-/// or the name it was asked by.
-pub(crate) fn whose(stored: &history::Stored) -> String {
-    match &stored.named {
-        Some(name) => format!("@{}", snob_core::model::printable(name)),
-        None => crate::front::acting_as().map_or_else(|| "your account".into(), |v| v.label()),
-    }
-}
-
-pub fn run(args: SnapshotsArgs, account: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: SnapshotsArgs) -> Result<ExitCode> {
     let destination = args.output.path.as_deref();
     let format = output::effective_format(args.output.format, destination);
     output::check_destination(format, destination)?;
 
-    let stored = history::open_or_refuse(account, args.target.as_deref())?;
-    let whose = whose(&stored);
-    let listed = stored.captures(args.list.map(ListKind::from))?;
+    let captures = crate::case::run::<api::history::Snapshots>(
+        api::history::snapshots::Request {
+            target: args.target.clone(),
+            list: args.list.map(ListKind::from),
+        },
+        None,
+    )
+    .await?;
+    let (whose, listed) = (&captures.account, &captures.listed);
 
-    let grid = grid(&listed);
+    let grid = grid(listed);
     let rendered = grid.render(format, Presentation::detect(destination))?;
     output::write_rendered(&rendered, destination)?;
     crate::ui::info(&match listed.len() {
