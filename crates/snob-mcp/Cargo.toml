@@ -38,7 +38,6 @@ clap.workspace = true
 tokio = { workspace = true, features = ["process", "net", "io-util", "sync"] }
 anyhow.workspace = true
 serde_json.workspace = true
-chrono.workspace = true
 # The moments an agent is told, and the day `since` names, read in the
 # machine's zone.
 jiff.workspace = true

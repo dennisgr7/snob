@@ -93,7 +93,6 @@ clap = { version = "4", features = ["derive", "env"] }
 rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 rusqlite_migration = "2.7"
 fastrand = "2.5"
-chrono = "0.4"
 # Dates and the zone the machine is set to: the monitor's calendar, and every
 # moment the tools print. `tz-system` finds the zone; `tzdb-zoneinfo` reads the
 # database a Unix system keeps, and `tzdb-bundle-platform` embeds one only

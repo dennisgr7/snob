@@ -83,7 +83,6 @@ comfy-table = { workspace = true, features = ["custom_styling"] }
 csv.workspace = true
 rust_xlsxwriter = { workspace = true, optional = true }
 zune-jpeg = { workspace = true, optional = true }
-chrono.workspace = true
 # The day `--since` names, and where it starts in the machine's zone.
 jiff.workspace = true
 tracing.workspace = true

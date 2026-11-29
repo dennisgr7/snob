@@ -58,7 +58,6 @@ serde_json.workspace = true
 # Used for one derive: the envelope `cdp::reply_to` reads the message id off
 # without building the whole document.
 serde.workspace = true
-chrono.workspace = true
 # The zone the monitor's calendar is read in, and the moments the engine
 # writes down for a person or a log.
 jiff.workspace = true
