@@ -72,7 +72,19 @@ pub enum Addresses {
 
 /// `out` as an agent is handed it, in its tool's `shape`.
 pub fn document<D: Document>(out: &D, shape: &Shape, addresses: Addresses) -> Answer {
-    told(
+    pictured(out, shape, addresses, Vec::new())
+}
+
+/// [`document`] with the small pictures read beside `out`
+/// (`media::small_pictures`), which become the answer's images: those of
+/// the rows on the page it hands back, never an address.
+pub fn pictured<D: Document>(
+    out: &D,
+    shape: &Shape,
+    addresses: Addresses,
+    pictures: Vec<Value>,
+) -> Answer {
+    told_with(
         out.to_json(),
         Told {
             drops: D::AGENT_DROPS,
@@ -83,6 +95,7 @@ pub fn document<D: Document>(out: &D, shape: &Shape, addresses: Addresses) -> An
             addresses,
         },
         shape,
+        pictures,
     )
 }
 
@@ -99,7 +112,12 @@ pub struct Told {
 
 /// A document's JSON as an agent is handed it: [`document`] for a value
 /// already written out (a sample).
+#[cfg(test)]
 pub fn told(json: Value, about: Told, shape: &Shape) -> Answer {
+    told_with(json, about, shape, Vec::new())
+}
+
+fn told_with(json: Value, about: Told, shape: &Shape, pictures: Vec<Value>) -> Answer {
     let mut json = json;
     if let Some(fields) = json.as_object_mut() {
         for key in about.drops {
@@ -129,7 +147,7 @@ pub fn told(json: Value, about: Told, shape: &Shape) -> Answer {
         }
         return told;
     }
-    let mut answer = laid_out(json, shape);
+    let mut answer = laid_out(json, shape, pictures);
     if about.outcome != ExitCode::Ok {
         answer.body = super::status_result(answer.body, about.outcome).body;
         if let Some(hint) = about.reason.and_then(hint_for)
@@ -147,7 +165,9 @@ fn hint_for(reason: Reason) -> Option<String> {
     super::agent_hint(reason.as_str()).map(str::to_string)
 }
 
-fn laid_out(json: Value, shape: &Shape) -> Answer {
+/// `pictures` go with the shapes that show them: a page of rows, and a
+/// post.
+fn laid_out(json: Value, shape: &Shape, pictures: Vec<Value>) -> Answer {
     match *shape {
         Shape::Whole => whole(json),
         Shape::Paged {
@@ -155,7 +175,7 @@ fn laid_out(json: Value, shape: &Shape) -> Answer {
             offset,
             limit,
             brief,
-        } => super::paged_object_list(json, rows, offset, limit, brief, true, Vec::new(), false),
+        } => super::paged_object_list(json, rows, offset, limit, brief, true, pictures, false),
         Shape::Paged {
             rows: None,
             offset,
@@ -165,7 +185,7 @@ fn laid_out(json: Value, shape: &Shape) -> Answer {
             Value::Array(items) => super::paged_array(&items, offset, limit, true),
             other => whole(other),
         },
-        Shape::Bounded(Bound::Post) => super::media_document(json, Vec::new(), false, true),
+        Shape::Bounded(Bound::Post) => super::media_document(json, pictures, false, true),
         Shape::Bounded(Bound::Changes) => super::changes_result(json),
         Shape::Bounded(Bound::Scan) => super::scan_result(json, &[]),
     }

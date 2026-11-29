@@ -64,6 +64,21 @@ pub fn keeping_addresses<U: UseCase>(request: U::Request, shape: Shape) -> Found
     prepared::<U>(request, shape, Addresses::Chosen)
 }
 
+/// [`new`] for a use case that reads small pictures beside its document
+/// when the call asks: `pictures` takes them out of what it answered, and
+/// they become the answer's images (`document::pictured`).
+pub fn pictured<U: UseCase>(request: U::Request, shape: Shape, pictures: Pictures<U>) -> Found {
+    let plan = plan_of(&U::SPEC, &shape);
+    let case = Prepared::<U> {
+        request,
+        shape,
+        addresses: Addresses::OwnLinkOnly,
+        pictures: Some(pictures),
+        case: PhantomData,
+    };
+    (ToolAction::Case(Box::new(case)), plan)
+}
+
 /// [`new`] for a walk that runs as a job (`snob __job start`): the use
 /// case decides ahead what the call needs, as for every case, and the walk
 /// itself is `line`, the command the job runs, which goes through the same
@@ -135,6 +150,7 @@ fn prepared<U: UseCase>(request: U::Request, shape: Shape, addresses: Addresses)
         request,
         shape,
         addresses,
+        pictures: None,
         case: PhantomData,
     };
     (ToolAction::Case(Box::new(case)), plan)
@@ -178,11 +194,17 @@ fn plan_of(spec: &Spec, shape: &Shape) -> Plan {
     }
 }
 
+/// The small pictures read beside what `U` answered, as
+/// `media::small_pictures` hands them out.
+pub type Pictures<U> = fn(&<U as UseCase>::Out) -> Vec<Value>;
+
 /// [`Case`] for the use case `U`.
 struct Prepared<U: UseCase> {
     request: U::Request,
     shape: Shape,
     addresses: Addresses,
+    /// The small pictures in what it answered ([`pictured`]).
+    pictures: Option<Pictures<U>>,
     case: PhantomData<fn() -> U>,
 }
 
@@ -233,11 +255,13 @@ impl<U: UseCase> Case for Prepared<U> {
             request,
             shape,
             addresses,
+            pictures,
             ..
         } = *self;
         Box::pin(async move {
             let out = engine.run::<U>(call, request).await?;
-            Ok(document::document(&out, &shape, addresses))
+            let pictures = pictures.map_or_else(Vec::new, |pictures| pictures(&out));
+            Ok(document::pictured(&out, &shape, addresses, pictures))
         })
     }
 
@@ -246,6 +270,7 @@ impl<U: UseCase> Case for Prepared<U> {
             request: self.request.clone(),
             shape: self.shape,
             addresses: self.addresses,
+            pictures: self.pictures,
             case: PhantomData,
         })
     }

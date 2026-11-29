@@ -44,7 +44,9 @@ not overridden).
   their answer is the walk's, a page of the list it ended with, or how it stands; nor
   do `snob_list` and `snob_scan`, whose answer is a page of accounts or the scan, the
   job that walks it or an estimate, nor `snob_snapshots`, `snob_scans` and
-  `snob_changes`, which answer a page of their rows or lists cut short and counted. The
+  `snob_changes`, which answer a page of their rows or lists cut short and counted, nor
+  `snob_posts` and `snob_post`, a page of a grid's posts and a post with its comments
+  cut to what an answer holds. The
   document says its shape (`snob_core::doc::schema::Described`), the tool's file names
   its document (`tools::cases::Listed`), and
   `answer::document::schema` makes it the answer as an agent gets it: no

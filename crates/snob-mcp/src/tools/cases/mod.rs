@@ -71,6 +71,8 @@ pub fn listed(name: &str) -> Listed {
         "snob_scans" => history::scans::LISTED,
         "snob_changes" => history::changes::LISTED,
         "snob_profile" => content::profile::LISTED,
+        "snob_posts" => content::posts::LISTED,
+        "snob_post" => content::post::LISTED,
         "snob_post_likers" => content::likers::LISTED,
         "snob_follow" | "snob_unfollow" => writes::follow::LISTED,
         "snob_like" | "snob_unlike" => writes::like::LISTED,

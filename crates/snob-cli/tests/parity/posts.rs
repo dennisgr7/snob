@@ -187,6 +187,66 @@ async fn a_post_is_one_document_on_both_fronts() {
     agree("snob_post", &off_the_site_nulled(&cli), exit, &[], &agent);
 }
 
+/// More threads than one read takes are refused on both fronts in the
+/// engine's words, a comment named twice counted once, **and nothing is
+/// sent**: what is asked for is checked before the post is opened.
+#[tokio::test]
+async fn too_many_threads_are_refused_alike_and_nothing_is_sent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_post(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let before = instagram.received_requests().await.unwrap().len();
+    let refused = "11 threads of replies were asked for";
+
+    let out = command(tmp.path(), Some(&instagram))
+        .args([
+            "post",
+            POST_CODE,
+            "--replies",
+            "9",
+            "--replies-of",
+            "18000000000000001",
+            "--replies-of",
+            "18000000000000002",
+            "--format",
+            "json",
+            "--no-interactive",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(exit_token(&out), "error", "{}", stderr(&out));
+    assert!(stderr(&out).contains(refused), "{}", stderr(&out));
+    assert!(stdout(&out).is_empty(), "{}", stdout(&out));
+
+    let asked = serde_json::json!({
+        "link": POST_CODE,
+        "replies": 9,
+        "replies_of": ["18000000000000001", "18000000000000002"],
+    });
+    let answer = client.call("snob_post", asked).await;
+    assert!(answer.to_string().contains(refused), "{answer}");
+    assert!(
+        answer["structuredContent"].get("post").is_none(),
+        "{answer}"
+    );
+
+    // Named twice, the same comment is one thread: ten in all, and read.
+    let twice = serde_json::json!({
+        "link": POST_CODE,
+        "replies": 9,
+        "replies_of": ["18000000000000001", "18000000000000001"],
+    });
+    assert_eq!(
+        instagram.received_requests().await.unwrap().len(),
+        before,
+        "a refusal sent a request"
+    );
+    let answer = client.call("snob_post", twice).await;
+    assert!(!answer.to_string().contains(refused), "{answer}");
+}
+
 /// Two pages of comments, the replies of the first thread and the threads
 /// named, one of another post's, are one document on both fronts.
 #[tokio::test]

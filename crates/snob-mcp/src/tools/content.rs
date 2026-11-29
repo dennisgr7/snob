@@ -14,23 +14,23 @@ use snob_engine::actions::fetch;
 use snob_engine::actions::highlights::{self, Highlight, Tray};
 use snob_engine::actions::lists::target;
 use snob_engine::actions::media::{self, Story};
-use snob_engine::actions::posts::{self, Fetched, Grid, GridRead};
+use snob_engine::actions::posts;
 use snob_engine::actions::profile::{self, Picture, Source};
 use snob_engine::actions::stories;
 use snob_engine::platform::files;
 use snob_engine::runtime::VideoQuality;
 use snob_engine::runtime::app::App;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::ig::{IgError, ProfileTab};
+use snob_engine::runtime::ig::IgError;
 use snob_engine::runtime::mcp_acts::{self, AheadOptions, WaitKind};
-use snob_engine::runtime::shortcode::{self, CommentPk, MediaPk, Shortcode};
+use snob_engine::runtime::shortcode::Shortcode;
 
 use crate::answer::{self, Answer};
 use crate::front::{McpFront, ServerEnv};
 
 use super::{
-    About, Confirmed, Offer, Page, Plan, Question, Run, Spec, Spends, account, confirmation, count,
-    echoed, flag, link_property, no_more, offset, pictures_property,
+    About, Confirmed, Offer, Plan, Question, Run, Spec, Spends, account, confirmation, count,
+    echoed, flag, link_property, no_more, pictures_property,
 };
 
 /// The most pages of a grid one `snob_posts` call reads: three requests,
@@ -88,22 +88,6 @@ impl VideoChoice {
 
 #[derive(Debug, Clone)]
 pub enum ContentCall {
-    Posts {
-        target: Option<String>,
-        tab: Option<ProfileTab>,
-        pages: u32,
-        until: Vec<MediaPk>,
-        brief: bool,
-        pictures: bool,
-        offset: usize,
-    },
-    Post {
-        link: Shortcode,
-        pictures: bool,
-        comments: u32,
-        replies: usize,
-        replies_of: Vec<CommentPk>,
-    },
     PostLikers {
         link: Shortcode,
     },
@@ -720,8 +704,6 @@ pub fn parse(
     offer: Offer<'_>,
 ) -> Result<Option<(ContentCall, Plan)>, super::Unplannable> {
     match name {
-        "snob_posts" => Ok(Some(parse_posts(name, args)?)),
-        "snob_post" => Ok(Some(parse_post(args)?)),
         "snob_post_likers" => {
             no_more(args, &["link"])?;
             let (parsed, address) = link(args)?;
@@ -830,128 +812,6 @@ pub fn parse(
         }
         _ => Ok(None),
     }
-}
-
-fn parse_posts(tool: &str, args: &Map<String, Value>) -> Result<(ContentCall, Plan), String> {
-    no_more(
-        args,
-        &[
-            "account", "pages", "offset", "until", "brief", "pictures", "tab",
-        ],
-    )?;
-    let whose = account(args, false)?;
-    let (tab, tab_flag) = match args.get("tab") {
-        None | Some(Value::Null) => (None, None),
-        Some(Value::String(tab)) if tab == "posts" => (None, None),
-        Some(Value::String(tab)) if tab == "reels" => {
-            (Some(ProfileTab::Reels), Some("--tab=reels".to_string()))
-        }
-        Some(Value::String(tab)) if tab == "tagged" => {
-            (Some(ProfileTab::Tagged), Some("--tab=tagged".to_string()))
-        }
-        Some(Value::String(tab)) if tab == "reposts" => {
-            (Some(ProfileTab::Reposts), Some("--tab=reposts".to_string()))
-        }
-        Some(other) => {
-            return Err(format!(
-                "tab {} is not one of posts, reels, tagged and reposts",
-                echoed(other)
-            ));
-        }
-    };
-    let (until_pks, until_codes) = until(args)?;
-    let pages = match count(args, "pages")? {
-        None if until_codes.is_empty() => 1,
-        None => MOST_GRID_PAGES,
-        Some(pages) if pages <= MOST_GRID_PAGES => pages,
-        Some(pages) => {
-            return Err(format!(
-                "pages {pages} is more than the {MOST_GRID_PAGES} one call reads"
-            ));
-        }
-    };
-    let brief = flag(args, "brief")?;
-    let pictures = flag(args, "pictures")?;
-    let offset = offset(args)?;
-    let mut command = vec!["posts".to_string()];
-    command.extend(whose.clone());
-    command.extend(["--pages".into(), pages.to_string()]);
-    command.extend(tab_flag);
-    command.extend(until_codes.iter().map(|code| format!("--until={code}")));
-    command.extend(["--format", "json", "--no-interactive"].map(String::from));
-    if pictures {
-        command.push("pictures".into());
-    }
-    let mut plan = Plan {
-        args: command,
-        ask: None,
-        answers: &[ExitCode::Ok],
-        spends: Spends::Reads,
-        page: None,
-        run: Run::Inline,
-        acting_as: None,
-        records: true,
-    };
-    plan.page = Some(Page {
-        offset,
-        of: plan.binding(tool),
-        held_only: true,
-        limit: None,
-        rows: Some("posts"),
-        brief,
-    });
-    Ok((
-        ContentCall::Posts {
-            target: whose,
-            tab,
-            pages: pages as u32,
-            until: until_pks,
-            brief,
-            pictures,
-            offset,
-        },
-        plan,
-    ))
-}
-
-fn parse_post(args: &Map<String, Value>) -> Result<(ContentCall, Plan), String> {
-    no_more(
-        args,
-        &["link", "pictures", "comments", "replies", "replies_of"],
-    )?;
-    let (parsed, address) = link(args)?;
-    let pictures = flag(args, "pictures")?;
-    let (thread_flags, comments, replies, replies_of) = threads(args)?;
-    let mut command = vec![
-        "post".to_string(),
-        address,
-        "--format".into(),
-        "json".into(),
-        "--no-interactive".into(),
-    ];
-    if pictures {
-        command.push("pictures".into());
-    }
-    command.extend(thread_flags);
-    Ok((
-        ContentCall::Post {
-            link: parsed,
-            pictures,
-            comments,
-            replies,
-            replies_of,
-        },
-        Plan {
-            args: command,
-            ask: None,
-            answers: &[ExitCode::Ok],
-            spends: Spends::Reads,
-            page: None,
-            run: Run::Inline,
-            acting_as: None,
-            records: true,
-        },
-    ))
 }
 
 fn parse_pfp(
@@ -1138,98 +998,6 @@ fn parse_fetch(
     Ok((ContentCall::Fetch { url, directory }, plan))
 }
 
-fn threads(args: &Map<String, Value>) -> Result<(Vec<String>, u32, usize, Vec<CommentPk>), String> {
-    let most_pages = u64::from(posts::MOST_COMMENT_PAGES);
-    let most_threads = posts::MOST_THREADS;
-    let mut command = Vec::new();
-    let comments = match count(args, "comments")? {
-        None => 1,
-        Some(1) => 1,
-        Some(pages) if pages <= most_pages => {
-            command.push(format!("--comments={pages}"));
-            pages as u32
-        }
-        Some(pages) => {
-            return Err(format!(
-                "comments {pages} is more than the {most_pages} pages one call reads"
-            ));
-        }
-    };
-    let first = count(args, "replies")?.unwrap_or(0);
-    let named: Vec<&Value> = match args.get("replies_of") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(named)) if !named.is_empty() => named.iter().collect(),
-        Some(_) => {
-            return Err(
-                "\"replies_of\" is a list of comments, each by its pk as text, digits only".into(),
-            );
-        }
-    };
-    let mut pks: Vec<CommentPk> = Vec::with_capacity(named.len());
-    for one in named {
-        let pk = one.as_str().and_then(CommentPk::parse).ok_or_else(|| {
-            format!(
-                "\"replies_of\" names {}, which is no comment's pk: one to {} digits, \
-                     as text",
-                echoed(one),
-                shortcode::MOST_COMMENT_PK_DIGITS
-            )
-        })?;
-        if !pks.contains(&pk) {
-            pks.push(pk);
-        }
-    }
-    let first_usize = usize::try_from(first).unwrap_or(usize::MAX);
-    let asked = first_usize.saturating_add(pks.len());
-    if asked > most_threads {
-        return Err(format!(
-            "replies and replies_of ask for {asked} threads, more than the {most_threads} one \
-             call reads"
-        ));
-    }
-    if first > 0 {
-        command.push(format!("--replies={first}"));
-    }
-    command.extend(pks.iter().map(|pk| format!("--replies-of={pk}")));
-    Ok((command, comments, first_usize, pks))
-}
-
-fn until(args: &Map<String, Value>) -> Result<(Vec<MediaPk>, Vec<String>), String> {
-    let refused = || {
-        "\"until\" is a list of posts, each by its code or its link (url), as snob_posts \
-         answered them"
-            .to_string()
-    };
-    let given: Vec<&Value> = match args.get("until") {
-        None | Some(Value::Null) => return Ok((Vec::new(), Vec::new())),
-        Some(Value::Array(given)) => given.iter().collect(),
-        Some(one @ Value::String(_)) => vec![one],
-        Some(_) => return Err(refused()),
-    };
-    if given.len() > MOST_UNTIL {
-        return Err(format!(
-            "until names {} posts, more than the {MOST_UNTIL} one call takes: give the newest \
-             few you have",
-            given.len()
-        ));
-    }
-    let mut pks: Vec<MediaPk> = Vec::with_capacity(given.len());
-    let mut codes: Vec<String> = Vec::with_capacity(given.len());
-    for one in given {
-        let parsed = one
-            .as_str()
-            .and_then(|text| Shortcode::parse(text).ok())
-            .ok_or_else(refused)?;
-        let pk = parsed.pk();
-        let code = shortcode::code_of(pk);
-        if !codes.contains(&code) {
-            pks.push(pk);
-            codes.push(code);
-        }
-    }
-    Ok((pks, codes))
-}
-
 fn items(args: &Map<String, Value>, most: usize) -> Result<(String, Option<Vec<usize>>), String> {
     match args.get("items") {
         None | Some(Value::Null) => Ok(("all".to_string(), None)),
@@ -1344,122 +1112,6 @@ async fn answered(
     match call {
         ContentCall::Fetch { url, directory } => {
             execute_fetch(env, acting_account, &url, Path::new(&directory)).await
-        }
-        ContentCall::Posts {
-            target,
-            tab,
-            pages,
-            until,
-            brief,
-            pictures,
-            offset,
-        } => {
-            let app = env.open_online(acting_account, max_wait, &front)?;
-            let typed = target_or_own(&app, target.as_deref()).await?;
-            let known = target::known_pk_of(&app, target.as_deref(), &typed)?;
-            let (fetched, read) = match tab {
-                None => {
-                    posts::read_grid(
-                        app.client(),
-                        &typed,
-                        app.viewer().pk,
-                        known,
-                        pages,
-                        0,
-                        &until,
-                    )
-                    .await?
-                }
-                Some(tab) => {
-                    posts::read_tab(
-                        app.client(),
-                        &typed,
-                        app.viewer().pk,
-                        known,
-                        tab,
-                        pages,
-                        0,
-                        &until,
-                    )
-                    .await?
-                }
-            };
-            check_canceled(&app)?;
-            match fetched {
-                Fetched::Hidden { username } => Ok(answer::paged_object_list(
-                    json!({ "username": username, "posts": Value::Null }),
-                    "posts",
-                    offset,
-                    None,
-                    brief,
-                    true,
-                    Vec::new(),
-                    true,
-                )),
-                Fetched::Grid(grid) => {
-                    let pics = if pictures {
-                        let firsts = grid
-                            .posts
-                            .iter()
-                            .enumerate()
-                            .map(|(index, post)| {
-                                (index + 1, post.items.first().and_then(|i| i.thumb.clone()))
-                            })
-                            .collect();
-                        media::small_pictures(app.client(), firsts).await?
-                    } else {
-                        Vec::new()
-                    };
-                    let doc = grid_json(&grid, !until.is_empty(), read);
-                    Ok(answer::paged_object_list(
-                        doc, "posts", offset, None, brief, true, pics, true,
-                    ))
-                }
-            }
-        }
-        ContentCall::Post {
-            link,
-            pictures,
-            comments,
-            replies,
-            replies_of,
-        } => {
-            let app = env.open_online(acting_account, max_wait, &front)?;
-            let (post, first) = posts::open_link(app.client(), &link).await?;
-            check_canceled(&app)?;
-            let first = first?;
-            let Some(mut comments_read) =
-                posts::read_on(app.client(), &post, first, comments).await?
-            else {
-                return Err(IgError::Canceled.into());
-            };
-            let Some(threads) = posts::read_threads(
-                app.client(),
-                &post,
-                &mut comments_read,
-                replies,
-                &replies_of,
-            )
-            .await?
-            else {
-                return Err(IgError::Canceled.into());
-            };
-            let named = (!replies_of.is_empty()).then_some(threads.as_slice());
-            let pics = if pictures {
-                media::small_pictures(app.client(), post.thumbs()).await?
-            } else {
-                Vec::new()
-            };
-            let mut document = json!({
-                "post": posts::post_json(&post, None),
-                "comments": comments_read.lines.iter().map(posts::comment_json).collect::<Vec<_>>(),
-                "more_comments": comments_read.next.is_some(),
-            });
-            if let Some(named) = named {
-                document["replies_of"] =
-                    json!(named.iter().map(posts::thread_document).collect::<Vec<_>>());
-            }
-            Ok(answer::media_document(document, pics, true, true))
         }
         ContentCall::PostLikers { link } => {
             let mut app = env.open_online(acting_account, max_wait, &front)?;
@@ -1838,30 +1490,6 @@ fn save_pfp(picture: &Picture, dir: &Path) -> Result<Value> {
         "file": name,
         "already": already,
     }))
-}
-
-fn grid_json(grid: &Grid, asked_until: bool, read: GridRead) -> Value {
-    let rows: Vec<Value> = grid
-        .posts
-        .iter()
-        .enumerate()
-        .map(|(index, post)| posts::post_json(post, Some(index + 1)))
-        .collect();
-    let until = asked_until.then(|| {
-        json!({
-            "reached": read.reached.is_some(),
-            "code": read.reached.map(shortcode::code_of),
-        })
-    });
-    json!({
-        "username": grid.username,
-        "tab": grid.tab.map_or("posts", |tab| tab.segment()),
-        "declared_posts": grid.declared,
-        "more": grid.next.is_some(),
-        "pages_read": read.pages,
-        "until": until,
-        "posts": rows,
-    })
 }
 
 fn tray_json(tray: &Tray) -> Value {
