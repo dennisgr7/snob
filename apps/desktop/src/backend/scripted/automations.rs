@@ -1,6 +1,7 @@
 //! Scripted automations, schedules, problems, history and on-demand runs.
 
 use snob_core::{Epoch, Pk};
+use snob_engine::automation::automations::kept::refusal;
 use snob_engine::automation::automations::problems_among;
 
 use super::{Asked, Script, Scripted};
@@ -122,15 +123,9 @@ impl AutomationsBackend for Scripted {
 
     fn run_automation(&self, id: String) -> Answer<Result<(), String>> {
         self.answer(Asked::RunAutomation(id.clone()), move |state| {
-            // Refused as the engine refuses one that is not finished, by
-            // the engine's own reading of what keeps it from running.
-            let unfinished = state
-                .automations
-                .iter()
-                .find(|kept| kept.id == id)
-                .and_then(|kept| problems_among(kept, &state.automations).into_iter().next());
-            if let Some(problem) = unfinished {
-                return Err(format!("\"{id}\" cannot run: {problem}"));
+            // Refused as the engine refuses it, in its words.
+            if let Some(why) = refusal(&id, &state.automations) {
+                return Err(why);
             }
             let started = std::mem::take(&mut state.started_runs);
             state.runs.splice(0..0, started);

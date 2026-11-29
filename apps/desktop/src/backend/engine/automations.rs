@@ -84,21 +84,7 @@ impl AutomationsBackend for Engine {
             // door says it, from one read of its problems.
             if cfg!(feature = "testing") {
                 let kept = automations::all(&paths).automations;
-                let unfinished =
-                    kept.iter()
-                        .find(|automation| automation.id == id)
-                        .and_then(|automation| {
-                            let problem = automations::problems_among(automation, &kept)
-                                .into_iter()
-                                .next()?;
-                            let printable = snob_core::model::printable;
-                            Some(format!(
-                                "\"{}\" cannot run: {}",
-                                printable(&automation.id),
-                                printable(&problem.to_string())
-                            ))
-                        });
-                return Err(unfinished
+                return Err(automations::kept::refusal(&id, &kept)
                     .unwrap_or_else(|| "a test build starts no run of an automation".to_string()));
             }
             // `watch start`'s and `snob_automation_run`'s door: one that is

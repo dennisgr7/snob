@@ -7,12 +7,12 @@ use crate::store::paths::AppPaths;
 use anyhow::Result;
 use serde_json::{Value, json};
 use snob_core::Epoch;
-use snob_core::automation::Automation;
+use snob_core::automation::{Automation, Problem};
 use snob_core::model::printable;
 use snob_core::watch::schedule::Spec;
 
-use super::run::named;
-use super::{Next, all, next_run, problems, run_now, runs, said};
+use super::run::{named, no_such};
+use super::{Next, all, next_run, problems, problems_among, run_now, runs, said};
 use crate::runtime::exit::{ExitCode, ExitError};
 
 /// How many of each automation's newest runs are listed.
@@ -55,18 +55,29 @@ pub fn start_automation(paths: &AppPaths, id: &str, globals: &[OsString]) -> Res
     let automation = named(paths, id)?;
     // Refused here, where the caller reads it, rather than in the run's log.
     if let Some(problem) = problems(paths, &automation).first() {
-        return Err(ExitError::new(
-            ExitCode::Error,
-            format!(
-                "\"{}\" cannot run: {}",
-                printable(&automation.id),
-                printable(&problem.to_string())
-            ),
-        )
-        .into());
+        return Err(ExitError::new(ExitCode::Error, cannot_run(&automation, problem)).into());
     }
     run_now(paths, &automation.id, globals)?;
     Ok(printable(&automation.id))
+}
+
+/// Why [`start_automation`] would refuse a run of `id` among `kept`, the
+/// automations a front holds, **in its words**: none when it is kept and
+/// finished. Reads nothing and starts nothing.
+pub fn refusal(id: &str, kept: &[Automation]) -> Option<String> {
+    let Some(automation) = kept.iter().find(|automation| automation.id == id) else {
+        return Some(no_such(id));
+    };
+    let problem = problems_among(automation, kept).into_iter().next()?;
+    Some(cannot_run(automation, &problem))
+}
+
+fn cannot_run(automation: &Automation, problem: &Problem) -> String {
+    format!(
+        "\"{}\" cannot run: {}",
+        printable(&automation.id),
+        printable(&problem.to_string())
+    )
 }
 
 impl Listed {
@@ -152,6 +163,24 @@ mod tests {
             running,
             found: None,
         }
+    }
+
+    #[test]
+    fn a_refusal_is_said_in_the_words_a_start_refuses_with_and_reads_nothing() {
+        let empty = Automation::new("empty", "Empty");
+        let kept = [empty.clone()];
+        assert_eq!(
+            refusal("gone", &kept).as_deref(),
+            Some("there is no automation \"gone\"")
+        );
+        let problem = problems_among(&empty, &kept)
+            .into_iter()
+            .next()
+            .expect("an automation with no step is not finished");
+        assert_eq!(
+            refusal("empty", &kept),
+            Some(format!("\"empty\" cannot run: {problem}"))
+        );
     }
 
     #[test]

@@ -662,13 +662,12 @@ pub fn any_on_a_schedule(paths: &AppPaths) -> bool {
 
 /// The automation `id`, or why there is none to run.
 pub fn named(paths: &AppPaths, id: &str) -> Result<Automation> {
-    find(paths, id)?.ok_or_else(|| {
-        ExitError::new(
-            ExitCode::Error,
-            format!("there is no automation \"{}\"", printable(id)),
-        )
-        .into()
-    })
+    find(paths, id)?.ok_or_else(|| ExitError::new(ExitCode::Error, no_such(id)).into())
+}
+
+/// The words a run of an automation not kept is refused with.
+pub(super) fn no_such(id: &str) -> String {
+    format!("there is no automation \"{}\"", printable(id))
 }
 
 #[cfg(test)]
