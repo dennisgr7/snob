@@ -1,4 +1,5 @@
-//! `follow`, `unfollow`, `like` and `unlike`, against their tools.
+//! `follow`, `unfollow`, `like` and `unlike`, against their tools: one use
+//! case each (`api::writes::Follow`, `api::writes::Like`), so one document.
 //!
 //! A like goes from snob's browser alone, which no run of this binary has:
 //! here it is pinned as both fronts refuse it, with nothing sent. A like
@@ -13,25 +14,7 @@ use crate::client::{
 };
 
 /// Where the two fronts differ on purpose, and why.
-pub const DIFFERS: &[Row] = &[
-    Row {
-        tool: "snob_follow",
-        at: "/would",
-        why: "a follow of an account the stored following list already has is answered by \
-              the server from that list, before anybody is asked and with nothing sent; the \
-              command line reads the profile first",
-    },
-    Row {
-        tool: "snob_follow",
-        at: "/as_stored",
-        why: "the same: when the following list it answered from was read",
-    },
-    Row {
-        tool: "snob_follow",
-        at: "/message",
-        why: "the same: the sentence that tells the agent so",
-    },
-];
+pub const DIFFERS: &[Row] = &[];
 
 /// Where they differ and should not, until the package that fixes it.
 pub const KNOWN_DIVERGENCE: &[Row] = &[];
@@ -134,8 +117,9 @@ async fn posts(instagram: &MockServer) -> usize {
 
 /// An unfollow that is sent, one that changes nothing, and a follow of an
 /// account already followed say what happened in one document on both
-/// fronts, but where the server answered from the stored following list
-/// ([`DIFFERS`]); only the unfollows that changed something were sent.
+/// fronts. Where nobody can be asked, both answer the follow from the stored
+/// following list, with nothing asked or sent; only the unfollows that
+/// changed something were sent.
 #[tokio::test]
 async fn a_write_is_told_in_one_document_on_both_fronts() {
     let tmp = tempfile::tempdir().unwrap();
@@ -163,6 +147,7 @@ async fn a_write_is_told_in_one_document_on_both_fronts() {
         assert_eq!(answer["isError"], false, "{answer}");
         if tool == "snob_follow" {
             assert_eq!(answer["structuredContent"]["would"], "nothing", "{answer}");
+            assert_eq!(json(&out)["would"], "nothing");
             assert_eq!(json(&out)["outcome"], "already_following");
         }
         agree(
@@ -227,4 +212,20 @@ async fn a_like_is_refused_alike_on_both_fronts() {
         before,
         "nothing reached Instagram"
     );
+}
+
+/// A yes given through an agent's client is the server's to record, never a
+/// flag of the person's command: the write commands take none.
+#[test]
+fn a_write_takes_no_agents_yes_on_the_command_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [
+        &["follow", "someone", "-y", "--confirmed-via", "chat"][..],
+        &["unfollow", "someone", "-y", "--confirmed-via=form"],
+        &["like", "DAbCdEfGhIj", "-y", "--confirmed-via", "chat"],
+        &["unlike", "DAbCdEfGhIj", "-y", "--confirmed-for", "a client"],
+    ] {
+        let out = snob(tmp.path(), None, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+    }
 }

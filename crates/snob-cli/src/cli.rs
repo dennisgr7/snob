@@ -2622,9 +2622,6 @@ pub struct FollowArgs {
 
     #[command(flatten)]
     pub output: StatusOutputArgs,
-
-    #[command(flatten)]
-    pub agent: AgentArgs,
 }
 
 #[derive(Args, Debug)]
@@ -2638,9 +2635,6 @@ pub struct LikeArgs {
 
     #[command(flatten)]
     pub output: StatusOutputArgs,
-
-    #[command(flatten)]
-    pub agent: AgentArgs,
 }
 
 /// A reel's link or code, as its code: a post's link, a story's, or a code

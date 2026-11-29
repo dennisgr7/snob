@@ -494,8 +494,6 @@ fn by(command: &Command) -> snob_engine::api::By {
         | Command::Friends(args) => &args.agent,
         Command::Scan(args) => &args.agent,
         Command::Likers(args) => &args.agent,
-        Command::Follow(args) | Command::Unfollow(args) => &args.agent,
-        Command::Like(args) | Command::Unlike(args) => &args.agent,
         _ => return snob_engine::api::By::Person,
     };
     if agent.confirmed_via.is_some() {
@@ -689,28 +687,20 @@ async fn dispatch(
             boxed(|| commands::likers::run(args, store, &account)).await
         }
         Command::Follow(args) => {
-            let account = required()?;
-            let verb = commands::follow::Verb::Follow;
-            let secrets = session(&account);
-            boxed(|| commands::follow::run(args, verb, secrets, &account)).await
+            required()?;
+            boxed(|| commands::follow::run(args, commands::follow::Verb::Follow)).await
         }
         Command::Unfollow(args) => {
-            let account = required()?;
-            let verb = commands::follow::Verb::Unfollow;
-            let secrets = session(&account);
-            boxed(|| commands::follow::run(args, verb, secrets, &account)).await
+            required()?;
+            boxed(|| commands::follow::run(args, commands::follow::Verb::Unfollow)).await
         }
         Command::Like(args) => {
-            let account = required()?;
-            let verb = commands::like::Verb::Like;
-            let secrets = session(&account);
-            boxed(|| commands::like::run(args, verb, secrets, &account)).await
+            required()?;
+            boxed(|| commands::like::run(args, commands::like::Verb::Like)).await
         }
         Command::Unlike(args) => {
-            let account = required()?;
-            let verb = commands::like::Verb::Unlike;
-            let secrets = session(&account);
-            boxed(|| commands::like::run(args, verb, secrets, &account)).await
+            required()?;
+            boxed(|| commands::like::run(args, commands::like::Verb::Unlike)).await
         }
         Command::Watch(args) => {
             use snob_cli::cli::WatchCommand;
