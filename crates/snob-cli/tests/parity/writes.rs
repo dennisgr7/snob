@@ -158,6 +158,15 @@ async fn a_write_is_told_in_one_document_on_both_fronts() {
             &answer["structuredContent"],
         );
     }
+    // Told as text, the follow answered from the stored list says nothing
+    // was read, so a log does not sound as if Instagram was asked.
+    let out = snob(tmp.path(), Some(&instagram), &["follow", "user0", "-y"]);
+    assert_eq!(exit_token(&out), "ok", "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("nothing was asked or sent"),
+        "{}",
+        stderr(&out)
+    );
     assert_eq!(posts(&instagram).await, 2, "one unfollow from each front");
 }
 

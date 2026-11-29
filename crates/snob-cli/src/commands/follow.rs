@@ -38,8 +38,17 @@ pub async fn run(args: FollowArgs, verb: Verb) -> Result<ExitCode> {
         .map_err(|failure| in_advance(failure, &format!("{}ed", verb.present())))?;
     if args.output.json {
         crate::case::print_json(&followed)?;
-    } else if let Some(sentence) = followed.outcome.sentence(verb, &followed.target.username) {
-        ui::info(&sentence);
+    } else {
+        if let Some(sentence) = followed.outcome.sentence(verb, &followed.target.username) {
+            ui::info(&sentence);
+        }
+        // Answered from the stored following list: a log says nothing was
+        // read, rather than sounding as if Instagram was asked.
+        if followed.as_stored.is_some()
+            && let Some(message) = &followed.message
+        {
+            ui::info(message);
+        }
     }
     Ok(followed.outcome())
 }
