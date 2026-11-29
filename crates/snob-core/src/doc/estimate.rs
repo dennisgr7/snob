@@ -91,9 +91,13 @@ pub struct ListCost {
     pub limited: Option<Limited>,
 }
 
-/// What the walks would cost, against what today has left. **Read back
-/// leniently** (`serde(default)`): a job's file written by an older snob
-/// still gives its time left.
+/// What the walks would cost, against what today has left. A key missing
+/// from a job's file written by an older snob reads as its default
+/// (`serde(default)`). **A token it does not know does not**: an unknown
+/// `fate` or `list`, or a `pages` without its `most`, fails the whole cost,
+/// where `automation::jobs::show` reads the file field by field and only
+/// skips that list. A reader of a job's time left keeps that per-list
+/// fallback.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Cost {
@@ -280,6 +284,18 @@ mod tests {
         assert_eq!(cost.lists[0].list, ListKind::Following);
         assert_eq!(cost.lists[0].pages, Range { least: 3, most: 5 });
         assert_eq!(cost.lists[0].limited, None);
+    }
+
+    /// What it does not know fails the whole cost, which a reader of a
+    /// job's time left does not leave at that.
+    #[test]
+    fn a_cost_with_a_token_it_does_not_know_does_not_read() {
+        let list = |fate: &str, pages: serde_json::Value| serde_json::json!({ "lists": [{ "list": "following", "fate": fate, "pages": pages }] });
+        let whole = serde_json::json!({ "least": 1, "most": 2 });
+        assert!(serde_json::from_value::<Cost>(list("walked", whole.clone())).is_ok());
+        assert!(serde_json::from_value::<Cost>(list("guessed", whole)).is_err());
+        let half = serde_json::json!({ "least": 1 });
+        assert!(serde_json::from_value::<Cost>(list("walked", half)).is_err());
     }
 
     #[test]

@@ -18,6 +18,8 @@ pub enum ListAsk {
     Following,
     Unfollowers,
     Fans,
+    /// Read under its earlier name too, as [`ListAsk::parse`] reads it.
+    #[serde(alias = "mutuals")]
     Friends,
 }
 
@@ -244,8 +246,13 @@ mod tests {
         for ask in ListAsk::ALL {
             assert_eq!(ListAsk::parse(ask.as_str()), Some(ask));
             assert_eq!(json(&ask), serde_json::json!(ask.as_str()));
+            let read: ListAsk = serde_json::from_value(json(&ask)).unwrap();
+            assert_eq!(read, ask);
         }
         assert_eq!(ListAsk::parse("mutuals"), Some(ListAsk::Friends));
+        let mutuals: ListAsk = serde_json::from_value(serde_json::json!("mutuals")).unwrap();
+        assert_eq!(mutuals, ListAsk::Friends);
+        assert_eq!(json(&mutuals), serde_json::json!("friends"));
         assert_eq!(ListAsk::parse("scan"), None);
         for crossing in Crossing::ALL {
             let ask = ListAsk::from(crossing);
