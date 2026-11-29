@@ -6,6 +6,59 @@ the engine (docs/engine.md) behind the server's limits and its yes.
 > First draft, 2026-11-29: the sections below `Moved from the old AGENTS.md` were moved
 > here whole and not yet rewritten. Where one of them and the code differ, the code is right.
 
+## Two eras
+
+`rmcp` (pinned exactly, `=3.12.0`, no default features) serves every revision it
+knows, on both transports, and snob narrows none (`supported_protocol_versions` is
+not overridden).
+
+- **Up to 2025-11-25: `initialize` and sessions.** An `initialize` naming a revision
+  that has the handshake (2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25) is answered
+  on that revision; any other, 2026-07-28 or an unknown one, is offered 2025-11-25.
+  Over HTTP it opens a session (`Mcp-Session-Id`, "Over HTTP"). The yes is asked
+  with `elicitation/create` on the call's own stream, ten minutes to answer.
+- **2026-07-28: per request.** No `initialize` and no session: each request
+  carries its revision and capabilities in `_meta`, and `server/discover` answers
+  from `get_info`, the instructions included. The yes is an `InputRequiredResult`
+  holding one form and a `requestState` ticket (`seal.rs`), redeemed once by the
+  call that brings it back (`lib.rs`, `in_a_form`); the server sends no request of
+  its own. A walk is a task of the extension `io.modelcontextprotocol/tasks`
+  (`tasks.rs`), only for a client that declared it and a call that names no
+  `as_account`: `tasks/get`, `tasks/update` (nothing to answer) and `tasks/cancel`,
+  its id the job's, its `ttlMs` the time the walk took and a day, which is how long
+  a finished walk's result is kept (`jobs::KEEP_RESULT`).
+- **On both**: a progress value is always above the one before (`front::Rising`),
+  the engine's and the heartbeat's, sent every 15 s while a call runs; no logging,
+  sampling or roots; `prompts/list`, `resources/list` and `completion/complete`
+  answer -32601, as nothing but tools is advertised.
+
+## What `tools/list` says
+
+- Each tool's `title` and annotations (`tools::Spec`): only what changes nothing
+  is read-only, and every write is destructive.
+- **A tool on a use case declares the shape of its answers** (`outputSchema`):
+  `snob_whoami`, `snob_profile`, `snob_follow`, `snob_unfollow`, `snob_like`,
+  `snob_unlike`. The document says its shape (`snob_core::doc::schema::Described`),
+  the tool's file names its document (`tools::cases::Listed`), and
+  `answer::document::schema` makes it the answer as an agent gets it: no
+  `pfp_url` and no key an agent never gets, any string possibly `null`, `exit`,
+  `hint` and `warnings` beside it, or a failure, a refusal or the question asked in
+  the chat. The other tools declare theirs as they move onto use cases.
+- **What changes something and already asks a yes** (`snob_follow`,
+  `snob_unfollow`, `snob_like`, `snob_unlike`, `snob_logout`, `snob_logout_all`,
+  `snob_purge`) carries `_meta["anthropic/requiresUserInteraction"]: true`: Claude
+  Code asks the person before every call of it, whatever their allow rules.
+
+## `snob mcp config <client>`
+
+`claude-code`, `claude-desktop`, `codex`, `cursor`, `vscode`, `agy` (`config.rs`),
+printed, never written. VS Code's is Copilot's own format (`mcpServers`, `type`,
+`"tools": ["*"]`, in a workspace's `.mcp.json` or `~/.copilot/mcp-config.json`),
+not `.vscode/mcp.json`. Codex's carries `default_tools_approval_mode = "writes"`
+and `tool_timeout_sec`. `agy`, the Antigravity CLI, is for a server it starts
+only: `--remote` is refused, since it documents no variable in a header and the
+key is never written into a file.
+
 ---
 
 Moved from the old AGENTS.md:
@@ -198,6 +251,8 @@ runs nothing, takes no permit and is not counted.
 - **Loopback only** (else exit 2); TLS is the tunnel's job; `--public-url`
   (https) adds the tunnel's host. **On Unix, `--listen socket`** serves on
   `mcp.sock`, `0600`, this user or root only; refused on Windows.
+- **A present `Origin` the server does not take is answered 403**, before the
+  key is looked at, as the transport requires (`http::foreign_origin`).
 - **The key is mandatory** (none: exit 1), checked before the body is read.
 - **The server does not prove itself to its clients**: whoever binds the port
   while snob is not listening is handed the key. `--listen` on a port is for a
@@ -211,7 +266,7 @@ runs nothing, takes no permit and is not counted.
 |---|---|
 | Path | `/mcp` only |
 | Body | 256 KiB within 30 s |
-| Sessions | 8 (the idlest without a call closes for a new one); 30 min idle |
+| Sessions (before 2026-07-28) | 8 (the idlest without a call closes for a new one); 30 min idle |
 | Connections | 32, counted against those that have shown the key |
 | First request; headers and idle | 2 s; 10 s, 16 KiB buffer |
 
