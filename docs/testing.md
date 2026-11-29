@@ -30,7 +30,9 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
   (`tests/browser_pipe/desktop.rs`). So on Windows it runs with the browser-driven
   tests. Elsewhere nothing hides the window: every flow leaves it out unless
   `--open-browser-window` is given, the Linux container runs it on a virtual display,
-  and run by hand there, nextest takes `-E 'not binary(browser_pipe)'`. The app's
+  and run by hand there, nextest takes `-E 'not binary(browser_pipe)'`. Its login
+  window opens on a page the test serves on a loopback port, never Instagram's: the build
+  without the `testing` seam cannot point it there, and ignores that test. The app's
   harness hides its windows on Windows and runs under `xvfb-run` on Linux.
 - It works from anywhere in the repository except below `apps/desktop` and in `fuzz/`.
 - On Windows what a flow runs keeps its temporary files under `target/tmp/xtask`, so a

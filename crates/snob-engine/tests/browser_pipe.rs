@@ -11,15 +11,12 @@
 //! something false. Where one must start — CI on Windows and macOS sets
 //! `SNOB_TEST_REQUIRE_BROWSER` — a browser that will not fails the test.
 //!
-//! Nothing here logs into anything. The browser is pointed at its own empty
-//! profile under a temporary directory, asked one question about itself, and
-//! closed.
+//! Nothing here logs into anything or loads Instagram: the browser runs on an
+//! empty profile under a temporary directory, the login window on a page of
+//! the test's own (`a_login_page_of_our_own`), and is asked one question.
 //!
-//! **On Windows every test runs on a desktop of its own**, which nobody sees,
-//! watched for anything shown on the person's (`desktop`). Elsewhere nothing
-//! hides the login window but a display of the run's own, the Linux
-//! container's Xvfb, so the flows leave this binary out there
-//! (docs/testing.md).
+//! **On Windows every test runs on a desktop of its own**, which nobody sees
+//! (`desktop`); elsewhere the flows leave this binary out (docs/testing.md).
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -103,6 +100,8 @@ async fn started(headless: bool) -> Option<(tempfile::TempDir, PathBuf, cdp::Cdp
     let launched = if headless {
         cdp::launch_headless(&found, &profile, &["--headless=new".to_string()])
     } else {
+        #[cfg(feature = "testing")]
+        let _ = a_login_page_of_our_own();
         cdp::launch(&found, &profile)
     };
     let started = match launched {
@@ -118,10 +117,82 @@ async fn started(headless: bool) -> Option<(tempfile::TempDir, PathBuf, cdp::Cdp
     }
 }
 
+/// Points every client, and so the login window `cdp::launch` opens, at a
+/// page this process serves on a loopback port: no test reaches Instagram.
+/// Its address.
+#[cfg(feature = "testing")]
+fn a_login_page_of_our_own() -> &'static str {
+    use std::io::{Read, Write};
+
+    static SERVED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SERVED.get_or_init(|| {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port");
+        let base = format!("http://{}/", listener.local_addr().expect("its address"));
+        std::thread::spawn(move || {
+            let page = "<!doctype html><title>snob test: a login page</title>";
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let (mut request, mut chunk) = (Vec::new(), [0u8; 1024]);
+                while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => request.extend_from_slice(&chunk[..read]),
+                    }
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{page}",
+                    page.len()
+                );
+            }
+        });
+        snob_engine::runtime::ig::point_every_client_at(base.parse().expect("an address"))
+            .expect("pointed once");
+        base
+    })
+}
+
+/// Waits until the browser's one page is on `base`, and fails if any page is
+/// ever on Instagram.
+#[cfg(feature = "testing")]
+async fn the_login_window_is_on(cdp: &cdp::Cdp, base: &str) {
+    let mut pages = Vec::new();
+    for _ in 0..50 {
+        let targets = cdp
+            .browser_call("Target.getTargets", serde_json::json!({}))
+            .await
+            .expect("it lists its pages");
+        pages = targets["targetInfos"]
+            .as_array()
+            .expect("a list of targets")
+            .iter()
+            .filter(|target| target["type"] == "page")
+            .filter_map(|target| target["url"].as_str().map(String::from))
+            .collect();
+        assert!(
+            !pages.iter().any(|url| url.contains("instagram.com")),
+            "a test loaded Instagram: {pages:?}"
+        );
+        if pages.iter().any(|url| url.starts_with(base)) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the login window is not on {base}: {pages:?}");
+}
+
 /// The one thing that has to be true of the transport: a browser we started
 /// speaks the protocol over the pipe, and there is no port anywhere. Why a
 /// port is the danger is told in `pipe.rs`.
+///
+/// Only the `testing` build can point its login window elsewhere than
+/// Instagram's login page, so the build as shipped does not run it.
 #[test]
+#[cfg_attr(
+    not(feature = "testing"),
+    ignore = "it would load instagram.com: only the testing build points the login window elsewhere"
+)]
 fn the_browser_answers_on_the_pipe_and_opens_no_port() {
     out_of_sight(
         "the_browser_answers_on_the_pipe_and_opens_no_port",
@@ -156,6 +227,9 @@ fn the_browser_answers_on_the_pipe_and_opens_no_port() {
                 Vec::<String>::new(),
                 "the browser is listening on a socket, which the pipe is there to prevent"
             );
+
+            #[cfg(feature = "testing")]
+            the_login_window_is_on(&cdp, a_login_page_of_our_own()).await;
 
             cdp.close().await;
         },
