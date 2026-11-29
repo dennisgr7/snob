@@ -263,6 +263,8 @@ pub fn child_paths(parent: &str, child: &str) -> [String; 2] {
     [format!("{base}/{child}.rs"), format!("{base}/{child}/")]
 }
 
+/// Whether the file `name` is test code by where it is: one of `tests` (the
+/// paths [`test_modules`] found), or under one of them that is a directory.
 pub fn is_test_file(name: &str, tests: &[String]) -> bool {
     tests
         .iter()

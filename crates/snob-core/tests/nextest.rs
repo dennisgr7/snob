@@ -33,6 +33,16 @@ fn missing(toml: &str, fns: &BTreeSet<String>, bins: &BTreeSet<String>) -> Vec<S
     out
 }
 
+/// The integration binary the file `rel` (relative to the root) is, if it
+/// is one: a file of a crate's `tests/`, or a directory of it by its
+/// `main.rs` (`tests/parity/main.rs` is `parity`).
+fn binary_of(rel: &str) -> Option<&str> {
+    let (_, tail) = rel.split_once("/tests/")?;
+    let stem = tail.strip_suffix(".rs")?;
+    let stem = stem.strip_suffix("/main").unwrap_or(stem);
+    (!stem.contains('/')).then_some(stem)
+}
+
 #[test]
 fn every_test_and_binary_named_in_nextest_exists() {
     let Some(root) = repo_root() else {
@@ -45,15 +55,8 @@ fn every_test_and_binary_named_in_nextest_exists() {
         if !rel.starts_with("crates/") {
             continue;
         }
-        // A binary is a file of `tests/`, or a directory of it by its
-        // `main.rs` (`tests/parity/main.rs` is `parity`).
-        if let Some((_, tail)) = rel.split_once("/tests/")
-            && let Some(stem) = tail.strip_suffix(".rs")
-        {
-            let stem = stem.strip_suffix("/main").unwrap_or(stem);
-            if !stem.contains('/') {
-                bins.insert(stem.to_string());
-            }
+        if let Some(bin) = binary_of(&rel) {
+            bins.insert(bin.to_string());
         }
         if let Ok(src) = std::fs::read_to_string(&file) {
             for after in src.split("fn ").skip(1) {
@@ -77,4 +80,19 @@ fn a_renamed_test_or_binary_in_nextest_is_caught() {
     let toml =
         "# test(=ignored)\nbinary(sandbox) | binary(gone) | test(=a::kept) | test(=a::moved)";
     assert_eq!(missing(toml, &fns, &bins), ["binary gone", "test moved"]);
+}
+
+#[test]
+fn a_tests_directory_with_a_main_is_a_binary_and_its_modules_are_not() {
+    assert_eq!(
+        binary_of("crates/snob-cli/tests/sandbox.rs"),
+        Some("sandbox")
+    );
+    assert_eq!(
+        binary_of("crates/snob-cli/tests/parity/main.rs"),
+        Some("parity")
+    );
+    assert_eq!(binary_of("crates/snob-cli/tests/parity/writes.rs"), None);
+    assert_eq!(binary_of("crates/snob-cli/tests/common/mod.rs"), None);
+    assert_eq!(binary_of("crates/snob-cli/src/main.rs"), None);
 }
