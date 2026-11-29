@@ -227,44 +227,8 @@ const TERMINAL_PARTS: [&str; 4] = [
 
 /// Today's counts: a file of the engine, a name of [`TERMINAL`], and the
 /// most of it the file may hold.
-const TERMINAL_BOUNDS: &[(&str, &str, usize)] = &[
-    (
-        "crates/snob-engine/src/actions/fetch.rs",
-        "interrupt::install(",
-        1,
-    ),
-    (
-        "crates/snob-engine/src/automation/automations/run.rs",
-        "interrupt::install(",
-        2,
-    ),
-    (
-        "crates/snob-engine/src/automation/jobs/show.rs",
-        "interrupt::install(",
-        1,
-    ),
-    (
-        "crates/snob-engine/src/automation/jobs/supervise.rs",
-        "interrupt::install(",
-        1,
-    ),
-    (
-        "crates/snob-engine/src/automation/watch/run.rs",
-        "interrupt::install(",
-        1,
-    ),
-    (
-        "crates/snob-engine/src/browser/headless/mod.rs",
-        "interrupt::install(",
-        1,
-    ),
-    (
-        "crates/snob-engine/src/runtime/app.rs",
-        "interrupt::install(",
-        1,
-    ),
-    ("crates/snob-engine/src/runtime/host.rs", "eprintln!", 2),
-];
+const TERMINAL_BOUNDS: &[(&str, &str, usize)] =
+    &[("crates/snob-engine/src/runtime/host.rs", "eprintln!", 2)];
 
 #[test]
 fn no_new_process_state() {
