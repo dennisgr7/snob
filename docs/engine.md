@@ -83,19 +83,22 @@ Use cases today: `accounts::Whoami`, `accounts::Status`, `accounts::Accounts`,
 `lists::List` (a list or a crossing, walked), `lists::StoredList`, `lists::DryRun` (of
 a list and of a scan), `lists::Scan`, `lists::StoredScan`, `history::Snapshots`,
 `history::Changes`, `history::Scans`, `content::Profile`, `content::Posts` (a grid's
-or a tab's listing), `content::Post` (a post printed with its comments), `content::Likers`, `writes::Follow` (follow
-and unfollow),
-`writes::Like` (like and unlike), `automations::{AutomationsList, AutomationStart}` and
+or a tab's listing), `content::Post` (a post printed with its comments),
+`content::Likers`, `media::Stories`, `media::Highlights` (the tray, or what one
+highlight holds), `media::Pfp`, `media::Fetch`, `writes::Follow` (follow and
+unfollow), `writes::Like` (like and unlike),
+`automations::{AutomationsList, AutomationStart}` and
 `jobs::{JobShow, JobList, JobCancel}`. **A new action is written as a use case; nothing
 is added to the older path.**
 
 Left to move, in the order they depend on each other:
 
-1. The engine values the posts and the media answer with (their documents).
-2. Stories, highlights, the profile picture and fetch.
-3. The engine's functions take an `App`, never a client: no front names `IgClient`,
-   `.client()` or `.pacer()` any more, the Reels section and the app's heart included.
-4. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the
+1. The downloads (a post's files, the stories', a highlight's), a post looked into
+   from a grid, and the page of a profile as the app reads it.
+2. The engine's functions take an `App`, never a client: no front names `IgClient`,
+   `.client()` or `.pacer()` any more, the terminal's views, the Reels section and
+   the app's heart included.
+3. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the
    engine's insides no longer public.
 
 `fronts.rs` counts what is left, per file and name; a count only goes down.
