@@ -118,8 +118,8 @@ pub struct Prefs {
     /// the next start, without asking Instagram a second time.
     #[serde(default)]
     pub expired: Option<snob_core::Pk>,
-    /// When each account's session was last found to work, by asking
-    /// Instagram or by signing in.
+    /// When each account's session was last found to work, by signing in,
+    /// or by a day's check before it moved the session's own `validated_at`.
     #[serde(default)]
     pub checked: Vec<Checked>,
     /// The browser the last pasted session was said to come from: the one
@@ -173,6 +173,12 @@ pub struct Checked {
 /// it once a day at most.
 pub const CHECKED_FOR_SECS: i64 = 24 * 60 * 60;
 
+/// Whether a session found to work `at` is still taken to at `now`. A moment
+/// ahead of `now` is a clock that was moved: not taken.
+pub fn checked_within_a_day(at: Option<Epoch>, now: Epoch) -> bool {
+    at.is_some_and(|at| (0..CHECKED_FOR_SECS).contains(&(now.get() - at.get())))
+}
+
 fn file(paths: &AppPaths) -> PathBuf {
     paths.data_dir().join("desktop.json")
 }
@@ -219,12 +225,14 @@ impl Prefs {
         }
     }
 
-    /// Whether the session of `pk` was found to work less than a day before
-    /// `now`. A moment ahead of `now` is a clock that was moved: not taken.
+    /// Whether the session of `pk` was noted here as found to work less than
+    /// a day before `now`. **Read for one release**: the day's check no
+    /// longer notes it, and reads when the session itself was last taken
+    /// (its `validated_at`, [`checked_within_a_day`]).
     pub fn checked_lately(&self, pk: snob_core::Pk, now: Epoch) -> bool {
-        self.checked.iter().any(|checked| {
-            checked.pk == pk && (0..CHECKED_FOR_SECS).contains(&(now.get() - checked.at.get()))
-        })
+        self.checked
+            .iter()
+            .any(|checked| checked.pk == pk && checked_within_a_day(Some(checked.at), now))
     }
 
     /// Notes that the session of `pk` worked at `now`.

@@ -504,16 +504,68 @@ fn a_session_is_asked_about_once_a_day_and_one_found_dead_is_asked_back() {
     );
 
     // A day later it is asked about, and found dead.
-    Prefs::change(&sandbox.paths, |prefs| {
-        for checked in &mut prefs.checked {
-            checked.at = snob_core::Epoch::new(checked.at.get() - 25 * 60 * 60);
-        }
-    });
+    a_day_passes(&sandbox);
     assert_eq!(asked(), Some(account.named.clone()));
     assert_eq!(
         engine.load().blocking_recv().unwrap().found,
         Found::Expired(account.named)
     );
+}
+
+/// Takes a day off every moment the account's session was found to work:
+/// what the app noted at its sign-in and the session's own `validated_at`.
+fn a_day_passes(sandbox: &Sandbox) -> snob_core::Epoch {
+    let a_day_ago = |at: snob_core::Epoch| snob_core::Epoch::new(at.get() - 25 * 60 * 60);
+    Prefs::change(&sandbox.paths, |prefs| {
+        for checked in &mut prefs.checked {
+            checked.at = a_day_ago(checked.at);
+        }
+    });
+    let store = sandbox
+        .secrets()
+        .session_of(&sandbox.paths.account(Pk::new(world::ME)));
+    let mut session = store.load().unwrap().expect("a session is stored");
+    let validated = a_day_ago(session.validated_at.expect("the sign-in checked it"));
+    session.validated_at = Some(validated);
+    store.save(&session).unwrap();
+    validated
+}
+
+/// **The day's check is whoami's**: a session Instagram takes is marked
+/// validated where it is stored, as `snob whoami` marks it, and that is
+/// what the next day's check reads.
+#[test]
+fn the_apps_daily_check_moves_validated_at() {
+    let Some((_root, sandbox, engine)) = backend() else {
+        return;
+    };
+    signed_in(&engine, &session_id(world::ME, "daily"));
+    let before = a_day_passes(&sandbox);
+    let validated = || {
+        sandbox
+            .secrets()
+            .session_of(&sandbox.paths.account(Pk::new(world::ME)))
+            .load()
+            .unwrap()
+            .expect("a session is stored")
+            .validated_at
+    };
+
+    assert_eq!(engine.expired_session().blocking_recv().unwrap(), None);
+    let moved = validated().expect("still validated");
+    assert!(moved > before, "{moved:?} after {before:?}");
+    assert!(
+        Prefs::load(&sandbox.paths)
+            .checked
+            .iter()
+            .all(|checked| checked.at < moved),
+        "the check notes nothing of the app's own"
+    );
+
+    // The next start the same day reads the move and asks nothing.
+    world().refuse(&session_id(world::ME, "daily"));
+    assert_eq!(engine.expired_session().blocking_recv().unwrap(), None);
+    assert_eq!(validated(), Some(moved));
 }
 
 #[test]

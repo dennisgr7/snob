@@ -1,12 +1,15 @@
 //! Accounts, sessions, sign-in, sign-out and pause state on the engine.
 
+use snob_core::doc::whoami::NotChecked;
 use snob_core::secret::Secret;
+use snob_core::watch::RunOutcome;
 use snob_core::{Epoch, Pk};
+use snob_engine::api::{self, Call, Document as _, WhenHeld, Who};
 use snob_engine::browser;
 use snob_engine::platform::log;
 use snob_engine::platform::system::sync::lock;
 use snob_engine::runtime::account;
-use snob_engine::runtime::app::{App, SessionValidation, Viewer};
+use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::login::{self, Agent, ByBrowser, Failure, Opened};
 use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
@@ -16,7 +19,7 @@ use super::{Engine, paused, signed_in};
 use crate::backend::reels::Reels as _;
 use crate::backend::{Account, Answer, AuthBackend, Browsers, Loaded, SignIn};
 use crate::state::flow::{Found, Method, Named};
-use crate::state::prefs::{Prefs, Resume};
+use crate::state::prefs::{Prefs, Resume, checked_within_a_day};
 
 /// The account `pk` as a view shows it.
 fn account_of(paths: &AppPaths, pk: Pk, username: Option<String>, active: bool) -> Account {
@@ -335,7 +338,7 @@ impl AuthBackend for Engine {
     }
 
     fn expired_session(&self) -> Answer<Option<Named>> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let (paths, engine) = (self.paths.clone(), self.engine.clone());
         self.runtime.run(move || async move {
             let registry = account::load_registry(&paths).ok()?;
             let pk = registry.active?;
@@ -360,36 +363,58 @@ impl AuthBackend for Engine {
                 Prefs::change(&paths, |prefs| prefs.expired = Some(pk));
                 Some(named())
             };
-            let opened = App::open(&secrets.session_of(&account), &account, || host::Front {
-                notices: host::current_notices(),
-                ..host::Front::quiet()
-            });
-            let app = match opened {
-                Ok(Some(app)) => app,
-                // Signed in, and no session kept: as good as dead.
-                Ok(None) => return found_dead(),
-                Err(e) => {
-                    tracing::debug!(error = %e, "the session could not be asked about");
-                    return None;
-                }
+            let whoami = |offline| {
+                engine.run::<api::accounts::Whoami>(
+                    Call::quiet(Who::Pk(pk)),
+                    api::accounts::whoami::Request { offline },
+                )
             };
+            let unknown = |e: &api::Failure| {
+                tracing::debug!(error = %e.error(), "the session could not be asked about");
+                None
+            };
+            // What is stored first, sending nothing: a session Instagram took
+            // less than a day ago, at a login or a check on any front, is not
+            // asked about again.
+            match whoami(true).await {
+                // Signed in, and no session kept: as good as dead.
+                Ok(stored) if stored.doc.not_checked == Some(NotChecked::NoSession) => {
+                    return found_dead();
+                }
+                Ok(stored) if stored.doc.not_checked == Some(NotChecked::SignedOut) => return None,
+                Ok(stored) if checked_within_a_day(stored.doc.validated_at, now) => return None,
+                Ok(_) => {}
+                Err(e) => return unknown(&e),
+            }
             tracing::info!("asking whether the session still works");
-            match app.validate_session().await {
-                SessionValidation::Valid => {
-                    Prefs::change(&paths, |prefs| prefs.note_checked(pk, now));
+            match whoami(false).await {
+                // Instagram took it, and the check marked it so.
+                Ok(checked) if checked.doc.alive == Some(true) => {
                     // The tab the check went out from says the account's
                     // name and picture for nothing: a new picture is fetched
                     // here, and shown once the files are read again.
-                    snob_engine::runtime::viewer::look_again_app(&app, &account).await;
+                    let front = host::Front {
+                        notices: host::current_notices(),
+                        ..host::Front::quiet()
+                    };
+                    match engine
+                        .account(&Who::Pk(pk))
+                        .and_then(|acting| acting.begin(front, WhenHeld::Refuse))
+                    {
+                        Ok(app) => {
+                            snob_engine::runtime::viewer::look_again_app(&app, &account).await;
+                        }
+                        Err(e) => {
+                            tracing::debug!(error = %e.error(), "the account was not looked at again");
+                        }
+                    }
                     None
                 }
-                SessionValidation::Expired => found_dead(),
-                // A push-back, no network, anything else: not known, and
-                // asked again another time.
-                SessionValidation::Other(e) => {
-                    tracing::debug!(error = %e, "the session could not be asked about");
-                    None
-                }
+                Ok(checked) if checked.outcome() == RunOutcome::NoSession => found_dead(),
+                // A push-back, a cooldown, no network, anything else: not
+                // known, and asked again another time.
+                Ok(_) => None,
+                Err(e) => unknown(&e),
             }
         })
     }
