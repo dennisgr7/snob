@@ -1,0 +1,25 @@
+---
+source: crates/snob-core/src/doc/whoami.rs
+expression: "serde_json::to_string_pretty(&no_session().to_json()).unwrap()"
+---
+{
+  "alive": false,
+  "cooldown_until": null,
+  "created_at": null,
+  "error": {
+    "code": "no_session",
+    "message": "no session is stored on this computer",
+    "url": null
+  },
+  "not_checked": "no_session",
+  "origin": null,
+  "pk": null,
+  "storage": "keyring",
+  "storage_path": null,
+  "username": null,
+  "validated_at": null,
+  "viewer": {
+    "pk": 42,
+    "username": "me"
+  }
+}
