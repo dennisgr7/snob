@@ -3144,6 +3144,7 @@ dependencies = [
  "fastrand",
  "indicatif",
  "insta",
+ "jiff",
  "libc",
  "opener",
  "ratatui",

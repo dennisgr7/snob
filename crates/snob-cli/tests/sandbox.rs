@@ -881,14 +881,13 @@ async fn a_run_asked_for_before_it_is_due_sends_nothing() {
 /// before a moment that went by a quarter of an hour ago.
 #[tokio::test]
 async fn a_calendar_never_run_is_due_at_the_timers_next_look() {
-    use chrono::{Local, TimeZone, Timelike};
-
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     log_in(tmp.path(), &instagram);
 
     let now = snob_core::clock::now().get();
-    let moment = Local.timestamp_opt(now - 15 * 60, 0).unwrap();
+    let moment = jiff::tz::TimeZone::system()
+        .to_datetime(jiff::Timestamp::from_second(now - 15 * 60).unwrap());
     configure(
         tmp.path(),
         &format!(
@@ -10658,7 +10657,13 @@ async fn a_tasks_client_gets_a_task_for_a_slow_walk_and_its_result_from_tasks_ge
             .is_some_and(|said| said.contains("followers list")),
         "{started}"
     );
-    assert!(chrono::DateTime::parse_from_rfc3339(started["createdAt"].as_str().unwrap()).is_ok());
+    assert!(
+        started["createdAt"]
+            .as_str()
+            .unwrap()
+            .parse::<jiff::Timestamp>()
+            .is_ok()
+    );
 
     let ended = client.task_over(&id).await;
     assert_eq!(ended["status"], "completed", "{ended}");

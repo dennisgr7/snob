@@ -2830,8 +2830,8 @@ fn without_iso_times(text: &str, from: u64, to: u64) -> String {
         let moment = (at >= 10)
             .then(|| rest.get(start..start + LONG))
             .flatten()
-            .and_then(|candidate| chrono::DateTime::parse_from_rfc3339(candidate).ok())
-            .map(|moment| moment.timestamp())
+            .and_then(|candidate| candidate.parse::<jiff::Timestamp>().ok())
+            .map(|moment| moment.as_second())
             .filter(|&moment| u64::try_from(moment).is_ok_and(|m| (from..=to).contains(&m)));
         match moment {
             Some(_) => {

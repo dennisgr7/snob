@@ -1444,7 +1444,7 @@ pub enum Since {
     /// How long before now.
     Ago(std::time::Duration),
     /// The start of a day, in the local zone.
-    Day(chrono::NaiveDate),
+    Day(jiff::civil::Date),
 }
 
 impl Since {
@@ -1453,12 +1453,17 @@ impl Since {
         match self {
             Self::Ago(ago) => now - ago,
             Self::Day(day) => {
-                use chrono::TimeZone;
-                let midnight = day.and_hms_opt(0, 0, 0).unwrap_or_default();
-                let at = chrono::Local
-                    .from_local_datetime(&midnight)
-                    .earliest()
-                    .map_or_else(|| midnight.and_utc().timestamp(), |t| t.timestamp());
+                let midnight = day.to_datetime(jiff::civil::Time::midnight());
+                let local = jiff::tz::TimeZone::system().to_ambiguous_timestamp(midnight);
+                let first = match local.offset() {
+                    jiff::tz::AmbiguousOffset::Gap { .. } => None,
+                    _ => local.earlier().ok(),
+                };
+                // A midnight the clocks jump over is UTC's.
+                let at = first.map_or_else(
+                    || day.duration_since(jiff::civil::date(1970, 1, 1)).as_secs(),
+                    |t| t.as_second(),
+                );
                 snob_core::Epoch::new(at)
             }
         }
@@ -1466,7 +1471,7 @@ impl Since {
 }
 
 fn since(text: &str) -> Result<Since, String> {
-    if let Ok(day) = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+    if let Ok(day) = jiff::civil::Date::strptime("%Y-%m-%d", text) {
         return Ok(Since::Day(day));
     }
     snob_core::duration::parse(text)
@@ -3437,6 +3442,18 @@ mod tests {
         // Off unless asked, which is the default the audit settled on.
         let plain = Cli::try_parse_from(["snob", "whoami"]).unwrap();
         assert!(!plain.strict_roots);
+    }
+
+    /// A date is read as it always was: one or two digits of month and day,
+    /// nothing after it, and only a day the calendar has.
+    #[test]
+    fn a_since_date_is_read_with_or_without_its_zeros() {
+        let day = jiff::civil::date(2026, 1, 5);
+        assert_eq!(since("2026-01-05"), Ok(Since::Day(day)));
+        assert_eq!(since("2026-1-5"), Ok(Since::Day(day)));
+        for wrong in ["2026-01-05x", "2026-13-01", "2026-02-30", "02026-01-05"] {
+            assert!(since(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
