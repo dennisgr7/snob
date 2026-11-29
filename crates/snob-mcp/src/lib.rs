@@ -53,6 +53,7 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceError, ServiceExt};
 use serde_json::{Value, json};
+use snob_engine::api::{AgentYes, Ahead, By, Call, Who, Yes};
 use snob_engine::runtime::pace::CancelToken;
 
 use crate::args::{ConfirmInChat, ConfirmedVia};
@@ -560,6 +561,12 @@ impl ServerHandler for Server {
                     return Ok(refusal("invalid_arguments", &why).into());
                 }
             };
+        let action = match action {
+            tools::ToolAction::Case(case) => {
+                return self.call_case(case, plan, offered, &request, context).await;
+            }
+            action => action,
+        };
         let offered = match offered {
             None | Some(Value::Null) => None,
             Some(Value::String(token)) if plan.ask.is_some() => Some(token),
@@ -605,12 +612,7 @@ impl ServerHandler for Server {
         // asked**, in this order: a yes to a call that will not run is a
         // question wasted, and its ticket would be spent on nothing.
         if self.launch.upgraded() {
-            return Ok(refusal(
-                "upgraded",
-                "snob was upgraded while this server ran, so nothing was run; restart the \
-                 MCP server (reconnect it in the client)",
-            )
-            .into());
+            return Ok(refusal("upgraded", UPGRADED).into());
         }
         let permits = match self.limits.take(plan.spends) {
             Ok(permits) => permits,
@@ -1109,7 +1111,13 @@ fn result(told: answer::Answer, tool: &str) -> CallToolResult {
 
 /// A call's answer as its result, with a sentence beside the JSON when there
 /// is one to say.
-fn saying(told: answer::Answer, said: Option<String>) -> CallToolResult {
+///
+/// **The one place every answer leaves through**, a use case's, a tool's
+/// not yet moved onto one and a job's: no `pfp_url` and no address on
+/// Instagram's CDN goes out, whichever builder made the answer
+/// (`answer::document::strip`).
+fn saying(mut told: answer::Answer, said: Option<String>) -> CallToolResult {
+    told.body = answer::document::strip(told.body);
     let mut content = vec![ContentBlock::text(
         serde_json::to_string(&told.body).unwrap_or_default(),
     )];
@@ -1134,6 +1142,180 @@ fn saying(told: answer::Answer, said: Option<String>) -> CallToolResult {
     };
     result.structured_content = Some(told.body);
     result
+}
+
+/// Why a server whose binary changed runs nothing.
+const UPGRADED: &str = "snob was upgraded while this server ran, so nothing was run; restart \
+                        the MCP server (reconnect it in the client)";
+
+impl Server {
+    /// A tool that runs as a use case, **whichever use case it is**, in one
+    /// order: the account it acts as resolved once, by its pk; a page of a
+    /// list held for that account handed back with nothing run; the
+    /// permits its use case's sends take; what the use case decides ahead,
+    /// from files (an answer, a refusal, or its question); the yes, bound
+    /// to the tool, the use case, its request and that pk; then the use
+    /// case on the server's runtime as that pk, its document handed back as
+    /// an agent is handed one (`answer::document`) with the warnings the
+    /// engine said on the way.
+    async fn call_case(
+        &self,
+        case: Box<dyn tools::case::Case>,
+        mut plan: tools::Plan,
+        offered: Option<Value>,
+        request: &CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let tool: &str = &request.name;
+        let offered = match offered {
+            None | Some(Value::Null) => None,
+            Some(Value::String(token)) => Some(token),
+            Some(_) => {
+                return Ok(refusal(
+                    "invalid_arguments",
+                    "a confirmation is the token a call handed back, as a string",
+                )
+                .into());
+            }
+        };
+        let failed = |error: &anyhow::Error| -> CallToolResponse {
+            result(answer::from_error(error, &[], None), tool).into()
+        };
+        let engine = match self.env.engine().await {
+            Ok(engine) => engine.clone(),
+            Err(error) => return Ok(failed(&error)),
+        };
+        let acting = plan
+            .acting_as
+            .clone()
+            .or_else(|| self.pinned.as_deref().map(str::to_string));
+        let named = Who::given(acting.as_deref());
+        let pk = match engine.resolve(&named) {
+            Ok(viewer) => viewer.map(|viewer| viewer.pk),
+            Err(failure) => return Ok(failed(failure.error())),
+        };
+        let who = pk.map_or(named, Who::Pk);
+        let binding = case.binding(tool, pk);
+        if let Some(page) = &mut plan.page {
+            page.of = binding.clone();
+        }
+        if let Some(page) = plan.page.as_ref().filter(|page| page.offset > 0)
+            && let Some(whole) = self.pages.get(&page.of)
+        {
+            let told = answer::held(&whole, page.offset, page.limit, page.brief);
+            return Ok(result(told, tool).into());
+        }
+        if self.launch.upgraded() {
+            return Ok(refusal("upgraded", UPGRADED).into());
+        }
+        let permits = match self.limits.take(plan.spends) {
+            Ok(permits) => permits,
+            Err(busy) => return Ok(refusal("busy", &busy.why()).into()),
+        };
+        let sends = plan.spends != tools::Spends::Nothing;
+        let (front, rx) = front::McpFront::new(CancelToken::default(), sends);
+        let mut call = Call {
+            who,
+            front: front.to_host(),
+            yes: None,
+            by: By::Agent,
+        };
+        match case.ahead(&engine, &call) {
+            Err(failure) => return Ok(failed(failure.error())),
+            Ok(Ahead::Settled(told)) => return Ok(result(told, tool).into()),
+            Ok(Ahead::Ask { question, .. }) => plan.asking(&question),
+            Ok(Ahead::Go) => {}
+        }
+        if offered.is_some() && plan.ask.is_none() {
+            return Ok(refusal(
+                "invalid_arguments",
+                "this call needs no confirmation; call it without one",
+            )
+            .into());
+        }
+        let mut given = None;
+        if let Some(question) = &plan.ask {
+            let Some(bound_to) = pk else {
+                return Ok(failed(&sentences::no_session()));
+            };
+            let session = session_of(&context);
+            let asked = Asked {
+                tool,
+                question,
+                binding: binding.clone(),
+                offered: offered.as_deref(),
+                session: session.as_deref(),
+            };
+            match self.consent(&asked, request, &context).await? {
+                Consent::Given(via) => given = Some((via, bound_to)),
+                Consent::Pending(asking) => return Ok(asking.into()),
+                Consent::InChat(asking) => return Ok(asking.into()),
+                Consent::Refused { code, why } => return Ok(refusal(code, &why).into()),
+            }
+        }
+        let canceled = context.ct.is_cancelled(); // spelling-allow: the SDK's name
+        if canceled || self.closing.is_canceled() {
+            return Ok(refusal("canceled", "the call was canceled before it started").into());
+        }
+        let running = self.in_flight.enter();
+        let client = context
+            .client_info()
+            .and_then(|info| tools::client_label(&info.name, &info.version));
+        call.yes = given.map(|(via, bound_to)| {
+            Yes::Agent(AgentYes {
+                via,
+                client,
+                writes_a_day: self.writes_a_day,
+                bound_to,
+            })
+        });
+
+        let notices = Arc::clone(&front.notices);
+        let watched = front.clone();
+        let env = Arc::clone(&self.env);
+        // Held by the work itself, as an inline call's are.
+        let still_running = (running, permits);
+        let ct = context.ct.clone();
+        let outcome = front::run_in_front(
+            front,
+            rx,
+            async move { ct.cancelled().await }, // spelling-allow: the SDK's name
+            self.closing.clone(),
+            context.peer.clone(),
+            context.meta.get_progress_token(),
+            front::on_the_engine(&watched, move || async move {
+                let _still_running = still_running;
+                let told = case.run(engine, call).await;
+                if sends {
+                    env.write_back().await;
+                }
+                Ok(told)
+            }),
+        )
+        .await;
+        let told = match outcome {
+            Ok(Ok(told)) => told,
+            Ok(Err(failure)) => answer::from_error(failure.error(), &[], None),
+            Err(error) => answer::from_error(&error, &[], None),
+        };
+        let warnings: Vec<String> = notices
+            .warnings()
+            .iter()
+            .map(|line| answer::document::without_addresses(line))
+            .collect();
+        let mut told = answer::with_warnings(told, &warnings);
+        if let (Some(page), Some(whole)) = (&plan.page, told.whole.take()) {
+            self.pages.keep(page.of.clone(), whole);
+        }
+        if plan
+            .ask
+            .as_ref()
+            .is_some_and(|ask| matches!(ask.about, tools::About::SignOut | tools::About::Accounts))
+        {
+            self.pages.clear();
+        }
+        Ok(result(told, tool).into())
+    }
 }
 
 /// A call that has to ask before it runs.

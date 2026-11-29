@@ -16,6 +16,7 @@
 
 pub mod accounts;
 pub mod automations;
+pub mod case;
 pub mod cases;
 pub mod content;
 pub mod jobs;
@@ -210,10 +211,23 @@ impl Plan {
             page.of = json!([page.of, { "as": account }]).to_string();
         }
         if let Some(ask) = &mut self.ask {
-            ask.text = format!("{} This is done as the account {account}.", ask.text);
+            ask.text = as_the_account(&ask.text, &account);
         }
         self.acting_as = Some(account);
         self
+    }
+
+    /// The question a use case's `ahead` asked, as this call asks it: naming
+    /// the account the call said it acts as, as [`Plan::acting`] names it.
+    pub fn asking(&mut self, question: &snob_engine::api::Question) {
+        let text = match &self.acting_as {
+            Some(account) => as_the_account(&question.text, account),
+            None => question.text.clone(),
+        };
+        self.ask = Some(Question {
+            text,
+            about: About::of(question.about),
+        });
     }
 
     /// What starts this call's walk as a job (`snob __job start`), or `None`
@@ -341,6 +355,25 @@ pub enum About {
     Automation,
 }
 
+impl About {
+    /// What a use case's question is about, as the chat's rules read it: a
+    /// post's likers are other people's accounts, as a list is.
+    pub fn of(about: snob_engine::api::About) -> Self {
+        use snob_engine::api::About as Asked;
+        match about {
+            Asked::Walk | Asked::Likers => Self::Walk,
+            Asked::Write => Self::Write,
+            Asked::SignOut => Self::SignOut,
+            Asked::Accounts => Self::Accounts,
+            Asked::Automation => Self::Automation,
+        }
+    }
+}
+
+fn as_the_account(text: &str, account: &str) -> String {
+    format!("{text} This is done as the account {account}.")
+}
+
 /// Why a call is not valid or not offered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unplannable {
@@ -365,6 +398,9 @@ pub enum ToolAction {
     Lists(lists::ListCall),
     Content(content::ContentCall),
     Writes(writes::WriteCall),
+    /// A tool that runs as a use case, on the server's one path for them
+    /// (`lib.rs`, `Server::call_case`).
+    Case(Box<dyn case::Case>),
 }
 
 /// A parsed and validated MCP tool call paired with its execution plan.
@@ -485,6 +521,10 @@ fn parse_action(
     args: &Map<String, Value>,
     offer: Offer<'_>,
 ) -> Result<(ToolAction, Plan), Unplannable> {
+    #[cfg(test)]
+    if let Some(found) = case::PROBE.get().and_then(|probe| probe(name, args)) {
+        return Ok(found);
+    }
     if let Some(found) = cases::parse(name, args, offer)? {
         return Ok(found);
     }
@@ -569,6 +609,9 @@ pub async fn execute_inline(
         ToolAction::Writes(call) => {
             writes::execute(call, env, acting_account, confirmed, front, max_wait).await
         }
+        ToolAction::Case(_) => Err(anyhow::anyhow!(
+            "a use case runs on the server's own path for them"
+        )),
     }
 }
 
