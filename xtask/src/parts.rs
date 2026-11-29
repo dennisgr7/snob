@@ -48,10 +48,6 @@ impl Selection {
             }
         }
     }
-
-    fn may_reach_the_window(&self) -> bool {
-        self.whole_workspace || self.packages.contains(&"snob-engine")
-    }
 }
 
 /// How nextest is to run a selection.
@@ -85,47 +81,27 @@ pub fn all_of(filtersets: &[String]) -> Option<String> {
     joined(filtersets, " & ")
 }
 
+/// Several filtersets joined, each in parentheses of its own, which is
+/// never wrong: telling one already in a pair would mean parsing its
+/// regexes.
 fn joined(filtersets: &[String], with: &str) -> Option<String> {
     match filtersets {
         [] => None,
         [one] => Some(one.clone()),
         many => Some(
             many.iter()
-                .map(|filterset| parenthesized(filterset))
+                .map(|filterset| format!("({filterset})"))
                 .collect::<Vec<_>>()
                 .join(with),
         ),
     }
 }
 
-/// A filterset in parentheses, unless it already is: its first `(` closes
-/// at its very end.
-fn parenthesized(filterset: &str) -> String {
-    let mut depth = 0usize;
-    let mut whole = filterset.starts_with('(');
-    for (at, c) in filterset.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 && at + 1 < filterset.len() {
-                    whole = false;
-                }
-            }
-            _ => {}
-        }
-    }
-    if whole && depth == 0 {
-        filterset.to_string()
-    } else {
-        format!("({filterset})")
-    }
-}
-
 /// The nextest command of a selection. **A filterset in `extra` narrows the
 /// flow's filter** (`(<flow>) & (<theirs>)`, several of theirs being what
 /// any of them matches, as nextest reads them), and `browser_pipe` stays
-/// out unless `Browsers::WithWindow`.
+/// out unless `Browsers::WithWindow`, **whatever packages the selection or
+/// `extra` names** (`-- -p snob-engine` builds it too).
 pub fn nextest(
     selection: &Selection,
     browsers: Browsers,
@@ -157,10 +133,7 @@ pub fn nextest(
     let the_profile_leaves_it_out =
         browsers == Browsers::Skipped && !profile_chosen && !ignores_the_default_filter(&extra);
     let mut filtersets: Vec<String> = selection.filter.iter().cloned().collect();
-    if selection.may_reach_the_window()
-        && browsers != Browsers::WithWindow
-        && !the_profile_leaves_it_out
-    {
+    if browsers != Browsers::WithWindow && !the_profile_leaves_it_out {
         filtersets.push(format!("not {OPENS_A_WINDOW}"));
     }
     filtersets.extend(joined(&theirs, " | "));
@@ -241,17 +214,13 @@ pub fn test_steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
         for word in &args.words {
             let (packages, expression, narrows): (&[&'static str], String, bool) =
                 match word.as_str() {
-                    "guards" => (&["snob-core"], format!("({GUARDS_FILTER})"), true),
+                    "guards" => (&["snob-core"], GUARDS_FILTER.to_string(), true),
                     "core" => (&["snob-core"], "package(snob-core)".to_string(), false),
                     "ig" => (&["snob-ig"], "package(snob-ig)".to_string(), false),
                     "engine" => (&["snob-engine"], "package(snob-engine)".to_string(), false),
                     "cli" => (&["snob-cli"], "package(snob-cli)".to_string(), false),
-                    "mcp" => (
-                        &["snob-mcp", "snob-cli"],
-                        format!("({})", mcp_filter(root)?),
-                        true,
-                    ),
-                    "browser" => (&BROWSER_PACKAGES, format!("({BROWSER_FILTER})"), true),
+                    "mcp" => (&["snob-mcp", "snob-cli"], mcp_filter(root)?, true),
+                    "browser" => (&BROWSER_PACKAGES, BROWSER_FILTER.to_string(), true),
                     _ => continue,
                 };
             selection.add(packages);
@@ -262,7 +231,7 @@ pub fn test_steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
         }
         // Every test of the packages built, unless a part is narrower.
         if narrowed {
-            selection.filter = Some(filters.join(" | "));
+            selection.filter = joined(&filters, " | ");
         }
     }
 
@@ -452,7 +421,7 @@ mod tests {
             shown(&test_steps(root(), &asked(&["guards"])).unwrap()),
             [
                 "cargo nextest run -p snob-core --all-features --locked --profile agent \
-              -E '(package(snob-core) & kind(test))'"
+              -E 'package(snob-core) & kind(test)'"
             ]
         );
     }
@@ -505,19 +474,33 @@ mod tests {
 
     #[test]
     fn no_flow_opens_a_browser_window_unless_told_to() {
+        let leaves_it_out = |step: &Step| {
+            filter_of(step).ends_with("(not binary(browser_pipe))")
+                || filter_of(step) == "not binary(browser_pipe)"
+        };
         for words in [
             &["browser"][..],
             &["engine", "--browser"],
             &["all", "--browser"],
             &["browser", "engine"],
+            &["cli", "--browser"],
+            &["core", "--browser"],
+            &["ig", "--browser"],
         ] {
             let step = &test_steps(root(), &asked(words)).unwrap()[0];
-            assert!(
-                filter_of(step).ends_with("(not binary(browser_pipe))")
-                    || filter_of(step) == "not binary(browser_pipe)",
-                "{words:?}: {}",
-                step.shown()
-            );
+            assert!(leaves_it_out(step), "{words:?}: {}", step.shown());
+        }
+        // Whatever packages the arguments after the separator build.
+        for (words, extra) in [
+            (&["cli", "--browser"][..], &["-p", "snob-engine"][..]),
+            (&["cli", "--browser"], &["--workspace"]),
+            (&["core"], &["--profile", "ci", "-p", "snob-engine"]),
+            (&["ig"], &["--ignore-default-filter", "--workspace"]),
+        ] {
+            let mut args = asked(words);
+            args.extra = strings(extra);
+            let step = &test_steps(root(), &args).unwrap()[0];
+            assert!(leaves_it_out(step), "{words:?} {extra:?}: {}", step.shown());
         }
         // The `agent` profile leaves it out by itself, until a profile or
         // its filter is set aside.
@@ -530,7 +513,7 @@ mod tests {
             assert_eq!(filter_of(step), "not binary(browser_pipe)", "{set_aside:?}");
         }
         let window = &test_steps(root(), &asked(&["browser", "--open-browser-window"])).unwrap()[0];
-        assert_eq!(filter_of(window), format!("({BROWSER_FILTER})"));
+        assert_eq!(filter_of(window), BROWSER_FILTER);
         assert!(window.shown().contains("--profile ci"));
         let engine = &test_steps(root(), &asked(&["engine", "--open-browser-window"])).unwrap()[0];
         assert!(
@@ -569,7 +552,7 @@ mod tests {
         let steps = test_steps(root(), &asked(&["mcp"])).unwrap();
         let filter = steps[0].args.last().unwrap();
         assert!(
-            filter.starts_with("(package(snob-mcp) | (package(snob-cli) & (binary(mcp_lines) | "),
+            filter.starts_with("package(snob-mcp) | (package(snob-cli) & (binary(mcp_lines) | "),
             "{filter}"
         );
         assert!(filter.contains("binary(sandbox) & test(/^("), "{filter}");
@@ -621,7 +604,8 @@ mod tests {
         let step = &test_steps(root(), &args).unwrap()[0];
         assert_eq!(
             step.shown(),
-            "cargo nextest run -p snob-core --all-features --locked --profile default"
+            "cargo nextest run -p snob-core --all-features --locked \
+             -E 'not binary(browser_pipe)' --profile default"
         );
     }
 
@@ -644,7 +628,9 @@ mod tests {
             "{steps:?}"
         );
         assert!(
-            steps[1].ends_with("-E 'package(snob-cli) & binary(headless)'"),
+            steps[1].ends_with(
+                "-E '(package(snob-cli) & binary(headless)) & (not binary(browser_pipe))'"
+            ),
             "{steps:?}"
         );
         assert!(
@@ -709,14 +695,17 @@ mod tests {
     }
 
     #[test]
-    fn a_filterset_already_in_parentheses_is_not_wrapped_again() {
-        assert_eq!(parenthesized("(a) | (b)"), "((a) | (b))");
-        assert_eq!(parenthesized("(a | b)"), "(a | b)");
-        assert_eq!(parenthesized("test(/^(a|b)$/)"), "(test(/^(a|b)$/))");
+    fn filtersets_joined_are_each_in_parentheses_of_their_own() {
+        assert_eq!(
+            all_of(&strings(&["x", r"(test(/\(/)) | (test(/\)/))"])).as_deref(),
+            Some(r"(x) & ((test(/\(/)) | (test(/\)/)))")
+        );
         assert_eq!(
             all_of(&strings(&["a", "(b)"])).as_deref(),
-            Some("(a) & (b)")
+            Some("(a) & ((b))")
         );
+        assert_eq!(all_of(&strings(&["a | b"])).as_deref(), Some("a | b"));
+        assert_eq!(all_of(&[]), None);
     }
 
     #[test]

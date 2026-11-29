@@ -94,7 +94,7 @@ fn selection_of(filter: String) -> Selection {
     if filter == GUARDS_FILTER {
         return Selection {
             packages: vec!["snob-core"],
-            filter: Some(format!("({GUARDS_FILTER})")),
+            filter: Some(filter),
             whole_workspace: false,
         };
     }
@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(
             step.shown(),
             "cargo nextest run -p snob-core --all-features --locked --profile agent \
-             -E '(package(snob-core) & kind(test))'"
+             -E 'package(snob-core) & kind(test)'"
         );
     }
 
