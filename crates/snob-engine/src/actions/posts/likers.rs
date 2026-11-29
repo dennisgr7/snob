@@ -13,8 +13,12 @@
 //! `is_private`; the REST read, the route without a browser and once where
 //! the dialog's query is not served, carries it on every row.
 //!
-//! **They are other people's accounts**: whoever reads them asks first
-//! (docs/instagram.md, "Consent"), which is the front's to do before it calls this.
+//! **They are other people's accounts**: whoever reads them is asked first
+//! (docs/instagram.md, "Consent"), before any request, since the question
+//! cannot name the owner before the post is read. The use case
+//! `api::content::Likers` holds that order: what is checked from files
+//! ([`left_ahead`], [`refuse_short_day`]), the question ([`question`],
+//! [`READING`]), then the post and its likers.
 
 use anyhow::Result;
 use snob_core::model::post::{Liker, Likers};
@@ -22,6 +26,55 @@ use snob_ig::client::IgClient;
 use snob_ig::model::post::LikersPage;
 
 use super::Post;
+use crate::runtime::exit::{ExitCode, ExitError};
+use crate::runtime::shortcode::Shortcode;
+use crate::store::paths::AccountPaths;
+use crate::store::secrets::SessionStore;
+
+/// Said before a person is asked: what is read, and that it is a list of
+/// other people's accounts, as a followers list is.
+pub const READING: &str = "this reads the accounts that liked a post, which belong to other \
+     people, and Instagram shows about a hundred of them, the ones you know first";
+
+/// The question a read of the likers of the post `code` needs a yes to, in
+/// snob's words and the code alone.
+pub fn question(code: &str) -> String {
+    format!(
+        "Read the accounts that liked the post {code} on Instagram? They are other people's \
+         accounts, about a hundred of them."
+    )
+}
+
+/// The post `typed` names, by its link or the code in it, or why it names
+/// none: **refused before anything is opened or asked**.
+pub fn link(typed: &str) -> Result<Shortcode> {
+    Shortcode::parse(typed).map_err(|e| {
+        ExitError::new(
+            ExitCode::Error,
+            format!("{e}: give a post's or a reel's link"),
+        )
+        .into()
+    })
+}
+
+/// How many accounts the day still lets a person's read of the likers take,
+/// from files alone and sending nothing. No session stored here, or one
+/// signed out of, is refused (exit 3), then a cooldown in `held_doing`'s
+/// words, **unless `SNOB_IGNORE_COOLDOWN` is set**, as the account's own
+/// opening refuses them. An agent's call is checked by
+/// `mcp_acts::check_ahead` instead, which also refuses an account something
+/// else is using.
+pub fn left_ahead(secrets: &SessionStore, paths: &AccountPaths, held_doing: &str) -> Result<u64> {
+    crate::runtime::mcp_acts::session_ahead(secrets, paths)?;
+    let now = snob_core::clock::now_ms();
+    let (_, budget) = crate::runtime::app::standing(paths, now)?;
+    if !crate::store::db::rate_budget::ignoring_cooldowns()
+        && let Some(held) = crate::runtime::app::held_in(&budget, paths, now)
+    {
+        return Err(crate::runtime::sentences::refuse_held(&held, held_doing));
+    }
+    Ok(budget.accounts_left())
+}
 
 /// The most accounts one answer was seen to hold, with a margin: what the
 /// day's accounts must still allow before the request is sent, so a read the
@@ -37,8 +90,8 @@ pub fn refuse_short_day(left: u64) -> Result<()> {
     if left >= u64::from(LIKERS_AT_MOST) {
         return Ok(());
     }
-    Err(crate::runtime::exit::ExitError::new(
-        crate::runtime::exit::ExitCode::Error,
+    Err(ExitError::new(
+        ExitCode::Error,
         format!(
             "the accounts this account may read today are nearly spent ({left} left), and a \
              post's likers can be {LIKERS_AT_MOST}; nothing was sent"
