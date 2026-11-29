@@ -56,9 +56,9 @@ pub const SKIP_DIRS: [&str; 6] = ["target", ".git", ".claude", ".vscode", ".idea
 ///
 /// **What git would commit:** every tracked file, whatever `.gitignore` says,
 /// and every new one it does not ignore. `.gitignore` names the scratch that
-/// is nobody's source — `/docs/` holds a developer's own notes, in whatever
-/// language they were written — and a guard that read it would fail on a
-/// file that is never shipped. Without git, a walk of the directory, which
+/// is nobody's source — the notes a developer keeps beside the docs, in
+/// whatever language they were written — and a guard that read it would fail
+/// on a file that is never shipped. Without git, a walk of the directory, which
 /// knows the scratch only by name.
 pub fn source_files(root: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     listed_by_git(root)

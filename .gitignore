@@ -17,9 +17,10 @@
 session.json
 exports/
 
-# Scratch notes, if any ever land here. The instruction document is AGENTS.md,
-# which is tracked.
-/docs/
+# Working notes kept beside the docs, never committed. `docs/` itself is
+# tracked: AGENTS.md is its index.
+/docs/mcp-plan*.md
+/docs/posts-capture-analysis*.md
 
 # Agent and editor scratch
 .claude/

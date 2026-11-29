@@ -1,0 +1,228 @@
+# The MCP server
+
+`crates/snob-mcp`, started as `snob mcp`: the front agents use. A tool is a use case of
+the engine (docs/engine.md) behind the server's limits and its yes.
+
+> First draft, 2026-11-29: the sections below `Moved from the old AGENTS.md` were moved
+> here whole and not yet rewritten. Where one of them and the code differ, the code is right.
+
+---
+
+Moved from the old AGENTS.md:
+
+`snob mcp` (`crates/snob-mcp`, feature `mcp` of `snob-cli`; `rmcp` pinned
+exactly): a stdio
+server an agent's client starts, or with `--listen` (feature `mcp-http`) the
+same over HTTP on loopback (`snob-mcp`'s feature `http`), behind the MCP key. `snob mcp config <client>`
+prints a client's snippet and never writes it.
+
+### In-process calls and background jobs
+
+- **Reads, writes, pre-flight checks, automation listing/starting, job
+  status/canceling, and stored lookups run in-process against `snob-engine`**
+  via `front.rs` (`ServerEnv`, `McpFront` with task-local notices via
+  `runtime::host::with_notices`), under the same rules, pacing, and
+  `spend.lock` (`OpenConfig`) as the terminal (`tools/`, `answer.rs`).
+- **Child processes are spawned only for long background walks and
+  engine-managed workers**: `snob_list` and `snob_scan` when walking spawn
+  `snob __job start` (`child.rs`), `snob_automation_run` calls
+  `automations::run_now` (spawning `snob watch once --automation`), and the
+  engine manages `browser-owner` (`__browser-owner`) lazily.
+- Background walk jobs (`child::Launch`) get the server's globals,
+  `--max-wait` (5 min, `snob_mcp::MAX_WAIT`, when the server has none; an
+  hour, `JOB_MAX_WAIT`, for a job's walk), `--stop-when-stdin-closes`, and
+  `--spend-alone`, which takes `accounts/<pk>/spend.lock` before any request
+  (held: `busy`); inline calls take the same `spend.lock` in-process via
+  `OpenConfig`.
+- **A child job runs in its own process group** (`child::Launch`): closing its
+  input is its stop, and it is killed only after `child::GRACE`.
+- Arguments are checked, never passed through, and a refusal says back at most
+  40 characters of what it refused (`tools::echoed`). A tool not offered is
+  JSON-RPC -32602. Everything handed back goes through `printable` and is
+  typed/bounded (`answer.rs`); a child job's output is read up to
+  `MOST_OUTPUT` / `MOST_SAID`, and past that the child is stopped and the call
+  fails.
+
+### Tools
+
+Inline tools execute directly on `snob-engine` (matching the command line's
+engine actions); walking `snob_list` / `snob_scan` calls run `snob __job
+start`, and `snob_automation_run` starts `snob watch once --automation`.
+
+| Tool | Matches | Asks a yes | Offered |
+|---|---|---|---|
+| `snob_status` | `status` | no | always |
+| `snob_list` | a list or crossing, filtered by `--hide`/`--only` (`verified`, `private`, `no-pfp`), with `--max-age` (a minute to a year, only in mode `auto`); a walk runs as a job (all three are the job's allowed flags too) | another account's lists | always |
+| `snob_scan` | `scan`: the five counts of both lists and `followed_by` (cut to one answer, `answer::bounded_scan`), filtered by `hide`/`only` (`verified`, `private`, `no-pfp`); a walk runs as a job, `dry_run` and `stored` inline (`stored` is the stored scan, `actions::lists::cross::kept`) | another account's lists | always |
+| `snob_whoami` | `whoami --json`, `--offline` sends nothing; a dead session is an answer (exit 3, 4, 5 too), `storage_path` left out | no | always |
+| `snob_job`, `snob_jobs`, `snob_job_cancel` | job status, listing, and cancel (`jobs::show_doc`, `list_jobs`, `cancel_doc` in-process) | no | always |
+| `snob_profile` | `profile`, inline | no | always |
+| `snob_posts` | a grid or tab, at most 3 pages | no | always |
+| `snob_post` | a post, its comments and replies | no | always |
+| `snob_post_likers` | `likers` | yes | always |
+| `snob_stories`, `snob_highlights` | `stories`, `highlights` | no | always |
+| `snob_pfp` | `pfp --json --embed`, and saved into `--downloads-dir` with `save` | no | always (`save` with `--downloads-dir`) |
+| `snob_snapshots`, `snob_changes` | stored captures; nothing sent | no | always |
+| `snob_scans` | `scans --format json`: each stored scan, own account first, its counts with own writes standing and what moved since the scan before, paged as the captures are; nothing sent | no | always |
+| `snob_post_download` | `post --download` into `--downloads-dir` | no (the client's prompt) | with `--downloads-dir` |
+| `snob_fetch` | `fetch <url> --into=<downloads dir> --json`: one file from the CDN, never over one there | no | with `--downloads-dir` |
+| `snob_stories_download`, `snob_highlights_download` | `stories -d`, `highlights <n> -d`, with `--json`, into `--downloads-dir`; a story's videos with `quality` (`compat` unless asked) | no | with `--downloads-dir` |
+| `snob_follow`, `snob_unfollow` | `follow`, `unfollow` | yes | with `--allow-writes` |
+| `snob_like`, `snob_unlike` | `like`, `unlike` of a reel named by its link or code (`reel`), inline; a post refused, its link before anything is read | yes | with `--allow-writes` |
+| `snob_logout` | `logout --only=<name>` | yes, naming the account | always |
+| `snob_accounts` | `account list --json` | no | with `--any-account` |
+| `snob_account_use`, `snob_logout_all`, `snob_purge` | `account use <name>`, `logout --all`, `purge --yes` (one account's as its `--account`); none takes `as_account` | yes (`About::Accounts`) | with `--any-account` |
+| `snob_automations` | `watch automations --json`: each automation, its schedules as `watch.toml` writes them, its problems, its next run and newest runs (whether each is still running, what it found as data); nothing sent | no | always |
+| `snob_automation_run` | `watch start <id> --json`: a run started now (`automations::run_now`), apart from the call, which reads what the automation's steps lead to | yes (`About::Automation`) | always |
+
+`snob_list` and `snob_scan` take `same_day` (`--same-day`), always on a yes.
+
+**Never offered**: `login`, `import dyi`, `update`, setting up or changing an
+automation, and **a path or file name as an argument** ("One engine, every
+front" says why). The list depends on the server's flags alone.
+
+### The yes
+
+- **Asked in a form the client shows**; for a client with none, the call answers
+  `status: "confirmation_required"` with a question and a `confirmation` token
+  the agent hands back on a yes. A no, dismissal or timeout in a form is never a
+  reason to ask in the chat.
+- `--confirm-in-chat none|lists|all` (`all` on stdio, `lists` with `--listen`)
+  limits **the chat route only**; signing out, changing the accounts here and
+  starting an automation's run go through the chat only under `all`.
+- **The yes comes from the client, not provably from the person**, so the gate
+  on a write is the client's own prompt: keep the writes on "ask". **The
+  question is snob's words and the validated username or reel code only**
+  (`tools::Question`; a like's is `actions::writes::like::question`), never
+  text another person wrote, a reel's author or caption included.
+- **A yes counts once, for the command it was given for** (`seal.rs`): an HMAC
+  ticket over its kind, a nonce, a deadline (10 min) and the command with its
+  account (`Plan::binding`); a nonce is spent once (4,096 kept, full refuses).
+  Bound to the MCP session where a request has one; a stateless HTTP call has
+  none.
+- **What can be refused for nothing is refused before asking**
+  (`Server::refused_ahead`), **in-process**, via `tools::refused_ahead`
+  (which delegates to `runtime::mcp_acts::check_ahead` and list/content
+  pre-flight checks), sending nothing.
+- **Every act on a yes is recorded** in `mcp_acts` before its first request.
+  Agents' writes (follows, unfollows, likes and their undoing) past
+  `--max-writes-per-day` are refused with nothing sent (exit 1, `mcp_write_cap`, `retry_at`); attempts count, and what a
+  person types is neither recorded nor counted.
+
+### Limits
+
+| Limit | Value | Where |
+|---|---|---|
+| Calls at once; of them reaching Instagram; writes | 4; 1; 1 | `limits.rs` |
+| Calls a minute | 60 | `limits.rs` |
+| A list page | 200 accounts, 30,000 bytes | `answer::PAGE`, `PAGE_BYTES` |
+| Lists held for later pages | 4, 30 min, 16 MiB | `pages.rs` |
+| A child's output; its messages | 64 MiB; 4 MiB | `child::MOST_OUTPUT`, `MOST_SAID` |
+| A job's wait in a call | 20 s default, at most 50; a task's 5 s | `tools::WAIT_SECONDS`, `MOST_WAIT_SECONDS`, `tasks::WAIT_SECONDS` |
+| Posts named in `until` | 24 | `tools::MOST_UNTIL` |
+| One download call | 1 GiB or 2 min, then no new file | `tools::SAVE_AT_MOST`, `SAVE_WITHIN` |
+| Items named in a post's download; in a tray's | 20; 100 | `tools::MOST_ITEMS`, `MOST_TRAY_ITEMS` |
+| Small pictures | 512 KiB each, 4 MiB a listing | `actions::media::MAX_SMALL_PICTURE`, `MOST_SMALL_PICTURES` |
+| Agents' writes on an account | 10 in any 24 h by default, at most 99 | `mcp_acts::WRITES_A_DAY`, `MOST_WRITES_A_DAY` |
+
+Permits are **taken before anything is asked and never queued**: past a limit a
+call answers `busy` at once. A page handed back from a list the server holds
+runs nothing, takes no permit and is not counted.
+
+### Lists, jobs and posts
+
+- **A list comes back a page at a time** (`{total, count, offset, items,
+  next_offset}`, without `pfp_url`), and **a page past the first never walks**.
+  The server applies `limit`. **A list is never handed back as more than it
+  is**: `served` says where and when it came from, and a walk cut short answers
+  `complete: false`, its `served` entry `limited` and the failure's code
+  `list_limited` when Instagram said it shows only part of the list.
+- **A list that may be walked is a job** (`tools::Run::Job`), answered inline
+  when it ends within `wait_seconds`, else with its `job_id`. One job per
+  account. A client that declared MCP Tasks gets a task with the job's id
+  (`tasks.rs`), unless the call names `as_account`. People start the same job
+  with `--background`. **`scan` is one too** (`jobs::argv::check` takes it, with
+  both lists as its claim), though a person has no `--background` for it.
+- **A finished job's list is held by the server that handed back a page of it**
+  (`pages.rs`, under the job and the account the call acts as), so the
+  `snob_job` pages after it do not re-read the job file; a server that signs an
+  account out forgets every list it holds.
+- **Jobs** (`automation/jobs/mod.rs`): the supervisor runs this binary
+  (`platform::system::exe::program`), never a path from disk, and checks the
+  stored command line again (`snob-cli`'s `jobs::argv`, handed in as
+  `jobs::Check`). **Stopping is a `stop` file, never a signal.** An account
+  sees only its own jobs.
+- **No media address reaches an agent** (`answer::without_media_addresses` for
+  posts, stories and highlights; `pfp_url` is left out of every account,
+  `answer::LEFT_OUT`).
+  Pictures asked for (`pictures: true`) come back as MCP image content, never a
+  video; `snob_pfp` hands back the profile picture the same way (a picture over
+  `MAX_SMALL_PICTURE` is a `missing` entry), saved into
+  `--downloads-dir` as `<user>-<digest>` (`actions::media::short_digest`) only with
+  `save`, so a changed picture is a new file and the same one is not written
+  again.
+- **Files only into the directory the person named** (`--downloads-dir`, which
+  must exist), under the names every download gets, and **none written over**
+  (`actions::media::save_named`). A push-back ends the run (`actions::media::ends_the_run`).
+  **Stories and highlights are saved by their ids**: `stories -d --json` and
+  `highlights <n> -d --json` (`output::media::Telling`,
+  `actions::media::save_telling`) name a file `<user>-story-<pk>` or
+  `<user>-highlight-<pk>` (`actions::media::stable_stem`), never by a tray position,
+  which moves as stories come and go and would make a name another story's. The
+  command line's own `-d` keeps `<user>-<number>`. A highlight is one number a
+  call: a whole tray is not a document of items.
+- A post is told apart by `pk` and `code`; `until` stops a grid at the first
+  page holding a post the reader has (`actions::posts::reached`, never a pinned one).
+  Comments, replies and changes come back bounded, with what was left out
+  counted.
+
+### Accounts and hints
+
+- A server acts as `--account` or `SNOB_ACCOUNT`, else the active account; **a
+  call that names none acts as whichever is active when it runs**.
+- `--any-account` (refused beside `--account` and `SNOB_ACCOUNT`) offers
+  `snob_accounts` and `as_account` on every other tool but `snob_logout`,
+  passed as `acting_as` to the engine (and `--account` to any background job).
+  Budget, cooldown, `spend.lock`, `mcp_acts` and jobs stay per
+  account; a yes is bound to its account; the server's limits stay the server's.
+- `snob_logout` always names the account; `logout --only` refuses
+  (`not_this_account`) unless the run resolved it.
+- **Signing in is the person's**: a failure for want of a session carries
+  `answer::SIGN_IN`, and every hint meant for a person at a terminal is replaced
+  by one for the agent (`answer::agent_hint`).
+
+### Over HTTP
+
+`snob mcp --listen` (`snob-mcp`, `http.rs`):
+
+- **Loopback only** (else exit 2); TLS is the tunnel's job; `--public-url`
+  (https) adds the tunnel's host. **On Unix, `--listen socket`** serves on
+  `mcp.sock`, `0600`, this user or root only; refused on Windows.
+- **The key is mandatory** (none: exit 1), checked before the body is read.
+- **The server does not prove itself to its clients**: whoever binds the port
+  while snob is not listening is handed the key. `--listen` on a port is for a
+  machine where nobody else runs code; `socket` closes that gap.
+- **`Host` and `Origin` checks guard browsers only**; against any other caller
+  the key is the only control.
+- **The tunnel's provider sees the key and every answer in plain text.** Startup
+  and the README say so.
+
+| Limit | Value |
+|---|---|
+| Path | `/mcp` only |
+| Body | 256 KiB within 30 s |
+| Sessions | 8 (the idlest without a call closes for a new one); 30 min idle |
+| Connections | 32, counted against those that have shown the key |
+| First request; headers and idle | 2 s; 10 s, 16 KiB buffer |
+
+- `snob mcp config <client> --remote <url>` prints the address and how to send
+  the key from `SNOB_MCP_TOKEN`, never a command or the key.
+- Ctrl+C stops every child and **waits for their answers to be written**
+  before exiting 130.
+
+### Upgrades
+
+`snob mcp config` prints a path that outlives an upgrade (`config::stable_exe`).
+**A server whose binary changed refuses every call (`upgraded`)**; the client
+restarts it. Codex's snippet carries `tool_timeout_sec` from
+`snob_mcp::longest_call`.

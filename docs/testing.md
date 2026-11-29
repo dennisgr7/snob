@@ -1,0 +1,205 @@
+# Testing
+
+Which tests to run while working, before a commit and before a pull request, what CI
+runs, and the rules every test keeps.
+
+> First draft, 2026-11-29: the sections below `Moved from the old AGENTS.md` were moved
+> here whole and not yet rewritten. Where one of them and the code differ, the code is right.
+
+## The flows
+
+`cargo xtask <flow>` (`xtask/`, std-only) is the one way in; `cargo xtask` alone prints the
+help, which is the description of record, with measured times. Each flow prints the
+commands it runs and stops at the first that fails; `--print` runs nothing.
+
+| When | Flow | What it runs |
+|---|---|---|
+| While working on a part | `cargo xtask test <part>...` | That part's tests: `guards`, `core`, `ig`, `engine`, `mcp`, `cli`, `desktop`, `browser`, `all` |
+| Before each commit | `cargo xtask affected` | The tests the files changed since the merge base can reach, the source-reading guards, snob-ig's doc tests when snob-ig or snob-core changed, and the app's tests when the app or what it links changed |
+| Before handing over a change a person would see | `cargo xtask verify [cli\|mcp\|browser\|app]` | The real binary against the fake Instagram |
+| Before a pull request | `cargo xtask ci [--no-desktop]` | Every line CI runs on this system, in CI's order |
+| For a change Linux may take differently | `cargo xtask docker [cli\|desktop]` | The Linux job in a container |
+
+- Arguments after `--` reach nextest; a filterset given there narrows the flow's own
+  (`(<flow>) & (<yours>)`), never widens it.
+- **No flow opens a window on the desktop.** The one test binary that starts a headful
+  browser, `browser_pipe` (snob-engine), is left out of every flow unless
+  `--open-browser-window` is given; the Linux container runs it on a virtual display.
+  Run by hand, nextest takes `-E 'not binary(browser_pipe)'`. The app's harness hides its
+  windows on Windows and runs under `xvfb-run` on Linux.
+- It works from anywhere in the repository except below `apps/desktop` and in `fuzz/`.
+- Not yet run end to end: `cargo xtask docker` after the last changes to `tools/ci/`
+  (two nextest halves, volume ownership, the seccomp profile).
+
+## The guards
+
+Source-reading tests in `crates/snob-core/tests/` hold the rules that span files; a guard
+changes only when the architecture legitimately changes, in the same commit, saying so.
+
+| Guard | Holds |
+|---|---|
+| `layers.rs` | which crate may depend on which, and which part of the engine may name which |
+| `fronts.rs` | what a front may still name of the engine's insides: a count per file and name, an upper bound that only goes down |
+| `documents.rs` | every document of `snob_core::doc` is pinned by a snapshot and offered as its use case says |
+| `reasons.rs` | every failure reason is one of `snob_core::doc::error::Reason` |
+| `process_state.rs` | every process-wide static, each with its owner and why |
+| `no_seen.rs`, `persons_pace.rs` | nothing marks anything as seen; the person's pace is paid only where it may be |
+| `keyring.rs`, `sandbox.rs` | no test touches the real keyring; no test seam outside the `testing` feature |
+| `language.rs`, `nextest.rs` | US English in every source and doc; the nextest configuration |
+| `crates/snob-cli/tests/parity/` | the command line and the MCP server answer the same document for the same action |
+
+---
+
+Moved from the old AGENTS.md:
+
+## Build, lint, test: what CI runs
+
+Toolchain pinned in `rust-toolchain.toml` (`1.100.0`); bump it together with
+`tools/ci/Dockerfile`. `rust-version = "1.95"` is the floor for `cargo install
+--git`. Everything that resolves dependencies takes `--locked`.
+
+`.github/workflows/ci.yml` (pushes to `main` and `dev`, every pull request):
+
+```bash
+# lint (ubuntu-latest)
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warnings
+cargo test --doc -p snob-ig --locked   # its compile-fail tests; nextest runs no doc test
+bash packaging/render.sh <version> SHA256SUMS   # then git diff --exit-code on Formula, bucket, packaging/winget
+
+# test: ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest
+# Windows and macOS (Linux never compiles their cfg code):
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked
+SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --all-features --locked
+# Linux, against musl, in a session bus with gnome-keyring unlocked, and the
+# archive's ffmpeg installed (Windows and macOS install none yet):
+SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
+  set -euo pipefail
+  echo "" | gnome-keyring-daemon --unlock --components=secrets
+  cargo nextest run --profile ci --workspace --locked --target "$(uname -m)-unknown-linux-musl"
+  cargo nextest run --profile ci --workspace --all-features --locked --target "$(uname -m)-unknown-linux-musl"'
+```
+
+- The render check is skipped while the version is unreleased; **never
+  hand-edit `Formula/`, `bucket/` or `packaging/winget/`**.
+- Job **build** (pushes only): `cargo build --release --locked --target
+  <triple> -p snob-cli` for the five targets, `--version`, a static check of the
+  musl binaries, and the `.deb` with `cargo-deb@3.8.0`.
+- `supply-chain.yml` (pushes, pull requests, Mondays): `cargo deny check
+  advisories sources licenses`, never a bare `cargo deny check` (`bans` is off
+  on purpose). Every `ignore` in `deny.toml` says why and when it goes.
+- `weekly.yml` (Mondays, manual): `feature-powerset` (`cargo hack check
+  --workspace --feature-powerset --no-dev-deps` on Linux and Windows, without
+  `--locked`, which refuses the lockfile `--no-dev-deps` prunes),
+  `fuzz` (`cargo-fuzz` in `fuzz/` on Linux under pinned nightly), `mutants`
+  (`cargo-mutants` with `nextest` on `snob-core` and `snob-ig`, report-only), and
+  `coverage` (`cargo-llvm-cov` with `nextest` over `--workspace --all-features
+  --locked` on Windows).
+- Locally on Windows the lines above run as written; they skip `cfg(unix)`
+  code. `bash tools/ci/run.sh` runs the Linux job in Docker; `tools/ci/ci.sh`
+  stays in step with `ci.yml`.
+- The test lines need `cargo-nextest` (`cargo install --locked
+  cargo-nextest@0.9.150`, the version CI pins). Of each pair, the first runs
+  snob as it ships and the second adds the `testing` seam and the binary-level
+  tests. `cargo xtask affected -- --profile agent` is the quick local loop, and the
+  full default profile runs before a pull request (CI keeps running everything).
+- **Never export `RUSTFLAGS`**: it replaces `.cargo/config.toml` instead of
+  merging, silently dropping `+crt-static` and `/Brepro` on Windows. Add a flag
+  to a table there, or to a second config file as `release.yml` does.
+
+## Tests
+
+- Unit tests in `#[cfg(test)] mod tests` at the bottom of the file; integration
+  tests in `crates/<crate>/tests/`, fixtures in `tests/common/`. **A test name
+  is a sentence stating the property**
+  (`only_a_walk_against_a_test_server_skips_the_waits`).
+- **No test reaches Instagram; never walk a real account's lists without the
+  limiter.** HTTP is mocked with `wiremock` or served by the fake Instagram in
+  `testing/fake-ig` (`world.rs`). `IgClient::is_live` decides by address:
+  waits are off against a local server and on against instagram.com, and no
+  caller can choose otherwise.
+- **No test touches the real keyring** (service `snob-ig`): every
+  `SecretStore::new(` in test code has `.with_service(` in the same statement
+  (`crates/snob-core/tests/keyring.rs` reads the source). Binary-level tests use
+  `--sandbox-root`: the file backend, a keyring namespace of its own, and every
+  file the run touches under one directory.
+- **The `testing` feature** (`snob-cli/testing` -> `snob-engine/testing` ->
+  `snob-ig/testing`) is the
+  only seam that points snob elsewhere (`--sandbox-root`, `--ig-base-url`,
+  `--through-the-browser`, `point_every_client_at`, `SANDBOX_BASE`,
+  `with_page`, and `snob_engine::sandbox`, which confines whichever program
+  runs the engine to one directory). A release binary has none of it:
+  `crates/snob-core/tests/sandbox.rs` fails when a seam name appears without
+  `#[cfg(feature = "testing")]` directly above it. `--workspace` alone runs no
+  binary-level test; never narrow the CI line with `--test`, which skips the
+  bin's own unit tests.
+- **A test that starts a job stops it and waits for its lock before its
+  `TempDir` drops**, a panic included.
+- **Browser tests** skip when no browser starts, fail under
+  `SNOB_TEST_REQUIRE_BROWSER=1`, and never run as root. Under nextest each
+  test is a process of its own, so they run in parallel (measured on 16 and 4
+  cores) and the `ci` profile retries them; `.config/nextest.toml` serializes
+  the `keyring` group. Under `cargo test`, give them `--test-threads=1`.
+- **Real-ffmpeg tests** (`crates/snob-engine/tests/ffmpeg_play.rs`, a reel
+  played from clips made at test time) skip when no ffmpeg is found and fail
+  under `SNOB_TEST_REQUIRE_FFMPEG=1`, which CI sets on the runners it installs
+  one on (Linux, and `tools/ci/`); on Windows and macOS they skip on purpose
+  until a pinned build is installed there. Every other ffmpeg test uses
+  `common::fake_ffmpeg`.
+- **A test listens on loopback only**: Windows Firewall asks about any
+  program listening elsewhere, and a test binary is a new program every
+  build. The one test that must hold a wildcard (`snob-mcp`'s `http.rs`)
+  runs on CI or with `SNOB_TEST_WILDCARD=1`.
+- **Source-reading guards** in `crates/snob-core/tests/`: `no_seen.rs` (with
+  its `OPENINGS`, each spelled once in its one file and used, and the story
+  seen and every other spelling none will ever let out, `NEVER_OPENED`),
+  `keyring.rs`, `sandbox.rs`, `nextest.rs`, `persons_pace.rs`
+  (the person's pace, `Pacer::clear_for_the_person`, paid in `ask_page`'s
+  arms of the section's asks, the play report and the like alone, and
+  before each file of a reel in `reels/fetch.rs` and `reels/save.rs`; a
+  reel's like on no path to the write bucket), `layers.rs` (which crate may
+  depend on which, from the manifests, that fronts depend only on `snob-engine`
+  and `snob-core` and never name `snob-store`, `snob-ig`, `rusqlite`,
+  `keyring-core` (`FORBIDDEN_IN_FRONTS`) or `reqwest` in builds
+  (`FORBIDDEN_IN_FRONT_BUILDS`), which part of the engine may name
+  which, from its sources, that nothing outside `reels/` and `browser/`
+  names the feed or the play report, and that `apps/desktop/src` names no
+  crossing or filter of its own), and `language.rs`, which scans
+  `rs sql md toml yml yaml sh ps1 rb json` (this file too) for Spanish (escape
+  `i18n-allow`), British spelling (`spelling-allow`), runs of spaces in a
+  sentence in `.rs` (`layout-allow`), and a `snob ...` command to type back
+  containing an at sign (no escape). `.agents/` and `pnpm-lock.yaml` are
+  skipped. `no_seen.rs` has one escape: a test that a seen call is refused
+  may build its spelling from pieces, said so beside it, in test code only.
+- **Property tests** (`proptest`, in each parser's `mod tests`): a parser fed
+  by a person, a browser or Instagram is checked never to panic on any input
+  (the release profile aborts), with the rules its documentation states. A new
+  parser of outside input gets one.
+- **Contract snapshots** (`insta`, `.snap` files in `snapshots/` beside the
+  test): one fully populated value of each main JSON shape a person, a
+  script, an agent or a webhook reads: an account, a post, its comments,
+  replies and likers, a grid, stories, a profile, `status`, the webhook's
+  payload, an MCP list page, the error object, the stored scans (`scans`)
+  and a like (`a_like_serializes_to_the_contract_shape`).
+  Not pinned yet: `snapshots`,
+  `changes`, `account list`, `watch status`, `watch automations` (its runs'
+  `found`, `automations::said`), `highlights`, `update`, the
+  monitor's printed report (`PRINTED_SCHEMA`) and `status`'s `update` key. A changed `.snap` is a
+  contract change ("Output contract"): regenerate with `INSTA_UPDATE=always`
+  only on purpose, and read its diff. CI fails on a mismatch.
+- **Weekly deep checks** (`.github/workflows/weekly.yml`): `fuzz/` holds the
+  standalone `cargo-fuzz` workspace for outside-input parsers, built without
+  `testing` under a pinned nightly (`cargo +nightly-2026-11-01 fuzz run
+  <target>` on Linux/macOS); `cargo mutants --test-tool=nextest -p snob-core
+  -p snob-ig` measures suite sensitivity in the pure crates (report-only, so
+  surviving equivalents do not fail CI); `cargo llvm-cov nextest --workspace
+  --all-features --locked` measures coverage locally or exports LCOV.
+- Migrations: the `validate()` tests run the whole chain of both databases.
+- Hand-run: `cargo test -p snob-cli --features testing --test headless
+  serve_the_fake_world -- --ignored --nocapture` serves the fake Instagram for
+  `SNOB_TEST_SERVE_SECS` (`serve_the_website_world` is what
+  `web/video/record.sh` records); `cargo test -p snob-fake-ig --test drift --
+  --ignored --nocapture` compares `World` answers against `SNOB_CAPTURES` (or
+  `tools/capture/out`); `tools/parity/tui.sh` diffs two builds' views in tmux.
