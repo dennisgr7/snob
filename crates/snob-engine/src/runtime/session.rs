@@ -121,11 +121,14 @@ pub async fn check(
                     session.mark_validated();
                     // The one place the name is written back: a failure
                     // said nowhere would cost every later run the lookup.
+                    // Its error is logged, not said: it may name the
+                    // session's file, and an agent is handed what is said.
                     if let Err(e) = store.save_in(kept_in, &session) {
-                        front.notices.warn(&format!(
+                        tracing::warn!(error = %e, "the session could not be written back");
+                        front.notices.warn(
                             "the session could not be updated, so the account name will be \
-                             looked up again next time: {e}"
-                        ));
+                             looked up again next time",
+                        );
                     }
                 }
                 Err(e) => {
