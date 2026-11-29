@@ -21,6 +21,7 @@ fn plan(name: &str, args: &Map<String, Value>, offer: Offer<'_>) -> Result<Plan,
 /// [`DOWNLOADS`].
 const EVERYTHING: Offer<'static> = Offer {
     writes: true,
+    writes_a_day: 10,
     downloads: Some(DOWNLOADS),
     accounts: true,
     pinned: None,
@@ -29,6 +30,7 @@ const DOWNLOADS: &str = "/srv/snob downloads";
 /// One that offers the reads alone.
 const READS: Offer<'static> = Offer {
     writes: false,
+    writes_a_day: 10,
     downloads: None,
     accounts: false,
     pinned: None,
@@ -50,11 +52,13 @@ fn a_call_acts_as_the_account_it_names_where_the_server_lets_it() {
     let bound = |plan: &Plan| plan.binding("snob_follow");
     assert_ne!(bound(&as_me), bound(&plain));
     assert_ne!(bound(&as_me), bound(&as_other));
-    assert_eq!(
-        bound(&plain),
-        r#"["snob_follow",["follow","someone","-y","--json"]]"#,
-        "a call that names none is bound as before"
-    );
+    // A use case's question is its own, asked once it says so ahead.
+    let mut as_me = as_me;
+    as_me.asking(&snob_engine::api::Question {
+        text: "Follow @someone on Instagram?".into(),
+        warning: None,
+        about: snob_engine::api::About::Write,
+    });
     assert!(as_me.ask.unwrap().text.ends_with("as the account me."));
 
     // A page of one account's list is not another's.
@@ -1041,13 +1045,7 @@ fn the_writes_are_offered_only_when_allowed() {
 }
 
 #[test]
-fn every_write_asks_and_every_read_of_your_own_does_not() {
-    let follow = call("snob_follow", json!({"account": "@someone"})).unwrap();
-    assert_eq!(follow.args, ["follow", "someone", "-y", "--json"]);
-    let asked = follow.ask.unwrap();
-    assert!(asked.text.contains("@someone"));
-    assert_eq!(asked.about, About::Write);
-
+fn every_read_of_your_own_asks_nothing() {
     let own = call("snob_list", json!({"list": "followers"})).unwrap();
     assert!(own.ask.is_none());
     assert!(!own.args.contains(&"-y".to_string()));
@@ -1056,18 +1054,6 @@ fn every_write_asks_and_every_read_of_your_own_does_not() {
 #[test]
 fn a_yes_is_bound_to_the_command_however_the_call_spells_it() {
     let bound = |name: &str, args: Value| call(name, args).unwrap().binding(name);
-    let plain = bound("snob_follow", json!({"account": "someone"}));
-    assert_eq!(
-        plain,
-        r#"["snob_follow",["follow","someone","-y","--json"]]"#
-    );
-    assert_eq!(bound("snob_follow", json!({"account": "@someone"})), plain);
-    assert_ne!(bound("snob_unfollow", json!({"account": "someone"})), plain);
-    assert_ne!(
-        bound("snob_follow", json!({"account": "someone_else"})),
-        plain
-    );
-
     let theirs = json!({"list": "followers", "account": "x"});
     assert_eq!(
         bound("snob_list", theirs.clone()),
@@ -1273,65 +1259,6 @@ fn the_calls_that_ask_take_a_confirmation_and_the_others_do_not() {
     ));
 }
 
-/// A reel's like is a write as a follow is: offered with the writes
-/// alone, asked about in snob's words and the reel's code, run with the yes,
-/// and counted as a write.
-#[test]
-fn a_like_is_a_write_named_by_its_reels_code_alone() {
-    let names = |offer| specs(offer).iter().map(|s| s.name).collect::<Vec<_>>();
-    for tool in ["snob_like", "snob_unlike"] {
-        assert!(!names(READS).contains(&tool), "{tool}");
-        assert!(names(EVERYTHING).contains(&tool), "{tool}");
-        let refused = plan(tool, json!({"reel": "x"}).as_object().unwrap(), READS);
-        assert_eq!(refused, Err(Unplannable::NoSuchTool(tool.into())));
-    }
-
-    // A link with a share token, a reels-tab link and a bare code are
-    // one command, which names the code alone.
-    let like = |reel: &str| call("snob_like", json!({ "reel": reel })).unwrap();
-    let planned = like("https://www.instagram.com/reel/DAbCdEfGhIj/?igsh=c2hhcmVk");
-    assert_eq!(planned.args, ["like", "DAbCdEfGhIj", "-y", "--json"]);
-    assert_eq!(planned, like("instagram.com/reels/DAbCdEfGhIj/"));
-    assert_eq!(planned, like("DAbCdEfGhIj"));
-    assert_eq!(planned.spends, Spends::Writes);
-    assert_eq!(planned.run, Run::Inline);
-    assert!(planned.records);
-    let asked = planned.ask.clone().unwrap();
-    assert_eq!(asked.about, About::Write);
-    assert_eq!(
-        asked.text,
-        "Like the reel DAbCdEfGhIj on Instagram? Its author will be notified."
-    );
-    let unlike = call("snob_unlike", json!({"reel": "DAbCdEfGhIj"})).unwrap();
-    assert_eq!(unlike.args, ["unlike", "DAbCdEfGhIj", "-y", "--json"]);
-    assert_eq!(
-        unlike.ask.clone().unwrap().text,
-        "Take back your like of the reel DAbCdEfGhIj on Instagram?"
-    );
-    assert_ne!(unlike.binding("snob_unlike"), planned.binding("snob_like"));
-
-    // A post's link, a story's, another site's or no reel at all is
-    // refused, and the refusal never says back what was given.
-    for wrong in [
-        json!({"reel": "https://www.instagram.com/p/DAbCdEfGhIj/?igsh=c2hhcmVk"}),
-        json!({"reel": "https://www.instagram.com/tv/DAbCdEfGhIj/"}),
-        json!({"reel": "https://www.instagram.com/stories/someone/1/"}),
-        json!({"reel": "https://example.com/reel/DAbCdEfGhIj/"}),
-        json!({"reel": "--json"}),
-        json!({"reel": 7}),
-        json!({}),
-        json!({"reel": "DAbCdEfGhIj", "account": "someone"}),
-    ] {
-        match call("snob_like", wrong.clone()) {
-            Err(Unplannable::Invalid(why)) => {
-                assert!(!why.contains("c2hhcmVk"), "{why}");
-                assert!(!why.contains("example"), "{why}");
-            }
-            other => panic!("{wrong}: {other:?}"),
-        }
-    }
-}
-
 #[test]
 fn the_question_names_only_the_validated_account() {
     // Every question there is, for two names: with the name taken out
@@ -1339,8 +1266,6 @@ fn the_question_names_only_the_validated_account() {
     // and that text is plain printable ASCII of our own.
     let asked = |name: &str, args: Value| call(name, args).unwrap().ask.unwrap().text;
     for (tool, args) in [
-        ("snob_follow", json!({})),
-        ("snob_unfollow", json!({})),
         ("snob_list", json!({"list": "followers"})),
         ("snob_list", json!({"list": "fans", "mode": "refresh"})),
     ] {

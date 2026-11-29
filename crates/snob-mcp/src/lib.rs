@@ -325,6 +325,7 @@ impl Server {
     fn offer(&self) -> tools::Offer<'_> {
         tools::Offer {
             writes: self.writes,
+            writes_a_day: self.writes_a_day,
             downloads: self.downloads.as_deref(),
             accounts: self.any_account,
             pinned: self.pinned.as_deref(),
@@ -822,6 +823,7 @@ impl ServerHandler for Server {
                 let pinned_owned = self.pinned.clone();
                 let downloads_owned = self.downloads.clone();
                 let writes = self.writes;
+                let writes_a_day = self.writes_a_day;
                 let any_account = self.any_account;
                 let max_wait = self.waits.call;
                 let sends = plan.spends != tools::Spends::Nothing;
@@ -842,6 +844,7 @@ impl ServerHandler for Server {
                         let _still_running = still_running;
                         let offer = tools::Offer {
                             writes,
+                            writes_a_day,
                             downloads: downloads_owned.as_deref(),
                             accounts: any_account,
                             pinned: pinned_owned.as_deref(),
