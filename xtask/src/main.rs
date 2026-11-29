@@ -59,7 +59,7 @@ adds about 5 minutes in the workspace and 6 for the app.
       builds both changed. A change to the app alone runs the guards and
       the app (30 s and 96 s). Everything changed is `test all`.
 
-  verify [cli|mcp|browser|app]...                           2.5 to 40 min
+  verify [cli|mcp|browser|app]...                             2.5 to 40 min
       Before handing over a change a person would see: the real binary
       against the fake Instagram. cli and mcp drive `snob` and `snob mcp`
       without a browser (2.5 min the two, 4 min), browser through a
@@ -146,6 +146,19 @@ mod tests {
         for line in HELP.lines() {
             assert!(line.chars().count() <= 80, "{line}");
         }
+    }
+
+    #[test]
+    fn every_flows_time_ends_in_one_column() {
+        let ends: Vec<(usize, &str)> = HELP
+            .lines()
+            .filter(|line| {
+                line.starts_with("  ") && !line.starts_with("   ") && line.ends_with(" min")
+            })
+            .map(|line| (line.chars().count(), line))
+            .collect();
+        assert_eq!(ends.len(), 5, "{ends:?}");
+        assert!(ends.iter().all(|(end, _)| *end == ends[0].0), "{ends:?}");
     }
 
     #[test]
