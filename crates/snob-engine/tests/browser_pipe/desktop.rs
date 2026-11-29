@@ -1,24 +1,10 @@
 //! A desktop of a test's own, which nobody sees, for the login window this
-//! binary starts. **Windows only.**
-//!
-//! Every window is on a desktop, and the person sees one, theirs: a window on
-//! another is never on their screen, never the foreground of theirs and has no
-//! button on their taskbar. A process started with `STARTUPINFO.lpDesktop`
-//! naming a desktop makes its windows there, and so does every process it
-//! starts naming none: the browser `cdp::launch` starts, and its helpers. So a
-//! test runs its body in a copy of this binary started on a desktop made for
-//! it, in a job that holds every process the copy starts however far down, and
-//! is never switched to.
-//!
-//! **Two watches prove it** while the copy runs, each hearing every window
-//! shown and every change of the foreground (`SetWinEventHook`) and looking at
-//! every window ten times a second besides, as the app's harness does
-//! (`apps/desktop/examples/harness/watch.rs`): one on the person's desktop,
-//! which fails the test on any window of the job shown there or brought to
-//! its front; one on the test's own, which must hear the window a test that
-//! shows one shows, which proves the watching hears. What neither can tell is
-//! a window shown and destroyed between two looks whose thread has ended too
-//! before the event is read.
+//! binary starts (Windows only): the test's body runs in a copy of this binary
+//! started there (`lpDesktop`), in a job, and what the copy starts makes its
+//! windows there too. Two watches, as the app's harness has
+//! (`apps/desktop/examples/harness/watch.rs`), fail the test on anything of
+//! the job shown on the person's desktop, and prove they hear by hearing it on
+//! the test's own.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -59,9 +45,10 @@ use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, Unho
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, CreateWindowExW, DestroyWindow, DispatchMessageW, EVENT_OBJECT_SHOW,
     EVENT_SYSTEM_FOREGROUND, EnumWindows, GA_ROOT, GetAncestor, GetClassNameW, GetForegroundWindow,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, MSG, OBJID_WINDOW,
-    PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, ShowWindow, WINEVENT_OUTOFCONTEXT,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, MSG,
+    MsgWaitForMultipleObjects, OBJID_WINDOW, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+    SW_SHOWNOACTIVATE, ShowWindow, WINEVENT_OUTOFCONTEXT, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 
 use super::Shows;
@@ -109,9 +96,19 @@ pub fn is_the_copy() -> bool {
 /// which would mean the watching heard nothing; or when it shows one on its
 /// own it should not have, a headless browser's.
 pub fn run(test: &str, shows: Shows) {
+    watched(test, shows, false);
+}
+
+/// [`run`], with the test's own desktop watched as though it were the
+/// person's: what a test shows there fails it as shown to the person would.
+pub fn run_taking_its_own_for_the_persons(test: &str, shows: Shows) {
+    watched(test, shows, true);
+}
+
+fn watched(test: &str, shows: Shows, its_own_is_the_persons: bool) {
     let desktop = Desktop::made();
     let job = Job::made();
-    let persons = Watch::start(None, &job);
+    let persons = Watch::start(its_own_is_the_persons.then_some(&desktop), &job);
     let its_own = Watch::start(Some(&desktop), &job);
 
     let output = tempfile::tempdir().expect("a temporary directory");
@@ -136,8 +133,14 @@ pub fn run(test: &str, shows: Shows) {
         on_the_persons.said.join("; ")
     );
     assert_eq!(ended, Ok(0), "the copy of {test} failed");
+    // With `--exact`, one passed is the test of that name; what it says may
+    // fall between its name and its `ok`.
+    let ran = format!("test {test} ... ");
     assert!(
-        said.contains(&format!("test {test} ... ok")) && said.contains("test result: ok. 1 passed"),
+        said.lines().any(|line| line.starts_with(&ran))
+            && said
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed;")),
         "the copy ran no test called {test}, or more than it"
     );
     match shows {
@@ -489,10 +492,13 @@ impl Watch {
     }
 }
 
+/// What a hook heard: whether it was the foreground, the window, and, when
+/// its process is in the job, the process's name and the window described.
+type Heard = (bool, isize, Option<(String, String)>);
+
 thread_local! {
-    /// What this thread's hooks heard and have not been read: whether it was
-    /// the foreground, the window and its process.
-    static HEARD: RefCell<Vec<(bool, isize, u32)>> = const { RefCell::new(Vec::new()) };
+    /// What this thread's hooks heard and have not been read.
+    static HEARD: RefCell<Vec<Heard>> = const { RefCell::new(Vec::new()) };
     /// The job this thread watches for.
     static JOB: Cell<isize> = const { Cell::new(0) };
 }
@@ -555,9 +561,11 @@ fn watch(
             // SAFETY: a message the call above filled.
             unsafe { DispatchMessageW(&message) };
         }
-        for (foreground, window, pid) in HEARD.take() {
+        for (foreground, window, of_the_job) in HEARD.take() {
             seen.heard += 1;
-            seen.add(foreground, window, pid);
+            if let Some((name, about)) = of_the_job {
+                seen.note(foreground, window, &name, || about);
+            }
         }
         if stopping || looked.is_none_or(|at| at.elapsed() >= EVERY) {
             looked = Some(Instant::now());
@@ -575,7 +583,11 @@ fn watch(
         if stopping {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        // Woken by anything heard, so the hooks ask after a window's process
+        // while it is still there.
+        //
+        // SAFETY: no handle to wait on; it returns on a message or after 10 ms.
+        unsafe { MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 10, QS_ALLINPUT) };
     }
     unhook(hooks);
     seen
@@ -607,11 +619,20 @@ impl Seen {
     }
 
     fn add(&mut self, foreground: bool, window: isize, pid: u32) {
-        let Some(name) = in_the_job(pid) else {
-            return;
-        };
+        if let Some(name) = in_the_job(pid) {
+            self.note(foreground, window, &name, || described(window));
+        }
+    }
+
+    fn note(
+        &mut self,
+        foreground: bool,
+        window: isize,
+        name: &str,
+        about: impl FnOnce() -> String,
+    ) {
         if self.told.insert((foreground, window)) {
-            let about = described(window);
+            let about = about();
             self.said.push(if foreground {
                 format!("{name} took the foreground with {about}")
             } else {
@@ -621,8 +642,11 @@ impl Seen {
     }
 }
 
-/// What the system says was shown or brought to the front: its process
-/// read at once, by the window or else by the thread that made the event.
+/// What the system says was shown or brought to the front: its process, and
+/// whether that is in the job, read at once, by the window or else by the
+/// thread that made the event. Only a window whose thread and process have
+/// both ended before the event is read (the watch wakes for it at once), the
+/// process held open by nothing, goes untold.
 unsafe extern "system" fn heard(
     _: HWINEVENTHOOK,
     event: u32,
@@ -651,7 +675,10 @@ unsafe extern "system" fn heard(
         0 => pid_of_thread(thread),
         pid => pid,
     };
-    HEARD.with_borrow_mut(|heard| heard.push((event == EVENT_SYSTEM_FOREGROUND, window, pid)));
+    let of_the_job = in_the_job(pid).map(|name| (name, described(window)));
+    HEARD.with_borrow_mut(|heard| {
+        heard.push((event == EVENT_SYSTEM_FOREGROUND, window, of_the_job));
+    });
 }
 
 /// The name of process `pid` when it is in this thread's job.

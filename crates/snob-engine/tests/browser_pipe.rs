@@ -70,6 +70,31 @@ fn a_window_shown_on_a_tests_own_desktop_is_not_on_the_persons() {
     );
 }
 
+/// And the watch on the person's desktop fails a test on what it sees there:
+/// pointed at the test's own, it fails the window shown on it.
+#[cfg(windows)]
+#[test]
+fn a_window_on_the_desktop_watched_as_the_persons_fails_the_test() {
+    const NAME: &str = "a_window_on_the_desktop_watched_as_the_persons_fails_the_test";
+    if desktop::is_the_copy() {
+        return desktop::show_a_window_for_a_moment();
+    }
+    let failed = std::panic::catch_unwind(|| {
+        desktop::run_taking_its_own_for_the_persons(NAME, Shows::AWindow);
+    });
+    let why = failed.expect_err("a window on the person's desktop fails the test");
+    let why = why
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| why.downcast_ref::<&str>().map(|why| why.to_string()))
+        .unwrap_or_default();
+    assert!(
+        why.starts_with("the test put this on the person's desktop: ")
+            && why.contains("snob test: where the windows go"),
+        "{why}"
+    );
+}
+
 /// Says why a test that needs a browser does not run, or fails it where one
 /// is required.
 fn skip(why: &str) {
