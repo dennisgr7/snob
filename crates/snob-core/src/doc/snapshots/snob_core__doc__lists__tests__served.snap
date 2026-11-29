@@ -1,0 +1,13 @@
+---
+source: crates/snob-core/src/doc/lists.rs
+expression: "serde_json::to_string_pretty(&in_a_cooldown().to_json()).unwrap()"
+---
+{
+  "cooldown_until": 1773590400,
+  "from": "stored_in_cooldown",
+  "limited": true,
+  "list": "following",
+  "own_changes": 2,
+  "reason": "truncated",
+  "taken_at": 1773583200
+}
