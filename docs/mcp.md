@@ -37,10 +37,11 @@ not overridden).
 - Each tool's `title` and annotations (`tools::Spec`): only what changes nothing
   is read-only, and every write is destructive.
 - **A tool on a use case declares the shape of its answers** (`outputSchema`):
-  `snob_whoami`, `snob_status`, `snob_accounts`, `snob_account_use`, `snob_profile`,
-  `snob_post_likers`, `snob_follow`, `snob_unfollow`, `snob_like`, `snob_unlike`. The
-  document says its shape (`snob_core::doc::schema::Described`), the tool's file names
-  its document (`tools::cases::Listed`), and
+  `snob_whoami`, `snob_status`, `snob_accounts`, `snob_account_use`, `snob_logout`,
+  `snob_logout_all`, `snob_purge`, `snob_profile`, `snob_post_likers`, `snob_follow`,
+  `snob_unfollow`, `snob_like`, `snob_unlike`. The document says its shape
+  (`snob_core::doc::schema::Described`), the tool's file names its document
+  (`tools::cases::Listed`), and
   `answer::document::schema` makes it the answer as an agent gets it: no
   `pfp_url` and no key an agent never gets, any string possibly `null`, `exit`,
   `hint` and `warnings` beside it, or a failure, a refusal or the question asked in
@@ -239,8 +240,15 @@ runs nothing, takes no permit and is not counted.
   passed as `acting_as` to the engine (and `--account` to any background job).
   Budget, cooldown, `spend.lock`, `mcp_acts` and jobs stay per
   account; a yes is bound to its account; the server's limits stay the server's.
-- `snob_logout` always names the account; `logout --only` refuses
-  (`not_this_account`) unless the run resolved it.
+- `snob_logout` always names the account, and the engine refuses one that is not
+  the account the call acts as (`not_this_account`) or is nobody's
+  (`no_such_account`): `api::accounts::SignOut`, `Leaving::who`.
+- **`snob_logout_all` and `snob_purge` act as the account the server resolves**, as
+  every tool does, since a yes is bound to an account's pk: with none to resolve (no
+  list of accounts, or several and none active) they are refused, with nothing
+  removed, where the command line's `logout --all` and `purge` act as no account
+  (`Who::Nobody`). With no list of accounts and nothing stored, a purge is still
+  answered at once: there is nothing to ask about.
 - **Signing in is the person's**: a failure for want of a session carries
   `answer::SIGN_IN`, and every hint meant for a person at a terminal is replaced
   by one for the agent (`answer::agent_hint`).
