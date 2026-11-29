@@ -328,8 +328,11 @@ pictures, one of the window when it failed, and the app's log.
   opens. The nightly job runs `quick` shown once on Windows.
 - `.github/workflows/desktop.yml` runs the lines above on the five runners of
   `ci.yml`, the nightly suites on a timer; `bash tools/ci/run-desktop.sh`
-  runs the Linux ones in Docker under Xvfb, with a browser in the image
-  (`tools/ci/desktop.sh` stays in step with the workflow). The source-reading
+  runs the Linux ones in Docker under Xvfb, with a browser in the image and
+  a window manager (openbox) on the display, without which no window is
+  ever looked at and Reels never plays (`tools/ci/desktop.sh` runs the
+  workflow's lines, and the window manager, which the workflow does not
+  start yet). The source-reading
   guards of `crates/snob-core/tests/` read `apps/desktop` too, from the root.
 
 ### What is verified, and what is not
@@ -339,7 +342,7 @@ pictures, one of the window when it failed, and the app's log.
 | Windows 11 x86-64 | lints, the five suites of a change, the two nightly ones |
 | The hidden window (Windows) | the visual suite hidden matches every picture approved shown, 233 of 246 to the pixel and the rest but for a caret's blink; the watch, which hears every window shown and every change of the foreground, and the foreground read every millisecond through a whole `quick` saw none of the run's |
 | A display scaled past 100% | **not tested**: every run of the harness draws at 100% |
-| Linux x86-64 (glibc) in Docker under Xvfb, on Mesa's CPU Vulkan | lints, and the suites of a change but for the pictures: GPUI does not draw the window to a picture there, and the visual suite says so |
+| Linux x86-64 (glibc) in Docker under Xvfb with openbox, on Mesa's CPU Vulkan | lints, and the suites of a change but for the pictures: GPUI does not draw the window to a picture there, and the visual suite says so |
 | Windows ARM64, Linux ARM64, Wayland, macOS, GitHub's runners | **not yet**: `desktop.yml` has never run |
 | What Windows is set to (contrast theme, animations, transparency, battery saver, text size, network, session end) | read and followed; a change is tested by sending the window its message, not by changing the machine |
 | The same on macOS and Linux | **not asked yet**: the app follows only the theme there |

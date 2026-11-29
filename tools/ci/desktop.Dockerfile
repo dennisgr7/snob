@@ -14,11 +14,17 @@ FROM ${BASE}
 # And a browser: snob signs in as one that is installed, a pasted session
 # ID included, so without one every scenario past the first screen ends on
 # "snob needs Chrome, Edge, Brave or Chromium".
+#
+# And a window manager, as every desktop has: on a bare X server no window
+# is ever focused, so the app is never told it is looked at, and Reels,
+# which plays only while the window is, holds its first frame paused.
+# desktop.sh starts it, and waits for it with `xprop` (x11-utils).
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
         libxcb1-dev libx11-xcb-dev libfontconfig1-dev libfreetype6-dev \
         libasound2-dev libvulkan1 mesa-vulkan-drivers xvfb xauth chromium \
+        openbox x11-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # A target directory of its own: the app is glibc, the command line's job
