@@ -33,6 +33,13 @@ pub fn run(
 ) -> anyhow::Result<ExitCode> {
     let within = super::longest_call(max_wait);
     if let Some(url) = &args.remote {
+        if args.client == McpClient::Agy {
+            clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                format!("--remote: {AGY_IS_LOCAL}\n"),
+            )
+            .exit();
+        }
         return Ok(remote(args.client, url, &globals, within));
     }
     let exe = crate::exe::to_print(
@@ -81,6 +88,19 @@ pub fn run(
 
 /// The variable a client reads the key from, for a remote server.
 pub const TOKEN: &str = "SNOB_MCP_TOKEN";
+
+/// Codex's approval for this server's tools: it asks before each one not
+/// marked read-only (learn.chatgpt.com/docs/extend/mcp, read 2026-11-29),
+/// which are the ones that change something, here or on Instagram.
+const CODEX_APPROVAL: &str = "# Codex asks before each tool that changes something.\n\
+                              default_tools_approval_mode = \"writes\"";
+
+/// Why `agy` takes no `--remote`: Antigravity documents no variable in a
+/// header (antigravity.google/docs/mcp, read 2026-11-29), and snob never
+/// has a key written into a file.
+const AGY_IS_LOCAL: &str = "Antigravity would read a remote server's key only from its own \
+                            file, and snob never has the key written into one: use \"snob mcp \
+                            config agy\" for a server it starts on this machine.";
 
 /// The global flags that describe the server a client starts, and so mean
 /// nothing to one that reaches a server already running.
@@ -276,25 +296,40 @@ fn render(
             "Merge it into claude_desktop_config.json (Settings, Developer, Edit Config) and \
              restart Claude Desktop.",
         ),
-        McpClient::Cursor => (
-            servers("mcpServers", stdio()),
-            "Merge it into ~/.cursor/mcp.json, or .cursor/mcp.json in a project.",
-        ),
-        McpClient::Vscode => {
+        // Cursor's table of fields has `type` for a server it starts, though
+        // its own example leaves it out.
+        McpClient::Cursor => {
             let mut server = stdio();
             server["type"] = json!("stdio");
             (
-                servers("servers", server),
-                "Merge it into .vscode/mcp.json in a workspace, or the user mcp.json \
-                 (\"MCP: Open User Configuration\"). VS Code's key is \"servers\".",
+                servers("mcpServers", server),
+                "Merge it into ~/.cursor/mcp.json, or .cursor/mcp.json in a project.",
             )
         }
+        // Copilot's own files (code.visualstudio.com/docs/agents/reference/
+        // mcp-configuration, read 2026-11-29), not `.vscode/mcp.json`, whose
+        // Local harness is removed in February 2027.
+        McpClient::Vscode => {
+            let mut server = stdio();
+            server["type"] = json!("stdio");
+            server["tools"] = json!(["*"]);
+            (
+                servers("mcpServers", server),
+                "Merge it into .mcp.json at the root of a workspace, or \
+                 ~/.copilot/mcp-config.json for every workspace.",
+            )
+        }
+        McpClient::Agy => (
+            servers("mcpServers", stdio()),
+            "Merge it into ~/.gemini/config/mcp_config.json, or .agents/mcp_config.json in a \
+             workspace, then reload it from /mcp.",
+        ),
         // Codex gives up on a tool call after 60 seconds unless told otherwise
         // (`tool_timeout_sec`), which is less than the person may take to
         // answer a question alone.
         McpClient::Codex => (
             format!(
-                "[mcp_servers.snob]\ncommand = {}\nargs = [{}]\n\
+                "[mcp_servers.snob]\ncommand = {}\nargs = [{}]\n{CODEX_APPROVAL}\n\
                  # A call may wait for your answer, or for the request budget and\n\
                  # a rest; a list that takes longer goes on as a job.\n\
                  tool_timeout_sec = {}",
@@ -358,24 +393,25 @@ fn render_remote(client: McpClient, url: &str, within: Duration) -> (String, &'s
         ),
         McpClient::Vscode => (
             servers(
-                "servers",
+                "mcpServers",
                 json!({
                     "type": "http",
                     "url": url,
-                    "headers": header(format!("${{env:{TOKEN}}}")),
+                    "headers": header(format!("${{{TOKEN}}}")),
+                    "tools": ["*"],
                 }),
             ),
-            "Merge it into .vscode/mcp.json in a workspace, or the user mcp.json (\"MCP: Open \
-             User Configuration\"). VS Code's key is \"servers\", and it fills in \
-             ${env:SNOB_MCP_TOKEN} from its environment; if the server answers 401, check how \
-             its documentation spells a variable in a header.",
+            "Merge it into .mcp.json at the root of a workspace, or ~/.copilot/mcp-config.json \
+             for every workspace. Copilot fills in ${SNOB_MCP_TOKEN} from its environment.",
         ),
+        // Refused in `run`, before anything is printed.
+        McpClient::Agy => (String::new(), AGY_IS_LOCAL),
         // As for a server Codex starts (`render`): the longest call is the
         // one this command line's `--max-wait` describes, which is the
         // server's own only when the same one was given to both.
         McpClient::Codex => (
             format!(
-                "[mcp_servers.snob]\nurl = {}\nbearer_token_env_var = {}\n\
+                "[mcp_servers.snob]\nurl = {}\nbearer_token_env_var = {}\n{CODEX_APPROVAL}\n\
                  # A call may wait for your answer, or for the request budget and\n\
                  # a rest; a list that takes longer goes on as a job.\n\
                  tool_timeout_sec = {}",
@@ -438,11 +474,42 @@ mod tests {
         );
     }
 
+    /// Copilot's own format, in its own files: `mcpServers`, a `type` and
+    /// every tool, never `.vscode/mcp.json` and its `servers`.
     #[test]
-    fn vs_code_is_told_under_its_own_key() {
-        let (snippet, _) = render(McpClient::Vscode, EXE, &args(), within());
+    fn vs_code_is_given_copilots_own_format() {
+        let (snippet, whereto) = render(McpClient::Vscode, EXE, &args(), within());
         let parsed: Value = serde_json::from_str(&snippet).unwrap();
-        assert_eq!(parsed["servers"]["snob"]["type"], "stdio");
+        assert!(parsed.get("servers").is_none(), "{snippet}");
+        let server = &parsed["mcpServers"]["snob"];
+        assert_eq!(server["type"], "stdio");
+        assert_eq!(server["command"], EXE);
+        assert_eq!(server["tools"], json!(["*"]));
+        assert!(whereto.contains(".mcp.json"), "{whereto}");
+        assert!(whereto.contains("~/.copilot/mcp-config.json"), "{whereto}");
+        assert!(!whereto.contains(".vscode"), "{whereto}");
+    }
+
+    #[test]
+    fn cursor_is_told_the_server_is_one_it_starts() {
+        let (snippet, _) = render(McpClient::Cursor, EXE, &args(), within());
+        let parsed: Value = serde_json::from_str(&snippet).unwrap();
+        assert_eq!(parsed["mcpServers"]["snob"]["type"], "stdio");
+        assert_eq!(parsed["mcpServers"]["snob"]["command"], EXE);
+    }
+
+    #[test]
+    fn antigravity_is_given_a_server_it_starts() {
+        let (snippet, whereto) = render(McpClient::Agy, EXE, &args(), within());
+        let parsed: Value = serde_json::from_str(&snippet).unwrap();
+        assert_eq!(
+            parsed,
+            json!({ "mcpServers": { "snob": { "command": EXE, "args": ["mcp"] } } })
+        );
+        assert!(
+            whereto.contains("~/.gemini/config/mcp_config.json"),
+            "{whereto}"
+        );
     }
 
     #[test]
@@ -450,6 +517,20 @@ mod tests {
         let (snippet, _) = render(McpClient::Codex, EXE, &args(), within());
         assert!(snippet.contains(r#"command = "C:\\Program Files\\snob\\snob.exe""#));
         assert!(snippet.contains("\nargs = [\"mcp\"]\n"), "{snippet}");
+    }
+
+    /// Codex asks before every tool not marked read-only, here and remote.
+    #[test]
+    fn codex_asks_before_the_tools_that_change_something() {
+        for (snippet, _) in [
+            render(McpClient::Codex, EXE, &args(), within()),
+            render_remote(McpClient::Codex, REMOTE, within()),
+        ] {
+            assert!(
+                snippet.contains("\ndefault_tools_approval_mode = \"writes\"\n"),
+                "{snippet}"
+            );
+        }
     }
 
     /// Five minutes for the budget by default, a rest of up to fifteen
@@ -532,15 +613,18 @@ mod tests {
         );
         assert!(server.get("command").is_none(), "{snippet}");
 
+        // Copilot's own format spells a variable without `env:`.
         let (snippet, _) = render_remote(McpClient::Vscode, REMOTE, within());
         let parsed: Value = serde_json::from_str(&snippet).unwrap();
-        let server = &parsed["servers"]["snob"];
+        assert!(parsed.get("servers").is_none(), "{snippet}");
+        let server = &parsed["mcpServers"]["snob"];
         assert_eq!(server["type"], "http");
         assert_eq!(server["url"], REMOTE);
         assert_eq!(
             server["headers"]["Authorization"],
-            "Bearer ${env:SNOB_MCP_TOKEN}"
+            "Bearer ${SNOB_MCP_TOKEN}"
         );
+        assert_eq!(server["tools"], json!(["*"]));
         assert!(server.get("command").is_none(), "{snippet}");
     }
 

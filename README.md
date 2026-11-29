@@ -369,7 +369,7 @@ call runs one snob command, under the same budget and cooldown as the terminal.
 ### Quick start
 
 ```bash
-snob mcp config claude-code      # or claude-desktop, codex, cursor, vscode
+snob mcp config claude-code      # or claude-desktop, codex, cursor, vscode, agy
 ```
 
 It prints what to add to that client's configuration.
@@ -523,7 +523,7 @@ there, or cloudflared's `unix:<path>` service); startup prints the path.
 **Clients of a remote server.**
 
 ```bash
-snob mcp config codex --remote https://your-tunnel/mcp   # or any other client
+snob mcp config codex --remote https://your-tunnel/mcp   # or any other client but agy
 ```
 
 It prints what a client needs to reach that server: no command and no key. The
@@ -532,7 +532,8 @@ client sends the key from `SNOB_MCP_TOKEN` in its own environment; never set
 started where it is set. Claude Desktop and claude.ai take the address as a
 custom connector instead (Customize > Connectors), which they reach from
 Anthropic's side, so it is the tunnel's https address, with the key under the
-form's Request headers where your organization has them.
+form's Request headers where your organization has them. Antigravity (`agy`)
+is given no remote snippet: it would keep the key in its own file.
 
 ## Staying a light client
 

@@ -12011,6 +12011,19 @@ async fn a_remote_config_reaches_the_server_it_names() {
     let snippet: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
     assert_eq!(snippet["mcpServers"]["snob"]["url"], url.as_str());
 
+    // Antigravity would keep the key in its own file: no remote snippet.
+    let refused = config("agy", &["--remote", &url]);
+    assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
+    assert!(stdout(&refused).is_empty());
+    assert!(stderr(&refused).contains("file"), "{}", stderr(&refused));
+    let out = config("agy", &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let snippet: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert!(
+        snippet["mcpServers"]["snob"]["command"].is_string(),
+        "{snippet}"
+    );
+
     // The server's flags belong to the server.
     for flags in [
         &["--allow-writes"][..],

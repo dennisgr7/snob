@@ -247,11 +247,21 @@ pub struct McpConfigArgs {
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum McpClient {
+    /// Claude Code: .mcp.json, or ~/.claude.json for every project
     ClaudeCode,
+    /// Claude Desktop: claude_desktop_config.json, or a custom connector
+    /// for --remote
     ClaudeDesktop,
+    /// Codex: ~/.codex/config.toml
     Codex,
+    /// Cursor: ~/.cursor/mcp.json, or .cursor/mcp.json in a project
     Cursor,
+    /// VS Code with Copilot: .mcp.json in a workspace, or
+    /// ~/.copilot/mcp-config.json
     Vscode,
+    /// Antigravity CLI: ~/.gemini/config/mcp_config.json, or
+    /// .agents/mcp_config.json in a workspace; not with --remote
+    Agy,
 }
 
 /// How the server obtained a yes, as the child is told it
