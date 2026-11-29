@@ -176,6 +176,19 @@ pub async fn fetch_grid(
 /// not say: three, 36 posts, which is days of most accounts' posting.
 pub const UNTIL_PAGES: u32 = 3;
 
+/// How many pages a grid read reads when the reader said `pages`, or did
+/// not: one, or [`UNTIL_PAGES`] for a read asked to stop at posts already
+/// had (`until`); never more than [`MOST_PAGES`]. The one rule every front's
+/// read follows.
+pub fn pages_to_read(pages: Option<u32>, until: &[MediaPk]) -> u32 {
+    let pages = match pages {
+        Some(pages) => pages,
+        None if until.is_empty() => 1,
+        None => UNTIL_PAGES,
+    };
+    pages.min(MOST_PAGES)
+}
+
 /// How a grid's read went: what it cost, and whether it reached a post the
 /// reader already had.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -458,6 +471,16 @@ mod tests {
         grid.next = next.map(str::to_string);
         grid.pages = pages;
         grid
+    }
+
+    #[test]
+    fn a_read_until_a_post_reads_three_pages_unless_told_and_one_otherwise() {
+        let until = [MediaPk::new(9)];
+        assert_eq!(pages_to_read(None, &[]), 1);
+        assert_eq!(pages_to_read(None, &until), UNTIL_PAGES);
+        assert_eq!(pages_to_read(Some(2), &until), 2);
+        assert_eq!(pages_to_read(Some(5), &[]), 5);
+        assert_eq!(pages_to_read(Some(MOST_PAGES + 1), &[]), MOST_PAGES);
     }
 
     #[test]

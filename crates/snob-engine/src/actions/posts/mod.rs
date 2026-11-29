@@ -15,7 +15,8 @@
 //! thread of replies is one read ([`read_threads`], at most
 //! [`MOST_THREADS`]); a tab is as the grid, with the app's navigation before
 //! its second page ([`read_tab`]). The files come from the CDN, which is not
-//! paced.
+//! paced. What one read of a post asks for is held to its limits before
+//! anything is sent ([`PostQuery::checked`]).
 //!
 //! **Nothing here tells anybody what was looked at**: the allowlist and
 //! `crates/snob-core/tests/no_seen.rs` keep it that way.
@@ -28,7 +29,7 @@ use snob_ig::client::IgClient;
 use snob_ig::error::IgError;
 use snob_ig::model::post::{LikedBy, Media, Named as NamedAccount};
 use snob_ig::pace::{PAGES_PER_SITTING, Pace};
-use snob_ig::shortcode::{self, MediaPk, Opens, Shortcode};
+use snob_ig::shortcode::{self, CommentPk, MediaPk, Opens, Shortcode};
 
 use crate::actions::media::{Best, Kind, Named};
 use crate::runtime::exit::{ExitCode, ExitError};
@@ -43,10 +44,13 @@ pub use comments::{
     CommentLine, Comments, MOST_COMMENT_PAGES, MOST_THREADS, Thread, comment_pages, first_comments,
     more_comments, read_on, read_thread, read_threads, replies_under, threads_to_read,
 };
-pub use document::{comment_document, comment_json, post_document, post_json, thread_document};
+pub use document::{
+    comment_document, comment_json, fetched_document, grid_document, post_document, post_json,
+    post_page, thread_document,
+};
 pub use grid::{
-    After, Fetched, Grid, GridRead, UNTIL_PAGES, fetch_grid, first_page, more, page_after, reached,
-    read_grid, read_pages, read_tab,
+    After, Fetched, Grid, GridRead, UNTIL_PAGES, fetch_grid, first_page, more, page_after,
+    pages_to_read, reached, read_grid, read_pages, read_tab,
 };
 pub use likers::{LIKERS_AT_MOST, likers, refuse_short_day};
 pub use save::{
@@ -66,6 +70,69 @@ pub const MOST_PAGES: u32 = PAGES_PER_SITTING;
 
 /// The site, for the address a listing prints for each post.
 const SITE: &str = "https://www.instagram.com";
+
+/// What one read of a post asks for beyond the post and its first page of
+/// comments: more pages of comments, the threads under the first `replies`
+/// comments read with replies missing ([`threads_to_read`]), and those under
+/// the comments `replies_of` names.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PostQuery {
+    /// Pages of comments, the first included, which is read whatever this
+    /// says.
+    pub comments: u32,
+    pub replies: usize,
+    pub replies_of: Vec<CommentPk>,
+}
+
+impl Default for PostQuery {
+    fn default() -> Self {
+        Self {
+            comments: 1,
+            replies: 0,
+            replies_of: Vec::new(),
+        }
+    }
+}
+
+impl PostQuery {
+    /// The query with each comment of `replies_of` once, in the order first
+    /// named, or the refusal of one that asks for more than a read takes:
+    /// [`MOST_COMMENT_PAGES`] pages of comments, [`MOST_THREADS`] threads,
+    /// `replies` and `replies_of` together. **A comment named twice is one
+    /// thread**, as [`read_threads`] reads it once. Nothing is sent before.
+    pub fn checked(mut self) -> Result<Self> {
+        let mut once: Vec<CommentPk> = Vec::with_capacity(self.replies_of.len());
+        for comment in self.replies_of {
+            if !once.contains(&comment) {
+                once.push(comment);
+            }
+        }
+        self.replies_of = once;
+        if self.comments > MOST_COMMENT_PAGES {
+            return Err(ExitError::new(
+                ExitCode::Error,
+                format!(
+                    "{} pages of comments were asked for, and one read of a post reads \
+                     {MOST_COMMENT_PAGES} at most; nothing was sent",
+                    self.comments
+                ),
+            )
+            .into());
+        }
+        let threads = self.replies.saturating_add(self.replies_of.len());
+        if threads > MOST_THREADS {
+            return Err(ExitError::new(
+                ExitCode::Error,
+                format!(
+                    "{threads} threads of replies were asked for, and one read of a post reads \
+                     {MOST_THREADS} at most; nothing was sent"
+                ),
+            )
+            .into());
+        }
+        Ok(self)
+    }
+}
 
 /// What a post is, as a listing says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1146,6 +1213,65 @@ mod tests {
             std::sync::Arc::new(Ffmpeg::find(Some(&std::env::current_exe().unwrap())).unwrap());
         let at_best = Videos::Best(ffmpeg).prepare(vec![wider.file(0)]);
         assert!(at_best[0].best.is_some() && at_best[0].ffmpeg.is_some());
+    }
+
+    fn query(replies: usize, replies_of: &[u64]) -> PostQuery {
+        PostQuery {
+            comments: 1,
+            replies,
+            replies_of: replies_of
+                .iter()
+                .map(|pk| CommentPk::parse(&pk.to_string()).unwrap())
+                .collect(),
+        }
+    }
+
+    /// A comment named twice is one thread, so it is counted once against
+    /// the threads a read takes, and read once.
+    #[test]
+    fn x_twice_and_nine_replies_are_accepted() {
+        let checked = query(9, &[7, 7]).checked().expect("ten threads");
+        assert_eq!(checked.replies, 9);
+        assert_eq!(checked.replies_of, query(0, &[7]).replies_of);
+        assert!(query(10, &[]).checked().is_ok());
+        assert!(query(0, &[1, 2, 3, 1, 2, 3]).checked().is_ok());
+    }
+
+    #[test]
+    fn a_read_that_asks_for_more_than_it_takes_is_refused_in_one_sentence() {
+        let refused = query(9, &[7, 8]).checked().unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "11 threads of replies were asked for, and one read of a post reads 10 at most; \
+             nothing was sent"
+        );
+        assert_eq!(
+            crate::runtime::exit::exit_code_for(&refused),
+            ExitCode::Error
+        );
+        assert!(query(usize::MAX, &[1]).checked().is_err());
+        let pages = PostQuery {
+            comments: MOST_COMMENT_PAGES + 1,
+            ..PostQuery::default()
+        };
+        assert_eq!(
+            pages.checked().unwrap_err().to_string(),
+            "21 pages of comments were asked for, and one read of a post reads 20 at most; \
+             nothing was sent"
+        );
+        let most = PostQuery {
+            comments: MOST_COMMENT_PAGES,
+            ..query(MOST_THREADS, &[])
+        };
+        assert_eq!(most.clone().checked().unwrap(), most);
+    }
+
+    /// The order the comments were named in is the order their threads are
+    /// listed in, each the first time it was named.
+    #[test]
+    fn a_checked_query_keeps_the_first_naming_of_each_comment() {
+        let checked = query(0, &[3, 1, 3, 2, 1]).checked().unwrap();
+        assert_eq!(checked.replies_of, query(0, &[3, 1, 2]).replies_of);
     }
 
     #[test]
