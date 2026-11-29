@@ -1,5 +1,6 @@
 //! Accounts, sessions, sign-in, sign-out and pause state on the engine.
 
+use snob_core::doc::sign_out::SignedOut;
 use snob_core::doc::whoami::NotChecked;
 use snob_core::secret::Secret;
 use snob_core::watch::RunOutcome;
@@ -11,11 +12,12 @@ use snob_engine::platform::system::sync::lock;
 use snob_engine::runtime::account;
 use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::login::{self, Agent, ByBrowser, Failure, Opened};
+use snob_engine::runtime::logout::Leaving;
 use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::{CancelToken, host, logout};
+use snob_engine::runtime::{CancelToken, host};
 
-use super::{Engine, paused, signed_in};
+use super::{EngineBackend, paused, signed_in};
 use crate::backend::reels::Reels as _;
 use crate::backend::{Account, Answer, AuthBackend, Browsers, Loaded, SignIn};
 use crate::state::flow::{Found, Method, Named};
@@ -103,31 +105,25 @@ fn writable(secrets: &SecretStore) -> anyhow::Result<SecretStore> {
     Ok(secrets.clone().using(usable))
 }
 
-/// Signs `who` out once its jobs were `stopped`, and answers with the
-/// accounts left. **Jobs that could not be stopped sign nobody out**, as
-/// `snob logout` fails then: the code it was logged under comes back, for
-/// the person to be told the account is still signed in.
-async fn signed_out(
+/// The accounts left once `pk`'s sign-out `ran` (`api::accounts::SignOut`).
+/// **A sign-out that left the account signed in here says so**: what runs
+/// for it could not be stopped, so nothing went, and the code it was logged
+/// under comes back for the person to be told. One that failed after the
+/// account was signed out for every process (a profile that would not go)
+/// is logged, and the account is gone from the list.
+fn signed_out(
     paths: &AppPaths,
-    secrets: &SecretStore,
     pk: Pk,
-    who: &logout::Who,
-    stopped: anyhow::Result<(Vec<snob_engine::automation::jobs::Stopping>, bool)>,
+    ran: Result<SignedOut, api::Failure>,
 ) -> Result<Vec<Account>, String> {
-    let (stopping, settled) =
-        stopped.map_err(|e| log::failed(&e.context("its jobs could not be stopped")))?;
-    if !settled {
-        tracing::warn!("a job did not stop in time; what it holds may not all go");
-    }
-    let left = logout::sign_out(secrets, paths, who, &stopping).await;
-    if let Err(e) = &left.sessions {
-        log::failed(&anyhow::anyhow!("the session could not be removed: {e}"));
-    }
-    if let Some((profile, e)) = &left.profile_failure {
-        log::failed(&anyhow::anyhow!(
-            "{} could not be removed: {e}",
-            profile.display()
-        ));
+    if let Err(failure) = ran {
+        let error = failure
+            .into_error()
+            .context("the account was not signed out whole");
+        if paths.account(pk).anybody_signed_in() {
+            return Err(log::failed(&error));
+        }
+        log::failed(&error);
     }
     Prefs::change(paths, |prefs| {
         prefs.expired = prefs.expired.filter(|expired| *expired != pk);
@@ -136,7 +132,7 @@ async fn signed_out(
     Ok(signed_in(paths))
 }
 
-impl AuthBackend for Engine {
+impl AuthBackend for EngineBackend {
     fn load(&self) -> Answer<Loaded> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
@@ -306,13 +302,19 @@ impl AuthBackend for Engine {
     fn sign_out(&self, pk: Pk) -> Answer<Result<Vec<Account>, String>> {
         lock(&self.cursors).let_go();
         self.reels.leave();
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let (paths, engine) = (self.paths.clone(), self.engine.clone());
         self.runtime.run(move || async move {
             tracing::info!("signing out");
-            let who = logout::Who::of(&paths, Some(pk), false);
             // Its jobs first, and their lock held until the session is gone.
-            let stopped = snob_engine::automation::jobs::stop_every_job(who.accounts(&paths)).await;
-            signed_out(&paths, &secrets, pk, &who, stopped).await
+            let ran = engine
+                .run::<api::accounts::SignOut>(
+                    Call::quiet(Who::Pk(pk)),
+                    api::accounts::sign_out::Request {
+                        leaving: Leaving::One(None),
+                    },
+                )
+                .await;
+            signed_out(&paths, pk, ran)
         })
     }
 
@@ -439,8 +441,11 @@ mod tests {
 
     use super::*;
 
+    /// A sign-out whose jobs would not stop left the account signed in, and
+    /// says so with the code it was logged under; one that failed once the
+    /// account was signed out is logged, and the account is gone.
     #[test]
-    fn jobs_that_could_not_be_stopped_sign_nobody_out_and_say_so() {
+    fn a_sign_out_whose_jobs_will_not_stop_says_so() {
         let root = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(root.path());
         paths.ensure_dirs().unwrap();
@@ -455,21 +460,20 @@ mod tests {
         account.admit_session(session.created_at).unwrap();
         secrets.session_of(&account).save(&session).unwrap();
         account::register_for_test(&paths, pk, "me", true).unwrap();
-        let who = logout::Who::of(&paths, Some(pk), false);
+        let refused = || {
+            Err(api::Failure::from(anyhow::anyhow!(
+                "its jobs could not be stopped: the jobs did not answer"
+            )))
+        };
 
-        let runtime = crate::runtime::Runtime::start().unwrap();
-        let answered = runtime.block_on(signed_out(
-            &paths,
-            &secrets,
-            pk,
-            &who,
-            Err(anyhow::anyhow!("the jobs did not answer")),
-        ));
-
-        let code = answered.expect_err("nothing was signed out");
+        let code = signed_out(&paths, pk, refused()).expect_err("nothing was signed out");
         assert!(!code.is_empty(), "under the code it was logged as");
         assert!(account.anybody_signed_in(), "still signed in here");
         assert!(secrets.session_of(&account).load().unwrap().is_some());
         assert_eq!(signed_in(&paths).len(), 1);
+
+        account.sign_out().unwrap();
+        let left = signed_out(&paths, pk, refused()).expect("signed out, a profile left");
+        assert!(left.is_empty(), "{left:?}");
     }
 }

@@ -1,18 +1,24 @@
 //! Local storage, preferences, updates, logging and diagnostic reports on the
-//! engine.
+//! engine: what is kept, measured, cleared and forgotten, is the engine's
+//! `api::accounts::Storage`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use snob_core::{Epoch, Pk};
+use snob_engine::api::accounts::storage::Request;
+use snob_engine::api::{self, Call, Who};
 use snob_engine::platform::log;
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::{account, storage};
+use snob_engine::runtime::storage::Outcome;
 use tokio::sync::watch;
 
-use super::{Engine, signed_in};
+use super::EngineBackend;
+#[cfg(feature = "testing")]
+use super::signed_in;
+#[cfg(feature = "testing")]
+use crate::backend::Account;
 use crate::backend::{
-    Account, AccountStorage, Answer, Cleared, Forgotten, Storage, StorageBackend, answered,
+    AccountStorage, Answer, Cleared, Forgotten, Storage, StorageBackend, answered,
 };
 use crate::report;
 use crate::state::flow::Update;
@@ -63,83 +69,67 @@ fn fixed(accounts: &[Account]) -> Storage {
     }
 }
 
-/// What each account with a directory here holds: those signed in in
-/// `here`'s order, then the others by id, named as `accounts.toml` keeps
-/// them. **One signed out of is listed while its history or cache is still
-/// here**, so it can be seen and deleted; a directory with nothing of
-/// either left is not.
-fn held_by_accounts(
-    paths: &AppPaths,
-    here: &[Account],
-    usage: &storage::Usage,
-) -> Vec<AccountStorage> {
-    let registry = account::load_registry(paths).ok();
-    let named = |pk: Pk| {
-        here.iter()
-            .find(|account| account.named.pk == pk)
-            .and_then(|account| account.named.username.clone())
-            .or_else(|| {
-                let registered = registry.as_ref()?.accounts.iter().find(|a| a.pk == pk)?;
-                Some(snob_core::model::printable(&registered.username))
-            })
-    };
-    let mut held: Vec<AccountStorage> = paths
-        .account_dirs()
-        .into_iter()
-        .map(|pk| {
-            let kinds = usage
-                .accounts
-                .iter()
-                .find(|held| held.pk == pk)
-                .map(|held| held.kinds.clone())
-                .unwrap_or_default();
-            AccountStorage {
-                pk,
-                username: named(pk),
-                signed_in: here.iter().any(|account| account.named.pk == pk),
-                history: kinds
-                    .get(storage::Kind::Databases)
-                    .plus(kinds.get(storage::Kind::Jobs)),
-                cache: kinds.get(storage::Kind::Cache),
-            }
-        })
-        .filter(|held: &AccountStorage| {
-            held.signed_in || held.history.bytes > 0 || held.cache.bytes > 0
-        })
-        .collect();
-    let at = |pk: Pk| {
-        here.iter()
-            .position(|account| account.named.pk == pk)
-            .unwrap_or(usize::MAX)
-    };
-    held.sort_by_key(|account| (at(account.pk), account.pk));
-    held
+/// The storage page's question to the engine (`api::accounts::Storage`),
+/// answered; a failure to answer at all is logged, and is `None`.
+async fn asked(engine: &snob_engine::Engine, request: Request) -> Option<Outcome> {
+    match engine
+        .run::<api::accounts::Storage>(Call::quiet(Who::Nobody), request)
+        .await
+    {
+        Ok(outcome) => Some(outcome),
+        Err(failure) => {
+            log::failed(
+                &failure
+                    .into_error()
+                    .context("the storage page was not answered"),
+            );
+            None
+        }
+    }
 }
 
-impl StorageBackend for Engine {
+impl StorageBackend for EngineBackend {
     fn storage(&self) -> Answer<Storage> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         #[cfg(feature = "testing")]
-        let fixed_storage = self.fixed_storage;
+        let (fixed_storage, paths) = (self.fixed_storage, self.paths.clone());
         self.runtime.run(move || async move {
-            let here = signed_in(&paths);
             #[cfg(feature = "testing")]
             if fixed_storage {
-                return fixed(&here);
+                return fixed(&signed_in(&paths));
             }
-            let usage = storage::measure(&paths);
+            let Some(Outcome::Kept(kept)) = asked(&engine, Request::Measure).await else {
+                return Storage::default();
+            };
             Storage {
-                disk: snob_engine::runtime::disk::volume(paths.data_dir()),
-                kinds: usage.kinds.iter().collect(),
-                accounts: held_by_accounts(&paths, &here, &usage),
+                disk: kept.disk,
+                kinds: kept.usage.kinds.iter().collect(),
+                accounts: kept
+                    .accounts
+                    .into_iter()
+                    .map(|held| AccountStorage {
+                        pk: held.pk,
+                        username: held.username,
+                        signed_in: held.signed_in,
+                        history: held.history,
+                        cache: held.cache,
+                    })
+                    .collect(),
             }
         })
     }
 
     fn clear_cache(&self, only: Option<Pk>) -> Answer<Cleared> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            let cleared = storage::clear_cache(&paths, only);
+            let Some(Outcome::Cleared(cleared)) =
+                asked(&engine, Request::ClearCache { only }).await
+            else {
+                return Cleared {
+                    freed: Default::default(),
+                    whole: false,
+                };
+            };
             tracing::info!(
                 freed = cleared.freed.bytes,
                 whole = only.is_none(),
@@ -159,22 +149,23 @@ impl StorageBackend for Engine {
     }
 
     fn forget_history(&self, only: Option<Pk>) -> Answer<Forgotten> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            let accounts = match only {
-                Some(pk) => vec![pk],
-                None => paths.account_dirs(),
+            let Some(Outcome::Forgotten(done)) =
+                asked(&engine, Request::ForgetHistory { only }).await
+            else {
+                return Forgotten {
+                    failed: 1,
+                    ..Forgotten::default()
+                };
             };
-            let mut forgotten = Forgotten::default();
-            for pk in accounts {
-                match storage::forget_history(&paths, pk) {
-                    Ok(forgot) => forgotten.freed += forgot.freed,
-                    Err(storage::NotForgotten::Busy) => forgotten.busy += 1,
-                    Err(storage::NotForgotten::Failed(e)) => {
-                        log::failed(&e.context("an account's history could not be forgotten"));
-                        forgotten.failed += 1;
-                    }
-                }
+            let forgotten = Forgotten {
+                freed: done.freed,
+                busy: done.busy.len(),
+                failed: done.failed.len(),
+            };
+            for (_, e) in done.failed {
+                log::failed(&e.context("an account's history could not be forgotten"));
             }
             tracing::info!(
                 freed = forgotten.freed.bytes,

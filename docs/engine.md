@@ -78,9 +78,11 @@ its action still runs on the path it had before the door existed (a command or a
 calling `actions::`, `runtime::` or `automation::` itself), which works and is tested.
 
 Use cases today: `accounts::Whoami`, `accounts::Status`, `accounts::Accounts`,
-`accounts::UseAccount`, `content::Profile`, `content::Likers`, `writes::Follow` (follow
-and unfollow) and `writes::Like` (like and unlike). **A new action is written as a use
-case; nothing is added to the older path.**
+`accounts::UseAccount`, `accounts::SignOut` (logout, of one account or of every one),
+`accounts::Purge`, `accounts::Storage` (the app's storage page alone),
+`content::Profile`, `content::Likers`, `writes::Follow` (follow and unfollow) and
+`writes::Like` (like and unlike). **A new action is written as a use case; nothing is
+added to the older path.**
 
 Left to move, in the order they depend on each other:
 
@@ -88,9 +90,9 @@ Left to move, in the order they depend on each other:
    are built and no front calls them yet: `doc::lists` (`ListAsk`, `Served`),
    `doc::estimate`, `consent::needed`, the `ListQuery` constructors and
    `lists::list_and_tell`.
-2. Signing out, purge and storage; a list, a stored list and the dry run; a scan, a
-   stored scan, captures, changes and scans; posts and a post; stories, highlights, the
-   profile picture and fetch; the automations and the jobs.
+2. A list, a stored list and the dry run; a scan, a stored scan, captures, changes and
+   scans; posts and a post; stories, highlights, the profile picture and fetch; the
+   automations and the jobs.
 3. The engine's functions take an `App`, never a client: no front names `IgClient`,
    `.client()` or `.pacer()` any more, the Reels section and the app's heart included.
 4. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the
@@ -458,7 +460,13 @@ compile; the session is an explicit header on the one client meant to carry it.
 
 ### Signing out
 
-`logout`, `purge` and an agent's `snob_logout`:
+`logout`, `purge` and an agent's `snob_logout`, one sequence
+(`runtime::logout::stop_jobs` and `sign_out_everywhere`). **Which accounts leave is
+decided from files before anything is asked** (`Leaving::who`): a name is that account,
+and only the one the call acts as, or a refusal (`not_this_account`,
+`no_such_account`); it never becomes every account. Every account, or a purge of
+everything, acts as no account (`Who::Nobody`), so a list of accounts that is gone or
+damaged never keeps it from running.
 
 1. Stop the account's jobs and **hold its jobs lock until the session is
    gone**.
