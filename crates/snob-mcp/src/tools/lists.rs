@@ -1,5 +1,8 @@
-//! List, scan, and stored history tools: `snob_list`, `snob_scan`,
-//! `snob_snapshots`, `snob_scans`, `snob_changes`.
+//! What `snob_list`, `snob_scan`, `snob_snapshots`, `snob_scans` and
+//! `snob_changes` are told as (their specs), the scan and the stored
+//! history tools not yet moved onto use cases, and the check a walk's job
+//! is given before the person is asked ([`job_refused_ahead`]). `snob_list`
+//! and every dry run run as use cases (`tools/cases/lists/`).
 
 use std::time::Duration;
 
@@ -7,98 +10,37 @@ use anyhow::Result;
 use jiff::tz::AmbiguousOffset;
 use serde_json::{Map, Value, json};
 use snob_core::Epoch;
-use snob_core::filters::{Attribute, Filter};
+use snob_core::filters::Filter;
 use snob_core::model::scans;
 use snob_core::model::{ListKind, User, printable};
-use snob_core::sets::Crossing;
 use snob_core::watch::ListDiff;
 use snob_engine::actions::history::{self, Compared, Listed, Pick, Snapshot, StoredScan};
-use snob_engine::actions::lists::estimate::{self, Estimate, Fate};
 use snob_engine::actions::lists::{
     self, DEFAULT_MAX_AGE, ListOutcome, ListQuery, Provenance, cooldown, cross, people, target,
 };
 use snob_engine::automation::jobs::{self, Walk, line};
 use snob_engine::runtime::account::{Registry, resolve_if_any};
-use snob_engine::runtime::app::App;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::host::Served;
-use snob_engine::runtime::ig::a_client_would_use_a_page;
 use snob_engine::runtime::mcp_acts;
 use snob_engine::runtime::sentences::{self, Blocked};
 
 use crate::answer::{self, Answer};
 use crate::front::{McpFront, ServerEnv};
 
+use super::cases::lists::Mode;
 use super::{
-    About, Offer, Page, Plan, Question, Run, Spec, Spends, account, count, echoed, flag, no_more,
-    offset, wait_seconds, wait_seconds_property,
+    About, Offer, Page, Plan, Question, Run, Spec, Spends, account, count, echoed, no_more, offset,
+    wait_seconds_property,
 };
 
 const ATTRIBUTES: [&str; 3] = ["verified", "private", "no_pfp"];
-const LEAST_MAX_AGE: Duration = Duration::from_secs(60);
-const MOST_MAX_AGE: Duration = Duration::from_secs(365 * 24 * 3600);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListTarget {
-    List(ListKind),
-    Crossing(Crossing),
-}
-
-impl ListTarget {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::List(ListKind::Followers) => "followers",
-            Self::List(ListKind::Following) => "following",
-            Self::Crossing(Crossing::Unfollowers) => "unfollowers",
-            Self::Crossing(Crossing::Fans) => "fans",
-            Self::Crossing(Crossing::Friends) => "friends",
-        }
-    }
-
-    /// The lists it walks, in the order they are walked.
-    fn kinds(self) -> &'static [ListKind] {
-        match self {
-            Self::List(ListKind::Followers) => &[ListKind::Followers],
-            Self::List(ListKind::Following) => &[ListKind::Following],
-            Self::Crossing(crossing) => crossing.walk_order(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WalkMode {
-    Auto,
-    Stored,
-    Refresh,
-}
 
 #[derive(Debug, Clone)]
 pub enum ListCall {
-    /// Estimate cost without sending requests or opening a browser.
-    DryRun {
-        target: Option<String>,
-        kinds: Vec<ListKind>,
-        query: ListQuery,
-    },
-    /// Read a stored list or crossing in-process.
-    StoredList {
-        what: ListTarget,
-        target: Option<String>,
-        filter: Filter,
-        offset: usize,
-        limit: Option<usize>,
-        paginate: bool,
-    },
     /// Read a stored scan in-process.
     StoredScan {
         target: Option<String>,
         filter: Filter,
-    },
-    /// Walkable list/crossing: dispatched as a background job via `snob __job start`.
-    WalkList {
-        target: Option<String>,
-        kinds: Vec<ListKind>,
-        query: ListQuery,
     },
     /// Walkable scan: dispatched as a background job via `snob __job start`.
     WalkScan {
@@ -563,166 +505,6 @@ pub fn history_specs() -> [Spec; 3] {
     ]
 }
 
-struct CommonWalk {
-    mode: WalkMode,
-    max_age: Option<(String, Duration)>,
-    same_day: bool,
-    max_pages: Option<u32>,
-    dry_run: bool,
-    filter: Filter,
-    hide_flag: Option<String>,
-    only_flag: Option<String>,
-    wait: u64,
-}
-
-fn parse_walk_common(args: &Map<String, Value>) -> Result<CommonWalk, String> {
-    let mode_str = match args.get("mode") {
-        None | Some(Value::Null) => "auto".to_string(),
-        Some(Value::String(mode)) if matches!(mode.as_str(), "auto" | "stored" | "refresh") => {
-            mode.clone()
-        }
-        Some(other) => {
-            return Err(format!(
-                "mode {} is not auto, stored or refresh",
-                echoed(other)
-            ));
-        }
-    };
-    let mode = match mode_str.as_str() {
-        "stored" => WalkMode::Stored,
-        "refresh" => WalkMode::Refresh,
-        _ => WalkMode::Auto,
-    };
-    let max_age = parse_max_age(args, &mode_str)?;
-    let same_day = parse_same_day(args, &mode_str)?;
-    let max_pages = match count(args, "max_pages")? {
-        Some(n) => {
-            let n = u32::try_from(n).map_err(|_| "max_pages is too large".to_string())?;
-            Some(n)
-        }
-        None => None,
-    };
-    let dry_run = flag(args, "dry_run")?;
-    let (hide, hide_flag) = parse_attributes(args, "hide")?;
-    let (only, only_flag) = parse_attributes(args, "only")?;
-    if dry_run {
-        if mode == WalkMode::Stored {
-            return Err("dry_run says what a walk would cost; it takes no mode \"stored\"".into());
-        }
-        if hide_flag.is_some() || only_flag.is_some() {
-            return Err("dry_run estimates a walk; hide and only filter its result".into());
-        }
-    }
-    if mode == WalkMode::Stored && max_pages.is_some() {
-        return Err("max_pages shapes a walk, and mode \"stored\" walks nothing".into());
-    }
-    let wait = wait_seconds(args)?;
-    Ok(CommonWalk {
-        mode,
-        max_age,
-        same_day,
-        max_pages,
-        dry_run,
-        filter: Filter {
-            hide,
-            only,
-            excluded: Default::default(),
-        },
-        hide_flag,
-        only_flag,
-        wait,
-    })
-}
-
-fn parse_max_age(
-    args: &Map<String, Value>,
-    mode: &str,
-) -> Result<Option<(String, Duration)>, String> {
-    let given = match args.get("max_age") {
-        None | Some(Value::Null) => return Ok(None),
-        Some(Value::String(given)) => given,
-        Some(other) => {
-            return Err(format!(
-                "max_age {} is not a length of time, as 6h or 2d",
-                echoed(other)
-            ));
-        }
-    };
-    let plain = (2..=7).contains(&given.len())
-        && given
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase());
-    let age = plain
-        .then(|| snob_core::duration::parse(given).ok())
-        .flatten()
-        .ok_or_else(|| {
-            format!(
-                "max_age {} is not a length of time, as 30m, 6h or 2d",
-                echoed(given)
-            )
-        })?;
-    if !(LEAST_MAX_AGE..=MOST_MAX_AGE).contains(&age) {
-        return Err(
-            "max_age is from a minute to a year; to walk regardless, give mode \"refresh\"".into(),
-        );
-    }
-    if mode != "auto" {
-        return Err(format!(
-            "max_age says how old a stored list may be and still be used, which only mode \
-             \"auto\" decides; mode \"{mode}\" does not"
-        ));
-    }
-    Ok(Some((given.clone(), age)))
-}
-
-fn parse_same_day(args: &Map<String, Value>, mode: &str) -> Result<bool, String> {
-    let same = flag(args, "same_day")?;
-    if same && mode == "stored" {
-        return Err("same_day is for a walk, not with mode \"stored\"".into());
-    }
-    Ok(same)
-}
-
-fn parse_attributes(
-    args: &Map<String, Value>,
-    key: &str,
-) -> Result<(Vec<Attribute>, Option<String>), String> {
-    let given = match args.get(key) {
-        None | Some(Value::Null) => return Ok((Vec::new(), None)),
-        Some(Value::Array(items)) if !items.is_empty() => items,
-        Some(Value::Array(_)) => return Err(format!("{key} must not be empty")),
-        Some(other) => {
-            return Err(format!(
-                "{key} {} is not a list of attributes",
-                echoed(other)
-            ));
-        }
-    };
-    let mut kept = Vec::new();
-    let mut attrs = Vec::new();
-    for item in given {
-        let Some(name) = item.as_str() else {
-            return Err(format!("{key} takes strings, not {}", echoed(item)));
-        };
-        let (flag_name, attr) = match name {
-            "verified" => ("verified", Attribute::Verified),
-            "private" => ("private", Attribute::Private),
-            "no_pfp" => ("no-pfp", Attribute::NoPfp),
-            _ => {
-                return Err(format!(
-                    "{key} {} is not verified, private or no_pfp",
-                    echoed(name)
-                ));
-            }
-        };
-        if !kept.contains(&flag_name) {
-            kept.push(flag_name);
-            attrs.push(attr);
-        }
-    }
-    Ok((attrs, Some(format!("--{key}={}", kept.join(",")))))
-}
-
 fn past_the_day(same_day: bool) -> &'static str {
     if same_day {
         " It finishes today even past today's budget of accounts, rather than pausing until \
@@ -738,10 +520,6 @@ pub fn parse(
     _offer: Offer<'_>,
 ) -> Result<Option<(ListCall, Plan)>, super::Unplannable> {
     match name {
-        "snob_list" => {
-            let (call, plan) = parse_list(name, args)?;
-            Ok(Some((call, plan)))
-        }
         "snob_scan" => {
             let (call, plan) = parse_scan(args)?;
             Ok(Some((call, plan)))
@@ -814,213 +592,6 @@ pub fn parse(
     }
 }
 
-fn parse_list(tool: &str, args: &Map<String, Value>) -> Result<(ListCall, Plan), String> {
-    no_more(
-        args,
-        &[
-            "list",
-            "account",
-            "mode",
-            "max_age",
-            "same_day",
-            "hide",
-            "only",
-            "limit",
-            "max_pages",
-            "dry_run",
-            "offset",
-            "wait_seconds",
-        ],
-    )?;
-    let what = match args.get("list") {
-        None | Some(Value::Null) => return Err("\"list\" is required".into()),
-        Some(Value::String(given)) => match given.as_str() {
-            "followers" => ListTarget::List(ListKind::Followers),
-            "following" => ListTarget::List(ListKind::Following),
-            "unfollowers" => ListTarget::Crossing(Crossing::Unfollowers),
-            "fans" => ListTarget::Crossing(Crossing::Fans),
-            "friends" => ListTarget::Crossing(Crossing::Friends),
-            _ => {
-                return Err(format!(
-                    "list {} is not followers, following, unfollowers, fans or friends",
-                    echoed(given)
-                ));
-            }
-        },
-        Some(other) => {
-            return Err(format!(
-                "list {} is not followers, following, unfollowers, fans or friends",
-                echoed(other)
-            ));
-        }
-    };
-    let common = parse_walk_common(args)?;
-    let account_args = account(args, false)?;
-    let target = account_args.clone();
-    let off = offset(args)?;
-    let limit = match count(args, "limit")? {
-        Some(n) => {
-            let n = usize::try_from(n).map_err(|_| "limit is too large".to_string())?;
-            Some(n)
-        }
-        None => None,
-    };
-    if common.dry_run {
-        if off > 0 {
-            return Err("offset does not go with dry_run".into());
-        }
-        if limit.is_some() {
-            return Err("dry_run estimates a walk; it takes no limit".into());
-        }
-    }
-
-    let later_page = off > 0;
-    let stored = common.mode == WalkMode::Stored || later_page;
-    let mut command = vec![what.as_str().to_string()];
-    command.extend(account_args);
-    command.extend(common.hide_flag.clone());
-    command.extend(common.only_flag.clone());
-    if common.dry_run {
-        command.extend(["--dry-run".into(), "--format".into(), "json".into()]);
-    } else {
-        command.extend(["--format".into(), "json".into(), "--no-interactive".into()]);
-        if !stored {
-            command.push("--no-progress".into());
-        }
-        if stored {
-            command.push("--progress-json".into());
-        }
-    }
-    if stored {
-        command.push("--offline".into());
-    } else if common.mode == WalkMode::Refresh {
-        command.push("--refresh".into());
-    }
-    if !later_page {
-        if let Some((ref age_str, _)) = common.max_age {
-            command.push(format!("--max-age={age_str}"));
-        }
-        if common.same_day {
-            command.push("--same-day".into());
-        }
-        if let Some(n) = common.max_pages {
-            command.push("--max-pages".into());
-            command.push(n.to_string());
-        }
-    }
-
-    let reads_other = !common.dry_run && !stored && target.is_some();
-    let asks = reads_other || (!common.dry_run && !stored && common.same_day);
-    let question = asks.then(|| {
-        if !stored && reads_other {
-            command.push("-y".into());
-        }
-        let text = match target.as_deref() {
-            Some(who) => format!(
-                "Read @{who}'s {} list from Instagram? Walking another account's list can take \
-                 many requests.{}",
-                what.as_str(),
-                past_the_day(common.same_day)
-            ),
-            None => format!(
-                "Read your {} list from Instagram?{}",
-                what.as_str(),
-                past_the_day(common.same_day)
-            ),
-        };
-        Question {
-            text,
-            about: About::Walk,
-        }
-    });
-
-    let of = if later_page || (common.mode == WalkMode::Refresh && !common.dry_run) {
-        let mut first_page = args.clone();
-        first_page.remove("offset");
-        if common.mode == WalkMode::Refresh {
-            first_page.remove("mode");
-        }
-        parse_list(tool, &first_page)?.1.binding(tool)
-    } else {
-        String::new()
-    };
-
-    let mut plan = Plan {
-        args: command,
-        ask: question,
-        answers: if common.dry_run {
-            &[ExitCode::Ok, ExitCode::RateLimited]
-        } else {
-            &[ExitCode::Ok]
-        },
-        spends: if common.dry_run || stored {
-            Spends::Nothing
-        } else {
-            Spends::Reads
-        },
-        page: None,
-        run: if common.dry_run || stored {
-            Run::Inline
-        } else {
-            Run::Job { wait: common.wait }
-        },
-        acting_as: None,
-        records: !common.dry_run && !stored,
-    };
-    if !common.dry_run {
-        let of = if of.is_empty() {
-            plan.binding(tool)
-        } else {
-            of
-        };
-        plan.page = Some(Page {
-            offset: off,
-            of,
-            held_only: common.max_pages.is_some(),
-            limit,
-            rows: None,
-            brief: false,
-        });
-    }
-
-    let query = ListQuery {
-        target: target.clone(),
-        yes: true,
-        refresh: common.mode == WalkMode::Refresh,
-        cache: stored,
-        max_age: common.max_age.as_ref().map_or(DEFAULT_MAX_AGE, |(_, d)| *d),
-        no_resume: false,
-        max_pages: common.max_pages,
-        over_budget: common
-            .same_day
-            .then_some(snob_engine::runtime::pager::OverBudget::Continue),
-        walk_at_most_every: None,
-    };
-    let call = if common.dry_run {
-        ListCall::DryRun {
-            target,
-            kinds: what.kinds().to_vec(),
-            query,
-        }
-    } else if stored {
-        ListCall::StoredList {
-            what,
-            target,
-            filter: common.filter,
-            offset: off,
-            limit,
-            paginate: true,
-        }
-    } else {
-        ListCall::WalkList {
-            target,
-            kinds: what.kinds().to_vec(),
-            query,
-        }
-    };
-    Ok((call, plan))
-}
-
 fn parse_scan(args: &Map<String, Value>) -> Result<(ListCall, Plan), String> {
     no_more(
         args,
@@ -1036,29 +607,26 @@ fn parse_scan(args: &Map<String, Value>) -> Result<(ListCall, Plan), String> {
             "wait_seconds",
         ],
     )?;
-    let common = parse_walk_common(args)?;
+    // A dry run is `cases::lists::scan`'s.
+    let common = super::cases::lists::common(args)?;
     let account_args = account(args, false)?;
     let target = account_args.clone();
-    let stored = common.mode == WalkMode::Stored;
+    let stored = common.mode == Mode::Stored;
 
     let mut command = vec!["scan".to_string()];
     command.extend(account_args);
     command.extend(common.hide_flag.clone());
     command.extend(common.only_flag.clone());
-    if common.dry_run {
-        command.extend(["--dry-run".into(), "--format".into(), "json".into()]);
-    } else {
-        command.extend(["--format".into(), "json".into(), "--no-interactive".into()]);
-        if !stored {
-            command.push("--no-progress".into());
-        }
-        if stored {
-            command.push("--progress-json".into());
-        }
+    command.extend(["--format".into(), "json".into(), "--no-interactive".into()]);
+    if !stored {
+        command.push("--no-progress".into());
+    }
+    if stored {
+        command.push("--progress-json".into());
     }
     if stored {
         command.push("--offline".into());
-    } else if common.mode == WalkMode::Refresh {
+    } else if common.mode == Mode::Refresh {
         command.push("--refresh".into());
     }
     if let Some(n) = common.max_pages {
@@ -1071,8 +639,8 @@ fn parse_scan(args: &Map<String, Value>) -> Result<(ListCall, Plan), String> {
     if common.same_day {
         command.push("--same-day".into());
     }
-    let reads_other = !common.dry_run && !stored && target.is_some();
-    let asks = reads_other || (!common.dry_run && !stored && common.same_day);
+    let reads_other = !stored && target.is_some();
+    let asks = reads_other || (!stored && common.same_day);
     let question = asks.then(|| {
         if !stored && reads_other {
             command.push("-y".into());
@@ -1097,30 +665,26 @@ fn parse_scan(args: &Map<String, Value>) -> Result<(ListCall, Plan), String> {
     let plan = Plan {
         args: command,
         ask: question,
-        answers: if common.dry_run {
-            &[ExitCode::Ok, ExitCode::RateLimited]
-        } else {
-            &[ExitCode::Ok]
-        },
-        spends: if common.dry_run || stored {
+        answers: &[ExitCode::Ok],
+        spends: if stored {
             Spends::Nothing
         } else {
             Spends::Reads
         },
         page: None,
-        run: if common.dry_run || stored {
+        run: if stored {
             Run::Inline
         } else {
             Run::Job { wait: common.wait }
         },
         acting_as: None,
-        records: !common.dry_run && !stored,
+        records: !stored,
     };
 
     let query = ListQuery {
         target: target.clone(),
         yes: true,
-        refresh: common.mode == WalkMode::Refresh,
+        refresh: common.mode == Mode::Refresh,
         cache: stored,
         max_age: common.max_age.as_ref().map_or(DEFAULT_MAX_AGE, |(_, d)| *d),
         no_resume: false,
@@ -1130,13 +694,7 @@ fn parse_scan(args: &Map<String, Value>) -> Result<(ListCall, Plan), String> {
             .then_some(snob_engine::runtime::pager::OverBudget::Continue),
         walk_at_most_every: None,
     };
-    let call = if common.dry_run {
-        ListCall::DryRun {
-            target,
-            kinds: vec![ListKind::Followers, ListKind::Following],
-            query,
-        }
-    } else if stored {
+    let call = if stored {
         ListCall::StoredScan {
             target,
             filter: common.filter,
@@ -1243,35 +801,47 @@ fn parse_changes(args: &Map<String, Value>) -> Result<(ListCall, Plan), String> 
     ))
 }
 
-/// Checks ahead whether a walkable `snob_list` or `snob_scan` job can start,
-/// without writing a job or sending a request.
+/// Checks ahead whether a walkable `snob_scan` job can start, without
+/// writing a job or sending a request.
 pub fn refused_ahead(
     call: &ListCall,
     plan: &Plan,
     env: &ServerEnv,
     acting_account: Option<&str>,
 ) -> Result<Option<Answer>> {
-    let (kinds, query) = match call {
-        ListCall::WalkList { kinds, query, .. } => (kinds.as_slice(), query),
-        ListCall::WalkScan { query, .. } => {
-            const BOTH: &[ListKind] = &[ListKind::Followers, ListKind::Following];
-            (BOTH, query)
-        }
-        _ => return Ok(None),
+    let ListCall::WalkScan { query, .. } = call else {
+        return Ok(None);
     };
     let account = env.resolve_account(acting_account)?;
     let secrets = env.secrets.session_of(&account);
     mcp_acts::session_ahead(&secrets, &account)?;
+    job_refused_ahead(&plan.args, env, acting_account)?;
+    cooldown::refused_if_held(
+        &account,
+        &[ListKind::Followers, ListKind::Following],
+        query,
+        snob_core::clock::now_ms(),
+    )?;
+    Ok(None)
+}
 
-    let checked = line::read(&plan.args).map_err(|why| {
+/// Refuses, before the person is asked for a yes, a walk whose job would
+/// not start: `line`, the walk's command, is not one a job runs, or the
+/// account's jobs leave no room for it ([`vet_walk`]). Reads only; the
+/// session and a cooldown are the walk's use case's to check.
+pub fn job_refused_ahead(
+    line: &[String],
+    env: &ServerEnv,
+    acting_account: Option<&str>,
+) -> Result<()> {
+    let account = env.resolve_account(acting_account)?;
+    let checked = line::read(line).map_err(|why| {
         ExitError::new(ExitCode::Error, format!("{why}; nothing was started"))
             .with_reason("refused_argv")
     })?;
     let now = snob_core::clock::now_ms();
     let existing = jobs::all(&account, now.get())?;
-    vet_walk(&existing, &checked, now.get())?;
-    cooldown::refused_if_held(&account, kinds, query, now)?;
-    Ok(None)
+    vet_walk(&existing, &checked, now.get())
 }
 
 /// Whether the walk `checked` may start among the account's `jobs`, as
@@ -1398,77 +968,6 @@ async fn answered(
     max_wait: Duration,
 ) -> Result<Answer> {
     match call {
-        ListCall::DryRun {
-            target: _,
-            kinds,
-            query,
-        } => {
-            let account = env.resolve_account(acting_account)?;
-            let secrets = env.secrets.session_of(&account);
-            let (viewer, estimate) = estimate::estimate_for(
-                &secrets,
-                &account,
-                &query,
-                &kinds,
-                a_client_would_use_a_page(),
-            )?;
-            let mut doc = estimate_json(&estimate);
-            if let Some(obj) = doc.as_object_mut() {
-                obj.insert("viewer".into(), viewer.json());
-            }
-            Ok(answer::dry_run_result(doc, estimate.held.is_some()))
-        }
-        ListCall::StoredList {
-            what,
-            target,
-            filter,
-            offset,
-            limit,
-            paginate,
-        } => {
-            let account = env.resolve_account(acting_account)?;
-            let mut app = env
-                .open_app(&account, front, max_wait)?
-                .ok_or_else(sentences::no_session)?;
-            let query = ListQuery {
-                target,
-                yes: true,
-                refresh: false,
-                cache: true,
-                max_age: DEFAULT_MAX_AGE,
-                no_resume: false,
-                max_pages: None,
-                over_budget: None,
-                walk_at_most_every: None,
-            };
-            let users = match what {
-                ListTarget::List(kind) => {
-                    let (users, outcome) = lists::list(&mut app, &query, kind).await?;
-                    tell_served(&app, kind, &outcome);
-                    users
-                }
-                // Each list is told as it is read, as the command line tells
-                // it, so a crossing refused after its first list still says
-                // where that one came from.
-                ListTarget::Crossing(crossing) => {
-                    cross::cross(&mut app, &query, crossing, async |app, q, k| {
-                        let (users, outcome) = lists::list(app, q, k).await?;
-                        tell_served(app, k, &outcome);
-                        Ok((users, outcome))
-                    })
-                    .await?
-                    .result
-                }
-            };
-            let filtered: Vec<User> = users
-                .into_iter()
-                .filter(|user| filter.allows(user))
-                .collect();
-            let served = answer::served_values(&front.progress.served_records());
-            Ok(answer::list_result(
-                &filtered, &served, offset, limit, paginate,
-            ))
-        }
         ListCall::StoredScan { target, filter } => {
             let account = env.resolve_account(acting_account)?;
             let app = env
@@ -1525,7 +1024,7 @@ async fn answered(
                 if held.is_some() {
                     outcome.provenance = Provenance::Cooldown;
                 }
-                tell_served(&app, kind, outcome);
+                lists::tell_served(&app, kind, outcome);
             }
             let target_name = found
                 .username
@@ -1661,30 +1160,10 @@ async fn answered(
             });
             Ok(answer::changes_result(doc))
         }
-        ListCall::WalkList { .. } | ListCall::WalkScan { .. } => {
-            anyhow::bail!("walkable lists and scans run as background jobs")
+        ListCall::WalkScan { .. } => {
+            anyhow::bail!("a scan that may walk runs as a background job")
         }
     }
-}
-
-fn tell_served(app: &App, kind: ListKind, outcome: &ListOutcome) {
-    let lifts = match outcome.provenance {
-        Provenance::Cooldown => app
-            .held()
-            .ok()
-            .flatten()
-            .map(|held| held.until_ms.to_epoch_not_before()),
-        _ => None,
-    };
-    app.progress().served(&Served {
-        list: kind,
-        from: outcome.provenance.as_str(),
-        taken_at: outcome.taken_at,
-        cooldown_until: lifts,
-        reason: outcome.reason,
-        own_changes: outcome.own_changes,
-        limited: outcome.limited,
-    });
 }
 
 fn scan_listing(scan: &StoredScan) -> scans::StoredScan {
@@ -1739,58 +1218,11 @@ fn scan_listing(scan: &StoredScan) -> scans::StoredScan {
     }
 }
 
-fn estimate_json(estimate: &Estimate) -> Value {
-    let fate_token = |fate: Fate| match fate {
-        Fate::ReusedUnlessMoved => "reused_unless_moved",
-        Fate::Walked => "walked",
-        Fate::Unknown => "unknown",
-        Fate::Refused => "refused",
-        Fate::NotReached => "not_reached",
-    };
-    let lists: Vec<Value> = estimate
-        .lists
-        .iter()
-        .map(|list| {
-            json!({
-                "list": list.kind.as_str(),
-                "fate": fate_token(list.fate),
-                "size": list.size,
-                "taken_at": list.taken_at,
-                "to_read": list.to_read,
-                "pages": { "least": list.pages.0, "most": list.pages.1 },
-                "requests": { "least": list.requests.0, "most": list.requests.1 },
-                "truncated": list.truncated,
-                "limited": list.limited.map(|limited| json!({
-                    "shown": limited.shown,
-                    "declared": limited.declared,
-                    "taken_at": limited.taken_at,
-                })),
-            })
-        })
-        .collect();
-    json!({
-        "dry_run": true,
-        "to_find": estimate.to_find,
-        "lists": lists,
-        "requests": { "least": estimate.requests.0, "most": estimate.requests.1 },
-        "accounts": estimate.accounts,
-        "seconds": { "least": estimate.seconds.0, "most": estimate.seconds.1 },
-        "rest_owed_seconds": estimate.rest_owed,
-        "unknown_pages": estimate.unknown(),
-        "requests_left": estimate.requests_left,
-        "accounts_left": estimate.accounts_left,
-        "pauses": estimate.pauses,
-        "day_waits": estimate.day_waits,
-        "sends_now": estimate.held.is_none(),
-        "cooldown_until": estimate.held.map(|until| until.to_epoch_not_before()),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use snob_core::model::StopReason;
     use snob_engine::runtime::CancelToken;
-    use snob_engine::runtime::host::Progress;
+    use snob_engine::runtime::host::{Progress, Served};
     use snob_engine::runtime::pager::Limited;
 
     use super::*;

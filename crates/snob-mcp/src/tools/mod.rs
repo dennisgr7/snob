@@ -223,7 +223,13 @@ impl Plan {
 
     /// The question a use case's `ahead` asked, as this call asks it: naming
     /// the account the call said it acts as, as [`Plan::acting`] names it.
+    /// **A walk that runs as a job carries the yes as `-y`**, which its
+    /// command is given here: a call that asks runs only once it has one,
+    /// and the job running that same walk is found by its line.
     pub fn asking(&mut self, question: &snob_engine::api::Question) {
+        if matches!(self.run, Run::Job { .. }) {
+            self.args.push("-y".into());
+        }
         let text = match &self.acting_as {
             Some(account) => as_the_account(&question.text, account),
             None => question.text.clone(),
@@ -509,7 +515,8 @@ pub fn prepare(
 }
 
 /// Plans a background job call (`Run::Job`: `snob_list` or `snob_scan`),
-/// returning `None` for calls that run in-process.
+/// returning `None` for calls that run in-process. A walk's question is
+/// its use case's to ask (`Plan::asking`): the plan carries none yet.
 pub fn job_plan(
     name: &str,
     args: &Map<String, Value>,

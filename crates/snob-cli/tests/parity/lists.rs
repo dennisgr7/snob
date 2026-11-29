@@ -19,30 +19,7 @@ pub const DIFFERS: &[Row] = &[Row {
 }];
 
 /// Where they differ and should not, until the package that fixes it.
-pub const KNOWN_DIVERGENCE: &[Row] = &[
-    Row {
-        tool: "snob_list",
-        at: "/served/0/read",
-        why: "a list served in-process (mode stored) is told without the accounts it read, so \
-              one that stopped short would say null where the command line's line says how \
-              many (W3-LISTS: the engine tells served)",
-    },
-    Row {
-        tool: "snob_list",
-        at: "/served/0/of",
-        why: "the same, for how many the list declared",
-    },
-    Row {
-        tool: "snob_list",
-        at: "/served/1/read",
-        why: "the same, for a crossing's second list",
-    },
-    Row {
-        tool: "snob_list",
-        at: "/served/1/of",
-        why: "the same, for a crossing's second list",
-    },
-];
+pub const KNOWN_DIVERGENCE: &[Row] = &[];
 
 const KINDS: [&str; 5] = ["followers", "following", "unfollowers", "fans", "friends"];
 
@@ -258,4 +235,95 @@ async fn a_dry_run_of_each_kind_is_one_estimate_on_both_fronts() {
     )
     .unwrap();
     dry_runs(&mut client, None).await;
+}
+
+/// Another account's list needs a yes on both fronts, asked before the
+/// account is resolved: the command, with no terminal and no `-y`, is exit
+/// 130 with reason `consent_required`, an agent is asked in the chat, and
+/// **neither sends a request**. With the yes both read the same list. An
+/// agent's walk past the day's accounts is asked about too, for its own
+/// list, and its own list read within the day is not.
+#[tokio::test]
+async fn another_accounts_list_is_asked_for_on_both_fronts_before_anything_is_sent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    let _jobs = Jobs {
+        root: tmp.path(),
+        instagram: &instagram,
+    };
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let before = instagram.received_requests().await.unwrap().len();
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["followers", "someone", "--format", "json"],
+    );
+    assert_eq!(exit_token(&out), "interrupted", "{}", stderr(&out));
+    let said = stderr(&out);
+    let error: Value = serde_json::from_str(said.trim().lines().last().unwrap_or_default())
+        .unwrap_or_else(|e| panic!("no error object ({e}): {said}"));
+    assert_eq!(error["error"]["reason"], "consent_required", "{error}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+
+    let arguments = json!({ "list": "followers", "account": "someone", "mode": "refresh" });
+    let asking = client.call("snob_list", arguments.clone()).await;
+    let asked = asking["structuredContent"].clone();
+    assert_eq!(asked["status"], "confirmation_required", "{asking}");
+    assert!(
+        asked["question"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Read @someone's followers list")),
+        "{asking}"
+    );
+    let past_the_day = client
+        .call(
+            "snob_list",
+            json!({ "list": "followers", "same_day": true }),
+        )
+        .await;
+    let question = &past_the_day["structuredContent"]["question"];
+    assert!(
+        question
+            .as_str()
+            .is_some_and(|text| text.starts_with("Read your followers list")
+                && text.contains("past today's budget")),
+        "{past_the_day}"
+    );
+    assert_eq!(
+        instagram.received_requests().await.unwrap().len(),
+        before,
+        "a question sent a request"
+    );
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &[
+            "followers",
+            "someone",
+            "-y",
+            "--refresh",
+            "--format",
+            "json",
+            "--progress-json",
+        ],
+    );
+    assert_eq!(exit_token(&out), "ok", "{}", stderr(&out));
+    let mut yes = arguments;
+    yes["confirmation"] = asked["confirmation"].clone();
+    let answer = client.call("snob_list", yes).await;
+    assert_eq!(answer["isError"], false, "{answer}");
+    let mut expected = as_told(page(&json(&out)), &served_lines(&stderr(&out)));
+    let mut told = answer["structuredContent"].clone();
+    untimed(&mut expected);
+    untimed(&mut told);
+    agree("snob_list", &expected, exit_token(&out), &[], &told);
+
+    let own = client
+        .call("snob_list", json!({ "list": "following" }))
+        .await;
+    assert_eq!(own["isError"], false, "{own}");
+    assert!(own["structuredContent"]["items"].is_array(), "{own}");
 }

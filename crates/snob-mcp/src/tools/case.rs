@@ -26,9 +26,14 @@ pub trait Case: Send + Sync + std::fmt::Debug {
     /// Which account the call acts as, out of the one the server and the
     /// call name (`UseCase::who`): resolved once, before anything is asked.
     fn who(&self, given: Who) -> Who;
-    /// What a yes to this call made as `tool`, acting as `pk`, is bound to,
-    /// and what the list it answers is held under for its later pages.
+    /// What a yes to this call made as `tool`, acting as `pk`, is bound to.
     fn binding(&self, tool: &str, pk: Option<Pk>) -> String;
+    /// What the list it answers is held under for its later pages: its
+    /// binding, unless the call hands back a page of another call's list
+    /// ([`held_as`]).
+    fn page_key(&self, tool: &str, pk: Option<Pk>) -> String {
+        self.binding(tool, pk)
+    }
     /// From files only, sending nothing: a refusal, an answer, or the
     /// question the call needs a yes to.
     fn ahead(&self, engine: &Engine, call: &Call) -> Result<Ahead<Answer>, Failure>;
@@ -57,6 +62,71 @@ pub fn new<U: UseCase>(request: U::Request, shape: Shape) -> Found {
 /// story, a highlight or a picture.
 pub fn keeping_addresses<U: UseCase>(request: U::Request, shape: Shape) -> Found {
     prepared::<U>(request, shape, Addresses::Chosen)
+}
+
+/// [`new`] for a walk that runs as a job (`snob __job start`): the use
+/// case decides ahead what the call needs, as for every case, and the walk
+/// itself is `line`, the command the job runs, which goes through the same
+/// use case in a process of its own. `wait` is how long the call waits for
+/// it to end.
+pub fn walked<U: UseCase>(
+    request: U::Request,
+    shape: Shape,
+    line: Vec<String>,
+    wait: u64,
+) -> Found {
+    let (action, plan) = new::<U>(request, shape);
+    let plan = Plan {
+        args: line,
+        run: super::Run::Job { wait },
+        records: true,
+        ..plan
+    };
+    (action, plan)
+}
+
+/// `found`, its list held where `first`'s is: a later page of a list is
+/// handed back from what the call for its first page read, and a walk told
+/// to refresh is held where the same walk without it would be.
+pub fn held_as(found: Found, first: Found) -> Found {
+    let (action, plan) = found;
+    match (action, first.0) {
+        (ToolAction::Case(case), ToolAction::Case(under)) => {
+            (ToolAction::Case(Box::new(HeldAs { case, under })), plan)
+        }
+        (action, _) => (action, plan),
+    }
+}
+
+/// A case whose list is held under another's key ([`held_as`]).
+#[derive(Debug, Clone)]
+struct HeldAs {
+    case: Box<dyn Case>,
+    under: Box<dyn Case>,
+}
+
+impl Case for HeldAs {
+    fn spec(&self) -> &'static Spec {
+        self.case.spec()
+    }
+    fn who(&self, given: Who) -> Who {
+        self.case.who(given)
+    }
+    fn binding(&self, tool: &str, pk: Option<Pk>) -> String {
+        self.case.binding(tool, pk)
+    }
+    fn page_key(&self, tool: &str, pk: Option<Pk>) -> String {
+        self.under.page_key(tool, pk)
+    }
+    fn ahead(&self, engine: &Engine, call: &Call) -> Result<Ahead<Answer>, Failure> {
+        self.case.ahead(engine, call)
+    }
+    fn run(self: Box<Self>, engine: Engine, call: Call) -> Run<Answer> {
+        self.case.run(engine, call)
+    }
+    fn clone_box(&self) -> Box<dyn Case> {
+        Box::new(self.clone())
+    }
 }
 
 fn prepared<U: UseCase>(request: U::Request, shape: Shape, addresses: Addresses) -> Found {

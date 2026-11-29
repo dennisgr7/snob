@@ -31,6 +31,18 @@ fn planned_job(tool: &str, args: Value) -> Plan {
         .unwrap_or_else(|| panic!("{tool} {args} should plan a background job"))
 }
 
+/// A list's walk once its use case has asked for a yes (`Plan::asking`):
+/// the plan a yes is given to, whose line carries it.
+fn asked(tool: &str, args: Value) -> Plan {
+    let mut walk = planned_job(tool, args);
+    walk.asking(&snob_engine::api::Question {
+        text: "Read it?".into(),
+        warning: None,
+        about: snob_engine::api::About::Walk,
+    });
+    walk
+}
+
 #[track_caller]
 fn taken(line: impl IntoIterator<Item = String>) {
     let parsed = Cli::try_parse_from(std::iter::once("snob".to_string()).chain(line));
@@ -71,7 +83,7 @@ fn inline_calls_plan_no_background_job_command_line() {
 #[test]
 fn a_job_that_names_its_account_is_a_line_the_command_line_takes() {
     let args = json!({"list": "followers", "account": "someone", "as_account": "43"});
-    let walk = planned_job("snob_list", args.clone());
+    let walk = asked("snob_list", args.clone());
     let start = walk
         .start_line("snob_list", args.as_object().unwrap(), None, Some(&BY_CHAT))
         .unwrap();
@@ -104,7 +116,21 @@ fn a_scan_and_a_list_walk_are_job_lines_the_command_line_takes() {
             json!({"list": "followers", "account": "someone", "same_day": true, "limit": 50}),
         ),
     ] {
-        let walk = planned_job(tool, args.clone());
+        // A list's question is its use case's to ask, once the call is
+        // made: its walk is a line the command line takes with the yes and
+        // without it.
+        if tool == "snob_list" {
+            let walk = planned_job(tool, args.clone());
+            assert!(walk.ask.is_none(), "{tool} {args}");
+            let line = walk
+                .start_line(tool, args.as_object().unwrap(), Some("client 1"), None)
+                .unwrap();
+            taken(walk.globals().into_iter().chain(line));
+        }
+        let walk = match tool {
+            "snob_list" => asked(tool, args.clone()),
+            _ => planned_job(tool, args.clone()),
+        };
         // A yes is only given to a call that asked.
         let yes = walk.ask.is_some().then_some(&BY_CHAT);
         let line = walk
@@ -131,7 +157,7 @@ fn a_filtered_list_job_is_a_line_the_command_line_takes() {
         "hide": ["verified", "no_pfp"],
         "only": ["private"],
     });
-    let walk = planned_job("snob_list", filtered.clone());
+    let walk = asked("snob_list", filtered.clone());
     let line = walk
         .start_line(
             "snob_list",
@@ -148,7 +174,7 @@ fn a_filtered_list_job_is_a_line_the_command_line_takes() {
 #[test]
 fn what_a_job_is_started_with_is_a_command_a_job_may_run() {
     let arguments = json!({"list": "fans", "account": "x", "wait_seconds": 45, "offset": 0});
-    let walk = planned_job("snob_list", arguments.clone());
+    let walk = asked("snob_list", arguments.clone());
     let line = walk
         .start_line(
             "snob_list",

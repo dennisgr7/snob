@@ -41,7 +41,9 @@ not overridden).
   `snob_logout_all`, `snob_purge`, `snob_profile`, `snob_post_likers`, `snob_follow`,
   `snob_unfollow`, `snob_like`, `snob_unlike`, `snob_automations`,
   `snob_automation_run`, `snob_jobs`. `snob_job` and `snob_job_cancel` declare none:
-  their answer is the walk's, a page of the list it ended with, or how it stands. The
+  their answer is the walk's, a page of the list it ended with, or how it stands; nor
+  does `snob_list`, whose answer is a page of accounts, the job that walks them or an
+  estimate. The
   document says its shape (`snob_core::doc::schema::Described`), the tool's file names
   its document (`tools::cases::Listed`), and
   `answer::document::schema` makes it the answer as an agent gets it: no
@@ -133,6 +135,14 @@ start`, and `snob_automation_run` starts `snob watch once --automation`.
 | `snob_automation_run` | `watch start <id> --json`: a run started now (`api::automations::AutomationStart`), apart from the call, which reads what the automation's steps lead to; one that cannot run is refused before the question | yes (`About::Automation`) | always |
 
 `snob_list` and `snob_scan` take `same_day` (`--same-day`), always on a yes.
+
+**`snob_list` is asked about exactly when its walk would ask**: the question is its use
+case's (`api::lists::List`, `consent::ahead`), decided once the call is made, from files.
+Another account's list needs a yes, a walk past the day's accounts one too, and what is
+only read from storage needs none: `mode: "stored"`, a page past the first, and in a
+cooldown the stored list the walk would serve, handed over dated and unasked as the
+command line hands it. The walk still runs as a job, the command of the same list, which
+goes through the same use case with the yes on its line (`-y`).
 
 **Never offered**: `login`, `import dyi`, `update`, setting up or changing an
 automation, and **a path or file name as an argument** ("One engine, every

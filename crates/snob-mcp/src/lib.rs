@@ -661,14 +661,6 @@ impl ServerHandler for Server {
         let client = context
             .client_info()
             .and_then(|info| tools::client_label(&info.name, &info.version));
-        let as_task = matches!(plan.run, Run::Job { .. })
-            && plan.acting_as.is_none()
-            && context
-                .client_capabilities()
-                .is_some_and(|capabilities| capabilities.supports_tasks());
-        if let (true, Run::Job { wait }) = (as_task, &mut plan.run) {
-            *wait = (*wait).min(tasks::WAIT_SECONDS);
-        }
         let confirmed = via.map(|via| tools::Confirmed {
             via,
             client: client.as_deref(),
@@ -677,44 +669,16 @@ impl ServerHandler for Server {
 
         let response = match plan.run {
             Run::Job { .. } => {
-                let progress = context.meta.get_progress_token();
-                let peer = context.peer.clone();
-                let mut sent = front::Rising::default();
-                let tick = move |ran: Duration| {
-                    let said = progress.clone().map(|token| {
-                        let seconds = ran.as_secs();
-                        ProgressNotificationParam::new(token, sent.next(seconds as f64))
-                            .with_message(format!("still running after {seconds} s"))
-                    });
-                    let peer = peer.clone();
-                    async move {
-                        if let Some(said) = said {
-                            let _ = peer.notify_progress(said).await;
-                        }
-                    }
-                };
-                let Some(command) = plan.start_line(
+                self.walk_as_a_job(
                     &request.name,
                     &arguments,
-                    client.as_deref(),
+                    &mut plan,
                     confirmed.as_ref(),
-                ) else {
-                    return Err(McpError::internal_error(
-                        "unexpected plan for Run::Job",
-                        None,
-                    ));
-                };
-                let mut line = self.ahead_of(&plan, plan.run, bound);
-                line.extend(command);
-                let stop = self.stopped(&context);
-                let finished = self
-                    .launch
-                    .run(&line, stop, HEARTBEAT, tick)
-                    .await
-                    .map_err(|e| {
-                        McpError::internal_error(format!("snob could not be run: {e}"), None)
-                    })?;
-                self.told_job(&request.name, &plan, finished, as_task)
+                    client.as_deref(),
+                    bound,
+                    &context,
+                )
+                .await?
             }
             Run::Show { offset } => {
                 let (id, wait_seconds) = match action {
@@ -930,6 +894,62 @@ impl Server {
         };
         tools::refused_ahead(&prepared, &self.env, acting_account)
             .map(|answer| result(answer, tool))
+    }
+
+    /// A walk started as a job (`snob __job start`) and waited for as long
+    /// as the call says, its answer handed back: the walk's own when it
+    /// ended, else how the job stands, or the task it is to a client that
+    /// takes them. The job runs as the account the call named, or as
+    /// `bound`, the one it was resolved to.
+    #[allow(clippy::too_many_arguments)]
+    async fn walk_as_a_job(
+        &self,
+        tool: &str,
+        arguments: &JsonObject,
+        plan: &mut tools::Plan,
+        confirmed: Option<&tools::Confirmed<'_>>,
+        client: Option<&str>,
+        bound: Option<snob_core::Pk>,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let as_task = plan.acting_as.is_none()
+            && context
+                .client_capabilities()
+                .is_some_and(|capabilities| capabilities.supports_tasks());
+        if let (true, Run::Job { wait }) = (as_task, &mut plan.run) {
+            *wait = (*wait).min(tasks::WAIT_SECONDS);
+        }
+        let progress = context.meta.get_progress_token();
+        let peer = context.peer.clone();
+        let mut sent = front::Rising::default();
+        let tick = move |ran: Duration| {
+            let said = progress.clone().map(|token| {
+                let seconds = ran.as_secs();
+                ProgressNotificationParam::new(token, sent.next(seconds as f64))
+                    .with_message(format!("still running after {seconds} s"))
+            });
+            let peer = peer.clone();
+            async move {
+                if let Some(said) = said {
+                    let _ = peer.notify_progress(said).await;
+                }
+            }
+        };
+        let Some(command) = plan.start_line(tool, arguments, client, confirmed) else {
+            return Err(McpError::internal_error(
+                "unexpected plan for Run::Job",
+                None,
+            ));
+        };
+        let mut line = self.ahead_of(plan, plan.run, bound);
+        line.extend(command);
+        let stop = self.stopped(context);
+        let finished = self
+            .launch
+            .run(&line, stop, HEARTBEAT, tick)
+            .await
+            .map_err(|e| McpError::internal_error(format!("snob could not be run: {e}"), None))?;
+        Ok(self.told_job(tool, plan, finished, as_task))
     }
 
     /// What a background walk job's `snob __job start` printed, as the call's result.
@@ -1227,7 +1247,7 @@ impl Server {
         let who = pk.map_or(named, Who::Pk);
         let binding = case.binding(tool, pk);
         if let Some(page) = &mut plan.page {
-            page.of = binding.clone();
+            page.of = case.page_key(tool, pk);
         }
         if let Some(page) = plan.page.as_ref().filter(|page| page.offset > 0) {
             if let Some(whole) = self.pages.get(&page.of) {
@@ -1282,6 +1302,15 @@ impl Server {
             }
             return Ok(result(told, tool).into());
         }
+        let walks = matches!(plan.run, Run::Job { .. });
+        // A yes to a walk whose job would not start is a question wasted.
+        if walks
+            && plan.ask.is_some()
+            && let Err(error) =
+                tools::lists::job_refused_ahead(&plan.args, &self.env, acting.as_deref())
+        {
+            return Ok(failed(&error));
+        }
         let mut given = None;
         if let Some(question) = &plan.ask {
             let Some(bound_to) = pk else {
@@ -1310,6 +1339,30 @@ impl Server {
         let client = context
             .client_info()
             .and_then(|info| tools::client_label(&info.name, &info.version));
+        // **A walk runs as a job**, the same use case in a process of its
+        // own, which carries the yes this call was given (`-y`, and how it
+        // was given); the count and the permits are held while it is
+        // waited for.
+        if walks {
+            let _still_running = (running, permits);
+            let confirmed = given.map(|(via, _)| tools::Confirmed {
+                via,
+                client: client.as_deref(),
+                writes_a_day: self.writes_a_day,
+            });
+            let arguments = request.arguments.clone().unwrap_or_default();
+            return self
+                .walk_as_a_job(
+                    tool,
+                    &arguments,
+                    &mut plan,
+                    confirmed.as_ref(),
+                    client.as_deref(),
+                    pk,
+                    &context,
+                )
+                .await;
+        }
         call.yes = given.map(|(via, bound_to)| {
             Yes::Agent(AgentYes {
                 via,
@@ -1320,6 +1373,7 @@ impl Server {
         });
 
         let notices = Arc::clone(&front.notices);
+        let progress = Arc::clone(&front.progress);
         let watched = front.clone();
         let env = Arc::clone(&self.env);
         // Held by the work itself, as an inline call's are.
@@ -1342,10 +1396,13 @@ impl Server {
             }),
         )
         .await;
+        // Where each list the engine read came from, as it told it: beside
+        // the answer, and beside a failure that came after one.
+        let served = answer::served_values(&progress.served_records());
         let told = match outcome {
-            Ok(Ok(told)) => told,
-            Ok(Err(failure)) => answer::from_error(failure.error(), &[], None),
-            Err(error) => answer::from_error(&error, &[], None),
+            Ok(Ok(told)) => answer::with_served(told, &served),
+            Ok(Err(failure)) => answer::from_error(failure.error(), &served, None),
+            Err(error) => answer::from_error(&error, &served, None),
         };
         let warnings: Vec<String> = notices
             .warnings()

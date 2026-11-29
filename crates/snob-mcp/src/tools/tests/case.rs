@@ -640,7 +640,6 @@ fn no_answer_carries_a_media_address_or_a_pfp_url() {
         crate::answer::status_result(planted.clone(), crate::exit::ExitCode::Ok),
         crate::answer::changes_result(planted.clone()),
         crate::answer::scan_result(planted.clone(), &[]),
-        crate::answer::dry_run_result(planted.clone(), true),
         crate::answer::media_document(planted.clone(), Vec::new(), false, true),
         crate::answer::paged_object_list(
             planted.clone(),

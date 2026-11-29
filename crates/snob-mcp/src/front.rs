@@ -258,6 +258,11 @@ pub struct ServedRecord {
     pub reason: StopReason,
     pub own_changes: usize,
     pub limited: Option<Limited>,
+    /// How many accounts the walk that served it read in this call, and of
+    /// how many the list declared: what the command line's `served` line
+    /// says beside it, nothing for a list that was not walked now.
+    pub accounts: usize,
+    pub of: Option<u64>,
 }
 
 /// Progress notification sent from [`McpProgress`] to the originating task.
@@ -340,6 +345,8 @@ pub struct McpProgress {
     served: Mutex<Vec<ServedRecord>>,
     seen_total: Mutex<Option<f64>>,
     step_count: Mutex<u64>,
+    /// How many accounts the walk under way has read, and of how many.
+    read: Mutex<(usize, Option<u64>)>,
 }
 
 impl McpProgress {
@@ -350,7 +357,14 @@ impl McpProgress {
             served: Mutex::new(Vec::new()),
             seen_total: Mutex::new(None),
             step_count: Mutex::new(0),
+            read: Mutex::new((0, None)),
         }
+    }
+
+    fn read(&self) -> std::sync::MutexGuard<'_, (usize, Option<u64>)> {
+        self.read
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Returns every [`ServedRecord`] announced during the run.
@@ -387,6 +401,7 @@ impl Progress for McpProgress {
     fn event(&self, event: &Event) {
         match event {
             Event::Started { estimated, resumed } => {
+                *self.read() = (0, *estimated);
                 let total = estimated.map(|n| n as f64);
                 *self
                     .seen_total
@@ -404,6 +419,7 @@ impl Progress for McpProgress {
                 running_total,
                 ..
             } => {
+                self.read().0 = *running_total;
                 let total = *self
                     .seen_total
                     .lock()
@@ -436,6 +452,7 @@ impl Progress for McpProgress {
                 ));
             }
             Event::Finished { pages, users, .. } => {
+                self.read().0 = *users;
                 let total = *self
                     .seen_total
                     .lock()
@@ -474,6 +491,7 @@ impl Progress for McpProgress {
     }
 
     fn served(&self, served: &Served<'_>) {
+        let (accounts, of) = std::mem::take(&mut *self.read());
         self.served
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -485,6 +503,8 @@ impl Progress for McpProgress {
                 reason: served.reason,
                 own_changes: served.own_changes,
                 limited: served.limited,
+                accounts,
+                of,
             });
     }
 

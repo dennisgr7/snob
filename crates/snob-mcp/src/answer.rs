@@ -18,7 +18,6 @@ pub mod document;
 
 use serde_json::{Value, json};
 use snob_core::doc::error::{ErrorDoc, Reason};
-use snob_core::model::User;
 use snob_engine::runtime::exit::Failure;
 
 use super::child::Finished;
@@ -196,6 +195,8 @@ pub fn served_values(records: &[ServedRecord]) -> Vec<Value> {
                 "taken_at": record.taken_at,
                 "cooldown_until": record.cooldown_until,
                 "reason": record.reason.as_str(),
+                "accounts": record.accounts,
+                "of": record.of,
             });
             if record.own_changes > 0 {
                 said["own_changes"] = json!(record.own_changes);
@@ -420,45 +421,23 @@ pub fn from_error_doc(doc: &ErrorDoc, served_raw: &[Value], partial: Option<Valu
     }
 }
 
-/// Formats an in-process list of [`User`]s with optional `served` records and
-/// pagination.
-pub fn list_result(
-    users: &[User],
-    served_raw: &[Value],
-    offset: usize,
-    limit: Option<usize>,
-    paginate: bool,
-) -> Answer {
-    let raw_items: Vec<Value> = users
-        .iter()
-        .filter_map(|u| serde_json::to_value(u).ok())
-        .collect();
-    let items = compact(&raw_items);
-    if let Some(refused) = past_the_end(items.len(), offset, limit) {
-        return refused;
+/// `told`, a use case's answer, with where the lists the engine read for it
+/// came from beside it (`served`, and `complete` and `cooldown_until` when
+/// they say so), on the page and on the list held for its later pages.
+pub fn with_served(mut told: Answer, served_raw: &[Value]) -> Answer {
+    if told.failed || served_raw.is_empty() {
+        return told;
     }
-    let mut whole_items = None;
-    let mut body = page(&items, offset, limit, paginate);
-    if !body["next_offset"].is_null() {
-        whole_items = Some(items);
+    attach_served(&mut told.body, served_raw);
+    if let Some(whole) = &mut told.whole {
+        for key in ABOUT {
+            if let Some(value) = told.body.get(key) {
+                whole.about.insert(key.to_string(), value.clone());
+            }
+        }
     }
-    attach_served(&mut body, served_raw);
-    let whole = whole_items.map(|items| Whole {
-        items,
-        about: ABOUT
-            .iter()
-            .copied()
-            .filter_map(|key| Some((key.to_string(), body.get(key)?.clone())))
-            .collect(),
-        pictures: Vec::new(),
-        limit,
-    });
-    Answer {
-        failed: false,
-        body: cleaned(body),
-        whole,
-        pictures: Vec::new(),
-    }
+    told.body = cleaned(told.body);
+    told
 }
 
 /// Formats an in-process `snob_scan` document, bounding `followed_by.accounts`
@@ -470,20 +449,6 @@ pub fn scan_result(document: Value, served_raw: &[Value]) -> Answer {
     Answer {
         failed: false,
         body: cleaned(body),
-        whole: None,
-        pictures: Vec::new(),
-    }
-}
-
-/// Formats an estimate document (`dry_run: true`), marking `exit: "rate_limited"`
-/// when in cooldown without failing the call.
-pub fn dry_run_result(mut document: Value, in_cooldown: bool) -> Answer {
-    if in_cooldown && let Some(fields) = document.as_object_mut() {
-        fields.insert("exit".into(), json!(ExitCode::RateLimited.as_str()));
-    }
-    Answer {
-        failed: false,
-        body: cleaned(document),
         whole: None,
         pictures: Vec::new(),
     }
@@ -2239,13 +2204,17 @@ mod tests {
     /// A dry run in a cooldown marks `exit: rate_limited` without failing.
     #[test]
     fn an_estimate_in_a_cooldown_is_an_answer_and_a_bare_exit_five_is_not() {
-        let estimate =
-            json!({"dry_run": true, "sends_now": false, "cooldown_until": 1_800_000_000});
-        let told = dry_run_result(estimate, true);
+        let estimate = snob_core::doc::estimate::populated();
+        let told = document::document(
+            &estimate,
+            &document::Shape::Whole,
+            document::Addresses::OwnLinkOnly,
+        );
         assert!(!told.failed, "{}", told.body);
+        assert_eq!(told.body["dry_run"], true);
         assert_eq!(told.body["sends_now"], false);
         assert_eq!(told.body["exit"], "rate_limited");
-        assert_eq!(told.body["cooldown_until"], 1_800_000_000);
+        assert!(told.body["cooldown_until"].is_i64(), "{}", told.body);
 
         let bare = from_walk(
             list_kind(0, None),

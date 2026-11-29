@@ -8773,8 +8773,9 @@ async fn the_eleventh_agent_write_in_a_day_is_refused() {
 /// In a cooldown a write, a refresh and a list with nothing stored to serve
 /// are refused **before the person is asked**, as their own runs would
 /// refuse them, with when the cooldown lifts; a list with something stored
-/// is still asked about and served, and none of it is recorded as an act,
-/// since nothing was read or sent.
+/// is served as the stored list it is, **unasked, as the command line
+/// serves it**, and none of it is recorded as an act, since nothing was
+/// read or sent.
 #[cfg(feature = "mcp")]
 #[tokio::test]
 async fn a_cooldown_refuses_a_call_before_anybody_is_asked() {
@@ -8834,12 +8835,14 @@ async fn a_cooldown_refuses_a_call_before_anybody_is_asked() {
         );
     }
 
-    let served = confirmed_in_chat(
-        &mut client,
-        "snob_list",
-        serde_json::json!({ "list": "followers", "account": "someone" }),
-    )
-    .await;
+    // **Nobody is asked for what the walk would serve from storage**, as
+    // the command line asks nobody for it in a cooldown.
+    let served = client
+        .call(
+            "snob_list",
+            serde_json::json!({ "list": "followers", "account": "someone" }),
+        )
+        .await;
     assert_eq!(served["isError"], false, "{served}");
     let told = &served["structuredContent"];
     assert_eq!(told["count"], 3, "{served}");

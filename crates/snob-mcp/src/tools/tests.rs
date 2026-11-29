@@ -568,108 +568,6 @@ fn a_profile_picture_is_embedded_and_saved_only_where_the_server_was_told() {
     }
 }
 
-/// How old a stored list may be is the call's to say, in plain units
-/// within bounds, and only where age decides.
-#[test]
-fn a_stored_list_may_be_given_an_age_only_where_age_decides() {
-    let list = |args: Value| call("snob_list", args);
-    let aged = list(json!({"list": "fans", "max_age": "6h"})).unwrap();
-    assert!(aged.args.contains(&"--max-age=6h".to_string()));
-    let at = |flag: &str| aged.args.iter().position(|arg| arg == flag).unwrap();
-    assert!(
-        at("--max-age=6h") > at("--format"),
-        "after the delivery flags"
-    );
-    // Held under it: another age is another read.
-    assert_ne!(
-        aged.page.as_ref().unwrap().of,
-        list(json!({"list": "fans"})).unwrap().page.unwrap().of
-    );
-    // An estimate honors it too.
-    let estimate = list(json!({"list": "fans", "dry_run": true, "max_age": "2d"})).unwrap();
-    assert!(estimate.args.contains(&"--max-age=2d".to_string()));
-    assert_eq!(estimate.spends, Spends::Nothing);
-
-    for wrong in [
-        json!({"list": "fans", "max_age": "6"}),
-        json!({"list": "fans", "max_age": "--refresh"}),
-        json!({"list": "fans", "max_age": "6 h"}),
-        json!({"list": "fans", "max_age": "0s"}),
-        json!({"list": "fans", "max_age": "30s"}),
-        json!({"list": "fans", "max_age": "2y"}),
-        json!({"list": "fans", "max_age": "400d"}),
-        json!({"list": "fans", "max_age": 6}),
-        json!({"list": "fans", "max_age": "6h", "mode": "stored"}),
-        json!({"list": "fans", "max_age": "6h", "mode": "refresh"}),
-    ] {
-        assert!(
-            matches!(list(wrong.clone()), Err(Unplannable::Invalid(_))),
-            "{wrong}"
-        );
-    }
-}
-
-/// The scan is a walk of two lists, so it runs as a job and asks for
-/// another account's as a list does; stored or estimated, it sends
-/// nothing, inline.
-#[test]
-fn reading_past_the_day_is_always_asked_and_never_from_storage() {
-    let own = call("snob_list", json!({"list": "followers", "same_day": true})).unwrap();
-    assert!(own.args.contains(&"--same-day".to_string()));
-    assert!(!own.args.contains(&"-y".to_string()));
-    let ask = own.ask.expect("asked, even for the account's own list");
-    assert_eq!(ask.about, About::Walk);
-    assert!(
-        ask.text.starts_with("Read your followers list"),
-        "{}",
-        ask.text
-    );
-    assert!(ask.text.contains("past today's budget"), "{}", ask.text);
-    assert_eq!(own.run, Run::Job { wait: WAIT_SECONDS });
-
-    let theirs = call(
-        "snob_list",
-        json!({"list": "fans", "account": "someone", "same_day": true}),
-    )
-    .unwrap();
-    let text = theirs.ask.expect("asked").text;
-    assert!(text.starts_with("Read @someone's fans list"), "{text}");
-    assert!(text.contains("past today's budget"), "{text}");
-
-    // Without it, nothing changes.
-    let plain = call("snob_list", json!({"list": "followers"})).unwrap();
-    assert!(plain.ask.is_none());
-    assert!(!plain.args.contains(&"--same-day".to_string()));
-
-    // An estimate says what it would cost, and asks nothing.
-    let estimate = call(
-        "snob_list",
-        json!({"list": "followers", "same_day": true, "dry_run": true}),
-    )
-    .unwrap();
-    assert!(estimate.args.contains(&"--same-day".to_string()));
-    assert!(estimate.ask.is_none());
-
-    assert!(
-        call(
-            "snob_list",
-            json!({"list": "followers", "same_day": true, "mode": "stored"})
-        )
-        .is_err()
-    );
-    assert!(call("snob_list", json!({"list": "followers", "same_day": "yes"})).is_err());
-
-    let scan = call("snob_scan", json!({"same_day": true})).unwrap();
-    assert!(scan.args.contains(&"--same-day".to_string()));
-    assert!(
-        scan.ask
-            .expect("asked")
-            .text
-            .starts_with("Read your followers and following lists")
-    );
-    assert!(call("snob_scan", json!({"same_day": true, "mode": "stored"})).is_err());
-}
-
 #[test]
 fn the_accounts_here_change_only_with_any_account_and_a_yes() {
     let accounts = Offer {
@@ -769,14 +667,11 @@ fn a_scan_is_a_job_that_asks_for_another_accounts_lists() {
     assert!(stored.args.contains(&"--offline".to_string()));
     assert!(stored.args.contains(&"--progress-json".to_string()));
 
+    // Its estimate is the dry run's use case (`tests/lists.rs`).
     let estimate = scan(json!({"account": "x", "dry_run": true, "mode": "refresh"}));
-    assert_eq!(
-        estimate.args,
-        ["scan", "x", "--dry-run", "--format", "json", "--refresh"]
-    );
     assert!(estimate.ask.is_none());
     assert_eq!(estimate.spends, Spends::Nothing);
-    assert!(estimate.answers.contains(&ExitCode::RateLimited));
+    assert_eq!(estimate.run, Run::Inline);
 
     // What a job is started from keeps its arguments, but for how the
     // call is answered.
@@ -869,22 +764,6 @@ fn a_yes_is_bound_to_the_account_resolved_before_asking() {
 }
 
 #[test]
-fn another_accounts_list_asks_unless_it_is_only_read_from_storage() {
-    let walked = call("snob_list", json!({"list": "following", "account": "x"})).unwrap();
-    assert_eq!(walked.ask.map(|asked| asked.about), Some(About::Walk));
-    assert!(walked.args.contains(&"-y".to_string()));
-
-    let stored = call(
-        "snob_list",
-        json!({"list": "following", "account": "x", "mode": "stored"}),
-    )
-    .unwrap();
-    assert!(stored.ask.is_none());
-    assert!(stored.args.contains(&"--offline".to_string()));
-    assert!(!stored.args.contains(&"-y".to_string()));
-}
-
-#[test]
 fn a_name_that_could_be_a_flag_is_refused() {
     for name in ["--refresh", "-y", "a b", "", "åå‰", "x\u{202e}"] {
         assert!(
@@ -898,78 +777,6 @@ fn a_name_that_could_be_a_flag_is_refused() {
 fn an_argument_the_tool_does_not_take_is_refused() {
     assert!(call("snob_list", json!({"list": "fans", "mod": "stored"})).is_err());
     assert!(call("snob_status", json!({"x": 1})).is_err());
-}
-
-#[test]
-fn a_dry_run_is_an_estimate_and_takes_no_shaping_flags() {
-    let dry = call("snob_list", json!({"list": "fans", "dry_run": true})).unwrap();
-    assert!(dry.args.contains(&"--dry-run".to_string()));
-    assert!(!dry.args.contains(&"--no-interactive".to_string()));
-    assert!(
-        call(
-            "snob_list",
-            json!({"list": "fans", "dry_run": true, "limit": 3})
-        )
-        .is_err()
-    );
-}
-
-/// A list is filtered by attributes in the command, so a later page, held
-/// or read from the store, is the filtered list; each attribute counts
-/// once, and nothing else is a flag.
-#[test]
-fn a_list_is_filtered_by_attributes_in_its_command() {
-    let first = call(
-        "snob_list",
-        json!({"list": "fans", "hide": ["verified", "no_pfp", "verified"], "only": ["private"]}),
-    )
-    .unwrap();
-    assert!(first.args.contains(&"--hide=verified,no-pfp".to_string()));
-    assert!(first.args.contains(&"--only=private".to_string()));
-    // Before the delivery flags, as the page's own command reads them.
-    let at = |plan: &Plan, flag: &str| plan.args.iter().position(|arg| arg == flag).unwrap();
-    assert!(at(&first, "--hide=verified,no-pfp") < at(&first, "--format"));
-
-    // Not the same list as the unfiltered one, so not held under its key.
-    let plain = call("snob_list", json!({"list": "fans"})).unwrap();
-    assert_ne!(first.page.unwrap().of, plain.page.unwrap().of);
-
-    // A later page reads the filtered list from the store.
-    let later = call(
-        "snob_list",
-        json!({"list": "fans", "hide": ["private"], "offset": 200}),
-    )
-    .unwrap();
-    assert!(later.args.contains(&"--hide=private".to_string()));
-    assert!(later.args.contains(&"--offline".to_string()));
-    assert_eq!(later.spends, Spends::Nothing);
-
-    // From the store, and in a job's recorded arguments.
-    let stored = call(
-        "snob_list",
-        json!({"list": "friends", "mode": "stored", "only": ["verified"]}),
-    )
-    .unwrap();
-    assert!(stored.args.contains(&"--only=verified".to_string()));
-    assert_eq!(stored.spends, Spends::Nothing);
-
-    for wrong in [
-        json!({"list": "fans", "hide": "verified"}),
-        json!({"list": "fans", "hide": []}),
-        json!({"list": "fans", "hide": ["bot"]}),
-        json!({"list": "fans", "hide": ["no-pfp"]}),
-        json!({"list": "fans", "only": ["--refresh"]}),
-        json!({"list": "fans", "only": [1]}),
-        json!({"list": "fans", "dry_run": true, "hide": ["private"]}),
-    ] {
-        assert!(
-            matches!(
-                call("snob_list", wrong.clone()),
-                Err(Unplannable::Invalid(_))
-            ),
-            "{wrong}"
-        );
-    }
 }
 
 /// A scan's counts are cut as `scan --hide/--only` cuts them, walked or
@@ -1034,31 +841,6 @@ fn the_calls_that_ask_take_a_confirmation_and_the_others_do_not() {
         call("snob_status", json!({ "confirmation": "x" })),
         Err(Unplannable::Invalid(_))
     ));
-}
-
-#[test]
-fn the_question_names_only_the_validated_account() {
-    // Every question there is, for two names: with the name taken out
-    // they are the same text, so nothing else in it came from the call,
-    // and that text is plain printable ASCII of our own.
-    let asked = |name: &str, args: Value| call(name, args).unwrap().ask.unwrap().text;
-    for (tool, args) in [
-        ("snob_list", json!({"list": "followers"})),
-        ("snob_list", json!({"list": "fans", "mode": "refresh"})),
-    ] {
-        let with = |who: &str| {
-            let mut args = args.clone();
-            args["account"] = json!(who);
-            asked(tool, args).replace(who.trim_start_matches('@'), "{who}")
-        };
-        let one = with("@someone");
-        assert_eq!(one, with("other.name_2"), "{tool}");
-        assert!(one.contains("@{who}"), "{one}");
-        assert!(
-            one.chars().all(|c| c == ' ' || c.is_ascii_graphic()),
-            "{one}"
-        );
-    }
 }
 
 #[test]
@@ -1200,111 +982,6 @@ fn a_client_is_named_in_a_few_plain_characters() {
 }
 
 #[test]
-fn a_later_page_is_read_from_the_store_and_asks_nothing() {
-    let first = call(
-        "snob_list",
-        json!({"list": "followers", "account": "x", "limit": 900}),
-    )
-    .unwrap();
-    assert!(first.ask.is_some());
-    let first_page = first.page.clone().unwrap();
-    assert_eq!(first_page.offset, 0);
-    assert_eq!(first_page.of, first.binding("snob_list"));
-    assert!(!first_page.held_only);
-    // An offset of 0 is the first page, spelled out.
-    assert_eq!(
-        call(
-            "snob_list",
-            json!({"list": "followers", "account": "x", "limit": 900, "offset": 0})
-        )
-        .unwrap(),
-        first
-    );
-
-    let later = call(
-        "snob_list",
-        json!({"list": "followers", "account": "@x", "limit": 900, "offset": 200}),
-    )
-    .unwrap();
-    assert!(later.ask.is_none(), "stored data is not asked about");
-    assert_eq!(later.spends, Spends::Nothing);
-    assert!(later.args.contains(&"--offline".to_string()));
-    assert!(!later.args.contains(&"-y".to_string()));
-    assert!(
-        !later.args.contains(&"--limit".to_string()),
-        "the server applies the limit, so it can say the whole list's total: {:?}",
-        later.args
-    );
-    let page = later.page.unwrap();
-    assert_eq!(page.offset, 200);
-    assert_eq!(page.limit, Some(900));
-    assert_eq!(page.of, first_page.of, "held under the call that read it");
-    assert!(!page.of.contains("offset") && !page.of.contains("200"));
-
-    // From a list read in auto mode or in stored mode alike, never a walk.
-    for mode in ["auto", "stored"] {
-        let later = call(
-            "snob_list",
-            json!({"list": "fans", "mode": mode, "offset": 5}),
-        )
-        .unwrap();
-        assert!(later.args.contains(&"--offline".to_string()), "{mode}");
-        assert_eq!(later.spends, Spends::Nothing, "{mode}");
-    }
-}
-
-/// A refresh reads the list a later page is of, so the page is held under
-/// the key a later page computes, whatever its mode, and a later page
-/// with mode "refresh" (the same arguments, and an offset) is the same
-/// later page, which walks nothing.
-#[test]
-fn a_refresh_is_held_where_its_later_pages_look() {
-    for max_pages in [None, Some(2)] {
-        let with = |mut args: Value| {
-            if let Some(pages) = max_pages {
-                args["max_pages"] = json!(pages);
-            }
-            call("snob_list", args).unwrap()
-        };
-        let first = with(json!({"list": "followers", "account": "x", "mode": "refresh"}));
-        assert!(first.args.contains(&"--refresh".to_string()));
-        let of = first.page.unwrap().of;
-        assert!(!of.contains("--refresh"), "{of}");
-        for mode in [json!("refresh"), json!("auto"), Value::Null] {
-            let mut args = json!({"list": "followers", "account": "x", "offset": 200});
-            if !mode.is_null() {
-                args["mode"] = mode.clone();
-            }
-            let later = with(args);
-            assert_eq!(later.spends, Spends::Nothing, "{mode}");
-            assert!(later.ask.is_none(), "{mode}");
-            assert!(!later.args.contains(&"--refresh".to_string()), "{mode}");
-            let page = later.page.unwrap();
-            assert_eq!(page.of, of, "{mode}");
-            assert_eq!(page.held_only, max_pages.is_some());
-        }
-    }
-}
-
-/// What is stored is read with `--progress-json`, for the `served` line
-/// that says when it was stored; a walk run as a job gets it from its
-/// supervisor, and nothing else is given it.
-#[test]
-fn a_stored_read_says_where_its_list_came_from() {
-    for args in [
-        json!({"list": "fans", "mode": "stored"}),
-        json!({"list": "fans", "offset": 5}),
-        json!({"list": "fans", "mode": "refresh", "offset": 5}),
-    ] {
-        let plan = call("snob_list", args.clone()).unwrap();
-        assert!(plan.args.contains(&"--offline".to_string()), "{args}");
-        assert!(plan.args.contains(&"--progress-json".to_string()), "{args}");
-    }
-    let walk = call("snob_list", json!({"list": "fans"})).unwrap();
-    assert!(!walk.args.contains(&"--progress-json".to_string()));
-}
-
-#[test]
 fn a_page_takes_no_dry_run_and_only_a_whole_number() {
     for args in [
         json!({"list": "fans", "offset": -1}),
@@ -1343,20 +1020,6 @@ fn a_page_takes_no_dry_run_and_only_a_whole_number() {
         )
         .is_ok()
     );
-}
-
-#[test]
-fn a_page_of_a_walk_given_max_pages_is_handed_back_only_while_held() {
-    let later = call(
-        "snob_list",
-        json!({"list": "fans", "max_pages": 30, "offset": 200}),
-    )
-    .unwrap();
-    assert!(later.page.as_ref().unwrap().held_only);
-    // Not passed on: a stored list is not walked.
-    assert!(!later.args.contains(&"--max-pages".to_string()));
-    let first = call("snob_list", json!({"list": "fans", "max_pages": 30})).unwrap();
-    assert_eq!(later.page.unwrap().of, first.binding("snob_list"));
 }
 
 #[test]
