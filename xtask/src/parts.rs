@@ -157,8 +157,9 @@ pub fn ig_doc_tests() -> Step {
 }
 
 /// The app's in-process tests, as the harness's `logic` suite runs them:
-/// GPUI's test platform, which opens no window. Every test binary runs,
-/// so one run reports every failure, as nextest's do.
+/// GPUI's test platform, which opens no window; and the harness's own unit
+/// tests, which start nothing. Every test binary runs, so one run reports
+/// every failure, as nextest's do.
 pub fn desktop_tests(extra: &[String]) -> Step {
     let step = Step::cargo(
         Dir::Desktop,
@@ -168,6 +169,8 @@ pub fn desktop_tests(extra: &[String]) -> Step {
             "testing",
             "--lib",
             "--tests",
+            "--example",
+            "harness",
             "--no-fail-fast",
             "--locked",
         ],
@@ -565,7 +568,7 @@ mod tests {
         assert_eq!(
             shown(&test_steps(root(), &args).unwrap()),
             [
-                "(cd apps/desktop && cargo test --features testing --lib --tests --no-fail-fast --locked -- scan)"
+                "(cd apps/desktop && cargo test --features testing --lib --tests --example harness --no-fail-fast --locked -- scan)"
             ]
         );
     }
@@ -580,7 +583,7 @@ mod tests {
             "{steps:?}"
         );
         assert!(
-            steps[1].ends_with("--lib --tests --no-fail-fast --locked)"),
+            steps[1].ends_with("--lib --tests --example harness --no-fail-fast --locked)"),
             "{steps:?}"
         );
     }
@@ -592,7 +595,7 @@ mod tests {
             [
                 "cargo nextest run --workspace --all-features --locked --profile agent",
                 "cargo test --doc -p snob-ig --locked",
-                "(cd apps/desktop && cargo test --features testing --lib --tests --no-fail-fast --locked)",
+                "(cd apps/desktop && cargo test --features testing --lib --tests --example harness --no-fail-fast --locked)",
             ]
         );
     }

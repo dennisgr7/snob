@@ -144,41 +144,52 @@ fn snob_beside(exe: &Path) -> anyhow::Result<()> {
 
 /// The longest path the app's sockets under a scenario's root may take:
 /// a Unix socket's is at most 107 bytes on Linux and 103 on macOS.
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 const MOST_SOCKET_PATH: usize = 100;
 
 /// The longest of those sockets, under the root.
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 const SOCKET_IN_A_ROOT: &str = "data/desktop-control.sock";
 
-/// A scenario's root: `<out>/roots/<its name>`, **its name cut short and
-/// told apart by a hash where the app's control socket under it would be
-/// too long a path to listen at** (Unix; a pipe's name on Windows is not a
-/// path).
+/// A scenario's root: `<out>/roots/<its name>`, absolute on Unix, **its
+/// name cut short and told apart by a hash where the app's control socket
+/// under it would be too long a path to listen at** (`root_name`; a pipe's
+/// name on Windows is not a path).
 fn root_of(out: &Path, name: &str) -> PathBuf {
     let roots = out.join("roots");
-    let full = slug(name);
     #[cfg(unix)]
     {
-        let roots = std::path::absolute(&roots).unwrap_or_else(|_| roots.clone());
-        let taken = roots.as_os_str().len() + 2 + SOCKET_IN_A_ROOT.len();
-        let room = MOST_SOCKET_PATH.saturating_sub(taken);
-        if full.len() > room {
-            // FNV-1a: the same name gets the same root on every run.
-            let mut hash: u32 = 0x811c_9dc5;
-            for byte in name.bytes() {
-                hash ^= u32::from(byte);
-                hash = hash.wrapping_mul(0x0100_0193);
-            }
-            let cut = full[..room.saturating_sub(9).min(full.len())].trim_end_matches('-');
-            return roots.join(if cut.is_empty() {
-                format!("{hash:08x}")
-            } else {
-                format!("{cut}-{hash:08x}")
-            });
-        }
+        let roots = std::path::absolute(&roots).unwrap_or(roots);
+        let name = root_name(roots.as_os_str().len(), name);
+        roots.join(name)
     }
-    roots.join(full)
+    #[cfg(not(unix))]
+    roots.join(slug(name))
+}
+
+/// The name of a scenario's root in a directory `roots_len` bytes long:
+/// its slug, or, where `<roots>/<slug>/` and `SOCKET_IN_A_ROOT` would pass
+/// `MOST_SOCKET_PATH`, the slug cut to what fits beside a hash of the whole
+/// name, or the hash alone.
+#[cfg(any(unix, test))]
+fn root_name(roots_len: usize, name: &str) -> String {
+    let full = slug(name);
+    let room = MOST_SOCKET_PATH.saturating_sub(roots_len + 2 + SOCKET_IN_A_ROOT.len());
+    if full.len() <= room {
+        return full;
+    }
+    // FNV-1a: the same name gets the same root on every run.
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in name.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    let cut = full[..room.saturating_sub(9)].trim_end_matches('-');
+    if cut.is_empty() {
+        format!("{hash:08x}")
+    } else {
+        format!("{cut}-{hash:08x}")
+    }
 }
 
 /// A scenario's own corner of `out`.
@@ -2131,4 +2142,38 @@ async fn endurance(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
         Ok(_) => outcome.noted("memory could not be read on this system"),
         Err(e) => outcome.failed(format!("{e:#}")),
     }]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The control socket's path under a root named `name` in `roots_len`.
+    fn socket_path_len(roots_len: usize, name: &str) -> usize {
+        roots_len + 1 + name.len() + 1 + SOCKET_IN_A_ROOT.len()
+    }
+
+    #[test]
+    fn a_root_whose_socket_fits_keeps_its_name_whole() {
+        assert_eq!(root_name(20, "Sign in, then out"), "sign-in-then-out");
+    }
+
+    #[test]
+    fn a_root_whose_socket_would_not_fit_is_cut_to_the_budget_and_hashed() {
+        let long = "The profile page scanned in the small window, then resting";
+        let roots_len = 40;
+        let short = root_name(roots_len, long);
+        assert_eq!(socket_path_len(roots_len, &short), MOST_SOCKET_PATH);
+        assert!(short.starts_with("the-profile-page"), "{short}");
+        assert_eq!(short, root_name(roots_len, long), "the same name every run");
+        let other = root_name(roots_len, &format!("{long}, again"));
+        assert_ne!(short, other, "two names cut alike are told apart");
+    }
+
+    #[test]
+    fn a_root_with_no_room_for_a_cut_is_its_hash_alone() {
+        let name = root_name(64, "Any scenario at all");
+        assert_eq!(name.len(), 8, "{name}");
+        assert!(name.chars().all(|c| c.is_ascii_hexdigit()), "{name}");
+    }
 }
