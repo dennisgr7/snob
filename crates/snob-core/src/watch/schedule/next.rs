@@ -11,7 +11,9 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, MappedLocalTime, NaiveDateTime, Offset, TimeDelta, TimeZone};
+use jiff::civil::{DateTime, Time};
+use jiff::tz::{AmbiguousOffset, Offset, TimeZone};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::Epoch;
 
@@ -49,12 +51,12 @@ enum Direction {
 /// Accepted: where a fall-back crosses midnight, a forward jump to tomorrow
 /// steps over the second showing of "yesterday 23:xx", which can lose a
 /// first run landing in that hour, once a year.
-fn minutes_on_named_days<'a, Tz: TimeZone>(
+fn minutes_on_named_days<'a>(
     calendar: &'a Calendar,
-    zone: &'a Tz,
+    zone: &'a TimeZone,
     from: i64,
     direction: Direction,
-) -> impl Iterator<Item = (i64, DateTime<Tz>)> + 'a {
+) -> impl Iterator<Item = (i64, DateTime)> + 'a {
     let step = match direction {
         Direction::Forward => 1,
         Direction::Backward => -1,
@@ -67,21 +69,21 @@ fn minutes_on_named_days<'a, Tz: TimeZone>(
             }
             // Past what a count of seconds holds, there is no further moment.
             let seconds = cursor.checked_mul(60)?;
-            let Some(at) = instant(zone, seconds) else {
+            let Some(at) = reading(zone, seconds) else {
                 cursor += step;
                 continue;
             };
-            if calendar.allows_day(&at) {
+            if calendar.allows_day(at.date()) {
                 let found = (cursor, at);
                 cursor += step;
                 return Some(found);
             }
             let landing = match direction {
                 Direction::Forward => first_instant_of_next_local_day(&at, zone)
-                    .map(|instant| minute_at_or_after(instant.timestamp()))
+                    .map(|instant| minute_at_or_after(instant.as_second()))
                     .filter(|minute| *minute > cursor),
                 Direction::Backward => last_instant_of_previous_local_day(&at, zone)
-                    .map(|instant| instant.timestamp().div_euclid(60))
+                    .map(|instant| instant.as_second().div_euclid(60))
                     .filter(|minute| *minute < cursor),
             };
             cursor = landing.unwrap_or(cursor + step);
@@ -89,16 +91,45 @@ fn minutes_on_named_days<'a, Tz: TimeZone>(
     })
 }
 
-/// The instant `seconds` names, when the zone can read its wall clock.
+/// What the wall clock of `zone` reads at the instant `seconds` names, when
+/// there is such an instant.
 ///
-/// **Every conversion goes through here**: at the edge of chrono's range an
-/// instant exists whose local time does not, and `naive_local` and
-/// `date_naive` panic on it.
-fn instant<Tz: TimeZone>(zone: &Tz, seconds: i64) -> Option<DateTime<Tz>> {
-    let at = zone.timestamp_opt(seconds, 0).single()?;
-    at.naive_utc()
-        .checked_add_offset(at.offset().fix())
-        .map(|_| at)
+/// **Every conversion goes through here**: past the range of a `Timestamp`
+/// (the years -9999 to 9999) a count of seconds names no instant jiff can
+/// hold, and there is nothing to read. That is asked of the range first, as
+/// a search past it asks once a minute and jiff's refusal builds an error.
+fn reading(zone: &TimeZone, seconds: i64) -> Option<DateTime> {
+    if !(Timestamp::MIN.as_second()..=Timestamp::MAX.as_second()).contains(&seconds) {
+        return None;
+    }
+    Timestamp::from_second(seconds)
+        .ok()
+        .map(|at| zone.to_datetime(at))
+}
+
+/// The instants at which the wall clock of `zone` reads `local`, earliest
+/// first: the first alone where it reads it once, both where the clocks go
+/// back over it, and neither where they jump over it.
+fn showings(zone: &TimeZone, local: DateTime) -> (Option<Timestamp>, Option<Timestamp>) {
+    let at = |offset: Offset| offset.to_timestamp(local).ok();
+    match zone.to_ambiguous_timestamp(local).offset() {
+        AmbiguousOffset::Unambiguous { offset } => (at(offset), None),
+        // The offset before a fall-back is the larger, so it reads `local`
+        // first.
+        AmbiguousOffset::Fold { before, after } => (at(before), at(after)),
+        AmbiguousOffset::Gap { .. } => (None, None),
+    }
+}
+
+/// The first instant the wall clock reads `local`; `None` when it never does.
+fn earliest(zone: &TimeZone, local: DateTime) -> Option<Timestamp> {
+    showings(zone, local).0
+}
+
+/// The last instant the wall clock reads `local`; `None` when it never does.
+fn latest(zone: &TimeZone, local: DateTime) -> Option<Timestamp> {
+    let (first, second) = showings(zone, local);
+    second.or(first)
 }
 
 /// The first whole minute at or after an instant.
@@ -109,23 +140,17 @@ fn minute_at_or_after(seconds: i64) -> i64 {
 /// The first instant of the local day after the one `at` falls in: the
 /// earlier showing of an ambiguous midnight, and `None` when the zone skips
 /// its own midnight.
-fn first_instant_of_next_local_day<Tz: TimeZone>(
-    at: &DateTime<Tz>,
-    zone: &Tz,
-) -> Option<DateTime<Tz>> {
-    let tomorrow = at.date_naive().succ_opt()?.and_hms_opt(0, 0, 0)?;
-    zone.from_local_datetime(&tomorrow).earliest()
+fn first_instant_of_next_local_day(at: &DateTime, zone: &TimeZone) -> Option<Timestamp> {
+    let tomorrow = at.date().tomorrow().ok()?.to_datetime(Time::midnight());
+    earliest(zone, tomorrow)
 }
 
 /// The last minute of the local day before the one `at` falls in: the later
 /// showing of an ambiguous 23:59, and `None` when the zone has no such
 /// instant.
-fn last_instant_of_previous_local_day<Tz: TimeZone>(
-    at: &DateTime<Tz>,
-    zone: &Tz,
-) -> Option<DateTime<Tz>> {
-    let yesterday = at.date_naive().pred_opt()?.and_hms_opt(23, 59, 0)?;
-    zone.from_local_datetime(&yesterday).latest()
+fn last_instant_of_previous_local_day(at: &DateTime, zone: &TimeZone) -> Option<Timestamp> {
+    let yesterday = at.date().yesterday().ok()?.at(23, 59, 0, 0);
+    latest(zone, yesterday)
 }
 
 /// The next moment this schedule is due after `now`; `now` itself when a run
@@ -133,11 +158,11 @@ fn last_instant_of_previous_local_day<Tz: TimeZone>(
 ///
 /// The zone is what turns moments into wall-clock time, and is passed in so
 /// a test can pick one. The preflight and the loop both ask this function.
-pub fn next_after<Tz: TimeZone>(
+pub fn next_after(
     schedule: &Schedule,
     last_run: Option<Epoch>,
     now: Epoch,
-    zone: &Tz,
+    zone: &TimeZone,
 ) -> Option<Epoch> {
     next_after_asked_since(schedule, last_run, None, now, zone)
 }
@@ -145,12 +170,12 @@ pub fn next_after<Tz: TimeZone>(
 /// [`next_after`], for a caller that has been asking since `asked_since`: the
 /// look back of a calendar nothing has run on then starts at that minute, not
 /// at the minute of `now`.
-fn next_after_asked_since<Tz: TimeZone>(
+fn next_after_asked_since(
     schedule: &Schedule,
     last_run: Option<Epoch>,
     asked_since: Option<Epoch>,
     now: Epoch,
-    zone: &Tz,
+    zone: &TimeZone,
 ) -> Option<Epoch> {
     let Some(calendar) = &schedule.calendar else {
         // No grid: the interval counts from the run itself (`--every 6h`
@@ -200,13 +225,13 @@ impl Behind {
     /// is the minute `now` is in (a first run at 09:00:20 for `--at 09:00` is
     /// not a day late), or the minute a timer first asked
     /// ([`due_asked_since`]), never later than `now`.
-    fn of<Tz: TimeZone>(
+    fn of(
         schedule: &Schedule,
         calendar: &Calendar,
         last_run: Option<Epoch>,
         asked_since: Option<Epoch>,
         now: Epoch,
-        zone: &Tz,
+        zone: &TimeZone,
     ) -> Self {
         let Some(last) = last_run else {
             let asked = asked_since.map_or(now, |asked| asked.min(now));
@@ -229,12 +254,12 @@ impl Behind {
 /// The most recent moment from the minute `earliest` to `now` that a run is
 /// owed for. Walked back from `now`, so a machine that was off for a month
 /// stops at the latest one.
-fn latest_owed<Tz: TimeZone>(
+fn latest_owed(
     calendar: &Calendar,
     earliest: i64,
     last_run: Option<Epoch>,
     now: Epoch,
-    zone: &Tz,
+    zone: &TimeZone,
 ) -> Option<Epoch> {
     minutes_on_named_days(
         calendar,
@@ -251,11 +276,11 @@ fn latest_owed<Tz: TimeZone>(
 /// clocks jumped over to reach it, and it is not the second showing of a time
 /// the last run already used. The calendar is asked first, so the conversion
 /// back from a local time is paid only for a minute it names.
-fn runs_at<Tz: TimeZone>(
+fn runs_at(
     calendar: &Calendar,
-    (minute, at): &(i64, DateTime<Tz>),
+    (minute, at): &(i64, DateTime),
     last_run: Option<Epoch>,
-    zone: &Tz,
+    zone: &TimeZone,
 ) -> bool {
     reading_served(calendar, *minute, at, zone).is_some()
         && !already_run_at_this_wall_clock(zone, Epoch::new(minute * 60), at, last_run)
@@ -270,21 +295,19 @@ fn runs_at<Tz: TimeZone>(
 /// run at 03:00 for a skipped 02:30 counts from 02:30). Where the sum is a
 /// local time that does not exist, the first minute after the jump; where it
 /// does not fit, `step` of real time.
-fn on_the_wall_clock<Tz: TimeZone>(
+fn on_the_wall_clock(
     moment: Epoch,
-    reading: Option<NaiveDateTime>,
+    reading: Option<DateTime>,
     step: Duration,
-    zone: &Tz,
+    zone: &TimeZone,
 ) -> Epoch {
     let real = moment + step;
-    let Some(local) = reading.or_else(|| instant(zone, moment.get()).map(|at| at.naive_local()))
-    else {
+    let Some(local) = reading.or_else(|| self::reading(zone, moment.get())) else {
         return real;
     };
     let Some(later) = i64::try_from(step.as_secs())
         .ok()
-        .and_then(TimeDelta::try_seconds)
-        .and_then(|delta| local.checked_add_signed(delta))
+        .and_then(|seconds| local.checked_add(SignedDuration::from_secs(seconds)).ok())
     else {
         return real;
     };
@@ -294,7 +317,7 @@ fn on_the_wall_clock<Tz: TimeZone>(
 /// The moment on the grid that a run recorded at `last` was serving: the most
 /// recent minute the calendar names at or before it. See [`served_at`].
 #[cfg(test)]
-fn moment_served<Tz: TimeZone>(calendar: &Calendar, last: Epoch, zone: &Tz) -> Epoch {
+fn moment_served(calendar: &Calendar, last: Epoch, zone: &TimeZone) -> Epoch {
     served_at(calendar, last, zone).0
 }
 
@@ -305,11 +328,7 @@ fn moment_served<Tz: TimeZone>(calendar: &Calendar, last: Epoch, zone: &Tz) -> E
 ///
 /// The second showing of a repeated hour counts here: that refusal is for a
 /// run that has not happened, and this one has.
-fn served_at<Tz: TimeZone>(
-    calendar: &Calendar,
-    last: Epoch,
-    zone: &Tz,
-) -> (Epoch, Option<NaiveDateTime>) {
+fn served_at(calendar: &Calendar, last: Epoch, zone: &TimeZone) -> (Epoch, Option<DateTime>) {
     let from = last.get().div_euclid(60);
     minutes_on_named_days(calendar, zone, from, Direction::Backward)
         .find_map(|(minute, at)| {
@@ -335,31 +354,31 @@ const LONGEST_JUMP_MINUTES: i64 = 24 * 60;
 ///
 /// The reading is what an interval beside the calendar counts from
 /// ([`on_the_wall_clock`]).
-fn reading_served<Tz: TimeZone>(
+fn reading_served(
     calendar: &Calendar,
     minute: i64,
-    at: &DateTime<Tz>,
-    zone: &Tz,
-) -> Option<NaiveDateTime> {
-    let reads = at.naive_local();
+    at: &DateTime,
+    zone: &TimeZone,
+) -> Option<DateTime> {
+    let reads = *at;
     if calendar.allows(at) {
         return Some(reads);
     }
-    let a_minute = TimeDelta::minutes(1);
+    let a_minute = SignedDuration::from_mins(1);
     let before = minute
         .checked_sub(1)
         .and_then(|earlier| earlier.checked_mul(60))
-        .and_then(|seconds| instant(zone, seconds))?;
-    let mut skipped = before.naive_local().checked_add_signed(a_minute)?;
+        .and_then(|seconds| reading(zone, seconds))?;
+    let mut skipped = before.checked_add(a_minute).ok()?;
     let mut served = None;
     for _ in 0..LONGEST_JUMP_MINUTES {
         if skipped >= reads {
             break;
         }
-        if calendar.allows_local(&skipped) {
+        if calendar.allows(&skipped) {
             served = Some(skipped);
         }
-        let Some(next) = skipped.checked_add_signed(a_minute) else {
+        let Ok(next) = skipped.checked_add(a_minute) else {
             break;
         };
         skipped = next;
@@ -370,13 +389,13 @@ fn reading_served<Tz: TimeZone>(
 /// The instant the wall clock first reads `local` or a later time: `local`
 /// itself when it exists (the first showing, where it shows twice), else the
 /// first minute after the jump that skipped it.
-fn first_reading_at_or_after<Tz: TimeZone>(local: NaiveDateTime, zone: &Tz) -> Option<Epoch> {
+fn first_reading_at_or_after(local: DateTime, zone: &TimeZone) -> Option<Epoch> {
     let mut reading = local;
     for _ in 0..=LONGEST_JUMP_MINUTES {
-        if let Some(at) = zone.from_local_datetime(&reading).earliest() {
-            return Some(Epoch::new(at.timestamp()));
+        if let Some(at) = earliest(zone, reading) {
+            return Some(Epoch::new(at.as_second()));
         }
-        reading = reading.checked_add_signed(TimeDelta::minutes(1))?;
+        reading = reading.checked_add(SignedDuration::from_mins(1)).ok()?;
     }
     None
 }
@@ -389,18 +408,18 @@ fn first_reading_at_or_after<Tz: TimeZone>(local: NaiveDateTime, zone: &Tz) -> O
 /// would run twice that night. The later showing is refused only when the
 /// earlier one is at or before the last run, so a machine switched off
 /// through the first showing still runs.
-fn already_run_at_this_wall_clock<Tz: TimeZone>(
-    zone: &Tz,
+fn already_run_at_this_wall_clock(
+    zone: &TimeZone,
     at: Epoch,
-    local: &DateTime<Tz>,
+    local: &DateTime,
     last_run: Option<Epoch>,
 ) -> bool {
     let Some(last) = last_run else {
         return false;
     };
-    match zone.from_local_datetime(&local.naive_local()) {
-        MappedLocalTime::Ambiguous(first, second) => {
-            second.timestamp() == at.get() && first.timestamp() <= last.get()
+    match showings(zone, *local) {
+        (Some(first), Some(second)) => {
+            second.as_second() == at.get() && first.as_second() <= last.get()
         }
         _ => false,
     }
@@ -411,12 +430,7 @@ fn already_run_at_this_wall_clock<Tz: TimeZone>(
 /// Missed runs are **counted and folded into one**, never replayed: a burst
 /// to catch up is what the pacing exists to avoid, and every one of them
 /// would report the same present state.
-pub fn due<Tz: TimeZone>(
-    schedule: &Schedule,
-    last_run: Option<Epoch>,
-    now: Epoch,
-    zone: &Tz,
-) -> Due {
+pub fn due(schedule: &Schedule, last_run: Option<Epoch>, now: Epoch, zone: &TimeZone) -> Due {
     due_from(schedule, last_run, None, now, zone)
 }
 
@@ -429,12 +443,12 @@ pub fn due<Tz: TimeZone>(
 /// which a timer looking at :07, :22, :37 and :52 never meets. Here every
 /// minute it names from the minute of `asked_since` to now is owed, and none
 /// before: a schedule written at 09:05 for 09:00 means tomorrow.
-pub fn due_asked_since<Tz: TimeZone>(
+pub fn due_asked_since(
     schedule: &Schedule,
     last_run: Option<Epoch>,
     asked_since: Epoch,
     now: Epoch,
-    zone: &Tz,
+    zone: &TimeZone,
 ) -> Due {
     due_from(schedule, last_run, Some(asked_since), now, zone)
 }
@@ -446,12 +460,12 @@ pub fn due_asked_since<Tz: TimeZone>(
 /// before the floor, since no run could have started earlier; on an interval,
 /// one interval after the last run. `None` when nothing is due at `now`, and
 /// for an interval nothing has started.
-pub fn due_moment<Tz: TimeZone>(
+pub fn due_moment(
     schedule: &Schedule,
     last_run: Option<Epoch>,
     asked_since: Option<Epoch>,
     now: Epoch,
-    zone: &Tz,
+    zone: &TimeZone,
 ) -> Option<Epoch> {
     let last_run = last_run.map(|last| last.min(now));
     if next_after_asked_since(schedule, last_run, asked_since, now, zone)? > now {
@@ -466,12 +480,12 @@ pub fn due_moment<Tz: TimeZone>(
 }
 
 /// The body of [`due`] and [`due_asked_since`].
-fn due_from<Tz: TimeZone>(
+fn due_from(
     schedule: &Schedule,
     last_run: Option<Epoch>,
     asked_since: Option<Epoch>,
     now: Epoch,
-    zone: &Tz,
+    zone: &TimeZone,
 ) -> Due {
     // A last run in the future is a clock that went backwards: the present
     // is trusted over it, as the budget does.
@@ -498,12 +512,7 @@ const MAX_MISSED_COUNTED: u32 = 1_000;
 /// Counted against whatever decides the schedule: with
 /// `--every 1h --on mon --at 09:00` a week of downtime is one missed run,
 /// where dividing by the interval would say 167.
-fn missed_since<Tz: TimeZone>(
-    schedule: &Schedule,
-    last_run: Option<Epoch>,
-    now: Epoch,
-    zone: &Tz,
-) -> u32 {
+fn missed_since(schedule: &Schedule, last_run: Option<Epoch>, now: Epoch, zone: &TimeZone) -> u32 {
     let Some(last) = last_run else {
         return 0;
     };
@@ -544,9 +553,9 @@ pub(super) fn jittered(due_at: Epoch, jitter: Duration, roll: f64) -> Epoch {
 
 /// The first instant of the local day after `at`; `None` when the zone skips
 /// its own midnight.
-pub(super) fn next_local_midnight<Tz: TimeZone>(at: Epoch, zone: &Tz) -> Option<Epoch> {
-    let local = instant(zone, at.get())?;
-    first_instant_of_next_local_day(&local, zone).map(|midnight| Epoch::new(midnight.timestamp()))
+pub(super) fn next_local_midnight(at: Epoch, zone: &TimeZone) -> Option<Epoch> {
+    let local = reading(zone, at.get())?;
+    first_instant_of_next_local_day(&local, zone).map(|midnight| Epoch::new(midnight.as_second()))
 }
 
 /// The moment to wake at for a run due at `due_at`: what the loop calls.
@@ -557,7 +566,7 @@ pub(super) fn next_local_midnight<Tz: TimeZone>(at: Epoch, zone: &Tz) -> Option<
 /// **Not closed by it**: `MIN_GAP_SECS` is real seconds and the grid is
 /// local, so on the day a zone springs forward `--at 01:50,03:00` has 600
 /// real seconds between its moments, and the floor after 01:50 drops 03:00.
-pub fn wake_at<Tz: TimeZone>(schedule: &Schedule, due_at: Epoch, roll: f64, zone: &Tz) -> Epoch {
+pub fn wake_at(schedule: &Schedule, due_at: Epoch, roll: f64, zone: &TimeZone) -> Epoch {
     jittered(
         due_at,
         schedule.jitter().min(schedule.room_at(due_at, zone)),
@@ -567,23 +576,47 @@ pub fn wake_at<Tz: TimeZone>(schedule: &Schedule, due_at: Epoch, roll: f64, zone
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Datelike, FixedOffset, NaiveDate, NaiveDateTime, Timelike, Utc};
+    use std::ops::Deref;
+    use std::sync::LazyLock;
 
-    use super::super::tests::{MONDAY_0000, at, hours, secs};
+    use jiff::civil::date;
+
+    use super::super::tests::{MONDAY_0000, at, hours, secs, utc};
     use super::super::{MAX_INTERVAL_SECS, MIN_GAP_SECS, Weekday};
     use super::*;
+
+    /// A zone with one transition, at `at`: `before` seconds east of UTC until
+    /// then, `after` from then on.
+    ///
+    /// Written as the TZif file a zone is read from rather than depended on.
+    /// The IANA database has transitions, but a city's move with the next
+    /// release; the two rules under test are "an hour that repeats is not two
+    /// runs" and "one that never happened is not a run at all", and both need
+    /// a transition rather than a real city. A version 1 file, which says
+    /// nothing past its last transition: the offset after it holds for ever.
+    fn one_transition(name: &str, at: i64, before: i32, after: i32) -> TimeZone {
+        let mut tzif = b"TZif\0".to_vec();
+        tzif.extend([0; 15]);
+        // isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt.
+        for count in [0u32, 0, 0, 1, 2, 4] {
+            tzif.extend(count.to_be_bytes());
+        }
+        tzif.extend(i32::try_from(at).unwrap().to_be_bytes());
+        tzif.push(1);
+        for offset in [before, after] {
+            tzif.extend(offset.to_be_bytes());
+            // Not daylight time, and the one designation.
+            tzif.extend([0, 0]);
+        }
+        tzif.extend(b"FIX\0");
+        TimeZone::tzif(name, &tzif).expect("a well-formed TZif file")
+    }
 
     /// A zone whose clocks go back an hour, so one hour of the wall clock
     /// happens twice.
     ///
-    /// Written here rather than depended on. `chrono-tz` carries the whole IANA
-    /// database to provide a transition, and this project takes a dependency for
-    /// what it uses; the two rules under test are "an hour that repeats is not
-    /// two runs" and "one that never happened is not a run at all", and both
-    /// need a transition rather than a real city.
-    ///
-    /// `FixedOffset` cannot stand in for it — it has no transitions at all, so
-    /// a test written against one cannot see the double run.
+    /// A fixed offset cannot stand in for it — it has no transitions at all,
+    /// so a test written against one cannot see the double run.
     ///
     /// Four hours behind UTC until [`FALL_BACK_AT`], five hours behind from then
     /// on: local 02:00 becomes local 01:00, and 01:00 through 01:59 come round
@@ -598,53 +631,13 @@ mod tests {
 
     const AFTER: i32 = -5 * 3_600;
 
-    fn east(seconds: i32) -> FixedOffset {
-        FixedOffset::east_opt(seconds).expect("a whole number of hours is a valid offset")
-    }
+    impl Deref for FallsBack {
+        type Target = TimeZone;
 
-    impl TimeZone for FallsBack {
-        type Offset = FixedOffset;
-
-        fn from_offset(_: &FixedOffset) -> Self {
-            FallsBack
-        }
-
-        fn offset_from_local_date(&self, local: &NaiveDate) -> MappedLocalTime<FixedOffset> {
-            self.offset_from_local_datetime(&local.and_hms_opt(0, 0, 0).unwrap())
-        }
-
-        fn offset_from_local_datetime(
-            &self,
-            local: &NaiveDateTime,
-        ) -> MappedLocalTime<FixedOffset> {
-            // What instant each of the two offsets would put this wall-clock
-            // reading at, and whether that instant is on the side of the change
-            // where the offset actually applies.
-            let wall = local.and_utc().timestamp();
-            let as_before = wall - i64::from(BEFORE) < FALL_BACK_AT;
-            let as_after = wall - i64::from(AFTER) >= FALL_BACK_AT;
-
-            match (as_before, as_after) {
-                // The repeated hour: earliest first, which is chrono's order.
-                (true, true) => MappedLocalTime::Ambiguous(east(BEFORE), east(AFTER)),
-                (true, false) => MappedLocalTime::Single(east(BEFORE)),
-                (false, true) => MappedLocalTime::Single(east(AFTER)),
-                // An hour the wall clock skipped. This zone has no
-                // spring-forward, so it is unreachable here.
-                (false, false) => MappedLocalTime::None,
-            }
-        }
-
-        fn offset_from_utc_date(&self, utc: &NaiveDate) -> FixedOffset {
-            self.offset_from_utc_datetime(&utc.and_hms_opt(0, 0, 0).unwrap())
-        }
-
-        fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> FixedOffset {
-            if utc.and_utc().timestamp() < FALL_BACK_AT {
-                east(BEFORE)
-            } else {
-                east(AFTER)
-            }
+        fn deref(&self) -> &TimeZone {
+            static ZONE: LazyLock<TimeZone> =
+                LazyLock::new(|| one_transition("FallsBack", FALL_BACK_AT, BEFORE, AFTER));
+            &ZONE
         }
     }
 
@@ -653,7 +646,7 @@ mod tests {
     ///
     /// The sibling of [`FallsBack`], and it exists for the other direction: a
     /// day this zone springs forward through is 82800 seconds long, and every
-    /// bound on the jitter is written in seconds-of-day. `FixedOffset` cannot
+    /// bound on the jitter is written in seconds-of-day. A fixed offset cannot
     /// stand in for it, for the same reason it could not stand in there.
     ///
     /// Five hours behind UTC until [`SPRING_FORWARD_AT`], four hours behind from
@@ -669,46 +662,20 @@ mod tests {
 
     const SUMMER: i32 = -4 * 3_600;
 
-    impl TimeZone for SpringsForward {
-        type Offset = FixedOffset;
+    impl Deref for SpringsForward {
+        type Target = TimeZone;
 
-        fn from_offset(_: &FixedOffset) -> Self {
-            SpringsForward
+        fn deref(&self) -> &TimeZone {
+            static ZONE: LazyLock<TimeZone> = LazyLock::new(|| {
+                one_transition("SpringsForward", SPRING_FORWARD_AT, WINTER, SUMMER)
+            });
+            &ZONE
         }
+    }
 
-        fn offset_from_local_date(&self, local: &NaiveDate) -> MappedLocalTime<FixedOffset> {
-            self.offset_from_local_datetime(&local.and_hms_opt(0, 0, 0).unwrap())
-        }
-
-        fn offset_from_local_datetime(
-            &self,
-            local: &NaiveDateTime,
-        ) -> MappedLocalTime<FixedOffset> {
-            let wall = local.and_utc().timestamp();
-            let as_winter = wall - i64::from(WINTER) < SPRING_FORWARD_AT;
-            let as_summer = wall - i64::from(SUMMER) >= SPRING_FORWARD_AT;
-
-            match (as_winter, as_summer) {
-                // The hour the wall clock skipped: no instant reads it.
-                (false, false) => MappedLocalTime::None,
-                (true, false) => MappedLocalTime::Single(east(WINTER)),
-                (false, true) => MappedLocalTime::Single(east(SUMMER)),
-                // This zone has no fall-back, so nothing here is ambiguous.
-                (true, true) => MappedLocalTime::Ambiguous(east(WINTER), east(SUMMER)),
-            }
-        }
-
-        fn offset_from_utc_date(&self, utc: &NaiveDate) -> FixedOffset {
-            self.offset_from_utc_datetime(&utc.and_hms_opt(0, 0, 0).unwrap())
-        }
-
-        fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> FixedOffset {
-            if utc.and_utc().timestamp() < SPRING_FORWARD_AT {
-                east(WINTER)
-            } else {
-                east(SUMMER)
-            }
-        }
+    /// A zone a fixed number of hours east of UTC.
+    fn east(hours: i8) -> TimeZone {
+        TimeZone::fixed(Offset::constant(hours))
     }
 
     /// A weekly floor on a calendar holds the same local time across a
@@ -750,7 +717,7 @@ mod tests {
         // Started at 09:13, so the next one is 15:13 rather than 12:00.
         let last = at(hours(9) + 13 * 60);
         assert_eq!(
-            next_after(&schedule, Some(last), last + secs(60), &Utc),
+            next_after(&schedule, Some(last), last + secs(60), &TimeZone::UTC),
             Some(last + secs(hours(6)))
         );
     }
@@ -759,7 +726,10 @@ mod tests {
     #[test]
     fn an_interval_with_nothing_behind_it_is_due_at_once() {
         let schedule = Schedule::every(Duration::from_secs(hours(6) as u64)).unwrap();
-        assert_eq!(due(&schedule, None, at(0), &Utc), Due::Now { missed: 0 });
+        assert_eq!(
+            due(&schedule, None, at(0), &TimeZone::UTC),
+            Due::Now { missed: 0 }
+        );
     }
 
     /// The floor holds against the **moments**, not against the rows, and what
@@ -789,7 +759,7 @@ mod tests {
         // the one that was served.
         let last = start + secs(7);
         for ahead in 0..(grid - 7) {
-            match due(&schedule, Some(last), last + secs(ahead), &Utc) {
+            match due(&schedule, Some(last), last + secs(ahead), &TimeZone::UTC) {
                 Due::At(next) => {
                     assert_eq!(
                         next - start,
@@ -809,7 +779,7 @@ mod tests {
         // And the moment itself is taken when it arrives, rather than pushed
         // past by the seven seconds the row trails.
         assert!(matches!(
-            due(&schedule, Some(last), start + secs(grid), &Utc),
+            due(&schedule, Some(last), start + secs(grid), &TimeZone::UTC),
             Due::Now { .. }
         ));
 
@@ -821,7 +791,7 @@ mod tests {
         // not this.
         let slow = start + secs(grid - 1);
         assert!(matches!(
-            due(&schedule, Some(slow), start + secs(grid), &Utc),
+            due(&schedule, Some(slow), start + secs(grid), &TimeZone::UTC),
             Due::Now { .. }
         ));
     }
@@ -852,7 +822,7 @@ mod tests {
                     let row = served + secs(walk);
                     let expected = start + secs(step * grid);
 
-                    match due(&schedule, Some(row), expected, &Utc) {
+                    match due(&schedule, Some(row), expected, &TimeZone::UTC) {
                         Due::Now { .. } => {}
                         other => {
                             panic!("{expression} with a {walk}s walk skipped {expected}: {other:?}")
@@ -875,14 +845,11 @@ mod tests {
     #[test]
     fn jitter_cannot_reach_past_the_next_moment_on_a_short_day() {
         // The fixture has to be the thing it claims: an hour that never happens.
-        let skipped = NaiveDate::from_ymd_opt(2026, 8, 17)
-            .unwrap()
-            .and_hms_opt(2, 30, 0)
-            .unwrap();
+        let skipped = date(2026, 8, 17).at(2, 30, 0, 0);
         assert!(
             matches!(
-                SpringsForward.from_local_datetime(&skipped),
-                MappedLocalTime::None
+                SpringsForward.to_ambiguous_timestamp(skipped).offset(),
+                AmbiguousOffset::Gap { .. }
             ),
             "the zone has to actually skip that hour"
         );
@@ -929,13 +896,10 @@ mod tests {
         );
 
         let woken = wake_at(&schedule, due_at, 0.96, &SpringsForward);
-        let landed = SpringsForward
-            .timestamp_opt(woken.get(), 0)
-            .single()
-            .unwrap();
+        let landed = reading(&SpringsForward, woken.get()).unwrap();
         assert_eq!(
             landed.weekday(),
-            chrono::Weekday::Mon,
+            jiff::civil::Weekday::Monday,
             "due Monday at one, woke {landed} — a day this schedule does not name"
         );
     }
@@ -954,17 +918,17 @@ mod tests {
             // The worst case: pushed by the whole jitter, every time. Through
             // `wake_at`, which is what the loop calls — `jittered` alone is
             // half the bound, and this test is here to walk the real path.
-            let mut last = wake_at(&schedule, start, 0.999_999, &Utc);
+            let mut last = wake_at(&schedule, start, 0.999_999, &TimeZone::UTC);
             for step in 1..=4 {
                 let expected = start + secs(step * grid);
-                match due(&schedule, Some(last), expected, &Utc) {
+                match due(&schedule, Some(last), expected, &TimeZone::UTC) {
                     Due::Now { .. } => {}
                     other => panic!(
                         "{expression} should be due at its own moment {expected} \
                          after a run at {last}: {other:?}"
                     ),
                 }
-                last = wake_at(&schedule, expected, 0.999_999, &Utc);
+                last = wake_at(&schedule, expected, 0.999_999, &TimeZone::UTC);
             }
         }
     }
@@ -986,14 +950,11 @@ mod tests {
 
         // The fixture has to be the thing it claims: two instants for one
         // reading, or the test proves nothing about the guard.
-        let reading = DateTime::from_timestamp(first.get(), 0)
-            .unwrap()
-            .with_timezone(&FallsBack)
-            .naive_local();
+        let reading = reading(&FallsBack, first.get()).unwrap();
         assert!(
             matches!(
-                FallsBack.from_local_datetime(&reading),
-                MappedLocalTime::Ambiguous(..)
+                FallsBack.to_ambiguous_timestamp(reading).offset(),
+                AmbiguousOffset::Fold { .. }
             ),
             "the zone must actually repeat that hour"
         );
@@ -1035,7 +996,12 @@ mod tests {
 
         // Last ran one Monday at nine; it is now the Monday a fortnight later.
         let last = at(hours(9));
-        match due(&schedule, Some(last), last + secs(14 * hours(24)), &Utc) {
+        match due(
+            &schedule,
+            Some(last),
+            last + secs(14 * hours(24)),
+            &TimeZone::UTC,
+        ) {
             Due::Now { missed } => assert_eq!(missed, 1, "one Monday went by unrun"),
             other => panic!("should be due: {other:?}"),
         }
@@ -1055,7 +1021,10 @@ mod tests {
         // Powered on at 09:05:37: nine o'clock has gone by unrun.
         let now = at(hours(9) + 5 * 60 + 37);
         assert!(
-            matches!(due(&schedule, Some(last), now, &Utc), Due::Now { .. }),
+            matches!(
+                due(&schedule, Some(last), now, &TimeZone::UTC),
+                Due::Now { .. }
+            ),
             "a run owed since 09:00 is still owed at 09:05:37"
         );
 
@@ -1063,7 +1032,7 @@ mod tests {
         // must not reach past the floor and find yesterday's moment again.
         let before = at(hours(8) + 55 * 60 + 37);
         assert_eq!(
-            due(&schedule, Some(last), before, &Utc),
+            due(&schedule, Some(last), before, &TimeZone::UTC),
             Due::At(at(hours(9))),
             "the moment has not come yet"
         );
@@ -1081,7 +1050,7 @@ mod tests {
         for second in [0, 20, 59] {
             assert!(
                 matches!(
-                    due(&schedule, None, at(hours(9) + second), &Utc),
+                    due(&schedule, None, at(hours(9) + second), &TimeZone::UTC),
                     Due::Now { .. }
                 ),
                 "started {second}s into the minute it names, and it is that minute"
@@ -1090,7 +1059,7 @@ mod tests {
 
         // And the minute after it is not that minute.
         assert_eq!(
-            due(&schedule, None, at(hours(9) + 60), &Utc),
+            due(&schedule, None, at(hours(9) + 60), &TimeZone::UTC),
             Due::At(at(hours(9) + 7 * 24 * 3_600)),
             "09:01 on a Monday is not 09:00 on a Monday"
         );
@@ -1108,13 +1077,19 @@ mod tests {
         let asked = at(hours(8) + 50 * 60);
 
         assert_eq!(
-            due_asked_since(&schedule, None, asked, at(hours(9) + 7 * 60), &Utc),
+            due_asked_since(
+                &schedule,
+                None,
+                asked,
+                at(hours(9) + 7 * 60),
+                &TimeZone::UTC
+            ),
             Due::Now { missed: 0 },
             "09:00 went by between the first look and this one"
         );
         // And `due` alone, which is what the loop asks, still says next week.
         assert_eq!(
-            due(&schedule, None, at(hours(9) + 7 * 60), &Utc),
+            due(&schedule, None, at(hours(9) + 7 * 60), &TimeZone::UTC),
             Due::At(at(hours(9) + 7 * 24 * 3_600)),
         );
     }
@@ -1126,12 +1101,18 @@ mod tests {
         let calendar = Schedule::calendar(&[Weekday::Mon], &[(9, 0)]).unwrap();
         let asked = at(hours(8) + 50 * 60);
         assert_eq!(
-            due_moment(&calendar, None, Some(asked), at(hours(11)), &Utc),
+            due_moment(&calendar, None, Some(asked), at(hours(11)), &TimeZone::UTC),
             Some(at(hours(9))),
             "two hours late for 09:00"
         );
         assert_eq!(
-            due_moment(&calendar, None, Some(asked), at(hours(8) + 55 * 60), &Utc),
+            due_moment(
+                &calendar,
+                None,
+                Some(asked),
+                at(hours(8) + 55 * 60),
+                &TimeZone::UTC
+            ),
             None,
             "not due yet"
         );
@@ -1139,11 +1120,14 @@ mod tests {
         let every = Schedule::every(Duration::from_secs(hours(6) as u64)).unwrap();
         let last = at(hours(1));
         assert_eq!(
-            due_moment(&every, Some(last), None, at(hours(8)), &Utc),
+            due_moment(&every, Some(last), None, at(hours(8)), &TimeZone::UTC),
             Some(at(hours(7))),
             "the floor, an interval after the last run"
         );
-        assert_eq!(due_moment(&every, None, None, at(hours(8)), &Utc), None);
+        assert_eq!(
+            due_moment(&every, None, None, at(hours(8)), &TimeZone::UTC),
+            None
+        );
     }
 
     /// A timer that looks twice before the moment waits for it.
@@ -1153,7 +1137,13 @@ mod tests {
         let asked = at(hours(8) + 50 * 60);
 
         assert_eq!(
-            due_asked_since(&schedule, None, asked, at(hours(8) + 52 * 60), &Utc),
+            due_asked_since(
+                &schedule,
+                None,
+                asked,
+                at(hours(8) + 52 * 60),
+                &TimeZone::UTC
+            ),
             Due::At(at(hours(9))),
         );
     }
@@ -1167,7 +1157,13 @@ mod tests {
         let asked = at(hours(9) + 5 * 60);
 
         assert_eq!(
-            due_asked_since(&schedule, None, asked, at(hours(9) + 7 * 60), &Utc),
+            due_asked_since(
+                &schedule,
+                None,
+                asked,
+                at(hours(9) + 7 * 60),
+                &TimeZone::UTC
+            ),
             Due::At(at(hours(9) + 7 * 24 * 3_600)),
         );
     }
@@ -1181,8 +1177,8 @@ mod tests {
         let now = at(hours(9) + 7 * 60);
 
         assert_eq!(
-            due_asked_since(&schedule, Some(last), at(hours(8)), now, &Utc),
-            due(&schedule, Some(last), now, &Utc),
+            due_asked_since(&schedule, Some(last), at(hours(8)), now, &TimeZone::UTC),
+            due(&schedule, Some(last), now, &TimeZone::UTC),
         );
     }
 
@@ -1203,7 +1199,7 @@ mod tests {
         let last = at(hours(9) + 7);
         let now = at(hours(9) + 20 * 60);
 
-        match due(&schedule, Some(last), now, &Utc) {
+        match due(&schedule, Some(last), now, &TimeZone::UTC) {
             Due::Now { .. } => {}
             other => panic!("09:15 went by unrun and is owed: {other:?}"),
         }
@@ -1216,7 +1212,12 @@ mod tests {
         let schedule = Schedule::calendar(&[Weekday::Mon], &[(9, 0)]).unwrap();
         let last = at(hours(9) - 7 * hours(24));
 
-        match due(&schedule, Some(last), at(hours(9) + 41 * 60 + 3), &Utc) {
+        match due(
+            &schedule,
+            Some(last),
+            at(hours(9) + 41 * 60 + 3),
+            &TimeZone::UTC,
+        ) {
             Due::Now { missed } => assert_eq!(
                 missed, 0,
                 "the one due now is not itself a missed run: {missed}"
@@ -1235,7 +1236,7 @@ mod tests {
         let schedule = Schedule::cron("0 * * * *").unwrap();
         let last = at(hours(10));
 
-        match due(&schedule, Some(last), at(hours(13)), &Utc) {
+        match due(&schedule, Some(last), at(hours(13)), &TimeZone::UTC) {
             Due::Now { missed } => assert_eq!(missed, 2, "eleven and twelve o'clock went by"),
             other => panic!("should be due: {other:?}"),
         }
@@ -1247,7 +1248,12 @@ mod tests {
         let schedule = Schedule::every(Duration::from_secs(hours(6) as u64)).unwrap();
         let last = at(0);
         // Three days later: twelve intervals have gone by.
-        match due(&schedule, Some(last), last + secs(hours(72)), &Utc) {
+        match due(
+            &schedule,
+            Some(last),
+            last + secs(hours(72)),
+            &TimeZone::UTC,
+        ) {
             Due::Now { missed } => assert_eq!(missed, 11, "eleven skipped, and this one now"),
             other => panic!("should be due: {other:?}"),
         }
@@ -1259,7 +1265,7 @@ mod tests {
         // Sunday evening: the next one is Monday at nine.
         let sunday = at(-hours(4));
         assert_eq!(
-            next_after(&schedule, None, sunday, &Utc),
+            next_after(&schedule, None, sunday, &TimeZone::UTC),
             Some(at(hours(9)))
         );
     }
@@ -1270,7 +1276,7 @@ mod tests {
     fn a_calendar_skips_the_days_it_was_not_given() {
         let schedule = Schedule::calendar(&[Weekday::Thu], &[(9, 0)]).unwrap();
         assert_eq!(
-            next_after(&schedule, None, at(hours(10)), &Utc),
+            next_after(&schedule, None, at(hours(10)), &TimeZone::UTC),
             Some(at(3 * hours(24) + hours(9)))
         );
     }
@@ -1285,7 +1291,7 @@ mod tests {
             .unwrap();
 
         let last = at(hours(9));
-        let next = next_after(&schedule, Some(last), last + secs(60), &Utc).unwrap();
+        let next = next_after(&schedule, Some(last), last + secs(60), &TimeZone::UTC).unwrap();
 
         assert_eq!(
             next,
@@ -1309,8 +1315,8 @@ mod tests {
 
         let mut at = at(-hours(30));
         for _ in 0..5 {
-            let from_dsl = next_after(&dsl, None, at, &Utc);
-            assert_eq!(from_dsl, next_after(&cron, None, at, &Utc));
+            let from_dsl = next_after(&dsl, None, at, &TimeZone::UTC);
+            assert_eq!(from_dsl, next_after(&cron, None, at, &TimeZone::UTC));
             at = from_dsl.expect("Monday comes round") + secs(60);
         }
     }
@@ -1325,8 +1331,8 @@ mod tests {
         let mut fired = Vec::new();
         let mut at = at(0);
         for _ in 0..4 {
-            let next = next_after(&schedule, None, at, &Utc).unwrap();
-            let local = Utc.timestamp_opt(next.get(), 0).unwrap();
+            let next = next_after(&schedule, None, at, &TimeZone::UTC).unwrap();
+            let local = utc(next);
             fired.push(format!("{:02}:{:02}", local.hour(), local.minute()));
             at = next + secs(60);
         }
@@ -1344,8 +1350,8 @@ mod tests {
         let mut fired = Vec::new();
         let mut at = at(0);
         for _ in 0..4 {
-            let next = next_after(&schedule, None, at, &Utc).unwrap();
-            let local = Utc.timestamp_opt(next.get(), 0).unwrap();
+            let next = next_after(&schedule, None, at, &TimeZone::UTC).unwrap();
+            let local = utc(next);
             fired.push(format!("{:02}:{:02}", local.hour(), local.minute()));
             at = next + secs(60);
         }
@@ -1372,7 +1378,7 @@ mod tests {
             Schedule::cron("0 9 29 2 *").unwrap(),
             Schedule::days(&[Weekday::Mon], Duration::from_secs(14 * 24 * 3_600)).unwrap(),
         ] {
-            match due(&schedule, Some(at(0)), at(hours(1)), &Utc) {
+            match due(&schedule, Some(at(0)), at(hours(1)), &TimeZone::UTC) {
                 Due::At(next) => assert!(
                     next < a_century,
                     "{schedule:?} handed the loop {next} to sleep until"
@@ -1388,9 +1394,9 @@ mod tests {
     #[test]
     fn an_impossible_calendar_answers_none_instead_of_spinning() {
         let schedule = Schedule::cron("0 0 31 2 *").unwrap();
-        assert_eq!(next_after(&schedule, None, at(0), &Utc), None);
+        assert_eq!(next_after(&schedule, None, at(0), &TimeZone::UTC), None);
         assert_eq!(
-            due(&schedule, None, at(0), &Utc),
+            due(&schedule, None, at(0), &TimeZone::UTC),
             Due::Never,
             "there is no 31st of February, and that is not a moment to sleep until"
         );
@@ -1398,20 +1404,18 @@ mod tests {
 
     /// A last run no calendar can read, as a damaged row could hold, is
     /// answered: the minute arithmetic used to overflow on it, and at the
-    /// edge of chrono's range an instant has no local time to read.
+    /// edge of jiff's range the wall clock's next day does not exist.
     #[test]
     fn a_last_run_past_the_end_of_time_is_answered_and_not_a_panic() {
         let schedule = Schedule::calendar(&[], &[(9, 0)]).unwrap();
         for last in [i64::MAX, i64::MAX - 59, i64::MIN] {
-            let _ = next_after(&schedule, Some(Epoch::new(last)), at(0), &Utc);
-            let _ = next_after(&schedule, None, Epoch::new(last), &Utc);
+            let _ = next_after(&schedule, Some(Epoch::new(last)), at(0), &TimeZone::UTC);
+            let _ = next_after(&schedule, None, Epoch::new(last), &TimeZone::UTC);
         }
 
-        let east = FixedOffset::east_opt(3_600).unwrap();
-        let west = FixedOffset::west_opt(3_600).unwrap();
-        let latest = chrono::DateTime::<Utc>::MAX_UTC.timestamp();
-        let earliest = chrono::DateTime::<Utc>::MIN_UTC.timestamp();
-        for (edge, zone) in [(latest, east), (earliest, west)] {
+        let latest = Timestamp::MAX.as_second();
+        let earliest = Timestamp::MIN.as_second();
+        for (edge, zone) in [(latest, east(25)), (earliest, east(-25))] {
             let edge = Epoch::new(edge);
             let _ = next_after(&schedule, Some(edge), edge, &zone);
             let _ = next_after(&schedule, None, edge, &zone);
@@ -1428,16 +1432,16 @@ mod tests {
     ///
     /// What happens at a transition is a separate question and is asked
     /// separately, by `the_repeated_hour_of_a_fall_back_does_not_run_twice`
-    /// against a zone written for it: `timestamp_opt` goes from an instant to a
+    /// against a zone written for it: `reading` goes from an instant to a
     /// local time, a direction that is never ambiguous, and the two showings of
     /// a repeated hour are sixty minutes apart while the floor is fifteen.
     #[test]
     fn the_calendar_matches_against_local_wall_clock_time() {
         let schedule = Schedule::calendar(&[], &[(2, 30)]).unwrap();
-        let zone = FixedOffset::east_opt(3_600).unwrap();
+        let zone = east(1);
         let next = next_after(&schedule, None, at(0), &zone).unwrap();
 
-        let local = zone.timestamp_opt(next.get(), 0).unwrap();
+        let local = reading(&zone, next.get()).unwrap();
         assert_eq!((local.hour(), local.minute()), (2, 30));
     }
 
@@ -1446,8 +1450,7 @@ mod tests {
     #[test]
     fn the_time_of_day_is_local() {
         let schedule = Schedule::calendar(&[], &[(9, 0)]).unwrap();
-        let zone = FixedOffset::east_opt(2 * 3_600).unwrap();
-        let next = next_after(&schedule, None, at(0), &zone).unwrap();
+        let next = next_after(&schedule, None, at(0), &east(2)).unwrap();
 
         assert_eq!(
             next,
@@ -1491,7 +1494,7 @@ mod tests {
         let now = at(0);
 
         // The last run is recorded a day in the future.
-        let Due::At(next) = due(&schedule, Some(now + secs(hours(24))), now, &Utc) else {
+        let Due::At(next) = due(&schedule, Some(now + secs(hours(24))), now, &TimeZone::UTC) else {
             panic!("a run six hours out is not due yet");
         };
         assert_eq!(
@@ -1508,11 +1511,11 @@ mod tests {
     /// `horizon` minutes, with the horizon as a parameter so that "never" stays
     /// cheap to ask about. It keeps its own copy of every step, so it stays an
     /// independent oracle.
-    fn reference_next_after<Tz: TimeZone>(
+    fn reference_next_after(
         schedule: &Schedule,
         last_run: Option<Epoch>,
         now: Epoch,
-        zone: &Tz,
+        zone: &TimeZone,
         horizon: i64,
     ) -> Option<Epoch> {
         let interval = schedule
@@ -1529,7 +1532,7 @@ mod tests {
         };
         let allowed = |minute: &i64| {
             let seconds = minute * 60;
-            let Some(at) = zone.timestamp_opt(seconds, 0).single() else {
+            let Ok(at) = Timestamp::from_second(seconds).map(|at| zone.to_datetime(at)) else {
                 return false;
             };
             reference_names(calendar, *minute, zone)
@@ -1557,10 +1560,10 @@ mod tests {
             .map(|minute| Epoch::new(minute * 60))
     }
 
-    fn reference_moment_served<Tz: TimeZone>(
+    fn reference_moment_served(
         calendar: &Calendar,
         last: Epoch,
-        zone: &Tz,
+        zone: &TimeZone,
         horizon: i64,
     ) -> Epoch {
         let from = last.get().div_euclid(60);
@@ -1574,24 +1577,25 @@ mod tests {
     /// Whether the calendar names this minute, or a reading of the wall clock
     /// between it and the minute before, which the clocks jumped over: its own
     /// copy, a minute of the wall clock at a time.
-    fn reference_names<Tz: TimeZone>(calendar: &Calendar, minute: i64, zone: &Tz) -> bool {
+    fn reference_names(calendar: &Calendar, minute: i64, zone: &TimeZone) -> bool {
         let reads = |minute: i64| {
-            zone.timestamp_opt(minute * 60, 0)
-                .single()
-                .map(|at| at.naive_local())
+            Timestamp::from_second(minute * 60)
+                .ok()
+                .map(|at| zone.to_datetime(at))
         };
         let (Some(before), Some(now)) = (reads(minute - 1), reads(minute)) else {
             return false;
         };
-        let mut reading = before + TimeDelta::minutes(1);
+        let a_minute = SignedDuration::from_mins(1);
+        let mut reading = before + a_minute;
         loop {
-            if calendar.allows_local(&reading) {
+            if calendar.allows(&reading) {
                 return true;
             }
             if reading >= now {
                 return false;
             }
-            reading += TimeDelta::minutes(1);
+            reading += a_minute;
         }
     }
 
@@ -1774,7 +1778,7 @@ mod tests {
     fn a_leap_day_is_found_four_years_out() {
         let schedule = Schedule::cron("0 9 29 2 *").unwrap();
         assert_eq!(
-            next_after(&schedule, None, at(0), &Utc),
+            next_after(&schedule, None, at(0), &TimeZone::UTC),
             Some(Epoch::new(1_835_427_600)),
             "2028-02-29 09:00 UTC"
         );
@@ -1785,17 +1789,11 @@ mod tests {
     /// names, in order, in both directions.
     #[test]
     fn the_day_iterator_names_exactly_the_minutes_the_calendar_does() {
-        fn check<Tz: TimeZone + std::fmt::Debug>(
-            schedule: &Schedule,
-            zone: &Tz,
-            from: i64,
-            to: i64,
-        ) {
+        fn check(schedule: &Schedule, zone: &TimeZone, from: i64, to: i64) {
             let calendar = calendar_of(schedule);
             let named = |minute: &i64| {
-                zone.timestamp_opt(minute * 60, 0)
-                    .single()
-                    .is_some_and(|at| calendar.allows_day(&at))
+                Timestamp::from_second(minute * 60)
+                    .is_ok_and(|at| calendar.allows_day(zone.to_datetime(at).date()))
             };
             let expected_forward: Vec<i64> = (from..=to).filter(named).collect();
             let forward: Vec<i64> = minutes_on_named_days(calendar, zone, from, Direction::Forward)
@@ -1829,7 +1827,7 @@ mod tests {
         for schedule in &schedules {
             check(schedule, &FallsBack, from, to);
             check(schedule, &SpringsForward, from, to);
-            check(schedule, &Utc, from, to);
+            check(schedule, &TimeZone::UTC, from, to);
         }
     }
 
@@ -1840,7 +1838,7 @@ mod tests {
     /// hours around the transition, where the two could differ.
     #[test]
     fn the_jumping_search_agrees_with_the_minute_by_minute_one() {
-        fn sweep<Tz: TimeZone + std::fmt::Debug>(schedule: &Schedule, zone: &Tz, horizon: i64) {
+        fn sweep(schedule: &Schedule, zone: &TimeZone, horizon: i64) {
             let coarse = (0..=8).map(|step| at(-hours(2) + step * hours(6)));
             let fine = (0..=9).map(|step| at(hours(4) + step * 30 * 60));
             for now in coarse.chain(fine) {

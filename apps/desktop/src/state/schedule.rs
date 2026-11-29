@@ -778,7 +778,7 @@ impl ScheduleForm {
         };
         match spec.build() {
             // Whether a day ever comes does not depend on the zone.
-            Ok(schedule) => next_after(&schedule, None, now, &chrono::Utc)
+            Ok(schedule) => next_after(&schedule, None, now, &jiff::tz::TimeZone::UTC)
                 .is_none()
                 .then(|| refused(self.never_field(&spec), Wrong::Never)),
             Err(why) => Some(

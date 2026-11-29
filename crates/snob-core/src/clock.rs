@@ -155,12 +155,12 @@ fn whole_milliseconds(length: Duration) -> i64 {
 
 /// Current moment in seconds, the domain unit.
 pub fn now() -> Epoch {
-    Epoch(chrono::Utc::now().timestamp())
+    Epoch(jiff::Timestamp::now().as_second())
 }
 
 /// Current moment in milliseconds, the rate-control unit.
 pub fn now_ms() -> EpochMs {
-    EpochMs(chrono::Utc::now().timestamp_millis())
+    EpochMs(jiff::Timestamp::now().as_millisecond())
 }
 
 #[cfg(test)]

@@ -53,15 +53,10 @@ pub fn due_for(paths: &AppPaths, configured: Option<&WatchConfig>, now: Epoch) -
     let schedule = schedule_from(&Default::default(), configured)?;
     let last_run = seed_for(paths, &schedule, now)?;
     let asked_since = Shared::open(paths)?.ask_since(now)?;
-    match schedule::due_asked_since(&schedule, last_run, asked_since, now, &chrono::Local) {
+    let zone = jiff::tz::TimeZone::system();
+    match schedule::due_asked_since(&schedule, last_run, asked_since, now, &zone) {
         Due::Now { .. } => Ok(DueCheck::Due {
-            due_at: schedule::due_moment(
-                &schedule,
-                last_run,
-                Some(asked_since),
-                now,
-                &chrono::Local,
-            ),
+            due_at: schedule::due_moment(&schedule, last_run, Some(asked_since), now, &zone),
         }),
         Due::At(at) => Ok(DueCheck::NotDue { next_at: at }),
         Due::Never => Err(anyhow::anyhow!(
@@ -120,11 +115,12 @@ where
         let (wake_at, missed, due_at) = match waiting_for {
             Some(pending) => pending,
             None => {
-                let pending = match schedule::due(schedule, last_run, now, &chrono::Local) {
+                let zone = jiff::tz::TimeZone::system();
+                let pending = match schedule::due(schedule, last_run, now, &zone) {
                     Due::Now { missed } => (
                         now,
                         missed,
-                        schedule::due_moment(schedule, last_run, None, now, &chrono::Local),
+                        schedule::due_moment(schedule, last_run, None, now, &zone),
                     ),
                     Due::Never => {
                         return Err(anyhow::anyhow!(
@@ -132,7 +128,7 @@ where
                         ));
                     }
                     Due::At(at) => (
-                        schedule::wake_at(schedule, at, fastrand::f64(), &chrono::Local),
+                        schedule::wake_at(schedule, at, fastrand::f64(), &zone),
                         0,
                         Some(at),
                     ),
@@ -423,7 +419,7 @@ mod tests {
         let seed = seed_for(&paths, &every, a_look_later).unwrap();
         assert_eq!(seed, Some(started));
         assert!(matches!(
-            schedule::due(&every, seed, a_look_later, &chrono::Utc),
+            schedule::due(&every, seed, a_look_later, &jiff::tz::TimeZone::UTC),
             schedule::Due::At(_)
         ));
     }
@@ -492,7 +488,7 @@ mod tests {
 
         assert_eq!(seed_last_run(&calendar, ten_to_nine), None);
         assert_eq!(
-            schedule::due(&calendar, None, ten_to_nine, &chrono::Utc),
+            schedule::due(&calendar, None, ten_to_nine, &jiff::tz::TimeZone::UTC),
             schedule::Due::At(at(9 * 3600))
         );
 

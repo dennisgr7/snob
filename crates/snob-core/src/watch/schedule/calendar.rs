@@ -3,11 +3,17 @@
 //! how close two allowed moments can be, how much of a day is left after the
 //! last).
 
-use chrono::{DateTime, Datelike, NaiveDateTime, TimeZone, Timelike};
+use jiff::civil::{Date, DateTime};
 
 use super::parse::FieldSet;
 
 const A_DAY_SECS: i64 = 24 * 3_600;
+
+/// A field of a date or a time, none of them negative, as the calendar
+/// counts it.
+fn field(value: i8) -> u32 {
+    u32::from(value.unsigned_abs())
+}
 
 /// Which minutes a run is allowed to happen in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,33 +67,28 @@ impl Times {
 }
 
 impl Calendar {
-    /// Whether this moment is one the calendar allows.
-    pub(super) fn allows<Tz: TimeZone>(&self, at: &DateTime<Tz>) -> bool {
-        self.times.allows(at.hour(), at.minute()) && self.allows_day(at)
+    /// Whether this reading of the wall clock is one the calendar allows,
+    /// including a reading the clocks jumped over, which no moment reads.
+    pub(super) fn allows(&self, at: &DateTime) -> bool {
+        self.times.allows(field(at.hour()), field(at.minute())) && self.allows_day(at.date())
     }
 
-    /// [`allows`](Self::allows), for a reading of the wall clock that may be
-    /// one the clocks jumped over, which no moment reads.
-    pub(super) fn allows_local(&self, local: &NaiveDateTime) -> bool {
-        self.times.allows(local.hour(), local.minute()) && self.allows_day(local)
-    }
-
-    /// Whether this falls on a day the calendar names, whatever the time.
+    /// Whether this is a day the calendar names, whatever the time.
     ///
     /// **The day rule is cron's**: when both day fields are restricted, a day
     /// matching **either** is allowed (`0 9 13 * 5` is the 13th and every
     /// Friday, not Friday the 13th); when one is `*`, the other decides. A
     /// weekday of the month counts as a day of the month, so dates and
     /// weekdays of the month combine with OR; the months always with AND.
-    pub(super) fn allows_day(&self, at: &impl Datelike) -> bool {
-        if !self.months.contains(at.month()) {
+    pub(super) fn allows_day(&self, day: Date) -> bool {
+        if !self.months.contains(field(day.month())) {
             return false;
         }
 
-        let dom = self.days_of_month.contains(at.day()) || self.nth_allows(at);
+        let dom = self.days_of_month.contains(field(day.day())) || self.nth_allows(day);
         let dow = self
             .days_of_week
-            .contains(at.weekday().num_days_from_sunday());
+            .contains(field(day.weekday().to_sunday_zero_offset()));
 
         match (self.dom_restricted(), self.dow_restricted()) {
             (true, true) => dom || dow,
@@ -100,16 +101,16 @@ impl Calendar {
     /// Whether this day is a weekday of the month the calendar names: the
     /// first Monday is the Monday among days 1 to 7, the last Friday the one
     /// with no Friday after it in its month.
-    fn nth_allows(&self, at: &impl Datelike) -> bool {
+    fn nth_allows(&self, day: Date) -> bool {
         if self.nth_weekdays.is_empty() {
             return false;
         }
-        let weekday = at.weekday().num_days_from_sunday();
-        let day = at.day();
-        let nth = (day - 1) / 7;
+        let weekday = field(day.weekday().to_sunday_zero_offset());
+        let date = field(day.day());
+        let nth = (date - 1) / 7;
         let numbered = nth < 4 && self.nth_weekdays.contains(nth * 7 + weekday);
-        let last = day + 7 > u32::from(at.num_days_in_month())
-            && self.nth_weekdays.contains(4 * 7 + weekday);
+        let last =
+            date + 7 > field(day.days_in_month()) && self.nth_weekdays.contains(4 * 7 + weekday);
         numbered || last
     }
 
@@ -187,10 +188,11 @@ impl Calendar {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Datelike, NaiveDate, TimeZone, Utc};
+    use jiff::civil::Date;
+    use jiff::tz::TimeZone;
 
     use super::super::parse::parse_cron;
-    use super::super::tests::{at, hours};
+    use super::super::tests::{at, hours, utc};
     use super::super::{Due, Schedule, ScheduleError, Spec, Weekday, due, next_after};
     use crate::Epoch;
 
@@ -233,8 +235,8 @@ mod tests {
     #[test]
     fn two_restricted_day_fields_combine_with_or() {
         let calendar = parse_cron("0 9 13 * 5").unwrap();
-        let day = |at: Epoch| calendar.allows(&Utc.timestamp_opt(at.get(), 0).unwrap());
-        let date = |at: Epoch| calendar.allows_day(&Utc.timestamp_opt(at.get(), 0).unwrap());
+        let day = |at: Epoch| calendar.allows(&utc(at));
+        let date = |at: Epoch| calendar.allows_day(utc(at).date());
 
         // Friday 2026-08-21 at 09:00 -- a Friday that is not the 13th.
         assert!(day(at(4 * hours(24) + hours(9))));
@@ -258,21 +260,18 @@ mod tests {
     }
 
     /// The days of a month a schedule allows.
-    fn days_allowed(schedule: &Schedule, year: i32, month: u32) -> Vec<u32> {
+    fn days_allowed(schedule: &Schedule, year: i16, month: i8) -> Vec<i8> {
         let calendar = schedule.calendar.as_ref().unwrap();
         (1..=31)
-            .filter_map(|day| NaiveDate::from_ymd_opt(year, month, day))
-            .filter(|date| calendar.allows_day(date))
+            .filter_map(|day| Date::new(year, month, day).ok())
+            .filter(|date| calendar.allows_day(*date))
             .map(|date| date.day())
             .collect()
     }
 
-    fn moment(year: i32, month: u32, day: u32, hour: u32) -> Epoch {
-        Epoch::new(
-            Utc.with_ymd_and_hms(year, month, day, hour, 0, 0)
-                .unwrap()
-                .timestamp(),
-        )
+    fn moment(year: i16, month: i8, day: i8, hour: i8) -> Epoch {
+        let at = Date::new(year, month, day).unwrap().at(hour, 0, 0, 0);
+        Epoch::new(TimeZone::UTC.to_timestamp(at).unwrap().as_second())
     }
 
     #[test]
@@ -286,14 +285,14 @@ mod tests {
                 let [day] = days.as_slice() else {
                     panic!("{year}-{month}: {days:?}");
                 };
-                let date = NaiveDate::from_ymd_opt(year, month, *day).unwrap();
-                assert_eq!(date.weekday(), chrono::Weekday::Mon, "{date}");
+                let date = Date::new(year, month, *day).unwrap();
+                assert_eq!(date.weekday(), jiff::civil::Weekday::Monday, "{date}");
                 assert!(*day <= 7, "{date}");
             }
         }
         // From the fixture Monday, the 17th, the next is 7 September.
         assert_eq!(
-            next_after(&schedule, None, at(0), &Utc),
+            next_after(&schedule, None, at(0), &TimeZone::UTC),
             Some(moment(2026, 9, 7, 9))
         );
     }
@@ -309,10 +308,10 @@ mod tests {
                 let [day] = days.as_slice() else {
                     panic!("{year}-{month}: {days:?}");
                 };
-                let date = NaiveDate::from_ymd_opt(year, month, *day).unwrap();
-                assert_eq!(date.weekday(), chrono::Weekday::Fri, "{date}");
+                let date = Date::new(year, month, *day).unwrap();
+                assert_eq!(date.weekday(), jiff::civil::Weekday::Friday, "{date}");
                 assert!(
-                    NaiveDate::from_ymd_opt(year, month, day + 7).is_none(),
+                    Date::new(year, month, day + 7).is_err(),
                     "{date} has a Friday after it"
                 );
             }
@@ -331,7 +330,7 @@ mod tests {
         // 2027-01-01 is a Friday: the first Monday is the 4th.
         assert_eq!(days_allowed(&schedule, 2027, 1), vec![4, 15]);
         for month in [2, 3, 4, 5, 6, 8, 9, 10, 11, 12] {
-            assert_eq!(days_allowed(&schedule, 2026, month), Vec::<u32>::new());
+            assert_eq!(days_allowed(&schedule, 2026, month), Vec::<i8>::new());
         }
     }
 
@@ -339,7 +338,7 @@ mod tests {
     fn a_day_some_months_lack_is_skipped_in_them() {
         let schedule = on_days(&["31"], &[]);
         assert_eq!(
-            next_after(&schedule, None, moment(2026, 9, 1, 0), &Utc),
+            next_after(&schedule, None, moment(2026, 9, 1, 0), &TimeZone::UTC),
             Some(moment(2026, 10, 31, 9)),
             "September has no 31st"
         );
@@ -348,8 +347,8 @@ mod tests {
     #[test]
     fn a_day_no_chosen_month_has_never_comes() {
         let schedule = on_days(&["30"], &["feb"]);
-        assert_eq!(next_after(&schedule, None, at(0), &Utc), None);
-        assert_eq!(due(&schedule, None, at(0), &Utc), Due::Never);
+        assert_eq!(next_after(&schedule, None, at(0), &TimeZone::UTC), None);
+        assert_eq!(due(&schedule, None, at(0), &TimeZone::UTC), Due::Never);
     }
 
     /// And when one of them is `*`, only the other decides. Read as OR, `*`
@@ -357,8 +356,8 @@ mod tests {
     #[test]
     fn one_unrestricted_day_field_leaves_the_other_in_charge() {
         let calendar = parse_cron("0 9 * * 1").unwrap();
-        let day = |at: Epoch| calendar.allows(&Utc.timestamp_opt(at.get(), 0).unwrap());
-        let date = |at: Epoch| calendar.allows_day(&Utc.timestamp_opt(at.get(), 0).unwrap());
+        let day = |at: Epoch| calendar.allows(&utc(at));
+        let date = |at: Epoch| calendar.allows_day(utc(at).date());
 
         assert!(day(at(hours(9))), "Monday");
         assert!(!day(at(hours(24) + hours(9))), "Tuesday");

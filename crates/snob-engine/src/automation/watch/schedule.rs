@@ -136,7 +136,7 @@ mod tests {
                 &schedule,
                 Some(ran_at),
                 ran_at + Duration::from_secs(60),
-                &chrono::Utc
+                &jiff::tz::TimeZone::UTC
             ),
             Some(ran_at + Duration::from_secs(A_FORTNIGHT as u64)),
             "a weekly grid with a fortnightly floor is one Monday in every two"

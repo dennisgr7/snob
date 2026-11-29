@@ -321,12 +321,13 @@ pub fn expected_gap(config: &WatchConfig, now: Epoch) -> Option<i64> {
     const MOST_STEPS: usize = 200;
 
     let schedule = schedule_from(&Default::default(), Some(config)).ok()?;
-    let first = schedule::next_after(&schedule, Some(now), now, &chrono::Local)?;
+    let zone = jiff::tz::TimeZone::system();
+    let first = schedule::next_after(&schedule, Some(now), now, &zone)?;
 
     let mut at = first;
     let mut widest = 0;
     for _ in 0..MOST_STEPS {
-        let Some(next) = schedule::next_after(&schedule, Some(at), at, &chrono::Local) else {
+        let Some(next) = schedule::next_after(&schedule, Some(at), at, &zone) else {
             break;
         };
         widest = widest.max(next - at);
@@ -601,9 +602,10 @@ pub fn next_run(paths: &AppPaths, config: &WatchConfig, now: Epoch) -> Option<Ne
         .ok()
         .flatten()
         .and_then(|shared| shared.asked_since().ok().flatten());
+    let zone = jiff::tz::TimeZone::system();
     let due = match asked_since {
-        Some(asked) => schedule::due_asked_since(&schedule, last_run, asked, now, &chrono::Local),
-        None => schedule::due(&schedule, last_run, now, &chrono::Local),
+        Some(asked) => schedule::due_asked_since(&schedule, last_run, asked, now, &zone),
+        None => schedule::due(&schedule, last_run, now, &zone),
     };
     match due {
         schedule::Due::At(at) => Some(NextRun::At(at)),

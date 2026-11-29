@@ -196,15 +196,11 @@ pub fn next_run(
         let Ok(schedule) = spec.build() else {
             continue;
         };
-        match schedule::due_asked_since(&schedule, last_run, asked_since, now, &chrono::Local) {
+        let zone = jiff::tz::TimeZone::system();
+        match schedule::due_asked_since(&schedule, last_run, asked_since, now, &zone) {
             Due::Now { .. } => {
-                let due_at = schedule::due_moment(
-                    &schedule,
-                    last_run,
-                    Some(asked_since),
-                    now,
-                    &chrono::Local,
-                );
+                let due_at =
+                    schedule::due_moment(&schedule, last_run, Some(asked_since), now, &zone);
                 return Ok((Next::Now, due_at));
             }
             Due::At(at) => soonest = Some(soonest.map_or(at, |soonest| soonest.min(at))),

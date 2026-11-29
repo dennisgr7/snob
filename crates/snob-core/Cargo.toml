@@ -28,6 +28,7 @@ zeroize.workspace = true
 # computation: no clock is read except in `clock`, so `schedule` can be tested
 # against any moment.
 chrono.workspace = true
+jiff.workspace = true
 # Putting a username inside a URL. Encoding rather than filtering, because
 # filtering removes characters and a name with one removed is the address of a
 # different account; the reasoning is on `User::profile_url`.

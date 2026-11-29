@@ -44,6 +44,10 @@ unic-langid = "0.9"
 # The local time of day a pause ends at, as the engine's own sentences
 # say it.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# The moments a screen says, read in the machine's zone as the engine's
+# own sentences are, and the zone a schedule is checked in: the features
+# the root manifest gives it, for the same reasons.
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 # The language the system is set to, which GPUI does not say
 # (`system/native.rs`): one call per platform, and nothing else of it used.
 sys-locale = "0.3"

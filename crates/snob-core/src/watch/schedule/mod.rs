@@ -21,7 +21,7 @@ mod spec;
 
 use std::time::Duration;
 
-use chrono::TimeZone;
+use jiff::tz::TimeZone;
 
 use crate::Epoch;
 
@@ -331,7 +331,7 @@ impl Schedule {
     /// names, less the floor between two runs, and when the days are
     /// restricted no further than the local midnight after `due_at`. An
     /// interval alone has no grid to miss, and is unbounded here.
-    fn room_at<Tz: TimeZone>(&self, due_at: Epoch, zone: &Tz) -> Duration {
+    fn room_at(&self, due_at: Epoch, zone: &TimeZone) -> Duration {
         let Some(calendar) = &self.calendar else {
             return Duration::MAX;
         };
@@ -425,17 +425,23 @@ pub enum Due {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{DateTime, Datelike, Timelike, Utc};
+    use jiff::Timestamp;
+    use jiff::civil::DateTime;
 
     /// Midnight UTC on Monday 2026-08-17. Every timestamp below is an offset
     /// from it, so the weekday arithmetic is checkable by hand.
     pub(super) const MONDAY_0000: i64 = 1_786_924_800;
 
+    /// The wall clock in UTC at a moment.
+    pub(super) fn utc(at: Epoch) -> DateTime {
+        TimeZone::UTC.to_datetime(Timestamp::from_second(at.get()).unwrap())
+    }
+
     /// The constant has to be the day it claims to be.
     #[test]
     fn the_fixture_really_is_a_monday() {
-        let day = Utc.timestamp_opt(MONDAY_0000, 0).unwrap();
-        assert_eq!(day.weekday(), chrono::Weekday::Mon);
+        let day = utc(Epoch::new(MONDAY_0000));
+        assert_eq!(day.weekday(), jiff::civil::Weekday::Monday);
         assert_eq!((day.hour(), day.minute()), (0, 0));
     }
 
@@ -514,10 +520,10 @@ mod tests {
         let due_at = at(hours(9));
         let woken = next::jittered(due_at, schedule.jitter(), 0.999_999);
 
-        let landed = DateTime::from_timestamp(woken.get(), 0).unwrap();
+        let landed = utc(woken);
         assert_eq!(
             landed.weekday(),
-            chrono::Weekday::Mon,
+            jiff::civil::Weekday::Monday,
             "due Monday at nine, woke {landed} — a day this schedule does not name"
         );
 
@@ -552,7 +558,7 @@ mod tests {
         // And the largest one that is allowed still answers without overflowing.
         let schedule = Schedule::every(Duration::from_secs(MAX_INTERVAL_SECS as u64)).unwrap();
         assert_eq!(
-            due(&schedule, Some(at(0)), at(1), &Utc),
+            due(&schedule, Some(at(0)), at(1), &TimeZone::UTC),
             Due::At(at(MAX_INTERVAL_SECS))
         );
     }

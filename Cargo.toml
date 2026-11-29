@@ -94,6 +94,14 @@ rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 rusqlite_migration = "2.7"
 fastrand = "2.5"
 chrono = "0.4"
+# Dates and the zone the machine is set to: the monitor's calendar, and every
+# moment the tools print. `tz-system` finds the zone; `tzdb-zoneinfo` reads the
+# database a Unix system keeps, and `tzdb-bundle-platform` embeds one only
+# where the system keeps none (Windows), so a Windows binary still starts with
+# no file beside it. Not `tzdb-concatenated`, Android's database, which an
+# Android build would add; not `tz-fat` or `perf-inline`, speed nothing here
+# needs, paid for in memory and size.
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 directories = "6"
 # `keyring-core` plus one store per platform, rather than the `keyring` crate:
 # `keyring 4.x` calls itself sample code, and what it does on each platform is

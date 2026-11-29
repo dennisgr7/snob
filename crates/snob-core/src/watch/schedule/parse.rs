@@ -87,7 +87,7 @@ impl Weekday {
         }
     }
 
-    /// Sunday is 0, matching cron and `chrono`'s `num_days_from_sunday`.
+    /// Sunday is 0, matching cron and jiff's `to_sunday_zero_offset`.
     pub fn number(self) -> u32 {
         match self {
             Self::Sun => 0,
@@ -374,7 +374,7 @@ fn unreadable_field(text: &str, name: &str) -> ScheduleError {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::tz::TimeZone;
 
     use super::super::Schedule;
     use super::super::next::next_after;
@@ -386,14 +386,14 @@ mod tests {
         // Every six hours on the hour.
         let every_six = Schedule::cron("0 */6 * * *").unwrap();
         assert_eq!(
-            next_after(&every_six, None, at(hours(1)), &Utc),
+            next_after(&every_six, None, at(hours(1)), &TimeZone::UTC),
             Some(at(hours(6)))
         );
 
         // A list of days.
         let mon_thu = Schedule::cron("0 9 * * 1,4").unwrap();
         assert_eq!(
-            next_after(&mon_thu, None, at(hours(10)), &Utc),
+            next_after(&mon_thu, None, at(hours(10)), &TimeZone::UTC),
             Some(at(3 * hours(24) + hours(9)))
         );
     }

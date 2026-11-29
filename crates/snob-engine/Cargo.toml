@@ -59,6 +59,9 @@ serde_json.workspace = true
 # without building the whole document.
 serde.workspace = true
 chrono.workspace = true
+# The zone the monitor's calendar is read in, and the moments the engine
+# writes down for a person or a log.
+jiff.workspace = true
 tracing.workspace = true
 # The filter every program logs through and the layer that writes an app's
 # log to files (`log.rs`); already compiled in for the command line, which
