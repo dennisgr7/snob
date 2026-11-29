@@ -140,7 +140,7 @@ impl host::Progress for Progress {
         Progress::waiting(self, reason, duration);
     }
     fn begin(&self, subject: &str) {
-        Progress::begin(self, subject);
+        Progress::about(self, subject);
     }
     fn walking(&self, list: ListKind) {
         Progress::walking(self, list);

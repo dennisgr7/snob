@@ -1,36 +1,31 @@
 //! `--dry-run` on the list commands: what the walks would cost, against what
-//! today has left, said and not done.
+//! today has left, said and not done, as the engine's use case prices them
+//! (`api::lists::DryRun`).
 //!
 //! **Nothing is sent, nobody is asked, and nothing stored is changed.**
 
 use anyhow::{Result, anyhow};
-use serde_json::{Value, json};
 use snob_core::model::ListKind;
-use snob_engine::actions::lists::estimate::{self, Estimate, Fate};
+use snob_engine::actions::lists::estimate::{Estimate, Fate};
 use snob_engine::actions::lists::target;
-use snob_engine::runtime::app::Viewer;
+use snob_engine::api::{self, Document as _};
 use snob_engine::runtime::budget::DAILY_EMISSION_MS;
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::ig::a_client_would_use_a_page;
 use snob_engine::runtime::pager::HARD_PAGE_CAP;
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SessionStore;
 use snob_engine::runtime::sentences;
 
 use crate::cli::{Format, OutputArgs, WalkArgs};
 use crate::commands::common;
 use crate::output::{self, Rendered};
 
-/// Estimates the walks of `kinds`, in the order the command makes them, of
+/// Estimates the walks of `walks`, in the order the command makes them, of
 /// `target` or of the viewer, and prints the estimate where the result would
 /// have gone. Exits 5 in a cooldown, as `snob status` does.
-pub fn run(
+pub async fn run(
     walk: &WalkArgs,
     target: &Option<String>,
     output: &OutputArgs,
-    secrets: &SessionStore,
-    paths: &AccountPaths,
-    kinds: &[ListKind],
+    walks: api::lists::dry_run::Walks,
 ) -> Result<ExitCode> {
     // Before anything is read: an estimate is said, or it is an object.
     let destination = output.path.as_deref();
@@ -42,108 +37,26 @@ pub fn run(
         ));
     }
 
-    let (viewer, estimate) = estimate_for(walk, target, secrets, paths, kinds)?;
-    let subject = target::label_for(&viewer, target.as_deref());
+    let priced = crate::case::run::<api::lists::DryRun>(
+        api::lists::dry_run::Request {
+            walks,
+            walk: common::walk_of(target, walk),
+        },
+        None,
+    )
+    .await?;
+    crate::front::act_as(priced.viewer.clone());
 
     let rendered = match format {
-        Format::Json | Format::Ndjson => {
-            let mut out = as_json(&estimate);
-            out["viewer"] = viewer.json();
-            let text = if format == Format::Json {
-                serde_json::to_string_pretty(&out)?
-            } else {
-                serde_json::to_string(&out)?
-            };
-            Rendered::Text(format!("{text}\n"))
+        Format::Json => format!("{}\n", serde_json::to_string_pretty(&priced.to_json())?),
+        Format::Ndjson => format!("{}\n", serde_json::to_string(&priced.to_json())?),
+        _ => {
+            let subject = target::label_for(&priced.viewer, target.as_deref());
+            format!("{}\n", as_text(&priced.estimate, &subject))
         }
-        _ => Rendered::Text(format!("{}\n", as_text(&estimate, &subject))),
     };
-    output::write_rendered(&rendered, destination)?;
-    Ok(if estimate.held.is_some() {
-        ExitCode::RateLimited
-    } else {
-        ExitCode::Ok
-    })
-}
-
-/// The estimate of the walks of `kinds` of `target`, or of the viewer
-/// (`snob_engine::actions::lists::estimate::estimate_for`), and the run said to act
-/// as its viewer.
-pub fn estimate_for(
-    walk: &WalkArgs,
-    target: &Option<String>,
-    secrets: &SessionStore,
-    paths: &AccountPaths,
-    kinds: &[ListKind],
-) -> Result<(Viewer, Estimate)> {
-    let found = estimate::estimate_for(
-        secrets,
-        paths,
-        &common::query(target, walk),
-        kinds,
-        a_client_would_use_a_page(),
-    )?;
-    crate::front::act_as(found.0.clone());
-    Ok(found)
-}
-
-fn fate_token(fate: Fate) -> &'static str {
-    match fate {
-        Fate::ReusedUnlessMoved => "reused_unless_moved",
-        Fate::Walked => "walked",
-        Fate::Unknown => "unknown",
-        Fate::Refused => "refused",
-        Fate::NotReached => "not_reached",
-    }
-}
-
-/// The estimate as `--dry-run --format json` gives it, without the viewer.
-pub fn as_json(estimate: &Estimate) -> Value {
-    let lists: Vec<Value> = estimate
-        .lists
-        .iter()
-        .map(|list| {
-            json!({
-                "list": list.kind.as_str(),
-                "fate": fate_token(list.fate),
-                "size": list.size,
-                "taken_at": list.taken_at,
-                "to_read": list.to_read,
-                "pages": { "least": list.pages.0, "most": list.pages.1 },
-                "requests": { "least": list.requests.0, "most": list.requests.1 },
-                "truncated": list.truncated,
-                // Instagram said, when it was last walked, that it shows only
-                // part of it: priced as the one page it showed then.
-                "limited": list.limited.map(|limited| json!({
-                    "shown": limited.shown,
-                    "declared": limited.declared,
-                    "taken_at": limited.taken_at,
-                })),
-            })
-        })
-        .collect();
-    json!({
-        "dry_run": true,
-        "to_find": estimate.to_find,
-        "lists": lists,
-        "requests": { "least": estimate.requests.0, "most": estimate.requests.1 },
-        "accounts": estimate.accounts,
-        "seconds": { "least": estimate.seconds.0, "most": estimate.seconds.1 },
-        // What is left of a rest the account's sitting already owes, which
-        // the seconds above count before the first page.
-        "rest_owed_seconds": estimate.rest_owed,
-        "unknown_pages": estimate.unknown(),
-        "requests_left": estimate.requests_left,
-        "accounts_left": estimate.accounts_left,
-        "pauses": estimate.pauses,
-        // About how many times it waits for the day's accounts, when it
-        // pauses: the day's accounts are a rolling 24 hours.
-        "day_waits": estimate.day_waits,
-        // A run now sends nothing while this stands; the cost above is what
-        // the walks take once it has ended.
-        "sends_now": estimate.held.is_none(),
-        "cooldown_until": estimate.held.map(|until| until.to_epoch_not_before()),
-    })
+    output::write_rendered(&Rendered::Text(rendered), destination)?;
+    Ok(priced.outcome())
 }
 
 fn as_text(estimate: &Estimate, subject: &str) -> String {

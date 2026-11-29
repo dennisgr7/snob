@@ -47,9 +47,11 @@ pub trait Progress: Send + Sync {
     fn warn(&self, text: &str);
     /// Nothing happens for `duration`, for `wait`.
     fn waiting(&self, wait: Wait, duration: Duration);
-    /// The walk about to start, as a person names it ("@someone followers").
+    /// The account whose lists the walks about to start read, as a person
+    /// names it ("@someone").
     fn begin(&self, subject: &str);
-    /// The list the walk about to start reads.
+    /// The list the walk about to start reads: a front that draws the walk
+    /// names it here, of the account [`Progress::begin`] said.
     fn walking(&self, list: ListKind);
     /// Where a list came from once the engine has answered for it.
     fn served(&self, served: &Served<'_>);

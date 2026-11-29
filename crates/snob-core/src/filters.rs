@@ -33,7 +33,8 @@ pub fn no_pfp(u: &User) -> bool {
 }
 
 /// Attributes an account can be filtered by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Attribute {
     Verified,
     Private,
@@ -53,15 +54,23 @@ impl Attribute {
     }
 }
 
-/// What to let through.
-#[derive(Debug, Clone, Default)]
+/// What to let through. Written in one order whatever the set's, so two
+/// equal filters bind an agent's yes and a held page alike.
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Filter {
     /// Anyone matching any of these is dropped.
     pub hide: Vec<Attribute>,
     /// If non-empty, only accounts matching **all** of these pass.
     pub only: Vec<Attribute>,
     /// Usernames that never show up, lowercased.
+    #[serde(serialize_with = "sorted")]
     pub excluded: HashSet<String>,
+}
+
+fn sorted<S: serde::Serializer>(names: &HashSet<String>, serializer: S) -> Result<S::Ok, S::Error> {
+    let mut names: Vec<&String> = names.iter().collect();
+    names.sort();
+    serializer.collect_seq(names)
 }
 
 impl Filter {

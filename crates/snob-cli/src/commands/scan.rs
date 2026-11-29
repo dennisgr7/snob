@@ -64,15 +64,13 @@ struct Summary<'a> {
 
 pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
     if args.walk.dry_run {
-        let secrets = store.session_of(paths);
         return crate::commands::dry_run::run(
             &args.walk,
             &args.target,
             &args.output,
-            &secrets,
-            paths,
-            &[ListKind::Followers, ListKind::Following],
-        );
+            snob_engine::api::lists::dry_run::Walks::Scan,
+        )
+        .await;
     }
     let (filter, destination, browses) = common::prepare(&args.filter, &args.output, &args.browse)?;
 
@@ -270,7 +268,7 @@ fn kept(app: &mut App, typed: Option<String>, target: String) -> Result<Scanned>
                 outcome.taken_at,
             ));
         }
-        common::tell_served(app, kind, outcome);
+        engine::tell_served(app, kind, outcome);
     }
     let name = common::walked_name(app, typed.as_deref(), followers_outcome.account_pk)?;
     Ok(Scanned {

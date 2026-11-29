@@ -69,6 +69,9 @@ pub struct Progress {
     since: Arc<Mutex<Option<Instant>>>,
     /// Whether this terminal can draw block and braille characters.
     rich: bool,
+    /// Whose lists the walks read ([`Progress::about`]), which each walk's
+    /// bar is named with.
+    about: Arc<Mutex<Option<String>>>,
     /// Under `--progress-json`, where the walk is, for the lines
     /// ([`progress_json`]); `None` otherwise.
     told: Option<Arc<Mutex<Told>>>,
@@ -114,6 +117,7 @@ impl Progress {
             ticking: Arc::new(Mutex::new(None)),
             since: Arc::new(Mutex::new(None)),
             rich,
+            about: Arc::new(Mutex::new(None)),
             told: json.then(|| Arc::new(Mutex::new(Told::default()))),
             #[cfg(test)]
             heard: None,
@@ -478,11 +482,24 @@ impl Progress {
         }
     }
 
-    /// Under `--progress-json`, the list the walk about to start reads, said
-    /// on every line from then on (`list`); nothing is drawn for it.
+    /// Whose lists the walks about to start read, as the engine says it
+    /// before the first (`host::Progress::begin`): nothing is drawn yet.
+    pub fn about(&self, subject: &str) {
+        *self.about.lock().unwrap_or_else(|e| e.into_inner()) = Some(subject.to_string());
+    }
+
+    /// The list the walk about to start reads: its bar is named here, with
+    /// the account [`Progress::about`] said, so it says what it is about
+    /// during consent, resolution and the counter poll rather than only
+    /// once pages arrive. Under `--progress-json` the list is said on
+    /// every line from then on (`list`), and nothing is drawn.
     pub fn walking(&self, list: snob_core::model::ListKind) {
         if let Some(told) = &self.told {
             told.lock().unwrap_or_else(|e| e.into_inner()).list = Some(list.as_str());
+        }
+        let about = self.about.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(subject) = about {
+            self.begin(&crate::report::walking(list, &subject));
         }
     }
 
@@ -937,6 +954,31 @@ mod tests {
         assert_eq!(ticking_of(&p), None);
         p.set_deadline(Some(Instant::now() + Duration::from_secs(5)));
         assert_eq!(ticking_of(&p), None, "a finished bar is not started again");
+    }
+
+    /// The engine says whose lists it reads once, and which list before
+    /// each walk: the bar of each is named with both, a crossing's second
+    /// half unlike its first.
+    #[test]
+    fn a_walks_bar_is_named_when_the_engine_says_which_list_it_reads() {
+        use snob_core::model::ListKind;
+        let p = Progress::drawing();
+        p.about("@someone");
+        assert_eq!(
+            p.current().prefix(),
+            "",
+            "nothing is drawn for the account alone"
+        );
+        p.walking(ListKind::Following);
+        assert_eq!(p.current().prefix(), "@someone following");
+        p.event(&finished(300, StopReason::Completed));
+        p.walking(ListKind::Followers);
+        assert_eq!(p.current().prefix(), "@someone followers");
+
+        // With nobody named, a list is only said to a program.
+        let unnamed = Progress::drawing();
+        unnamed.walking(ListKind::Followers);
+        assert_eq!(unnamed.current().prefix(), "");
     }
 
     /// When the followers bar finishes, the following bar must not replace it:

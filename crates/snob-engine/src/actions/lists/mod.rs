@@ -16,6 +16,8 @@ pub mod walk;
 
 use crate::store::db::{accounts, snapshots, users};
 use anyhow::Result;
+use snob_core::doc::lists::ListAsk;
+use snob_core::filters::Filter;
 use snob_core::model::{ListKind, StopReason, User};
 use snob_core::{Epoch, Pk};
 
@@ -297,8 +299,9 @@ pub fn tell_served(app: &App, kind: ListKind, outcome: &ListOutcome) {
 /// [`list`], told to the front as it goes: `walking` before, and `served`
 /// once the list is decided, its provenance final and `check` passed, or
 /// `finish` when either fails, so no bar is left drawn over the failure and
-/// a list refused by `check` is never said to be served. How the walk is
-/// named is the front's (`Progress::begin`).
+/// a list refused by `check` is never said to be served. Whose list it is
+/// was said before (`Progress::begin`), by [`read`] or by the view that
+/// walks.
 ///
 /// It does **not** finish on success: a crossing walks two lists through
 /// one bar. A read that draws no walk, such as a stored list an agent
@@ -319,6 +322,115 @@ pub async fn list_and_tell(
         Err(_) => app.progress().finish(),
     }
     result
+}
+
+/// One list of a [`Read`]: how many accounts it held and how its walk ended.
+#[derive(Debug)]
+pub struct ListRead {
+    pub kind: ListKind,
+    pub len: usize,
+    pub outcome: ListOutcome,
+}
+
+/// A list or a crossing as a front is handed it ([`read`]): its accounts,
+/// and what its closing line and its view say of where they came from.
+#[derive(Debug)]
+pub struct Read {
+    pub ask: ListAsk,
+    /// The list's accounts, or the crossing's, the filter applied.
+    pub accounts: Vec<User>,
+    /// How many there were before the filter.
+    pub total: usize,
+    /// The list the accounts come out of: the list itself, or the
+    /// crossing's base.
+    pub base: ListRead,
+    /// The list a crossing is crossed against, read first.
+    pub against: Option<ListRead>,
+    /// How the account read is named on screen.
+    pub subject: String,
+    /// Its name, for another account to read the same lists with.
+    pub name: Option<String>,
+}
+
+impl snob_core::doc::Document for Read {
+    const NAME: &'static str = "list";
+    const CARRY: snob_core::doc::Carry = snob_core::doc::Carry::Partial;
+    /// Decided by what stopped the base list alone: every account in the
+    /// answer really is in the list, only some may be missing.
+    fn outcome(&self) -> ExitCode {
+        self.base.outcome.exit_code_for_a_printed_result()
+    }
+    fn reason(&self) -> Option<snob_core::doc::error::Reason> {
+        self.base
+            .outcome
+            .limited
+            .map(|_| snob_core::doc::error::Reason::ListLimited)
+    }
+    /// The accounts alone, as `--format json` prints a list.
+    fn to_json(&self) -> serde_json::Value {
+        snob_core::doc::json(&self.accounts)
+    }
+}
+
+/// Reads what `ask` asks for as `app`: the list, or both lists of the
+/// crossing, the one crossed against first and only a whole one crossed
+/// ([`cross::cross`]), each told to the front as it is decided
+/// ([`list_and_tell`]), then narrowed by `filter`. A crossing whose first
+/// list was not read whole fails as [`cross::Incomplete`], which a front
+/// words.
+pub async fn read(app: &mut App, ask: ListAsk, query: &ListQuery, filter: &Filter) -> Result<Read> {
+    let subject = target::label(app, query.target.as_deref());
+    app.progress().begin(&subject);
+    let walk = async |app: &mut App, query: &ListQuery, kind: ListKind| {
+        list_and_tell(app, query, kind, |_| Ok(())).await
+    };
+    let read = match ask.crossing() {
+        None => {
+            let kind = match ask {
+                ListAsk::Following => ListKind::Following,
+                _ => ListKind::Followers,
+            };
+            walk(app, query, kind).await.map(|(found, outcome)| {
+                let base = ListRead {
+                    kind,
+                    len: found.len(),
+                    outcome,
+                };
+                (found, base, None)
+            })
+        }
+        Some(crossing) => cross::cross(app, query, crossing, walk)
+            .await
+            .map(|crossed| {
+                let base = ListRead {
+                    kind: crossing.base(),
+                    len: crossed.base_len,
+                    outcome: crossed.base_outcome,
+                };
+                let against = ListRead {
+                    kind: crossing.against(),
+                    len: crossed.against_len,
+                    outcome: crossed.against_outcome,
+                };
+                (crossed.result, base, Some(against))
+            }),
+    };
+    app.progress().finish();
+    let (found, base, against) = read?;
+    let name = match query.target.as_deref() {
+        Some(typed) => Some(target::clean(typed).to_string()),
+        None => app.known_username(base.outcome.account_pk)?,
+    };
+    let total = found.len();
+    Ok(Read {
+        ask,
+        accounts: filter.apply(found),
+        total,
+        base,
+        against,
+        subject,
+        name,
+    })
 }
 
 /// Gets one list, deciding along the way whether anything needs fetching.
@@ -525,6 +637,44 @@ pub(crate) async fn rest_before_a_page_telling(
         .await?)
 }
 
+/// The fans of an account, two of them, walked whole.
+#[cfg(any(test, feature = "samples"))]
+pub fn populated() -> Read {
+    let walked = |kind, len| ListRead {
+        kind,
+        len,
+        outcome: ListOutcome::for_test(Provenance::Walked, StopReason::Completed),
+    };
+    Read {
+        ask: ListAsk::Fans,
+        accounts: vec![
+            User {
+                full_name: Some("Close Friend".into()),
+                is_private: Some(false),
+                is_verified: Some(true),
+                you_follow: Some(false),
+                ..User::named(Pk::new(5001), "close")
+            },
+            User::named(Pk::new(5002), "other"),
+        ],
+        total: 3,
+        base: walked(ListKind::Followers, 40),
+        against: Some(walked(ListKind::Following, 38)),
+        subject: "@someone".into(),
+        name: Some("someone".into()),
+    }
+}
+
+/// Read by no code: it exists for the documents guard (`snob-core`'s
+/// `tests/documents.rs`), which wants a sample beside every `impl Document`,
+/// this engine value's included.
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<snob_core::doc::Sample> {
+    use snob_core::doc::Document as _;
+    let read: Read = populated();
+    vec![("list", read.to_json())]
+}
+
 /// A complete stored capture of account 1's followers, the row the storage
 /// paths serve from.
 #[cfg(test)]
@@ -548,6 +698,15 @@ pub(crate) fn stored_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list prints its accounts alone, and nothing of where they came
+    /// from, which its `served` line says.
+    #[test]
+    fn a_populated_list_serializes_to_the_contract_shape() {
+        use snob_core::doc::Document as _;
+        assert_eq!(samples().len(), 1);
+        insta::assert_snapshot!(serde_json::to_string_pretty(&populated().to_json()).unwrap());
+    }
 
     #[test]
     fn a_cached_outcome_is_complete_by_construction() {

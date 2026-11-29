@@ -713,9 +713,111 @@ pub fn document(estimate: &Estimate, viewer: &Viewer) -> doc::Estimate {
     }
 }
 
+/// A dry run as a front is handed it: the estimate, and the account it was
+/// priced as.
+#[derive(Debug, Clone)]
+pub struct Priced {
+    pub viewer: Viewer,
+    pub estimate: Estimate,
+}
+
+impl snob_core::doc::Document for Priced {
+    const NAME: &'static str = "estimate";
+    /// In a cooldown the dry run still answers, and says a run now would
+    /// be refused.
+    fn outcome(&self) -> crate::runtime::exit::ExitCode {
+        match self.estimate.held {
+            Some(_) => crate::runtime::exit::ExitCode::RateLimited,
+            None => crate::runtime::exit::ExitCode::Ok,
+        }
+    }
+    fn to_json(&self) -> serde_json::Value {
+        snob_core::doc::json(&document(&self.estimate, &self.viewer))
+    }
+}
+
+/// The estimate document's own sample (`doc::populated`), as the engine
+/// holds it.
+#[cfg(any(test, feature = "samples"))]
+pub fn populated() -> Priced {
+    let taken_at = Epoch::new(1_773_583_200);
+    Priced {
+        viewer: Viewer {
+            pk: snob_core::Pk::new(7),
+            username: Some("someone".into()),
+        },
+        estimate: Estimate {
+            to_find: 4,
+            lists: vec![
+                ListEstimate {
+                    kind: ListKind::Followers,
+                    fate: Fate::ReusedUnlessMoved,
+                    size: Some(600_000),
+                    taken_at: Some(taken_at),
+                    to_read: 49,
+                    pages: (1, 1),
+                    requests: (0, 3),
+                    truncated: false,
+                    limited: Some(snapshots::LimitedCapture {
+                        shown: 49,
+                        declared: Some(600_000),
+                        taken_at,
+                    }),
+                },
+                ListEstimate {
+                    kind: ListKind::Following,
+                    fate: Fate::Unknown,
+                    size: None,
+                    taken_at: None,
+                    to_read: 0,
+                    pages: (1, 1),
+                    requests: (3, 4),
+                    truncated: false,
+                    limited: None,
+                },
+            ],
+            requests: (7, 11),
+            accounts: 49,
+            seconds: (602, 920),
+            requests_left: 180,
+            accounts_left: 2_000,
+            pauses: false,
+            day_waits: 0,
+            same_day: false,
+            held: Some(EpochMs::new(1_773_590_400_000)),
+            rest_owed: 600,
+        },
+    }
+}
+
+/// Read by no code: it exists for the documents guard (`snob-core`'s
+/// `tests/documents.rs`), which wants a sample beside every `impl Document`,
+/// this engine value's included.
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<snob_core::doc::Sample> {
+    use snob_core::doc::Document as _;
+    let priced: Priced = populated();
+    vec![("estimate", priced.to_json())]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The engine's value prints the estimate document, and its sample is
+    /// the document's own, field for field, so the two cannot drift apart.
+    #[test]
+    fn a_priced_estimate_serializes_to_the_contract_shape() {
+        use snob_core::doc::Document as _;
+        let priced = populated();
+        assert_eq!(document(&priced.estimate, &priced.viewer), doc::populated());
+        assert_eq!(
+            priced.outcome(),
+            crate::runtime::exit::ExitCode::RateLimited
+        );
+        assert_eq!(samples().len(), 1);
+        insta::assert_snapshot!(serde_json::to_string_pretty(&priced.to_json()).unwrap());
+    }
 
     /// The budget of an account with nothing spent: both buckets at rest.
     fn at_rest() -> (Bucket, Bucket) {

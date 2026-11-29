@@ -123,7 +123,9 @@ pub async fn start(
         snob_engine::runtime::ig::a_client_would_use_a_page(),
     )
     .ok()
-    .map(|(_, estimate)| crate::commands::dry_run::as_json(&estimate));
+    .map(|(_, estimate)| {
+        snob_core::doc::json(&snob_engine::actions::lists::estimate::cost(&estimate))
+    });
 
     let globals = argv::globals(cli, account.pk())?;
     let now = snob_core::clock::now_ms().get();

@@ -3,8 +3,88 @@
 //! cooldown is not part of it: the walk decides one before it asks (see
 //! [`needed`]).
 
-use crate::actions::lists::{ListQuery, target};
+use anyhow::Result;
+use snob_core::doc::lists::ListAsk;
+use snob_core::model::ListKind;
+
+use crate::actions::lists::{ListQuery, cooldown, target};
 use crate::runtime::app::Viewer;
+use crate::store::paths::AccountPaths;
+
+/// What a walk needs before anything is sent ([`ahead`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ahead {
+    /// Nothing: its own lists, or a cooldown that serves what is stored.
+    Go,
+    /// A yes to `question`: before the call when `now`, as an agent's walk
+    /// past the day's accounts needs it; else at the walk's own point,
+    /// where a person can be asked.
+    Ask {
+        question: String,
+        now: bool,
+        /// The lists are another account's.
+        another: bool,
+    },
+}
+
+/// What walking `kinds` for `query` as `viewer` needs before anything is
+/// sent, from files alone, and the refusal of a walk a cooldown would
+/// refuse. **A cooldown is decided first, as the walk decides it**: it
+/// serves what is stored and asks nothing, or refuses
+/// ([`cooldown::refused_if_held`]). Out of one, another account's lists
+/// need a yes ([`needed`]), and an agent's walk past the day's accounts
+/// (`--same-day`) one before the call. `asked` is the one list or crossing
+/// the question names; `None` names a scan's two lists.
+pub fn ahead(
+    account: &AccountPaths,
+    viewer: &Viewer,
+    kinds: &[ListKind],
+    query: &ListQuery,
+    asked: Option<ListAsk>,
+    agent: bool,
+) -> Result<Ahead> {
+    let now = snob_core::clock::now_ms();
+    if !crate::store::db::rate_budget::ignoring_cooldowns() {
+        let (_, budget) = crate::runtime::app::standing(account, now)?;
+        if crate::runtime::app::held_in(&budget, account, now).is_some() {
+            cooldown::refused_if_held(account, kinds, query, now)?;
+            return Ok(Ahead::Go);
+        }
+    }
+    let another = needed(viewer, query);
+    let same_day = agent && !query.cache && query.over_budget.is_some();
+    if another.is_none() && !same_day {
+        return Ok(Ahead::Go);
+    }
+    Ok(Ahead::Ask {
+        question: question(asked, another.as_deref(), same_day),
+        now: same_day,
+        another: another.is_some(),
+    })
+}
+
+/// The question a walk is asked with ahead of its call, in snob's words
+/// and the account's cleaned name alone: `whose` as [`needed`] names it,
+/// `None` for the viewer's own lists.
+pub fn question(asked: Option<ListAsk>, whose: Option<&str>, same_day: bool) -> String {
+    let (lists, another) = match asked {
+        Some(ask) => (format!("{} list", ask.as_str()), "list"),
+        None => ("followers and following lists".to_string(), "lists"),
+    };
+    let past_the_day = if same_day {
+        " It finishes today even past today's budget of accounts, rather than pausing until \
+         the day makes room, which is riskier for the account."
+    } else {
+        ""
+    };
+    match whose {
+        Some(whose) => format!(
+            "Read {whose}'s {lists} from Instagram? Walking another account's {another} can \
+             take many requests.{past_the_day}"
+        ),
+        None => format!("Read your {lists} from Instagram?{past_the_day}"),
+    }
+}
 
 /// Whether walking `query` as `viewer` needs a yes, and the account as the
 /// question names it (`@name`): the rule [`super::ask_consent_with`] asks
@@ -251,6 +331,92 @@ mod tests {
 
     /// The account is named as the walk's question names it: cleaned of
     /// its at sign and of what a terminal would obey.
+    /// What a walk needs ahead of its call: nothing for the account's own
+    /// lists or for what is stored, a yes at the walk's own point for
+    /// another account's, and for an agent's walk past the day's accounts
+    /// a yes before the call. In a cooldown nobody is asked: the walk
+    /// serves what is stored, or is refused when nothing is.
+    #[test]
+    fn a_walk_is_asked_about_ahead_exactly_when_the_walk_would_ask() {
+        use crate::actions::lists::tests::Sandboxed;
+        let sandbox = Sandboxed::new("consent-ahead");
+        let kinds = [ListKind::Followers];
+        let decided = |query: &ListQuery, agent: bool| {
+            ahead(
+                &sandbox.account,
+                &viewer(),
+                &kinds,
+                query,
+                Some(ListAsk::Followers),
+                agent,
+            )
+        };
+        let own = ListQuery::walk(None);
+        let theirs = ListQuery::walk(Some("@ghost".into()));
+        for agent in [false, true] {
+            assert_eq!(decided(&own, agent).unwrap(), Ahead::Go);
+            assert_eq!(
+                decided(&theirs, agent).unwrap(),
+                Ahead::Ask {
+                    question: "Read @ghost's followers list from Instagram? Walking another \
+                               account's list can take many requests."
+                        .into(),
+                    now: false,
+                    another: true,
+                }
+            );
+            assert_eq!(
+                decided(&theirs.clone().consented(), agent).unwrap(),
+                Ahead::Go
+            );
+            assert_eq!(
+                decided(&ListQuery::stored(Some("ghost".into())), agent).unwrap(),
+                Ahead::Go
+            );
+        }
+        // Past the day's accounts: a person said so with the flag, an agent
+        // is asked before the call, for its own list too.
+        let past = own.clone().same_day(true);
+        assert_eq!(decided(&past, false).unwrap(), Ahead::Go);
+        let Ahead::Ask {
+            question,
+            now,
+            another,
+        } = decided(&past, true).unwrap()
+        else {
+            panic!("an agent's walk past the day's accounts was not asked about");
+        };
+        assert!(
+            question.starts_with("Read your followers list from Instagram?"),
+            "{question}"
+        );
+        assert!(question.contains("past today's budget"), "{question}");
+        assert!(now && !another);
+        assert_eq!(
+            question_of_a_scan(),
+            "Read @ghost's followers and following lists from Instagram? Walking another \
+             account's lists can take many requests."
+        );
+
+        crate::runtime::budget::start_cooldown_for_test(
+            &sandbox.account,
+            "rate_limit",
+            std::time::Duration::from_secs(3600),
+        )
+        .unwrap();
+        for query in [&own, &theirs, &past] {
+            let refused = decided(query, true).expect_err("nothing is stored to serve");
+            assert_eq!(
+                crate::runtime::exit::exit_code_for(&refused),
+                crate::runtime::exit::ExitCode::RateLimited
+            );
+        }
+    }
+
+    fn question_of_a_scan() -> String {
+        question(None, Some("@ghost"), false)
+    }
+
     #[test]
     fn the_account_is_named_as_the_question_names_it() {
         let query = ListQuery::walk(Some(format!("@gh{}ost", '\x1b')));

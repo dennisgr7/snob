@@ -14,10 +14,10 @@ use snob_core::Pk;
 use snob_core::filters::{Attribute, Filter, parse_username_list};
 use snob_core::model::{ListKind, User};
 use snob_engine::actions::lists::{self as engine, ListOutcome};
+use snob_engine::api::{self, AgentYes, Failure, Yes};
 use snob_engine::platform::files;
 use snob_engine::runtime::app::{App, Held, Viewer};
 use snob_engine::runtime::exit::{self, ExitCode, ExitError};
-use snob_engine::runtime::host::Served;
 use snob_engine::runtime::mcp_acts;
 use snob_engine::runtime::pager::OverBudget;
 use snob_engine::runtime::paths::{AccountPaths, AppPaths};
@@ -164,6 +164,67 @@ pub(crate) fn query(target: &Option<String>, walk: &WalkArgs) -> engine::ListQue
         max_pages: walk.max_pages,
         over_budget: walk.same_day.then_some(OverBudget::Continue),
         walk_at_most_every: None,
+    }
+}
+
+/// How the command line asks a use case to walk: the account and the
+/// walk's flags, the yes apart ([`yes`]).
+pub(crate) fn walk_of(target: &Option<String>, walk: &WalkArgs) -> api::lists::Walk {
+    api::lists::Walk {
+        target: target.clone(),
+        refresh: walk.refresh,
+        max_age: walk.max_age,
+        no_resume: walk.no_resume,
+        max_pages: walk.max_pages,
+        same_day: walk.same_day,
+    }
+}
+
+/// The yes a walk's call carries: the one `snob mcp` obtained when it
+/// started this run on it (`--confirmed-via`), recorded as the agent's act
+/// on the account `pk`, or `-y`'s.
+pub(crate) fn yes(walk: &WalkArgs, agent: &AgentArgs, pk: Pk) -> Option<Yes> {
+    match agent.confirmed_via {
+        Some(via) => Some(Yes::Agent(AgentYes {
+            via,
+            client: agent.confirmed_for.clone(),
+            writes_a_day: mcp_acts::WRITES_A_DAY,
+            bound_to: pk,
+        })),
+        None => walk.consent.yes.then_some(Yes::Person),
+    }
+}
+
+/// A walk's failure in the words the list commands say it: the engine's
+/// refusal of a walk nobody could confirm names the account and `-y`, and
+/// a crossing whose first list was not read whole says what its missing
+/// accounts would be taken for; every other failure as the engine gave it.
+pub(crate) fn in_a_walks_words(failure: Failure, target: Option<&str>) -> anyhow::Error {
+    use snob_core::doc::error::Reason;
+    use snob_engine::runtime::app::ConsentInAdvance;
+    match (failure.reason(), target) {
+        (Some(Reason::ConsentRequired), Some(typed)) => sentences::refuse_unconsented(
+            &format!(
+                "@{}",
+                snob_core::model::printable(engine::target::clean(typed))
+            ),
+            ConsentInAdvance::Flag,
+        ),
+        _ => incomplete_in_words(failure.into_error()),
+    }
+}
+
+/// `error`, or when it is a list a crossing or a scan needed whole and did
+/// not get ([`engine::cross::Incomplete`]), the refusal that says what its
+/// missing accounts would be taken for.
+pub(crate) fn incomplete_in_words(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast::<engine::cross::Incomplete>() {
+        Ok(incomplete) => report::refuse_incomplete(
+            incomplete.kind,
+            &incomplete.outcome,
+            crate::commands::sets::misreading(incomplete.crossing),
+        ),
+        Err(other) => other,
     }
 }
 
@@ -431,8 +492,8 @@ pub fn require_complete(kind: ListKind, outcome: &ListOutcome, misreading: &str)
     Err(report::refuse_incomplete(kind, outcome, misreading))
 }
 
-/// One walk, with the bar named while it runs and taken down before anything
-/// gives up.
+/// One walk as a view makes it, its bar named for `subject` while it runs
+/// and taken down before anything gives up (`engine::list_and_tell`).
 ///
 /// It does **not** finish on success: a crossing walks two lists through one
 /// bar, and clearing it in between would make the second half start from a
@@ -444,45 +505,8 @@ pub async fn walk_named(
     subject: &str,
     check: impl FnOnce(&ListOutcome) -> Result<()>,
 ) -> Result<(Vec<User>, ListOutcome)> {
-    app.progress().begin(&report::walking(kind, subject));
-    app.progress().walking(kind);
-
-    // Both failures leave through one door, so the rule this function exists to
-    // hold is written once inside it too.
-    let result = engine::list(app, args, kind).await.and_then(|pair| {
-        check(&pair.1)?;
-        Ok(pair)
-    });
-    match &result {
-        Err(_) => app.progress().finish(),
-        // Where it came from, for a program that reads the walk's progress
-        // (a job's, `--progress-json`): a person is told the same in the
-        // warning a stored list is served with, which a program never reads.
-        Ok((_, outcome)) => tell_served(app, kind, outcome),
-    }
-    result
-}
-
-/// Says where the list of `kind` came from, for a program that reads the
-/// walk's progress (`--progress-json`).
-pub fn tell_served(app: &App, kind: ListKind, outcome: &ListOutcome) {
-    let lifts = match outcome.provenance {
-        engine::Provenance::Cooldown => app
-            .held()
-            .ok()
-            .flatten()
-            .map(|held| held.until_ms.to_epoch_not_before()),
-        _ => None,
-    };
-    app.progress().served(&Served {
-        list: kind,
-        from: outcome.provenance.as_str(),
-        taken_at: outcome.taken_at,
-        cooldown_until: lifts,
-        reason: outcome.reason,
-        own_changes: outcome.own_changes,
-        limited: outcome.limited,
-    });
+    app.progress().begin(subject);
+    engine::list_and_tell(app, args, kind, check).await
 }
 
 #[cfg(test)]

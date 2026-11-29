@@ -12,6 +12,7 @@ use std::time::Duration;
 use crate::store::paths::{AccountPaths, JobId};
 use anyhow::Result;
 use serde_json::{Value, json};
+use snob_core::doc::estimate::{Fate, ListCost, Range};
 use snob_core::model::printable;
 use snob_core::{Epoch, EpochMs};
 
@@ -179,6 +180,51 @@ pub fn served_lines(dir: &Path) -> Vec<Value> {
     served
 }
 
+/// What a job's time left reads of the estimate it was started with
+/// (`doc::estimate::Cost`, as `job.json` keeps it): how long it was priced
+/// to take, and its lists. **Read as the file holds it**: a key an older
+/// snob did not write is its default, and a list that does not read (a
+/// fate this build does not know, pages without their `most`) is left out
+/// alone, never the estimate with it.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct Priced {
+    #[serde(deserialize_with = "readable")]
+    seconds: Option<Range>,
+    #[serde(deserialize_with = "each_readable")]
+    lists: Vec<ListCost>,
+}
+
+impl Priced {
+    fn of(estimate: &Value) -> Self {
+        serde_json::from_value(estimate.clone()).unwrap_or_default()
+    }
+}
+
+fn readable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = <Value as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+fn each_readable<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = <Value as serde::Deserialize>::deserialize(deserializer)?;
+    let Value::Array(items) = value else {
+        return Ok(Vec::new());
+    };
+    Ok(items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect())
+}
+
 /// How long the walk has left, the fewest and the most seconds, from where its
 /// newest progress line puts it, timed by the pace alone
 /// (`actions::lists::estimate::walks_seconds`):
@@ -205,17 +251,21 @@ pub fn eta(
         return None;
     }
     let job = seen.job.as_ref();
-    let estimate = job.and_then(|job| job.estimate.as_ref());
+    let estimate = job
+        .and_then(|job| job.estimate.as_ref())
+        .map(Priced::of)
+        .unwrap_or_default();
     let from_estimate = || {
-        let estimate = estimate?;
+        let seconds = estimate.seconds?;
         let since = seen
             .state
             .as_ref()
             .map_or(seen.created_at(), |s| s.started_at);
         let gone = u64::try_from(now.saturating_sub(since) / 1000).unwrap_or(0);
-        let least = estimate["seconds"]["least"].as_u64()?;
-        let most = estimate["seconds"]["most"].as_u64()?;
-        Some((least.saturating_sub(gone), most.saturating_sub(gone)))
+        Some((
+            seconds.least.saturating_sub(gone),
+            seconds.most.saturating_sub(gone),
+        ))
     };
     let Some(progress) = progress else {
         return from_estimate();
@@ -241,31 +291,28 @@ pub fn eta(
     // A list Instagram showed only in part when it was last walked ends on
     // its first page (the estimate's `limited`), whatever it declares.
     let ends_on_one_page = estimate
-        .and_then(|estimate| estimate["lists"].as_array())
-        .into_iter()
-        .flatten()
-        .any(|list| list["list"].as_str() == current && !list["limited"].is_null());
+        .lists
+        .iter()
+        .any(|list| Some(list.list.as_str()) == current && list.limited.is_some());
     // The lists of the estimate not yet reached: neither answered with nor the
     // one under way.
     let to_come: Vec<(u64, u64)> = estimate
-        .and_then(|estimate| estimate["lists"].as_array())
-        .into_iter()
-        .flatten()
+        .lists
+        .iter()
         .filter(|list| {
-            let name = list["list"].as_str();
-            name != current && !name.is_some_and(|name| served.iter().any(|s| s == name))
+            let name = list.list.as_str();
+            Some(name) != current && !served.iter().any(|s| s == name)
         })
         .filter_map(|list| {
-            let least = list["pages"]["least"].as_u64()?;
-            let most = list["pages"]["most"].as_u64()?;
-            match list["fate"].as_str()? {
-                "walked" => Some((least, most)),
-                "reused_unless_moved" => Some((0, most)),
+            let Range { least, most } = list.pages;
+            match list.fate {
+                Fate::Walked => Some((least, most)),
+                Fate::ReusedUnlessMoved => Some((0, most)),
                 // Never read here when the walk started (no counter
                 // stored), so the estimate counted its first page alone:
                 // that at least, and at most the list under way's.
-                "unknown" => Some((least, most.max(under_way))),
-                _ => None,
+                Fate::Unknown => Some((least, most.max(under_way))),
+                Fate::Refused | Fate::NotReached => None,
             }
         })
         // No walk reads past its cap, whatever a stored estimate says: the
@@ -814,6 +861,105 @@ mod tests {
         assert_eq!(
             eta(&seen, Some(&line), &[], now, none).unwrap(),
             walking(&[(10, 10), (1, 20)], 10)
+        );
+    }
+
+    /// What a job is started with is the dry run's cost as its document
+    /// writes it (`estimate::cost`), and the time left reads that back: the
+    /// seconds it was priced at before a page says where the sitting is,
+    /// and the pages of the list not yet reached after.
+    #[test]
+    fn a_jobs_time_left_reads_the_estimate_it_was_started_with() {
+        use snob_core::doc::estimate::Cost;
+        let cost = Cost {
+            dry_run: true,
+            lists: vec![
+                ListCost {
+                    list: snob_core::model::ListKind::Followers,
+                    fate: Fate::Walked,
+                    size: Some(36),
+                    taken_at: None,
+                    to_read: 36,
+                    pages: Range { least: 3, most: 3 },
+                    requests: Range { least: 4, most: 4 },
+                    truncated: false,
+                    limited: None,
+                },
+                ListCost {
+                    list: snob_core::model::ListKind::Following,
+                    fate: Fate::ReusedUnlessMoved,
+                    size: Some(60),
+                    taken_at: Some(Epoch::new(1_773_583_200)),
+                    to_read: 60,
+                    pages: Range { least: 5, most: 5 },
+                    requests: Range { least: 1, most: 6 },
+                    truncated: false,
+                    limited: None,
+                },
+            ],
+            seconds: Range {
+                least: 302,
+                most: 913,
+            },
+            sends_now: true,
+            ..Cost::default()
+        };
+        let now = snob_core::clock::now_ms().get();
+        let mut seen = crossing(json!([]));
+        seen.job.as_mut().unwrap().estimate = Some(snob_core::doc::json(&cost));
+        let (least, most) = eta(&seen, None, &[], now, none).unwrap();
+        assert!((301..=302).contains(&least) && (912..=913).contains(&most));
+        let page = json!({
+            "event": "page", "at": now, "page": 1, "accounts": 12, "of": 36,
+            "list": "followers", "sitting": 1, "rest_until": null,
+        });
+        assert_eq!(
+            eta(&seen, Some(&page), &[], now, none).unwrap(),
+            walking(&[(2, 2), (0, 5)], 1)
+        );
+    }
+
+    /// A job's file written by an older snob, or by a newer one, still
+    /// tells a time left: a key it lacks is its default, a key this build
+    /// does not know is passed over, and a list whose fate it does not
+    /// know, or whose pages lack their `most`, is left out alone.
+    #[test]
+    fn an_old_job_file_still_has_a_time_left() {
+        let now = snob_core::clock::now_ms().get();
+        let mut seen = crossing(json!([
+            {"list": "followers", "fate": "walked", "pages": {"least": 3, "most": 3}},
+            {"list": "following", "fate": "walked_twice", "pages": {"least": 9, "most": 9}},
+            {"list": "following", "fate": "walked", "pages": {"least": 9}},
+            {"list": "following", "fate": "walked", "pages": {"least": 5, "most": 5},
+             "a_key_of_later": {"told": true}},
+        ]));
+        let estimate = seen.job.as_mut().unwrap().estimate.as_mut().unwrap();
+        estimate["seconds"] = json!({"least": 302, "most": 913});
+        estimate["a_key_of_later"] = json!(7);
+        let (least, most) = eta(&seen, None, &[], now, none).unwrap();
+        assert!((301..=302).contains(&least) && (912..=913).contains(&most));
+        let page = json!({
+            "event": "page", "at": now, "page": 1, "accounts": 12, "of": 36,
+            "list": "followers", "sitting": 1, "rest_until": null,
+        });
+        assert_eq!(
+            eta(&seen, Some(&page), &[], now, none).unwrap(),
+            walking(&[(2, 2), (5, 5)], 1)
+        );
+
+        // Seconds that do not read are no seconds, and the lists still are.
+        seen.job.as_mut().unwrap().estimate.as_mut().unwrap()["seconds"] = json!("soon");
+        assert_eq!(eta(&seen, None, &[], now, none), None);
+        assert_eq!(
+            eta(&seen, Some(&page), &[], now, none).unwrap(),
+            walking(&[(2, 2), (5, 5)], 1)
+        );
+        // An estimate that is no object at all is none.
+        seen.job.as_mut().unwrap().estimate = Some(json!("nothing"));
+        assert_eq!(eta(&seen, None, &[], now, none), None);
+        assert_eq!(
+            eta(&seen, Some(&page), &[], now, none).unwrap(),
+            walking(&[(2, 2)], 1)
         );
     }
 
