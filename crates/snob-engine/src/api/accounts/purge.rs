@@ -2,7 +2,9 @@
 //! sign-out's sequence (`runtime::purge::carry_out`). **What goes is
 //! surveyed from files before anything is asked**: nothing stored is the
 //! answer at once, and so is a dry run; otherwise the call needs a yes
-//! before anything is removed.
+//! before anything is removed. What goes is surveyed again once the yes is
+//! given, so a purge of everything also takes what came after the person
+//! was shown the list (an account signed in meanwhile).
 
 use serde::Serialize;
 use snob_core::doc::purge::Purged;

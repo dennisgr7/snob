@@ -5,7 +5,7 @@
 use anyhow::Result;
 use snob_core::doc::purge::Purged;
 use snob_engine::Engine;
-use snob_engine::api::{self, By, Call, Failure, Who, Yes};
+use snob_engine::api::{self, Call, Failure, Who, Yes};
 use snob_engine::platform::system;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
 use snob_engine::runtime::sentences;
@@ -36,7 +36,7 @@ pub async fn run_on(
         who: who.clone(),
         front: crate::front::front(false),
         yes,
-        by: By::Person,
+        by: crate::front::by(),
     };
     let request = |dry_run: bool| api::accounts::purge::Request {
         only: only.map(str::to_string),
