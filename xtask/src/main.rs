@@ -35,12 +35,12 @@ the next flow removes it once a day old and `cargo clean` at once.
 No flow puts a window on this desktop. snob-engine's browser_pipe tests
 open the login window, which is never headless. On Windows each puts it
 on a desktop of its own, which nobody sees, and fails if anything of it
-shows on this one, so they run with the other browser-driven tests.
-Elsewhere every flow leaves them out unless given --open-browser-window,
-and then a real browser window opens on the screen; the Linux container
-runs them on a display of its own. The app's harness runs hidden on
-Windows and under xvfb-run on Linux (refused without it), and is refused
-on macOS, where nothing hides it.
+shows on this one, so they run with the other browser-driven tests, and
+--open-browser-window changes nothing there. Elsewhere every flow leaves
+them out unless given it, and then a real browser window opens on the
+screen; the Linux container runs them on a display of its own. The
+app's harness runs hidden on Windows and under xvfb-run on Linux
+(refused without it), and is refused on macOS, where nothing hides it.
 
 Times are wall-clock with the build warm, measured 2026-11-28 and 29 on
 the author's Windows 11 machine (16 threads); where two are given, the
