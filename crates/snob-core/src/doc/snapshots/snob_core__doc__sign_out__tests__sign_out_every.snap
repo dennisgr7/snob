@@ -1,0 +1,16 @@
+---
+source: crates/snob-core/src/doc/sign_out.rs
+expression: "serde_json::to_string_pretty(&signed_out.to_json()).unwrap()"
+---
+{
+  "accounts": [
+    42,
+    43
+  ],
+  "every_profile": true,
+  "had_session": false,
+  "jobs_settled": false,
+  "jobs_stopped": 0,
+  "profiles_deleted": false,
+  "text": "There was no session stored."
+}

@@ -1,0 +1,17 @@
+---
+source: crates/snob-core/src/doc/storage.rs
+expression: "serde_json::to_string_pretty(&storage.to_json()).unwrap()"
+---
+{
+  "busy": [
+    43
+  ],
+  "done": "forgotten",
+  "failed": [
+    44
+  ],
+  "freed": {
+    "bytes": 5662310,
+    "files": 5
+  }
+}

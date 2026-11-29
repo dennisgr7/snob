@@ -1,0 +1,24 @@
+---
+source: crates/snob-core/src/doc/purge.rs
+expression: "serde_json::to_string_pretty(&purged.to_json()).unwrap()"
+---
+{
+  "account": {
+    "pk": 43,
+    "username": "other"
+  },
+  "jobs_settled": true,
+  "jobs_stopped": 0,
+  "not_removed": 2,
+  "removed": true,
+  "removes": [
+    "the stored session, from the system keyring and from disk",
+    "/home/someone/.local/share/snob-ig/accounts/43",
+    "@other from the accounts signed in here"
+  ],
+  "session": true,
+  "session_survived": true,
+  "text": "Some of it could not be removed.",
+  "watch_file": "/home/someone/.config/snob-ig/watch.toml",
+  "watched_as_viewer": 1
+}

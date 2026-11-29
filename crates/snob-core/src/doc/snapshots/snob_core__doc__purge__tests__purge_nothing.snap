@@ -1,0 +1,17 @@
+---
+source: crates/snob-core/src/doc/purge.rs
+expression: "serde_json::to_string_pretty(&purged.to_json()).unwrap()"
+---
+{
+  "account": null,
+  "jobs_settled": true,
+  "jobs_stopped": 0,
+  "not_removed": 0,
+  "removed": false,
+  "removes": [],
+  "session": false,
+  "session_survived": false,
+  "text": "There is nothing of snob's stored on this computer.",
+  "watch_file": null,
+  "watched_as_viewer": 0
+}

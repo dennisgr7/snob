@@ -1,0 +1,21 @@
+---
+source: crates/snob-core/src/doc/purge.rs
+expression: "serde_json::to_string_pretty(&purged.to_json()).unwrap()"
+---
+{
+  "account": null,
+  "jobs_settled": true,
+  "jobs_stopped": 1,
+  "not_removed": 0,
+  "removed": true,
+  "removes": [
+    "the stored session, from the system keyring and from disk",
+    "/home/someone/.local/share/snob-ig",
+    "the job still running (j-1), stopped first"
+  ],
+  "session": true,
+  "session_survived": false,
+  "text": "Done.",
+  "watch_file": null,
+  "watched_as_viewer": 0
+}

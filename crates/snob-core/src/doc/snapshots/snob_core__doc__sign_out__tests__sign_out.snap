@@ -1,0 +1,15 @@
+---
+source: crates/snob-core/src/doc/sign_out.rs
+expression: "serde_json::to_string_pretty(&signed_out.to_json()).unwrap()"
+---
+{
+  "accounts": [
+    42
+  ],
+  "every_profile": false,
+  "had_session": true,
+  "jobs_settled": true,
+  "jobs_stopped": 1,
+  "profiles_deleted": true,
+  "text": "Session deleted.\nBrowser profile deleted."
+}

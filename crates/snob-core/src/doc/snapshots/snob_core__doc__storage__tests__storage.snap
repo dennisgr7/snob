@@ -1,0 +1,97 @@
+---
+source: crates/snob-core/src/doc/storage.rs
+expression: "serde_json::to_string_pretty(&storage.to_json()).unwrap()"
+---
+{
+  "accounts": [
+    {
+      "cache": {
+        "bytes": 3250586,
+        "files": 212
+      },
+      "history": {
+        "bytes": 5662310,
+        "files": 5
+      },
+      "pk": 42,
+      "signed_in": true,
+      "username": "me"
+    },
+    {
+      "cache": {
+        "bytes": 0,
+        "files": 0
+      },
+      "history": {
+        "bytes": 1153434,
+        "files": 2
+      },
+      "pk": 9000000001,
+      "signed_in": false,
+      "username": "left_behind"
+    }
+  ],
+  "disk": {
+    "free": 109961457664,
+    "total": 549755813888
+  },
+  "done": "kept",
+  "kinds": [
+    {
+      "kind": "databases",
+      "size": {
+        "bytes": 6815744,
+        "files": 4
+      }
+    },
+    {
+      "kind": "cache",
+      "size": {
+        "bytes": 3250586,
+        "files": 212
+      }
+    },
+    {
+      "kind": "browser_profiles",
+      "size": {
+        "bytes": 51904512,
+        "files": 1310
+      }
+    },
+    {
+      "kind": "jobs",
+      "size": {
+        "bytes": 18432,
+        "files": 3
+      }
+    },
+    {
+      "kind": "logs",
+      "size": {
+        "bytes": 2097152,
+        "files": 5
+      }
+    },
+    {
+      "kind": "update",
+      "size": {
+        "bytes": 0,
+        "files": 0
+      }
+    },
+    {
+      "kind": "scratch",
+      "size": {
+        "bytes": 0,
+        "files": 0
+      }
+    },
+    {
+      "kind": "other",
+      "size": {
+        "bytes": 41984,
+        "files": 9
+      }
+    }
+  ]
+}
