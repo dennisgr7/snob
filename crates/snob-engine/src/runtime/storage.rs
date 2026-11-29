@@ -336,9 +336,263 @@ pub fn clear_cache(paths: &AppPaths, only: Option<Pk>) -> Cleared {
     cleared
 }
 
+/// What one account with a directory here holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub pk: Pk,
+    pub username: Option<String>,
+    /// Whether a session of it is signed in here; one that is not left its
+    /// files behind.
+    pub signed_in: bool,
+    /// Its database and its jobs.
+    pub history: Size,
+    pub cache: Size,
+}
+
+/// What is kept: the disk, by kind, and by account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub disk: Option<disk::Volume>,
+    pub usage: Usage,
+    pub accounts: Vec<Held>,
+}
+
+/// Everything [`Kept`] says, measured (see [`measure`]), and what each
+/// account with a directory here holds: **those signed in first, in the
+/// order the app lists them** (the one in use first), then the others by
+/// id, named as `accounts.toml` keeps them. One signed out of is listed
+/// while its history or its cache is still here, so it can be seen and
+/// deleted; a directory with nothing of either left is not.
+pub fn kept(paths: &AppPaths) -> Kept {
+    let here = crate::runtime::account::signed_in_accounts(paths);
+    let usage = measure(paths);
+    let registry = crate::store::registry::Registry::load(paths).ok();
+    let named = |pk: Pk| {
+        here.iter()
+            .find(|account| account.pk == pk)
+            .and_then(|account| account.username.clone())
+            .or_else(|| {
+                let registered = registry.as_ref()?.accounts.iter().find(|a| a.pk == pk)?;
+                Some(snob_core::model::printable(&registered.username))
+            })
+    };
+    let mut accounts: Vec<Held> = paths
+        .account_dirs()
+        .into_iter()
+        .map(|pk| {
+            let kinds = usage
+                .accounts
+                .iter()
+                .find(|held| held.pk == pk)
+                .map(|held| held.kinds.clone())
+                .unwrap_or_default();
+            Held {
+                pk,
+                username: named(pk),
+                signed_in: here.iter().any(|account| account.pk == pk),
+                history: kinds.get(Kind::Databases).plus(kinds.get(Kind::Jobs)),
+                cache: kinds.get(Kind::Cache),
+            }
+        })
+        .filter(|held| held.signed_in || held.history.bytes > 0 || held.cache.bytes > 0)
+        .collect();
+    let at = |pk: Pk| {
+        here.iter()
+            .position(|account| account.pk == pk)
+            .unwrap_or(usize::MAX)
+    };
+    accounts.sort_by_key(|account| (at(account.pk), account.pk));
+    Kept {
+        disk: disk::volume(paths.data_dir()),
+        usage,
+        accounts,
+    }
+}
+
+/// What forgetting the history of several accounts came to.
+#[derive(Debug, Default)]
+pub struct Forgotten {
+    pub freed: Size,
+    /// Accounts left alone because a job or a run of theirs was going.
+    pub busy: Vec<Pk>,
+    /// Accounts the disk or the database refused, and why.
+    pub failed: Vec<(Pk, anyhow::Error)>,
+}
+
+/// [`forget_history`] of `only`, or of every account with a directory
+/// here, each on its own: one busy or refused stops none of the others.
+pub fn forget_every(paths: &AppPaths, only: Option<Pk>) -> Forgotten {
+    let accounts = match only {
+        Some(pk) => vec![pk],
+        None => paths.account_dirs(),
+    };
+    let mut forgotten = Forgotten::default();
+    for pk in accounts {
+        match forget_history(paths, pk) {
+            Ok(forgot) => forgotten.freed += forgot.freed,
+            Err(NotForgotten::Busy) => forgotten.busy.push(pk),
+            Err(NotForgotten::Failed(e)) => forgotten.failed.push((pk, e)),
+        }
+    }
+    forgotten
+}
+
+/// What the storage use case answers: what is kept, or what clearing or
+/// forgetting it came to, with what refused, for the host's log.
+#[derive(Debug)]
+pub enum Outcome {
+    Kept(Kept),
+    Cleared(Cleared),
+    Forgotten(Forgotten),
+}
+
+impl Outcome {
+    /// The document of it ([`snob_core::doc::storage`]).
+    pub fn document(&self) -> snob_core::doc::storage::Storage {
+        use snob_core::doc::storage as doc;
+        let size = |size: Size| doc::Size {
+            bytes: size.bytes,
+            files: size.files,
+        };
+        match self {
+            Self::Kept(kept) => doc::Storage::Kept {
+                disk: kept.disk.map(|volume| doc::Volume {
+                    total: volume.total,
+                    free: volume.free,
+                }),
+                kinds: kept
+                    .usage
+                    .kinds
+                    .iter()
+                    .map(|(kind, weighs)| doc::Weighed {
+                        kind: kind.document(),
+                        size: size(weighs),
+                    })
+                    .collect(),
+                accounts: kept
+                    .accounts
+                    .iter()
+                    .map(|held| doc::Held {
+                        pk: held.pk,
+                        username: held.username.clone(),
+                        signed_in: held.signed_in,
+                        history: size(held.history),
+                        cache: size(held.cache),
+                    })
+                    .collect(),
+            },
+            Self::Cleared(cleared) => doc::Storage::Cleared {
+                freed: size(cleared.freed),
+                whole: cleared.failure.is_none(),
+            },
+            Self::Forgotten(forgotten) => doc::Storage::Forgotten {
+                freed: size(forgotten.freed),
+                busy: forgotten.busy.clone(),
+                failed: forgotten.failed.iter().map(|(pk, _)| *pk).collect(),
+            },
+        }
+    }
+}
+
+impl Kind {
+    /// The kind as the document writes it.
+    fn document(self) -> snob_core::doc::storage::Kind {
+        use snob_core::doc::storage::Kind as K;
+        match self {
+            Self::Databases => K::Databases,
+            Self::Cache => K::Cache,
+            Self::BrowserProfiles => K::BrowserProfiles,
+            Self::Jobs => K::Jobs,
+            Self::Logs => K::Logs,
+            Self::Update => K::Update,
+            Self::Scratch => K::Scratch,
+            Self::Other => K::Other,
+        }
+    }
+}
+
+impl snob_core::doc::Document for Outcome {
+    const NAME: &'static str = "storage";
+    fn to_json(&self) -> serde_json::Value {
+        snob_core::doc::json(&self.document())
+    }
+}
+
+/// Each answer, as the core document's samples are, which the test below
+/// holds the two to: read by no other code, it is the documents guard's
+/// (`snob-core`'s `tests/documents.rs`).
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<snob_core::doc::Sample> {
+    use snob_core::doc::Document;
+    let size = |bytes: u64, files: u64| Size { bytes, files };
+    let mut kinds = Kinds::default();
+    for (kind, weighs) in [
+        (Kind::Databases, size(6_815_744, 4)),
+        (Kind::Cache, size(3_250_586, 212)),
+        (Kind::BrowserProfiles, size(51_904_512, 1_310)),
+        (Kind::Jobs, size(18_432, 3)),
+        (Kind::Logs, size(2_097_152, 5)),
+        (Kind::Other, size(41_984, 9)),
+    ] {
+        kinds.add(kind, weighs);
+    }
+    let kept = Outcome::Kept(Kept {
+        disk: Some(disk::Volume {
+            total: 549_755_813_888,
+            free: 109_961_457_664,
+        }),
+        usage: Usage {
+            kinds,
+            accounts: Vec::new(),
+        },
+        accounts: vec![
+            Held {
+                pk: Pk::new(42),
+                username: Some("me".into()),
+                signed_in: true,
+                history: size(5_662_310, 5),
+                cache: size(3_250_586, 212),
+            },
+            Held {
+                pk: Pk::new(9_000_000_001),
+                username: Some("left_behind".into()),
+                signed_in: false,
+                history: size(1_153_434, 2),
+                cache: size(0, 0),
+            },
+        ],
+    });
+    let cleared = Outcome::Cleared(Cleared {
+        freed: size(3_250_586, 212),
+        failure: Some((PathBuf::from("cache"), std::io::ErrorKind::Other.into())),
+    });
+    let forgotten = Outcome::Forgotten(Forgotten {
+        freed: size(5_662_310, 5),
+        busy: vec![Pk::new(43)],
+        failed: vec![(Pk::new(44), anyhow::anyhow!("the disk refused"))],
+    });
+    vec![
+        (Outcome::NAME, kept.to_json()),
+        ("storage_cleared", cleared.to_json()),
+        ("storage_forgotten", forgotten.to_json()),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The engine's answers are the core document's samples, key for key,
+    /// pinned by the same snapshot.
+    #[test]
+    fn each_answer_is_the_storage_document() {
+        let core = snob_core::doc::storage::samples();
+        assert_eq!(samples(), core);
+        insta::assert_snapshot!(
+            "storage",
+            serde_json::to_string_pretty(&samples()[0].1).unwrap()
+        );
+    }
 
     fn write(path: &Path, bytes: usize) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

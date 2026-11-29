@@ -1,43 +1,53 @@
 //! `snob logout`: the session and the browser profile of an account, or of
-//! every one, removed from this computer.
-//!
-//! **The order is docs/engine.md's "Signing out"**: the jobs stopped and their lock
-//! held to the end, every other process signed out, the browsers released,
-//! and only then the session and the profiles removed.
+//! every one, removed from this computer, as `api::accounts::SignOut` does
+//! it, in docs/engine.md's "Signing out" order.
 
 use anyhow::Result;
+use snob_engine::api::{self, Call, Failure, Who};
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::logout::{self, Left, Who};
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::logout::Leaving;
 
 use crate::cli::LogoutArgs;
 use crate::ui;
 
-/// Deletes the session and the browser profile of the accounts `who` names:
-/// the one named or resolved for this run, or every account with `--all` or
-/// with none resolved.
-pub async fn run(
-    args: LogoutArgs,
-    secrets: SecretStore,
-    paths: &AppPaths,
-    who: Who,
-) -> Result<ExitCode> {
+/// Signs out the account this run acts as (`--account`, `SNOB_ACCOUNT`, else
+/// the active one, and every account found when there is none to act as),
+/// or with `--all` every account.
+pub async fn run(args: LogoutArgs) -> Result<ExitCode> {
     // The profile always goes, whatever the flag says: it holds the live
-    // session (`snob_engine::actions::logout`).
+    // session (`snob_engine::runtime::logout`).
     let _ = args.purge_profile;
-    let stopping = crate::jobs::dispatch::stop_before_leaving(who.accounts(paths)).await?;
-    let Left {
-        had_session,
-        sessions,
-        profiles_deleted,
-        too_close,
-        profile_failure,
-    } = logout::sign_out(&secrets, paths, &who, &stopping).await;
+    let (who, leaving) = if args.all {
+        (Who::Nobody, Leaving::All)
+    } else {
+        let who = crate::front::who();
+        let named = match &who {
+            Who::Named(name) => Some(name.clone()),
+            _ => None,
+        };
+        (who, Leaving::One(named))
+    };
+    let call = Call {
+        who,
+        front: crate::front::front(false),
+        yes: None,
+        by: crate::front::by(),
+    };
+    let signed_out = crate::front::engine()
+        .run::<api::accounts::SignOut>(call, api::accounts::sign_out::Request { leaving })
+        .await
+        .map_err(Failure::into_error)?;
 
-    match (&sessions, had_session) {
-        (Ok(()), true) => {
-            crate::ui::say!("Session deleted.");
+    let stopped = signed_out.jobs_stopped;
+    if stopped > 0 {
+        crate::ui::say!(
+            "Stopped {stopped} {} first.",
+            if stopped == 1 { "job" } else { "jobs" }
+        );
+    }
+    for (at, line) in signed_out.text.lines().enumerate() {
+        crate::ui::say!("{line}");
+        if at == 0 && signed_out.had_session {
             // Worth saying: nothing was closed on Instagram's side, because
             // that would be a write and snob does not write.
             ui::info(
@@ -45,39 +55,6 @@ pub async fn run(
                  \"Active sessions\" in the app's settings.",
             );
         }
-        (Ok(()), false) => crate::ui::say!("There was no session stored."),
-        // Nothing is claimed here.
-        (Err(_), _) => {}
-    }
-
-    for profile in too_close {
-        ui::warn(&format!(
-            "{} is too close to the root to remove; delete it by hand",
-            profile.display()
-        ));
-    }
-    if profiles_deleted {
-        if who.sweep {
-            crate::ui::say!("Browser profiles deleted.");
-        } else {
-            crate::ui::say!("Browser profile deleted.");
-        }
-    }
-
-    // After the profiles, so that one refusal does not decide the other.
-    if sessions.is_err()
-        && let Some((profile, io)) = &profile_failure
-    {
-        ui::warn(&format!(
-            "{} could not be removed either: {io}",
-            profile.display()
-        ));
-    }
-    sessions?;
-    if let Some((profile, e)) = profile_failure {
-        return Err(
-            anyhow::Error::new(e).context(format!("{} could not be removed", profile.display()))
-        );
     }
     Ok(ExitCode::Ok)
 }

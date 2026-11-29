@@ -1,10 +1,13 @@
 //! Signing out: the session and the browser profile of an account, or of
 //! every one, removed from this computer.
 //!
-//! **The order is docs/engine.md's "Signing out"**: the jobs stopped and their lock
-//! held to the end, every other process signed out, the browsers released,
-//! and only then the session and the profiles removed. What went and what
-//! did not comes back as data ([`Left`]); whoever runs it says it.
+//! **The order is docs/engine.md's "Signing out"**, and it is the one a
+//! purge starts with too: the jobs stopped and their lock held to the end
+//! ([`stop_jobs`]), every other process signed out and the browsers let go
+//! of ([`sign_out_everywhere`]), and only then the session and the profiles
+//! removed. **Which accounts leave is [`Leaving`]'s**: a name is that
+//! account or a refusal, never every one, and only the account a call acts
+//! as.
 
 use std::path::PathBuf;
 
@@ -13,12 +16,59 @@ use crate::store::paths::{AccountPaths, AppPaths};
 use crate::store::registry::Registry;
 use crate::store::secrets::{SecretStore, SecretsError};
 use snob_core::Pk;
+use snob_core::doc::sign_out::SignedOut;
 use snob_core::model::printable;
 
 use crate::automation::jobs::Stopping;
 use crate::browser::owner;
 use crate::runtime::account::Unresolved;
 use crate::runtime::exit::{ExitCode, ExitError};
+use crate::runtime::facts::Viewer;
+
+/// Which accounts a sign-out is for, as a front asks for them.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Leaving {
+    /// One account: the one named, by username or pk, which must be the
+    /// one the call acts as; with no name the one the call acts as, and
+    /// when it acts as none, every account found (a list of accounts that
+    /// is gone must not leave sessions behind).
+    One(Option<String>),
+    /// Every account found here, and every browser profile.
+    All,
+}
+
+impl Leaving {
+    /// The accounts that leave, for a call acting as `acting`, from files
+    /// only. **A name never widens**: one that is nobody's is
+    /// `no_such_account`, and one that is not `acting`'s is
+    /// `not_this_account`, nothing signed out either way.
+    pub fn who(&self, paths: &AppPaths, acting: Option<&Viewer>) -> anyhow::Result<Who> {
+        match self {
+            Self::All => Ok(Who::of(paths, None, true)),
+            Self::One(None) => Ok(Who::of(paths, acting.map(|viewer| viewer.pk), false)),
+            Self::One(Some(name)) => {
+                let who = Who::named(paths, name)?;
+                match acting {
+                    Some(viewer) if who.leaving == [viewer.pk] => Ok(who),
+                    _ => Err(not_this_account()),
+                }
+            }
+        }
+    }
+}
+
+/// The refusal of a sign-out of an account other than the one the call
+/// acts as.
+fn not_this_account() -> anyhow::Error {
+    ExitError::new(
+        ExitCode::Error,
+        "this acts as another account than the one it was asked to sign out, so nothing \
+         was signed out",
+    )
+    .with_reason("not_this_account")
+    .into()
+}
 
 /// Which accounts a sign-out is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +118,18 @@ impl Who {
     pub fn accounts(&self, paths: &AppPaths) -> Vec<AccountPaths> {
         self.leaving.iter().map(|pk| paths.account(*pk)).collect()
     }
+
+    /// The browser profiles that go with them.
+    fn profiles(&self, paths: &AppPaths) -> Vec<PathBuf> {
+        if self.sweep {
+            crate::browser::headless::profile::every_profile(paths)
+        } else {
+            self.leaving
+                .iter()
+                .map(|pk| paths.browser_profile_for(*pk))
+                .collect()
+        }
+    }
 }
 
 /// The refusal of a sign-out of `name`, which is no account signed in here.
@@ -82,6 +144,80 @@ fn nobody_named(name: &str) -> anyhow::Error {
     .with_reason("no_such_account")
     .with_hint("see \"snob account list\"")
     .into()
+}
+
+/// The jobs of the accounts leaving, stopped, **and their jobs locks held
+/// while this lives**: a walk still running would go on with a session
+/// being deleted, and a job started meanwhile would find it.
+pub struct Stopped {
+    held: Vec<Stopping>,
+    /// How many were asked to stop.
+    pub jobs: usize,
+    /// Whether every one of them stopped in time.
+    pub settled: bool,
+}
+
+impl Stopped {
+    /// The jobs locks, for what removes the accounts' files while they are
+    /// held.
+    pub fn held(&self) -> &[Stopping] {
+        &self.held
+    }
+
+    /// Lets go of the jobs locks.
+    pub fn release(self) {
+        drop(self.held);
+    }
+}
+
+/// The first step of a sign-out and of a purge: every job of `accounts`
+/// stopped, each one's lock held ([`Stopped`]), and said when one did not
+/// stop in time; **what follows goes on either way**, so no session is
+/// kept over its jobs.
+pub async fn stop_jobs(accounts: Vec<AccountPaths>) -> anyhow::Result<Stopped> {
+    let (held, settled) = crate::automation::jobs::stop_every_job(accounts).await?;
+    if !settled {
+        crate::runtime::host::warn("a job did not stop in time; what it holds may not all go");
+    }
+    Ok(Stopped {
+        jobs: held.iter().map(|jobs| jobs.ids.len()).sum(),
+        held,
+        settled,
+    })
+}
+
+/// Which browsers are let go of before an account's files go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Browsers {
+    /// The browser of one account; the owner and the others' stay.
+    Of(Pk),
+    /// Every account's browser; the owner stays.
+    Every,
+    /// The owner asked to leave, as the whole data directory goes with its
+    /// log.
+    Quit,
+}
+
+/// The second step: every other process still holding a session of
+/// `leaving`'s (a walk typed in another terminal, the monitor's run, an
+/// agent's call) is refused its next request, the browsers are let go of
+/// (one running on a profile about to go would write into it as it went, or
+/// keep Windows from removing it), and so are `profiles`: a walk running
+/// its own browser (`SNOB_NO_OWNER`) closes it once it sees the account
+/// signed out, and until then would make a removed profile again.
+pub async fn sign_out_everywhere(
+    paths: &AppPaths,
+    leaving: &[Pk],
+    browsers: Browsers,
+    profiles: &[PathBuf],
+) {
+    owner::sign_out(paths, leaving);
+    match browsers {
+        Browsers::Of(pk) => owner::release(paths, Some(pk)).await,
+        Browsers::Every => owner::release(paths, None).await,
+        Browsers::Quit => owner::quit(paths).await,
+    }
+    owner::let_go_of(profiles).await;
 }
 
 /// What a sign-out removed, and what refused to go.
@@ -110,16 +246,12 @@ pub async fn sign_out(
     who: &Who,
     _held: &[Stopping],
 ) -> Left {
-    // Every other process still holding one of these sessions: a walk typed
-    // in another terminal, the monitor's run, an agent's call.
-    owner::sign_out(paths, &who.leaving);
-    // A browser still running on a profile about to go would write into it as
-    // it went, or keep Windows from removing it.
-    let only = match who.leaving.as_slice() {
-        [one] if !who.sweep => Some(*one),
-        _ => None,
+    let browsers = match who.leaving.as_slice() {
+        [one] if !who.sweep => Browsers::Of(*one),
+        _ => Browsers::Every,
     };
-    owner::release(paths, only).await;
+    let profiles = who.profiles(paths);
+    sign_out_everywhere(paths, &who.leaving, browsers, &profiles).await;
     let stores: Vec<_> = who
         .leaving
         .iter()
@@ -150,18 +282,6 @@ pub async fn sign_out(
     // (`headless/`), so it holds the live session, kept current by the
     // browser, and a sign-out that left it would leave the session on the
     // machine while saying it had gone.
-    let profiles = if who.sweep {
-        crate::browser::headless::profile::every_profile(paths)
-    } else {
-        who.leaving
-            .iter()
-            .map(|pk| paths.browser_profile_for(*pk))
-            .collect()
-    };
-    // A walk running its own browser (`SNOB_NO_OWNER`) closes it once it sees
-    // the account signed out; until then the browser would make a removed
-    // profile again as it closed.
-    owner::let_go_of(&profiles).await;
     let mut profiles_deleted = false;
     let mut too_close = Vec::new();
     let mut profile_failure = None;
@@ -190,4 +310,56 @@ pub async fn sign_out(
         too_close,
         profile_failure,
     }
+}
+
+/// **The whole sign-out**, in docs/engine.md's order: `who`'s jobs stopped
+/// and their locks held to the end, then [`sign_out`]. What refused to go is
+/// said as a warning and the first refusal is the error, the session's
+/// before a profile's; otherwise what went.
+pub async fn leave(
+    secrets: &SecretStore,
+    paths: &AppPaths,
+    who: &Who,
+) -> anyhow::Result<SignedOut> {
+    let stopped = stop_jobs(who.accounts(paths)).await?;
+    let Left {
+        had_session,
+        sessions,
+        profiles_deleted,
+        too_close,
+        profile_failure,
+    } = sign_out(secrets, paths, who, stopped.held()).await;
+    let (jobs_stopped, jobs_settled) = (stopped.jobs, stopped.settled);
+    stopped.release();
+
+    for profile in too_close {
+        crate::runtime::host::warn(&format!(
+            "{} is too close to the root to remove; delete it by hand",
+            profile.display()
+        ));
+    }
+    // After the profiles, so that one refusal does not decide the other.
+    if sessions.is_err()
+        && let Some((profile, io)) = &profile_failure
+    {
+        crate::runtime::host::warn(&format!(
+            "{} could not be removed either: {io}",
+            profile.display()
+        ));
+    }
+    sessions?;
+    if let Some((profile, e)) = profile_failure {
+        return Err(
+            anyhow::Error::new(e).context(format!("{} could not be removed", profile.display()))
+        );
+    }
+    Ok(SignedOut {
+        accounts: who.leaving.clone(),
+        every_profile: who.sweep,
+        had_session,
+        profiles_deleted,
+        jobs_stopped,
+        jobs_settled,
+        text: SignedOut::said(had_session, profiles_deleted, who.sweep),
+    })
 }

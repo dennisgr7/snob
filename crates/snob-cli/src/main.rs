@@ -599,31 +599,10 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
             resolved()?;
             boxed(|| commands::status::run(args)).await
         }
-        Command::Logout(args) => {
-            let given =
-                snob_engine::runtime::account::given(cli.account.as_deref(), env.as_deref());
-            let who = match given {
-                _ if args.all => snob_engine::runtime::logout::Who::of(paths, None, true),
-                // A name signs out the account it names or nobody, whatever
-                // the registry holds.
-                Some(name) => snob_engine::runtime::logout::Who::named(paths, name)?,
-                None => snob_engine::runtime::logout::Who::of(
-                    paths,
-                    resolved()?.map(|account| account.pk()),
-                    false,
-                ),
-            };
-            boxed(|| commands::logout::run(args, store, paths, who)).await
-        }
-        Command::Purge(args) => match cli.account.as_deref() {
-            Some(name) => {
-                boxed(|| commands::purge::run_for_account(args, store, paths, name)).await
-            }
-            // The whole data directory goes, the owner's log with it, so the
-            // owner is asked to leave, not only to close its browsers, once
-            // the jobs that would start it again have stopped.
-            None => boxed(|| commands::purge::run_everything(args, store, paths)).await,
-        },
+        // Which accounts leave is the use case's: a name signs out the
+        // account it names or nobody, whatever the registry holds.
+        Command::Logout(args) => boxed(|| commands::logout::run(args)).await,
+        Command::Purge(args) => boxed(|| commands::purge::run(args, cli.account.as_deref())).await,
         Command::Account(command) => boxed(|| commands::account::run(command)).await,
         Command::Followers(args) => {
             let account = required()?;

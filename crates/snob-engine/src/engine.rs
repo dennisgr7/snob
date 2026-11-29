@@ -150,6 +150,10 @@ pub enum Who {
     /// By username or id, as typed; never widened to another.
     Named(String),
     Pk(Pk),
+    /// No account, read from no file: what a purge of everything and every
+    /// account signed out act as, so a list of accounts that is gone or
+    /// damaged never keeps them from running.
+    Nobody,
 }
 
 impl Who {
@@ -455,8 +459,13 @@ impl Engine {
     /// account, and so is an empty name ([`Who::given`] reads one as the
     /// active account).
     pub fn resolve(&self, who: &Who) -> Result<Option<Viewer>, Failure> {
+        // Before the list is read: it may be gone or damaged.
+        if *who == Who::Nobody {
+            return Ok(None);
+        }
         let registry = Registry::load(self.paths()).map_err(anyhow::Error::from)?;
         let found = match who {
+            Who::Nobody => Err(Unresolved::NoAccount),
             Who::Active => crate::runtime::account::resolve(None, None, &registry),
             Who::ActiveIfChosen => match crate::runtime::account::resolve(None, None, &registry) {
                 Err(Unresolved::NoneChosen) => Err(Unresolved::NoAccount),

@@ -1,5 +1,6 @@
 //! Removes everything the tool has stored on this computer, or one account's
-//! session, data, and browser profile.
+//! session, data, and browser profile: surveyed first ([`planned`]), then
+//! carried out in a sign-out's sequence ([`carry_out`]).
 
 use std::path::{Path, PathBuf};
 
@@ -10,8 +11,11 @@ use crate::store::registry::Registry;
 use crate::store::secrets::{Kind, SecretStore};
 use anyhow::Result;
 use snob_core::Pk;
+use snob_core::doc::ViewerRef;
+use snob_core::doc::purge::Purged;
 
 use crate::runtime::app::Viewer;
+use crate::runtime::logout::{self, Browsers, Stopped};
 
 /// What a purge would remove, worked out before anything is deleted.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -202,66 +206,141 @@ pub struct Outcome {
 }
 
 /// Stops `pk`'s jobs and browser, signs out its live processes, and executes
-/// `plan` while the job lock is held until credentials are deleted.
+/// `plan` while the job lock is held until credentials are deleted: **a
+/// sign-out's sequence** (`logout::stop_jobs`, `logout::sign_out_everywhere`).
 pub async fn purge_account(
     plan: &Plan,
     store: &SecretStore,
     app_paths: &AppPaths,
     pk: Pk,
 ) -> Result<Outcome> {
-    // Its jobs first, so none starts a browser again; then its browser, which
-    // would write into the profile as it went, or keep Windows from removing
-    // it. The owner and the other accounts' browsers stay.
-    let (stopping, jobs_settled) =
-        crate::automation::jobs::stop_every_job(vec![app_paths.account(pk)]).await?;
-    let jobs_stopped = stopping.iter().map(|jobs| jobs.ids.len()).sum();
-    // And every other process running as it is refused its next request
-    // (`owner::sign_out`), so none starts the browser again on what goes,
-    // and none sends again once a login has made the directory again.
-    crate::browser::owner::sign_out(app_paths, &[pk]);
-    crate::browser::owner::release(app_paths, Some(pk)).await;
-    crate::browser::owner::let_go_of(&[app_paths.browser_profile_for(pk)]).await;
-    // **The session goes while the jobs lock is held**, and the lock is let
-    // go of before the removal, which Windows refuses while a file in it is
-    // open: a start waiting on the lock then finds no session and makes
-    // nothing.
-    let failures = execute(plan, store, app_paths, || drop(stopping));
-    Ok(Outcome {
-        jobs_stopped,
-        jobs_settled,
-        failures,
-    })
+    // Its jobs first, so none starts a browser again; then every other
+    // process running as it is refused its next request, so none starts the
+    // browser again on what goes, and none sends again once a login has made
+    // the directory again; then its browser, which would write into the
+    // profile as it went, or keep Windows from removing it. The owner and
+    // the other accounts' browsers stay.
+    let stopped = logout::stop_jobs(vec![app_paths.account(pk)]).await?;
+    logout::sign_out_everywhere(
+        app_paths,
+        &[pk],
+        Browsers::Of(pk),
+        &[app_paths.browser_profile_for(pk)],
+    )
+    .await;
+    Ok(executed(plan, store, app_paths, stopped))
 }
 
 /// Stops every account's jobs and the browser owner, signs out live processes,
 /// and executes `plan` while the job locks are held until credentials are
-/// deleted.
+/// deleted, in a sign-out's sequence.
 pub async fn purge_everything(
     plan: &Plan,
     store: &SecretStore,
     app_paths: &AppPaths,
 ) -> Result<Outcome> {
     let pks = app_paths.account_dirs();
-    let accounts = pks.iter().map(|pk| app_paths.account(*pk)).collect();
-    let (stopping, jobs_settled) = crate::automation::jobs::stop_every_job(accounts).await?;
-    let jobs_stopped = stopping.iter().map(|jobs| jobs.ids.len()).sum();
-    // Every other process running as one of them is refused its next request
-    // (`owner::sign_out`), and once the directory is gone, by that alone,
-    // until a login lets in a session of its own.
-    crate::browser::owner::sign_out(app_paths, &pks);
-    // The whole data directory goes, the owner's log with it, so the owner is
-    // asked to leave, not only to close its browsers; after the jobs, which
-    // would start it again.
-    crate::browser::owner::quit(app_paths).await;
-    crate::browser::owner::let_go_of(&crate::browser::headless::profile::every_profile(app_paths))
-        .await;
-    // The sessions go while the jobs locks are held (see `purge_account`).
-    let failures = execute(plan, store, app_paths, || drop(stopping));
-    Ok(Outcome {
+    let stopped = logout::stop_jobs(pks.iter().map(|pk| app_paths.account(*pk)).collect()).await?;
+    // Every other process running as one of them is refused its next request,
+    // and once the directory is gone, by that alone, until a login lets in a
+    // session of its own. The whole data directory goes, the owner's log
+    // with it, so the owner is asked to leave, not only to close its
+    // browsers; after the jobs, which would start it again.
+    logout::sign_out_everywhere(
+        app_paths,
+        &pks,
+        Browsers::Quit,
+        &crate::browser::headless::profile::every_profile(app_paths),
+    )
+    .await;
+    Ok(executed(plan, store, app_paths, stopped))
+}
+
+/// `plan` carried out while `stopped`'s jobs locks are held. **The session
+/// goes while they are**, and they are let go of before the removal, which
+/// Windows refuses while a file in it is open: a start waiting on the lock
+/// then finds no session and makes nothing.
+fn executed(plan: &Plan, store: &SecretStore, app_paths: &AppPaths, stopped: Stopped) -> Outcome {
+    let (jobs_stopped, jobs_settled) = (stopped.jobs, stopped.settled);
+    let failures = execute(plan, store, app_paths, || stopped.release());
+    Outcome {
         jobs_stopped,
         jobs_settled,
         failures,
-    })
+    }
+}
+
+/// What is surveyed for a purge of `only`, or of everything, with the
+/// entries of `watch.toml` that name `only` as their viewer.
+pub fn planned(
+    store: &SecretStore,
+    app_paths: &AppPaths,
+    only: Option<Viewer>,
+) -> (Plan, Option<WatchReferences>) {
+    match only {
+        Some(account) => {
+            let watched = watch_references(app_paths, account.pk);
+            (survey_account(store, app_paths, account), watched)
+        }
+        None => (survey(store, app_paths), None),
+    }
+}
+
+/// `plan` carried out, in a sign-out's sequence, and what refused to go
+/// said as a warning each.
+pub async fn carry_out(
+    plan: &Plan,
+    watched: Option<&WatchReferences>,
+    store: &SecretStore,
+    app_paths: &AppPaths,
+) -> Result<Purged> {
+    let outcome = match &plan.only {
+        Some(account) => purge_account(plan, store, app_paths, account.pk).await?,
+        None => purge_everything(plan, store, app_paths).await?,
+    };
+    for failure in &outcome.failures {
+        crate::runtime::host::warn(&format!(
+            "could not remove {}: {}",
+            failure.what, failure.why
+        ));
+    }
+    Ok(document(plan, watched, Some(&outcome), Purged::DONE))
+}
+
+/// The document of `plan` before it ran (`outcome` `None`: nothing stored,
+/// or a dry run, which `text` says), or after.
+pub fn document(
+    plan: &Plan,
+    watched: Option<&WatchReferences>,
+    outcome: Option<&Outcome>,
+    text: &str,
+) -> Purged {
+    let not_removed = outcome.map_or(0, |outcome| outcome.failures.len());
+    let session_survived =
+        outcome.is_some_and(|outcome| outcome.failures.iter().any(|failure| failure.credential));
+    let text = if plan.is_empty() {
+        Purged::NOTHING_STORED
+    } else if not_removed > 0 {
+        Purged::NOT_ALL
+    } else {
+        text
+    };
+    Purged {
+        account: plan.only.as_ref().map(|account| ViewerRef {
+            pk: account.pk,
+            username: account.safe_username(),
+        }),
+        removes: plan.lines(),
+        removed: outcome.is_some(),
+        session: plan.session,
+        jobs_stopped: outcome.map_or(0, |outcome| outcome.jobs_stopped),
+        jobs_settled: outcome.is_none_or(|outcome| outcome.jobs_settled),
+        not_removed,
+        session_survived,
+        watched_as_viewer: watched.map_or(0, |watched| watched.count),
+        watch_file: watched.map(|watched| watched.config_path.display().to_string()),
+        text: text.to_string(),
+    }
 }
 
 /// Deletes what the plan describes and returns whatever refused to go.
