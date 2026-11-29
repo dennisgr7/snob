@@ -136,6 +136,11 @@ impl ServerEnv {
             .await
     }
 
+    /// Whether [`Self::engine`] has opened the engine, which asking does not.
+    pub fn opened(&self) -> bool {
+        self.engine.initialized()
+    }
+
     /// What [`Self::engine`] opens the engine with.
     pub(crate) fn config(&self) -> Result<EngineConfig> {
         Ok(EngineConfig {
@@ -744,17 +749,17 @@ fn owner_globals(globals: &[OsString]) -> Vec<OsString> {
 
 /// The trust the command line chose for this run, from the flags it hands
 /// every child (`--strict-roots`, each `--tls-extra-root`), its files read
-/// again as a child reads them: **the engine refuses to open on another**.
+/// again as a child reads them, and only under `--strict-roots`, as the
+/// command line reads them: **the engine refuses to open on another**.
 fn trust_in(globals: &[OsString]) -> Result<Trust> {
-    let mut strict = false;
+    if !globals.iter().any(|arg| arg == "--strict-roots") {
+        return Ok(Trust::Platform);
+    }
     let mut extra = Vec::new();
     let mut iter = globals.iter();
     while let Some(arg) = iter.next() {
         let text = arg.to_string_lossy();
-        let root = if text == "--strict-roots" {
-            strict = true;
-            continue;
-        } else if text == "--tls-extra-root" {
+        let root = if text == "--tls-extra-root" {
             iter.next().map(PathBuf::from)
         } else {
             text.strip_prefix("--tls-extra-root=").map(PathBuf::from)
@@ -766,11 +771,7 @@ fn trust_in(globals: &[OsString]) -> Result<Trust> {
             );
         }
     }
-    Ok(if strict {
-        Trust::Narrow { extra }
-    } else {
-        Trust::Platform
-    })
+    Ok(Trust::Narrow { extra })
 }
 
 /// Where the engine's notices said outside any call go: the server's log,
@@ -908,6 +909,16 @@ mod tests {
         std::fs::write(&one, b"one").unwrap();
         std::fs::write(&two, b"two").unwrap();
         assert_eq!(trust_in(&["--no-keyring".into()]).unwrap(), Trust::Platform);
+        // Without --strict-roots the extra roots are not read, as the
+        // command line does not read them.
+        assert_eq!(
+            trust_in(&[
+                "--tls-extra-root".into(),
+                tmp.path().join("gone.pem").into()
+            ])
+            .unwrap(),
+            Trust::Platform
+        );
         assert_eq!(
             trust_in(&[
                 "--strict-roots".into(),

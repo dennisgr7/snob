@@ -2,7 +2,9 @@
 //!
 //! The server is driven as a client drives it, over JSON-RPC lines on a pipe
 //! of its own, with a use case of the test's own (`snob_probe`) on the
-//! generic path every tool moved onto a use case takes.
+//! generic path every tool moved onto a use case takes. The probe counts its
+//! runs in this process, so the tests that call it take [`SERIAL`] first,
+//! as plain `cargo test` runs them on threads of one process.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,7 +22,7 @@ use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::status::{self, Sections, Status};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};
 
-use crate::answer::document::{self, Shape, Told};
+use crate::answer::document::{self, Addresses, Shape, Told};
 use crate::args::ConfirmInChat;
 use crate::child::Launch;
 use crate::tools::case;
@@ -32,6 +34,9 @@ const CDN: &str = "https://scontent-mad1-1.cdninstagram.com/v/t51/a.jpg?oe=1";
 
 /// How often the probe's `run` ran, in this process.
 static RUNS: AtomicUsize = AtomicUsize::new(0);
+
+/// Held by each test that calls the probe, for [`RUNS`] and [`LINK`].
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// What the first of two calls leaves on the runtime it ran on, as the
 /// link to the browsers' owner leaves its reader and writer there.
@@ -192,12 +197,23 @@ impl Drop for Sandbox {
 }
 
 async fn sandbox() -> Sandbox {
+    sandbox_from(None).await
+}
+
+/// [`sandbox`] whose children would be started from a file named `exe` in
+/// it, which the test changes as an upgrade would.
+async fn sandbox_from(exe: Option<&str>) -> Sandbox {
     let _ = case::PROBE.set(parse);
     let tmp = tempfile::tempdir().unwrap();
-    let launch = Launch::new(
-        std::env::current_exe().unwrap(),
-        vec!["--sandbox-root".into(), tmp.path().into()],
-    );
+    let exe = match exe {
+        Some(name) => {
+            let exe = tmp.path().join(name);
+            std::fs::write(&exe, b"as started").unwrap();
+            exe
+        }
+        None => std::env::current_exe().unwrap(),
+    };
+    let launch = Launch::new(exe, vec!["--sandbox-root".into(), tmp.path().into()]);
     let settings = crate::Settings {
         writes: false,
         downloads: None,
@@ -355,15 +371,47 @@ impl Client {
     }
 }
 
-/// Fails on any `pfp_url` key and any address on Instagram's CDN in `value`.
+/// Whether `text` names one of Meta's media hosts, told by their names
+/// alone, never by the strip's own test.
+fn names_a_media_host(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    ["cdninstagram", "fbcdn", "fbsbx"]
+        .iter()
+        .any(|host| text.contains(host))
+}
+
+/// An `http` or `https` address anywhere but instagram.com, as a content
+/// tool's answer never held one.
+fn off_instagram(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let Some(rest) = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#', ':']).next().unwrap_or("");
+    host != "instagram.com" && !host.ends_with(".instagram.com")
+}
+
+/// Fails on any `pfp_url` key and any mention of Meta's media hosts in
+/// `value`.
 fn assert_no_media(value: &Value) {
+    assert_none(value, "", &names_a_media_host);
+}
+
+/// Fails, saying `what`, on any `pfp_url` key and any string `bad` holds
+/// to be one, but an account's own link.
+fn assert_none(value: &Value, what: &str, bad: &dyn Fn(&str) -> bool) {
     match value {
-        Value::String(text) => assert!(!document::on_the_cdn(text), "{text}"),
-        Value::Array(items) => items.iter().for_each(assert_no_media),
+        Value::String(text) => assert!(!bad(text), "{what}: {text}"),
+        Value::Array(items) => items.iter().for_each(|item| assert_none(item, what, bad)),
         Value::Object(fields) => {
             for (key, value) in fields {
-                assert_ne!(key, "pfp_url");
-                assert_no_media(value);
+                assert_ne!(key, "pfp_url", "{what}");
+                if key != "external_url" {
+                    assert_none(value, what, bad);
+                }
             }
         }
         _ => {}
@@ -376,6 +424,7 @@ fn assert_no_media(value: &Value) {
 /// picture's address and the engine's warning, its address left out.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_case_is_asked_sealed_run_and_answered() {
+    let _serial = SERIAL.lock().await;
     let mut sandbox = sandbox().await;
     let ran = RUNS.load(Ordering::SeqCst);
 
@@ -438,6 +487,7 @@ async fn a_case_is_asked_sealed_run_and_answered() {
 /// one account's list is never handed back as another's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_yes_is_bound_to_the_account_it_was_asked_for() {
+    let _serial = SERIAL.lock().await;
     let mut sandbox = sandbox().await;
 
     let asked = sandbox
@@ -463,43 +513,52 @@ async fn a_yes_is_bound_to_the_account_it_was_asked_for() {
     assert!(sandbox.acts(ME).is_empty());
 
     // The page key: the first page as `other`, held; the next as `me` is
-    // `me`'s own, read, never `other`'s held.
+    // never `other`'s held and, a page past the first of a use case that
+    // reads, never read either.
     let first = sandbox
         .client
         .call("snob_probe", json!({"paged": true, "rows": 300}))
         .await;
     assert_eq!(first["items"][0]["of"], OTHER.get(), "{first}");
     let next = first["next_offset"].as_u64().expect("a page after it");
+    let later = json!({"paged": true, "rows": 300, "offset": next});
     sandbox.switch_to(ME);
     let ran = RUNS.load(Ordering::SeqCst);
+    let unheld = sandbox.client.call("snob_probe", later.clone()).await;
+    assert_eq!(unheld["error"]["code"], "page_unavailable", "{unheld}");
+    assert_eq!(RUNS.load(Ordering::SeqCst), ran, "a later page never runs");
     let mine = sandbox
         .client
-        .call(
-            "snob_probe",
-            json!({"paged": true, "rows": 300, "offset": next}),
-        )
+        .call("snob_probe", json!({"paged": true, "rows": 300}))
         .await;
     assert_eq!(mine["items"][0]["of"], ME.get(), "{mine}");
-    assert_eq!(
-        RUNS.load(Ordering::SeqCst),
-        ran + 1,
-        "read for this account"
-    );
+    assert_eq!(RUNS.load(Ordering::SeqCst), ran + 1);
 
-    sandbox.switch_to(OTHER);
-    let held = sandbox
-        .client
-        .call(
-            "snob_probe",
-            json!({"paged": true, "rows": 300, "offset": next}),
-        )
-        .await;
-    assert_eq!(held["items"][0]["of"], OTHER.get(), "{held}");
+    for pk in [OTHER, ME] {
+        sandbox.switch_to(pk);
+        let held = sandbox.client.call("snob_probe", later.clone()).await;
+        assert_eq!(held["items"][0]["of"], pk.get(), "{held}");
+        assert_eq!(held["offset"].as_u64(), Some(next), "{held}");
+    }
     assert_eq!(
         RUNS.load(Ordering::SeqCst),
         ran + 1,
         "handed back from what was held"
     );
+}
+
+/// A server whose binary changed refuses a call before it opens the
+/// engine, which would settle a layout and let go of running browsers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_upgraded_server_opens_nothing_and_runs_nothing() {
+    let _serial = SERIAL.lock().await;
+    let mut sandbox = sandbox_from(Some("snob-as-started")).await;
+    let ran = RUNS.load(Ordering::SeqCst);
+    std::fs::write(sandbox.server.launch.exe.clone(), b"an upgrade, longer").unwrap();
+    let told = sandbox.client.call("snob_probe", json!({})).await;
+    assert_eq!(told["error"]["code"], "upgraded", "{told}");
+    assert!(!sandbox.server.env.opened(), "the engine was not opened");
+    assert_eq!(RUNS.load(Ordering::SeqCst), ran);
 }
 
 /// What one call leaves on the engine's runtime, as the link to the
@@ -508,6 +567,7 @@ async fn a_yes_is_bound_to_the_account_it_was_asked_for() {
 /// dropped when it ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_calls_in_a_row_reach_the_owner() {
+    let _serial = SERIAL.lock().await;
     let mut sandbox = sandbox().await;
     let made = sandbox
         .client
@@ -522,24 +582,39 @@ async fn two_calls_in_a_row_reach_the_owner() {
 }
 
 /// No document and no answer an agent is handed carries a picture's
-/// address: every sample through `answer::document`, and an answer of
-/// each builder through the one exit every answer leaves by (`saying`).
+/// address: every sample through `answer::document`, under both of its
+/// rules for addresses, and an answer of each builder of `answer.rs`
+/// through the one exit every answer leaves by (`saying`). The inline
+/// tools not yet moved onto a use case are not called here: they build
+/// their answers with those builders, and their real calls run in
+/// snob-cli's binary tests.
 #[test]
 fn no_answer_carries_a_media_address_or_a_pfp_url() {
     let planted = json!({
         "pfp_url": CDN,
+        "external_url": "https://example.com/mine",
         "followed_by": {"accounts": [{"username": "a", "pfp_url": CDN}]},
-        "posts": [{"pk": "1", "thumbnail": CDN, "owner": {"pfp_url": CDN}}],
-        "items": [{"video": "https://video.fbcdn.net/x.mp4"}],
+        "posts": [{
+            "pk": "1",
+            "thumbnail": CDN,
+            "cover": "https://cdn.fbsbx.com/v/t59/cover.jpg?oh=1",
+            "owner": {"pfp_url": CDN},
+            "caption": "seen at https://lookaside.fbsbx.com/x.jpg today",
+        }],
+        "items": [{
+            "video": "https://video.fbcdn.net/x.mp4",
+            "elsewhere": "https://media.example/a.mp4",
+        }],
     });
     let mut samples = snob_core::doc::samples();
     samples.push(("planted", planted.clone()));
-    let about = Told {
+    let about = |addresses| Told {
         drops: &[],
         outcome: crate::exit::ExitCode::Ok,
         reason: None,
         carry: snob_core::doc::Carry::Beside,
         name: "sample",
+        addresses,
     };
     for (name, sample) in samples {
         for shape in [
@@ -551,9 +626,12 @@ fn no_answer_carries_a_media_address_or_a_pfp_url() {
                 brief: false,
             },
         ] {
-            let told = document::told(sample.clone(), about, &shape);
-            assert_no_media(&told.body);
-            let _ = name;
+            let told = document::told(sample.clone(), about(Addresses::OwnLinkOnly), &shape);
+            assert_none(&told.body, name, &|text| {
+                off_instagram(text) || names_a_media_host(text)
+            });
+            let told = document::told(sample.clone(), about(Addresses::Chosen), &shape);
+            assert_none(&told.body, name, &names_a_media_host);
         }
     }
 
@@ -583,7 +661,7 @@ fn no_answer_carries_a_media_address_or_a_pfp_url() {
         assert_no_media(result.structured_content.as_ref().unwrap());
         let text = serde_json::to_value(&result.content[0]).unwrap();
         assert!(
-            !text["text"].as_str().unwrap().contains("cdninstagram"),
+            !names_a_media_host(text["text"].as_str().unwrap()),
             "{text}"
         );
     }

@@ -1,12 +1,13 @@
 //! The one exit of a use case's document to an agent: its JSON, less the keys
-//! an agent is never handed and **every media address and `pfp_url`, at any
-//! depth**, made printable, laid out in its tool's shape, and carried with
-//! `exit` and the agent's hint, or as an error's `partial`, when its outcome
-//! is not ok.
+//! an agent is never handed and **every address off instagram.com but an
+//! account's own link, and every `pfp_url`, at any depth** (as every content
+//! tool's answer always was, `answer::for_an_agent`), made printable, laid
+//! out in its tool's shape, and carried with `exit` and the agent's hint, or
+//! as an error's `partial`, when its outcome is not ok.
 //!
-//! The same strip ([`strip`]) runs again where every answer leaves the
-//! server (`lib.rs`, `saying`), so no tool, moved onto a use case or not,
-//! hands an agent a picture's address.
+//! The strip of Meta's media hosts ([`strip`]) runs again where every answer
+//! leaves the server (`lib.rs`, `saying`), so no tool, moved onto a use case
+//! or not, hands an agent a picture's address.
 
 use serde_json::Value;
 use snob_core::doc::Document;
@@ -52,11 +53,24 @@ pub enum Bound {
 /// address.
 const PFP_URL: &str = "pfp_url";
 
-/// The hosts of Instagram's CDN, and every host under them.
-const CDN_HOSTS: [&str; 2] = ["cdninstagram.com", "fbcdn.net"];
+/// The hosts Meta serves Instagram's pictures and videos from, and every
+/// host under them: `fbsbx.com` serves pictures of posts, reels and
+/// comments too (`browser::headless::guard`).
+const CDN_HOSTS: [&str; 3] = ["cdninstagram.com", "fbcdn.net", "fbsbx.com"];
+
+/// Which addresses off instagram.com a document hands an agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Addresses {
+    /// None but an account's own link (`external_url`): **the default**,
+    /// what every content tool's answer has always held to.
+    OwnLinkOnly,
+    /// Every one but those on Meta's media hosts ([`strip`]): for a
+    /// document that names an address the person chose, as a webhook's.
+    Chosen,
+}
 
 /// `out` as an agent is handed it, in its tool's `shape`.
-pub fn document<D: Document>(out: &D, shape: &Shape) -> Answer {
+pub fn document<D: Document>(out: &D, shape: &Shape, addresses: Addresses) -> Answer {
     told(
         out.to_json(),
         Told {
@@ -65,6 +79,7 @@ pub fn document<D: Document>(out: &D, shape: &Shape) -> Answer {
             reason: out.reason(),
             carry: D::CARRY,
             name: D::NAME,
+            addresses,
         },
         shape,
     )
@@ -78,6 +93,7 @@ pub struct Told {
     pub reason: Option<Reason>,
     pub carry: Carry,
     pub name: &'static str,
+    pub addresses: Addresses,
 }
 
 /// A document's JSON as an agent is handed it: [`document`] for a value
@@ -89,6 +105,10 @@ pub fn told(json: Value, about: Told, shape: &Shape) -> Answer {
             fields.remove(*key);
         }
     }
+    let json = match about.addresses {
+        Addresses::OwnLinkOnly => super::left_out_everywhere(None, json),
+        Addresses::Chosen => json,
+    };
     let json = super::cleaned(strip(json));
     if about.outcome != ExitCode::Ok && about.carry == Carry::Partial {
         let failure = ExitError::new(about.outcome, format!("{} did not finish", about.name));
@@ -159,12 +179,14 @@ fn whole(body: Value) -> Answer {
     }
 }
 
-/// `value` with every `pfp_url` key taken out, at any depth, and every
-/// string that is an address on Instagram's CDN made null. **For every
+/// `value` with every `pfp_url` key taken out, at any depth, every string
+/// that is an address on Meta's media hosts made null, and every such
+/// address inside a sentence left out ([`without_addresses`]). **For every
 /// answer**: no tool can choose a weaker one.
 pub fn strip(value: Value) -> Value {
     match value {
         Value::String(text) if on_the_cdn(&text) => Value::Null,
+        Value::String(text) if text.contains("://") => Value::String(without_addresses(&text)),
         Value::Array(items) => Value::Array(items.into_iter().map(strip).collect()),
         Value::Object(fields) => Value::Object(
             fields
@@ -177,8 +199,8 @@ pub fn strip(value: Value) -> Value {
     }
 }
 
-/// `line` with every word in it that is an address on Instagram's CDN left
-/// out: for what the engine warned of, which is sentences, not values.
+/// `line` with every word in it that is an address on Meta's media hosts
+/// left out: for sentences, such as what the engine warned of, not values.
 pub fn without_addresses(line: &str) -> String {
     line.split(' ')
         .map(|word| {
@@ -219,6 +241,8 @@ mod tests {
             "nested": [{"pfp_url": "a", "url": "https://scontent-mad1-1.cdninstagram.com/v/a.jpg?oe=1"}],
             "video": "https://video.xx.fbcdn.net/b.mp4",
             "upper": "https://SCONTENT.CDNINSTAGRAM.COM./c.jpg",
+            "fbsbx": "https://lookaside.fbsbx.com/p.jpg",
+            "sentence": "could not save https://cdn.fbsbx.com/a.jpg, kept the rest",
             "page": "https://www.instagram.com/p/abc/",
             "own": "https://example.com/my-site",
             "lookalike": "https://cdninstagram.com.evil.test/x",
@@ -230,6 +254,8 @@ mod tests {
                 "nested": [{"url": null}],
                 "video": null,
                 "upper": null,
+                "fbsbx": null,
+                "sentence": "could not save <address>, kept the rest",
                 "page": "https://www.instagram.com/p/abc/",
                 "own": "https://example.com/my-site",
                 "lookalike": "https://cdninstagram.com.evil.test/x",
@@ -256,7 +282,41 @@ mod tests {
             reason,
             carry,
             name: "probe",
+            addresses: Addresses::OwnLinkOnly,
         }
+    }
+
+    #[test]
+    fn a_document_keeps_no_address_off_instagram_but_its_own_link_unless_it_names_chosen_ones() {
+        let json = json!({
+            "external_url": "https://example.com/mine",
+            "thumb": "https://elsewhere.example/a.jpg",
+            "page": "https://www.instagram.com/p/abc/",
+            "webhook": {"url": "https://n8n.local/hook"},
+        });
+        let strict = told(
+            json.clone(),
+            about(ExitCode::Ok, None, Carry::Beside),
+            &Shape::Whole,
+        );
+        assert_eq!(
+            strict.body,
+            json!({
+                "external_url": "https://example.com/mine",
+                "thumb": null,
+                "page": "https://www.instagram.com/p/abc/",
+                "webhook": {"url": null},
+            })
+        );
+        let chosen = told(
+            json.clone(),
+            Told {
+                addresses: Addresses::Chosen,
+                ..about(ExitCode::Ok, None, Carry::Beside)
+            },
+            &Shape::Whole,
+        );
+        assert_eq!(chosen.body, json);
     }
 
     #[test]

@@ -1150,8 +1150,10 @@ const UPGRADED: &str = "snob was upgraded while this server ran, so nothing was 
 
 impl Server {
     /// A tool that runs as a use case, **whichever use case it is**, in one
-    /// order: the account it acts as resolved once, by its pk; a page of a
-    /// list held for that account handed back with nothing run; the
+    /// order: an upgraded server's refusal before the engine is opened; the
+    /// account it acts as resolved once, by its pk; a page of a list held
+    /// for that account handed back with nothing run, and one no longer
+    /// held refused when its use case sends; the
     /// permits its use case's sends take; what the use case decides ahead,
     /// from files (an answer, a refusal, or its question); the yes, bound
     /// to the tool, the use case, its request and that pk; then the use
@@ -1181,6 +1183,12 @@ impl Server {
         let failed = |error: &anyhow::Error| -> CallToolResponse {
             result(answer::from_error(error, &[], None), tool).into()
         };
+        // **An upgraded server opens nothing**: opening settles a layout and
+        // lets go of running browsers. Once open, a held page is still
+        // handed back first, as on every other path.
+        if self.launch.upgraded() && !self.env.opened() {
+            return Ok(refusal("upgraded", UPGRADED).into());
+        }
         let engine = match self.env.engine().await {
             Ok(engine) => engine.clone(),
             Err(error) => return Ok(failed(&error)),
@@ -1199,11 +1207,21 @@ impl Server {
         if let Some(page) = &mut plan.page {
             page.of = binding.clone();
         }
-        if let Some(page) = plan.page.as_ref().filter(|page| page.offset > 0)
-            && let Some(whole) = self.pages.get(&page.of)
-        {
-            let told = answer::held(&whole, page.offset, page.limit, page.brief);
-            return Ok(result(told, tool).into());
+        if let Some(page) = plan.page.as_ref().filter(|page| page.offset > 0) {
+            if let Some(whole) = self.pages.get(&page.of) {
+                let told = answer::held(&whole, page.offset, page.limit, page.brief);
+                return Ok(result(told, tool).into());
+            }
+            // **A page past the first never reads Instagram** (`case::plan_of`).
+            if page.held_only {
+                return Ok(refusal(
+                    "page_unavailable",
+                    "this server no longer holds the list this page is of, and a page past \
+                     the first is never read again; call again without an offset for its \
+                     first page",
+                )
+                .into());
+            }
         }
         if self.launch.upgraded() {
             return Ok(refusal("upgraded", UPGRADED).into());
@@ -1220,18 +1238,27 @@ impl Server {
             yes: None,
             by: By::Agent,
         };
-        match case.ahead(&engine, &call) {
+        let settled = match case.ahead(&engine, &call) {
             Err(failure) => return Ok(failed(failure.error())),
-            Ok(Ahead::Settled(told)) => return Ok(result(told, tool).into()),
-            Ok(Ahead::Ask { question, .. }) => plan.asking(&question),
-            Ok(Ahead::Go) => {}
-        }
+            Ok(Ahead::Settled(told)) => Some(told),
+            Ok(Ahead::Ask { question, .. }) => {
+                plan.asking(&question);
+                None
+            }
+            Ok(Ahead::Go) => None,
+        };
         if offered.is_some() && plan.ask.is_none() {
             return Ok(refusal(
                 "invalid_arguments",
                 "this call needs no confirmation; call it without one",
             )
             .into());
+        }
+        if let Some(mut told) = settled {
+            if let (Some(page), Some(whole)) = (&plan.page, told.whole.take()) {
+                self.pages.keep(page.of.clone(), whole);
+            }
+            return Ok(result(told, tool).into());
         }
         let mut given = None;
         if let Some(question) = &plan.ask {

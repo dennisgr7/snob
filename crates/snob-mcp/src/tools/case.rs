@@ -16,7 +16,7 @@ use snob_engine::api::{Ahead, Call, Engine, Failure, Run, Sends, Spec, UseCase};
 use super::cases::Found;
 use super::{Page, Plan, Spends, ToolAction};
 use crate::answer::Answer;
-use crate::answer::document::{self, Shape};
+use crate::answer::document::{self, Addresses, Shape};
 use crate::exit::ExitCode;
 
 /// One call of one use case, its request typed and its answer laid out in
@@ -42,12 +42,26 @@ impl Clone for Box<dyn Case> {
 }
 
 /// The tool's call as the use case `U`, with `request` and answered in
-/// `shape`: what a file of `tools::cases` hands back.
+/// `shape`, **with no address off instagram.com but an account's own link**
+/// ([`Addresses::OwnLinkOnly`]): what a file of `tools::cases` hands back.
 pub fn new<U: UseCase>(request: U::Request, shape: Shape) -> Found {
+    prepared::<U>(request, shape, Addresses::OwnLinkOnly)
+}
+
+/// [`new`] for a use case whose document names an address the person
+/// chose, a webhook's: every address off Meta's media hosts is kept
+/// ([`Addresses::Chosen`]). Never for a document that names a post, a
+/// story, a highlight or a picture.
+pub fn keeping_addresses<U: UseCase>(request: U::Request, shape: Shape) -> Found {
+    prepared::<U>(request, shape, Addresses::Chosen)
+}
+
+fn prepared<U: UseCase>(request: U::Request, shape: Shape, addresses: Addresses) -> Found {
     let plan = plan_of(&U::SPEC, &shape);
     let case = Prepared::<U> {
         request,
         shape,
+        addresses,
         case: PhantomData,
     };
     (ToolAction::Case(Box::new(case)), plan)
@@ -55,7 +69,9 @@ pub fn new<U: UseCase>(request: U::Request, shape: Shape) -> Found {
 
 /// What the server reads of a case before it runs: what it may send, which
 /// decides its permits, and which page of a list it hands back. **No
-/// question yet**: `ahead` says whether one is asked (`lib.rs`).
+/// question yet**: `ahead` says whether one is asked (`lib.rs`). **A page
+/// past the first of a use case that sends is only ever handed back from
+/// what the server holds** (`held_only`): it never reads Instagram.
 fn plan_of(spec: &Spec, shape: &Shape) -> Plan {
     Plan {
         args: Vec::new(),
@@ -76,7 +92,7 @@ fn plan_of(spec: &Spec, shape: &Shape) -> Plan {
                 offset,
                 // Bound once the account is known (`lib.rs`).
                 of: String::new(),
-                held_only: false,
+                held_only: spec.sends != Sends::Nothing,
                 limit,
                 rows,
                 brief,
@@ -93,6 +109,7 @@ fn plan_of(spec: &Spec, shape: &Shape) -> Plan {
 struct Prepared<U: UseCase> {
     request: U::Request,
     shape: Shape,
+    addresses: Addresses,
     case: PhantomData<fn() -> U>,
 }
 
@@ -102,6 +119,7 @@ impl<U: UseCase> std::fmt::Debug for Prepared<U> {
             .field("case", &U::SPEC.name)
             .field("request", &self.request)
             .field("shape", &self.shape)
+            .field("addresses", &self.addresses)
             .finish()
     }
 }
@@ -126,16 +144,23 @@ impl<U: UseCase> Case for Prepared<U> {
     fn ahead(&self, engine: &Engine, call: &Call) -> Result<Ahead<Answer>, Failure> {
         Ok(match engine.ahead::<U>(call, &self.request)? {
             Ahead::Go => Ahead::Go,
-            Ahead::Settled(out) => Ahead::Settled(document::document(&out, &self.shape)),
+            Ahead::Settled(out) => {
+                Ahead::Settled(document::document(&out, &self.shape, self.addresses))
+            }
             Ahead::Ask { question, at } => Ahead::Ask { question, at },
         })
     }
 
     fn run(self: Box<Self>, engine: Engine, call: Call) -> Run<Answer> {
-        let Prepared { request, shape, .. } = *self;
+        let Prepared {
+            request,
+            shape,
+            addresses,
+            ..
+        } = *self;
         Box::pin(async move {
             let out = engine.run::<U>(call, request).await?;
-            Ok(document::document(&out, &shape))
+            Ok(document::document(&out, &shape, addresses))
         })
     }
 
@@ -143,6 +168,7 @@ impl<U: UseCase> Case for Prepared<U> {
         Box::new(Self {
             request: self.request.clone(),
             shape: self.shape,
+            addresses: self.addresses,
             case: PhantomData,
         })
     }
