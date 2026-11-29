@@ -42,9 +42,10 @@ jobs:
           fetch-depth: 0
       # A change confined to documentation or the website cannot alter what
       # rustc builds or tests, so the five-platform build and test matrix is
-      # skipped. `AGENTS.md` stays on the Rust side because comments and rules
-      # cite its sections; the source-reading guards (`language.rs` scans md,
-      # yml, toml, json and the rest) still run below when Rust is skipped.
+      # skipped. `AGENTS.md` stays on the Rust side, as the index every rule is
+      # read from; the source-reading guards still run below when Rust is
+      # skipped: `language.rs` scans md, yml, toml, json and the rest, and
+      # `docs.rs` holds AGENTS.md to its size and to naming every file of docs/.
       - name: Check whether Rust can be affected
         id: filter
         run: |
@@ -81,7 +82,7 @@ jobs:
         if: steps.filter.outputs.rust == 'false'
       - name: Source-reading guards
         if: steps.filter.outputs.rust == 'false'
-        run: cargo test -p snob-core --locked --test language --test no_seen --test keyring --test sandbox --test layers --test nextest
+        run: cargo test -p snob-core --locked --test language --test docs --test no_seen --test keyring --test sandbox --test layers --test nextest
 
   lint:
     name: Format and lints
