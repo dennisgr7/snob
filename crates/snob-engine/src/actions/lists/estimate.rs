@@ -12,6 +12,7 @@ use crate::store::db::{Store, accounts, snapshots};
 use crate::store::paths::AccountPaths;
 use crate::store::secrets::SessionStore;
 use anyhow::Result;
+use snob_core::doc::estimate as doc;
 use snob_core::model::ListKind;
 use snob_core::{Epoch, EpochMs};
 use snob_ig::pace::{ACCOUNTS_PER_PAGE, DWELL_MS, PAGES_PER_SITTING, SITTING_PAUSE_MS, STEP_MS};
@@ -95,23 +96,8 @@ pub struct Inputs {
     pub rest_owed_ms: u64,
 }
 
-/// What would happen to one list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fate {
-    /// Stored recently enough: reused if its counter has not moved, walked
-    /// if it has.
-    ReusedUnlessMoved,
-    /// Walked: nothing stored, too old, no counter to compare, or
-    /// `--refresh`.
-    Walked,
-    /// Never read here, so how big it is is not known; walked.
-    Unknown,
-    /// Another process is walking it: a run spends what comes before the
-    /// walk and stops there.
-    Refused,
-    /// After a list the run stops at, so never reached.
-    NotReached,
-}
+/// What would happen to one list, with its token (`Fate::token`).
+pub use snob_core::doc::estimate::Fate;
 
 /// One list's estimate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -676,6 +662,57 @@ pub fn estimate_for(
     Ok((viewer, estimate))
 }
 
+/// The cost as its document says it, without the viewer: what a job is
+/// started with and keeps in its file.
+pub fn cost(estimate: &Estimate) -> doc::Cost {
+    doc::Cost {
+        dry_run: true,
+        to_find: estimate.to_find,
+        lists: estimate
+            .lists
+            .iter()
+            .map(|list| doc::ListCost {
+                list: list.kind,
+                fate: list.fate,
+                size: list.size,
+                taken_at: list.taken_at,
+                to_read: list.to_read,
+                pages: list.pages.into(),
+                requests: list.requests.into(),
+                truncated: list.truncated,
+                limited: list.limited.map(|limited| doc::Limited {
+                    shown: limited.shown,
+                    declared: limited.declared,
+                    taken_at: limited.taken_at,
+                }),
+            })
+            .collect(),
+        requests: estimate.requests.into(),
+        accounts: estimate.accounts,
+        seconds: estimate.seconds.into(),
+        rest_owed_seconds: estimate.rest_owed,
+        unknown_pages: estimate.unknown(),
+        requests_left: estimate.requests_left,
+        accounts_left: estimate.accounts_left,
+        pauses: estimate.pauses,
+        day_waits: estimate.day_waits,
+        sends_now: estimate.held.is_none(),
+        cooldown_until: estimate.held.map(|until| until.to_epoch_not_before()),
+    }
+}
+
+/// The dry run's document, as every front prints or answers it: the cost,
+/// and `viewer`, the account it was priced as.
+pub fn document(estimate: &Estimate, viewer: &Viewer) -> doc::Estimate {
+    doc::Estimate {
+        cost: cost(estimate),
+        viewer: snob_core::doc::ViewerRef {
+            pk: viewer.pk,
+            username: viewer.safe_username(),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1101,6 +1138,113 @@ mod tests {
         };
         let spent = compute(&spent).seconds;
         assert!(spent.0 >= rested.0 + 600, "{spent:?} against {rested:?}");
+    }
+
+    /// `snob ... --dry-run --format json` as `commands/dry_run.rs` built it
+    /// by hand before the document, copied whole, MCP's copy being the same.
+    fn todays_json(estimate: &Estimate, viewer: &Viewer) -> serde_json::Value {
+        use serde_json::json;
+        let fate_token = |fate: Fate| match fate {
+            Fate::ReusedUnlessMoved => "reused_unless_moved",
+            Fate::Walked => "walked",
+            Fate::Unknown => "unknown",
+            Fate::Refused => "refused",
+            Fate::NotReached => "not_reached",
+        };
+        let lists: Vec<serde_json::Value> = estimate
+            .lists
+            .iter()
+            .map(|list| {
+                json!({
+                    "list": list.kind.as_str(),
+                    "fate": fate_token(list.fate),
+                    "size": list.size,
+                    "taken_at": list.taken_at,
+                    "to_read": list.to_read,
+                    "pages": { "least": list.pages.0, "most": list.pages.1 },
+                    "requests": { "least": list.requests.0, "most": list.requests.1 },
+                    "truncated": list.truncated,
+                    "limited": list.limited.map(|limited| json!({
+                        "shown": limited.shown,
+                        "declared": limited.declared,
+                        "taken_at": limited.taken_at,
+                    })),
+                })
+            })
+            .collect();
+        let mut out = json!({
+            "dry_run": true,
+            "to_find": estimate.to_find,
+            "lists": lists,
+            "requests": { "least": estimate.requests.0, "most": estimate.requests.1 },
+            "accounts": estimate.accounts,
+            "seconds": { "least": estimate.seconds.0, "most": estimate.seconds.1 },
+            "rest_owed_seconds": estimate.rest_owed,
+            "unknown_pages": estimate.unknown(),
+            "requests_left": estimate.requests_left,
+            "accounts_left": estimate.accounts_left,
+            "pauses": estimate.pauses,
+            "day_waits": estimate.day_waits,
+            "sends_now": estimate.held.is_none(),
+            "cooldown_until": estimate.held.map(|until| until.to_epoch_not_before()),
+        });
+        out["viewer"] = viewer.json();
+        out
+    }
+
+    /// The document is the dry run each front printed, key for key and
+    /// value for value: a list walked, reused, never read, refused, not
+    /// reached, last shown in part, in a cooldown and out of one.
+    #[test]
+    fn the_document_is_the_dry_run_each_front_printed() {
+        let viewer = Viewer {
+            pk: snob_core::Pk::new(42),
+            username: Some(format!("me{}", '\x1b')),
+        };
+        let mut limited = stored(ListKind::Followers, Some(600_000), Some(HOUR));
+        limited.limited = Some(snapshots::LimitedCapture {
+            shown: 49,
+            declared: Some(600_000),
+            taken_at: NOW - HOUR,
+        });
+        let mut elsewhere = stored(ListKind::Followers, Some(500), None);
+        elsewhere.elsewhere = true;
+        let mut held = inputs(
+            true,
+            true,
+            vec![limited, stored(ListKind::Following, None, None)],
+        );
+        held.held = Some(EpochMs::new(1_800_003_600_500));
+        held.rest_owed_ms = 120_000;
+        for inputs in [
+            held,
+            inputs(
+                false,
+                false,
+                vec![stored(ListKind::Following, Some(240), Some(2 * HOUR))],
+            ),
+            inputs(
+                false,
+                true,
+                vec![elsewhere, stored(ListKind::Following, Some(500), None)],
+            ),
+            inputs(
+                false,
+                false,
+                vec![stored(ListKind::Followers, Some(30_000), None)],
+            ),
+        ] {
+            let estimate = compute(&inputs);
+            let document = document(&estimate, &viewer);
+            assert_eq!(
+                snob_core::doc::Document::to_json(&document),
+                todays_json(&estimate, &viewer)
+            );
+            assert_eq!(
+                document.cost.cooldown_until.is_some(),
+                estimate.held.is_some()
+            );
+        }
     }
 
     /// Re-walking as another account counts as the estimate counts.
