@@ -45,9 +45,11 @@ pub use comments::{
     more_comments, read_on, read_thread, read_threads, replies_under, threads_to_read,
 };
 pub use document::{
-    comment_document, comment_json, fetched_document, grid_document, post_document, post_json,
-    post_page, thread_document,
+    Listed, Page, comment_document, comment_json, fetched_document, grid_document, post_document,
+    post_json, post_page, thread_document,
 };
+#[cfg(any(test, feature = "samples"))]
+pub use document::{populated_listed, populated_page, samples};
 pub use grid::{
     After, Fetched, Grid, GridRead, UNTIL_PAGES, fetch_grid, first_page, more, page_after,
     pages_to_read, reached, read_grid, read_pages, read_tab,

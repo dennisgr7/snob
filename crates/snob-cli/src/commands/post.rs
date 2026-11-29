@@ -1,13 +1,14 @@
 //! `snob post LINK` (and `snob reel LINK`): one post or reel by its address,
-//! and how to keep a copy.
+//! and how to keep a copy. **The printed post is the use case
+//! `api::content::Post`**; the view and a download read through an account
+//! kept open for them.
 
 use std::path::Path;
 
 use anyhow::Result;
 use snob_engine::actions::media;
-use snob_engine::actions::posts::{
-    self, CommentLine, Comments, Post, Thread, comment_json, post_json, thread_document,
-};
+use snob_engine::actions::posts::{self, CommentLine, Comments, Page, Post, PostQuery, Thread};
+use snob_engine::api::{self, Document as _};
 use snob_engine::platform::files;
 use snob_engine::runtime::app::App;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
@@ -40,25 +41,26 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
         )
         .into());
     }
-    let threads =
-        usize::try_from(args.replies.unwrap_or(0)).unwrap_or(usize::MAX) + args.replies_of.len();
-    if threads > posts::MOST_THREADS {
-        return Err(ExitError::new(
-            ExitCode::Error,
-            format!(
-                "--replies and --replies-of ask for {threads} threads, and one run reads {} at \
-                 most; nothing was sent",
-                posts::MOST_THREADS
-            ),
-        )
-        .into());
+    // What is asked of the comments is held to what one read takes, in the
+    // engine's words, before anything is opened.
+    let query = PostQuery {
+        comments: args.comments.unwrap_or(1),
+        replies: usize::try_from(args.replies.unwrap_or(0)).unwrap_or(usize::MAX),
+        replies_of: args.replies_of.clone(),
     }
+    .checked()?;
     let videos = videos_of(&args.video, &args.action)?;
-    let app = common::reader(&store, paths, args.action.interactive, false)?;
     let browses = args.action.browses(
         args.list.format.is_some(),
         ui::a_human_would_watch_the_listing_scroll_by(),
     );
+    let destination = args.action.output.as_deref();
+    if !browses && args.action.selection().is_none() {
+        let request = api::content::post::Request::of(&link, query, false);
+        let page = crate::case::run::<api::content::Post>(request, None).await?;
+        return list_post(&page, args.list.format, destination);
+    }
+    let app = common::reader(&store, paths, args.action.interactive, false)?;
 
     // The app never opens a post without its comments, and asks them first,
     // so neither the view, the printed form nor a download does otherwise;
@@ -72,35 +74,22 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
     if browses {
         return crate::ui::posts::browse_post(app.client(), post, first, app.viewer(), paths).await;
     }
-    let first = first?;
-    let destination = args.action.output.as_deref();
-    if let Some(selection) = args.action.selection() {
-        if args.tell.json {
-            return save_telling(
-                &app,
-                &post,
-                selection,
-                destination,
-                &videos,
-                args.tell.bounds(),
-            )
-            .await;
-        }
-        return download_items(&app, &post, selection, destination, &videos).await;
+    first?;
+    let Some(selection) = args.action.selection() else {
+        return Ok(ExitCode::Ok);
+    };
+    if args.tell.json {
+        return save_telling(
+            &app,
+            &post,
+            selection,
+            destination,
+            &videos,
+            args.tell.bounds(),
+        )
+        .await;
     }
-    let Some(mut comments) =
-        posts::read_on(app.client(), &post, first, args.comments.unwrap_or(1)).await?
-    else {
-        return Ok(ExitCode::Interrupted);
-    };
-    let first = usize::try_from(args.replies.unwrap_or(0)).unwrap_or(usize::MAX);
-    let Some(threads) =
-        posts::read_threads(app.client(), &post, &mut comments, first, &args.replies_of).await?
-    else {
-        return Ok(ExitCode::Interrupted);
-    };
-    let named = (!args.replies_of.is_empty()).then_some(threads.as_slice());
-    list_post(&post, Some(&comments), named, args.list.format, destination)
+    download_items(&app, &post, selection, destination, &videos).await
 }
 
 /// `-d --json`: the items `selection` names saved into `destination`, a
@@ -132,47 +121,34 @@ async fn save_telling(
     Ok(ExitCode::Ok)
 }
 
-/// Prints the post, its items numbered, its comments when they were read,
-/// and the threads of the comments `--replies-of` named (`named`), under
-/// `replies_of` in the JSON. The numbers are what `-d` takes.
+/// Prints the post, its items numbered, its comments, and the threads of
+/// the comments `--replies-of` named, under `replies_of` in the JSON, which
+/// is the engine's document (`snob_core::doc::posts::PostPage`). The
+/// numbers are what `-d` takes.
 fn list_post(
-    post: &Post,
-    comments: Option<&Comments>,
-    named: Option<&[Thread]>,
+    page: &Page,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
 ) -> Result<ExitCode> {
     let format = common::checked_format(format, destination, "a post")?;
     let text = match format {
         Format::Json | Format::Ndjson => {
-            let rows = post_json(post, None)["items"]
+            let document = page.to_json();
+            let rows = document["post"]["items"]
                 .as_array()
                 .cloned()
                 .unwrap_or_default();
-            crate::output::media::rows_or_envelope(rows, format, |_| {
-                let mut document = serde_json::json!({ "post": post_json(post, None) });
-                if let Some(comments) = comments {
-                    document["comments"] = serde_json::json!(
-                        comments.lines.iter().map(comment_json).collect::<Vec<_>>()
-                    );
-                    document["more_comments"] = serde_json::json!(comments.next.is_some());
-                }
-                if let Some(named) = named {
-                    document["replies_of"] =
-                        serde_json::json!(named.iter().map(thread_document).collect::<Vec<_>>());
-                }
-                document
-            })?
+            crate::output::media::rows_or_envelope(rows, format, |_| document)?
         }
         _ => {
-            let mut text = post_text(post, Presentation::detect(destination));
-            if let Some(comments) = comments {
-                text.push('\n');
-                text.push_str(&comments_text(comments));
-            }
-            for thread in named.unwrap_or_default() {
-                text.push_str("\n\n");
-                text.push_str(&thread_text(thread));
+            let mut text = post_text(&page.post, Presentation::detect(destination));
+            text.push('\n');
+            text.push_str(&comments_text(&page.comments));
+            if page.named {
+                for thread in &page.threads {
+                    text.push_str("\n\n");
+                    text.push_str(&thread_text(thread));
+                }
             }
             text
         }

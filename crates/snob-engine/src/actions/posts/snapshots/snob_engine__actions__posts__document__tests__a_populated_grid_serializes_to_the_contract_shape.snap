@@ -1,6 +1,6 @@
 ---
-source: crates/snob-cli/src/commands/posts.rs
-expression: json
+source: crates/snob-engine/src/actions/posts/document.rs
+expression: "serde_json::to_string_pretty(&listed.to_json()).unwrap()"
 ---
 {
   "declared_posts": 12,

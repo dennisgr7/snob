@@ -149,6 +149,7 @@ pub async fn page_after(
 }
 
 /// What a profile's grid could show.
+#[derive(Debug, Clone)]
 pub enum Fetched {
     Grid(Grid),
     /// Private, and the viewer does not follow it: "no posts" and "posts you
