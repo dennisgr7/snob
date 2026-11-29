@@ -64,6 +64,10 @@ filter = """
       | test(=logout_stops_running_jobs)
       | test(=mcp_key_revoke_warns_when_the_environment_holds_the_key)
     ))
+    | (binary(parity) & (
+      test(=sign_out::a_sign_out_is_said_alike_on_both_fronts)
+      | test(=sign_out::a_purge_ends_alike_on_both_fronts)
+    ))
   ))
 """
 test-group = "keyring"
@@ -72,7 +76,7 @@ test-group = "keyring"
 # credential store, and shows as FLAKY. A property test draws a new seed on a
 # retry, so a retry there would turn a found panic green.
 [[profile.ci.overrides]]
-filter = "binary(headless) | binary(web) | binary(browser_pipe) | binary(sandbox) | binary(watch_tick) | (package(snob-engine) & (test(/^browser::(headless|owner)::/) | test(store::secrets::tests)))"
+filter = "binary(headless) | binary(web) | binary(browser_pipe) | binary(sandbox) | binary(parity) | binary(watch_tick) | (package(snob-engine) & (test(/^browser::(headless|owner)::/) | test(store::secrets::tests)))"
 retries = 2
 
 # The `ci` profile in two halves, for the Linux container (tools/ci/ci.sh):

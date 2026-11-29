@@ -45,11 +45,15 @@ fn every_test_and_binary_named_in_nextest_exists() {
         if !rel.starts_with("crates/") {
             continue;
         }
+        // A binary is a file of `tests/`, or a directory of it by its
+        // `main.rs` (`tests/parity/main.rs` is `parity`).
         if let Some((_, tail)) = rel.split_once("/tests/")
             && let Some(stem) = tail.strip_suffix(".rs")
-            && !stem.contains('/')
         {
-            bins.insert(stem.to_string());
+            let stem = stem.strip_suffix("/main").unwrap_or(stem);
+            if !stem.contains('/') {
+                bins.insert(stem.to_string());
+            }
         }
         if let Ok(src) = std::fs::read_to_string(&file) {
             for after in src.split("fn ").skip(1) {
