@@ -1,6 +1,6 @@
-//! The `snob` binary: the command line parsed, the run wired (trust, paths,
-//! the keyring, the updater, the owner of the browsers), and the command
-//! dispatched as the account it resolves to.
+//! The `snob` binary: the command line parsed, the run wired (paths, the
+//! keyring, the updater, Ctrl+C), the engine opened on it (`Engine::open`),
+//! and the command dispatched as the account it resolves to.
 
 use anyhow::Context;
 use clap::Parser;
@@ -13,6 +13,7 @@ use snob_engine::runtime::account::Unresolved;
 use snob_engine::runtime::exit::ExitCode;
 use snob_engine::runtime::paths::{AccountPaths, AppPaths};
 use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::{Engine, EngineConfig, Helper, Layout, Opened, Transport};
 
 /// Two workers, always two, whatever the machine has.
 ///
@@ -99,9 +100,13 @@ fn no_command() -> std::process::ExitCode {
     let line = std::env::args_os().chain(std::iter::once("status".into()));
     let cli = Cli::try_parse_from(line).unwrap_or_else(|e| e.exit());
     let env = std::env::var("SNOB_ACCOUNT").ok();
-    let shown = wiring(&cli).and_then(|(paths, _, _)| {
-        commands::start::run(&paths, cli.account.as_deref(), env.as_deref())
-    });
+    // The roots are checked as every command checks them, though nothing here
+    // is sent.
+    let shown = trust_from(&cli)
+        .and_then(|_| wiring(&cli))
+        .and_then(|(paths, _, _)| {
+            commands::start::run(&paths, cli.account.as_deref(), env.as_deref())
+        });
     let code = shown.unwrap_or_else(|e| {
         snob_cli::report::print_error(&e, snob_cli::report::Wording::Prose);
         snob_engine::runtime::exit::exit_code_for(&e)
@@ -236,15 +241,6 @@ fn trust_from(cli: &Cli) -> anyhow::Result<snob_engine::runtime::tls::Trust> {
 ///
 /// **Forcing the backend is not enough on its own.**
 fn wiring(cli: &Cli) -> anyhow::Result<(AppPaths, bool, Option<String>)> {
-    // Before any client exists, which is what `use_trust` requires: a run
-    // cannot change what it trusts halfway through.
-    let trust = trust_from(cli)?;
-    if let Err(already) = snob_engine::runtime::tls::use_trust(trust.clone())
-        && already != trust
-    {
-        anyhow::bail!("the trust store was already decided for this run");
-    }
-
     #[cfg(feature = "testing")]
     if let Some(root) = &cli.sandbox_root {
         let sandbox = snob_engine::sandbox::Sandbox::under(
@@ -258,6 +254,8 @@ fn wiring(cli: &Cli) -> anyhow::Result<(AppPaths, bool, Option<String>)> {
 }
 
 async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
+    // First, so a typo in a root's path is an error before anything is done.
+    let trust = trust_from(&cli)?;
     let (paths, no_keyring, keyring_namespace) = wiring(&cli)?;
     snob_cli::front::set_open_config(snob_engine::runtime::app::OpenConfig {
         max_wait: cli.max_wait,
@@ -320,6 +318,8 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     // and stores nothing itself.
     #[cfg(feature = "mcp")]
     if let Command::Mcp(args) = &cli.command {
+        // The server opens its own engine, at its first call, under the
+        // trust its globals name (`--strict-roots`, `--tls-extra-root`).
         return match &args.command {
             Some(snob_cli::cli::McpCommand::Config(config)) => snob_mcp::config::run(
                 config,
@@ -404,60 +404,109 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         None => store,
     };
 
-    // The single-account layout moves under its account before anything reads
-    // it, with no browser of an older layout's owner still writing into it.
-    if !matches!(
-        cli.command,
-        Command::Purge(_) | Command::Import(_) | Command::Fetch(_)
-    ) && snob_engine::runtime::layout::pending(&paths)
-    {
-        boxed(|| snob_engine::browser::owner::quit(&paths)).await;
-        let settled = snob_engine::runtime::layout::settle(&paths, &store)?;
-        if let Some(parked) = settled.parked {
-            snob_cli::ui::warn(&format!(
-                "a database from before several accounts could be signed in was set aside \
-                 at {}, because its account already had one; nothing reads it now",
-                parked.display()
-            ));
-        }
-        if let Some(why) = settled.unreadable {
-            snob_cli::ui::warn(&format!(
-                "the session stored before several accounts could be signed in does not \
-                 read ({why}), so it was set aside and nobody is signed in; log in again \
-                 with \"snob login\". It may still be active on Instagram."
-            ));
-        }
-    }
-
     // The jobs send nothing themselves and use no browser: a walk a job runs
     // is a process of its own, which comes through here again.
-    if matches!(cli.command, Command::Job(_) | Command::Jobs(_)) {
-        return boxed(|| snob_cli::jobs::dispatch::dispatch(&cli, &store, &paths)).await;
+    let jobs = matches!(cli.command, Command::Job(_) | Command::Jobs(_));
+    // Its own lines carry the command line's flags; the owner of the browsers
+    // is given where its files are.
+    let helper = Helper::this_binary(Vec::new(), detached_globals(&cli)?)?;
+    // The command line owns Ctrl+C, after the watches above that it also
+    // hears: every call's cancel is a child of this stop.
+    let stop = snob_engine::platform::system::interrupt::install();
+    let Opened { engine, settled } = boxed(|| {
+        Engine::open(EngineConfig {
+            paths,
+            secrets: store,
+            trust,
+            helper: Some(helper),
+            transport: if jobs {
+                Transport::Nothing
+            } else {
+                Transport::from_env()
+            },
+            // `purge` removes the old layout with the rest, an import reads
+            // its own file, and a fetch reads no account's files.
+            layout: if matches!(
+                cli.command,
+                Command::Purge(_) | Command::Import(_) | Command::Fetch(_)
+            ) {
+                Layout::LeaveAsIs
+            } else {
+                Layout::Settle
+            },
+            attended: somebody_waits(&cli),
+            limits: snob_engine::runtime::app::OpenConfig {
+                max_wait: cli.max_wait,
+                spend_alone: cli.spend_alone,
+            },
+            notices: snob_cli::front::notices(),
+            stop,
+        })
+    })
+    .await?;
+    if let Some(settled) = settled {
+        say_settled(settled);
     }
-
-    // Every request to Instagram goes out from a browser from here on, unless
-    // this run was told not to — see `headless/`.
-    if !snob_engine::platform::system::env::flag("SNOB_NO_BROWSER") {
-        let start = if snob_engine::platform::system::env::flag("SNOB_NO_OWNER") {
-            None
-        } else {
-            Some(owner_args(&cli)?)
-        };
-        snob_engine::browser::owner::install(&paths, start);
-    }
-    snob_engine::browser::owner::attended(somebody_waits(&cli));
-    // A copy for the command, which consumes its store; the write-back needs
-    // the same store, on the same keyring service, once it is done.
-    let for_the_command = store.clone();
-    let outcome = boxed(|| dispatch(cli, for_the_command, &paths, sandboxed)).await;
+    snob_cli::front::set_engine(engine.clone());
+    let env = std::env::var("SNOB_ACCOUNT").ok();
+    snob_cli::front::set_caller(
+        snob_engine::api::Who::given(cli.account.as_deref().or(env.as_deref())),
+        by(&cli.command),
+    );
+    let outcome = if jobs {
+        boxed(|| snob_cli::jobs::dispatch::dispatch(&cli, engine.secrets(), engine.paths())).await
+    } else {
+        let store = engine.secrets().clone();
+        boxed(|| dispatch(cli, store, engine.paths(), sandboxed)).await
+    };
     // Whatever the command came to: the browser kept the session current
     // while it ran, and the stored copy learns what it kept.
-    boxed(|| snob_engine::browser::owner::finish(&store, &paths)).await;
+    boxed(|| engine.close()).await;
     outcome
 }
 
+/// What settling the single-account layout set aside, said once.
+fn say_settled(settled: snob_engine::runtime::layout::Settled) {
+    if let Some(parked) = settled.parked {
+        snob_cli::ui::warn(&format!(
+            "a database from before several accounts could be signed in was set aside \
+             at {}, because its account already had one; nothing reads it now",
+            parked.display()
+        ));
+    }
+    if let Some(why) = settled.unreadable {
+        snob_cli::ui::warn(&format!(
+            "the session stored before several accounts could be signed in does not \
+             read ({why}), so it was set aside and nobody is signed in; log in again \
+             with \"snob login\". It may still be active on Instagram."
+        ));
+    }
+}
+
+/// Who is on the other side of this run: an agent when the run carries a yes
+/// given through `snob mcp` (`--confirmed-via`), else a person.
+fn by(command: &Command) -> snob_engine::api::By {
+    let agent = match command {
+        Command::Followers(args)
+        | Command::Following(args)
+        | Command::Unfollowers(args)
+        | Command::Fans(args)
+        | Command::Friends(args) => &args.agent,
+        Command::Scan(args) => &args.agent,
+        Command::Likers(args) => &args.agent,
+        Command::Follow(args) | Command::Unfollow(args) => &args.agent,
+        Command::Like(args) | Command::Unlike(args) => &args.agent,
+        _ => return snob_engine::api::By::Person,
+    };
+    if agent.confirmed_via.is_some() {
+        snob_engine::api::By::Agent
+    } else {
+        snob_engine::api::By::Person
+    }
+}
+
 /// Whether somebody is waiting on this command, for the pace its browsers
-/// run at (`owner::attended`): a command typed in a terminal, and not the
+/// run at (`EngineConfig::attended`): a command typed in a terminal, and not the
 /// scheduled monitor, which runs for days and is waited on by nobody.
 fn somebody_waits(cli: &Cli) -> bool {
     use std::io::IsTerminal;
@@ -713,15 +762,6 @@ async fn dispatch(
         #[cfg(feature = "mcp")]
         Command::Mcp(_) => Ok(ExitCode::Ok),
     }
-}
-
-/// What the owner of the browsers is started with: the global flags that decide
-/// where its files are, so that it lands on the same ones, and the hidden
-/// command.
-fn owner_args(cli: &Cli) -> anyhow::Result<Vec<std::ffi::OsString>> {
-    let mut args = detached_globals(cli)?;
-    args.push(snob_engine::browser::owner::COMMAND.into());
-    Ok(args)
 }
 
 /// The global flags a process started detached is given ahead of its hidden
