@@ -178,15 +178,15 @@ pub const UNTIL_PAGES: u32 = 3;
 
 /// How many pages a grid read reads when the reader said `pages`, or did
 /// not: one, or [`UNTIL_PAGES`] for a read asked to stop at posts already
-/// had (`until`); never more than [`MOST_PAGES`]. The one rule every front's
-/// read follows.
+/// had (`until`); never fewer than one, as the first page is always read,
+/// nor more than [`MOST_PAGES`]. The one rule every front's read follows.
 pub fn pages_to_read(pages: Option<u32>, until: &[MediaPk]) -> u32 {
     let pages = match pages {
         Some(pages) => pages,
         None if until.is_empty() => 1,
         None => UNTIL_PAGES,
     };
-    pages.min(MOST_PAGES)
+    pages.clamp(1, MOST_PAGES)
 }
 
 /// How a grid's read went: what it cost, and whether it reached a post the
@@ -481,6 +481,7 @@ mod tests {
         assert_eq!(pages_to_read(Some(2), &until), 2);
         assert_eq!(pages_to_read(Some(5), &[]), 5);
         assert_eq!(pages_to_read(Some(MOST_PAGES + 1), &[]), MOST_PAGES);
+        assert_eq!(pages_to_read(Some(0), &until), 1);
     }
 
     #[test]

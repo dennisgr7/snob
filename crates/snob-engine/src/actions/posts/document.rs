@@ -215,7 +215,10 @@ mod tests {
     }
 
     /// The grid's document as the command line and the MCP server built it
-    /// by hand before it was typed (`grid_json` in each).
+    /// by hand before it was typed (`grid_json` in each). Its rows come from
+    /// the same `post_json` the builder uses, so this pins the envelope (its
+    /// keys, `until`, `tab`, `more`); the rows rest on `populated_grid()`, its
+    /// snapshot and the command line's.
     fn by_hand(grid: &Grid, read: GridRead, asked_until: bool) -> Value {
         let until = asked_until.then(|| {
             json!({

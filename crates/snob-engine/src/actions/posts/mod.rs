@@ -77,8 +77,8 @@ const SITE: &str = "https://www.instagram.com";
 /// the comments `replies_of` names.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PostQuery {
-    /// Pages of comments, the first included, which is read whatever this
-    /// says.
+    /// Pages of comments, the first included: from 1 to
+    /// [`MOST_COMMENT_PAGES`].
     pub comments: u32,
     pub replies: usize,
     pub replies_of: Vec<CommentPk>,
@@ -96,18 +96,25 @@ impl Default for PostQuery {
 
 impl PostQuery {
     /// The query with each comment of `replies_of` once, in the order first
-    /// named, or the refusal of one that asks for more than a read takes:
-    /// [`MOST_COMMENT_PAGES`] pages of comments, [`MOST_THREADS`] threads,
-    /// `replies` and `replies_of` together. **A comment named twice is one
-    /// thread**, as [`read_threads`] reads it once. Nothing is sent before.
+    /// named, or the refusal of one that asks for less or more than a read
+    /// takes: from one page of comments to [`MOST_COMMENT_PAGES`], and
+    /// [`MOST_THREADS`] threads, `replies` and `replies_of` together. **A
+    /// comment named twice is one thread**, as [`read_threads`] reads it
+    /// once. Nothing is sent before.
+    ///
+    /// `replies: 0` and an empty `replies_of` are what "not asked" is here, so
+    /// a front that refuses them as said aloud refuses them itself.
     pub fn checked(mut self) -> Result<Self> {
-        let mut once: Vec<CommentPk> = Vec::with_capacity(self.replies_of.len());
-        for comment in self.replies_of {
-            if !once.contains(&comment) {
-                once.push(comment);
-            }
+        let mut seen = std::collections::HashSet::with_capacity(self.replies_of.len());
+        self.replies_of.retain(|comment| seen.insert(*comment));
+        if self.comments == 0 {
+            return Err(ExitError::new(
+                ExitCode::Error,
+                "0 pages of comments were asked for, and a read of a post reads 1 at least; \
+                 nothing was sent",
+            )
+            .into());
         }
-        self.replies_of = once;
         if self.comments > MOST_COMMENT_PAGES {
             return Err(ExitError::new(
                 ExitCode::Error,
@@ -1257,6 +1264,15 @@ mod tests {
         assert_eq!(
             pages.checked().unwrap_err().to_string(),
             "21 pages of comments were asked for, and one read of a post reads 20 at most; \
+             nothing was sent"
+        );
+        let none = PostQuery {
+            comments: 0,
+            ..PostQuery::default()
+        };
+        assert_eq!(
+            none.checked().unwrap_err().to_string(),
+            "0 pages of comments were asked for, and a read of a post reads 1 at least; \
              nothing was sent"
         );
         let most = PostQuery {
