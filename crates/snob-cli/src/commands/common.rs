@@ -230,20 +230,11 @@ pub fn refuse_json_to_stdout(output: Option<&std::path::Path>) -> Result<()> {
 }
 
 /// The account a read names, or with no name the viewer's own, like the list
-/// commands.
+/// commands: the engine's rule (`actions::whose::Whose::of`).
 pub async fn target_or_own(app: &App, target: Option<&str>) -> Result<String> {
-    if let Some(target) = target {
-        return Ok(target.to_string());
-    }
-    if let Some(name) = &app.viewer().username {
-        return Ok(name.clone());
-    }
-    let refused =
-        || anyhow::anyhow!("this session does not know its own username; name an account");
-    if !app.client().has_page() {
-        return Err(refused());
-    }
-    app.client().whoami().await?.username.ok_or_else(refused)
+    Ok(snob_engine::actions::whose::Whose::of(app, target)
+        .await?
+        .typed)
 }
 
 /// Refuses a command outright while the account is in cooldown.

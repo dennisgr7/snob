@@ -1,11 +1,14 @@
-//! `snob profile`: an account the way its page shows it, read by the engine
-//! (`snob_engine::actions::profile`, which says what it costs), printed here.
+//! `snob profile`: an account the way its page shows it, read by the engine's
+//! use case (`api::content::Profile`; `snob_engine::actions::profile` says
+//! what it costs), printed here, or the card a terminal browses.
 
 use anyhow::Result;
 use snob_engine::actions::lists::target;
 pub use snob_engine::actions::profile::{
     Mutual, MutualPolicy, Profile, Reads, Relation, Visibility, fetch, read,
 };
+use snob_engine::actions::whose::Whose;
+use snob_engine::api::{Call, Document, Failure, WhenHeld};
 use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::exit::ExitCode;
 use snob_engine::runtime::paths::AccountPaths;
@@ -34,44 +37,46 @@ pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) ->
     output::check_destination(format, args.output.as_deref())?;
 
     let browses = args.browses(crate::ui::a_human_would_watch_the_listing_scroll_by());
-
-    // A bar only for the browser, whose clicks can start real walks.
-    let app = common::reader(&store, paths, args.interactive, browses)?;
-    let typed = common::target_or_own(&app, args.target.as_deref()).await?;
-
-    let before = app.client().pacer().spent();
-    let policy = if browses {
-        // The browser pays for the mutual walk at the click that asks for it.
-        MutualPolicy::Defer
-    } else {
-        MutualPolicy::WalkNow
-    };
-    let known = target::known_pk_of(&app, args.target.as_deref(), &typed)?;
-    let profile = read(&app, &typed, Reads::all(policy), known).await?;
-
-    if app.cancel().is_canceled() {
-        return Ok(ExitCode::Interrupted);
+    if args.interactive {
+        crate::ui::people::check_drawable()?;
     }
 
     // The card instead of the document — the default at a terminal, the
     // decision made above.
     if browses {
-        // A pacer wait during the fetch may have drawn a bar; the card must not
-        // share the screen with it.
-        app.progress().finish();
-        return browse(app, profile, args.target, before, &store, paths).await;
+        return card(args, store, paths).await;
     }
-    let spent = app.client().pacer().spent().saturating_sub(before);
+
+    // No bar: a bar is the browser's, whose clicks can start real walks.
+    let call = Call {
+        who: crate::front::who(),
+        front: crate::front::front(false),
+        yes: None,
+        by: crate::front::by(),
+    };
+    let read = crate::front::engine()
+        .run::<snob_engine::api::content::Profile>(
+            call,
+            snob_engine::api::content::profile::Request {
+                target: args.target.clone(),
+                mutual: MutualPolicy::WalkNow,
+                stories: true,
+                known: None,
+            },
+        )
+        .await
+        .map_err(Failure::into_error)?;
+    let profile = &read.profile;
 
     let presentation = Presentation::detect(args.output.as_deref());
     let hints = format == Format::Table && presentation.interactive;
-    let rendered = render(&profile, format, args.target.is_some(), hints)?;
+    let rendered = render(profile, format, args.target.is_some(), hints)?;
     output::write_rendered(&Rendered::Text(rendered), args.output.as_deref())?;
 
     let mut line = format!(
         "profile of @{} - {}",
         profile.username,
-        report::requests(spent)
+        report::requests(read.requests)
     );
     if let Some(mutual) = &profile.mutual
         && !mutual.complete
@@ -86,6 +91,35 @@ pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) ->
     ui::info(&line);
 
     Ok(ExitCode::Ok)
+}
+
+/// The card: a view, which keeps its account open for the reads its clicks
+/// start, so it opens it itself, refused in a cooldown before anything is
+/// opened, as the use case is.
+async fn card(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+    // A bar for the browser, whose clicks can start real walks.
+    let app = crate::front::engine()
+        .account(&crate::front::who())
+        .and_then(|account| account.begin(crate::front::front(true), WhenHeld::Refuse))
+        .map_err(Failure::into_error)?;
+    let app = Box::new(app);
+    let whose = Whose::of(&app, args.target.as_deref()).await?;
+    let before = app.client().pacer().spent();
+    // The browser pays for the mutual walk at the click that asks for it.
+    let profile = read(
+        &app,
+        &whose.typed,
+        Reads::all(MutualPolicy::Defer),
+        whose.known,
+    )
+    .await?;
+    if app.cancel().is_canceled() {
+        return Ok(ExitCode::Interrupted);
+    }
+    // A pacer wait during the fetch may have drawn a bar; the card must not
+    // share the screen with it.
+    app.progress().finish();
+    browse(app, profile, args.target, before, &store, paths).await
 }
 
 /// The card, as the account the command runs as and then as each account the
@@ -163,72 +197,15 @@ fn shown(profile: &Profile, viewer: snob_core::Pk) -> Option<String> {
 
 fn render(profile: &Profile, format: Format, explicit_target: bool, hints: bool) -> Result<String> {
     Ok(match format {
+        // The engine's document (`snob_core::doc::profile`), as an agent is
+        // handed it.
         Format::Json => {
-            let mut s = serde_json::to_string_pretty(&as_json(profile))?;
+            let mut s = serde_json::to_string_pretty(&profile.to_json())?;
             s.push('\n');
             s
         }
         Format::Md => as_markdown(profile),
         _ => as_text(profile, explicit_target, hints),
-    })
-}
-
-/// Every value here is a stable token, never a human-facing string: rewording
-/// a message must not be able to break this contract.
-fn as_json(profile: &Profile) -> serde_json::Value {
-    let visible = |v: &Visibility<serde_json::Value>| match v {
-        Visibility::Shown(value) => value.clone(),
-        Visibility::Hidden => serde_json::Value::Null,
-    };
-    let highlights = match &profile.highlights {
-        Visibility::Shown(list) => Visibility::Shown(serde_json::json!(
-            list.iter()
-                .enumerate()
-                .map(|(index, h)| serde_json::json!({
-                    "number": index + 1,
-                    "id": h.id,
-                    "title": h.title,
-                    "items": h.declared_items,
-                    "updated_at": h.updated_at,
-                }))
-                .collect::<Vec<_>>()
-        )),
-        Visibility::Hidden => Visibility::Hidden,
-    };
-    let stories_up = match profile.stories_up() {
-        Some(Visibility::Shown(n)) => Visibility::Shown(serde_json::json!(n)),
-        Some(Visibility::Hidden) | None => Visibility::Hidden,
-    };
-    serde_json::json!({
-        "username": profile.username,
-        "full_name": profile.full_name,
-        "biography": profile.biography,
-        "external_url": profile.external_url,
-        "private": profile.is_private,
-        "verified": profile.is_verified,
-        "category": profile.category,
-        "counts": {
-            "followers": profile.followers,
-            "following": profile.following,
-            "posts": profile.posts,
-        },
-        "relation": profile.relation.map(|r| serde_json::json!({
-            "you_follow": r.you_follow,
-            "follows_you": r.follows_you,
-            "you_requested": r.you_requested,
-            "they_requested": r.they_requested,
-        })),
-        "followed_by": profile.mutual.as_ref().map(|m| serde_json::json!({
-            "count": m.count,
-            "accounts": m.people,
-            "complete": m.complete,
-        })),
-        // `null` for a part the account keeps from non-followers, which is
-        // not the same as an empty list or a zero.
-        "highlights": visible(&highlights),
-        "stories_up": visible(&stories_up),
-        "hidden": !matches!(profile.highlights, Visibility::Shown(_)),
-        "read_at": profile.read_at,
     })
 }
 
@@ -709,7 +686,7 @@ mod tests {
         assert!(text.contains("not visible"), "{text}");
         assert!(!text.contains("Stories up"), "{text}");
 
-        let json = as_json(&profile);
+        let json = profile.to_json();
         assert!(json["highlights"].is_null());
         assert!(json["stories_up"].is_null());
         assert_eq!(json["hidden"], true);
@@ -743,7 +720,7 @@ mod tests {
 
     #[test]
     fn the_json_carries_stable_tokens() {
-        let json = as_json(&sample());
+        let json = sample().to_json();
         assert_eq!(json["counts"]["followers"], 244);
         assert_eq!(json["relation"]["follows_you"], true);
         assert_eq!(json["followed_by"]["count"], 33);
@@ -808,8 +785,10 @@ mod tests {
         assert!(wide.ends_with('…'));
     }
 
+    /// `--format json` prints the contract document byte for byte, as
+    /// `snob_core::doc::profile` pins it.
     #[test]
-    fn a_populated_profile_serializes_to_the_contract_shape() {
+    fn the_json_is_the_profile_document() {
         let mut profile = sample();
         profile.external_url = Some("https://example.test/me".into());
         profile.category = Some("Photographer".into());
@@ -843,6 +822,14 @@ mod tests {
             thumb: Some("https://cdn.example/story-thumb.jpg".into()),
             best: None,
         }]));
-        insta::assert_snapshot!(serde_json::to_string_pretty(&as_json(&profile)).unwrap());
+        let printed = render(&profile, Format::Json, true, false).unwrap();
+        let pinned = snob_core::doc::profile::populated();
+        assert_eq!(
+            printed,
+            format!(
+                "{}\n",
+                serde_json::to_string_pretty(&pinned.to_json()).unwrap()
+            )
+        );
     }
 }

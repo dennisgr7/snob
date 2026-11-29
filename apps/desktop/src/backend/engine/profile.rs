@@ -222,19 +222,29 @@ impl ProfileBackend for Engine {
 
     fn profile(&self, who: Named, viewer: Pk) -> Answer<Result<Profile, Unread>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let engine = self.engine().clone();
         let addresses = Arc::clone(&self.addresses);
         self.runtime.run(move || async move {
-            use snob_engine::actions::profile::{self, MutualPolicy, Reads, Visibility};
-            let (viewer, app) = opened_as(&paths, &secrets, viewer, None, None)?;
+            use snob_engine::actions::profile::{MutualPolicy, Visibility};
+            use snob_engine::api::{self, Call, Who};
+            let viewer = acting_as(&paths, viewer).ok_or(Unread::NoSession)?;
             let username = who.username.clone().ok_or(Unread::Nobody)?;
-            // `snob profile`'s own read, less the stories.
-            let reads = Reads {
+            // `snob profile`'s own read, less the stories, of the account
+            // whose pk the page already holds.
+            let request = api::content::profile::Request {
+                target: Some(username),
                 mutual: MutualPolicy::Defer,
                 stories: false,
+                known: Some(who.pk),
             };
-            let read = profile::read(&app, &username, reads, Some(who.pk))
+            let read = engine
+                .run::<api::content::Profile>(Call::quiet(Who::Pk(viewer)), request)
                 .await
-                .map_err(|e| unread(&paths, viewer, &e))?;
+                .map_err(|failure| unread(&paths, viewer, failure.error()))?
+                .profile;
+            // The pictures the page draws come from the CDN through the
+            // account's tab, as every picture of a view does.
+            let (_, app) = opened_as(&paths, &secrets, viewer, None, None)?;
             // The default avatar is no picture to fetch large, as `snob pfp`
             // says of it.
             if !read.pfp_anonymous {
