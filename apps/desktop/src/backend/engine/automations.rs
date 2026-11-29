@@ -74,13 +74,14 @@ impl AutomationsBackend for EngineBackend {
         })
     }
 
-    /// `watch start`'s and `snob_automation_run`'s use case: one that cannot
-    /// run, or that this app has no `snob` to start, is refused in its words
-    /// and nothing is started.
+    /// `watch start`'s and `snob_automation_run`'s use case, as the account
+    /// in use here, the one every view acts as: one that cannot run, or
+    /// that this app has no `snob` to start, is refused in its words and
+    /// nothing is started.
     fn run_automation(&self, id: String) -> Answer<Result<(), String>> {
-        let engine = self.engine.clone();
+        let (engine, paths) = (self.engine.clone(), self.paths.clone());
         self.runtime.run(move || async move {
-            let call = Call::quiet(Who::Active);
+            let call = Call::quiet(super::in_use(&paths).map_or(Who::Active, Who::Pk));
             let request = api::automations::start::Request {
                 id,
                 flags: Vec::new(),
