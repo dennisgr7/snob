@@ -28,8 +28,9 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
   Run by hand, nextest takes `-E 'not binary(browser_pipe)'`. The app's harness hides its
   windows on Windows and runs under `xvfb-run` on Linux.
 - It works from anywhere in the repository except below `apps/desktop` and in `fuzz/`.
-- Not yet run end to end: `cargo xtask docker` after the last changes to `tools/ci/`
-  (two nextest halves, volume ownership, the seccomp profile).
+- On Windows what a flow runs keeps its temporary files under `target/tmp/xtask`, so a
+  test killed half-way leaves its sandbox where `cargo clean` removes it, never on the
+  system's drive. A bare `cargo nextest` still uses the system's temporary directory.
 
 ## The guards
 

@@ -4,6 +4,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::time::{Duration, SystemTime};
 
 /// Where a command runs: the repository's workspace or the app's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,10 +134,12 @@ pub fn run_all(root: &Path, steps: &[Step], print: bool) -> ExitCode {
     if print {
         return ExitCode::SUCCESS;
     }
+    let scratch = scratch_of(root);
     let total = steps.len();
     for (at, step) in steps.iter().enumerate() {
         println!("\n[{}/{total}] {}", at + 1, step.shown());
-        let code = match command_of(root, step).and_then(|mut command| {
+        let made = command_of(root, step, scratch.as_deref());
+        let code = match made.and_then(|mut command| {
             command
                 .status()
                 .map_err(|e| format!("cannot start `{}`: {e}", step.shown()))
@@ -165,7 +168,45 @@ pub fn run_all(root: &Path, steps: &[Step], print: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn command_of(root: &Path, step: &Step) -> Result<Command, String> {
+/// How long what a flow left in its scratch directory is kept.
+const SCRATCH_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Where what a flow runs keeps its temporary files **on Windows**: under
+/// the workspace's `target`, made here and emptied of what is older than
+/// [`SCRATCH_KEPT`]. A test killed half-way leaves its sandbox behind, a
+/// browser's profile included; there `cargo clean` removes it, and it never
+/// lands on the system's drive. Elsewhere `None`: a Unix socket's path has
+/// a short limit, which a sandbox under a deep `target` would pass, and the
+/// system empties `/tmp` itself.
+fn scratch_of(root: &Path) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let dir = root.join("target").join("tmp").join("xtask");
+    std::fs::create_dir_all(&dir).ok()?;
+    let now = SystemTime::now();
+    for entry in std::fs::read_dir(&dir).ok()?.flatten() {
+        let modified = entry.metadata().and_then(|meta| meta.modified()).ok();
+        if modified.is_some_and(|modified| left_long_ago(modified, now)) {
+            let path = entry.path();
+            // Best effort: what another run still holds stays.
+            let _ = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+        }
+    }
+    Some(dir)
+}
+
+/// Whether something last written at `modified` is no run's any more.
+fn left_long_ago(modified: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(modified)
+        .is_ok_and(|age| age > SCRATCH_KEPT)
+}
+
+fn command_of(root: &Path, step: &Step, scratch: Option<&Path>) -> Result<Command, String> {
     let program = match step.program {
         Program::Cargo => {
             env::var_os("CARGO").map_or_else(|| PathBuf::from("cargo"), PathBuf::from)
@@ -185,6 +226,10 @@ fn command_of(root: &Path, step: &Step) -> Result<Command, String> {
         Dir::Desktop => root.join("apps").join("desktop"),
     });
     command.args(&step.args);
+    if let Some(scratch) = scratch {
+        // Both names Windows reads for its temporary directory.
+        command.env("TMP", scratch).env("TEMP", scratch);
+    }
     for name in &step.unset {
         command.env_remove(name);
     }
@@ -280,6 +325,32 @@ mod tests {
             "{}",
             bash.display()
         );
+    }
+
+    #[test]
+    fn a_command_keeps_its_temporary_files_where_the_flow_says() {
+        let step = Step::cargo(Dir::Root, &["nextest", "run"]);
+        let scratch = Path::new("somewhere").join("target").join("tmp");
+        let command = command_of(Path::new("."), &step, Some(&scratch)).unwrap();
+        let set: Vec<_> = command
+            .get_envs()
+            .filter(|(name, _)| *name == "TMP" || *name == "TEMP")
+            .map(|(_, value)| value.map(Path::new))
+            .collect();
+        assert_eq!(set, [Some(scratch.as_path()), Some(scratch.as_path())]);
+
+        let command = command_of(Path::new("."), &step, None).unwrap();
+        assert!(command.get_envs().all(|(name, _)| name != "TMP"));
+    }
+
+    #[test]
+    fn only_what_a_day_old_run_left_is_swept() {
+        let now = SystemTime::now();
+        assert!(!left_long_ago(now, now));
+        assert!(!left_long_ago(now - Duration::from_secs(60 * 60), now));
+        assert!(left_long_ago(now - Duration::from_secs(25 * 60 * 60), now));
+        // A clock set back: not old.
+        assert!(!left_long_ago(now + Duration::from_secs(60), now));
     }
 
     #[test]

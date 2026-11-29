@@ -28,6 +28,10 @@ repository, apps/desktop included (an alias of its own), but two: those
 below apps/desktop, where that alias's relative path misses, and fuzz/, a
 workspace of its own where cargo finds no xtask.
 
+On Windows what a flow runs keeps its temporary files under target/tmp/xtask,
+not in the system's: a test killed half-way leaves its sandbox there, where
+the next flow removes it once a day old and `cargo clean` at once.
+
 No flow puts a window on this desktop. snob-engine's browser_pipe tests
 open the login window, which is never headless, so every flow leaves them
 out unless given --open-browser-window, and then a real browser window
