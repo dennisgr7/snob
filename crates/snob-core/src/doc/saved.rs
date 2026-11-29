@@ -1,7 +1,309 @@
-//! What a download kept, and what it could not.
+//! What a download kept, and what it could not: the document of `snob post
+//! -d --json`, `snob stories -d --json` and `snob highlights <name> <number>
+//! -d --json`, and of an agent's downloads.
+//!
+//! **The document is kept whatever became of the files**: one that failed
+//! makes the outcome an error (`not_all_saved`), and the document still says
+//! what was saved, what failed and why, and what was left for a next run.
 
-use super::Sample;
+use serde::Serialize;
 
-pub fn samples() -> Vec<Sample> {
-    Vec::new()
+use super::error::Reason;
+use super::media::HighlightRef;
+use super::{Carry, Document, json};
+use crate::watch::RunOutcome;
+
+/// A download told as one document: what it is of, then what became of
+/// each file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Saved {
+    #[serde(flatten)]
+    pub about: About,
+    #[serde(flatten)]
+    pub report: Report,
+}
+
+/// What a download is of, beside its report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum About {
+    /// A post's items: `{post: {..}}`.
+    Post { post: PostRef },
+    /// An account's stories: `{username}`.
+    Stories { username: String },
+    /// One highlight's items: `{username, highlight: {number, id, title}}`.
+    Highlight {
+        username: String,
+        highlight: HighlightRef,
+    },
+}
+
+/// What tells a post from every other.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PostRef {
+    pub pk: String,
+    pub code: String,
+    pub url: String,
+    pub owner: String,
+    pub kind: String,
+    pub taken_at: i64,
+}
+
+/// What became of each file of a download, in the order they were asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Report {
+    /// Where the files are, absolute.
+    pub directory: String,
+    pub saved: Vec<SavedFile>,
+    pub failed: Vec<FailedFile>,
+    /// Not started because a bound was reached: asking again saves them,
+    /// since those already there are not fetched twice.
+    pub left: Vec<LeftFile>,
+    /// What this run fetched.
+    pub bytes: u64,
+}
+
+/// A file there now, by its item's number in the listing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedFile {
+    pub item: usize,
+    pub pk: Option<String>,
+    pub kind: Option<String>,
+    /// Its name in [`Report::directory`].
+    pub file: Option<String>,
+    pub bytes: u64,
+    /// An earlier run had saved it, and nothing was fetched.
+    pub already: bool,
+    // contract: absent on a story or a highlight's item that is no video
+    // tried at its best; present on every item of a post. Then `null` when
+    // it was saved as asked, and the sentence when a video was saved as the
+    // app's smaller file instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<Option<String>>,
+}
+
+/// A file that could not be fetched, and why, in words that name no address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FailedFile {
+    pub item: usize,
+    pub why: String,
+}
+
+/// A file not started, and the bound that stopped it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LeftFile {
+    pub item: usize,
+    pub why: Past,
+}
+
+/// Which bound of a download was reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Past {
+    /// What it may fetch.
+    Bytes,
+    /// How long it may take.
+    Time,
+}
+
+impl Saved {
+    /// The sentence a download with a file that failed ends in: how many of
+    /// how many. `None` when nothing failed.
+    pub fn not_all_saved(&self) -> Option<String> {
+        let failed = self.report.failed.len();
+        if failed == 0 {
+            return None;
+        }
+        let total = self.report.saved.len() + failed + self.report.left.len();
+        Some(format!("{failed} of {total} files could not be downloaded"))
+    }
+}
+
+impl Document for Saved {
+    const NAME: &'static str = "saved";
+    const CARRY: Carry = Carry::Partial;
+    fn outcome(&self) -> RunOutcome {
+        if self.report.failed.is_empty() {
+            RunOutcome::Ok
+        } else {
+            RunOutcome::Error
+        }
+    }
+    fn reason(&self) -> Option<Reason> {
+        (!self.report.failed.is_empty()).then_some(Reason::NotAllSaved)
+    }
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+/// Two stories asked for: one saved now as its best tracks, one that failed,
+/// and a third left at the bound of bytes.
+#[cfg(any(test, feature = "samples"))]
+pub fn stories() -> Saved {
+    Saved {
+        about: About::Stories {
+            username: "someone".into(),
+        },
+        report: Report {
+            directory: "/home/me/downloads".into(),
+            saved: vec![SavedFile {
+                item: 1,
+                pk: Some("302".into()),
+                kind: Some("video".into()),
+                file: Some("someone-story-302.mp4".into()),
+                bytes: 2_048,
+                already: false,
+                note: Some(None),
+            }],
+            failed: vec![FailedFile {
+                item: 2,
+                why: "the CDN answered 404".into(),
+            }],
+            left: vec![LeftFile {
+                item: 3,
+                why: Past::Bytes,
+            }],
+            bytes: 2_048,
+        },
+    }
+}
+
+/// A post's two items, one saved by an earlier run and one saved as the
+/// app's smaller file.
+#[cfg(any(test, feature = "samples"))]
+pub fn post() -> Saved {
+    let file = |item: usize, already: bool, note: Option<&str>| SavedFile {
+        item,
+        pk: Some(format!("50{item}")),
+        kind: Some(if note.is_some() { "video" } else { "photo" }.into()),
+        file: Some(format!("someone-ABC123-{item}.jpg")),
+        bytes: 1_024,
+        already,
+        note: Some(note.map(ToString::to_string)),
+    };
+    Saved {
+        about: About::Post {
+            post: PostRef {
+                pk: "3000000000000000001".into(),
+                code: "ABC123".into(),
+                url: "https://www.instagram.com/p/ABC123/".into(),
+                owner: "someone".into(),
+                kind: "carousel".into(),
+                taken_at: 1_773_576_000,
+            },
+        },
+        report: Report {
+            directory: "/home/me/downloads".into(),
+            saved: vec![
+                file(1, true, None),
+                file(2, false, Some("saved as the app's smaller file")),
+            ],
+            failed: Vec::new(),
+            left: Vec::new(),
+            bytes: 1_024,
+        },
+    }
+}
+
+/// One highlight's item saved.
+#[cfg(any(test, feature = "samples"))]
+pub fn highlight() -> Saved {
+    Saved {
+        about: About::Highlight {
+            username: "someone".into(),
+            highlight: HighlightRef {
+                number: 1,
+                id: "highlight:1".into(),
+                title: "trip".into(),
+            },
+        },
+        report: Report {
+            directory: "/home/me/downloads".into(),
+            saved: vec![SavedFile {
+                item: 1,
+                pk: Some("401".into()),
+                kind: Some("photo".into()),
+                file: Some("someone-highlight-401.jpg".into()),
+                bytes: 512,
+                already: false,
+                note: None,
+            }],
+            failed: Vec::new(),
+            left: vec![LeftFile {
+                item: 2,
+                why: Past::Time,
+            }],
+            bytes: 512,
+        },
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<super::Sample> {
+    vec![
+        (Saved::NAME, json(&stories())),
+        ("saved_post", json(&post())),
+        ("saved_highlight", json(&highlight())),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_of_stories_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            Saved::NAME,
+            serde_json::to_string_pretty(&stories().to_json()).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_download_of_a_post_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            "saved_post",
+            serde_json::to_string_pretty(&post().to_json()).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_download_of_a_highlight_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            "saved_highlight",
+            serde_json::to_string_pretty(&highlight().to_json()).unwrap()
+        );
+    }
+
+    /// A file that failed makes the download an error the document is kept
+    /// in, with its own reason; a file left at a bound does not.
+    #[test]
+    fn a_failed_file_is_not_all_saved_and_a_left_one_is_not_a_failure() {
+        let failed = stories();
+        assert_eq!(failed.outcome(), RunOutcome::Error);
+        assert_eq!(failed.reason(), Some(Reason::NotAllSaved));
+        assert_eq!(<Saved as Document>::CARRY, Carry::Partial);
+        assert_eq!(
+            failed.not_all_saved().as_deref(),
+            Some("1 of 3 files could not be downloaded")
+        );
+
+        let left = highlight();
+        assert_eq!(left.outcome(), RunOutcome::Ok);
+        assert_eq!(left.reason(), None);
+        assert_eq!(left.not_all_saved(), None);
+    }
+
+    /// A row's `note` is there only where a video was tried at its best or
+    /// the file is a post's, and is `null` when it was saved as asked.
+    #[test]
+    fn a_note_is_absent_null_or_the_sentence() {
+        let json = post().to_json();
+        assert_eq!(json["saved"][0]["note"], serde_json::Value::Null);
+        assert!(json["saved"][0].as_object().unwrap().contains_key("note"));
+        assert_eq!(json["saved"][1]["note"], "saved as the app's smaller file");
+        let json = highlight().to_json();
+        assert!(!json["saved"][0].as_object().unwrap().contains_key("note"));
+    }
 }

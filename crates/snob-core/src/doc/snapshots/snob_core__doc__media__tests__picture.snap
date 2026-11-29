@@ -1,0 +1,16 @@
+---
+source: crates/snob-core/src/doc/media.rs
+expression: "serde_json::to_string_pretty(&picture().to_json()).unwrap()"
+---
+{
+  "bytes": 123456,
+  "full_size": true,
+  "height": 1080,
+  "saved": {
+    "already": false,
+    "directory": "/home/me/pictures",
+    "file": "someone-0123456789ab.jpg"
+  },
+  "username": "someone",
+  "width": 1080
+}

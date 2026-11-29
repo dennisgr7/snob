@@ -1,0 +1,32 @@
+---
+source: crates/snob-core/src/doc/saved.rs
+expression: "serde_json::to_string_pretty(&stories().to_json()).unwrap()"
+---
+{
+  "bytes": 2048,
+  "directory": "/home/me/downloads",
+  "failed": [
+    {
+      "item": 2,
+      "why": "the CDN answered 404"
+    }
+  ],
+  "left": [
+    {
+      "item": 3,
+      "why": "bytes"
+    }
+  ],
+  "saved": [
+    {
+      "already": false,
+      "bytes": 2048,
+      "file": "someone-story-302.mp4",
+      "item": 1,
+      "kind": "video",
+      "note": null,
+      "pk": "302"
+    }
+  ],
+  "username": "someone"
+}
