@@ -281,11 +281,34 @@ pub fn use_account(
     secrets: &SecretStore,
     paths: &AppPaths,
 ) -> anyhow::Result<UsedAccount> {
+    made_active_as(|registry| named(name, registry), secrets, paths)
+}
+
+/// Makes the account `pk` the active account, as [`use_account`] does by a
+/// name: an account resolved before is made active even if its name has
+/// since come to mean another.
+pub fn made_active(pk: Pk, secrets: &SecretStore, paths: &AppPaths) -> anyhow::Result<UsedAccount> {
+    made_active_as(
+        |registry| match registry.get(pk) {
+            Some(account) => Ok(account.into()),
+            None if registry.accounts.is_empty() => Err(Unresolved::NoAccount),
+            None => Err(Unresolved::Unknown(pk.to_string())),
+        },
+        secrets,
+        paths,
+    )
+}
+
+fn made_active_as(
+    pick: impl FnOnce(&Registry) -> Result<Viewer, Unresolved>,
+    secrets: &SecretStore,
+    paths: &AppPaths,
+) -> anyhow::Result<UsedAccount> {
     // Looked up under the registry's lock, so the account made active is one
     // the file still lists when it is written.
     let mut outcome = Err(Unresolved::NoAccount);
     Registry::update(paths, |registry| {
-        outcome = named(name, registry).map(|chosen| {
+        outcome = pick(registry).map(|chosen| {
             let previous = registry.active_account().map(Viewer::from);
             registry.active = Some(chosen.pk);
             (chosen, previous)
@@ -337,10 +360,7 @@ impl UsedAccount {
         let text = std::iter::once(self.said())
             .chain(self.without_a_session())
             .collect::<Vec<_>>()
-            .join(
-                "
-",
-            );
+            .join("\n");
         Used {
             active: reference(&self.chosen),
             previous: self.previous().map(reference),
@@ -648,6 +668,20 @@ mod tests {
 
         let listed_after = list_accounts(&secrets, &paths, None, None).unwrap();
         assert_eq!(listed_after.active, Some(B));
+
+        // By its pk, the account resolved before is the one made active,
+        // though its name has since come to mean another.
+        Registry::update(&paths, |reg| {
+            reg.upsert(A, "bob", Epoch::new(1_700_000_200));
+            reg.upsert(B, "carol", Epoch::new(1_700_000_300));
+        })
+        .unwrap();
+        let again = made_active(A, &secrets, &paths).unwrap();
+        assert_eq!(again.chosen.pk, A);
+        assert_eq!(again.previous.as_ref().map(|v| v.pk), Some(B));
+        let gone = made_active(Pk::new(99), &secrets, &paths).unwrap_err();
+        assert!(gone.to_string().contains("no account @99"), "{gone}");
+        assert_eq!(Registry::load(&paths).unwrap().active, Some(A));
 
         secrets.session_of(&paths.account(A)).delete().unwrap();
     }

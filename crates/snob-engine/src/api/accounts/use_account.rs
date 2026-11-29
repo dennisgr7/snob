@@ -44,7 +44,11 @@ impl UseCase for UseAccount {
         Who::Named(request.target.clone())
     }
 
-    fn ahead(_: &Before<'_>, request: &Request) -> Result<Ahead<Used>, Failure> {
+    /// Nobody signed in here is no session, before anybody is asked.
+    fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<Used>, Failure> {
+        before
+            .viewer()
+            .ok_or_else(crate::runtime::sentences::no_session)?;
         Ok(Ahead::Ask {
             question: Question {
                 text: format!(
@@ -59,10 +63,16 @@ impl UseCase for UseAccount {
         })
     }
 
-    fn run(cx: Cx, request: Request) -> Run<Used> {
+    /// The account made active is the one resolved, by its pk: the one the
+    /// yes is bound to, even if the name now means another.
+    fn run(cx: Cx, _: Request) -> Run<Used> {
         Box::pin(async move {
+            let pk = cx
+                .viewer()
+                .map(|viewer| viewer.pk)
+                .ok_or_else(crate::runtime::sentences::no_session)?;
             let engine = cx.engine();
-            let used = account::use_account(&request.target, engine.secrets(), engine.paths())?;
+            let used = account::made_active(pk, engine.secrets(), engine.paths())?;
             Ok(used.document())
         })
     }
@@ -96,7 +106,8 @@ mod tests {
 
     /// A person makes an account active with no question, whatever account
     /// the run was given; an agent needs a yes; a name that is no account's
-    /// is refused before anything; nobody signed in is no session.
+    /// is refused before anything; nobody signed in is no session, before
+    /// anybody is asked.
     #[tokio::test]
     async fn an_account_is_made_active_as_its_own_call() {
         let tmp = tempfile::tempdir().unwrap();
@@ -117,8 +128,10 @@ mod tests {
             engine.run::<UseAccount>(call, using(target)).await
         };
 
-        let nobody = run(Who::Active, By::Person, "alice").await.unwrap_err();
-        assert_eq!(nobody.kind(), ExitCode::NoSession);
+        for by in [By::Person, By::Agent] {
+            let nobody = run(Who::Active, by, "alice").await.unwrap_err();
+            assert_eq!(nobody.kind(), ExitCode::NoSession, "nobody is asked first");
+        }
 
         Registry::update(&paths, |registry| {
             registry.upsert(A, "alice", Epoch::new(1));
