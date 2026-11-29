@@ -186,11 +186,6 @@ pub fn refuse_incomplete(
         .into()
 }
 
-/// Said before `snob likers` asks: what it reads, and that it is a list of
-/// other people's accounts as a followers list is.
-pub const READING_A_POSTS_LIKERS: &str = "this reads the accounts that liked a post, which belong \
-     to other people, and Instagram shows about a hundred of them, the ones you know first";
-
 /// The walk is asleep on the day's accounts and will go on by itself.
 pub fn paused_for_the_day(wait: std::time::Duration) -> String {
     let minutes = wait.as_secs().div_ceil(60);

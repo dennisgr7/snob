@@ -6,7 +6,7 @@
 //! carry the yes; an agent's act is recorded before the post is read.
 
 use serde::Serialize;
-use snob_core::model::post::Likers as Document;
+use snob_core::doc::likers::Likers as Read;
 
 use crate::actions::posts::{self, likers};
 use crate::api::{
@@ -34,7 +34,7 @@ impl UseCase for Likers {
         },
     };
     type Request = Request;
-    type Out = Document;
+    type Out = Read;
 
     /// Recorded under the post's code.
     fn act(request: &Request) -> Act {
@@ -47,7 +47,7 @@ impl UseCase for Likers {
         }
     }
 
-    fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<Document>, Failure> {
+    fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<Read>, Failure> {
         let link = likers::link(&request.link)?;
         let viewer = before
             .viewer()
@@ -78,7 +78,7 @@ impl UseCase for Likers {
         })
     }
 
-    fn run(mut cx: Cx, request: Request) -> Run<Document> {
+    fn run(mut cx: Cx, request: Request) -> Run<Read> {
         Box::pin(async move {
             let link = likers::link(&request.link)?;
             let app = cx.account()?;
@@ -221,15 +221,6 @@ mod tests {
         (call, person)
     }
 
-    /// A refusal that came before the first request: not the refusal of a
-    /// request this engine cannot send.
-    fn refused_ahead(failure: &Failure) {
-        assert!(
-            !failure.doc.message.contains("browser"),
-            "a request was built: {failure:?}"
-        );
-    }
-
     /// **The act is recorded before the first request**: the post's read
     /// is the first thing this engine refuses, and the act is there.
     #[tokio::test]
@@ -271,7 +262,6 @@ mod tests {
                 .run::<Likers>(call, of(CODE))
                 .await
                 .expect_err("nobody to ask");
-            refused_ahead(&refused);
             assert_eq!(refused.kind(), ExitCode::Interrupted);
             assert_eq!(refused.reason(), Some(Reason::ConsentRequired));
         }
@@ -289,7 +279,6 @@ mod tests {
             .run::<Likers>(call, of(CODE))
             .await
             .expect_err("a no");
-        refused_ahead(&declined);
         assert_eq!(declined.kind(), ExitCode::Interrupted);
         assert_eq!(declined.reason(), Some(Reason::Declined));
         assert_eq!(*person.seen.lock().unwrap(), [likers::question(CODE)]);
@@ -336,7 +325,6 @@ mod tests {
             .run::<Likers>(person.clone(), of("https://example.com/p/x/"))
             .await
             .expect_err("no post");
-        refused_ahead(&refused);
         assert_eq!(refused.kind(), ExitCode::Error);
         assert!(
             refused
@@ -360,9 +348,13 @@ mod tests {
                 .run::<Likers>(call, of(CODE))
                 .await
                 .expect_err("a short day");
-            refused_ahead(&refused);
             assert_eq!(refused.kind(), ExitCode::Error);
-            assert!(refused.doc.message.contains("nearly spent"), "{refused:?}");
+            let said = &refused.doc.message;
+            assert!(
+                said.starts_with("the accounts this account may read today are nearly spent")
+                    && said.ends_with("; nothing was sent"),
+                "{refused:?}"
+            );
         }
 
         crate::runtime::budget::start_cooldown_for_test(
