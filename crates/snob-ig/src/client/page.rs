@@ -236,10 +236,20 @@ pub fn choose_plain_http(chosen: bool) -> Result<(), bool> {
 /// ([`choose_plain_http`]), else, in a process that opened none,
 /// `SNOB_NO_BROWSER` (set, neither empty nor `0`).
 pub(crate) fn plain_http_chosen() -> bool {
-    match PLAIN_HTTP.get() {
-        Some(chosen) => *chosen,
-        None => std::env::var_os("SNOB_NO_BROWSER")
-            .is_some_and(|value| !value.is_empty() && value != "0"),
+    chosen_over(PLAIN_HTTP.get().copied(), || {
+        std::env::var_os("SNOB_NO_BROWSER")
+    })
+}
+
+/// The engine's choice when it made one, else what the environment says;
+/// the environment is not read once the engine chose.
+fn chosen_over(
+    engine: Option<bool>,
+    environment: impl FnOnce() -> Option<std::ffi::OsString>,
+) -> bool {
+    match engine {
+        Some(chosen) => chosen,
+        None => environment().is_some_and(|value| !value.is_empty() && value != "0"),
     }
 }
 
@@ -372,5 +382,20 @@ mod tests {
         };
         assert_eq!(answer.status, 200);
         assert_eq!(browser.asks().len(), 1);
+    }
+
+    #[test]
+    fn the_engines_choice_of_plain_http_wins_over_the_environment() {
+        let set = || Some(std::ffi::OsString::from("1"));
+        let unread = || -> Option<std::ffi::OsString> { panic!("the environment was read") };
+        assert!(chosen_over(Some(true), unread));
+        assert!(!chosen_over(Some(false), unread));
+        assert!(
+            chosen_over(None, set),
+            "with no engine, SNOB_NO_BROWSER decides"
+        );
+        assert!(!chosen_over(None, || Some("0".into())));
+        assert!(!chosen_over(None, || Some("".into())));
+        assert!(!chosen_over(None, || None));
     }
 }

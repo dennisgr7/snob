@@ -5,8 +5,11 @@
 //! cooldown that starts nothing, a start refused for want of a helper, and
 //! one engine per process.
 //!
-//! **Each test is a process of its own** (nextest's way): outside a
-//! `testing` build, a second engine with another config is refused.
+//! **Each test is a process of its own** (nextest's way, which CI runs):
+//! the engine is opened once a process, its stop is the process's root and
+//! closing it cancels that root, so under `cargo test`, where the tests
+//! share one process, a second test's open is refused outside a `testing`
+//! build, and in one runs under a root an earlier test canceled.
 
 use std::sync::{Arc, Mutex};
 
@@ -100,6 +103,11 @@ async fn an_engine_opens_and_closes_without_a_terminal_or_a_handler() {
         !snob_ig::client::page::a_page_factory_is_set(),
         "no browser is set up for a host that sends without one"
     );
+    assert_eq!(
+        snob_ig::client::page::choose_plain_http(false),
+        Err(true),
+        "the open pinned the transport's choice, which nothing changes after it"
+    );
     // The root the engine runs under is the host's stop, not a handler's.
     let root = interrupt::root();
     assert!(!root.is_canceled() && !interrupt::interrupted());
@@ -163,11 +171,15 @@ async fn with_no_helper_a_job_is_refused_and_nothing_is_started() {
     assert_eq!(refused.reason(), Some(Reason::NoHelper));
     assert_eq!(refused.kind(), ExitCode::Error);
 
+    // The running binary is never started in a helper's place: without the
+    // open, `program` would be this test binary.
     assert!(exe::starts_nothing());
     assert!(!exe::has_snob());
     let program = exe::program().expect_err("the host is never started in a helper's place");
     assert!(program.to_string().contains("no_helper"), "{program}");
 
+    // What a job and an automation's run say today (this binary is not
+    // named `snob` either): nothing is made or started.
     assert!(matches!(
         scan::start(&me, &ScanJob { target: None }, "embedded host"),
         Err(NotStarted::NoSnob)
@@ -212,10 +224,11 @@ async fn a_second_open_with_another_config_is_refused() {
     let _logging = tracing::subscriber::set_default(subscriber);
 
     let (_tmp, engine, stop, notices) = opened().await;
+    let handle = Arc::new(Kept::default());
     let again = Engine::open(host(
         engine.paths(),
         &CancelToken::default(),
-        notices.clone(),
+        handle.clone(),
     ))
     .await
     .expect("the same config opens another handle on the engine");
@@ -240,18 +253,18 @@ async fn a_second_open_with_another_config_is_refused() {
     } else {
         let refused = Failure::of(second.err().expect("another config is refused"));
         assert_eq!(refused.reason(), Some(Reason::EngineOpen), "{refused}");
-        // Refused before anything was set: the first open's notices and
-        // root stop stand.
-        snob_engine::runtime::host::info("still the first one's");
-        assert!(elsewhere.said().is_empty());
-        assert!(
-            notices
-                .said()
-                .contains(&"still the first one's".to_string())
-        );
-        stop.cancel();
-        assert!(interrupt::root().is_canceled());
     }
+    // Neither later open set anything for the process: the first open's
+    // notices and root stop stand.
+    snob_engine::runtime::host::info("still the first one's");
+    assert!(handle.said().is_empty() && elsewhere.said().is_empty());
+    assert!(
+        notices
+            .said()
+            .contains(&"still the first one's".to_string())
+    );
+    stop.cancel();
+    assert!(interrupt::root().is_canceled());
 }
 
 /// The fake Instagram of this process and the server it answers on, served
