@@ -25,6 +25,9 @@ pub const NEWEST_RUNS: usize = 5;
 pub struct AutomationsSnapshot {
     pub automations: Vec<Listed>,
     pub unreadable: Vec<String>,
+    /// The same sentences, each file named from snob's own directories on
+    /// and never by where they are on this computer: what an agent is told.
+    pub unreadable_unplaced: Vec<String>,
 }
 
 /// One automation as listed.
@@ -46,9 +49,15 @@ pub fn list(paths: &AppPaths, now: Epoch) -> Result<AutomationsSnapshot> {
         automations.push(Listed::of(paths, automation, now)?);
     }
     let unreadable = kept.unreadable.iter().map(|e| printable(e)).collect();
+    let unreadable_unplaced = kept
+        .unreadable
+        .iter()
+        .map(|e| printable(&unplaced(paths, e)))
+        .collect();
     Ok(AutomationsSnapshot {
         automations,
         unreadable,
+        unreadable_unplaced,
     })
 }
 
@@ -60,6 +69,36 @@ impl AutomationsSnapshot {
             unreadable: self.unreadable.clone(),
         }
     }
+
+    /// [`AutomationsSnapshot::document`] as an agent is handed it: **no
+    /// path on this computer**, a file that could not be read named from
+    /// the configuration directory on.
+    pub fn document_for_an_agent(&self) -> doc::Automations {
+        doc::Automations {
+            unreadable: self.unreadable_unplaced.clone(),
+            ..self.document()
+        }
+    }
+}
+
+/// `sentence` with snob's configuration and data directories left out of
+/// every path it names: `automations/<id>.json`, `watch.toml`.
+fn unplaced(paths: &AppPaths, sentence: &str) -> String {
+    let mut out = sentence.to_string();
+    let mut dirs = [paths.config_dir(), paths.data_dir()];
+    // The longer first, should one hold the other.
+    dirs.sort_by_key(|dir| std::cmp::Reverse(dir.as_os_str().len()));
+    for dir in dirs {
+        let dir = dir.display().to_string();
+        if dir.is_empty() {
+            continue;
+        }
+        for sep in ['/', '\\'] {
+            out = out.replace(&format!("{dir}{sep}"), "");
+        }
+        out = out.replace(&dir, "snob's directory");
+    }
+    out
 }
 
 /// The automation `id`, when it can run now: refused with what keeps it
@@ -243,6 +282,39 @@ mod tests {
         assert_eq!(
             refusal("empty", &kept),
             Some(format!("\"empty\" cannot run: {problem}"))
+        );
+    }
+
+    /// **An agent is told of a file that could not be read with no path on
+    /// this computer**; a person is told where it is.
+    #[test]
+    fn a_file_that_cannot_be_read_is_named_to_an_agent_with_no_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        paths.ensure_dirs().unwrap();
+        let dir = crate::store::automations::dir(&paths);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("abcd0000.json"), "not an automation").unwrap();
+        std::fs::write(paths.config_dir().join("watch.toml"), "schema = \"two\"").unwrap();
+        let listed = list(&paths, Epoch::new(1_000)).unwrap();
+        assert_eq!(listed.unreadable.len(), 2, "{:?}", listed.unreadable);
+        let root = tmp.path().display().to_string();
+        assert!(
+            listed
+                .document()
+                .unreadable
+                .iter()
+                .all(|said| said.contains(&root))
+        );
+        let told = listed.document_for_an_agent().unreadable;
+        assert!(told.iter().all(|said| !said.contains(&root)), "{told:?}");
+        assert!(
+            told.iter().any(|said| said.starts_with("watch.toml")),
+            "{told:?}"
+        );
+        assert!(
+            told.iter().any(|said| said.contains("abcd0000.json")),
+            "{told:?}"
         );
     }
 

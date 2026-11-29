@@ -1,10 +1,11 @@
 //! `watch automations`: each automation, its schedules, its problems and its
-//! runs, from files alone. **It needs no account.**
+//! runs, from files alone. **It needs no account**, and an agent is told of
+//! a file that could not be read with no path on this computer.
 
 use serde::Serialize;
 use snob_core::doc::automations::Automations;
 
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::api::{By, Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 use crate::automation::automations::kept;
 
 pub struct AutomationsList;
@@ -41,7 +42,14 @@ impl UseCase for AutomationsList {
 
     fn run(cx: Cx, _: Request) -> Run<Automations> {
         let paths = cx.engine().paths().clone();
-        Box::pin(async move { Ok(kept::list(&paths, snob_core::clock::now())?.document()) })
+        let by = cx.by();
+        Box::pin(async move {
+            let listed = kept::list(&paths, snob_core::clock::now())?;
+            Ok(match by {
+                By::Agent => listed.document_for_an_agent(),
+                By::Person => listed.document(),
+            })
+        })
     }
 }
 
