@@ -801,8 +801,8 @@ mod tests {
         let lock = file(&account.job_dir(&unreadable), "lock");
         // On Windows a directory cannot be opened as a file. On Unix it can,
         // and be locked too, so there the lock is a link to itself, which
-        // fails to open with ELOOP even as root (`tools/ci`'s container
-        // runs as root, past a file without permissions).
+        // fails to open with ELOOP even as root, who reads past a file
+        // without permissions.
         #[cfg(windows)]
         std::fs::create_dir(&lock).unwrap();
         #[cfg(unix)]
