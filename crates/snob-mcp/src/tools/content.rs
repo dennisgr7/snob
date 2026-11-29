@@ -3,21 +3,17 @@
 //! `snob_post_download`, `snob_stories`, `snob_stories_download`,
 //! `snob_highlights`, `snob_highlights_download`, `snob_fetch`.
 
-use std::io::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use serde_json::{Map, Value, json};
 use snob_core::model::printable;
-use snob_engine::actions::fetch;
-use snob_engine::actions::highlights::{self, Highlight, Tray};
+use snob_engine::actions::highlights::{self, Tray};
 use snob_engine::actions::lists::target;
-use snob_engine::actions::media::{self, Story};
+use snob_engine::actions::media;
 use snob_engine::actions::posts;
-use snob_engine::actions::profile::{self, Picture, Source};
 use snob_engine::actions::stories;
-use snob_engine::platform::files;
 use snob_engine::runtime::VideoQuality;
 use snob_engine::runtime::app::App;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
@@ -30,7 +26,7 @@ use crate::front::{McpFront, ServerEnv};
 
 use super::{
     About, Confirmed, Offer, Plan, Question, Run, Spec, Spends, account, confirmation, count,
-    echoed, flag, link_property, no_more, pictures_property,
+    echoed, link_property, no_more, pictures_property,
 };
 
 /// The most pages of a grid one `snob_posts` call reads: three requests,
@@ -91,19 +87,11 @@ pub enum ContentCall {
     PostLikers {
         link: Shortcode,
     },
-    Pfp {
-        target: String,
-        save: Option<String>,
-    },
     PostDownload {
         link: Shortcode,
         numbers: Option<Vec<usize>>,
         quality: VideoChoice,
         directory: String,
-    },
-    Stories {
-        target: Option<String>,
-        pictures: bool,
     },
     StoriesDownload {
         target: Option<String>,
@@ -111,19 +99,10 @@ pub enum ContentCall {
         quality: VideoChoice,
         directory: String,
     },
-    Highlights {
-        target: Option<String>,
-        highlight: Option<usize>,
-        pictures: bool,
-    },
     HighlightsDownload {
         target: String,
         highlight: usize,
         numbers: Option<Vec<usize>>,
-        directory: String,
-    },
-    Fetch {
-        url: url::Url,
         directory: String,
     },
 }
@@ -614,7 +593,8 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
             description: "Saves one file from Instagram's CDN (cdninstagram.com or \
                           fbcdn.net, over HTTPS), by an address the person gave you, as a \
                           file on the machine snob runs on, in the directory the person who \
-                          started this server chose, and answers with where it is (saved). \
+                          started this server chose, and answers with the name it was \
+                          saved under (file). \
                           You cannot choose where it goes or what it is called: it is named \
                           after the address's own file name and the kind its bytes are, \
                           next to whatever is there, never over it. Any other address is \
@@ -734,70 +714,6 @@ pub fn parse(
                 },
             )))
         }
-        "snob_pfp" => Ok(Some(parse_pfp(args, offer.downloads)?)),
-        "snob_stories" => {
-            no_more(args, &["account", "pictures"])?;
-            let target = account(args, false)?;
-            let pictures = flag(args, "pictures")?;
-            let mut command = vec!["stories".to_string()];
-            command.extend(target.clone());
-            command.extend(["--format", "json", "--no-interactive"].map(String::from));
-            if pictures {
-                command.push("pictures".into());
-            }
-            Ok(Some((
-                ContentCall::Stories { target, pictures },
-                Plan {
-                    args: command,
-                    ask: None,
-                    answers: &[ExitCode::Ok],
-                    spends: Spends::Reads,
-                    page: None,
-                    run: Run::Inline,
-                    acting_as: None,
-                    records: true,
-                },
-            )))
-        }
-        "snob_highlights" => {
-            no_more(args, &["account", "highlight", "pictures"])?;
-            let target = account(args, false)?;
-            let highlight =
-                count(args, "highlight")?.map(|n| usize::try_from(n).unwrap_or(usize::MAX));
-            if highlight.is_some() && target.is_none() {
-                return Err(
-                    "highlight needs account beside it: give your own username to open one \
-                     of your own"
-                        .to_string()
-                        .into(),
-                );
-            }
-            let pictures = flag(args, "pictures")?;
-            let mut command = vec!["highlights".to_string()];
-            command.extend(target.clone());
-            command.extend(highlight.map(|number| number.to_string()));
-            command.extend(["--format", "json", "--no-interactive"].map(String::from));
-            if pictures {
-                command.push("pictures".into());
-            }
-            Ok(Some((
-                ContentCall::Highlights {
-                    target,
-                    highlight,
-                    pictures,
-                },
-                Plan {
-                    args: command,
-                    ask: None,
-                    answers: &[ExitCode::Ok],
-                    spends: Spends::Reads,
-                    page: None,
-                    run: Run::Inline,
-                    acting_as: None,
-                    records: true,
-                },
-            )))
-        }
         "snob_post_download" if offer.downloads.is_some() => {
             let directory = offer.downloads.expect("checked by the arm").to_string();
             Ok(Some(parse_post_download(args, directory)?))
@@ -806,52 +722,8 @@ pub fn parse(
             let directory = offer.downloads.expect("checked by the arm").to_string();
             Ok(Some(parse_tray_download(name, args, directory)?))
         }
-        "snob_fetch" if offer.downloads.is_some() => {
-            let directory = offer.downloads.expect("checked by the arm").to_string();
-            Ok(Some(parse_fetch(args, directory)?))
-        }
         _ => Ok(None),
     }
-}
-
-fn parse_pfp(
-    args: &Map<String, Value>,
-    directory: Option<&str>,
-) -> Result<(ContentCall, Plan), String> {
-    no_more(
-        args,
-        if directory.is_some() {
-            &["account", "save"]
-        } else {
-            &["account"]
-        },
-    )?;
-    let who = account(args, true)?.expect("required");
-    let save = matches!((flag(args, "save")?, directory), (true, Some(_)));
-    let mut command = vec!["pfp".to_string(), who.clone(), "--json".into()];
-    let saved_dir = if save {
-        let dir = directory.expect("checked").to_string();
-        command.push(format!("--output={dir}"));
-        Some(dir)
-    } else {
-        None
-    };
-    Ok((
-        ContentCall::Pfp {
-            target: who,
-            save: saved_dir,
-        },
-        Plan {
-            args: command,
-            ask: None,
-            answers: &[ExitCode::Ok],
-            spends: Spends::Reads,
-            page: None,
-            run: Run::Inline,
-            acting_as: None,
-            records: true,
-        },
-    ))
 }
 
 fn parse_post_download(
@@ -962,40 +834,6 @@ fn parse_tray_download(
             records: true,
         },
     ))
-}
-
-fn parse_fetch(
-    args: &Map<String, Value>,
-    directory: String,
-) -> Result<(ContentCall, Plan), String> {
-    no_more(args, &["address"])?;
-    let address = match args.get("address") {
-        Some(Value::String(address)) => address,
-        Some(other) => return Err(format!("address {} is not a string", echoed(other))),
-        None => return Err("address is required".into()),
-    };
-    let url = fetch::checked(address).map_err(|_| {
-        format!(
-            "address {} is not a file on Instagram's CDN",
-            echoed(address)
-        )
-    })?;
-    let plan = Plan {
-        args: vec![
-            "fetch".into(),
-            url.to_string(),
-            format!("--into={directory}"),
-            "--json".into(),
-        ],
-        ask: None,
-        answers: &[ExitCode::Ok],
-        spends: Spends::Reads,
-        page: None,
-        run: Run::Inline,
-        acting_as: None,
-        records: true,
-    };
-    Ok((ContentCall::Fetch { url, directory }, plan))
 }
 
 fn items(args: &Map<String, Value>, most: usize) -> Result<(String, Option<Vec<usize>>), String> {
@@ -1110,9 +948,6 @@ async fn answered(
     max_wait: Duration,
 ) -> Result<Answer> {
     match call {
-        ContentCall::Fetch { url, directory } => {
-            execute_fetch(env, acting_account, &url, Path::new(&directory)).await
-        }
         ContentCall::PostLikers { link } => {
             let mut app = env.open_online(acting_account, max_wait, &front)?;
             posts::refuse_short_day(app.client().pacer().accounts_left()?.into())?;
@@ -1122,31 +957,6 @@ async fn answered(
             check_canceled(&app)?;
             let likers = posts::likers(app.client(), &post).await?;
             Ok(answer::json_object(serde_json::to_value(&likers)?))
-        }
-        ContentCall::Pfp { target, save } => {
-            let app = env.open_online(acting_account, max_wait, &front)?;
-            let typed = target_or_own(&app, Some(&target)).await?;
-            let known = target::known_pk_of(&app, Some(&target), &typed)?;
-            let picture = profile::picture_named(app.client(), &typed, known).await?;
-            check_canceled(&app)?;
-            let saved = save
-                .as_deref()
-                .map(|dir| save_pfp(&picture, Path::new(dir)))
-                .transpose()?;
-            let (width, height) = match &picture.source {
-                Source::FullSize { size: Some((w, h)) } => (Some(*w), Some(*h)),
-                _ => (None, None),
-            };
-            let document = json!({
-                "username": picture.username,
-                "full_size": matches!(picture.source, Source::FullSize { .. }),
-                "width": width,
-                "height": height,
-                "bytes": picture.bytes.len(),
-                "saved": saved,
-            });
-            let pics = vec![media::picture_entry(1, &picture.bytes)];
-            Ok(answer::media_document(document, pics, false, false))
         }
         ContentCall::PostDownload {
             link,
@@ -1180,45 +990,6 @@ async fn answered(
             )
             .await?;
             Ok(told_saved(document, failed, total))
-        }
-        ContentCall::Stories { target, pictures } => {
-            let app = env.open_online(acting_account, max_wait, &front)?;
-            let typed = target_or_own(&app, target.as_deref()).await?;
-            let known = target::known_pk_of(&app, target.as_deref(), &typed)?;
-            let stories = stories::named(app.client(), &typed, known).await?;
-            check_canceled(&app)?;
-            let pics = if pictures && !stories.items.is_empty() {
-                let thumbs = stories
-                    .items
-                    .iter()
-                    .enumerate()
-                    .map(|(index, story)| (index + 1, story.thumb.clone()))
-                    .collect();
-                media::small_pictures(app.client(), thumbs).await?
-            } else {
-                Vec::new()
-            };
-            let rows: Vec<Value> = stories
-                .items
-                .iter()
-                .enumerate()
-                .map(|(index, story)| {
-                    json!({
-                        "number": index + 1,
-                        "pk": story.pk,
-                        "kind": story.kind.label(),
-                        "taken_at": story.taken_at,
-                        "expiring_at": story.expiring_at,
-                        "mentions": story.mentions,
-                        "url": story.url,
-                    })
-                })
-                .collect();
-            let document = json!({
-                "username": stories.username,
-                "stories": rows,
-            });
-            Ok(answer::media_document(document, pics, true, false))
         }
         ContentCall::StoriesDownload {
             target,
@@ -1256,67 +1027,6 @@ async fn answered(
             let mut document = Map::from_iter([("username".to_string(), stories.username.into())]);
             document.extend(told);
             Ok(told_saved(Value::Object(document), failed, total))
-        }
-        ContentCall::Highlights {
-            target,
-            highlight,
-            pictures,
-        } => {
-            let app = env.open_online(acting_account, max_wait, &front)?;
-            let typed = target_or_own(&app, target.as_deref()).await?;
-            let known = target::known_pk_of(&app, target.as_deref(), &typed)?;
-            let tray = match highlights::tray(app.client(), &typed, app.viewer().pk, known).await? {
-                highlights::Fetched::Tray(tray) => tray,
-                highlights::Fetched::Hidden { username } => {
-                    return Ok(answer::media_document(
-                        json!({ "username": username, "highlights": Value::Null }),
-                        Vec::new(),
-                        true,
-                        false,
-                    ));
-                }
-            };
-            check_canceled(&app)?;
-            // An empty tray is the answer whatever number was asked for, as
-            // `snob highlights someone 1` prints it: the account has none.
-            let highlight = highlight.filter(|_| !tray.entries.is_empty());
-            match highlight {
-                None => {
-                    let pics = if pictures && !tray.entries.is_empty() {
-                        let covers = tray
-                            .entries
-                            .iter()
-                            .enumerate()
-                            .map(|(index, entry)| (index + 1, entry.cover.clone()))
-                            .collect();
-                        media::small_pictures(app.client(), covers).await?
-                    } else {
-                        Vec::new()
-                    };
-                    let document = tray_json(&tray);
-                    Ok(answer::media_document(document, pics, true, false))
-                }
-                Some(number) => {
-                    let entry = tray
-                        .entries
-                        .get(number - 1)
-                        .ok_or_else(|| no_such_highlight(&tray, number))?;
-                    let items = highlights::items(app.client(), &tray, entry).await?;
-                    check_canceled(&app)?;
-                    let pics = if pictures && !items.is_empty() {
-                        let thumbs = items
-                            .iter()
-                            .enumerate()
-                            .map(|(index, story)| (index + 1, story.thumb.clone()))
-                            .collect();
-                        media::small_pictures(app.client(), thumbs).await?
-                    } else {
-                        Vec::new()
-                    };
-                    let document = highlight_items_json(&tray, number, entry, &items);
-                    Ok(answer::media_document(document, pics, true, false))
-                }
-            }
         }
         ContentCall::HighlightsDownload {
             target,
@@ -1369,32 +1079,6 @@ async fn answered(
             Ok(told_saved(Value::Object(document), failed, total))
         }
     }
-}
-
-async fn execute_fetch(
-    env: &ServerEnv,
-    acting_account: Option<&str>,
-    url: &url::Url,
-    dir: &Path,
-) -> Result<Answer> {
-    if !dir.is_dir() {
-        anyhow::bail!("{} is not a directory", dir.display());
-    }
-    let ua = fetch::user_agent(None, || {
-        let Ok(account) = env.resolve_account(acting_account) else {
-            return Ok(None);
-        };
-        Ok(env
-            .secrets
-            .session_of(&account)
-            .load()
-            .ok()
-            .flatten()
-            .map(|session| session.user_agent))
-    })?;
-    let cdn = fetch::client(&ua, url)?;
-    let path = fetch::into_dir(&cdn, url, dir).await?;
-    Ok(answer::json_object(json!({ "saved": path })))
 }
 
 async fn target_or_own(app: &App, target: Option<&str>) -> Result<String> {
@@ -1466,76 +1150,4 @@ fn no_such_highlight(tray: &Tray, number: usize) -> anyhow::Error {
             n => format!("{n} highlights"),
         }
     )
-}
-
-fn save_pfp(picture: &Picture, dir: &Path) -> Result<Value> {
-    std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
-    let directory = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let stem = format!(
-        "{}-{}",
-        printable(&picture.username),
-        media::short_digest(&picture.bytes)
-    );
-    let name = format!("{stem}.{}", picture.extension());
-    let already = directory.join(&name).is_file();
-    if !already {
-        let relative = files::default_path(&directory, &stem, picture.extension())?;
-        let dest = directory.join(relative);
-        let mut file = files::create_new(&dest)?;
-        file.write_all(&picture.bytes)
-            .with_context(|| format!("could not write {}", dest.display()))?;
-    }
-    Ok(json!({
-        "directory": directory.to_string_lossy(),
-        "file": name,
-        "already": already,
-    }))
-}
-
-fn tray_json(tray: &Tray) -> Value {
-    let rows: Vec<Value> = tray
-        .entries
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            json!({
-                "number": index + 1,
-                "id": entry.id,
-                "title": entry.title,
-                "items": entry.declared_items,
-                "created_at": entry.created_at,
-                "updated_at": entry.updated_at,
-            })
-        })
-        .collect();
-    json!({
-        "username": tray.username,
-        "highlights": rows,
-    })
-}
-
-fn highlight_items_json(tray: &Tray, number: usize, entry: &Highlight, items: &[Story]) -> Value {
-    let rows: Vec<Value> = items
-        .iter()
-        .enumerate()
-        .map(|(index, story)| {
-            json!({
-                "number": index + 1,
-                "pk": story.pk,
-                "kind": story.kind.label(),
-                "taken_at": story.taken_at,
-                "mentions": story.mentions,
-                "url": story.url,
-            })
-        })
-        .collect();
-    json!({
-        "username": tray.username,
-        "highlight": {
-            "number": number,
-            "id": entry.id,
-            "title": entry.title,
-        },
-        "items": rows,
-    })
 }

@@ -40,13 +40,14 @@ not overridden).
   `snob_whoami`, `snob_status`, `snob_accounts`, `snob_account_use`, `snob_logout`,
   `snob_logout_all`, `snob_purge`, `snob_profile`, `snob_post_likers`, `snob_follow`,
   `snob_unfollow`, `snob_like`, `snob_unlike`, `snob_automations`,
-  `snob_automation_run`, `snob_jobs`. `snob_job` and `snob_job_cancel` declare none:
+  `snob_automation_run`, `snob_jobs`, `snob_stories`, `snob_pfp`, `snob_fetch`. `snob_job` and `snob_job_cancel` declare none:
   their answer is the walk's, a page of the list it ended with, or how it stands; nor
   do `snob_list` and `snob_scan`, whose answer is a page of accounts or the scan, the
   job that walks it or an estimate, nor `snob_snapshots`, `snob_scans` and
   `snob_changes`, which answer a page of their rows or lists cut short and counted, nor
   `snob_posts` and `snob_post`, a page of a grid's posts and a post with its comments
-  cut to what an answer holds. The
+  cut to what an answer holds, nor `snob_highlights`, which answers the tray or what
+  one highlight holds. The
   document says its shape (`snob_core::doc::schema::Described`), the tool's file names
   its document (`tools::cases::Listed`), and
   `answer::document::schema` makes it the answer as an agent gets it: no
@@ -236,7 +237,9 @@ runs nothing, takes no permit and is not counted.
   `MAX_SMALL_PICTURE` is a `missing` entry), saved into
   `--downloads-dir` as `<user>-<digest>` (`actions::media::short_digest`) only with
   `save`, so a changed picture is a new file and the same one is not written
-  again.
+  again. **No path on this computer reaches an agent either**: a saved picture and a
+  fetched file are told by their name (`saved.file`, `file`), never by where they are
+  (`api::media::Pfp` by `Cx::by`, `Fetched::AGENT_DROPS`).
 - **Files only into the directory the person named** (`--downloads-dir`, which
   must exist), under the names every download gets, and **none written over**
   (`actions::media::save_named`). A push-back ends the run (`actions::media::ends_the_run`).

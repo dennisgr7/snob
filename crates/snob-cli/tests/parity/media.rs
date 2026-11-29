@@ -16,12 +16,19 @@ use crate::client::{
 };
 
 /// Where the two fronts differ on purpose, and why.
-pub const DIFFERS: &[Row] = &[Row {
-    tool: "snob_pfp",
-    at: "/pictures",
-    why: "the agent is handed the picture itself as an image, and told of it under \
-          pictures; the command's --json says its size alone",
-}];
+pub const DIFFERS: &[Row] = &[
+    Row {
+        tool: "snob_pfp",
+        at: "/pictures",
+        why: "the agent is handed the picture itself as an image, and told of it under \
+              pictures; the command's --json says its size alone",
+    },
+    Row {
+        tool: "snob_pfp",
+        at: "/saved/directory",
+        why: "an agent is told the file's name and never where it is on this computer",
+    },
+];
 
 /// Where they differ and should not, until the package that fixes it.
 pub const KNOWN_DIVERGENCE: &[Row] = &[];
@@ -421,6 +428,7 @@ async fn a_profile_picture_is_one_document_on_both_fronts() {
         &["pfp", "me", "--json", &format!("--output={dir}")],
     );
     assert_eq!(cli["saved"]["already"], false, "{cli}");
+    assert!(cli["saved"]["directory"].is_string(), "{cli}");
     emptied(&into);
     let mut saving = McpClient::start(tmp.path(), &instagram, &["--downloads-dir", dir]).await;
     let agent = handed(
@@ -429,6 +437,8 @@ async fn a_profile_picture_is_one_document_on_both_fronts() {
         serde_json::json!({ "account": "me", "save": true }),
     )
     .await;
+    assert_eq!(agent["saved"]["file"], cli["saved"]["file"], "{agent}");
+    assert!(agent["saved"].get("directory").is_none(), "{agent}");
     agree("snob_pfp", &cli, exit, &[], &agent);
 }
 
@@ -608,6 +618,7 @@ async fn a_fetch_is_one_document_on_both_fronts() {
         &["fetch", &clip, &format!("--into={dir}"), "--json"],
     );
     assert!(cli["saved"].is_string(), "{cli}");
+    assert_eq!(cli["file"], "clip.mp4", "{cli}");
     assert_eq!(std::fs::read(into.join("clip.mp4")).unwrap(), CLIP);
     emptied(&into);
     let mut client = McpClient::start(tmp.path(), &instagram, &["--downloads-dir", dir]).await;
@@ -618,5 +629,7 @@ async fn a_fetch_is_one_document_on_both_fronts() {
     )
     .await;
 
-    agree("snob_fetch", &cli, exit, &[], &agent);
+    // An agent is told the file's name, never where it is on this computer.
+    assert_eq!(agent, serde_json::json!({ "file": "clip.mp4" }));
+    agree("snob_fetch", &cli, exit, &["saved"], &agent);
 }

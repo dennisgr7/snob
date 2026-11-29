@@ -1934,7 +1934,8 @@ mod tests {
         use answer::document::{Addresses, Shape, document};
         use snob_core::doc::schema::accepts;
         use snob_core::doc::{
-            accounts, automations, jobs, likers, profile, purge, sign_out, status, whoami, writes,
+            accounts, automations, jobs, likers, media, profile, purge, sign_out, status, whoami,
+            writes,
         };
 
         let declared: std::collections::BTreeMap<String, Value> = every_tool()
@@ -1951,15 +1952,18 @@ mod tests {
                 "snob_accounts",
                 "snob_automation_run",
                 "snob_automations",
+                "snob_fetch",
                 "snob_follow",
                 "snob_jobs",
                 "snob_like",
                 "snob_logout",
                 "snob_logout_all",
+                "snob_pfp",
                 "snob_post_likers",
                 "snob_profile",
                 "snob_purge",
                 "snob_status",
+                "snob_stories",
                 "snob_unfollow",
                 "snob_unlike",
                 "snob_whoami",
@@ -2026,7 +2030,33 @@ mod tests {
             ("snob_purge", whole(&purge::everything())),
             ("snob_purge", whole(&purge::nothing())),
             ("snob_purge", whole(&purge::one_not_all())),
+            ("snob_stories", whole(&media::stories())),
+            (
+                "snob_stories",
+                handed(answer::document::pictured(
+                    &media::stories(),
+                    &Shape::Whole,
+                    Addresses::OwnLinkOnly,
+                    vec![json!({"of": 1, "missing": "none is offered"})],
+                )),
+            ),
+            ("snob_pfp", whole(&media::picture())),
+            (
+                "snob_pfp",
+                handed(answer::document::pictured(
+                    &media::Picture {
+                        saved: None,
+                        ..media::picture()
+                    },
+                    &Shape::Whole,
+                    Addresses::OwnLinkOnly,
+                    vec![json!({"of": 1, "missing": "what came is not a picture"})],
+                )),
+            ),
+            ("snob_fetch", whole(&media::fetched())),
         ];
+        // An agent is told a fetched file's name, never where it is.
+        assert_eq!(answers.last().unwrap().1, json!({"file": "12345_n.jpg"}));
         for (tool, body) in &answers {
             assert_eq!(accepts(&declared[*tool], body), Ok(()), "{tool}: {body}");
         }

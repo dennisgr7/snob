@@ -165,11 +165,12 @@ fn hint_for(reason: Reason) -> Option<String> {
     super::agent_hint(reason.as_str()).map(str::to_string)
 }
 
-/// `pictures` go with the shapes that show them: a page of rows, and a
-/// post.
+/// `pictures` go with the shapes that show them: a document handed back
+/// whole, a page of rows, and a post.
 fn laid_out(json: Value, shape: &Shape, pictures: Vec<Value>) -> Answer {
     match *shape {
-        Shape::Whole => whole(json),
+        Shape::Whole if pictures.is_empty() => whole(json),
+        Shape::Whole => super::media_document(json, pictures, false, false),
         Shape::Paged {
             rows: Some(rows),
             offset,
