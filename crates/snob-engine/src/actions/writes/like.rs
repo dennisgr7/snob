@@ -136,7 +136,7 @@ pub fn is_a_reel(code: &str, seed: &Seed) -> Result<()> {
     .into())
 }
 
-/// The like of `reel`, once [`clear_ahead`] let it through and
+/// The like of `reel`, once `clear_ahead` let it through and
 /// [`reel_by_link`] read it: answered from its document when it would change
 /// nothing, asked unless `confirmed`.
 pub async fn write(app: &mut App, verb: Verb, reel: ByLink, confirmed: bool) -> Result<Done> {
@@ -411,7 +411,7 @@ pub async fn send(
     } else {
         Verb::Unlike
     };
-    write_gate(app, verb.present(), None, None, true)?;
+    write_gate(app, verb.present(), None)?;
     let client = app.client_shared();
     let ids = Known::of(&RememberedIds { db: app.db() });
     let (said, hears) = tokio::sync::oneshot::channel();
@@ -689,7 +689,7 @@ mod tests {
         /// session and the cooldown in place of the one from files.
         async fn by_link(app: &mut App, verb: Verb, typed: &str) -> Result<Done> {
             let code = super::super::reel_code(typed).map_err(not_a_reel)?;
-            write_gate(app, verb.present(), Some(&|| no_browser(verb)), None, true)?;
+            write_gate(app, verb.present(), Some(&|| no_browser(verb)))?;
             let reel = reel_by_link(app, &code).await?;
             write(app, verb, reel, true).await
         }

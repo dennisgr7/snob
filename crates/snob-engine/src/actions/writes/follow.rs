@@ -3,7 +3,7 @@
 //! decides whether to send it, for the use case every front runs
 //! (`api::writes::Follow`).
 //!
-//! **Checked from files before anything is read** ([`Gate::clear`]); a call
+//! **Checked from files before anything is read** (`Gate::clear`); a call
 //! that has not already been told yes is asked through the front it handed
 //! the engine (`App::confirm`). A yes given ahead (`-y`, the one `snob mcp`
 //! collected) passes `confirmed` and is not asked again.
@@ -40,15 +40,13 @@ pub struct Done {
     pub status: Option<FriendshipStatus>,
 }
 
-/// Checks shared by writes before anything is sent: a CSRF token, an optional
-/// browser requirement, any active cooldown, and confirmation availability
-/// when `unattended_past` is given.
+/// Checks an opened app makes before a write is sent: a CSRF token, the
+/// browser when `no_browser` says the write has no other path, and any
+/// active cooldown.
 pub(crate) fn write_gate(
     app: &App,
     verb: &str,
     no_browser: Option<&dyn Fn() -> anyhow::Error>,
-    unattended_past: Option<&str>,
-    confirmed: bool,
 ) -> Result<()> {
     if !app.client().can_write() {
         return Err(refuse_no_csrf(verb));
@@ -60,19 +58,6 @@ pub(crate) fn write_gate(
     }
     if let Some(held) = app.held()? {
         return Err(crate::runtime::sentences::refuse_held(&held, NOTHING_SENT));
-    }
-    // Being unable to ask and being told no are two different events, and a
-    // run that will refuse for want of an answer should not pay for a lookup
-    // first. The advice goes in the message: a hint on exit 130 is never
-    // shown.
-    if let Some(past) = unattended_past
-        && !confirmed
-        && !app.can_ask()
-    {
-        return Err(crate::runtime::sentences::refuse_unattended(
-            format!("nothing was {past}: it needs confirmation"),
-            "Pass -y to confirm in advance.".to_string(),
-        ));
     }
     Ok(())
 }
@@ -86,7 +71,7 @@ pub async fn profile_of(app: &App, typed: &str) -> Result<WebProfileInfo> {
         .await?)
 }
 
-/// The write to `profile`, once [`Gate::clear`] let it through and
+/// The write to `profile`, once `Gate::clear` let it through and
 /// [`profile_of`] read it: refused for the viewer's own account, answered
 /// from the profile when it would change nothing, asked unless `confirmed`.
 pub async fn write(
