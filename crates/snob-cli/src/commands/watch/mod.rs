@@ -69,7 +69,7 @@ pub async fn run(
         Some(WatchCommand::Status(args)) => status::status(args, paths, account),
         Some(WatchCommand::Deliver(args)) => deliver(args, secrets, paths).await,
         Some(WatchCommand::Unit(args)) => unit(args, paths),
-        Some(WatchCommand::Automations(args)) => kept::automations(args, paths),
+        Some(WatchCommand::Automations(args)) => kept::automations(args, paths).await,
         // Started from `main`, which hands it the whole command line.
         Some(WatchCommand::Start(_)) => unreachable!("started before the command is taken apart"),
         // With nobody signed in there is nobody to read any entry as, and a

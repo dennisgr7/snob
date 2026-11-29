@@ -13,28 +13,27 @@ use snob_engine::runtime::sentences;
 use crate::cli::{Cli, WatchAutomationsArgs, WatchStartArgs};
 use crate::ui;
 
-/// Runs `U` as `who`, drawing nothing, from the calls `main` and `watch`
-/// make of these without waiting on them.
-fn ran<U: UseCase>(who: Who, request: U::Request) -> Result<U::Out> {
+/// Runs `U` as `who`, drawing nothing.
+async fn ran<U: UseCase>(who: Who, request: U::Request) -> Result<U::Out> {
     let call = Call {
         who,
         front: crate::front::front(false),
         yes: None,
         by: crate::front::by(),
     };
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current()
-            .block_on(crate::front::engine().run::<U>(call, request))
-            .map_err(Failure::into_error)
-    })
+    crate::front::engine()
+        .run::<U>(call, request)
+        .await
+        .map_err(Failure::into_error)
 }
 
-/// Lists every automation.
-pub fn automations(args: WatchAutomationsArgs, _paths: &AppPaths) -> Result<ExitCode> {
+/// Lists every automation, as no account when none is chosen.
+pub async fn automations(args: WatchAutomationsArgs, _paths: &AppPaths) -> Result<ExitCode> {
     let listed = ran::<api::automations::AutomationsList>(
         crate::front::who(),
         api::automations::list::Request {},
-    )?;
+    )
+    .await?;
 
     if args.output.json {
         ui::say!("{}", super::wire::json_line(&listed.to_json()));
@@ -55,8 +54,9 @@ pub fn automations(args: WatchAutomationsArgs, _paths: &AppPaths) -> Result<Exit
 }
 
 /// Starts a run of the automation `args.id` now, as the account this command
-/// resolved, when any.
-pub fn start(
+/// resolved, when any: **refused, with nothing started, when several are
+/// signed in and none is chosen**, as the run itself would refuse.
+pub async fn start(
     cli: &Cli,
     args: &WatchStartArgs,
     _paths: &AppPaths,
@@ -70,7 +70,8 @@ pub fn start(
             // The engine was handed none of this run's settings.
             flags: crate::jobs::argv::settings(cli)?,
         },
-    )?;
+    )
+    .await?;
 
     if args.output.json {
         ui::say!("{}", super::wire::json_line(&started.to_json()));

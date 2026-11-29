@@ -563,7 +563,7 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
         } else {
             resolved().ok().flatten()
         };
-        return commands::watch::start(&cli, args, paths, account.as_ref());
+        return commands::watch::start(&cli, args, paths, account.as_ref()).await;
     }
 
     match cli.command {
