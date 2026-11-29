@@ -23,9 +23,12 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{self, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
@@ -43,7 +46,7 @@ use snob_core::secret::Secret;
 use snob_core::watch::sign;
 use snob_engine::runtime::pace::CancelToken;
 use snob_engine::runtime::secrets::SecretStore;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{AbortHandle, JoinSet};
 use url::Url;
@@ -84,6 +87,12 @@ const MOST_BODY: usize = 256 * 1024;
 
 /// How long a body may take to arrive, from when it is first read.
 const BODY_WITHIN: Duration = Duration::from_secs(30);
+
+/// How long, and how much of, a body refused as too large is still read
+/// after its refusal was written ([`Lingering`]). Bounded, so a refusal
+/// holds a socket a moment longer and never a task for long.
+const LINGER: Duration = Duration::from_secs(1);
+const LINGER_BYTES: usize = 4 * MOST_BODY;
 
 /// How long a request's headers may take to arrive, and so how long a
 /// connection may sit idle between two requests: hyper counts both from when it
@@ -474,6 +483,87 @@ struct Seen {
     asked: AtomicBool,
     /// A request on it has shown the key ([`Gate::lets_in`]).
     keyed: AtomicBool,
+    /// A body on it was refused as too large while it was still arriving,
+    /// so what is left of it is read on after the close ([`Lingering`]).
+    cut: AtomicBool,
+}
+
+/// A connection that, once the server is done with it, **reads on what is
+/// left of a body refused as too large** before it closes, for at most
+/// [`LINGER`] and [`LINGER_BYTES`]: a socket closed over bytes not yet read
+/// is reset, and a reset can cost the client the refusal it was just sent.
+struct Lingering {
+    stream: Option<Box<dyn Stream>>,
+    seen: Arc<Seen>,
+}
+
+impl AsyncRead for Lingering {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut task::Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match self.stream.as_mut() {
+            Some(stream) => Pin::new(stream).poll_read(cx, buffer),
+            None => Poll::Ready(Ok(())),
+        }
+    }
+}
+
+impl AsyncWrite for Lingering {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut task::Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match self.stream.as_mut() {
+            Some(stream) => Pin::new(stream).poll_write(cx, bytes),
+            None => Poll::Ready(Err(io::ErrorKind::BrokenPipe.into())),
+        }
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<io::Result<()>> {
+        match self.stream.as_mut() {
+            Some(stream) => Pin::new(stream).poll_flush(cx),
+            None => Poll::Ready(Ok(())),
+        }
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<io::Result<()>> {
+        match self.stream.as_mut() {
+            Some(stream) => Pin::new(stream).poll_shutdown(cx),
+            None => Poll::Ready(Ok(())),
+        }
+    }
+}
+
+impl Drop for Lingering {
+    fn drop(&mut self) {
+        let Some(mut stream) = self.stream.take() else {
+            return;
+        };
+        if !self.seen.cut.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        runtime.spawn(async move {
+            use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+            let rest = async {
+                let _ = stream.shutdown().await;
+                let mut buffer = [0u8; 8192];
+                let mut left = LINGER_BYTES;
+                while left > 0 {
+                    match stream.read(&mut buffer).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => left = left.saturating_sub(read),
+                    }
+                }
+            };
+            let _ = tokio::time::timeout(LINGER, rest).await;
+        });
+    }
 }
 
 /// The connections open, oldest first.
@@ -634,6 +724,10 @@ async fn connection(
         .timer(TokioTimer::new())
         .header_read_timeout(HEADERS_WITHIN)
         .max_buf_size(BUFFER);
+    let stream = Lingering {
+        stream: Some(stream),
+        seen: Arc::clone(&seen),
+    };
     let serving = builder.serve_connection(TokioIo::new(stream), service);
     let mut serving = std::pin::pin!(serving);
     let unasked = async {
@@ -727,6 +821,7 @@ impl Front {
         let body = match read(&parts.headers, body).await {
             Ok(body) => body,
             Err(Unread::TooLarge) => {
+                seen.cut.store(true, Ordering::SeqCst);
                 return plain(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large", true);
             }
             Err(Unread::TooSlow) => {
