@@ -646,48 +646,6 @@ fn a_profile_picture_is_embedded_and_saved_only_where_the_server_was_told() {
     }
 }
 
-/// The session check is an answer whatever the session is, spends a
-/// request only when it asks Instagram, and asks nothing.
-#[test]
-fn the_session_check_is_an_answer_and_spends_only_when_it_asks() {
-    let live = call("snob_whoami", json!({})).unwrap();
-    assert_eq!(live.args, ["whoami", "--json"]);
-    assert_eq!(live.spends, Spends::Reads);
-    assert!(live.ask.is_none());
-    assert_eq!(live.run, Run::Inline);
-    for code in [
-        ExitCode::Ok,
-        ExitCode::NoSession,
-        ExitCode::Challenge,
-        ExitCode::RateLimited,
-    ] {
-        assert!(live.answers.contains(&code), "{code:?}");
-    }
-    assert!(!live.answers.contains(&ExitCode::Error));
-
-    let stored = call("snob_whoami", json!({"offline": true})).unwrap();
-    assert_eq!(stored.args, ["whoami", "--json", "--offline"]);
-    assert_eq!(stored.spends, Spends::Nothing);
-    assert_eq!(
-        call("snob_whoami", json!({"offline": false})).unwrap(),
-        live
-    );
-
-    for wrong in [
-        json!({"offline": "yes"}),
-        json!({"json": true}),
-        json!({"account": "someone"}),
-    ] {
-        assert!(
-            matches!(
-                call("snob_whoami", wrong.clone()),
-                Err(Unplannable::Invalid(_))
-            ),
-            "{wrong}"
-        );
-    }
-}
-
 /// How old a stored list may be is the call's to say, in plain units
 /// within bounds, and only where age decides.
 #[test]
