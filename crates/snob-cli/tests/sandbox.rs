@@ -6160,6 +6160,61 @@ async fn the_mcp_server_asks_in_the_chat_when_the_client_cannot_ask() {
     );
 }
 
+/// Each older revision the server advertises (every one the SDK knows) opens
+/// on itself, lists the tools and answers a call, whose first text block is
+/// the answer's JSON, all that a client before 2025-06-18, which has no
+/// structured content, reads. A revision `initialize` cannot open, 2026-07-28
+/// (which has none) or one from the future, is offered 2025-11-25, the newest
+/// that has one.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn every_revision_with_a_handshake_opens_and_any_other_is_offered_the_newest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    for (asked, answered) in [
+        ("2025-06-18", "2025-06-18"),
+        ("2025-03-26", "2025-03-26"),
+        ("2024-11-05", "2024-11-05"),
+        ("2026-07-28", "2025-11-25"),
+        ("2099-01-01", "2025-11-25"),
+    ] {
+        let mut client = McpClient::spawn(tmp.path(), &instagram, &[]);
+        let hello = client
+            .ask(
+                "initialize",
+                serde_json::json!({
+                    "protocolVersion": asked,
+                    "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "0" }
+                }),
+            )
+            .await;
+        assert_eq!(
+            hello["result"]["protocolVersion"], answered,
+            "{asked}: {hello}"
+        );
+        assert_eq!(hello["result"]["serverInfo"]["name"], "snob", "{hello}");
+        client
+            .send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .await;
+        let tools = client.ask("tools/list", serde_json::json!({})).await;
+        assert!(
+            tools["result"]["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == "snob_status")),
+            "{asked}: {tools}"
+        );
+        let status = client.call("snob_status", serde_json::json!({})).await;
+        assert_eq!(status["isError"], false, "{asked}: {status}");
+        let text: serde_json::Value =
+            serde_json::from_str(status["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(text["error"]["code"], "no_session", "{asked}: {status}");
+        if let Some(structured) = status.get("structuredContent") {
+            assert_eq!(structured, &text, "{asked}: one answer, said twice");
+        }
+    }
+}
+
 /// A yes given in the chat sends one unfollow, and the same token again
 /// sends nothing more.
 #[cfg(feature = "mcp")]
