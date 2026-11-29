@@ -154,8 +154,10 @@ zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 # version: it moves fast (eight releases in the two months before this one),
 # the protocol revision it speaks is part of what `snob mcp` promises a
 # client, and a minor bump is a change to read before taking. No default
-# features: those add the tool macros, which this crate does without.
-rmcp = { version = "=3.10.0", default-features = false }
+# features: those add the tool macros, which this crate does without, and
+# `chrono`, which adds only chrono-typed accessors to annotations: rmcp keeps
+# its own time in jiff whatever the features.
+rmcp = { version = "=3.12.0", default-features = false }
 # What `snob mcp --listen` serves HTTP with (`snob_mcp::http`), and
 # nothing else: **every one of these was already in the tree** through
 # reqwest, which builds hyper's client and `http1` on every target. What is
