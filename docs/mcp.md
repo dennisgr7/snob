@@ -37,8 +37,8 @@ not overridden).
 - Each tool's `title` and annotations (`tools::Spec`): only what changes nothing
   is read-only, and every write is destructive.
 - **A tool on a use case declares the shape of its answers** (`outputSchema`):
-  `snob_whoami`, `snob_profile`, `snob_follow`, `snob_unfollow`, `snob_like`,
-  `snob_unlike`. The document says its shape (`snob_core::doc::schema::Described`),
+  `snob_whoami`, `snob_profile`, `snob_post_likers`, `snob_follow`,
+  `snob_unfollow`, `snob_like`, `snob_unlike`. The document says its shape (`snob_core::doc::schema::Described`),
   the tool's file names its document (`tools::cases::Listed`), and
   `answer::document::schema` makes it the answer as an agent gets it: no
   `pfp_url` and no key an agent never gets, any string possibly `null`, `exit`,

@@ -77,8 +77,8 @@ its action still runs on the path it had before the door existed (a command or a
 calling `actions::`, `runtime::` or `automation::` itself), which works and is tested.
 
 Use cases today: `accounts::Whoami`, `content::Profile`, `content::Likers`,
-`writes::Follow` (follow and unfollow) and `writes::Like` (like and unlike). **A new action is written as a use case;
-nothing is added to the older path.**
+`writes::Follow` (follow and unfollow) and `writes::Like` (like and unlike). **A new
+action is written as a use case; nothing is added to the older path.**
 
 Left to move, in the order they depend on each other:
 
