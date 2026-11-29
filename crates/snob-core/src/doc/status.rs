@@ -283,19 +283,16 @@ impl Status {
         viewer: Option<ViewerRef>,
         update: Option<Value>,
     ) -> Self {
-        fn unknown<T>(asked: bool) -> Option<Option<T>> {
-            asked.then_some(None)
-        }
         Self {
             found: Found {
-                session: unknown(asked.session.is_some()),
-                budget: unknown(asked.budget.is_some()),
-                answers: unknown(asked.answers.is_some()),
-                cooldown: unknown(asked.cooldown.is_some()),
-                lists: unknown(asked.lists.is_some()),
-                watch: unknown(asked.watch.is_some()),
-                agents: unknown(asked.agents.is_some()),
-                jobs: unknown(asked.jobs.is_some()),
+                session: asked.session.as_ref().map(|_| None),
+                budget: asked.budget.as_ref().map(|_| None),
+                answers: asked.answers.as_ref().map(|_| None),
+                cooldown: asked.cooldown.as_ref().map(|_| None),
+                lists: asked.lists.as_ref().map(|_| None),
+                watch: asked.watch.as_ref().map(|_| None),
+                agents: asked.agents.as_ref().map(|_| None),
+                jobs: asked.jobs.as_ref().map(|_| None),
             },
             error: Some(NoSession {
                 code: RunOutcome::NoSession,

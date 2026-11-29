@@ -46,8 +46,8 @@ Every action is one type implementing `api::UseCase`, one file `api/<area>/<acti
 `Engine::run::<U>(call, request)` takes every call of every front through **one order of
 checks** (`api/run.rs`): who the call acts as (`UseCase::who` of `Call::who`, from
 files), `ahead`, the yes (`Call::yes`, asked through the front where it can ask, bound to
-its account for an agent), then `run`; one line is logged, never the request. `Engine::ahead` is the first
-two alone, which MCP calls before it asks.
+its account for an agent), then `run`; one line is logged, never the request.
+`Engine::ahead` is the first two alone, which MCP calls before it asks.
 
 - **A failure is one type**, `api::Failure`: an `ErrorDoc` (`snob_core::doc::error`: the
   JSON error object, its exit code and its `Reason`, a closed enum) and the error it came

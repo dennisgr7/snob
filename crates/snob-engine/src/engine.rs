@@ -450,9 +450,10 @@ impl Engine {
     }
 
     /// Which account `who` is, from files only: `None` when nobody is
-    /// signed in here (or, for [`Who::ActiveIfChosen`], none is chosen). A name or a pk not signed in here is
-    /// `no_such_account`, never another account, and so is an empty name
-    /// ([`Who::given`] reads one as the active account).
+    /// signed in here (or, for [`Who::ActiveIfChosen`], none is chosen). A
+    /// name or a pk not signed in here is `no_such_account`, never another
+    /// account, and so is an empty name ([`Who::given`] reads one as the
+    /// active account).
     pub fn resolve(&self, who: &Who) -> Result<Option<Viewer>, Failure> {
         let registry = Registry::load(self.paths()).map_err(anyhow::Error::from)?;
         let found = match who {

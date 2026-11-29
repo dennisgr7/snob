@@ -375,20 +375,18 @@ fn reference(viewer: Option<&Viewer>) -> Option<ViewerRef> {
     })
 }
 
-/// The sections asked for, each with nothing in it.
+/// The sections asked for, each with nothing in it: the keys a status
+/// without a session answers (`doc::Status::no_session`).
 fn asked(sections: Sections) -> doc::Found {
-    fn unknown<T>(asked: bool) -> Option<Option<T>> {
-        asked.then_some(None)
-    }
     doc::Found {
-        session: unknown(sections.session),
-        budget: unknown(sections.budget),
-        answers: unknown(sections.answers),
-        cooldown: unknown(sections.cooldown),
-        lists: unknown(sections.lists),
-        watch: unknown(sections.watch),
-        agents: unknown(sections.agents),
-        jobs: unknown(sections.jobs),
+        session: sections.session.then_some(None),
+        budget: sections.budget.then_some(None),
+        answers: sections.answers.then_some(None),
+        cooldown: sections.cooldown.then_some(None),
+        lists: sections.lists.then_some(None),
+        watch: sections.watch.then_some(None),
+        agents: sections.agents.then_some(None),
+        jobs: sections.jobs.then_some(None),
     }
 }
 
@@ -427,7 +425,7 @@ fn found(snapshot: &Snapshot) -> doc::Found {
                 running: snapshot
                     .jobs
                     .iter()
-                    .filter_map(|seen| running(seen, snapshot.now))
+                    .map(|seen| running(seen, snapshot.now))
                     .collect(),
             })
         }),
@@ -557,22 +555,38 @@ fn told_yes(act: &mcp_acts::Act) -> doc::Act {
 
 /// The code of the reel an act liked or unliked, which `target_name` holds
 /// for those acts alone.
-pub fn reel_of(act: &mcp_acts::Act) -> Option<&str> {
+fn reel_of(act: &mcp_acts::Act) -> Option<&str> {
     matches!(act.action.as_str(), "like" | "unlike")
         .then_some(act.target_name.as_deref())
         .flatten()
 }
 
-/// What `snob jobs --json` says of a job, narrowed to what a status is asked
-/// for. `None` only for a record this build wrote in another shape.
-fn running(seen: &crate::automation::jobs::Seen, now: EpochMs) -> Option<doc::RunningJob> {
-    let record = crate::automation::jobs::show::record(seen, now.get(), JOB_READER);
-    match serde_json::from_value(record) {
-        Ok(job) => Some(job),
-        Err(e) => {
-            tracing::debug!(error = %e, job = %seen.id, "a job's record does not read as a status's");
-            None
-        }
+/// What `snob jobs --json` says of a job (`jobs::show::record`), narrowed to
+/// what a status is asked for, read with the same helpers.
+fn running(seen: &crate::automation::jobs::Seen, now: EpochMs) -> doc::RunningJob {
+    use crate::automation::jobs::show;
+    let job = seen.job.as_ref();
+    let checked = job.and_then(|job| JOB_READER(&job.argv).ok());
+    let progress = show::newest_progress(&seen.dir);
+    let eta = show::eta(
+        seen,
+        progress.as_ref(),
+        &show::served_lists(&seen.dir),
+        now.get(),
+        JOB_READER,
+    );
+    doc::RunningJob {
+        job_id: seen.id.as_str().to_string(),
+        status: seen.status.as_str().to_string(),
+        command: checked.as_ref().map(|walk| walk.command.to_string()),
+        account: checked
+            .as_ref()
+            .and_then(|walk| walk.target.as_deref())
+            .map(printable),
+        created_at: EpochMs::new(seen.created_at()).to_epoch(),
+        started_by: job.and_then(|job| job.started_by.as_deref()).map(printable),
+        progress,
+        eta_seconds: eta.map(|(least, most)| doc::Eta { least, most }),
     }
 }
 
