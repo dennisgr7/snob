@@ -1,0 +1,23 @@
+---
+source: crates/snob-core/src/doc/writes.rs
+expression: "serde_json::to_string_pretty(&followed.to_json()).unwrap()"
+---
+{
+  "action": "follow",
+  "as_stored": 1773583200,
+  "changed": false,
+  "following": true,
+  "message": "nothing was asked or sent: the following list read at 2026-03-15 14:00 (as_stored) already has this account. If that has changed since, a walk of the following list reads it again.",
+  "outcome": "already_following",
+  "requested": null,
+  "target": {
+    "is_private": false,
+    "pk": 1000,
+    "username": "user0"
+  },
+  "viewer": {
+    "pk": 7,
+    "username": "someone"
+  },
+  "would": "nothing"
+}

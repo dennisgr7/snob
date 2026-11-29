@@ -1,35 +1,32 @@
 //! Two of the three writes: follow and unfollow (a reel's like is
 //! `crate::actions::writes::like`'s). The request is sent by `snob_ig`'s client; this module
-//! decides whether to send it.
+//! decides whether to send it, for the use case every front runs
+//! (`api::writes::Follow`).
 //!
-//! A front that has not already been told yes is asked through the front it
-//! handed the engine (`App::confirm`). `-y`, and the yes `snob mcp` collected
-//! before it ran the command, pass `confirmed` and are not asked again.
+//! **Checked from files before anything is read** ([`Gate::clear`]); a call
+//! that has not already been told yes is asked through the front it handed
+//! the engine (`App::confirm`). A yes given ahead (`-y`, the one `snob mcp`
+//! collected) passes `confirmed` and is not asked again.
+
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
+use snob_core::doc::writes::{Followed, Target, ViewerRef};
 use snob_core::model::printable;
+use snob_core::session::Session;
 use snob_ig::graphql::DocIds;
 use snob_ig::model::{FriendshipStatus, WebProfileInfo};
 
-use crate::runtime::app::App;
+use crate::runtime::app::{App, Viewer};
 use crate::runtime::exit::{ExitCode, ExitError};
+use crate::runtime::mcp_acts::{self, AheadOptions, WaitKind};
+use crate::store::db::Store;
+use crate::store::paths::AccountPaths;
+use crate::store::secrets::SessionStore;
 
-/// Which of the two writes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verb {
-    Follow,
-    Unfollow,
-}
-
-impl Verb {
-    /// The word a program matches on, and the one in a sentence.
-    pub fn present(self) -> &'static str {
-        match self {
-            Self::Follow => "follow",
-            Self::Unfollow => "unfollow",
-        }
-    }
-}
+/// Which of the two writes, and how one ended: the document's own words
+/// (`snob_core::doc::writes`).
+pub use snob_core::doc::writes::{FollowOutcome as Outcome, FollowVerb as Verb};
 
 /// What a write refused in a cooldown says it did not do.
 pub const NOTHING_SENT: &str = "nothing can be sent";
@@ -185,6 +182,181 @@ pub(crate) fn refuse_no_csrf(verb: &str) -> anyhow::Error {
     .into()
 }
 
+/// Who a write is asked for, for the check made before anything is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asker {
+    /// A person, at the front they called from.
+    Person,
+    /// An agent, through `snob mcp`: nothing else of the account's may be
+    /// using it on Instagram, and its writes of the day are capped.
+    Agent { writes_a_day: u32 },
+}
+
+/// What a write is checked against before anything is read.
+pub(crate) struct Gate<'a> {
+    pub secrets: &'a SessionStore,
+    pub paths: &'a AccountPaths,
+    pub asker: Asker,
+    /// Whether a request built now leaves from snob's browser.
+    pub from_a_browser: bool,
+    pub max_wait: Option<Duration>,
+}
+
+/// What the check ahead read: the session and the account's database.
+pub(crate) struct Cleared {
+    pub store: Store,
+}
+
+impl Gate<'_> {
+    /// **The check a write makes before anything is read, from files
+    /// alone, sending and writing nothing**: the session stored here, a
+    /// CSRF token to write with unless the write leaves from the browser,
+    /// the browser itself when `browser_only` says the write has no other
+    /// path, and a cooldown; for an agent also nothing else of the
+    /// account's using it, the day's cap on its writes, and the wait
+    /// (`wait`) the engine's `max_wait` allows.
+    pub(crate) fn clear(
+        &self,
+        verb: &str,
+        browser_only: Option<&dyn Fn() -> anyhow::Error>,
+        wait: WaitKind,
+    ) -> Result<Cleared> {
+        let can_write = |session: &Session| -> Result<()> {
+            if session.csrftoken.is_none() && !self.from_a_browser {
+                return Err(refuse_no_csrf(verb));
+            }
+            if !self.from_a_browser
+                && let Some(refused) = browser_only
+            {
+                return Err(refused());
+            }
+            Ok(())
+        };
+        let now = snob_core::clock::now_ms();
+        match self.asker {
+            Asker::Agent { writes_a_day } => {
+                let options = AheadOptions {
+                    cooldown_doing: NOTHING_SENT,
+                    write_cap: Some(Some(writes_a_day)),
+                    wait,
+                    max_wait: self.max_wait,
+                };
+                let ahead =
+                    mcp_acts::check_ahead(self.secrets, self.paths, now, options, can_write)?;
+                Ok(Cleared { store: ahead.store })
+            }
+            Asker::Person => {
+                let session = mcp_acts::session_ahead(self.secrets, self.paths)?;
+                can_write(&session)?;
+                let (store, budget) = crate::runtime::app::standing(self.paths, now)?;
+                // As an account opened to send skips it (`Account::begin`).
+                if !crate::store::db::rate_budget::ignoring_cooldowns()
+                    && let Some(held) = crate::runtime::app::held_in(&budget, self.paths, now)
+                {
+                    return Err(crate::runtime::sentences::refuse_held(&held, NOTHING_SENT));
+                }
+                Ok(Cleared { store })
+            }
+        }
+    }
+}
+
+/// The check a follow or an unfollow makes before anything is read
+/// ([`Gate::clear`]): an agent's is bounded by the wait for the write
+/// bucket.
+pub(crate) fn clear_ahead(gate: &Gate<'_>, verb: Verb) -> Result<Cleared> {
+    gate.clear(verb.present(), None, WaitKind::Write)
+}
+
+/// The question a write is asked with before its profile is read: snob's
+/// words and the validated username alone.
+pub fn question_ahead(verb: Verb, target: &str) -> String {
+    let target = crate::actions::lists::target::clean(target);
+    match verb {
+        Verb::Follow => format!(
+            "Follow @{target} on Instagram? They will be notified (for a private account, a \
+             follow request is sent)."
+        ),
+        Verb::Unfollow => format!("Unfollow @{target} on Instagram?"),
+    }
+}
+
+/// The document of a write that ran, as the account `viewer` made it.
+pub fn followed(verb: Verb, done: &Done, viewer: &Viewer) -> Followed {
+    // What the relationship is now: Instagram's answer to the write when
+    // there was one, and the profile's own fields when there was not.
+    let (following, requested) = match &done.status {
+        Some(status) => (Some(status.following), Some(status.outgoing_request)),
+        None => (
+            done.profile.followed_by_viewer,
+            done.profile.requested_by_viewer,
+        ),
+    };
+    Followed {
+        action: verb,
+        target: Target {
+            pk: done.profile.id,
+            username: printable(&done.profile.username),
+            is_private: done.profile.is_private,
+        },
+        outcome: done.outcome,
+        changed: done.outcome.changed(),
+        following,
+        requested,
+        viewer: viewer_ref(viewer),
+        would: None,
+        as_stored: None,
+        message: None,
+    }
+}
+
+/// The answer to a follow of `typed` from the account's stored following
+/// list, when it holds the account ([`followed_as_stored`]): **nothing
+/// asked, read or sent**. `None` when it does not, or for an unfollow.
+pub(crate) fn answered_as_stored(
+    cleared: &Cleared,
+    verb: Verb,
+    typed: &str,
+    viewer: &Viewer,
+) -> Result<Option<Followed>> {
+    if verb != Verb::Follow {
+        return Ok(None);
+    }
+    let now = snob_core::clock::now();
+    let Some((user, taken_at)) = followed_as_stored(&cleared.store, viewer.pk, typed, now)? else {
+        return Ok(None);
+    };
+    Ok(Some(Followed {
+        action: verb,
+        target: Target {
+            pk: user.pk,
+            username: printable(&user.username),
+            is_private: user.is_private,
+        },
+        outcome: Outcome::AlreadyFollowing,
+        changed: false,
+        following: Some(true),
+        requested: None,
+        viewer: viewer_ref(viewer),
+        would: Some("nothing"),
+        as_stored: Some(taken_at),
+        message: Some(format!(
+            "nothing was asked or sent: the following list read at {} (as_stored) already has \
+             this account. If that has changed since, a walk of the following list reads it \
+             again.",
+            crate::runtime::sentences::stored_on(taken_at)
+        )),
+    }))
+}
+
+/// How a document names the account a write was made as.
+pub(crate) fn viewer_ref(viewer: &Viewer) -> ViewerRef {
+    ViewerRef {
+        pk: viewer.pk,
+        username: viewer.safe_username(),
+    }
+}
+
 /// How recent a walk of the following list has to be for a follow to be
 /// answered as already so from it, with nothing asked.
 const FOLLOWED_AS_STORED_FOR: i64 = 3_600;
@@ -221,68 +393,6 @@ pub fn followed_ahead(
     now: snob_core::Epoch,
 ) -> Result<Option<(snob_core::model::User, snob_core::Epoch)>> {
     followed_as_stored(&ahead.store, viewer, typed, now)
-}
-
-/// How a run ended, as a word a program can match on and a sentence a person
-/// can read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    AlreadyFollowing,
-    AlreadyRequested,
-    NotFollowing,
-    /// The question was asked and answered no; nothing was sent.
-    Declined,
-    Followed,
-    /// A private account: following it asks, and they have to accept.
-    Requested,
-    Unfollowed,
-    /// Instagram took the write and reported the relationship as it was.
-    Unchanged,
-}
-
-impl Outcome {
-    /// The `outcome` field of `--json`. Part of the JSON contract.
-    pub fn token(self) -> &'static str {
-        match self {
-            Self::AlreadyFollowing => "already_following",
-            Self::AlreadyRequested => "already_requested",
-            Self::NotFollowing => "not_following",
-            Self::Declined => "declined",
-            Self::Followed => "followed",
-            Self::Requested => "requested",
-            Self::Unfollowed => "unfollowed",
-            Self::Unchanged => "unchanged",
-        }
-    }
-
-    /// Whether this run changed anything on Instagram.
-    pub fn changed(self) -> bool {
-        matches!(self, Self::Followed | Self::Requested | Self::Unfollowed)
-    }
-
-    /// The sentence a person is told.
-    pub fn sentence(self, verb: Verb, name: &str) -> Option<String> {
-        Some(match self {
-            Self::AlreadyFollowing => format!("You already follow @{name}."),
-            Self::AlreadyRequested => {
-                format!("You have already asked to follow @{name}, and they have not answered yet.")
-            }
-            Self::NotFollowing => format!("You do not follow @{name}."),
-            Self::Declined => return None,
-            Self::Followed => format!("Now following @{name}."),
-            Self::Requested => format!("Asked to follow @{name}. They have to accept it."),
-            Self::Unfollowed => format!("No longer following @{name}."),
-            // Instagram answered, and answered that nothing is different.
-            Self::Unchanged => match verb {
-                Verb::Follow => {
-                    format!("Instagram accepted the request, but @{name} is still not followed.")
-                }
-                Verb::Unfollow => {
-                    format!("Instagram accepted the request, but @{name} is still followed.")
-                }
-            },
-        })
-    }
 }
 
 /// What the profile already says, when it says the request would change

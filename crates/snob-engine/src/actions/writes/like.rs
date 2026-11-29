@@ -24,31 +24,16 @@ use snob_ig::graphql::{DocIds, Mutation};
 use snob_ig::model::clips::{LikedReel, Seed};
 use snob_ig::shortcode::{MediaPk, Opens, Shortcode};
 
-use crate::actions::writes::follow::{RememberedIds, refuse_no_csrf, write_gate};
-use crate::runtime::app::App;
+use snob_core::doc::writes::{Liked, Reel};
+
+use crate::actions::writes::follow::{Gate, RememberedIds, refuse_no_csrf, viewer_ref, write_gate};
+use crate::runtime::app::{App, Viewer};
 use crate::runtime::exit::{ExitCode, ExitError};
+use crate::runtime::mcp_acts::WaitKind;
 
-/// A like, or its undo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verb {
-    Like,
-    Unlike,
-}
-
-impl Verb {
-    /// The word a program matches on, and the one in a sentence.
-    pub fn present(self) -> &'static str {
-        match self {
-            Self::Like => "like",
-            Self::Unlike => "unlike",
-        }
-    }
-
-    /// Whether the reel is liked once it is done.
-    fn liked(self) -> bool {
-        self == Self::Like
-    }
-}
+/// A like or its undo, and how one ended: the document's own words
+/// (`snob_core::doc::writes`).
+pub use snob_core::doc::writes::{LikeOutcome as Outcome, LikeVerb as Verb};
 
 /// What a like refused in a cooldown says it did not do.
 pub const NOTHING_SENT: &str = crate::actions::writes::follow::NOTHING_SENT;
@@ -200,7 +185,7 @@ pub async fn write(app: &mut App, verb: Verb, reel: ByLink, confirmed: bool) -> 
         .client()
         .like_from_the_page(
             &reel.reel,
-            verb.liked(),
+            verb == Verb::Like,
             &address_of(&reel.code),
             &reel.bundles,
             &ids,
@@ -216,6 +201,34 @@ pub fn question(verb: Verb, code: &str) -> String {
         Verb::Like => format!("Like the reel {code} on Instagram? Its author will be notified."),
         Verb::Unlike => format!("Take back your like of the reel {code} on Instagram?"),
     }
+}
+
+/// The document of a like that ran, as the account `viewer` made it.
+pub fn liked(verb: Verb, done: &Done, viewer: &Viewer) -> Liked {
+    Liked {
+        action: verb,
+        reel: Reel {
+            code: done.code.clone(),
+            pk: done.pk.get().to_string(),
+        },
+        outcome: done.outcome,
+        changed: done.outcome.changed(),
+        liked: done.liked,
+        viewer: viewer_ref(viewer),
+    }
+}
+
+/// The check a like makes before anything is read, from files alone
+/// (`follow::Gate::clear`): **a like has no path without snob's browser**,
+/// and waits for no write bucket, so an agent's is bounded by the wait for
+/// a request.
+pub(crate) fn clear_ahead(gate: &Gate<'_>, verb: Verb) -> Result<()> {
+    gate.clear(
+        verb.present(),
+        Some(&|| no_browser(verb)),
+        WaitKind::Request,
+    )?;
+    Ok(())
 }
 
 /// The refusal of a session that has no CSRF token to like with.
@@ -237,60 +250,9 @@ pub fn no_browser(verb: Verb) -> anyhow::Error {
     .into()
 }
 
-fn not_a_reel(why: String) -> anyhow::Error {
+/// The refusal of a link or a code that names no reel, `why` saying so.
+pub(crate) fn not_a_reel(why: String) -> anyhow::Error {
     ExitError::new(ExitCode::Error, format!("{why}; nothing was sent")).into()
-}
-
-/// How a like ended, as a word a program can match on and a sentence a
-/// person can read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    AlreadyLiked,
-    NotLiked,
-    /// The question was asked and answered no; nothing was sent.
-    Declined,
-    Liked,
-    Unliked,
-    /// Instagram took the like and said the reel stands as it was.
-    Unchanged,
-}
-
-impl Outcome {
-    /// The `outcome` field of `--json`. Part of the JSON contract.
-    pub fn token(self) -> &'static str {
-        match self {
-            Self::AlreadyLiked => "already_liked",
-            Self::NotLiked => "not_liked",
-            Self::Declined => "declined",
-            Self::Liked => "liked",
-            Self::Unliked => "unliked",
-            Self::Unchanged => "unchanged",
-        }
-    }
-
-    /// Whether this run changed anything on Instagram.
-    pub fn changed(self) -> bool {
-        matches!(self, Self::Liked | Self::Unliked)
-    }
-
-    /// The sentence a person is told.
-    pub fn sentence(self, verb: Verb, code: &str) -> Option<String> {
-        Some(match self {
-            Self::AlreadyLiked => format!("You already like the reel {code}."),
-            Self::NotLiked => format!("You do not like the reel {code}."),
-            Self::Declined => return None,
-            Self::Liked => format!("Liked the reel {code}."),
-            Self::Unliked => format!("Took back your like of the reel {code}."),
-            Self::Unchanged => match verb {
-                Verb::Like => {
-                    format!("Instagram accepted the like, but the reel {code} is still not liked.")
-                }
-                Verb::Unlike => {
-                    format!("Instagram accepted the request, but the reel {code} is still liked.")
-                }
-            },
-        })
-    }
 }
 
 /// What the reel's page already says, when it says the like would change
