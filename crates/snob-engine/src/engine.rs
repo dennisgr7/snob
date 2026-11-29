@@ -459,24 +459,29 @@ impl Engine {
     /// account, and so is an empty name ([`Who::given`] reads one as the
     /// active account).
     pub fn resolve(&self, who: &Who) -> Result<Option<Viewer>, Failure> {
-        // Before the list is read: it may be gone or damaged.
-        if *who == Who::Nobody {
-            return Ok(None);
-        }
-        let registry = Registry::load(self.paths()).map_err(anyhow::Error::from)?;
+        let registry = || Registry::load(self.paths()).map_err(anyhow::Error::from);
         let found = match who {
-            Who::Nobody => Err(Unresolved::NoAccount),
-            Who::Active => crate::runtime::account::resolve(None, None, &registry),
-            Who::ActiveIfChosen => match crate::runtime::account::resolve(None, None, &registry) {
-                Err(Unresolved::NoneChosen) => Err(Unresolved::NoAccount),
-                found => found,
-            },
-            Who::Named(name) => crate::runtime::account::named(name, &registry),
-            Who::Pk(_) if registry.accounts.is_empty() => Err(Unresolved::NoAccount),
-            Who::Pk(pk) => registry
-                .get(*pk)
-                .map(Viewer::from)
-                .ok_or_else(|| Unresolved::Unknown(pk.to_string())),
+            // Before the list is read: it may be gone or damaged.
+            Who::Nobody => return Ok(None),
+            Who::Active => crate::runtime::account::resolve(None, None, &registry()?),
+            Who::ActiveIfChosen => {
+                match crate::runtime::account::resolve(None, None, &registry()?) {
+                    Err(Unresolved::NoneChosen) => Err(Unresolved::NoAccount),
+                    found => found,
+                }
+            }
+            Who::Named(name) => crate::runtime::account::named(name, &registry()?),
+            Who::Pk(pk) => {
+                let registry = registry()?;
+                if registry.accounts.is_empty() {
+                    Err(Unresolved::NoAccount)
+                } else {
+                    registry
+                        .get(*pk)
+                        .map(Viewer::from)
+                        .ok_or_else(|| Unresolved::Unknown(pk.to_string()))
+                }
+            }
         };
         match found {
             Ok(viewer) => Ok(Some(viewer)),
