@@ -386,11 +386,15 @@ impl Script<'_> {
 
 impl ScansBackend for Scripted {
     // Not among what was asked: it reads files alone.
-    fn list_kept(&self, owner: Named, side: Side) -> Answer<Option<Listed>> {
+    fn list_kept(&self, owner: Named, side: Side, viewer: Pk) -> Answer<Option<Listed>> {
         let (answer, answered) = oneshot::channel();
         let backend = self.clone();
         let send = move || {
-            let kept = backend.state().kept_lists.get(&(owner.pk, side)).cloned();
+            let state = backend.state();
+            let kept = (state.viewer() == viewer)
+                .then(|| state.kept_lists.get(&(owner.pk, side)).cloned())
+                .flatten();
+            drop(state);
             let _ = answer.send(kept);
         };
         let mut state = self.state();
@@ -484,8 +488,13 @@ impl ScansBackend for Scripted {
         })
     }
 
-    fn scan_going(&self) -> Answer<Going> {
-        self.answer(Asked::ScanGoing, |state| state.going.clone())
+    fn scan_going(&self, viewer: Pk) -> Answer<Going> {
+        self.answer(Asked::ScanGoing, move |state| {
+            if state.viewer() != viewer {
+                return Going::Nothing;
+            }
+            state.going.clone()
+        })
     }
 
     fn scan_progress(&self, scan: Scanning) -> Answer<Result<Option<ScanProgress>, Unread>> {
@@ -549,8 +558,11 @@ impl ScansBackend for Scripted {
         })
     }
 
-    fn scan_kept(&self, owner: Named) -> Answer<Option<Scan>> {
+    fn scan_kept(&self, owner: Named, viewer: Pk) -> Answer<Option<Scan>> {
         self.answer(Asked::ScanKept(owner.pk), move |state| {
+            if state.viewer() != viewer {
+                return None;
+            }
             state.kept_scans.get(&owner.pk).map(scan_of)
         })
     }
@@ -560,8 +572,12 @@ impl ScansBackend for Scripted {
         owner: Named,
         set: ScanSet,
         narrow: Option<Narrow>,
+        viewer: Pk,
     ) -> Answer<Option<Listed>> {
         self.answer(Asked::ScanSet(owner.pk, set, narrow), move |state| {
+            if state.viewer() != viewer {
+                return None;
+            }
             let stored = state.kept_scans.get(&owner.pk)?;
             if stored.crossable != Crossable::Yes {
                 return None;
@@ -580,12 +596,14 @@ impl ScansBackend for Scripted {
         self.state().start_fails != Some(NotStarted::NoSnob)
     }
 
-    fn scans(&self) -> Answer<Vec<ScanRow>> {
-        self.answer(Asked::Scans, |state| {
+    fn scans(&self, viewer: Pk) -> Answer<Vec<ScanRow>> {
+        self.answer(Asked::Scans, move |state| {
+            if state.viewer() != viewer {
+                return Vec::new();
+            }
             if let Some(rows) = &state.scan_rows {
                 return rows.clone();
             }
-            let viewer = state.viewer();
             let mut rows: Vec<ScanRow> = state
                 .kept_scans
                 .iter()

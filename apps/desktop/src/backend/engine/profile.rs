@@ -14,7 +14,7 @@ use snob_engine::runtime::app::App;
 use snob_engine::runtime::cache::Drawing;
 use tokio::sync::{mpsc, watch};
 
-use super::{Engine, in_use, opened, unread};
+use super::{Engine, acting_as, in_use, opened_as, unread};
 use crate::backend::{
     Account, Answer, Cursor, Highlight, MOST_PICTURES, Profile, ProfileBackend, Tile, TileKind,
     Tiles, Unread,
@@ -174,10 +174,10 @@ fn rest_ends(left: std::time::Duration) -> Epoch {
 }
 
 impl ProfileBackend for Engine {
-    fn profile_kept(&self, who: Named) -> Answer<Option<Profile>> {
+    fn profile_kept(&self, who: Named, viewer: Pk) -> Answer<Option<Profile>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            let viewer = in_use(&paths)?;
+            let viewer = acting_as(&paths, viewer)?;
             let shown = snob_engine::runtime::cache::shown(&paths, viewer, who.pk)?;
             Some(Profile {
                 named: Named {
@@ -220,12 +220,12 @@ impl ProfileBackend for Engine {
         })
     }
 
-    fn profile(&self, who: Named) -> Answer<Result<Profile, Unread>> {
+    fn profile(&self, who: Named, viewer: Pk) -> Answer<Result<Profile, Unread>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         let addresses = Arc::clone(&self.addresses);
         self.runtime.run(move || async move {
             use snob_engine::actions::profile::{self, MutualPolicy, Reads, Visibility};
-            let (viewer, app) = opened(&paths, &secrets, None, None)?;
+            let (viewer, app) = opened_as(&paths, &secrets, viewer, None, None)?;
             let username = who.username.clone().ok_or(Unread::Nobody)?;
             // `snob profile`'s own read, less the stories.
             let reads = Reads {
@@ -302,12 +302,12 @@ impl ProfileBackend for Engine {
         })
     }
 
-    fn tiles(&self, who: Named, tab: Tab) -> Answer<Result<Tiles, Unread>> {
+    fn tiles(&self, who: Named, tab: Tab, viewer: Pk) -> Answer<Result<Tiles, Unread>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         let held = Arc::clone(&self.cursors);
         let era = lock(&held).era;
         self.runtime.run(move || async move {
-            let (viewer, app) = opened(&paths, &secrets, None, None)?;
+            let (viewer, app) = opened_as(&paths, &secrets, viewer, None, None)?;
             let username = who.username.clone().ok_or(Unread::Nobody)?;
             let grid =
                 snob_engine::actions::posts::first_page(&app, &username, who.pk, profile_tab(tab))
@@ -330,10 +330,10 @@ impl ProfileBackend for Engine {
         })
     }
 
-    fn tiles_kept(&self, who: Named, tab: Tab) -> Answer<Option<Tiles>> {
+    fn tiles_kept(&self, who: Named, tab: Tab, viewer: Pk) -> Answer<Option<Tiles>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            let viewer = in_use(&paths)?;
+            let viewer = acting_as(&paths, viewer)?;
             let grid = snob_engine::runtime::cache::grid(&paths, viewer, who.pk, profile_tab(tab))?;
             let tiles = grid
                 .posts
@@ -361,6 +361,7 @@ impl ProfileBackend for Engine {
         who: Named,
         tab: Tab,
         after: Cursor,
+        viewer: Pk,
         resting: watch::Sender<Option<Epoch>>,
         stop: CancelToken,
     ) -> Answer<Result<Tiles, Unread>> {
@@ -368,7 +369,7 @@ impl ProfileBackend for Engine {
         let held = Arc::clone(&self.cursors);
         self.runtime.run(move || async move {
             let whose = Whose {
-                viewer: in_use(&paths).ok_or(Unread::NoSession)?,
+                viewer,
                 pk: who.pk,
                 tab,
             };
@@ -379,11 +380,8 @@ impl ProfileBackend for Engine {
                 tracing::debug!("a page was asked from a cursor not held for it");
                 return Err(Unread::Failed(String::new()));
             };
-            let (viewer, app) = match opened(&paths, &secrets, Some(stop.clone()), None) {
-                Ok((viewer, _)) if viewer != whose.viewer => {
-                    lock(&held).put_back(era, after, whose, at);
-                    return Err(Unread::Failed(String::new()));
-                }
+            let (viewer, app) = match opened_as(&paths, &secrets, viewer, Some(stop.clone()), None)
+            {
                 Ok(opened) => opened,
                 Err(why) => {
                     lock(&held).put_back(era, after, whose, at);
@@ -463,12 +461,13 @@ impl ProfileBackend for Engine {
     fn pictures(
         &self,
         wanted: Vec<(Pk, String)>,
+        viewer: Pk,
         came: mpsc::UnboundedSender<(Pk, PathBuf, bool)>,
         stop: CancelToken,
     ) -> Answer<()> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
-            let Some(viewer) = in_use(&paths) else {
+            let Some(viewer) = acting_as(&paths, viewer) else {
                 return;
             };
             snob_engine::runtime::cache::fetch_avatars_batch(
@@ -484,11 +483,11 @@ impl ProfileBackend for Engine {
         })
     }
 
-    fn full_picture(&self, who: Named) -> Answer<Option<PathBuf>> {
+    fn full_picture(&self, who: Named, viewer: Pk) -> Answer<Option<PathBuf>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         let largest = lock(&self.addresses).get(&who.pk).cloned();
         self.runtime.run(move || async move {
-            let viewer = in_use(&paths)?;
+            let viewer = acting_as(&paths, viewer)?;
             let key = who.pk.to_string();
             if let Some(kept) =
                 snob_engine::runtime::cache::drawing(&paths, viewer, Drawing::Largest, &key)
@@ -499,7 +498,7 @@ impl ProfileBackend for Engine {
             let Some(largest) = largest else {
                 return small();
             };
-            let (_, app) = opened(&paths, &secrets, None, None).ok()?;
+            let (_, app) = opened_as(&paths, &secrets, viewer, None, None).ok()?;
             // `snob pfp`'s own choice of picture.
             let picture = snob_engine::actions::profile::picture(
                 app.client(),
@@ -524,10 +523,10 @@ impl ProfileBackend for Engine {
         })
     }
 
-    fn picture_bytes(&self, who: Named) -> Answer<Option<Vec<u8>>> {
+    fn picture_bytes(&self, who: Named, viewer: Pk) -> Answer<Option<Vec<u8>>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            let viewer = in_use(&paths)?;
+            let viewer = acting_as(&paths, viewer)?;
             std::fs::read(snob_engine::runtime::cache::largest(
                 &paths, viewer, who.pk,
             )?)
@@ -535,10 +534,10 @@ impl ProfileBackend for Engine {
         })
     }
 
-    fn save_picture(&self, who: Named, folder: PathBuf) -> Answer<Option<PathBuf>> {
+    fn save_picture(&self, who: Named, viewer: Pk, folder: PathBuf) -> Answer<Option<PathBuf>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            let viewer = in_use(&paths)?;
+            let viewer = acting_as(&paths, viewer)?;
             let stem = who.username.as_deref().unwrap_or("picture");
             match snob_engine::runtime::cache::save_cached_picture(
                 &paths, viewer, who.pk, stem, &folder,

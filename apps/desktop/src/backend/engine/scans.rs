@@ -15,7 +15,7 @@ use snob_engine::runtime::paths::{AccountPaths, AppPaths, JobId};
 use snob_engine::runtime::{CancelToken, host};
 use tokio::sync::watch;
 
-use super::{Engine, acting_as, in_use, opened_as, paused, unread};
+use super::{Engine, acting_as, open_as, paused, unread};
 use crate::backend::{
     Answer, Cost, Crossable, Fate, Going, ListCost, Listed, Mutuals, Narrow, NotStarted, Person,
     Scan, ScanEnd, ScanProgress, ScanRow, ScanSet, Scanning, ScansBackend, Short, Tally, Unread,
@@ -440,14 +440,14 @@ fn scan_row(
 }
 
 impl ScansBackend for Engine {
-    fn list_kept(&self, owner: Named, side: Side) -> Answer<Option<Listed>> {
+    fn list_kept(&self, owner: Named, side: Side, viewer: Pk) -> Answer<Option<Listed>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
             let kind = kind_of(side);
-            let viewer = in_use(&paths)?;
+            let viewer = acting_as(&paths, viewer)?;
             let account = paths.account(viewer);
-            // Not `opened`: what was stored is served in a pause too, as
+            // Not `opened_as`: what was stored is served in a pause too, as
             // `--offline` serves it.
             let opened = App::open(&secrets.session_of(&account), &account, || host::Front {
                 notices: host::current_notices(),
@@ -532,8 +532,7 @@ impl ScansBackend for Engine {
                 walked: walked.clone(),
             });
             let progress: Arc<dyn host::Progress> = showing;
-            let (viewer, mut app) =
-                opened_as(&paths, &secrets, viewer, Some(stop), Some(progress))?;
+            let (viewer, mut app) = open_as(&paths, &secrets, viewer, Some(stop), Some(progress))?;
             let own = owner.pk == viewer;
             let target = if own {
                 None
@@ -633,11 +632,11 @@ impl ScansBackend for Engine {
         })
     }
 
-    fn scan_going(&self) -> Answer<Going> {
+    fn scan_going(&self, viewer: Pk) -> Answer<Going> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             use snob_engine::automation::jobs::scan;
-            let Some(viewer) = in_use(&paths) else {
+            let Some(viewer) = acting_as(&paths, viewer) else {
                 return Going::Nothing;
             };
             let account = paths.account(viewer);
@@ -723,11 +722,11 @@ impl ScansBackend for Engine {
         })
     }
 
-    fn scan_kept(&self, owner: Named) -> Answer<Option<Scan>> {
+    fn scan_kept(&self, owner: Named, viewer: Pk) -> Answer<Option<Scan>> {
         let (paths, held) = (self.paths.clone(), Arc::clone(&self.scans));
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
-            let viewer = in_use(&paths)?;
+            let viewer = acting_as(&paths, viewer)?;
             let account = paths.account(viewer);
             let found = match cross::scan_kept_and_latest(&account, viewer, owner.pk) {
                 Ok(found) => found?,
@@ -824,11 +823,12 @@ impl ScansBackend for Engine {
         owner: Named,
         set: ScanSet,
         narrow: Option<Narrow>,
+        viewer: Pk,
     ) -> Answer<Option<Listed>> {
         let (paths, held) = (self.paths.clone(), Arc::clone(&self.scans));
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
-            let viewer = in_use(&paths)?;
+            let viewer = acting_as(&paths, viewer)?;
             let account = paths.account(viewer);
             let ids = cross::newest_pair(&account, owner.pk).ok().flatten()?;
             let whose = (viewer, owner.pk);
@@ -876,11 +876,11 @@ impl ScansBackend for Engine {
         snob_engine::platform::system::exe::was_named()
     }
 
-    fn scans(&self) -> Answer<Vec<ScanRow>> {
+    fn scans(&self, viewer: Pk) -> Answer<Vec<ScanRow>> {
         let paths = self.paths.clone();
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
-            let Some(viewer) = in_use(&paths) else {
+            let Some(viewer) = acting_as(&paths, viewer) else {
                 return Vec::new();
             };
             match snob_engine::actions::history::scans(&paths.account(viewer), viewer) {

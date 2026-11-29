@@ -199,25 +199,31 @@ pub trait AuthBackend: Send + Sync + 'static {
 
 /// Profiles, highlights, post tabs, profile pictures and known accounts.
 pub trait ProfileBackend: Send + Sync + 'static {
-    /// What the account in use was last shown of `who`, at once: **read
-    /// from its cache, nothing sent** (`snob_engine::cache`). None when
-    /// nothing is kept.
-    fn profile_kept(&self, who: Named) -> Answer<Option<Profile>>;
+    /// What `viewer`, the account the view acts as, was last shown of
+    /// `who`, at once: **read from its cache, nothing sent**
+    /// (`snob_engine::cache`). None when nothing is kept, or when `viewer` is
+    /// no longer the one in use.
+    ///
+    /// **Every call here that acts as an account takes `viewer`**, the one
+    /// the view believes it acts as, and is refused (`Unread::NoSession`, or
+    /// nothing) when that is no longer the account in use: the view then
+    /// reads again who is signed in, and nothing is read, sent or shown as
+    /// somebody else.
+    fn profile_kept(&self, who: Named, viewer: Pk) -> Answer<Option<Profile>>;
 
     /// `who`'s profile read now: the profile, and its highlights' tray when
     /// it says it has some. **No story is read**: the profile says whether
     /// one is up, and that is all a page shows of it.
-    fn profile(&self, who: Named) -> Answer<Result<Profile, Unread>>;
+    fn profile(&self, who: Named, viewer: Pk) -> Answer<Result<Profile, Unread>>;
 
     /// The first page of `who`'s `tab`, its small pictures on disk: one
     /// request, asked once the tab is shown. A post's picture already kept
     /// is not downloaded again.
-    fn tiles(&self, who: Named, tab: Tab) -> Answer<Result<Tiles, Unread>>;
+    fn tiles(&self, who: Named, tab: Tab, viewer: Pk) -> Answer<Result<Tiles, Unread>>;
 
-    /// The first page of `who`'s `tab` the account in use was last shown,
-    /// at once: **read from its cache, nothing sent**. None when nothing is
-    /// kept.
-    fn tiles_kept(&self, who: Named, tab: Tab) -> Answer<Option<Tiles>>;
+    /// The first page of `who`'s `tab` `viewer` was last shown, at once:
+    /// **read from its cache, nothing sent**. None when nothing is kept.
+    fn tiles_kept(&self, who: Named, tab: Tab, viewer: Pk) -> Answer<Option<Tiles>>;
 
     /// The page of `who`'s `tab` that `after` points at, handed out by the
     /// page before ([`Tiles::next`]): **one request, a step after the page
@@ -226,15 +232,16 @@ pub trait ProfileBackend: Send + Sync + 'static {
     /// until when it rests, and `None` once it no longer does. **A page
     /// that failed leaves `after` where it was**, to be asked again from;
     /// one that came hands out the cursor after it, and `after` is spent.
-    /// A cursor is read once at a time, and only as the account in use it
-    /// was handed out to: a signing in or out and a change of account let
-    /// go of every cursor. One not held reads nothing and is answered
-    /// [`Unread::Failed`] with no code, as a page stopped is.
+    /// A cursor is read once at a time, and only as `viewer`, the account
+    /// in use it was handed out to: a signing in or out and a change of
+    /// account let go of every cursor. One not held reads nothing and is
+    /// answered [`Unread::Failed`] with no code, as a page stopped is.
     fn more_tiles(
         &self,
         who: Named,
         tab: Tab,
         after: Cursor,
+        viewer: Pk,
         resting: watch::Sender<Option<Epoch>>,
         stop: CancelToken,
     ) -> Answer<Result<Tiles, Unread>>;
@@ -256,21 +263,22 @@ pub trait ProfileBackend: Send + Sync + 'static {
     fn pictures(
         &self,
         wanted: Vec<(Pk, String)>,
+        viewer: Pk,
         came: mpsc::UnboundedSender<(Pk, PathBuf, bool)>,
         stop: CancelToken,
     ) -> Answer<()>;
 
     /// `who`'s picture at the largest size its profile names, on disk:
     /// fetched from the CDN once, for the viewer. None when there is none.
-    fn full_picture(&self, who: Named) -> Answer<Option<PathBuf>>;
+    fn full_picture(&self, who: Named, viewer: Pk) -> Answer<Option<PathBuf>>;
 
     /// The bytes of the largest picture of `who` on disk, for the clipboard.
-    fn picture_bytes(&self, who: Named) -> Answer<Option<Vec<u8>>>;
+    fn picture_bytes(&self, who: Named, viewer: Pk) -> Answer<Option<Vec<u8>>>;
 
     /// Copies the largest picture of `who` on disk into `folder`, **the
     /// system's downloads or one the person chose**, under a name of its
     /// own that replaces nothing, and answers the file made.
-    fn save_picture(&self, who: Named, folder: PathBuf) -> Answer<Option<PathBuf>>;
+    fn save_picture(&self, who: Named, viewer: Pk, folder: PathBuf) -> Answer<Option<PathBuf>>;
 }
 
 /// Lists, scan jobs, stored scan crossings and scan rows.
@@ -278,8 +286,12 @@ pub trait ScansBackend: Send + Sync + 'static {
     /// What was stored of `owner`'s `side` list, at once: the engine's list
     /// served from storage (`cache`, the command line's `--offline`),
     /// **nothing sent**, so it may be asked before the question another
-    /// account's list needs. None when nothing whole is stored.
-    fn list_kept(&self, owner: Named, side: Side) -> Answer<Option<Listed>>;
+    /// account's list needs. None when nothing whole is stored, or when
+    /// `viewer`, the account the view acts as, is no longer the one in use.
+    ///
+    /// **Every call here that acts as an account takes `viewer`**, as
+    /// [`ProfileBackend::profile_kept`] says.
+    fn list_kept(&self, owner: Named, side: Side, viewer: Pk) -> Answer<Option<Listed>>;
 
     /// Reads `owner`'s `side` list as `viewer`, telling `walked` what is
     /// read as each page comes, until `stop`. **Another account's only after
@@ -309,9 +321,10 @@ pub trait ScansBackend: Send + Sync + 'static {
     /// no longer the one in use.
     fn start_scan(&self, owner: Named, viewer: Pk) -> Answer<Result<Scanning, NotStarted>>;
 
-    /// The job of the account in use that is going, if one is: a scan, or
-    /// another walk and the lists it reads. **From the job's files alone.**
-    fn scan_going(&self) -> Answer<Going>;
+    /// The job of `viewer`, the account in use, that is going, if one is: a
+    /// scan, or another walk and the lists it reads. **From the job's files
+    /// alone.** Nothing when `viewer` is no longer the one in use.
+    fn scan_going(&self, viewer: Pk) -> Answer<Going>;
 
     /// Where `scan` is, read from its job's files; None once its job is
     /// gone. **An error is a read that failed this time**, which says
@@ -322,31 +335,35 @@ pub trait ScansBackend: Send + Sync + 'static {
     /// when it was over already.
     fn stop_scan(&self, scan: Scanning) -> Answer<bool>;
 
-    /// The scan of `owner` stored, as the account in use: **the newest pair
+    /// The scan of `owner` stored, as `viewer`, the account in use: **the newest pair
     /// of whole captures of one moment** (`engine::cross::kept`), its counts
     /// under each subfilter, who of the account in use's following follow
     /// it, and why a later scan did not finish. Nothing sent. None when
-    /// neither list was ever read whole.
-    fn scan_kept(&self, owner: Named) -> Answer<Option<Scan>>;
+    /// neither list was ever read whole, or when `viewer` is no longer the
+    /// one in use.
+    fn scan_kept(&self, owner: Named, viewer: Pk) -> Answer<Option<Scan>>;
 
     /// The rows of `set` of `owner`'s stored scan under `narrow`, crossed and
-    /// filtered by the engine (`Scanned::set`). Nothing sent. None without a
-    /// pair of one moment, or when it is another account's.
+    /// filtered by the engine (`Scanned::set`), as `viewer`. Nothing sent.
+    /// None without a pair of one moment, or when `viewer` is no longer the
+    /// one in use.
     fn scan_set(
         &self,
         owner: Named,
         set: ScanSet,
         narrow: Option<Narrow>,
+        viewer: Pk,
     ) -> Answer<Option<Listed>>;
 
     /// Whether a `snob` is beside the app to run a scan's job, as the app
     /// found one when it started (`front::snob_beside_the_app`).
     fn has_snob(&self) -> bool;
 
-    /// Every account whose lists are stored, as a scan, as the account in
-    /// use: **its own first**, then the newest (`history::scans`), with the
-    /// same counts its profile shows. Nothing sent.
-    fn scans(&self) -> Answer<Vec<ScanRow>>;
+    /// Every account whose lists are stored, as a scan, as `viewer`, the
+    /// account in use: **its own first**, then the newest (`history::scans`),
+    /// with the same counts its profile shows. Nothing sent, and nothing
+    /// answered when `viewer` is no longer the one in use.
+    fn scans(&self, viewer: Pk) -> Answer<Vec<ScanRow>>;
 
     /// Remembers whether a scan's results' filters are open, for the next
     /// results shown: **never which subfilter**.

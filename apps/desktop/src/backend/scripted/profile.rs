@@ -175,8 +175,11 @@ impl Script<'_> {
 
 impl ProfileBackend for Scripted {
     // Not among what was asked: it reads files alone.
-    fn profile_kept(&self, who: Named) -> Answer<Option<Profile>> {
+    fn profile_kept(&self, who: Named, viewer: Pk) -> Answer<Option<Profile>> {
         let state = self.state();
+        if state.viewer() != viewer {
+            return answered(None);
+        }
         let kept = state
             .accounts
             .iter()
@@ -191,8 +194,11 @@ impl ProfileBackend for Scripted {
         answered(kept)
     }
 
-    fn profile(&self, who: Named) -> Answer<Result<Profile, Unread>> {
+    fn profile(&self, who: Named, viewer: Pk) -> Answer<Result<Profile, Unread>> {
         self.answer(Asked::Profile(who.pk), move |state| {
+            if state.viewer() != viewer {
+                return Err(Unread::NoSession);
+            }
             let mut profile = profile_of(&who, &state.accounts, state.private);
             for highlight in &mut profile.highlights {
                 highlight.cover.clone_from(&state.highlight_cover);
@@ -202,8 +208,11 @@ impl ProfileBackend for Scripted {
         })
     }
 
-    fn tiles(&self, who: Named, tab: Tab) -> Answer<Result<Tiles, Unread>> {
+    fn tiles(&self, who: Named, tab: Tab, viewer: Pk) -> Answer<Result<Tiles, Unread>> {
         self.answer(Asked::Tiles(who.pk, tab), move |state| {
+            if state.viewer() != viewer {
+                return Err(Unread::NoSession);
+            }
             if state.private == Some(who.pk) {
                 return Err(Unread::Hidden);
             }
@@ -220,8 +229,12 @@ impl ProfileBackend for Scripted {
     }
 
     // Not among what was asked: it reads files alone.
-    fn tiles_kept(&self, who: Named, tab: Tab) -> Answer<Option<Tiles>> {
-        answered(self.state().kept_tiles.get(&(who.pk, tab)).cloned())
+    fn tiles_kept(&self, who: Named, tab: Tab, viewer: Pk) -> Answer<Option<Tiles>> {
+        let state = self.state();
+        if state.viewer() != viewer {
+            return answered(None);
+        }
+        answered(state.kept_tiles.get(&(who.pk, tab)).cloned())
     }
 
     fn more_tiles(
@@ -229,6 +242,7 @@ impl ProfileBackend for Scripted {
         who: Named,
         tab: Tab,
         after: Cursor,
+        viewer: Pk,
         resting: watch::Sender<Option<Epoch>>,
         stop: CancelToken,
     ) -> Answer<Result<Tiles, Unread>> {
@@ -250,6 +264,9 @@ impl ProfileBackend for Scripted {
         let asked = Asked::MoreTiles(who.pk, tab, page.unwrap_or(0));
         self.answer(asked, move |state| {
             resting.send_replace(None);
+            if state.viewer() != viewer {
+                return Err(Unread::NoSession);
+            }
             let Some(page) = page.filter(|_| state.cursors.contains_key(&after.0)) else {
                 return Err(Unread::Failed(String::new()));
             };
@@ -294,11 +311,15 @@ impl ProfileBackend for Scripted {
     fn pictures(
         &self,
         wanted: Vec<(Pk, String)>,
+        viewer: Pk,
         came: mpsc::UnboundedSender<(Pk, PathBuf, bool)>,
         stop: CancelToken,
     ) -> Answer<()> {
         let rows = wanted.iter().map(|(pk, _)| *pk).collect();
         self.answer(Asked::Pictures(rows), move |state| {
+            if state.viewer() != viewer {
+                return;
+            }
             for (pk, _) in wanted.into_iter().take(MOST_PICTURES) {
                 if stop.is_canceled() {
                     return;
@@ -312,8 +333,11 @@ impl ProfileBackend for Scripted {
         })
     }
 
-    fn full_picture(&self, who: Named) -> Answer<Option<PathBuf>> {
+    fn full_picture(&self, who: Named, viewer: Pk) -> Answer<Option<PathBuf>> {
         self.answer(Asked::FullPicture(who.pk), move |state| {
+            if state.viewer() != viewer {
+                return None;
+            }
             state
                 .accounts
                 .iter()
@@ -322,14 +346,16 @@ impl ProfileBackend for Scripted {
         })
     }
 
-    fn picture_bytes(&self, who: Named) -> Answer<Option<Vec<u8>>> {
-        self.answer(Asked::PictureBytes(who.pk), |_| {
-            Some(b"\x89PNG invented".to_vec())
+    fn picture_bytes(&self, who: Named, viewer: Pk) -> Answer<Option<Vec<u8>>> {
+        self.answer(Asked::PictureBytes(who.pk), move |state| {
+            (state.viewer() == viewer).then(|| b"\x89PNG invented".to_vec())
         })
     }
 
-    fn save_picture(&self, who: Named, folder: PathBuf) -> Answer<Option<PathBuf>> {
+    fn save_picture(&self, who: Named, viewer: Pk, folder: PathBuf) -> Answer<Option<PathBuf>> {
         let name = format!("{}.jpg", who.username.as_deref().unwrap_or("picture"));
-        self.answer(Asked::SavePicture(who.pk), move |_| Some(folder.join(name)))
+        self.answer(Asked::SavePicture(who.pk), move |state| {
+            (state.viewer() == viewer).then(|| folder.join(name))
+        })
     }
 }

@@ -484,7 +484,7 @@ impl ScanTracker {
         if is_home {
             self.read_the_scans(Some(viewer), cx);
         }
-        let finding = self.backend.scan_going();
+        let finding = self.backend.scan_going(viewer);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(going) = finding.await else {
                 return;
@@ -567,7 +567,7 @@ impl ScanTracker {
         let Some(viewer) = viewer else {
             return;
         };
-        let reading = self.backend.scans();
+        let reading = self.backend.scans(viewer);
         cx.spawn(async move |this, cx| {
             let Ok(rows) = reading.await else {
                 return;

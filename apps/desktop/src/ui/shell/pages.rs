@@ -137,12 +137,18 @@ struct ProfileReadEffect {
     account: Option<Profile>,
     asked_engine: bool,
     announce: Option<String>,
+    /// Refused as an account no longer in use: who is signed in is read
+    /// again.
+    look_again: bool,
 }
 
 /// A profile while the way back holds it: what was kept of it, then what
 /// was read, and each tab shown.
 pub(crate) struct ProfilePage {
     pub who: Named,
+    /// The account the page was opened as: **every read of it is made as
+    /// that account**, and refused once it is no longer the one in use.
+    pub viewer: Pk,
     pub profile: Option<Profile>,
     /// Since when the read came: what it changed comes in.
     pub read_at: Option<Instant>,
@@ -187,6 +193,7 @@ pub(crate) struct ProfilePage {
 impl ProfilePage {
     pub(crate) fn new(
         who: Named,
+        viewer: Pk,
         backend: Arc<dyn Backend>,
         shell: WeakEntity<Shell>,
         cx: &mut Context<Self>,
@@ -194,6 +201,7 @@ impl ProfilePage {
         let now = Instant::now();
         Self {
             who,
+            viewer,
             profile: None,
             read_at: None,
             failed: None,
@@ -228,12 +236,13 @@ impl ProfilePage {
     pub(crate) fn start_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.read_the_scan_kept(cx);
         let pk = self.who.pk;
-        let kept = self.backend.profile_kept(self.who.clone());
+        let viewer = self.viewer;
+        let kept = self.backend.profile_kept(self.who.clone(), viewer);
         let kept_tabs: Vec<_> = Tab::ALL
             .into_iter()
-            .map(|tab| (tab, self.backend.tiles_kept(self.who.clone(), tab)))
+            .map(|tab| (tab, self.backend.tiles_kept(self.who.clone(), tab, viewer)))
             .collect();
-        let reading = self.backend.profile(self.who.clone());
+        let reading = self.backend.profile(self.who.clone(), viewer);
         let shell = self.shell.clone();
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Some(kept)) = kept.await {
@@ -266,10 +275,14 @@ impl ProfilePage {
                 })
                 .ok();
             shell
-                .update(cx, |shell, cx| {
+                .update_in(cx, |shell, window, cx| {
                     shell.engine_answered(cx);
                     if let Some(effect) = effect {
+                        let look_again = effect.look_again;
                         shell.apply_profile_read(pk, effect, cx);
+                        if look_again {
+                            shell.look_again(window, cx);
+                        }
                     }
                 })
                 .ok();
@@ -287,6 +300,7 @@ impl ProfilePage {
             account: None,
             asked_engine: false,
             announce: None,
+            look_again: false,
         };
         match read {
             Some(Ok(profile)) => {
@@ -312,6 +326,7 @@ impl ProfilePage {
             }
             Some(Err(why)) => {
                 let said = super::super::screens::profile::unread_words(&why, Look::now(cx));
+                effect.look_again = why == Unread::NoSession;
                 self.failed = Some(why);
                 effect.announce = Some(said);
             }
@@ -331,7 +346,7 @@ impl ProfilePage {
             .as_ref()
             .map_or_else(|| self.who.clone(), |profile| profile.named.clone());
         self.tabs.insert(tab, TabRead::Reading);
-        let reading = self.backend.tiles(who, tab);
+        let reading = self.backend.tiles(who, tab, self.viewer);
         let shell = self.shell.clone();
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
@@ -441,9 +456,9 @@ impl ProfilePage {
             .map_or_else(|| self.who.clone(), |profile| profile.named.clone());
         tracing::debug!(?tab, "a profile's tab reads on");
         let (resting, mut heard) = watch::channel(None);
-        let reading = self
-            .backend
-            .more_tiles(who, tab, after, resting, asked.stop.clone());
+        let reading =
+            self.backend
+                .more_tiles(who, tab, after, self.viewer, resting, asked.stop.clone());
         let shell = self.shell.clone();
         shell.update(cx, |shell, cx| shell.engine_asked(cx)).ok();
         cx.spawn_in(window, async move |this, cx| {
@@ -596,7 +611,7 @@ impl ProfilePage {
 
     /// Reads the profile's scan stored: **nothing is sent**.
     pub(crate) fn read_the_scan_kept(&mut self, cx: &mut Context<Self>) {
-        let reading = self.backend.scan_kept(self.who.clone());
+        let reading = self.backend.scan_kept(self.who.clone(), self.viewer);
         cx.spawn(async move |this, cx| {
             let Ok(kept) = reading.await else {
                 return;
@@ -855,7 +870,7 @@ impl PeopleList {
             results.narrows_since = Instant::now();
             self.side = side_of(set);
         }
-        let kept = self.backend.scan_kept(self.owner.clone());
+        let kept = self.backend.scan_kept(self.owner.clone(), self.viewer);
         cx.spawn(async move |this, cx| {
             let Ok(kept) = kept.await else {
                 return;
@@ -882,9 +897,9 @@ impl PeopleList {
         results.asked += 1;
         let asked = results.asked;
         let chosen = results.panel.chosen;
-        let rows = self
-            .backend
-            .scan_set(self.owner.clone(), chosen.set, chosen.narrow);
+        let rows =
+            self.backend
+                .scan_set(self.owner.clone(), chosen.set, chosen.narrow, self.viewer);
         cx.spawn(async move |this, cx| {
             let Ok(rows) = rows.await else {
                 return;
@@ -1247,7 +1262,7 @@ impl PeopleList {
         let stop = CancelToken::default();
         self.picture_stop = Some(stop.clone());
         let (came, mut heard) = mpsc::unbounded_channel();
-        let answer = self.backend.pictures(wanted, came, stop);
+        let answer = self.backend.pictures(wanted, self.viewer, came, stop);
         cx.spawn(async move |this, cx| {
             while let Some((pk, picture, fetched)) = heard.recv().await {
                 let told = this.update(cx, |list, cx| list.picture_came(pk, picture, fetched, cx));
@@ -1464,6 +1479,9 @@ fn answered_of(listed: &Listed) -> people::Answered {
 /// The picture of an account, large over the screen.
 pub(crate) struct PictureViewer {
     pub who: Named,
+    /// The account its page was opened as, which it is fetched, copied and
+    /// saved as.
+    pub seen_as: Pk,
     /// The small picture, shown until the large one is drawn.
     pub small: Option<PathBuf>,
     pub large: Option<PathBuf>,
@@ -1538,6 +1556,8 @@ pub(crate) struct Popup {
 pub(crate) struct ListQuestion {
     pub owner: Named,
     pub side: Side,
+    /// The account it is asked as, whose yes it is.
+    pub viewer: Pk,
     pub focus: FocusHandle,
     /// The answer focus starts on: the one that reads nothing.
     pub cancel: FocusHandle,
@@ -1586,8 +1606,9 @@ pub(crate) struct Pages {
     pub parked: people::Parked<(Pk, Side)>,
     pub parked_lists: HashMap<(Pk, Side), Entity<PeopleList>>,
     /// The list another account's yes was just given for: **the one list
-    /// of another account that may be read when it is shown next**.
-    pub consented: Option<(Pk, Side)>,
+    /// of another account that may be read when it is shown next**, and
+    /// only as the account the yes was given as.
+    pub consented: Option<(Pk, Side, Pk)>,
     /// The scans' results the way back holds, by whose scan they are, and
     /// those left, kept in memory as lists are: **none of them reads**.
     pub results: HashMap<Pk, Entity<PeopleList>>,
@@ -1653,13 +1674,19 @@ impl Shell {
             .chain(std::iter::once(self.flow.screen()))
             .cloned()
             .collect();
+        let viewer = self.active().map(|account| account.named.pk);
         self.pages.profiles.retain(|pk, page| {
+            // A page opened as another account than the one in use is made
+            // again, as the one in use.
+            let kept = Some(page.read(cx).viewer) == viewer
+                && held
+                    .iter()
+                    .any(|screen| matches!(screen, Screen::Profile(who) if who.pk == *pk));
             // A page held but not shown reads no further: its cursor stays.
-            if !matches!(&self.shown, Screen::Profile(who) if who.pk == *pk) {
+            if !kept || !matches!(&self.shown, Screen::Profile(who) if who.pk == *pk) {
                 page.update(cx, |page, _| page.stop_reading_on());
             }
-            held.iter()
-                .any(|screen| matches!(screen, Screen::Profile(who) if who.pk == *pk))
+            kept
         });
         self.pages
             ._profile_obs
@@ -1722,10 +1749,11 @@ impl Shell {
                 // **Nor a list a job reads now**: it shows what is stored.
                 let claimed = self.claims(owner.pk, side, cx);
                 let may_read = !claimed
-                    && (consented == Some((owner.pk, side))
-                        || self
-                            .active()
-                            .is_some_and(|viewer| !profile::asks_first(owner.pk, viewer.named.pk)));
+                    && self.active().is_some_and(|viewer| {
+                        let viewer = viewer.named.pk;
+                        consented == Some((owner.pk, side, viewer))
+                            || !profile::asks_first(owner.pk, viewer)
+                    });
                 self.pages.detached.retain(|list| list.upgrade().is_some());
                 let going = self.pages.detached.iter().find_map(|list| {
                     let list = list.upgrade()?;
@@ -1785,10 +1813,13 @@ impl Shell {
 
     /// Shows what was kept of `who` at once, and reads it now.
     fn read_the_profile(&mut self, who: Named, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(viewer) = self.active().map(|account| account.named.pk) else {
+            return;
+        };
         let pk = who.pk;
         let backend = Arc::clone(&self.backend);
         let shell = cx.entity().downgrade();
-        let page = cx.new(|cx| ProfilePage::new(who, backend, shell, cx));
+        let page = cx.new(|cx| ProfilePage::new(who, viewer, backend, shell, cx));
         let obs = cx.observe(&page, |shell, page, cx| {
             if shell
                 .profile_page()
@@ -2044,13 +2075,14 @@ impl Shell {
         let Some(page) = self.profile_page() else {
             return;
         };
-        let (profile, back_to, on_the_page, clip) = {
+        let (profile, seen_as, back_to, on_the_page, clip) = {
             let page = page.read(cx);
             let Some(profile) = page.profile.clone() else {
                 return;
             };
             (
                 profile,
+                page.viewer,
                 Some(page.picture_button.clone()),
                 page.picture_drawn.clone(),
                 page.picture_clip.clone(),
@@ -2088,6 +2120,7 @@ impl Shell {
         }
         self.pages.viewer = Some(PictureViewer {
             who: who.clone(),
+            seen_as,
             small: profile.picture.clone(),
             large,
             large_since,
@@ -2104,7 +2137,7 @@ impl Shell {
             said: None,
             back_to,
         });
-        let fetching = self.backend.full_picture(who.clone());
+        let fetching = self.backend.full_picture(who.clone(), seen_as);
         self.engine_asked(cx);
         cx.spawn_in(window, async move |this, cx| {
             let large = fetching.await;
@@ -2277,7 +2310,7 @@ impl Shell {
             return;
         };
         viewer.menu = None;
-        let who = viewer.who.clone();
+        let (who, seen_as) = (viewer.who.clone(), viewer.seen_as);
         window.focus(&viewer.focus.clone(), cx);
         tracing::info!(action = "save_profile_picture", ask, "action");
         let folder = if ask {
@@ -2290,7 +2323,7 @@ impl Shell {
             let Ok(Some(folder)) = folder.await else {
                 return;
             };
-            let Ok(saved) = backend.save_picture(who, folder).await else {
+            let Ok(saved) = backend.save_picture(who, seen_as, folder).await else {
                 return;
             };
             this.update(cx, |this, cx| {
@@ -2324,7 +2357,9 @@ impl Shell {
         viewer.menu = None;
         window.focus(&viewer.focus.clone(), cx);
         tracing::info!(action = "copy_profile_picture", "action");
-        let reading = self.backend.picture_bytes(viewer.who.clone());
+        let reading = self
+            .backend
+            .picture_bytes(viewer.who.clone(), viewer.seen_as);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(bytes) = reading.await else {
                 return;
@@ -2390,6 +2425,7 @@ impl Shell {
             self.pages.asking = Some(ListQuestion {
                 owner: profile.named,
                 side,
+                viewer,
                 focus,
                 cancel,
                 from,
@@ -2423,7 +2459,7 @@ impl Shell {
     pub(crate) fn read_the_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(asked) = self.pages.asking.take() {
             tracing::info!(action = "consent_to_list", "action");
-            self.pages.consented = Some((asked.owner.pk, asked.side));
+            self.pages.consented = Some((asked.owner.pk, asked.side, asked.viewer));
             self.happened(
                 Event::OpenList {
                     owner: asked.owner,
@@ -2453,7 +2489,7 @@ impl Shell {
         let pk = owner.pk;
         let list = cx.new(|cx| PeopleList::new(owner.clone(), side, viewer, backend, shell, cx));
         self.pages.lists.insert((owner.pk, side), list.clone());
-        let kept = self.backend.list_kept(owner, side);
+        let kept = self.backend.list_kept(owner, side, viewer);
         cx.spawn_in(window, async move |this, cx| {
             let kept = kept.await.ok().flatten();
             this.update_in(cx, |this, window, cx| {

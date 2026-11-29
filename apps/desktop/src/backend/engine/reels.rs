@@ -27,7 +27,7 @@ use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::shortcode::{CommentPk, MediaPk};
 
-use super::{Engine, opened, opened_as, unread};
+use super::{Engine, opened_as, unread};
 use crate::backend::reels::{
     CommentId, CommentItem, CommentsPage, FeedUpdate, Liked, PlayStart, Prepared, ReelId, ReelItem,
     Reels, ReelsError, RepliesPage, Saved,
@@ -177,6 +177,9 @@ impl Visit {
         }
     }
 
+    /// A visit of its own, its era moved on. **Its scratch directory is
+    /// emptied by the caller once the visit's lock is let go of**: a press of
+    /// a heart on the window's thread never waits on the disk.
     fn reset(&mut self) {
         self.era += 1;
         self.cancel.cancel();
@@ -186,7 +189,24 @@ impl Visit {
         self.shown.clear();
         self.chosen.clear();
         self.comments.clear();
-        let _ = std::fs::remove_dir_all(&self.scratch_dir);
+    }
+
+    /// A heart for the reel `id` as this visit holds it, Instagram having
+    /// last said `said` of it: none when the visit does not hold the reel.
+    fn heart_of(&self, id: ReelId, said: Option<bool>) -> Result<Heart, ReelsError> {
+        let Some(reel) = self.feed.loaded().iter().find(|r| r.pk().get() == id.get()) else {
+            return Err(ReelsError::Failed(String::new()));
+        };
+        let Some(liked_reel) = reel.liked() else {
+            return Err(ReelsError::Failed(log::failed(&anyhow!(
+                "reel has no like seed"
+            ))));
+        };
+        Ok(Heart::new(
+            liked_reel,
+            reel.address(),
+            said.or(reel.has_liked()),
+        ))
     }
 }
 
@@ -208,6 +228,9 @@ type Settled = tokio::sync::watch::Sender<Option<Result<bool, ReelsError>>>;
 struct Hearted {
     heart: Heart,
     settled: Arc<Settled>,
+    /// The visit whose item and address its likes are sent from: **never
+    /// one of a visit before**, whose document the reel may not be on.
+    era: u64,
 }
 
 /// Engine-backed implementation of [`Reels`].
@@ -287,9 +310,7 @@ impl EngineReels {
                     },
                     Err(err) => break Err(refused(from_anyhow(&self.paths, viewer, err))),
                 };
-                let next = lock(&self.hearts)
-                    .get_mut(&(viewer, id.get()))
-                    .and_then(|hearted| hearted.heart.answered(&said));
+                let next = self.answered(id, viewer, &said);
                 match (said, next) {
                     (Ok(_), Some(next)) => press = next,
                     (Ok(liked), None) => break Ok(liked),
@@ -300,6 +321,42 @@ impl EngineReels {
         };
         settled.send_replace(Some(came.clone()));
         came
+    }
+
+    /// The like in flight of `id` answered `said`: the next like to send,
+    /// if any, **from the visit going**. One wanted meanwhile on a heart of
+    /// a visit before is sent from this visit's item, as this visit's
+    /// heart; with no such item it is not sent, and the heart shows what
+    /// Instagram said.
+    fn answered(
+        &self,
+        id: ReelId,
+        viewer: Pk,
+        said: &Result<bool, snob_engine::runtime::ig::IgError>,
+    ) -> Option<Press> {
+        let v = lock(&self.visit);
+        let mut hearts = lock(&self.hearts);
+        let hearted = hearts.get_mut(&(viewer, id.get()))?;
+        let next = hearted.heart.answered(said);
+        if next.is_none() || (hearted.era == v.era && v.viewer == Some(viewer)) {
+            return next;
+        }
+        let wanted = hearted.heart.shows();
+        let fresh = (v.viewer == Some(viewer))
+            .then(|| v.heart_of(id, hearted.heart.said()).ok())
+            .flatten();
+        match fresh {
+            Some(mut heart) => {
+                let press = heart.press(wanted);
+                hearted.heart = heart;
+                hearted.era = v.era;
+                press
+            }
+            None => {
+                hearted.heart.refused();
+                None
+            }
+        }
     }
 
     fn snapshot(feed: &Feed) -> FeedUpdate {
@@ -433,7 +490,7 @@ impl Reels for EngineReels {
         })
     }
 
-    fn enter(&self) -> Answer<Result<FeedUpdate, ReelsError>> {
+    fn enter(&self, viewer: Pk) -> Answer<Result<FeedUpdate, ReelsError>> {
         if let Err(command) = self.check_ffmpeg() {
             return crate::backend::answered(Err(ReelsError::NoFfmpeg { command }));
         }
@@ -454,8 +511,8 @@ impl Reels for EngineReels {
                 }
                 let _ = std::fs::remove_dir_all(&scratch_dir);
             }
-            let (viewer, app) =
-                opened(&this.paths, &this.secrets, Some(cancel), None).map_err(from_unread)?;
+            let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
+                .map_err(from_unread)?;
             {
                 let mut v = lock(&this.visit);
                 if v.era != era {
@@ -752,22 +809,30 @@ impl Reels for EngineReels {
             };
             let mut hearts = lock(&self.hearts);
             let hearted = match hearts.entry((viewer, id.get())) {
-                std::collections::hash_map::Entry::Occupied(kept) => kept.into_mut(),
-                std::collections::hash_map::Entry::Vacant(none) => {
-                    let Some(reel) = v.feed.loaded().iter().find(|r| r.pk().get() == id.get())
-                    else {
-                        return refused(ReelsError::Failed(String::new()));
-                    };
-                    let Some(liked_reel) = reel.liked() else {
-                        return refused(ReelsError::Failed(log::failed(&anyhow!(
-                            "reel has no like seed"
-                        ))));
-                    };
-                    none.insert(Hearted {
-                        heart: Heart::new(liked_reel, reel.address(), reel.has_liked()),
-                        settled: Arc::new(Settled::new(None)),
-                    })
+                std::collections::hash_map::Entry::Occupied(kept) => {
+                    let kept = kept.into_mut();
+                    // A heart of a visit before with nothing in flight is
+                    // made again from this visit's item, as Instagram last
+                    // said of it.
+                    if kept.era != v.era && !kept.heart.in_flight() {
+                        match v.heart_of(id, kept.heart.said()) {
+                            Ok(heart) => {
+                                kept.heart = heart;
+                                kept.era = v.era;
+                            }
+                            Err(why) => return refused(why),
+                        }
+                    }
+                    kept
                 }
+                std::collections::hash_map::Entry::Vacant(none) => match v.heart_of(id, None) {
+                    Ok(heart) => none.insert(Hearted {
+                        heart,
+                        settled: Arc::new(Settled::new(None)),
+                        era: v.era,
+                    }),
+                    Err(why) => return refused(why),
+                },
             };
             let in_flight = hearted.heart.in_flight();
             let then = match hearted.heart.press(wanted) {

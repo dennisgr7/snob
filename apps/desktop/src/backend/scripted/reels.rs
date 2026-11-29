@@ -395,7 +395,8 @@ impl Reels for ScriptedReels {
         })
     }
 
-    fn enter(&self) -> Answer<Result<FeedUpdate, ReelsError>> {
+    // The script's feed is nobody's: any account the view acts as enters it.
+    fn enter(&self, _viewer: snob_core::Pk) -> Answer<Result<FeedUpdate, ReelsError>> {
         let (tx, rx) = oneshot::channel();
         let this = self.clone();
         let produce = move || {

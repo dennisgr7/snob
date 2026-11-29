@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use snob_core::Epoch;
+use snob_core::{Epoch, Pk};
 #[cfg(feature = "testing")]
 use snob_engine::platform::ffmpeg::play::{FrameRate, Layout, Picture};
 
@@ -153,8 +153,11 @@ pub trait Reels: Send + Sync + 'static {
     /// The [`MediaOpener`] the player reads prepared reels from.
     fn opener(&self) -> Arc<dyn MediaOpener>;
 
-    /// Enters `/reels/` and returns its first page.
-    fn enter(&self) -> Answer<Result<FeedUpdate, ReelsError>>;
+    /// Enters `/reels/` as `viewer`, the account the view acts as, and
+    /// returns its first page. **Refused as [`ReelsError::NoSession`], with
+    /// nothing sent, when `viewer` is no longer the account in use**: every
+    /// call of the visit after acts as the account it was entered as.
+    fn enter(&self, viewer: Pk) -> Answer<Result<FeedUpdate, ReelsError>>;
 
     /// Marks the reel at `at` current in the feed, trims scratch to the
     /// nearest reels, and fetches the next page when the feed wants one.

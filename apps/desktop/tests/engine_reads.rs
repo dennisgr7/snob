@@ -211,6 +211,7 @@ fn read_on_in(engine: &Engine, who: &Named, tab: Tab, tiles: &Tiles) -> Result<T
             who.clone(),
             tab,
             tiles.next.expect("a cursor handed out"),
+            Pk::new(world::ME),
             resting,
             CancelToken::default(),
         )
@@ -245,7 +246,7 @@ fn a_tabs_next_page_comes_from_the_cursor_the_page_before_handed_out() {
     });
 
     let first = engine
-        .tiles(who.clone(), Tab::Posts)
+        .tiles(who.clone(), Tab::Posts, Pk::new(world::ME))
         .blocking_recv()
         .unwrap()
         .expect("the first page is read");
@@ -289,7 +290,7 @@ fn a_page_that_failed_is_asked_again_from_the_same_cursor_without_opening_the_ta
         person.tab_posts = 20;
     });
     let first = engine
-        .tiles(who.clone(), Tab::Tagged)
+        .tiles(who.clone(), Tab::Tagged, Pk::new(world::ME))
         .blocking_recv()
         .unwrap()
         .expect("the first page is read");
@@ -321,7 +322,7 @@ fn a_cursor_handed_out_before_signing_in_again_reads_nothing() {
         person.posts = 20;
     });
     let first = engine
-        .tiles(who.clone(), Tab::Posts)
+        .tiles(who.clone(), Tab::Posts, Pk::new(world::ME))
         .blocking_recv()
         .unwrap()
         .expect("the first page is read");
@@ -340,7 +341,7 @@ fn a_cursor_handed_out_before_signing_in_again_reads_nothing() {
     );
     assert_eq!(requests(), before, "nothing was sent");
     let read_again = engine
-        .tiles(who.clone(), Tab::Posts)
+        .tiles(who.clone(), Tab::Posts, Pk::new(world::ME))
         .blocking_recv()
         .unwrap()
         .expect("the first page again");
@@ -358,7 +359,7 @@ fn a_list_read_before_is_served_from_storage_with_nothing_sent() {
     let someone = named(world::SOMEONE, "someone");
     assert_eq!(
         engine
-            .list_kept(me.clone(), Side::Followers)
+            .list_kept(me.clone(), Side::Followers, Pk::new(world::ME))
             .blocking_recv()
             .unwrap(),
         None,
@@ -369,12 +370,12 @@ fn a_list_read_before_is_served_from_storage_with_nothing_sent() {
 
     let before = requests();
     let kept = engine
-        .list_kept(me.clone(), Side::Followers)
+        .list_kept(me.clone(), Side::Followers, Pk::new(world::ME))
         .blocking_recv()
         .unwrap()
         .expect("the walk was stored");
     let kept_theirs = engine
-        .list_kept(someone.clone(), Side::Following)
+        .list_kept(someone.clone(), Side::Following, Pk::new(world::ME))
         .blocking_recv()
         .unwrap()
         .expect("another account's walk was stored");
@@ -397,7 +398,7 @@ fn a_list_read_before_is_served_from_storage_with_nothing_sent() {
     );
     assert_eq!(
         engine
-            .list_kept(someone, Side::Followers)
+            .list_kept(someone, Side::Followers, Pk::new(world::ME))
             .blocking_recv()
             .unwrap(),
         None,
@@ -498,7 +499,7 @@ fn a_list_instagram_shows_only_part_of_says_why_it_is_not_whole() {
     );
     assert_eq!(
         engine
-            .list_kept(capped, Side::Followers)
+            .list_kept(capped, Side::Followers, Pk::new(world::ME))
             .blocking_recv()
             .unwrap(),
         None,
@@ -545,7 +546,7 @@ fn a_list_row_says_how_it_stands_as_the_walk_read_it() {
 
     let before = requests();
     let kept = engine
-        .list_kept(faces, Side::Followers)
+        .list_kept(faces, Side::Followers, Pk::new(world::ME))
         .blocking_recv()
         .unwrap()
         .expect("the walk was stored");
@@ -561,7 +562,7 @@ fn a_row_that_keeps_the_default_picture_asks_for_no_picture() {
     let faces = faces();
     let read = walked(&engine, &faces, Side::Followers);
     let kept = engine
-        .list_kept(faces, Side::Followers)
+        .list_kept(faces, Side::Followers, Pk::new(world::ME))
         .blocking_recv()
         .unwrap()
         .expect("the walk was stored");
@@ -620,7 +621,12 @@ fn a_rows_picture_comes_from_the_cdn_into_the_cache_once() {
     let fetch = || {
         let (came, mut heard) = mpsc::unbounded_channel();
         engine
-            .pictures(wanted.clone(), came, CancelToken::default())
+            .pictures(
+                wanted.clone(),
+                Pk::new(world::ME),
+                came,
+                CancelToken::default(),
+            )
             .blocking_recv()
             .expect("the engine answers");
         std::iter::from_fn(|| heard.try_recv().ok()).collect::<Vec<_>>()
@@ -683,7 +689,7 @@ fn read_earlier(sandbox: &Sandbox, of: u64, kind: Option<&str>, seconds: i64) {
 
 fn kept_scan(engine: &Engine, owner: &Named) -> Option<Scan> {
     engine
-        .scan_kept(owner.clone())
+        .scan_kept(owner.clone(), Pk::new(world::ME))
         .blocking_recv()
         .expect("the engine answers")
 }
@@ -703,7 +709,7 @@ fn set_of(
     narrow: Option<Narrow>,
 ) -> Option<Vec<String>> {
     let listed = engine
-        .scan_set(owner.clone(), set, narrow)
+        .scan_set(owner.clone(), set, narrow, Pk::new(world::ME))
         .blocking_recv()
         .expect("the engine answers")?;
     assert!(listed.whole && listed.limited.is_none());
@@ -811,7 +817,10 @@ fn the_scans_on_home_are_read_with_nothing_sent_and_write_no_file() {
     let dir = account.db_file().parent().unwrap().to_path_buf();
     let (before, sent) = (files_under(&dir), requests());
 
-    let scans = engine.scans().blocking_recv().expect("the engine answers");
+    let scans = engine
+        .scans(Pk::new(world::ME))
+        .blocking_recv()
+        .expect("the engine answers");
     assert_eq!(requests(), sent, "nothing was sent");
     assert_eq!(files_under(&dir), before, "no file written");
     let order: Vec<Pk> = scans.iter().map(|row| row.owner.pk).collect();
@@ -832,7 +841,10 @@ fn home_and_the_profile_show_the_same_counts_of_a_scan() {
     };
     let owner = lists_of(4_042, "counted", &[0, 1, 2, 3], &[2, 3, 4]);
     scanned(&engine, &owner);
-    let scans = engine.scans().blocking_recv().expect("the engine answers");
+    let scans = engine
+        .scans(Pk::new(world::ME))
+        .blocking_recv()
+        .expect("the engine answers");
     let home = scans
         .iter()
         .find(|row| row.owner.pk == owner.pk)
@@ -1083,7 +1095,11 @@ fn a_scan_job_s_progress_and_end_are_read_from_its_files() {
         })],
     );
     let before = requests();
-    let Going::Scan(scanning) = engine.scan_going().blocking_recv().unwrap() else {
+    let Going::Scan(scanning) = engine
+        .scan_going(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+    else {
         panic!("the scan is found going");
     };
     assert_eq!(scanning.id, id.to_string());
@@ -1138,7 +1154,13 @@ fn a_scan_job_s_progress_and_end_are_read_from_its_files() {
         .unwrap()
         .expect("its end is read");
     assert_eq!(ended.ended, Some(ScanEnd::Whole));
-    assert_eq!(engine.scan_going().blocking_recv().unwrap(), Going::Nothing);
+    assert_eq!(
+        engine
+            .scan_going(Pk::new(world::ME))
+            .blocking_recv()
+            .unwrap(),
+        Going::Nothing
+    );
     assert_eq!(requests(), before, "nothing was sent");
 }
 
@@ -1149,7 +1171,11 @@ fn a_scan_of_an_account_seen_only_on_a_list_s_row_is_found_going_as_that_account
     };
     walked(&engine, &named(world::ME, "me"), Side::Following);
     let (_id, lock) = a_job_going(&sandbox, &["scan", "user0", "-y", "--format", "json"], &[]);
-    let Going::Scan(scanning) = engine.scan_going().blocking_recv().unwrap() else {
+    let Going::Scan(scanning) = engine
+        .scan_going(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+    else {
         panic!("the scan is found going");
     };
     assert_eq!(scanning.owner, named(world::FIRST_USER, "user0"));
@@ -1171,7 +1197,7 @@ fn a_history_deletion_is_refused_as_busy_while_a_scan_job_runs() {
     assert_eq!(forgotten.busy, 1, "{forgotten:?}");
     assert!(
         engine
-            .list_kept(me, Side::Followers)
+            .list_kept(me, Side::Followers, Pk::new(world::ME))
             .blocking_recv()
             .unwrap()
             .is_some(),
@@ -1195,7 +1221,11 @@ fn reels_backend_enters_pages_reports_play_and_clears_scratch_on_leave() {
     let before_calls = fake().world.clips_calls().len();
     let before_reports = fake().world.play_reports().len();
 
-    let first = reels.enter().blocking_recv().unwrap().expect("enter reels");
+    let first = reels
+        .enter(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .expect("enter reels");
     assert_eq!(first.items.len(), FIRST_PAGE);
     assert!(!first.ended);
     let id0 = first.items[0].id;
@@ -1263,7 +1293,11 @@ fn reels_backend_enters_pages_reports_play_and_clears_scratch_on_leave() {
     assert!(!scratch_dir.exists(), "leave clears scratch directory");
 
     // Push-back on reports surfaces as Paused, and sign_out also clears scratch.
-    let _ = reels.enter().blocking_recv().unwrap().unwrap();
+    let _ = reels
+        .enter(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .unwrap();
     let _ = reels.make_current(0).blocking_recv().unwrap().unwrap();
     let _ = reels
         .prepare(0, (540, 960))
@@ -1296,7 +1330,11 @@ fn reels_backend_likes_reads_comments_replies_and_saves_without_overwriting() {
     let engine = engine.still_reels();
     let reels = engine.reels();
 
-    let first = reels.enter().blocking_recv().unwrap().expect("enter reels");
+    let first = reels
+        .enter(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .expect("enter reels");
     let id0 = first.items[0].id;
     assert_eq!(id0.get(), reel_pk(0));
     let _ = reels
@@ -1430,7 +1468,11 @@ fn a_reel_has_at_most_one_like_in_flight_and_every_answer_is_instagram_s() {
     };
     let engine = engine.still_reels();
     let reels = engine.reels();
-    let first = reels.enter().blocking_recv().unwrap().expect("enter reels");
+    let first = reels
+        .enter(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .expect("enter reels");
     let id = first.items[1].id;
     assert_eq!(id.get(), reel_pk(1));
     let _ = reels
@@ -1490,6 +1532,101 @@ fn a_reel_has_at_most_one_like_in_flight_and_every_answer_is_instagram_s() {
     reels.leave();
 }
 
+/// Another program moves the account pointer to a second account signed
+/// in here (`snob account use`, an agent's `snob_account_use`) while the
+/// window still acts as the first. **Nothing is read, sent or shown as the
+/// second under the first's name**: every call the view makes as the first
+/// is refused, a reel's like (a write) included, and nothing reaches
+/// Instagram, until the view acts as the account in use again.
+#[test]
+fn a_call_as_an_account_the_pointer_moved_from_is_refused_with_nothing_sent() {
+    use snob_desktop::backend::NotStarted;
+    use snob_desktop::backend::reels::ReelsError;
+
+    let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("pointer-moved") else {
+        return;
+    };
+    let engine = engine.still_reels();
+    let (me, viewer) = (named(world::ME, "me"), Pk::new(world::ME));
+    let owner = lists_of(4_071, "moved", &[0, 1, 2], &[1, 2, 3]);
+    scanned(&engine, &owner);
+    let read = |engine: &Engine| engine.profile(me.clone(), viewer).blocking_recv().unwrap();
+    assert!(read(&engine).is_ok(), "read as the account in use");
+    let reels = engine.reels();
+    let first = reels.enter(viewer).blocking_recv().unwrap().expect("enter");
+    let id = first.items[0].id;
+
+    sign_in(
+        &engine,
+        &format!("{}%3Apointer-movedAbCdEfGh%3A20", world::SOMEONE),
+    );
+    snob_engine::runtime::account::set_active(&sandbox.paths, Pk::new(world::SOMEONE)).unwrap();
+    let (before, likes) = (requests(), fake().world.likes().len());
+
+    assert_eq!(read(&engine).map(|_| ()), Err(Unread::NoSession));
+    let tiles = engine.tiles(me.clone(), Tab::Posts, viewer);
+    assert_eq!(
+        tiles.blocking_recv().unwrap().map(|_| ()),
+        Err(Unread::NoSession)
+    );
+    assert_eq!(
+        engine
+            .profile_kept(me.clone(), viewer)
+            .blocking_recv()
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        engine
+            .tiles_kept(me.clone(), Tab::Posts, viewer)
+            .blocking_recv()
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        engine
+            .list_kept(owner.clone(), Side::Followers, viewer)
+            .blocking_recv()
+            .unwrap(),
+        None
+    );
+    assert_eq!(kept_scan(&engine, &owner), None);
+    assert_eq!(set_of(&engine, &owner, ScanSet::Fans, None), None);
+    assert_eq!(engine.scans(viewer).blocking_recv().unwrap(), Vec::new());
+    let (walked, shown) = watch::channel(Walked::default());
+    let listed = engine
+        .list(
+            owner.clone(),
+            Side::Followers,
+            viewer,
+            walked,
+            CancelToken::default(),
+        )
+        .blocking_recv()
+        .unwrap();
+    assert_eq!(listed.map(|_| ()), Err(Unread::NoSession));
+    assert!(shown.borrow().people.is_empty(), "nothing was read");
+    let cost = engine.scan_cost(owner.clone(), viewer).blocking_recv();
+    assert_eq!(cost.unwrap().map(|_| ()), Err(Unread::NoSession));
+    let started = engine.start_scan(owner.clone(), viewer).blocking_recv();
+    assert_eq!(started.unwrap().map(|_| ()), Err(NotStarted::NoSession));
+    assert_eq!(
+        reels.like(id, true).blocking_recv().unwrap(),
+        Err(ReelsError::NoSession),
+        "the like of the feed entered as `me`"
+    );
+    assert_eq!(
+        reels.enter(viewer).blocking_recv().unwrap().map(|_| ()),
+        Err(ReelsError::NoSession)
+    );
+    assert_eq!(requests(), before, "nothing was sent");
+    assert_eq!(fake().world.likes().len(), likes, "no like went");
+
+    // The account in use again: what was stored is shown again.
+    snob_engine::runtime::account::set_active(&sandbox.paths, viewer).unwrap();
+    assert!(kept_scan(&engine, &owner).is_some());
+}
+
 #[test]
 fn concurrent_prepare_calls_share_one_fetcher_and_keep_active_files() {
     use snob_fake_ig::clips::reel_pk;
@@ -1503,7 +1640,11 @@ fn concurrent_prepare_calls_share_one_fetcher_and_keep_active_files() {
         .stories_root()
         .join(format!("reels-{}", std::process::id()));
 
-    let first = reels.enter().blocking_recv().unwrap().expect("enter reels");
+    let first = reels
+        .enter(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .expect("enter reels");
     assert!(first.items.len() >= 2);
     let _ = reels
         .make_current(0)
@@ -1549,7 +1690,11 @@ fn make_current_records_shown_synchronously_before_played_is_dispatched() {
     let engine = engine.still_reels();
     let reels = engine.reels();
 
-    let first = reels.enter().blocking_recv().unwrap().expect("enter reels");
+    let first = reels
+        .enter(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .expect("enter reels");
     let page = reels
         .make_current(0)
         .blocking_recv()

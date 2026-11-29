@@ -336,23 +336,11 @@ fn acting_as(paths: &AppPaths, viewer: Pk) -> Option<Pk> {
     now
 }
 
-/// The engine, begun as the account in use, saying nothing and asking
-/// nobody: `stop` ends what it does, else the engine's own stop. **Refused
-/// in a pause**, before the account is opened and anything is sent
-/// (`WhenHeld::Refuse`). The secrets are the engine's, which are the ones
-/// its backend was made with.
-fn opened(
-    paths: &AppPaths,
-    secrets: &SecretStore,
-    stop: Option<CancelToken>,
-    progress: Option<Arc<dyn host::Progress>>,
-) -> Result<(Pk, App), Unread> {
-    let viewer = in_use(paths).ok_or(Unread::NoSession)?;
-    open_as(paths, secrets, viewer, stop, progress)
-}
-
-/// [`opened`] as `viewer`, the account the view believes it acts as, and
-/// **refused when that is no longer the one in use** ([`acting_as`]).
+/// The engine, opened as `viewer`, the account the view believes it acts
+/// as, saying nothing and asking nobody: `stop` ends what it does.
+/// **Refused when `viewer` is no longer the one in use** ([`acting_as`]),
+/// and in a pause, before anything is sent. There is no way to open it as
+/// whoever the account pointer names: a view always says whom it acts as.
 fn opened_as(
     paths: &AppPaths,
     secrets: &SecretStore,
@@ -364,6 +352,7 @@ fn opened_as(
     open_as(paths, secrets, viewer, stop, progress)
 }
 
+/// [`opened_as`] once `viewer` was found to be the account in use.
 fn open_as(
     paths: &AppPaths,
     _secrets: &SecretStore,

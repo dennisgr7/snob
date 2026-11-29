@@ -14,6 +14,7 @@ use gpui_kit::{
     App, Bounds, Context, Entity, FocusHandle, Pixels, RenderImage, ScrollHandle, WeakEntity,
     Window, point, px,
 };
+use snob_core::Pk;
 
 use super::Shell;
 use crate::backend::Backend;
@@ -136,7 +137,13 @@ impl ReelsPage {
     }
 
     /// Checks ffmpeg synchronously and starts entering the feed if available.
-    fn start_visit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> VisitStart {
+    /// Entered as `viewer`, the account the view acts as.
+    fn start_visit(
+        &mut self,
+        viewer: Option<Pk>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> VisitStart {
         if !self.alive {
             return VisitStart::Inactive;
         }
@@ -150,8 +157,13 @@ impl ReelsPage {
             return VisitStart::NoFfmpeg { command };
         }
 
+        // **As the account the view acts as**: refused, nothing sent, once
+        // it is no longer the one in use.
+        let Some(viewer) = viewer else {
+            return VisitStart::Inactive;
+        };
         let shell = self.shell.clone();
-        let entering = reels_backend.enter();
+        let entering = reels_backend.enter(viewer);
         cx.spawn_in(window, async move |this, cx| {
             let result = entering
                 .await
@@ -355,6 +367,13 @@ impl ReelsPage {
             Phase::Failed { .. } => {
                 let said = Look::now(cx).tr("reels-feed-failed");
                 self.announce_on_shell(said, cx);
+            }
+            // Entered as an account no longer in use: who is signed in is
+            // read again.
+            Phase::NoSession => {
+                self.shell
+                    .update(cx, |shell, cx| shell.look_again(window, cx))
+                    .ok();
             }
             _ => {}
         }
@@ -1270,7 +1289,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match page.update(cx, |page, cx| page.start_visit(window, cx)) {
+        let viewer = self.active().map(|account| account.named.pk);
+        match page.update(cx, |page, cx| page.start_visit(viewer, window, cx)) {
             VisitStart::NoFfmpeg { command } => {
                 // No ffmpeg: announce and stop before touching browser or network.
                 let said =

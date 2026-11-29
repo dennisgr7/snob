@@ -498,6 +498,7 @@ mod tests {
                 someone(),
                 Tab::Posts,
                 after,
+                Pk::new(42),
                 resting,
                 CancelToken::default(),
             )
@@ -522,7 +523,7 @@ mod tests {
             );
         });
         let kept = backend
-            .scan_kept(someone())
+            .scan_kept(someone(), Pk::new(42))
             .blocking_recv()
             .unwrap()
             .unwrap();
@@ -531,7 +532,7 @@ mod tests {
         assert_eq!(kept.followed_by, Mutuals::Shown);
         let set = |set, narrow| {
             backend
-                .scan_set(someone(), set, narrow)
+                .scan_set(someone(), set, narrow, Pk::new(42))
                 .blocking_recv()
                 .unwrap()
                 .unwrap()
@@ -583,7 +584,7 @@ mod tests {
             .unwrap();
         assert_eq!(started.viewer, Pk::new(42));
         assert_eq!(
-            backend.scan_going().blocking_recv().unwrap(),
+            backend.scan_going(Pk::new(42)).blocking_recv().unwrap(),
             Going::Scan(started.clone())
         );
         let progress = || {
@@ -602,7 +603,7 @@ mod tests {
         assert_eq!(stopped.ended, Some(ScanEnd::Stopped));
         assert_eq!((stopped.reading, stopped.read), (None, 12), "where it was");
         assert_eq!(
-            backend.scan_going().blocking_recv().unwrap(),
+            backend.scan_going(Pk::new(42)).blocking_recv().unwrap(),
             Going::Nothing
         );
         assert!(!backend.stop_scan(started).blocking_recv().unwrap(), "over");
@@ -623,7 +624,7 @@ mod tests {
     fn a_first_page_hands_out_no_cursor_unless_a_test_says_there_are_more() {
         let backend = Scripted::with(vec![account(42, "me", true)]);
         let first = backend
-            .tiles(someone(), Tab::Posts)
+            .tiles(someone(), Tab::Posts, Pk::new(42))
             .blocking_recv()
             .unwrap();
         assert_eq!(first.unwrap().next, None);
@@ -636,7 +637,7 @@ mod tests {
             script.more_pages(2).more_fails(1);
         });
         let first = backend
-            .tiles(someone(), Tab::Posts)
+            .tiles(someone(), Tab::Posts, Pk::new(42))
             .blocking_recv()
             .unwrap();
         let after = first.unwrap().next.expect("a second page");
@@ -666,7 +667,7 @@ mod tests {
         let me = account(42, "me", true).named;
         assert_eq!(
             backend
-                .list_kept(me.clone(), Side::Followers)
+                .list_kept(me.clone(), Side::Followers, me.pk)
                 .blocking_recv()
                 .unwrap(),
             None
@@ -686,7 +687,7 @@ mod tests {
         let asked = backend.asked();
 
         let kept = backend
-            .list_kept(me, Side::Followers)
+            .list_kept(me.clone(), Side::Followers, me.pk)
             .blocking_recv()
             .unwrap()
             .expect("kept");

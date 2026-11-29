@@ -367,7 +367,11 @@ fn a_call_as_an_account_signed_out_elsewhere_is_refused_not_made_as_another() {
         username: Some("someone".to_string()),
     };
     assert_eq!(
-        engine.profile(someone).blocking_recv().unwrap().map(|_| ()),
+        engine
+            .profile(someone, gone.pk)
+            .blocking_recv()
+            .unwrap()
+            .map(|_| ()),
         Err(Unread::NoSession)
     );
     // The view believing `me` is refused too, while `me` is not in use.
@@ -655,7 +659,7 @@ fn a_profile_page_reads_through_the_engine_and_keeps_its_pictures_in_the_cache()
     };
 
     let profile = engine
-        .profile(someone.clone())
+        .profile(someone.clone(), Pk::new(world::ME))
         .blocking_recv()
         .unwrap()
         .expect("the profile is read");
@@ -681,7 +685,7 @@ fn a_profile_page_reads_through_the_engine_and_keeps_its_pictures_in_the_cache()
     }
 
     let largest = engine
-        .full_picture(someone.clone())
+        .full_picture(someone.clone(), Pk::new(world::ME))
         .blocking_recv()
         .unwrap()
         .expect("its largest picture");
@@ -691,7 +695,7 @@ fn a_profile_page_reads_through_the_engine_and_keeps_its_pictures_in_the_cache()
         largest.display()
     );
     let bytes = engine
-        .picture_bytes(someone.clone())
+        .picture_bytes(someone.clone(), Pk::new(world::ME))
         .blocking_recv()
         .unwrap();
     assert_eq!(
@@ -700,7 +704,7 @@ fn a_profile_page_reads_through_the_engine_and_keeps_its_pictures_in_the_cache()
     );
 
     let kept = engine
-        .profile_kept(someone)
+        .profile_kept(someone, Pk::new(world::ME))
         .blocking_recv()
         .unwrap()
         .expect("what the read answered is kept");
