@@ -1,0 +1,16 @@
+---
+source: crates/snob-core/src/doc/accounts.rs
+expression: "serde_json::to_string_pretty(&used().to_json()).unwrap()"
+---
+{
+  "active": {
+    "pk": 7,
+    "username": "other"
+  },
+  "has_session": false,
+  "previous": {
+    "pk": 42,
+    "username": "me"
+  },
+  "text": "Active account: @other (was @me)\n@other has no session stored here; sign in as it with \"snob login --account 7\""
+}

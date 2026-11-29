@@ -1,7 +1,242 @@
-//! The accounts signed in here, and the one in use.
+//! The accounts signed in here, and the one in use: the `--json` object of
+//! `snob account list` and what an agent is handed for `snob_accounts`, and
+//! what making one the active account did (`snob_account_use`).
 
-use super::Sample;
+use serde::Serialize;
 
-pub fn samples() -> Vec<Sample> {
-    Vec::new()
+use super::schema::{self, Described, array, boolean, integer, nullable, object, string, tokens};
+use super::{Document, ViewerRef, json};
+use crate::{Epoch, Pk};
+
+/// Every account signed in here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Accounts {
+    /// The account a command that names none acts as, when one is marked so.
+    pub active: Option<Pk>,
+    pub accounts: Vec<AccountRow>,
+    /// The account this run acts as: `null` when none is signed in, or
+    /// several are and none is active.
+    pub viewer: Option<ViewerRef>,
+}
+
+/// One account signed in here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccountRow {
+    pub pk: Pk,
+    /// The username it last signed in with; empty when it had none.
+    pub username: String,
+    pub active: bool,
+    /// Where its session is kept; `null` when none is: it was signed out.
+    pub session: Option<Kept>,
+    /// When its database last changed.
+    pub last_used: Option<Epoch>,
+}
+
+/// Where an account's session is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kept {
+    Keyring,
+    File,
+    /// Something is there that does not read as a session.
+    Unreadable,
+}
+
+impl Kept {
+    /// The token, as the document writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Keyring => "keyring",
+            Self::File => "file",
+            Self::Unreadable => "unreadable",
+        }
+    }
+
+    /// The token read back: `None` for one this build does not know.
+    pub fn parse(token: &str) -> Option<Self> {
+        [Self::Keyring, Self::File, Self::Unreadable]
+            .into_iter()
+            .find(|kept| kept.as_str() == token)
+    }
+}
+
+impl Document for Accounts {
+    const NAME: &'static str = "accounts";
+
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+impl Described for Accounts {
+    fn schema() -> serde_json::Value {
+        // Every field and variant named: one added does not compile until
+        // it is declared below.
+        let _: fn(&Accounts) = |Accounts {
+                                    active: _,
+                                    accounts: _,
+                                    viewer: _,
+                                }| {};
+        let _: fn(&AccountRow) = |AccountRow {
+                                      pk: _,
+                                      username: _,
+                                      active: _,
+                                      session: _,
+                                      last_used: _,
+                                  }| {};
+        let _: fn(Kept) = |kept| match kept {
+            Kept::Keyring | Kept::File | Kept::Unreadable => {}
+        };
+        object(&[
+            ("active", nullable(integer())),
+            (
+                "accounts",
+                array(object(&[
+                    ("pk", integer()),
+                    ("username", string()),
+                    ("active", boolean()),
+                    (
+                        "session",
+                        nullable(tokens(&[Kept::Keyring, Kept::File, Kept::Unreadable])),
+                    ),
+                    ("last_used", nullable(integer())),
+                ])),
+            ),
+            ("viewer", nullable(schema::viewer())),
+        ])
+    }
+}
+
+/// What making an account the active one did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Used {
+    /// The account now active: every command that names none acts as it.
+    pub active: ViewerRef,
+    /// The one that was active before, when it was another.
+    pub previous: Option<ViewerRef>,
+    /// Whether a session is stored here for the account now active.
+    pub has_session: bool,
+    /// What a person is told of it, as one text.
+    pub text: String,
+}
+
+impl Document for Used {
+    const NAME: &'static str = "account_use";
+
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+impl Described for Used {
+    fn schema() -> serde_json::Value {
+        // As above.
+        let _: fn(&Used) = |Used {
+                                active: _,
+                                previous: _,
+                                has_session: _,
+                                text: _,
+                            }| {};
+        object(&[
+            ("active", schema::viewer()),
+            ("previous", nullable(schema::viewer())),
+            ("has_session", boolean()),
+            ("text", string()),
+        ])
+    }
+}
+
+/// Two accounts, the first active and kept in a file, the other signed out
+/// and never given a name.
+#[cfg(any(test, feature = "samples"))]
+pub fn listed() -> Accounts {
+    Accounts {
+        active: Some(Pk::new(42)),
+        accounts: vec![
+            AccountRow {
+                pk: Pk::new(42),
+                username: "me".into(),
+                active: true,
+                session: Some(Kept::File),
+                last_used: Some(Epoch::new(1_790_000_000)),
+            },
+            AccountRow {
+                pk: Pk::new(7),
+                username: String::new(),
+                active: false,
+                session: None,
+                last_used: None,
+            },
+        ],
+        viewer: Some(ViewerRef {
+            pk: Pk::new(42),
+            username: Some("me".into()),
+        }),
+    }
+}
+
+/// Another account made active, with no session stored for it.
+#[cfg(any(test, feature = "samples"))]
+pub fn used() -> Used {
+    Used {
+        active: ViewerRef {
+            pk: Pk::new(7),
+            username: Some("other".into()),
+        },
+        previous: Some(ViewerRef {
+            pk: Pk::new(42),
+            username: Some("me".into()),
+        }),
+        has_session: false,
+        text: "Active account: @other (was @me)\n@other has no session stored here; sign in as \
+               it with \"snob login --account 7\""
+            .into(),
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<super::Sample> {
+    vec![
+        (Accounts::NAME, json(&listed())),
+        (Used::NAME, json(&used())),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_accounts_serialize_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            Accounts::NAME,
+            serde_json::to_string_pretty(&listed().to_json()).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_use_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            Used::NAME,
+            serde_json::to_string_pretty(&used().to_json()).unwrap()
+        );
+    }
+
+    #[test]
+    fn its_schema_takes_every_sample() {
+        assert_eq!(
+            schema::accepts(&Accounts::schema(), &json(&listed())),
+            Ok(())
+        );
+        assert_eq!(schema::accepts(&Used::schema(), &json(&used())), Ok(()));
+    }
+
+    #[test]
+    fn where_a_session_is_kept_reads_back_from_its_token() {
+        for kept in [Kept::Keyring, Kept::File, Kept::Unreadable] {
+            assert_eq!(Kept::parse(kept.as_str()), Some(kept));
+            assert_eq!(json(&kept), serde_json::json!(kept.as_str()));
+        }
+        assert_eq!(Kept::parse("elsewhere"), None);
+    }
 }

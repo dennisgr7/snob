@@ -1,0 +1,37 @@
+---
+source: crates/snob-core/src/doc/status.rs
+expression: "serde_json::to_string_pretty(&nobody().to_json()).unwrap()"
+---
+{
+  "agents": null,
+  "answers": null,
+  "budget": null,
+  "cooldown": null,
+  "error": {
+    "code": "no_session",
+    "message": "no session is stored on this computer"
+  },
+  "jobs": null,
+  "lists": null,
+  "session": null,
+  "update": {
+    "applied": null,
+    "applies": "next_cold_start",
+    "auto": "apply",
+    "available": "0.9.1",
+    "by_hand": "snob update",
+    "current": "0.9.0",
+    "edition": "cli",
+    "enabled": true,
+    "error": null,
+    "last_check": {
+      "at": 1773570000,
+      "at_iso": "2026-03-15T10:20:00Z"
+    },
+    "latest": "0.9.1",
+    "method": "script",
+    "staged": null
+  },
+  "viewer": null,
+  "watch": null
+}
