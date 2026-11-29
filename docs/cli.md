@@ -7,6 +7,15 @@ prints its document.
 > First draft, 2026-11-29: the sections below `Moved from the old AGENTS.md` were moved
 > here whole and not yet rewritten. Where one of them and the code differ, the code is right.
 
+## Which account a command acts as
+
+The one `--account` or `SNOB_ACCOUNT` names, else the active one, else the only one.
+**Several signed in, none active and none named refuses a command that acts as an
+account** (exit 1, "none is active"), `watch start` among them, as the run it would start
+(`watch once`) refuses. What acts as no account goes on: `watch automations`, `watch
+status`, `watch deliver`, `watch unit` and `account list` (a use case says so with
+`UseCase::who`; docs/engine.md).
+
 ---
 
 Moved from the old AGENTS.md:
