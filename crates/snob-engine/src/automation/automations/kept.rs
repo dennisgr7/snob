@@ -1,15 +1,18 @@
-//! Listing stored automations and starting one on demand.
+//! Listing stored automations and starting one on demand: **one that cannot
+//! run is refused before anything is started** ([`ready`]), whichever front
+//! asks.
 
 use std::ffi::OsString;
 
 use crate::store::db::shared::AutomationRun;
 use crate::store::paths::AppPaths;
 use anyhow::Result;
-use serde_json::{Value, json};
-use snob_core::Epoch;
+use serde_json::Value;
 use snob_core::automation::{Automation, Problem};
+use snob_core::doc::automations as doc;
 use snob_core::model::printable;
 use snob_core::watch::schedule::Spec;
+use snob_core::{Epoch, Pk};
 
 use super::run::{named, no_such};
 use super::{Next, all, next_run, problems, problems_among, run_now, runs, said};
@@ -49,14 +52,61 @@ pub fn list(paths: &AppPaths, now: Epoch) -> Result<AutomationsSnapshot> {
     })
 }
 
-/// Validates and starts an out-of-process run of `id` now, returning its
-/// sanitized id.
-pub fn start_automation(paths: &AppPaths, id: &str, globals: &[OsString]) -> Result<String> {
+impl AutomationsSnapshot {
+    /// The listing as every front prints, answers or draws it.
+    pub fn document(&self) -> doc::Automations {
+        doc::Automations {
+            automations: self.automations.iter().map(Listed::document).collect(),
+            unreadable: self.unreadable.clone(),
+        }
+    }
+}
+
+/// The automation `id`, when it can run now: refused with what keeps it
+/// from running, or that there is none, **from files alone**. Where the
+/// caller reads the refusal, rather than in the run's log.
+pub fn ready(paths: &AppPaths, id: &str) -> Result<Automation> {
     let automation = named(paths, id)?;
-    // Refused here, where the caller reads it, rather than in the run's log.
     if let Some(problem) = problems(paths, &automation).first() {
         return Err(ExitError::new(ExitCode::Error, cannot_run(&automation, problem)).into());
     }
+    Ok(automation)
+}
+
+/// What a person is asked before an agent starts a run of `id`.
+pub fn question(id: &str) -> String {
+    format!(
+        "Run the automation \"{}\" now? It reads from Instagram with the consent you gave in \
+         it and sends its report to its webhook.",
+        printable(id)
+    )
+}
+
+/// Starts a run of `id` now, out of this process, once [`ready`] has it:
+/// as `account` when the call acts as one, with `flags` (the front's own
+/// settings, after the engine's) ahead of it.
+pub fn start(
+    paths: &AppPaths,
+    id: &str,
+    account: Option<Pk>,
+    flags: &[OsString],
+) -> Result<doc::Started> {
+    let automation = ready(paths, id)?;
+    let mut globals: Vec<OsString> = Vec::new();
+    if let Some(pk) = account {
+        globals.extend(["--account".into(), pk.to_string().into()]);
+    }
+    globals.extend(flags.iter().cloned());
+    run_now(paths, &automation.id, &globals)?;
+    Ok(doc::Started {
+        started: printable(&automation.id),
+    })
+}
+
+/// Validates and starts an out-of-process run of `id` now, returning its
+/// sanitized id.
+pub fn start_automation(paths: &AppPaths, id: &str, globals: &[OsString]) -> Result<String> {
+    let automation = ready(paths, id)?;
     run_now(paths, &automation.id, globals)?;
     Ok(printable(&automation.id))
 }
@@ -97,29 +147,42 @@ impl Listed {
         })
     }
 
-    pub fn json(&self) -> Value {
+    /// The automation as it is listed.
+    pub fn document(&self) -> doc::Listed {
         let (when, at) = match self.next {
-            Next::Now => ("now", None),
-            Next::At(at) => ("at", Some(at)),
-            Next::ByHand => ("by_hand", None),
-            Next::Never => ("never", None),
+            Next::Now => (doc::When::Now, None),
+            Next::At(at) => (doc::When::At, Some(at)),
+            Next::ByHand => (doc::When::ByHand, None),
+            Next::Never => (doc::When::Never, None),
         };
-        json!({
-            "id": self.id,
-            "name": self.name,
-            "schedules": self.schedules,
-            "problems": self.problems,
-            "next": { "when": when, "at": at },
-            "runs": self.runs.iter().map(|run| json!({
-                "started_at": run.started_at,
-                "ended_at": run.ended_at,
-                "outcome": run.outcome.as_deref().map(printable),
-                "requests": run.requests,
-                "summary": printable(&run.summary),
-                "running": run.running,
-                "found": run.found.as_deref().and_then(said::read),
-            })).collect::<Vec<_>>(),
-        })
+        doc::Listed {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            schedules: self.schedules.clone(),
+            problems: self.problems.clone(),
+            next: doc::Next { when, at },
+            runs: self
+                .runs
+                .iter()
+                .map(|run| doc::Run {
+                    started_at: run.started_at,
+                    ended_at: run.ended_at,
+                    outcome: run.outcome.as_deref().map(printable),
+                    requests: run.requests,
+                    summary: printable(&run.summary),
+                    running: run.running,
+                    found: run
+                        .found
+                        .as_deref()
+                        .and_then(said::read)
+                        .map(|found| snob_core::doc::json(&found)),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn json(&self) -> Value {
+        snob_core::doc::json(&self.document())
     }
 }
 
