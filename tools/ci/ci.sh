@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
-# What the container runs: the same commands the Linux lint and test
-# jobs run, in the same order, against the same target. Keep this in step with
-# .github/workflows/ci.yml -- a local check that drifts from the remote one
-# is a check that passes here and fails there.
+# What the container runs: the Linux lint and test jobs of
+# .github/workflows/ci.yml, in the same order, against the same target.
+# Keep the commands in step with it: a local check that drifts from the
+# remote one passes here and fails there.
+#
+# **It differs from them on purpose in one way**: the image has a browser
+# and the runners none, so here every browser-driven test runs, and must
+# (SNOB_TEST_REQUIRE_BROWSER). Each test line is therefore run in two halves
+# (the `ci-no-display` and `ci-display` profiles of .config/nextest.toml):
+# every test with no display, as on the runner, so a test that needs one
+# fails here as it would there; then browser_pipe alone, whose login window
+# is never headless, on a display that exists nowhere (Xvfb).
 #
 # Arguments are nextest's, and run one part alone: the test line with every
-# feature, and no lint (`bash tools/ci/run.sh -E 'binary(headless)'`).
+# feature, and no lint (`bash tools/ci/run.sh -E 'binary(headless)'`); a
+# filterset narrows both halves.
 set -euo pipefail
 
 # The musl target is the container's own architecture. On an ARM64 host the
@@ -26,23 +35,31 @@ fi
 
 # The keyring daemon needs a session bus, and the suite needs the daemon:
 # without one the secret store falls back to a file and the backend under
-# test is not the one users get. Same as CI.
-#
-# The image installs ffmpeg and Chromium (Dockerfile), so the tests that play
-# a reel through one and those driven through the other must run. **Here
-# the browser is required where the Linux runners have none**: a browser
-# that does not start fails the run instead of skipping its tests. The
-# login window is never headless, so the suite runs on a display that
-# exists nowhere (Xvfb).
+# test is not the one users get. Same as CI. The image installs ffmpeg and
+# Chromium (Dockerfile), so the tests that play a reel through one and those
+# driven through the other must run.
 export SNOB_TEST_REQUIRE_FFMPEG=1
 export SNOB_TEST_REQUIRE_BROWSER=1
-dbus-run-session -- xvfb-run -a bash -c '
+unset DISPLAY WAYLAND_DISPLAY
+dbus-run-session -- bash -c '
   set -euo pipefail
   echo "" | gnome-keyring-daemon --unlock --components=secrets
   target="$1"
   shift
+  # One line, in its two halves. With arguments given, a half they leave
+  # empty is said, and is no failure.
+  line() {
+    local empty=()
+    (( $# )) && empty=(--no-tests=warn)
+    cargo nextest run --profile ci-no-display --workspace --locked --target "$target" \
+      "${features[@]}" "${empty[@]}" "$@"
+    xvfb-run -a cargo nextest run --profile ci-display --workspace --locked --target "$target" \
+      "${features[@]}" "${empty[@]}" "$@"
+  }
   if (( $# == 0 )); then
-    cargo nextest run --profile ci --workspace --locked --target "$target"
+    features=()
+    line
   fi
-  cargo nextest run --profile ci --workspace --all-features --locked --target "$target" "$@"
+  features=(--all-features)
+  line "$@"
 ' ci "$target" "$@"

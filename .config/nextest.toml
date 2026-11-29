@@ -75,6 +75,19 @@ test-group = "keyring"
 filter = "binary(headless) | binary(web) | binary(browser_pipe) | binary(sandbox) | binary(watch_tick) | (package(snob-engine) & (test(/^browser::(headless|owner)::/) | test(store::secrets::tests)))"
 retries = 2
 
+# The `ci` profile in two halves, for the Linux container (tools/ci/ci.sh):
+# browser_pipe's tests open the login window, which is never headless, so
+# they alone are given a display there, and every other test runs with none,
+# as on CI's Linux runner. A filterset passed on the command line narrows
+# either half (nextest intersects it with the default filter).
+[profile.ci-no-display]
+inherits = "ci"
+default-filter = "not binary(browser_pipe)"
+
+[profile.ci-display]
+inherits = "ci"
+default-filter = "binary(browser_pipe)"
+
 # Quick local loop skipping the browser-driven tests; run the default profile
 # before opening a pull request.
 [profile.agent]
