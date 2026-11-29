@@ -92,7 +92,7 @@ impl UseCase for Likers {
 }
 
 pub(crate) fn entry() -> Option<Entry> {
-    None
+    Some(Entry::of::<Likers>())
 }
 
 #[cfg(test)]

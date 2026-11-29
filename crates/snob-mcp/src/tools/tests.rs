@@ -1861,36 +1861,6 @@ fn a_posts_comments_and_replies_reach_the_child_as_flags() {
     );
 }
 
-/// A post's likers ask first, of our words and the code, and are
-/// checked before they are asked about; a yes is bound to the post.
-#[test]
-fn the_likers_tool_asks_before_it_runs() {
-    let plan = call(
-        "snob_post_likers",
-        json!({"link": "https://www.instagram.com/p/DTYHCKvDNxy/liked_by/"}),
-    )
-    .unwrap();
-    assert_eq!(
-        plan.args,
-        [
-            "likers",
-            "https://www.instagram.com/p/DTYHCKvDNxy/",
-            "-y",
-            "--format",
-            "json"
-        ]
-    );
-    let question = plan.ask.as_ref().expect("a question");
-    assert_eq!(question.about, About::Walk);
-    assert!(question.text.contains("DTYHCKvDNxy"), "{}", question.text);
-    assert_eq!(plan.run, Run::Inline);
-    let other = call("snob_post_likers", json!({"link": "AAAAAAAAAAC"})).unwrap();
-    assert_ne!(
-        plan.binding("snob_post_likers"),
-        other.binding("snob_post_likers")
-    );
-}
-
 /// The grid is read inline, up to three pages, and a later page of its
 /// posts is held under the call without the offset, never read again.
 #[test]

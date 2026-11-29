@@ -1869,7 +1869,7 @@ mod tests {
     fn a_tool_on_a_use_case_declares_the_shape_of_every_answer_it_gives() {
         use answer::document::{Addresses, Shape, document};
         use snob_core::doc::schema::accepts;
-        use snob_core::doc::{profile, whoami, writes};
+        use snob_core::doc::{likers, profile, whoami, writes};
 
         let declared: std::collections::BTreeMap<String, Value> = every_tool()
             .into_iter()
@@ -1883,6 +1883,7 @@ mod tests {
             [
                 "snob_follow",
                 "snob_like",
+                "snob_post_likers",
                 "snob_profile",
                 "snob_unfollow",
                 "snob_unlike",
@@ -1913,6 +1914,8 @@ mod tests {
                     &["the stories could not be read".to_string()],
                 )),
             ),
+            ("snob_post_likers", whole(&likers::populated())),
+            ("snob_post_likers", whole(&likers::hidden())),
             ("snob_follow", whole(&writes::ran())),
             ("snob_unfollow", whole(&writes::already())),
             ("snob_follow", whole(&writes::as_stored())),

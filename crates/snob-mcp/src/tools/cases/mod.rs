@@ -63,6 +63,7 @@ pub fn listed(name: &str) -> Listed {
         "snob_logout" | "snob_logout_all" => accounts::sign_out::LISTED,
         "snob_purge" => accounts::purge::LISTED,
         "snob_profile" => content::profile::LISTED,
+        "snob_post_likers" => content::likers::LISTED,
         "snob_follow" | "snob_unfollow" => writes::follow::LISTED,
         "snob_like" | "snob_unlike" => writes::like::LISTED,
         _ => Listed::NOTHING,
