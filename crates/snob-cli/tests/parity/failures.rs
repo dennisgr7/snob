@@ -19,9 +19,10 @@ fn printed(out: &std::process::Output) -> Value {
     serde_json::from_str(last).unwrap_or_else(|e| panic!("no error object ({e}): {said}"))
 }
 
-/// Requires the agent's error to carry the command's reason, outcome and
-/// moments: its `code` is the reason, else the outcome, and a key the
-/// command prints as `null` is one the agent is not handed.
+/// Requires the agent's error to carry the command's reason, outcome,
+/// message and moments: its `code` is the reason, else the outcome, its
+/// message the command's made printable, and a key the command prints as
+/// `null` is one the agent is not handed.
 fn one_reading(what: &str, cli: &Value, agent: &Value) {
     let error = &cli["error"];
     let told = &agent["structuredContent"];
@@ -32,6 +33,12 @@ fn one_reading(what: &str, cli: &Value, agent: &Value) {
         reason => reason,
     };
     assert_eq!(&told["error"]["code"], code, "{what}: {cli} / {told}");
+    let message = error["message"].as_str().unwrap_or_default();
+    assert_eq!(
+        told["error"]["message"],
+        snob_core::model::printable(message),
+        "{what}: {cli} / {told}"
+    );
     for key in ["reason", "url", "cooldown_until", "retry_at"] {
         assert_eq!(
             told["error"].get(key).unwrap_or(&Value::Null),

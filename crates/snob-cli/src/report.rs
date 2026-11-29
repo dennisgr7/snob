@@ -1241,7 +1241,8 @@ third",
     }
 
     /// The object pinned in snob-core (`doc::error`'s snapshot) is the one
-    /// printed for the failure it describes.
+    /// printed for the failure it describes, its viewer as `Viewer::json`
+    /// prints it held to the snapshot's literal.
     #[test]
     fn a_populated_error_object_serializes_to_the_contract_shape() {
         let viewer = Viewer {
@@ -1258,9 +1259,12 @@ third",
         .with_retry_at(snob_core::EpochMs::new(1_773_583_200_000));
         let wrapped = anyhow::Error::new(exit_err).context("could not read followers");
         let object = error_json_for(&wrapped, Some(&viewer));
+        let pinned = snob_core::doc::error::sample()
+            .printed(serde_json::json!({ "pk": 42, "username": "me" }));
+        assert_eq!(object, pinned);
         assert_eq!(
-            object,
-            snob_core::doc::error::sample().printed(viewer.json())
+            serde_json::to_string(&object).unwrap(),
+            serde_json::to_string(&pinned).unwrap()
         );
     }
 }

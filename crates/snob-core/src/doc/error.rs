@@ -149,6 +149,9 @@ impl ErrorDoc {
     }
 }
 
+/// An agent is told an `ErrorDoc` only through snob-mcp's
+/// `answer::from_error_doc`, never as a document beside its outcome, which
+/// the default `Carry::Beside` would make of it.
 impl Document for ErrorDoc {
     const NAME: &'static str = "error";
 
