@@ -39,13 +39,14 @@ Every action is one type implementing `api::UseCase`, one file `api/<area>/<acti
 | `SPEC` | its name, what it sends (`Nothing`, `Reads`, `Writes`), what it does in a cooldown (`WhenHeld`), and which fronts offer it (`Fronts`; **an exception carries its reason there**) |
 | `Request` | the arguments, typed and serializable (an agent's yes is bound to it); never a secret |
 | `Out` | a `snob_core::doc::Document`: the one shape every front prints, answers or draws |
+| `who` | which account the call acts as, out of the one it was given (`Call::who`); by default that one. `account list` takes `Who::ActiveIfChosen` (several signed in with none active is nobody, not a refusal) and `account use` the account it makes active |
 | `ahead` | before anything is sent, from files alone: a refusal, an answer that needs no request, or the question the call needs a yes to |
 | `run` | the action: glue over the free functions of the module that owns each rule, reaching its account only through `Cx` |
 
 `Engine::run::<U>(call, request)` takes every call of every front through **one order of
-checks** (`api/run.rs`): who the call acts as (`Call::who`, from files), `ahead`, the yes
-(`Call::yes`, asked through the front where it can ask, bound to its account for an
-agent), then `run`; one line is logged, never the request. `Engine::ahead` is the first
+checks** (`api/run.rs`): who the call acts as (`UseCase::who` of `Call::who`, from
+files), `ahead`, the yes (`Call::yes`, asked through the front where it can ask, bound to
+its account for an agent), then `run`; one line is logged, never the request. `Engine::ahead` is the first
 two alone, which MCP calls before it asks.
 
 - **A failure is one type**, `api::Failure`: an `ErrorDoc` (`snob_core::doc::error`: the
@@ -76,9 +77,10 @@ Every action has its file in `api/` and in `snob-mcp`'s `tools/cases/`, and
 its action still runs on the path it had before the door existed (a command or a tool
 calling `actions::`, `runtime::` or `automation::` itself), which works and is tested.
 
-Use cases today: `accounts::Whoami`, `content::Profile`, `content::Likers`,
-`writes::Follow` (follow and unfollow) and `writes::Like` (like and unlike). **A new
-action is written as a use case; nothing is added to the older path.**
+Use cases today: `accounts::Whoami`, `accounts::Status`, `accounts::Accounts`,
+`accounts::UseAccount`, `content::Profile`, `content::Likers`, `writes::Follow` (follow
+and unfollow) and `writes::Like` (like and unlike). **A new action is written as a use
+case; nothing is added to the older path.**
 
 Left to move, in the order they depend on each other:
 
@@ -86,10 +88,9 @@ Left to move, in the order they depend on each other:
    are built and no front calls them yet: `doc::lists` (`ListAsk`, `Served`),
    `doc::estimate`, `consent::needed`, the `ListQuery` constructors and
    `lists::list_and_tell`.
-2. Status, the accounts and the account in use; signing out, purge and storage; a list,
-   a stored list and the dry run; a scan, a stored scan, captures, changes and scans;
-   posts and a post; stories, highlights, the profile picture and fetch; the
-   automations and the jobs.
+2. Signing out, purge and storage; a list, a stored list and the dry run; a scan, a
+   stored scan, captures, changes and scans; posts and a post; stories, highlights, the
+   profile picture and fetch; the automations and the jobs.
 3. The engine's functions take an `App`, never a client: no front names `IgClient`,
    `.client()` or `.pacer()` any more, the Reels section and the app's heart included.
 4. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the

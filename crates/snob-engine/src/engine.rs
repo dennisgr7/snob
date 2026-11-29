@@ -143,6 +143,10 @@ pub enum Layout {
 pub enum Who {
     /// The account in use here: the active one, else the only one.
     Active,
+    /// As [`Who::Active`], but several accounts signed in with none active
+    /// is nobody rather than a refusal: for what helps choose one (the
+    /// list of the accounts here).
+    ActiveIfChosen,
     /// By username or id, as typed; never widened to another.
     Named(String),
     Pk(Pk),
@@ -446,13 +450,17 @@ impl Engine {
     }
 
     /// Which account `who` is, from files only: `None` when nobody is
-    /// signed in here. A name or a pk not signed in here is
+    /// signed in here (or, for [`Who::ActiveIfChosen`], none is chosen). A name or a pk not signed in here is
     /// `no_such_account`, never another account, and so is an empty name
     /// ([`Who::given`] reads one as the active account).
     pub fn resolve(&self, who: &Who) -> Result<Option<Viewer>, Failure> {
         let registry = Registry::load(self.paths()).map_err(anyhow::Error::from)?;
         let found = match who {
             Who::Active => crate::runtime::account::resolve(None, None, &registry),
+            Who::ActiveIfChosen => match crate::runtime::account::resolve(None, None, &registry) {
+                Err(Unresolved::NoneChosen) => Err(Unresolved::NoAccount),
+                found => found,
+            },
             Who::Named(name) => crate::runtime::account::named(name, &registry),
             Who::Pk(_) if registry.accounts.is_empty() => Err(Unresolved::NoAccount),
             Who::Pk(pk) => registry

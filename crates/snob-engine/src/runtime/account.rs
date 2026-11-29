@@ -12,6 +12,8 @@ use snob_core::{Epoch, Pk};
 
 use crate::runtime::app::Viewer;
 use crate::runtime::exit::{ExitCode, ExitError};
+use snob_core::doc::ViewerRef;
+use snob_core::doc::accounts::{AccountRow as AccountRowDoc, Accounts, Kept, Used};
 
 /// The username `pk` last signed in with, if it is registered and had one.
 pub fn username(registry: &Registry, pk: Pk) -> Option<&str> {
@@ -187,7 +189,25 @@ pub fn list_accounts(
         Err(Unresolved::NoAccount | Unresolved::NoneChosen) => None,
         Err(refused) => return Err(refused.into_error()),
     };
+    Ok(listed_in(&registry, secrets, paths, viewer))
+}
 
+/// The accounts registered under `paths`, as [`list_accounts`] lists them,
+/// for a run already resolved to `viewer` (`Who::ActiveIfChosen`).
+pub fn listed(
+    secrets: &SecretStore,
+    paths: &AppPaths,
+    viewer: Option<Viewer>,
+) -> anyhow::Result<AccountList> {
+    Ok(listed_in(&Registry::load(paths)?, secrets, paths, viewer))
+}
+
+fn listed_in(
+    registry: &Registry,
+    secrets: &SecretStore,
+    paths: &AppPaths,
+    viewer: Option<Viewer>,
+) -> AccountList {
     let active = registry.active_account().map(|account| account.pk);
     let accounts = registry
         .accounts
@@ -209,11 +229,40 @@ pub fn list_accounts(
         })
         .collect();
 
-    Ok(AccountList {
+    AccountList {
         active,
         viewer,
         accounts,
-    })
+    }
+}
+
+impl AccountList {
+    /// The list as every front answers it.
+    pub fn document(&self) -> Accounts {
+        Accounts {
+            active: self.active,
+            accounts: self
+                .accounts
+                .iter()
+                .map(|row| AccountRowDoc {
+                    pk: row.pk,
+                    username: row.username.clone(),
+                    active: row.active,
+                    session: row.session.and_then(Kept::parse),
+                    last_used: row.last_used,
+                })
+                .collect(),
+            viewer: self.viewer.as_ref().map(reference),
+        }
+    }
+}
+
+/// The account as a document names it: by its pk and its name, printable.
+fn reference(viewer: &Viewer) -> ViewerRef {
+    ViewerRef {
+        pk: viewer.pk,
+        username: viewer.safe_username(),
+    }
 }
 
 /// What switching the active account produced.
@@ -252,6 +301,53 @@ pub fn use_account(
         previous,
         has_session,
     })
+}
+
+impl UsedAccount {
+    /// What a person is told it did: `Active account: @b (was @a)`.
+    pub fn said(&self) -> String {
+        let now = self.chosen.label();
+        match self.previous() {
+            Some(previous) => format!("Active account: {now} (was {})", previous.label()),
+            None => format!("Active account: {now}"),
+        }
+    }
+
+    /// What a person is warned of when no session is stored for it.
+    pub fn without_a_session(&self) -> Option<String> {
+        (!self.has_session).then(|| {
+            format!(
+                "{} has no session stored here; sign in as it with \"snob login --account {}\"",
+                self.chosen.label(),
+                self.chosen.pk
+            )
+        })
+    }
+
+    /// The one active before, when it was another.
+    fn previous(&self) -> Option<&Viewer> {
+        self.previous
+            .as_ref()
+            .filter(|previous| previous.pk != self.chosen.pk)
+    }
+
+    /// What it did as every front answers it, what a person is told of it
+    /// as one text.
+    pub fn document(&self) -> Used {
+        let text = std::iter::once(self.said())
+            .chain(self.without_a_session())
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            );
+        Used {
+            active: reference(&self.chosen),
+            previous: self.previous().map(reference),
+            has_session: self.has_session,
+            text,
+        }
+    }
 }
 
 /// When a file last changed, if it exists.

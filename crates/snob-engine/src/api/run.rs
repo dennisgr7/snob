@@ -18,7 +18,7 @@ impl Engine {
         call: &Call,
         request: &U::Request,
     ) -> Result<Ahead<U::Out>, Failure> {
-        let viewer = self.resolve(&call.who)?;
+        let viewer = self.resolve(&U::who(request, call.who.clone()))?;
         U::ahead(
             &Before {
                 engine: self,
@@ -62,7 +62,7 @@ impl Engine {
         call: Call,
         request: U::Request,
     ) -> Result<U::Out, Failure> {
-        let viewer = self.resolve(&call.who)?;
+        let viewer = self.resolve(&U::who(&request, call.who.clone()))?;
         let ahead = U::ahead(
             &Before {
                 engine: self,

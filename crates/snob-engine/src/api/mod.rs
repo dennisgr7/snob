@@ -53,6 +53,15 @@ pub trait UseCase: 'static {
         }
     }
 
+    /// Which account the call acts as, out of the one its front was
+    /// `given` (`Call::who`): that one by default. Every front resolves
+    /// this one, before `ahead` and before an agent is asked
+    /// (`Engine::run`, MCP's own resolve), so a yes is bound to it.
+    fn who(request: &Self::Request, given: Who) -> Who {
+        let _ = request;
+        given
+    }
+
     /// Before anything is sent, from files only: a refusal, an answer that
     /// needs no request, or the question this call needs a yes to.
     fn ahead(before: &Before<'_>, request: &Self::Request) -> Result<Ahead<Self::Out>, Failure> {

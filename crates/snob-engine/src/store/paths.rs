@@ -96,6 +96,12 @@ impl AppPaths {
         &self.data
     }
 
+    /// Whether every location is under one root ([`Self::rooted_at`]): a
+    /// sandbox's run (`--sandbox-root`), which never updates itself.
+    pub fn is_a_sandbox(&self) -> bool {
+        self.sandbox.is_some()
+    }
+
     /// The accounts' own directories, one per account snob has signed in as.
     pub fn accounts_dir(&self) -> PathBuf {
         self.data.join("accounts")
