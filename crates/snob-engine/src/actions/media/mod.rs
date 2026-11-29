@@ -1,8 +1,9 @@
 //! Stories and highlight items once they are read (`stories`, `highlights`),
 //! and how they are kept: the words a listing and a view both use for them
-//! (`story`), and the downloads from the CDN (`save`), a video at its best from
-//! its DASH manifest where ffmpeg can join its tracks (`Videos`). `profile` and
-//! every view share it.
+//! (`story`), which of them a download takes and the sentence for a number
+//! that is not there (`select`), and the downloads from the CDN (`save`), a
+//! video at its best from its DASH manifest where ffmpeg can join its tracks
+//! (`Videos`). `profile` and every view share it.
 
 use anyhow::Result;
 use snob_ig::client::IgClient;
@@ -18,13 +19,14 @@ use snob_core::Epoch;
 use snob_ig::model::dash::Track;
 
 pub mod save;
+pub mod select;
 pub mod story;
 
 pub use save::{
     Best, Bounds, MAX_BEST_BYTES, Named, Saved, Told, Videos, bytes_of, default_name,
-    download_many, download_named, extension_of, keep_story, save_file, save_file_to, save_story,
-    save_story_to, save_telling, stable_stem, stopped_the_run, story_files, told_files,
-    was_canceled,
+    download_many, download_named, extension_of, keep_story, save_file, save_file_to, save_picture,
+    save_story, save_story_to, save_telling, save_told, stable_stem, stopped_the_run, story_files,
+    told_files, was_canceled,
 };
 pub(crate) use save::{
     Listed, already_saved, best_weight, ends_the_run, join_best, joinable, keep_listed,
@@ -32,6 +34,7 @@ pub(crate) use save::{
 };
 #[cfg(test)]
 use save::{joined, without_addresses};
+pub use select::{Holder, Selection};
 pub(crate) use story::wider_tracks;
 pub use story::{
     Kind, MAX_STORY_BYTES, Stories, Story, left_of, mentions_of, posted_of, story_from, thumb_among,
@@ -402,6 +405,88 @@ mod tests {
         .await;
         assert!(kept.is_err(), "the copy seen was kept: {kept:?}");
         assert!(!dir.join("b-1.jpg").exists());
+    }
+
+    /// A download told as a document keeps it whatever became of the files:
+    /// those that failed and those a bound left are each a row, and a file
+    /// that failed makes the document an error that says how many.
+    #[tokio::test]
+    async fn a_told_download_keeps_its_document_with_what_failed_and_what_was_left() {
+        use snob_core::doc::Document as _;
+        use snob_core::doc::saved;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let session = snob_core::session::Session::from_sessionid(
+            "42%3Aabc%3A1",
+            "Mozilla/5.0",
+            snob_core::session::SessionOrigin::Paste,
+        )
+        .unwrap();
+        let client = IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
+        // No address, so nothing can be sent: each file fails before a byte.
+        let items = [photo_like("1"), photo_like("2")];
+        let compat = Videos::Compat { say_how: false };
+        let about = || saved::About::Stories {
+            username: "someone".into(),
+        };
+
+        let files = told_files("someone", "story", &items, &[1, 2], &compat);
+        let failed = save_told(&client, about(), files, tmp.path(), Bounds::default())
+            .await
+            .unwrap();
+        assert_eq!(failed.report.failed.len(), 2);
+        assert_eq!(failed.outcome(), snob_core::watch::RunOutcome::Error);
+        assert_eq!(
+            failed.not_all_saved().as_deref(),
+            Some("2 of 2 files could not be downloaded")
+        );
+        let json = failed.to_json();
+        assert_eq!(json["username"], "someone");
+        assert_eq!(json["failed"][1]["item"], 2);
+
+        let files = told_files("someone", "story", &items, &[1, 2], &compat);
+        let (told, failures) = save_telling(&client, files, tmp.path(), Bounds::default())
+            .await
+            .unwrap();
+        assert_eq!(failures, 2);
+        let mut without_about = json.as_object().unwrap().clone();
+        without_about.remove("username");
+        assert_eq!(told, without_about, "the telling is the document's report");
+
+        let none_fetched = Bounds {
+            bytes: Some(0),
+            within: None,
+        };
+        let files = told_files("someone", "story", &items, &[1, 2], &compat);
+        let left = save_told(&client, about(), files, tmp.path(), none_fetched)
+            .await
+            .unwrap();
+        assert_eq!(left.outcome(), snob_core::watch::RunOutcome::Ok);
+        assert_eq!(
+            left.to_json()["left"],
+            serde_json::json!([{"item": 1, "why": "bytes"}, {"item": 2, "why": "bytes"}])
+        );
+    }
+
+    /// A profile picture is saved under its account and digest, into a
+    /// directory made for it, and an earlier copy is not written again.
+    #[test]
+    fn a_picture_saved_twice_is_written_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("pictures");
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
+        let first = save_picture("some\u{1b}one", &jpeg, &dir).unwrap();
+        let name = format!("someone-{}.jpg", short_digest(&jpeg));
+        assert_eq!(first.file, name);
+        assert!(!first.already);
+        assert_eq!(
+            first.directory,
+            std::path::absolute(&dir).unwrap().to_string_lossy()
+        );
+        assert_eq!(std::fs::read(dir.join(&name)).unwrap(), jpeg);
+        let again = save_picture("some\u{1b}one", &jpeg, &dir).unwrap();
+        assert!(again.already);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     }
 
     fn photo_like(pk: &str) -> Story {

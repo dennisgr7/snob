@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::store::config::VideoQuality;
 use anyhow::{Context, Result, anyhow};
+use snob_core::doc::media::SavedPicture;
+use snob_core::doc::saved::{self, FailedFile, LeftFile, Past, Report, SavedFile};
 use snob_core::model::printable;
 use snob_ig::client::IgClient;
 use snob_ig::error::IgError;
@@ -738,12 +740,12 @@ pub struct Bounds {
 
 impl Bounds {
     /// The bound a run that has fetched `fetched` bytes since `started` is
-    /// past, as an item it leaves says why: `bytes` or `time`.
-    pub(crate) fn passed(&self, fetched: u64, started: std::time::Instant) -> Option<&'static str> {
+    /// past, as an item it leaves says why.
+    pub(crate) fn passed(&self, fetched: u64, started: std::time::Instant) -> Option<Past> {
         if self.bytes.is_some_and(|most| fetched >= most) {
-            Some("bytes")
+            Some(Past::Bytes)
         } else if self.within.is_some_and(|most| started.elapsed() >= most) {
-            Some("time")
+            Some(Past::Time)
         } else {
             None
         }
@@ -772,25 +774,15 @@ pub(crate) struct Listed {
     pub(crate) noted: bool,
 }
 
-/// What [`keep_listed`] kept, in the order the document prints it.
-pub(crate) struct Listing {
-    pub(crate) directory: std::path::PathBuf,
-    pub(crate) saved: Vec<serde_json::Value>,
-    pub(crate) failed: Vec<serde_json::Value>,
-    pub(crate) left: Vec<serde_json::Value>,
-    pub(crate) bytes: u64,
-}
-
 /// The loop [`save_telling`] and a post's own telling share: each
 /// file in order, a rest of `bounds` stopping the ones after it, a push-back
-/// ending the run. A row's keys are `item`, `pk`, `kind`, `file`, `bytes`,
-/// `already`, and `note` when [`Listed::noted`].
+/// ending the run. A row carries `note` when [`Listed::noted`].
 pub(crate) async fn keep_listed(
     client: &IgClient,
     files: Vec<Listed>,
     dir: &Path,
     bounds: Bounds,
-) -> Result<Listing> {
+) -> Result<Report> {
     std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
     let directory = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
     let started = std::time::Instant::now();
@@ -808,7 +800,10 @@ pub(crate) async fn keep_listed(
             return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
         }
         if let Some(why) = bounds.passed(fetched, started) {
-            left.push(serde_json::json!({ "item": file.number, "why": why }));
+            left.push(LeftFile {
+                item: file.number,
+                why,
+            });
             continue;
         }
         let kept = if noted {
@@ -833,19 +828,17 @@ pub(crate) async fn keep_listed(
                         fetched = fetched.saturating_add(tried);
                     }
                 }
-                let mut row = serde_json::json!({
-                    "item": file.number,
-                    "pk": pk,
-                    "kind": kind,
-                    "file": path.file_name().map(|name| name.to_string_lossy().into_owned()),
-                    "bytes": bytes,
-                    "already": already,
+                saved.push(SavedFile {
+                    item: file.number,
+                    pk,
+                    kind,
+                    file: path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned()),
+                    bytes,
+                    already,
+                    note: noted.then(|| note.map(|note| without_addresses(&note))),
                 });
-                if noted && let Some(row) = row.as_object_mut() {
-                    let note = note.map(|note| without_addresses(&note));
-                    row.insert("note".into(), serde_json::json!(note));
-                }
-                saved.push(row);
             }
             Err(e) if was_canceled(&e) => {
                 return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
@@ -856,15 +849,15 @@ pub(crate) async fn keep_listed(
             Err(e) => {
                 // What it may have fetched before it failed counts too.
                 fetched = fetched.saturating_add(tried);
-                failed.push(serde_json::json!({
-                    "item": file.number,
-                    "why": without_addresses(&e.to_string()),
-                }));
+                failed.push(FailedFile {
+                    item: file.number,
+                    why: without_addresses(&e.to_string()),
+                });
             }
         }
     }
-    Ok(Listing {
-        directory,
+    Ok(Report {
+        directory: directory.to_string_lossy().into_owned(),
         saved,
         failed,
         left,
@@ -897,6 +890,36 @@ pub async fn save_telling(
     dir: &Path,
     bounds: Bounds,
 ) -> Result<(serde_json::Map<String, serde_json::Value>, usize)> {
+    let report = told_report(client, files, dir, bounds).await?;
+    let failures = report.failed.len();
+    let document = match snob_core::doc::json(&report) {
+        serde_json::Value::Object(document) => document,
+        _ => serde_json::Map::new(),
+    };
+    Ok((document, failures))
+}
+
+/// [`save_telling`] as the document it completes: what the download is of
+/// (`about`, an account's stories or one highlight's items), then what became
+/// of each file. **Kept whatever became of them**: a file that failed makes
+/// it an error that carries the document ([`saved::Saved::not_all_saved`]).
+pub async fn save_told(
+    client: &IgClient,
+    about: saved::About,
+    files: Vec<Told>,
+    dir: &Path,
+    bounds: Bounds,
+) -> Result<saved::Saved> {
+    let report = told_report(client, files, dir, bounds).await?;
+    Ok(saved::Saved { about, report })
+}
+
+async fn told_report(
+    client: &IgClient,
+    files: Vec<Told>,
+    dir: &Path,
+    bounds: Bounds,
+) -> Result<Report> {
     let files = files
         .into_iter()
         .map(|Told { file, pk, kind }| Listed {
@@ -909,13 +932,28 @@ pub async fn save_telling(
             file,
         })
         .collect();
-    let kept = keep_listed(client, files, dir, bounds).await?;
-    let failures = kept.failed.len();
-    let mut document = serde_json::Map::new();
-    document.insert("directory".into(), kept.directory.to_string_lossy().into());
-    document.insert("saved".into(), kept.saved.into());
-    document.insert("failed".into(), kept.failed.into());
-    document.insert("left".into(), kept.left.into());
-    document.insert("bytes".into(), kept.bytes.into());
-    Ok((document, failures))
+    keep_listed(client, files, dir, bounds).await
+}
+
+/// `bytes`, the profile picture of `username`, saved into `dir`, a directory
+/// made when it is not there, under `<account>-<digest>` and never over a
+/// file that is: `already` when an earlier run saved the same picture, which
+/// is not written again.
+pub fn save_picture(username: &str, bytes: &[u8], dir: &Path) -> Result<SavedPicture> {
+    std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+    let directory = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let extension = extension_of(bytes);
+    let stem = format!("{}-{}", printable(username), super::short_digest(bytes));
+    let name = format!("{stem}.{extension}");
+    let already = directory.join(&name).is_file();
+    if !already {
+        let dest = directory.join(files::default_path(&directory, &stem, extension)?);
+        std::io::Write::write_all(&mut files::create_new(&dest)?, bytes)
+            .with_context(|| format!("could not write {}", dest.display()))?;
+    }
+    Ok(SavedPicture {
+        directory: directory.to_string_lossy().into_owned(),
+        file: name,
+        already,
+    })
 }

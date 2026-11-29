@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use serde_json::Value;
+use snob_core::doc::Document as _;
+use snob_core::doc::saved;
 use snob_ig::client::IgClient;
 
 use super::{Post, post_document};
@@ -92,6 +94,20 @@ pub async fn save_telling(
     dir: &Path,
     bounds: Bounds,
 ) -> Result<(Value, usize)> {
+    let told = save_told(client, post, files, dir, bounds).await?;
+    let failures = told.report.failed.len();
+    Ok((told.to_json(), failures))
+}
+
+/// [`save_telling`] as its document: **kept whatever became of the files**,
+/// a file that failed making it an error that carries the document.
+pub async fn save_told(
+    client: &IgClient,
+    post: &Post,
+    files: Vec<Named>,
+    dir: &Path,
+    bounds: Bounds,
+) -> Result<saved::Saved> {
     let files = files
         .into_iter()
         .map(|file| {
@@ -107,25 +123,21 @@ pub async fn save_telling(
             }
         })
         .collect();
-    let kept = crate::actions::media::keep_listed(client, files, dir, bounds).await?;
+    let report = crate::actions::media::keep_listed(client, files, dir, bounds).await?;
     let about = post_document(post, None);
-    let document = serde_json::json!({
-        "post": {
-            "pk": about.pk,
-            "code": about.code,
-            "url": about.url,
-            "owner": about.owner,
-            "kind": about.kind,
-            "taken_at": about.taken_at,
+    Ok(saved::Saved {
+        about: saved::About::Post {
+            post: saved::PostRef {
+                pk: about.pk,
+                code: about.code,
+                url: about.url,
+                owner: about.owner,
+                kind: about.kind,
+                taken_at: about.taken_at,
+            },
         },
-        "directory": kept.directory.to_string_lossy(),
-        "saved": kept.saved,
-        "failed": kept.failed,
-        "left": kept.left,
-        "bytes": kept.bytes,
-    });
-    let failures = document["failed"].as_array().map_or(0, Vec::len);
-    Ok((document, failures))
+        report,
+    })
 }
 
 /// The files of every item of `posts`, in order.

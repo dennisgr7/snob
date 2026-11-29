@@ -78,6 +78,13 @@ pub async fn into_dir(cdn: &CdnClient, url: &url::Url, dir: &Path) -> Result<Pat
     crate::platform::files::place_new(&part.0, dir, &stem, extension)
 }
 
+/// What a fetch into a directory answers: where [`into_dir`] saved the file.
+pub fn fetched(saved: &Path) -> snob_core::doc::media::Fetched {
+    snob_core::doc::media::Fetched {
+        saved: saved.to_string_lossy().into_owned(),
+    }
+}
+
 /// The file, replacing `path`: the person named it, so replacing what is
 /// there is their call, but only with a file that arrived whole.
 pub async fn to_path(cdn: &CdnClient, url: &url::Url, path: &Path) -> Result<()> {
@@ -238,6 +245,11 @@ mod tests {
         let saved = into_dir(&cdn, &url, &dir).await.unwrap();
         assert_eq!(saved, dir.join("sample_pic.jpg"));
         assert!(saved.is_file());
+        // The document says where, as `{"saved": <path>}` always has.
+        assert_eq!(
+            snob_core::doc::Document::to_json(&fetched(&saved)),
+            serde_json::json!({ "saved": saved })
+        );
 
         // A second download into the same directory refuses to overwrite,
         // and leaves no part file behind.
