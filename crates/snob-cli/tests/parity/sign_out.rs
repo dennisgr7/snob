@@ -1,9 +1,9 @@
 //! `logout` and `purge`, against `snob_logout`, `snob_logout_all` and `snob_purge`.
 //!
 //! Each is said in words on both fronts: the command prints them, the tool
-//! hands them back as its `text`. One sandbox signs out through the command
-//! line and another, in the same state, through the server, and both end
-//! the same.
+//! hands them back as its document's `text`, beside what went. One sandbox
+//! signs out through the command line and another, in the same state,
+//! through the server, and both end the same.
 
 use std::path::Path;
 
@@ -15,7 +15,7 @@ use crate::client::{McpClient, PK, Row, exit_token, fake_instagram, log_in, snob
 /// Where the two fronts differ on purpose, and why.
 pub const DIFFERS: &[Row] = &[Row {
     tool: "snob_purge",
-    at: "/text",
+    at: "/removes",
     why: "the command line lists the paths it is about to delete before it says Done; an \
           agent is handed no path, so it is told the last line alone",
 }];
@@ -38,11 +38,14 @@ async fn confirmed(client: &mut McpClient, tool: &str, arguments: Value) -> Valu
 fn said_alike(by_hand: &Path, out: &std::process::Output, by_agent: &Path, answer: &Value) {
     assert_eq!(exit_token(out), "ok", "{}", stderr(out));
     assert_eq!(answer["isError"], false, "{answer}");
+    let told = &answer["structuredContent"];
+    assert_eq!(told["text"], json!(stdout(out).trim_end()), "{answer}");
     assert_eq!(
-        answer["structuredContent"],
-        json!({ "text": stdout(out).trim_end() }),
+        told["had_session"],
+        json!(stdout(out).starts_with("Session deleted.")),
         "{answer}"
     );
+    assert_eq!(told["jobs_stopped"], 0, "{answer}");
     for root in [by_hand, by_agent] {
         let account = snob_engine::runtime::paths::AppPaths::rooted_at(root).account(PK);
         assert!(!account.session_file().exists(), "{}", root.display());
@@ -85,24 +88,27 @@ async fn a_sign_out_is_said_alike_on_both_fronts() {
 
 /// A purge ends in the same last line on both fronts, the list of what it
 /// deletes left out of the agent's ([`DIFFERS`]), and with nothing left,
-/// a second one is the same sentence.
+/// a second one is the same sentence, which nobody is asked for.
 #[tokio::test]
 async fn a_purge_ends_alike_on_both_fronts() {
     let (by_hand, by_agent, instagram) = two_signed_in().await;
     let mut client = McpClient::start(by_agent.path(), &instagram, &["--any-account"]).await;
 
-    for _ in 0..2 {
+    for again in [false, true] {
         let out = snob(by_hand.path(), Some(&instagram), &["purge", "--yes"]);
         assert_eq!(exit_token(&out), "ok", "{}", stderr(&out));
-        let answer = confirmed(&mut client, "snob_purge", json!({})).await;
+        let answer = if again {
+            client.call("snob_purge", json!({})).await
+        } else {
+            confirmed(&mut client, "snob_purge", json!({})).await
+        };
         assert_eq!(answer["isError"], false, "{answer}");
         let printed = stdout(&out);
         let last = printed.trim_end().lines().last().unwrap_or_default();
-        assert_eq!(
-            answer["structuredContent"],
-            json!({ "text": last }),
-            "{printed}"
-        );
+        let told = &answer["structuredContent"];
+        assert_eq!(told["text"], json!(last), "{printed}");
+        assert_eq!(told["removed"], json!(!again), "{answer}");
+        assert!(told.get("removes").is_none(), "no path: {answer}");
         for root in [by_hand.path(), by_agent.path()] {
             let account = snob_engine::runtime::paths::AppPaths::rooted_at(root).account(PK);
             assert!(!account.session_file().exists(), "{}", root.display());

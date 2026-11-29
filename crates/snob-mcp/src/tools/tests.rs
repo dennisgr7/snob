@@ -111,84 +111,6 @@ fn a_call_acts_as_the_account_it_names_where_the_server_lets_it() {
     assert!(!takes(READS, "snob_list"));
 }
 
-/// Signing out names its account, asks first, and is the plain command
-/// as that account: never one that signs every account out, and on a
-/// server started for one account, never another's.
-#[test]
-fn signing_out_names_one_account_and_asks() {
-    let plan_of = |offer| {
-        plan(
-            "snob_logout",
-            json!({"account": "@other"}).as_object().unwrap(),
-            offer,
-        )
-    };
-    // Any account only where the person said any; on a server told
-    // nothing the child acts as its own account and refuses another.
-    let any = Offer {
-        accounts: true,
-        ..READS
-    };
-    let unsaid = plan_of(READS).unwrap();
-    assert_eq!(unsaid.args, ["logout", "other"]);
-    assert_eq!(unsaid.globals(), Vec::<String>::new());
-    let signed_out = plan_of(any).unwrap();
-    assert_eq!(signed_out.args, ["logout", "other"]);
-    assert_eq!(signed_out.globals(), ["--account=other"]);
-    assert_eq!(signed_out.spends, Spends::Nothing);
-    let asked = signed_out.ask.clone().unwrap();
-    assert_eq!(asked.about, About::SignOut);
-    assert!(
-        asked.text.contains("account other out of snob"),
-        "{}",
-        asked.text
-    );
-    // A yes for one account's sign-out is none for another's.
-    let another = plan(
-        "snob_logout",
-        json!({"account": "me"}).as_object().unwrap(),
-        READS,
-    )
-    .unwrap();
-    assert_ne!(
-        signed_out.binding("snob_logout"),
-        another.binding("snob_logout")
-    );
-    assert!(
-        signed_out
-            .start_line("snob_logout", &Map::new(), None, None)
-            .is_none()
-    );
-
-    // Started for one account: that one, with no flag of the call's.
-    let pinned = Offer {
-        pinned: Some("other"),
-        ..READS
-    };
-    let own = plan_of(pinned).unwrap();
-    assert_eq!(own.args, ["logout", "other"]);
-    assert_eq!(own.globals(), Vec::<String>::new());
-    assert!(
-        plan(
-            "snob_logout",
-            json!({"account": "me"}).as_object().unwrap(),
-            pinned
-        )
-        .is_err()
-    );
-    // Never without a name, and never every account.
-    for wrong in [
-        json!({}),
-        json!({"account": "--all"}),
-        json!({"account": "me", "all": true}),
-    ] {
-        assert!(
-            plan("snob_logout", wrong.as_object().unwrap(), READS).is_err(),
-            "{wrong}"
-        );
-    }
-}
-
 fn call(name: &str, args: Value) -> Result<Plan, Unplannable> {
     plan(name, args.as_object().unwrap(), EVERYTHING)
 }
@@ -839,38 +761,9 @@ fn the_accounts_here_change_only_with_any_account_and_a_yes() {
                 .contains_key(AS_ACCOUNT)
         );
     }
-    let planned = |name: &str, args: Value| plan(name, args.as_object().unwrap(), accounts);
 
-    // `snob_account_use` runs as its use case, which asks: `tests/status.rs`.
-    let all = planned("snob_logout_all", json!({})).unwrap();
-    assert_eq!(all.args, ["logout", "--all"]);
-    assert_eq!(all.ask.map(|ask| ask.about), Some(About::Accounts));
-    assert!(planned("snob_logout_all", json!({"account": "me"})).is_err());
-
-    let everything = planned("snob_purge", json!({})).unwrap();
-    assert_eq!(everything.args, ["purge", "--yes"]);
-    assert!(everything.acting_as.is_none());
-    assert!(
-        everything
-            .ask
-            .as_ref()
-            .unwrap()
-            .text
-            .contains("every account's")
-    );
-    let one = planned("snob_purge", json!({"account": "other"})).unwrap();
-    assert_eq!(one.args, ["purge", "--yes"]);
-    assert_eq!(one.globals(), ["--account=other"]);
-    assert!(
-        one.ask
-            .as_ref()
-            .unwrap()
-            .text
-            .contains("of the account other")
-    );
-    // A yes to purging one account is no yes to purging everything.
-    assert_ne!(one.binding("snob_purge"), everything.binding("snob_purge"));
-    assert!(planned("snob_purge", json!({"account": "other", AS_ACCOUNT: "me"})).is_err());
+    // `snob_account_use` runs as its use case, which asks (`tests/status.rs`), and
+    // so do signing every account out and purging (`tests/sign_out.rs`).
 }
 
 #[test]
