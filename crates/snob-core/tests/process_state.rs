@@ -11,7 +11,7 @@
 //! only by a wave's seal.
 
 mod common;
-use common::{relative, repo_root, source_files};
+use common::{is_test_file, production_lines, relative, repo_root, source_files, test_modules};
 use std::collections::BTreeMap;
 
 /// The crates whose statics are the process's.
@@ -401,127 +401,6 @@ fn occurrences(line: &str, name: &str) -> usize {
             !(starts && before.is_some_and(ident)) && !(ends && after.is_some_and(ident))
         })
         .count()
-}
-
-// The reader of test code below is `fronts.rs`'s, copied: a guard binary
-// shares only `tests/common/mod.rs`.
-
-/// The lines of `contents` a build without `cfg(test)` compiles, less the
-/// comments: each with its number.
-fn production_lines(contents: &str) -> Vec<(usize, &str)> {
-    let lines: Vec<&str> = contents.lines().collect();
-    let mut kept = Vec::new();
-    let mut at = 0;
-    while at < lines.len() {
-        let line = lines[at];
-        if is_a_test_gate(line) {
-            at += gated_len(&lines[at..]);
-            continue;
-        }
-        if !line.trim_start().starts_with("//") {
-            kept.push((at + 1, line));
-        }
-        at += 1;
-    }
-    kept
-}
-
-/// Whether `line` gates the next item for tests alone: `#[cfg(test)]` or
-/// `#[cfg(all(test, ...))]`.
-fn is_a_test_gate(line: &str) -> bool {
-    let line = line.trim();
-    line == "#[cfg(test)]" || line.starts_with("#[cfg(all(test,")
-}
-
-/// How many lines the gate at `rest[0]` covers: itself, the attributes and
-/// comments after it, and the item, as rustfmt lays it out.
-fn gated_len(rest: &[&str]) -> usize {
-    let mut at = 1;
-    while at < rest.len() {
-        let line = rest[at].trim_start();
-        if !(line.starts_with("#[") || line.starts_with("//")) {
-            break;
-        }
-        at += 1;
-    }
-    at + item_len(&rest[at..])
-}
-
-/// How many lines the item at `rest[0]` spans: to its `;`, or to the line
-/// closing its block at its own indentation.
-fn item_len(rest: &[&str]) -> usize {
-    let Some(first) = rest.first() else {
-        return 0;
-    };
-    let indent = first.len() - first.trim_start().len();
-    let mut opened = false;
-    for (at, line) in rest.iter().enumerate() {
-        let end = line.trim_end();
-        if opened {
-            let own = line.len() - line.trim_start().len() == indent;
-            if own && line.trim_start().starts_with('}') {
-                return at + 1;
-            }
-            continue;
-        }
-        let balanced = end.matches('{').count() == end.matches('}').count();
-        if end.ends_with(';') || (at == 0 && end.ends_with(',')) || (end.ends_with('}') && balanced)
-        {
-            return at + 1;
-        }
-        opened = end.ends_with('{');
-    }
-    rest.len()
-}
-
-/// The files and directories that hold only test modules, from each
-/// `#[cfg(test)] mod name;` in `files`.
-fn test_modules(files: &[(String, String)]) -> Vec<String> {
-    let mut found = Vec::new();
-    for (name, contents) in files {
-        let lines: Vec<&str> = contents.lines().collect();
-        for (at, line) in lines.iter().enumerate() {
-            if !is_a_test_gate(line) {
-                continue;
-            }
-            let Some(item) = lines[at + 1..]
-                .iter()
-                .find(|l| !l.trim_start().starts_with("#[") && !l.trim_start().starts_with("//"))
-            else {
-                continue;
-            };
-            let words: Vec<&str> = item
-                .trim()
-                .trim_end_matches(';')
-                .split_whitespace()
-                .collect();
-            if !item.trim_end().ends_with(';') || words.len() < 2 || words[words.len() - 2] != "mod"
-            {
-                continue;
-            }
-            found.extend(child_paths(name, words[words.len() - 1]));
-        }
-    }
-    found
-}
-
-/// Where the module `child` declared in the file `parent` lives: its file,
-/// and its directory.
-fn child_paths(parent: &str, child: &str) -> [String; 2] {
-    let (dir, file) = parent.rsplit_once('/').unwrap_or(("", parent));
-    let stem = file.trim_end_matches(".rs");
-    let base = if ["mod", "lib", "main"].contains(&stem) {
-        dir.to_string()
-    } else {
-        format!("{dir}/{stem}")
-    };
-    [format!("{base}/{child}.rs"), format!("{base}/{child}/")]
-}
-
-fn is_test_file(name: &str, tests: &[String]) -> bool {
-    tests
-        .iter()
-        .any(|test| name == test || (test.ends_with('/') && name.starts_with(test.as_str())))
 }
 
 #[test]
