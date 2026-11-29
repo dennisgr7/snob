@@ -374,11 +374,21 @@ fn open_as(
         notices: host::current_notices(),
         cancel: stop,
     };
-    engine
-        .account(&Who::Pk(viewer))
-        .and_then(|account| account.begin(front, WhenHeld::Refuse))
+    let account = found_as(engine.account(&Who::Pk(viewer)))?;
+    account
+        .begin(front, WhenHeld::Refuse)
         .map(|app| (viewer, app))
         .map_err(|failure| said_as(paths, viewer, &failure.doc, failure.error()))
+}
+
+/// The account the view acts as, as the engine found it. **Its own account
+/// gone from the registry is no session** (signed out meanwhile), never a
+/// name nobody goes by: [`said_as`] reads only what beginning it refused.
+fn found_as(found: Result<snob_engine::Account, Failure>) -> Result<snob_engine::Account, Unread> {
+    found.map_err(|_| {
+        tracing::info!("the account the view acts as is no longer here");
+        Unread::NoSession
+    })
 }
 
 /// What a failed read is said as: its code logged, never its words.
@@ -492,6 +502,26 @@ mod tests {
             said(&paths, IgError::Challenge { url: None }),
             Unread::Paused(None)
         );
+    }
+
+    /// The engine refuses a pk no longer in the registry as `Engine::resolve`
+    /// does (`no_such_account`), which for the view's own account is no
+    /// session, not a name nobody goes by; the same failure out of a read
+    /// stays nobody.
+    #[test]
+    fn the_viewers_account_gone_from_the_registry_is_no_session() {
+        let (_root, paths) = paths();
+        let gone = || {
+            Failure::of(
+                ExitError::new(ExitCode::Error, "no account 42 is signed in here")
+                    .with_reason("no_such_account")
+                    .into(),
+            )
+        };
+        assert_eq!(gone().reason(), Some(Reason::NoSuchAccount));
+        assert_eq!(found_as(Err(gone())).err(), Some(Unread::NoSession));
+        let read = gone();
+        assert_eq!(said_as(&paths, ME, &read.doc, read.error()), Unread::Nobody);
     }
 
     #[test]
