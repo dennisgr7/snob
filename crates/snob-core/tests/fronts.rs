@@ -115,7 +115,6 @@ const BOUNDS: &[(&str, &str, usize)] = &[
     ("apps/desktop/src/backend/engine/profile.rs", ".client()", 4),
     ("apps/desktop/src/backend/engine/reels.rs", ".client()", 10),
     ("apps/desktop/src/backend/mod.rs", "runtime::pace::", 1),
-    ("crates/snob-cli/src/commands/changes.rs", "json!(", 4),
     ("crates/snob-cli/src/commands/common.rs", ".client()", 1),
     (
         "crates/snob-cli/src/commands/common.rs",
@@ -158,7 +157,6 @@ const BOUNDS: &[(&str, &str, usize)] = &[
     ("crates/snob-cli/src/commands/posts.rs", "json!(", 4),
     ("crates/snob-cli/src/commands/profile.rs", ".client()", 2),
     ("crates/snob-cli/src/commands/profile.rs", ".pacer()", 2),
-    ("crates/snob-cli/src/commands/scan.rs", "json!(", 3),
     ("crates/snob-cli/src/commands/stories.rs", ".client()", 4),
     (
         "crates/snob-cli/src/commands/stories.rs",
@@ -226,7 +224,7 @@ const BOUNDS: &[(&str, &str, usize)] = &[
     ("crates/snob-mcp/src/tools/content.rs", ".pacer()", 1),
     ("crates/snob-mcp/src/tools/content.rs", "json!(", 32),
     ("crates/snob-mcp/src/tools/jobs.rs", "json!(", 5),
-    ("crates/snob-mcp/src/tools/lists.rs", "json!(", 16),
+    ("crates/snob-mcp/src/tools/lists.rs", "json!(", 8),
     ("crates/snob-mcp/src/tools/mod.rs", "json!(", 10),
     ("crates/snob-mcp/src/tools/writes.rs", "json!(", 4),
 ];
