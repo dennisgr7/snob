@@ -47,14 +47,27 @@ dbus-run-session -- bash -c '
   target="$1"
   shift
   # One line, in its two halves. With arguments given, a half they leave
-  # empty is said, and is no failure.
+  # empty is said and goes on, and both left empty fail (nextest exits 4
+  # when it runs no test), so a mistyped filterset is not a pass.
   line() {
-    local empty=()
-    (( $# )) && empty=(--no-tests=warn)
-    cargo nextest run --profile ci-no-display --workspace --locked --target "$target" \
-      "${features[@]}" "${empty[@]}" "$@"
-    xvfb-run -a cargo nextest run --profile ci-display --workspace --locked --target "$target" \
-      "${features[@]}" "${empty[@]}" "$@"
+    local half status empty=0 wrap
+    for half in no-display display; do
+      wrap=()
+      [[ $half == display ]] && wrap=(xvfb-run -a)
+      status=0
+      "${wrap[@]}" cargo nextest run --profile "ci-$half" --workspace --locked \
+        --target "$target" "${features[@]}" --no-tests=fail "$@" || status=$?
+      if (( status == 4 && $# )); then
+        echo "tools/ci: no test of the ci-$half half matches the arguments" >&2
+        empty=$((empty + 1))
+      elif (( status )); then
+        return "$status"
+      fi
+    done
+    if (( empty == 2 )); then
+      echo "tools/ci: no test matches the arguments" >&2
+      return 4
+    fi
   }
   if (( $# == 0 )); then
     features=()

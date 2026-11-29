@@ -15,8 +15,8 @@ own_volumes() {
   done
   docker run --rm --user root --entrypoint bash "${mounts[@]}" "$image" -c '
     if [ -n "$(find "$@" -xdev ! -user snob -print -quit)" ]; then
-      echo "tools/ci: files an earlier run left owned by root are in $*;" \
-        "handing them to the user snob" >&2
+      echo "tools/ci: files not owned by the user snob are in $*" \
+        "(an earlier run as root); handing them to it" >&2
       chown -R snob:snob "$@"
     fi' own "${dirs[@]}"
 }

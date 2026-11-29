@@ -5,7 +5,8 @@
 #     bash tools/ci/run.sh -E 'binary(headless)'   # one part, no lint
 #
 # Arguments reach nextest (ci.sh). The first run builds the image and
-# compiles everything from cold, which takes a few minutes; the two named
+# compiles everything from cold, which was never timed; a run with the
+# caches partly warm took about 18 minutes (2026-11-28). The two named
 # volumes keep the registry and the target directory between runs.
 #
 # CARGO_BUILD_JOBS is bounded by the memory of the VM, because linking a
