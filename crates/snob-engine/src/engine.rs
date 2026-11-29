@@ -42,7 +42,10 @@ pub struct EngineConfig {
     pub notices: Arc<dyn Notices>,
     /// The host's root stop. **The engine installs no signal handler**:
     /// every call's cancel is a child of this, and so is what the engine
-    /// runs outside any call (`interrupt::root`).
+    /// runs outside any call (`interrupt::root`). A host that installed the
+    /// Ctrl+C handler itself hands in its token. **Canceling it is giving up
+    /// what runs**: a host leaving in order calls [`Engine::close`] first,
+    /// which cancels it after the browsers' cookies are kept.
     pub stop: CancelToken,
 }
 
@@ -187,10 +190,10 @@ struct Inner {
     stop: CancelToken,
 }
 
-/// What an open sets for the whole process, which a second open in the same
-/// process must name again: the data directory, the trust, the helper and the
-/// transport. The layout, attended, the limits, the notices and the stop are
-/// each open's own.
+/// What an open is held to by the first one in the same process: the
+/// directories, the trust, the helper and the transport. The layout and the
+/// limits are each open's own; the notices, attended and the root stop are
+/// the first open's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Opening {
     config: PathBuf,
@@ -200,25 +203,105 @@ struct Opening {
     transport: Transport,
 }
 
-/// The first open's [`Opening`], which every later one is held to.
+/// The first open's [`Opening`], recorded once its trust was taken, which
+/// every later one is held to.
 static OPENED: OnceLock<Opening> = OnceLock::new();
 
 /// Whether a second open with another config is let through, first-wins,
 /// rather than refused: in-process test suites open several sandboxes.
 const OPENS_TWICE: bool = cfg!(any(test, feature = "testing"));
 
+/// Refuses `opening` when it is not the `first` open's config, outside a
+/// `testing` build, which logs it instead.
+fn held_to(first: &Opening, opening: &Opening) -> anyhow::Result<()> {
+    if first == opening {
+        return Ok(());
+    }
+    if !OPENS_TWICE {
+        return Err(ExitError::new(
+            ExitCode::Error,
+            "the engine of this process is already open with another configuration",
+        )
+        .with_hint("open it once per process, and hand its clones to every caller")
+        .with_reason("engine_open")
+        .into());
+    }
+    tracing::debug!(
+        first = %first.data.display(),
+        second = %opening.data.display(),
+        "a second engine opened with another configuration: the first one's \
+         process state stands"
+    );
+    Ok(())
+}
+
+/// What the first open sets for the whole process, in the order the
+/// command line always has: the root, the helper, the notices, then where
+/// requests leave from and attended.
+fn set_the_process(
+    paths: &AppPaths,
+    stop: CancelToken,
+    helper: Option<&Helper>,
+    transport: Transport,
+    notices: Arc<dyn Notices>,
+    attended: bool,
+) {
+    // The host owns its signals: what the engine runs outside a call stops
+    // with this, and no handler is installed. The handler's root, installed
+    // first (the command line, which hands its token in as `stop`), stays.
+    if crate::platform::system::interrupt::adopt(stop).is_err() {
+        tracing::debug!(
+            "the engine opened under a Ctrl+C handler installed before it: \
+             that handler's stop stays the process's root"
+        );
+    }
+    match helper {
+        Some(helper) => {
+            crate::platform::system::exe::start_as(helper.program.clone());
+            if !helper.globals.is_empty() {
+                crate::platform::system::exe::start_with(helper.globals.clone());
+            }
+        }
+        None => crate::platform::system::exe::start_nothing(),
+    }
+    crate::runtime::host::tell_notices_to(notices);
+    // Decided here for the whole process: no later `App::open` installs a
+    // browser of its own (`owner::ensure`), and the environment is not read
+    // again for whether a client may send without one.
+    let _ = snob_ig::client::page::choose_plain_http(transport == Transport::PlainHttp);
+    crate::browser::owner::decided();
+    match (transport, helper) {
+        (Transport::Owner, Some(helper)) => {
+            let mut start = helper.owner_globals.clone();
+            start.push(crate::browser::owner::COMMAND.into());
+            crate::browser::owner::install(paths, Some(start));
+        }
+        (Transport::Owner | Transport::InProcess, _) => {
+            crate::browser::owner::install(paths, None);
+        }
+        (Transport::PlainHttp | Transport::Nothing, _) => {}
+    }
+    // A run that sends nothing has no browser to pace.
+    if transport != Transport::Nothing {
+        crate::browser::owner::attended(attended);
+    }
+}
+
 impl Engine {
     /// Adopts the host's stop as the process's root, sets trust, the helper
     /// (or that nothing is started), the notices sink and the transport,
     /// with where requests leave from decided once for every later account,
-    /// settles a pending layout (quitting an old owner first), and sets
-    /// attended, in the order the command line always has. Sends nothing,
-    /// and **installs no signal handler**.
+    /// and attended, then settles a pending layout (quitting an old owner
+    /// first). Sends nothing, and **installs no signal handler**.
     ///
-    /// **A second open with another config is refused** (`engine_open`),
-    /// before anything is set: the process's state is the first open's. One
-    /// with the same config opens another handle on it. In a `testing` build
-    /// the second is let through and logged, and the first still wins.
+    /// **The process's state is the first open's**, set in full before the
+    /// layout is settled, so an open whose settle failed leaves it whole and
+    /// a retry with the same config only settles again. A later open with
+    /// the same config is another handle on that state: it sets nothing for
+    /// the process (its notices, attended and stop are not the process's)
+    /// and settles its own layout. **One with another config is refused**
+    /// (`engine_open`) before anything; in a `testing` build it is let
+    /// through, logged, as such a later open.
     pub async fn open(config: EngineConfig) -> anyhow::Result<Opened> {
         let EngineConfig {
             paths,
@@ -239,45 +322,43 @@ impl Engine {
             helper: helper.clone(),
             transport,
         };
-        let first = OPENED.get_or_init(|| opening.clone());
-        if *first != opening {
-            if !OPENS_TWICE {
-                return Err(ExitError::new(
-                    ExitCode::Error,
-                    "the engine of this process is already open with another configuration",
-                )
-                .with_hint("open it once per process, and hand its clones to every caller")
-                .with_reason("engine_open")
-                .into());
+        let first = match OPENED.get() {
+            Some(first) => {
+                held_to(first, &opening)?;
+                false
             }
-            tracing::debug!(
-                first = %first.data.display(),
-                second = %opening.data.display(),
-                "a second engine opened with another configuration: the first one's \
-                 process state stands"
-            );
-        }
-        // Before any client exists: a run cannot change what it trusts
-        // halfway through.
-        if let Err(already) = crate::runtime::tls::use_trust(trust.clone())
-            && already != trust
-        {
-            anyhow::bail!("the trust store was already decided for this run");
-        }
-        // The host owns its signals: what the engine runs outside a call
-        // stops with this, and no handler is installed. A root already
-        // there (the command line's own handler) stays.
-        let _ = crate::platform::system::interrupt::adopt(stop.clone());
-        match &helper {
-            Some(helper) => {
-                crate::platform::system::exe::start_as(helper.program.clone());
-                if !helper.globals.is_empty() {
-                    crate::platform::system::exe::start_with(helper.globals.clone());
+            None => {
+                // Before anything is recorded or set, and before any client
+                // exists: a run cannot change what it trusts halfway through.
+                if let Err(already) = crate::runtime::tls::use_trust(trust.clone())
+                    && already != trust
+                {
+                    anyhow::bail!("the trust store was already decided for this run");
+                }
+                match OPENED.set(opening.clone()) {
+                    Ok(()) => true,
+                    // Another open came first meanwhile.
+                    Err(_) => {
+                        held_to(OPENED.get().expect("set"), &opening)?;
+                        false
+                    }
                 }
             }
-            None => crate::platform::system::exe::start_nothing(),
+        };
+        let transport = match (transport, &helper) {
+            (Transport::Owner, None) => Transport::InProcess,
+            (transport, _) => transport,
+        };
+        if first {
+            set_the_process(
+                &paths,
+                stop.clone(),
+                helper.as_ref(),
+                transport,
+                notices,
+                attended,
+            );
         }
-        crate::runtime::host::tell_notices_to(notices);
         // Before anything reads the layout, with no browser of an older
         // layout's owner still writing into it.
         let settled = match layout {
@@ -287,30 +368,6 @@ impl Engine {
             }
             Layout::Settle | Layout::LeaveAsIs => None,
         };
-        let transport = match (transport, &helper) {
-            (Transport::Owner, None) => Transport::InProcess,
-            (transport, _) => transport,
-        };
-        // Decided here for the whole process: no later `App::open` installs
-        // a browser of its own (`owner::ensure`), and the environment is not
-        // read again for whether a client may send without one.
-        let _ = snob_ig::client::page::choose_plain_http(transport == Transport::PlainHttp);
-        crate::browser::owner::decided();
-        match (transport, &helper) {
-            (Transport::Owner, Some(helper)) => {
-                let mut start = helper.owner_globals.clone();
-                start.push(crate::browser::owner::COMMAND.into());
-                crate::browser::owner::install(&paths, Some(start));
-            }
-            (Transport::Owner | Transport::InProcess, _) => {
-                crate::browser::owner::install(&paths, None);
-            }
-            (Transport::PlainHttp | Transport::Nothing, _) => {}
-        }
-        // A run that sends nothing has no browser to pace.
-        if transport != Transport::Nothing {
-            crate::browser::owner::attended(attended);
-        }
         Ok(Opened {
             engine: Self(Arc::new(Inner {
                 paths,
@@ -325,7 +382,15 @@ impl Engine {
     }
 
     /// Writes back what the browsers kept of each session and leaves them
-    /// (`owner::finish`), then stops whatever still runs under the root.
+    /// (`owner::finish`), then cancels this engine's stop.
+    ///
+    /// **Close before canceling the stop**: once the root is canceled, the
+    /// leave takes the requests in flight as given up and keeps none of the
+    /// cookies they would rotate. And the stop of the first open is the
+    /// process's root: closing that engine stops whatever runs under the
+    /// root, every other handle's runs included, and a run opened after it
+    /// with no stop of its own is born canceled, so a process closes its
+    /// engine once, as it leaves.
     pub async fn close(&self) {
         crate::browser::owner::finish(&self.0.secrets, &self.0.paths).await;
         self.0.stop.cancel();
@@ -454,8 +519,9 @@ impl Account {
     /// The account opened for a run, on the engine's secrets and limits.
     /// Under [`WhenHeld::Refuse`] a missing session and then a cooldown are
     /// refused **before the account is opened**, so no browser starts
-    /// (`gate`). A front with no cancel of its own is stopped by the
-    /// engine's root.
+    /// (`gate`). A front with no cancel of its own gets a child of the
+    /// engine's stop, or under the Ctrl+C handler's root that root, as
+    /// `App::open_with` gives one (`interrupt::run_stop_under`).
     pub fn begin(&self, front: Front, held: WhenHeld) -> Result<App, Failure> {
         self.begin_with(front, held, self.engine.limits())
     }
@@ -468,7 +534,9 @@ impl Account {
     ) -> Result<App, Failure> {
         self.gate(held, crate::store::db::rate_budget::ignoring_cooldowns())?;
         if front.cancel.is_none() {
-            front.cancel = Some(self.engine.stop().child());
+            front.cancel = Some(crate::platform::system::interrupt::run_stop_under(
+                self.engine.stop(),
+            ));
         }
         let secrets = self.engine.secrets().session_of(&self.paths);
         App::open_with(&secrets, &self.paths, move || front, config)?

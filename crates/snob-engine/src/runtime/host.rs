@@ -93,11 +93,11 @@ pub struct Front {
     pub ask: Arc<dyn Ask>,
     /// Where notices for the person go during this run.
     pub notices: Arc<dyn Notices>,
-    /// What stops this run and no other. `None` is `interrupt::run_stop()`:
-    /// a child of the host's root stop, given to the engine's open, so
-    /// stopping it leaves the root and the next run alive; or, under the
-    /// Ctrl+C handler's root (the command line, one run a process), that
-    /// root itself.
+    /// What stops this run and no other. `None` is a child of the engine's
+    /// stop (the host's root, given to the engine's open), so stopping it
+    /// leaves the root and the next run alive; or, under the Ctrl+C
+    /// handler's root (the command line, one run a process), that root
+    /// itself (`interrupt::run_stop_under`).
     pub cancel: Option<CancelToken>,
 }
 

@@ -124,7 +124,7 @@ pub fn install(paths: &AppPaths, start: Option<Vec<OsString>>) {
 /// from, whatever it chose (the owner, a browser of this process's, no
 /// browser, nothing at all): [`ensure`] does nothing from now on. Called by
 /// the engine's open alone.
-pub fn decided() {
+pub(crate) fn decided() {
     DECIDED.store(true, Ordering::SeqCst);
 }
 
@@ -134,7 +134,7 @@ pub fn decided() {
 /// this process's own when none was named or `SNOB_NO_OWNER` is set. Nothing
 /// when `SNOB_NO_BROWSER` is set, nothing over what a front installed first
 /// (the command line's, with its globals), and **nothing in a process that
-/// opened an engine** ([`decided`]), whose transport chose already.
+/// opened an engine**, whose transport chose already.
 pub fn ensure(paths: &AppPaths) {
     if DECIDED.load(Ordering::SeqCst)
         || crate::platform::system::env::flag("SNOB_NO_BROWSER")

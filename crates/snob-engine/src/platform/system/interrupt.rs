@@ -149,9 +149,10 @@ fn wait_for_the_end_of_stdin() {
 
 /// Makes `stop`, a host's, the process's root stop, **installing no
 /// handler**: what [`root`] hands out from now on. Set once, by the engine's
-/// open; `Err` hands `stop` back when a root was already there (the host's
-/// own [`install`] first, as the command line does), which stays.
-pub fn adopt(stop: CancelToken) -> Result<(), CancelToken> {
+/// open alone; `Err` hands `stop` back when a root was already there (the
+/// host's own [`install`] first, as the command line does, or the handler a
+/// `root()` installed before any engine was opened), which stays.
+pub(crate) fn adopt(stop: CancelToken) -> Result<(), CancelToken> {
     TOKEN
         .set(Root {
             stop,
@@ -161,8 +162,9 @@ pub fn adopt(stop: CancelToken) -> Result<(), CancelToken> {
 }
 
 /// The process's root stop, for what the engine runs outside any call: the
-/// one an opened engine [`adopt`]ed, else, **in a process that opened no
-/// engine** (the command line's hidden workers), the handler's ([`install`]).
+/// one an opened engine adopted, else, **in a process that opened no
+/// engine** (the command line's hidden workers, a front not yet on the
+/// engine's open), the handler's ([`install`]).
 pub fn root() -> CancelToken {
     match TOKEN.get() {
         Some(root) => root.stop.clone(),
@@ -170,16 +172,26 @@ pub fn root() -> CancelToken {
     }
 }
 
-/// The stop of a run whose front named none: **a child of a host's root**
-/// ([`adopt`]), so stopping one run leaves the root and the next run alive;
-/// under the handler's own root ([`install`]: the command line, one run a
-/// process), that root, so a stop key in the interactive browser stops the
-/// process as Ctrl+C does.
+/// The stop of a run whose front named none, opened outside any engine:
+/// [`run_stop_under`] the [`root`].
 pub fn run_stop() -> CancelToken {
-    let root = root();
+    run_stop_under(&root())
+}
+
+/// The stop of a run whose front named none, under `stop` (an engine's, or
+/// the root): **a child of it**, so stopping one run leaves `stop` and the
+/// next run alive; but under the handler's own root ([`install`]: the
+/// command line, one run a process), that root, so a stop key in the
+/// interactive browser stops the process as Ctrl+C does and the owner's
+/// leave skips the cookies of the request given up (`owner::finish`). **The
+/// one rule** for `App::open_with` and `Account::begin`.
+pub(crate) fn run_stop_under(stop: &CancelToken) -> CancelToken {
     match TOKEN.get() {
-        Some(Root { adopted: true, .. }) => root.child(),
-        _ => root,
+        Some(Root {
+            stop: root,
+            adopted: false,
+        }) => root.clone(),
+        _ => stop.child(),
     }
 }
 
@@ -216,8 +228,9 @@ enum Asked {
 ///
 /// **Installed once per process, not once per call**, and only by a host
 /// that owns its signals: the engine calls it only through [`root`], in a
-/// process that opened no engine. After [`adopt`] it installs nothing and
-/// hands back the adopted root.
+/// process that opened no engine. After an engine's open adopted a host's
+/// stop it installs nothing and hands back that root. A host that installs
+/// it and opens an engine hands the engine this token as its stop.
 pub fn install() -> CancelToken {
     TOKEN
         .get_or_init(|| {
@@ -373,5 +386,19 @@ mod tests {
             second.is_canceled(),
             "the second caller must be watching the token the handler cancels"
         );
+    }
+
+    /// The command line's stop keys stop the process, as Ctrl+C does, so the
+    /// owner's leave does not wait for the cookies of a request given up.
+    #[tokio::test]
+    async fn a_run_with_no_stop_under_the_handlers_root_is_that_root() {
+        let root = install();
+        let engines = CancelToken::default();
+        let runs = [run_stop(), run_stop_under(&engines), run_stop_under(&root)];
+        assert!(runs.iter().all(|run| !run.is_canceled()));
+        runs[1].cancel();
+        assert!(root.is_canceled() && interrupted());
+        assert!(runs.iter().all(CancelToken::is_canceled));
+        assert!(!engines.is_canceled());
     }
 }

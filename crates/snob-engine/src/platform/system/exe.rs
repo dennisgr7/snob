@@ -61,17 +61,17 @@ pub fn start_as(program: PathBuf) {
 /// binary with the hidden commands (an engine opened with no helper): every
 /// start is refused ([`has_snob`] is false and [`program`] an error naming
 /// `no_helper`), never the host itself started in its place. Set once,
-/// instead of [`start_as`].
-pub fn start_nothing() {
+/// instead of [`start_as`], by the engine's open alone.
+pub(crate) fn start_nothing() {
     let _ = PROGRAM.set(None);
 }
 
-/// Whether [`start_nothing`] was chosen.
+/// Whether the engine was opened with no helper, so it starts nothing.
 pub fn starts_nothing() -> bool {
     matches!(PROGRAM.get(), Some(None))
 }
 
-/// What [`program`] says when [`start_nothing`] was chosen.
+/// What [`program`] says when the engine starts nothing.
 pub const NO_HELPER: &str = "this program starts no process of its own (no_helper)";
 
 /// Whether a front named the binary to start ([`start_as`]): an app that is
@@ -81,7 +81,8 @@ pub fn was_named() -> bool {
 }
 
 /// Whether a `snob` binary is available to start: named via [`start_as`], or
-/// this running binary itself is `snob`; never after [`start_nothing`].
+/// this running binary itself is `snob`; never when it starts nothing
+/// ([`starts_nothing`]).
 pub fn has_snob() -> bool {
     if starts_nothing() {
         return false;
@@ -95,7 +96,7 @@ pub fn has_snob() -> bool {
 }
 
 /// The binary the engine starts for its own processes ([`start_as`]);
-/// refused after [`start_nothing`].
+/// refused when it starts nothing ([`starts_nothing`]).
 pub fn program() -> std::io::Result<PathBuf> {
     match PROGRAM.get() {
         Some(Some(program)) => Ok(program.clone()),

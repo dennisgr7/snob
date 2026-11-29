@@ -281,9 +281,11 @@ impl App {
         } = front();
         // Taken before the pacer opens the store and the budget, so a stop
         // during those opens ends the run in order rather than killing it.
-        // Under a host's root, a run's own: stopping it leaves the next run
-        // alive.
-        let cancel = cancel.unwrap_or_else(interrupt::run_stop);
+        // `root` installs the handler only in a process that opened no
+        // engine (a front not on the engine's open yet), as every run here
+        // did; under an engine's root it installs nothing.
+        let root = interrupt::root();
+        let cancel = cancel.unwrap_or_else(|| interrupt::run_stop_under(&root));
 
         let pacer = pacer(
             paths,
