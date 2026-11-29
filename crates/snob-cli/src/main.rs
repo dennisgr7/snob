@@ -595,8 +595,9 @@ async fn dispatch(
             boxed(|| commands::login::run(args, store, paths, renewing, named)).await
         }
         Command::Whoami(args) => {
-            let account = resolved()?;
-            boxed(|| commands::whoami::run(args, store, account)).await
+            // As every command: a name nobody signed in as is refused here.
+            resolved()?;
+            boxed(|| commands::whoami::run(args)).await
         }
         Command::Status(args) => commands::status::run(args, &store, paths, resolved()?, sandboxed),
         Command::Logout(args) => {
