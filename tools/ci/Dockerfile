@@ -2,10 +2,13 @@
 #
 # It is the job that differs most from a developer's host: a musl target, a
 # real Secret Service keyring behind a session bus, and a glibc-free link.
-# Waiting on a remote runner to learn that a change broke one of those costs
-# ten minutes a round; this image answers in under a minute once its caches
-# are warm. The Windows and macOS jobs are not here, because a container
-# cannot run either -- the host is the Windows job.
+# It is no quicker than a remote runner: every browser-driven test runs
+# here, where the runner has no browser (ci.sh says how it differs), and
+# with its caches partly warm a whole run took about 18 minutes on Docker
+# Desktop (the lints and the shipped line 7.5 of them, the line with every
+# feature 10, measured 2026-11-28 on a 16-thread Windows host). The
+# Windows and macOS jobs are not here, because a container cannot run
+# either -- the host is the Windows job.
 #
 # The image pins the same compiler rust-toolchain.toml pins, so what is
 # tested here is what ships. Bump the two together.
@@ -47,8 +50,9 @@ RUN rustup target add "$(uname -m)-unknown-linux-musl" \
 # snob does, and Chromium will not sandbox itself as root. The registry and
 # target directories are made here and owned by that user, each with a
 # file in it, so a new named volume mounted over one is filled from it and
-# starts owned by that user too. The source is a bind mount owned by
-# somebody else, which git would otherwise refuse to read.
+# starts owned by that user too; one an earlier run as root wrote to is
+# handed to it before each run (volumes.sh). The source is a bind mount
+# owned by somebody else, which git would otherwise refuse to read.
 RUN useradd --create-home --uid 1000 snob \
     && install -d -o snob -g snob /cargo /target \
     && install -o snob -g snob /dev/null /cargo/.volume \

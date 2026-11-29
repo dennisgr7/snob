@@ -18,6 +18,7 @@
 # environment still wins.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+source tools/ci/volumes.sh
 
 # Git Bash on Windows hands `pwd` out as /c/Users/..., which Docker Desktop
 # does not read as a Windows path; `pwd -W` is the spelling it does. The
@@ -31,18 +32,12 @@ jobs=$(( mem_bytes / (2 * 1024 * 1024 * 1024) ))
 (( jobs < 1 )) && jobs=1
 (( jobs > cpus )) && jobs=$cpus
 
-# What the browser tests need of the container, measured: Docker's default
-# seccomp profile refuses the user namespaces Chromium builds its sandbox
-# from ("No usable sandbox!"), and the setuid sandbox of `chromium-sandbox`
-# aborts in a container, so the profile is lifted (`seccomp=unconfined`)
-# rather than the sandbox turned off, which snob never does. The suite
-# still runs as a user with no capability (Dockerfile). And Chromium keeps
-# its shared memory in /dev/shm, 64 MB in a container unless told.
 docker build -q -t snob-ci tools/ci >/dev/null
+own_volumes snob-ci snob-ci-cargo:/cargo snob-ci-target:/target
+mapfile -t browser < <(browser_options "$root")
 exec docker run --rm \
     -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$jobs}" \
-    --security-opt seccomp=unconfined \
-    --shm-size=1g \
+    "${browser[@]}" \
     -v "$root:/src" \
     -v snob-ci-cargo:/cargo \
     -v snob-ci-target:/target \

@@ -8,9 +8,11 @@
 # and a display that exists nowhere (tools/ci/desktop.Dockerfile). The first
 # run compiles GPUI from cold; the volumes keep the registry and the target
 # directory between runs. CARGO_BUILD_JOBS is bounded as in run.sh, for the
-# reason given there.
+# reason given there, and the volumes and the browser's needs are as
+# volumes.sh says.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+source tools/ci/volumes.sh
 
 root="$(pwd -W 2>/dev/null || pwd)"
 export MSYS_NO_PATHCONV=1
@@ -22,11 +24,11 @@ jobs=$(( mem_bytes / (2 * 1024 * 1024 * 1024) ))
 
 docker build -q -t snob-ci tools/ci >/dev/null
 docker build -q -t snob-ci-desktop -f tools/ci/desktop.Dockerfile tools/ci >/dev/null
-# The browser's needs, as run.sh says.
+own_volumes snob-ci-desktop snob-ci-cargo:/cargo snob-ci-target-desktop:/target-desktop
+mapfile -t browser < <(browser_options "$root")
 exec docker run --rm \
     -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$jobs}" \
-    --security-opt seccomp=unconfined \
-    --shm-size=1g \
+    "${browser[@]}" \
     -v "$root:/src" \
     -v snob-ci-cargo:/cargo \
     -v snob-ci-target-desktop:/target-desktop \
