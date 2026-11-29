@@ -80,19 +80,18 @@ calling `actions::`, `runtime::` or `automation::` itself), which works and is t
 Use cases today: `accounts::Whoami`, `accounts::Status`, `accounts::Accounts`,
 `accounts::UseAccount`, `accounts::SignOut` (logout, of one account or of every one),
 `accounts::Purge`, `accounts::Storage` (the app's storage page alone),
-`content::Profile`, `content::Likers`, `writes::Follow` (follow and unfollow),
+`lists::List` (a list or a crossing, walked), `lists::StoredList`, `lists::DryRun` (of
+a list and of a scan), `content::Profile`, `content::Likers`, `writes::Follow` (follow
+and unfollow),
 `writes::Like` (like and unlike), `automations::{AutomationsList, AutomationStart}` and
 `jobs::{JobShow, JobList, JobCancel}`. **A new action is written as a use case; nothing
 is added to the older path.**
 
 Left to move, in the order they depend on each other:
 
-1. The engine values the posts and the media answer with (their documents). The lists'
-   are built and no front calls them yet: `doc::lists` (`ListAsk`, `Served`),
-   `doc::estimate`, `consent::needed`, the `ListQuery` constructors and
-   `lists::list_and_tell`.
-2. A list, a stored list and the dry run; a scan, a stored scan, captures, changes and
-   scans; posts and a post; stories, highlights, the profile picture and fetch.
+1. The engine values the posts and the media answer with (their documents).
+2. A scan, a stored scan, captures, changes and scans; posts and a post; stories,
+   highlights, the profile picture and fetch.
 3. The engine's functions take an `App`, never a client: no front names `IgClient`,
    `.client()` or `.pacer()` any more, the Reels section and the app's heart included.
 4. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the

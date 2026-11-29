@@ -114,9 +114,7 @@ const BOUNDS: &[(&str, &str, usize)] = &[
     ("apps/desktop/src/backend/engine/auth.rs", "App::open", 1),
     ("apps/desktop/src/backend/engine/profile.rs", ".client()", 4),
     ("apps/desktop/src/backend/engine/reels.rs", ".client()", 10),
-    ("apps/desktop/src/backend/engine/scans.rs", "App::open", 1),
     ("apps/desktop/src/backend/mod.rs", "runtime::pace::", 1),
-    ("crates/snob-cli/src/commands/account.rs", "json!(", 2),
     ("crates/snob-cli/src/commands/changes.rs", "json!(", 4),
     ("crates/snob-cli/src/commands/common.rs", ".client()", 1),
     (
@@ -124,7 +122,6 @@ const BOUNDS: &[(&str, &str, usize)] = &[
         "App::open_with",
         1,
     ),
-    ("crates/snob-cli/src/commands/dry_run.rs", "json!(", 3),
     ("crates/snob-cli/src/commands/fetch.rs", "json!(", 1),
     ("crates/snob-cli/src/commands/highlights.rs", ".client()", 7),
     (
@@ -139,8 +136,6 @@ const BOUNDS: &[(&str, &str, usize)] = &[
         1,
     ),
     ("crates/snob-cli/src/commands/import.rs", "json!(", 1),
-    ("crates/snob-cli/src/commands/likers.rs", ".client()", 3),
-    ("crates/snob-cli/src/commands/likers.rs", ".pacer()", 1),
     ("crates/snob-cli/src/commands/login.rs", "cdp::", 5),
     (
         "crates/snob-cli/src/commands/login.rs",
@@ -164,7 +159,6 @@ const BOUNDS: &[(&str, &str, usize)] = &[
     ("crates/snob-cli/src/commands/profile.rs", ".client()", 2),
     ("crates/snob-cli/src/commands/profile.rs", ".pacer()", 2),
     ("crates/snob-cli/src/commands/scan.rs", "json!(", 3),
-    ("crates/snob-cli/src/commands/status.rs", "json!(", 16),
     ("crates/snob-cli/src/commands/stories.rs", ".client()", 4),
     (
         "crates/snob-cli/src/commands/stories.rs",
@@ -177,7 +171,6 @@ const BOUNDS: &[(&str, &str, usize)] = &[
         "interrupt::install",
         1,
     ),
-    ("crates/snob-cli/src/commands/watch/kept.rs", "json!(", 2),
     (
         "crates/snob-cli/src/commands/watch/scheduled.rs",
         "interrupt::install",
@@ -233,7 +226,7 @@ const BOUNDS: &[(&str, &str, usize)] = &[
     ("crates/snob-mcp/src/tools/content.rs", ".pacer()", 1),
     ("crates/snob-mcp/src/tools/content.rs", "json!(", 32),
     ("crates/snob-mcp/src/tools/jobs.rs", "json!(", 5),
-    ("crates/snob-mcp/src/tools/lists.rs", "json!(", 19),
+    ("crates/snob-mcp/src/tools/lists.rs", "json!(", 16),
     ("crates/snob-mcp/src/tools/mod.rs", "json!(", 10),
     ("crates/snob-mcp/src/tools/writes.rs", "json!(", 4),
 ];
