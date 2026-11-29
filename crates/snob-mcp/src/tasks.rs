@@ -23,11 +23,9 @@ use super::job;
 /// before it answers with the task, whatever `wait_seconds` it gave.
 pub const WAIT_SECONDS: u64 = 5;
 
-/// How long a task is kept from when it was made, which the client is told
-/// (`ttlMs`): as long as the job's directory (`jobs::KEEP_JOB`), which is
-/// counted from when the walk ended and so is at least this long from when it
-/// started.
-const KEEP: Duration = crate::jobs::KEEP_JOB;
+/// How long a finished walk's result is kept (`jobs::KEEP_RESULT`), from when
+/// it ended: past it, `snob_job` and `tasks/get` say it is gone.
+const KEEP: Duration = crate::jobs::KEEP_RESULT;
 
 /// The least and the most a client is asked to wait between two polls
 /// (`pollIntervalMs`), around a tenth of the time the walk has left: each
@@ -103,13 +101,24 @@ pub fn task(doc: &Value) -> Task {
         Some("succeeded" | "failed" | "stopped") => TaskStatus::Completed,
         _ => TaskStatus::Failed,
     };
+    let ended = at("finished_at").unwrap_or(updated);
     let task = Task::new(id, status, iso(created), iso(updated))
-        .with_ttl_ms(KEEP.as_millis() as u64)
+        .with_ttl_ms(kept_for(created, ended))
         .with_status_message(said(doc, status));
     match status {
         TaskStatus::Working => task.with_poll_interval_ms(poll_interval(doc).as_millis() as u64),
         _ => task,
     }
+}
+
+/// The task's `ttlMs`, which the extension counts from when the task was made:
+/// what snob keeps of it, its result for [`KEEP`] after the walk `ended`, or,
+/// while the walk goes on, after the job's last sign of life, so that it only
+/// grows ("The value of `ttlMs` MAY change over the lifetime of a task").
+fn kept_for(created: i64, ended: i64) -> u64 {
+    let ran = u64::try_from(ended.saturating_sub(created)).unwrap_or(0);
+    ran.saturating_mul(1000)
+        .saturating_add(u64::try_from(KEEP.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// A task that failed, as the JSON-RPC error the extension carries for one.
@@ -267,8 +276,30 @@ mod tests {
                 (payload, want) => panic!("{status:?}: {payload:?} for {want:?}"),
             }
             assert_eq!(detailed.task.task_id, "j00000000000000000000000000");
-            assert_eq!(detailed.task.ttl_ms, Some(7 * 24 * 3600 * 1000));
+            // A day past the walk's end, or its last sign of life.
+            let ran = if status.finished() { 90 } else { 30 };
+            assert_eq!(
+                detailed.task.ttl_ms,
+                Some((ran + 24 * 3600) * 1000),
+                "{status:?}"
+            );
         }
+    }
+
+    /// What a client is told is kept is what is kept: a finished walk's
+    /// result, swept a day after it ended, not the week its job's record
+    /// stays.
+    #[test]
+    fn a_tasks_time_to_live_is_its_results_keeping() {
+        assert_eq!(KEEP, crate::jobs::KEEP_RESULT);
+        assert!(KEEP < crate::jobs::KEEP_JOB);
+        let ended = task(&doc(Status::Succeeded));
+        let created_ms = 1_800_000_000_u64 * 1000;
+        assert_eq!(
+            created_ms + ended.ttl_ms.unwrap(),
+            (1_800_000_090 + 24 * 3600) * 1000,
+            "a day from when the walk ended"
+        );
     }
 
     #[test]

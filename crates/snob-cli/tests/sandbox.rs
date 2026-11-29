@@ -10649,7 +10649,11 @@ async fn a_tasks_client_gets_a_task_for_a_slow_walk_and_its_result_from_tasks_ge
         snob_engine::runtime::paths::JobId::parse(&id).is_some(),
         "the task is the job: {id}"
     );
-    assert_eq!(started["ttlMs"], 7 * 24 * 3600 * 1000, "{started}");
+    // Kept as long as its result: a day past the walk's end, or so far its
+    // last sign of life.
+    let day = 24 * 3600 * 1000;
+    let kept = started["ttlMs"].as_u64().unwrap();
+    assert!((day..day + 60_000).contains(&kept), "{started}");
     assert!(started["pollIntervalMs"].as_u64().is_some(), "{started}");
     assert!(
         started["statusMessage"]
@@ -10667,6 +10671,10 @@ async fn a_tasks_client_gets_a_task_for_a_slow_walk_and_its_result_from_tasks_ge
 
     let ended = client.task_over(&id).await;
     assert_eq!(ended["status"], "completed", "{ended}");
+    assert!(
+        ended["ttlMs"].as_u64().is_some_and(|ended| ended >= kept),
+        "{ended}"
+    );
     let result = &ended["result"];
     assert_eq!(result["isError"], false, "{ended}");
     let told = &result["structuredContent"];
