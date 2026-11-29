@@ -29,6 +29,11 @@ pub fn boolean() -> Value {
     json!({ "type": "boolean" })
 }
 
+/// A number that may have a fraction: seconds, a coordinate.
+pub fn number() -> Value {
+    json!({ "type": "number" })
+}
+
 /// A string that is one of `values` as the document writes them.
 pub fn tokens<T: Serialize>(values: &[T]) -> Value {
     let words: Vec<Value> = values.iter().map(doc_json).collect();

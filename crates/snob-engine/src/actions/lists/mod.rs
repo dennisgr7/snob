@@ -373,6 +373,12 @@ impl snob_core::doc::Document for Read {
     }
 }
 
+impl snob_core::doc::schema::Described for Read {
+    fn schema() -> serde_json::Value {
+        snob_core::doc::schema::array(snob_core::doc::schema::user())
+    }
+}
+
 /// Reads what `ask` asks for as `app`: the list, or both lists of the
 /// crossing, the one crossed against first and only a whole one crossed
 /// ([`cross::cross`]), each told to the front as it is decided
@@ -705,7 +711,9 @@ mod tests {
     #[test]
     fn a_populated_list_serializes_to_the_contract_shape() {
         use snob_core::doc::Document as _;
+        use snob_core::doc::schema::{Described as _, accepts};
         assert_eq!(samples().len(), 1);
+        assert_eq!(accepts(&Read::schema(), &populated().to_json()), Ok(()));
         insta::assert_snapshot!(serde_json::to_string_pretty(&populated().to_json()).unwrap());
     }
 

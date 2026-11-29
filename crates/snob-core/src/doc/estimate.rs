@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::schema::{self, Described, array, boolean, integer, nullable, object, tokens};
 use super::{Document, ViewerRef, json};
 use crate::Epoch;
 use crate::model::ListKind;
@@ -156,6 +157,95 @@ impl Document for Estimate {
     }
 }
 
+impl Described for Estimate {
+    fn schema() -> serde_json::Value {
+        // Every field named: one added does not compile until it is
+        // declared below.
+        let _: fn(&Estimate) = |Estimate { cost: _, viewer: _ }| {};
+        let _: fn(&Cost) = |Cost {
+                                dry_run: _,
+                                to_find: _,
+                                lists: _,
+                                requests: _,
+                                accounts: _,
+                                seconds: _,
+                                rest_owed_seconds: _,
+                                unknown_pages: _,
+                                requests_left: _,
+                                accounts_left: _,
+                                pauses: _,
+                                day_waits: _,
+                                sends_now: _,
+                                cooldown_until: _,
+                            }| {};
+        let _: fn(&ListCost) = |ListCost {
+                                    list: _,
+                                    fate: _,
+                                    size: _,
+                                    taken_at: _,
+                                    to_read: _,
+                                    pages: _,
+                                    requests: _,
+                                    truncated: _,
+                                    limited: _,
+                                }| {};
+        let _: fn(&Range) = |Range { least: _, most: _ }| {};
+        let _: fn(&Limited) = |Limited {
+                                   shown: _,
+                                   declared: _,
+                                   taken_at: _,
+                               }| {};
+        let range = || object(&[("least", integer()), ("most", integer())]);
+        let list = object(&[
+            (
+                "list",
+                tokens(&[ListKind::Followers.as_str(), ListKind::Following.as_str()]),
+            ),
+            (
+                "fate",
+                tokens(&[
+                    Fate::ReusedUnlessMoved,
+                    Fate::Walked,
+                    Fate::Unknown,
+                    Fate::Refused,
+                    Fate::NotReached,
+                ]),
+            ),
+            ("size", nullable(integer())),
+            ("taken_at", nullable(integer())),
+            ("to_read", integer()),
+            ("pages", range()),
+            ("requests", range()),
+            ("truncated", boolean()),
+            (
+                "limited",
+                nullable(object(&[
+                    ("shown", integer()),
+                    ("declared", nullable(integer())),
+                    ("taken_at", integer()),
+                ])),
+            ),
+        ]);
+        object(&[
+            ("dry_run", boolean()),
+            ("to_find", integer()),
+            ("lists", array(list)),
+            ("requests", range()),
+            ("accounts", integer()),
+            ("seconds", range()),
+            ("rest_owed_seconds", integer()),
+            ("unknown_pages", boolean()),
+            ("requests_left", integer()),
+            ("accounts_left", integer()),
+            ("pauses", boolean()),
+            ("day_waits", integer()),
+            ("sends_now", boolean()),
+            ("cooldown_until", nullable(integer())),
+            ("viewer", schema::viewer()),
+        ])
+    }
+}
+
 /// A crossing of an account found by its name: its followers stored and
 /// last shown in part, its following never read here, in a cooldown.
 #[cfg(any(test, feature = "samples"))]
@@ -229,6 +319,17 @@ mod tests {
             Estimate::NAME,
             serde_json::to_string_pretty(&populated().to_json()).unwrap()
         );
+    }
+
+    #[test]
+    fn the_schema_takes_its_samples() {
+        for (name, sample) in samples() {
+            assert_eq!(
+                schema::accepts(&Estimate::schema(), &sample),
+                Ok(()),
+                "{name}"
+            );
+        }
     }
 
     #[test]
