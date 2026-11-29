@@ -82,8 +82,10 @@ nothing is added to the older path.**
 
 Left to move, in the order they depend on each other:
 
-1. The engine values the lists, the posts and the media answer with (their documents,
-   `consent::needed`, the typed queries).
+1. The engine values the posts and the media answer with (their documents). The lists'
+   are built and no front calls them yet: `doc::lists` (`ListAsk`, `Served`),
+   `doc::estimate`, `consent::needed`, the `ListQuery` constructors and
+   `lists::list_and_tell`.
 2. Status, the accounts and the account in use; signing out, purge and storage; a list,
    a stored list and the dry run; a scan, a stored scan, captures, changes and scans;
    posts and a post; likers; stories, highlights, the profile picture and fetch; the
