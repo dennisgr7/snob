@@ -23,10 +23,15 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
 - Arguments after `--` reach nextest; a filterset given there narrows the flow's own
   (`(<flow>) & (<yours>)`), never widens it.
 - **No flow opens a window on the desktop.** The one test binary that starts a headful
-  browser, `browser_pipe` (snob-engine), is left out of every flow unless
-  `--open-browser-window` is given; the Linux container runs it on a virtual display.
-  Run by hand, nextest takes `-E 'not binary(browser_pipe)'`. The app's harness hides its
-  windows on Windows and runs under `xvfb-run` on Linux.
+  browser, `browser_pipe` (snob-engine), runs each test on Windows in a copy of itself
+  on a desktop of its own, which nobody sees, in a job holding every process it starts;
+  a watch on the person's desktop fails the test on any window of the job shown there
+  or brought to the front, and one on the test's own must hear the login window
+  (`tests/browser_pipe/desktop.rs`). So on Windows it runs with the browser-driven
+  tests. Elsewhere nothing hides the window: every flow leaves it out unless
+  `--open-browser-window` is given, the Linux container runs it on a virtual display,
+  and run by hand there, nextest takes `-E 'not binary(browser_pipe)'`. The app's
+  harness hides its windows on Windows and runs under `xvfb-run` on Linux.
 - It works from anywhere in the repository except below `apps/desktop` and in `fuzz/`.
 - On Windows what a flow runs keeps its temporary files under `target/tmp/xtask`, so a
   test killed half-way leaves its sandbox where `cargo clean` removes it, never on the

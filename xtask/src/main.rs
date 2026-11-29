@@ -33,11 +33,14 @@ not in the system's: a test killed half-way leaves its sandbox there, where
 the next flow removes it once a day old and `cargo clean` at once.
 
 No flow puts a window on this desktop. snob-engine's browser_pipe tests
-open the login window, which is never headless, so every flow leaves them
-out unless given --open-browser-window, and then a real browser window
-opens on the screen; the Linux container runs them on a display of its
-own. The app's harness runs hidden on Windows and under xvfb-run on Linux
-(refused without it), and is refused on macOS, where nothing hides it.
+open the login window, which is never headless. On Windows each puts it
+on a desktop of its own, which nobody sees, and fails if anything of it
+shows on this one, so they run with the other browser-driven tests.
+Elsewhere every flow leaves them out unless given --open-browser-window,
+and then a real browser window opens on the screen; the Linux container
+runs them on a display of its own. The app's harness runs hidden on
+Windows and under xvfb-run on Linux (refused without it), and is refused
+on macOS, where nothing hides it.
 
 Times are wall-clock with the build warm, measured 2026-11-28 and 29 on
 the author's Windows 11 machine (16 threads); where two are given, the
@@ -50,8 +53,8 @@ adds about 5 minutes in the workspace and 6 for the app.
       core (16 s), ig (and its doc tests), engine (45 s, 3 min), mcp
       (the server and the command line's tests that start it, 100 s,
       3.5 min), cli, desktop (the app's in-process tests, no window,
-      96 s, 4 min), browser (every browser-driven test, headless,
-      3.5 min, 19 min), all (every part, 5 min; 7 to 12 min with
+      96 s, 4 min), browser (every browser-driven test, none on the
+      screen, 3.5 min, 19 min), all (every part, 5 min; 7 to 12 min with
       --browser).
 
   affected [--base <rev>] [--browser] [--open-browser-window] 30 s to 5 min
@@ -109,10 +112,14 @@ fn main() -> ExitCode {
             print!("{HELP}");
             return ExitCode::SUCCESS;
         }
-        "test" => args::parse(rest, &[Flag::Browser, Flag::BrowserWindow])
-            .and_then(|asked| Ok((parts::test_steps(root, &asked)?, asked.print))),
+        "test" => args::parse(rest, &[Flag::Browser, Flag::BrowserWindow]).and_then(|asked| {
+            Ok((
+                parts::test_steps(root, &asked, Screen::this())?,
+                asked.print,
+            ))
+        }),
         "affected" => args::parse(rest, &[Flag::Base, Flag::Browser, Flag::BrowserWindow])
-            .and_then(|asked| Ok((affected::steps(root, &asked)?, asked.print))),
+            .and_then(|asked| Ok((affected::steps(root, &asked, Screen::this())?, asked.print))),
         "verify" => args::parse(rest, &[]).and_then(|asked| {
             Ok((
                 parts::verify_steps(root, &asked, Screen::this())?,

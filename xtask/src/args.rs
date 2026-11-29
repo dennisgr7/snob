@@ -7,8 +7,8 @@ pub struct Args {
     pub words: Vec<String>,
     pub print: bool,
     pub browser: bool,
-    /// Also snob-engine's `browser_pipe`, whose tests open a real browser
-    /// window on this desktop.
+    /// Also snob-engine's `browser_pipe` where nothing hides its login
+    /// window, off Windows: a real browser window on this desktop.
     pub browser_window: bool,
     pub no_desktop: bool,
     pub base: Option<String>,

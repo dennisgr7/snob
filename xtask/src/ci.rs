@@ -25,9 +25,9 @@ impl Os {
     }
 }
 
-/// The steps of `cargo xtask ci`, in CI's order. **But for `browser_pipe`**,
-/// whose tests open a browser window on this desktop, which CI's lines run
-/// only with `--open-browser-window`.
+/// The steps of `cargo xtask ci`, in CI's order. **But for `browser_pipe`**
+/// where nothing hides its login window, off Windows: there CI's lines run
+/// it only with `--open-browser-window`.
 pub fn ci_steps(args: &Args, os: Os, screen: Screen) -> Result<Vec<Step>, String> {
     if let Some(word) = args.words.first() {
         return Err(format!("ci takes no `{word}`"));
@@ -43,7 +43,7 @@ pub fn ci_steps(args: &Args, os: Os, screen: Screen) -> Result<Vec<Step>, String
             &["--locked"],
         ]
         .concat();
-        if !args.browser_window {
+        if !args.browser_window && !screen.hides_the_login_window() {
             words.extend(["-E", window.as_str()]);
         }
         let step = Step::cargo(Dir::Root, &words);
@@ -173,10 +173,9 @@ mod tests {
                 "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings",
                 "cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warnings",
                 "cargo test --doc -p snob-ig --locked",
-                "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked \
-                 -E 'not binary(browser_pipe)'",
+                "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked",
                 "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --all-features \
-                 --locked -E 'not binary(browser_pipe)'",
+                 --locked",
             ]
         );
         assert_eq!(steps[6], "(cd apps/desktop && cargo fmt --check)");
@@ -188,19 +187,20 @@ mod tests {
     }
 
     #[test]
-    fn the_browser_window_is_opened_only_when_asked() {
-        let steps = shown(
-            &ci_steps(
-                &asked(&["--open-browser-window"]),
-                Os::Hosted,
-                Screen::Windows,
-            )
-            .unwrap(),
+    fn where_nothing_hides_the_login_window_it_is_opened_only_when_asked() {
+        let lines =
+            |words: &[&str]| shown(&ci_steps(&asked(words), Os::Hosted, Screen::Other).unwrap());
+        assert_eq!(
+            lines(&["--no-desktop"])[4],
+            "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked \
+             -E 'not binary(browser_pipe)'"
         );
         assert_eq!(
-            steps[4],
+            lines(&["--no-desktop", "--open-browser-window"])[4],
             "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked"
         );
+        let linux = ci_steps(&asked(&[]), Os::Linux, Screen::Linux { xvfb_run: true }).unwrap();
+        assert!(linux[4].shown().ends_with("-E 'not binary(browser_pipe)'"));
     }
 
     #[test]

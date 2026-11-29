@@ -14,7 +14,7 @@ use std::path::Path;
 
 use crate::args::Args;
 use crate::git;
-use crate::parts::{self, Browsers, Selection};
+use crate::parts::{self, Browsers, Screen, Selection};
 use crate::step::Step;
 
 /// Nextest filter matching the source-reading guards that walk the repository.
@@ -62,7 +62,7 @@ pub struct Reach {
 /// The crates snob-ig's doc tests are built from.
 const THE_IG_DOC_TESTS_BUILD_ON: [&str; 2] = ["snob-ig", "snob-core"];
 
-pub fn steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
+pub fn steps(root: &Path, args: &Args, screen: Screen) -> Result<Vec<Step>, String> {
     if let Some(word) = args.words.first() {
         return Err(format!("affected takes no part (`{word}`); `test` does"));
     }
@@ -77,6 +77,7 @@ pub fn steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
             &selection,
             Browsers::asked(args),
             &args.extra,
+            screen,
         )?);
     }
     if reach.ig_doc_tests {
@@ -491,8 +492,13 @@ mod tests {
     #[test]
     fn the_guards_alone_build_snob_core_alone_as_test_guards_does() {
         let reach = reach_of(&["apps/desktop/src/main.rs"], &sample_packages());
-        let step =
-            parts::nextest(&selection_of(reach.filter.unwrap()), Browsers::Skipped, &[]).unwrap();
+        let step = parts::nextest(
+            &selection_of(reach.filter.unwrap()),
+            Browsers::Skipped,
+            &[],
+            Screen::Other,
+        )
+        .unwrap();
         assert_eq!(
             step.shown(),
             "cargo nextest run -p snob-core --all-features --locked --profile agent \
