@@ -79,3 +79,61 @@ fn an_agent_is_handed_the_document_less_its_path_with_the_exit_beside_it() {
     expected["error"]["hint"] = json!(crate::answer::SIGN_IN);
     assert_eq!(none, expected);
 }
+
+/// A session Instagram refused is still an answer: one that expired is told
+/// with the sign-in that is the person's, and one that needs verifying with
+/// the address Instagram asks for it at and its exit, never a hint to sign
+/// in again; neither says where the session file is.
+#[test]
+fn a_refused_session_is_an_answer_with_its_exit_and_never_its_path() {
+    use snob_core::doc::whoami::{SessionError, Whoami};
+    use snob_core::watch::RunOutcome;
+
+    let refused = |code: RunOutcome, url: Option<&str>| {
+        let doc = Whoami {
+            alive: Some(false),
+            error: Some(SessionError {
+                code,
+                url: url.map(str::to_string),
+                message: "Instagram refused the session".into(),
+            }),
+            ..alive()
+        };
+        let checked = Checked {
+            doc,
+            held: None,
+            said: None,
+        };
+        document(&checked, &Shape::Whole, Addresses::OwnLinkOnly)
+    };
+
+    let expired = refused(RunOutcome::NoSession, None);
+    assert!(!expired.failed, "{}", expired.body);
+    assert!(
+        expired.body.get("storage_path").is_none(),
+        "{}",
+        expired.body
+    );
+    assert_eq!(expired.body["storage"], "file");
+    assert_eq!(expired.body["alive"], false);
+    assert_eq!(expired.body["exit"], "no_session");
+    assert_eq!(expired.body["error"]["url"], Value::Null);
+    assert_eq!(expired.body["error"]["hint"], crate::answer::SIGN_IN);
+
+    let verify = "https://www.instagram.com/challenge/action/";
+    let challenged = refused(RunOutcome::Challenge, Some(verify));
+    assert!(!challenged.failed, "{}", challenged.body);
+    assert!(
+        challenged.body.get("storage_path").is_none(),
+        "{}",
+        challenged.body
+    );
+    assert_eq!(challenged.body["exit"], "challenge");
+    assert_eq!(challenged.body["error"]["code"], "challenge");
+    assert_eq!(challenged.body["error"]["url"], verify);
+    assert!(
+        challenged.body["error"].get("hint").is_none(),
+        "{}",
+        challenged.body
+    );
+}

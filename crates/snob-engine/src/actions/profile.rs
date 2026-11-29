@@ -662,9 +662,9 @@ pub fn populated() -> Profile {
     }
 }
 
-/// Aggregated by nothing: the documents guard (`snob-core`'s
-/// `tests/documents.rs`) wants a sample beside every `impl Document`, this
-/// engine value's included.
+/// Read by no code: it exists for the documents guard (`snob-core`'s
+/// `tests/documents.rs`), which wants a sample beside every `impl Document`,
+/// this engine value's included.
 #[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<doc::Sample> {
     let read = Read {
