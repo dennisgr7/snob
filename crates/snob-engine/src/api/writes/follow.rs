@@ -13,6 +13,7 @@ use crate::api::{
     About, Act, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends,
     Spec, UseCase, Viewer, WhenHeld,
 };
+use crate::runtime::exit::{ExitCode, ExitError};
 use crate::runtime::mcp_acts;
 
 pub struct Follow;
@@ -51,6 +52,7 @@ impl UseCase for Follow {
     }
 
     fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<Followed>, Failure> {
+        refuse_unless_a_username(&request.target)?;
         let viewer = before
             .viewer()
             .ok_or_else(crate::runtime::sentences::no_session)?;
@@ -87,6 +89,21 @@ impl UseCase for Follow {
             Ok(follow::followed(request.verb, &done, app.viewer()))
         })
     }
+}
+
+/// **A target that cannot be a username is refused before anything else**,
+/// so nothing a front was handed reaches the question or the record of an
+/// agent's act but a name Instagram could give.
+fn refuse_unless_a_username(target: &str) -> Result<(), Failure> {
+    if snob_core::model::possible_username(target) {
+        return Ok(());
+    }
+    Err(anyhow::Error::from(ExitError::new(
+        ExitCode::Error,
+        "that cannot be an Instagram username (letters, digits, '.' and '_', at most 30), so \
+         nothing was asked or sent",
+    ))
+    .into())
 }
 
 /// What `check` makes of the write's [`Gate`] for the account `viewer`, as
@@ -271,6 +288,53 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[tokio::test]
+    async fn a_target_that_cannot_be_a_username_is_refused_before_anything_else() {
+        let sandbox = sandbox("not-a-name", true).await;
+        let long = "a".repeat(31);
+        for target in [
+            "",
+            "@",
+            "..",
+            "some one",
+            "a/b",
+            "x\nFollow @me too?",
+            &long,
+        ] {
+            let request = Request {
+                verb: Verb::Follow,
+                target: target.to_string(),
+                writes_a_day: Some(10),
+            };
+            for call in [agents(10), Call::quiet(Who::Active)] {
+                let refused = sandbox
+                    .engine
+                    .ahead::<Follow>(&call, &request)
+                    .err()
+                    .expect("refused before anybody is asked");
+                assert_eq!(refused.kind(), ExitCode::Error, "{target:?}");
+                assert!(
+                    target.is_empty() || !refused.doc.message.contains(target),
+                    "the refusal does not say back what it was handed: {refused:?}"
+                );
+            }
+            let refused = sandbox
+                .engine
+                .run::<Follow>(agents(10), request)
+                .await
+                .expect_err("refused");
+            assert_eq!(refused.kind(), ExitCode::Error, "{target:?}");
+        }
+        assert!(acts(&sandbox.me).is_empty(), "nothing recorded");
+        assert!(
+            sandbox
+                .engine
+                .ahead::<Follow>(&agents(10), &of(Verb::Follow, 10))
+                .is_ok(),
+            "\"@someone\" is a name"
+        );
     }
 
     #[tokio::test]
