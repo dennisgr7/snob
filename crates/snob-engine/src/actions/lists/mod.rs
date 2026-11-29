@@ -174,6 +174,147 @@ pub struct ListQuery {
     pub walk_at_most_every: Option<std::time::Duration>,
 }
 
+impl ListQuery {
+    /// A list of `target`, or of the viewer's own account, walked when the
+    /// stored one no longer answers: no yes given, a day's [`DEFAULT_MAX_AGE`],
+    /// an interrupted walk continued, no page cap, a pause for the day's
+    /// accounts.
+    pub fn walk(target: Option<String>) -> Self {
+        Self {
+            target,
+            yes: false,
+            refresh: false,
+            cache: false,
+            max_age: DEFAULT_MAX_AGE,
+            no_resume: false,
+            max_pages: None,
+            over_budget: None,
+            walk_at_most_every: None,
+        }
+    }
+
+    /// The stored list of `target` alone, spending nothing (`--offline`).
+    pub fn stored(target: Option<String>) -> Self {
+        Self {
+            cache: true,
+            ..Self::walk(target)
+        }
+    }
+
+    /// With the yes to read somebody else's lists given ahead (`-y`, or a
+    /// front that asked in its own words when `consent::needed` said to).
+    #[must_use]
+    pub fn consented(self) -> Self {
+        Self { yes: true, ..self }
+    }
+
+    /// Walked even when storage could answer (`--refresh`).
+    #[must_use]
+    pub fn refresh(self, on: bool) -> Self {
+        Self {
+            refresh: on,
+            ..self
+        }
+    }
+
+    /// How old a stored list may be and still be served.
+    #[must_use]
+    pub fn max_age(self, age: std::time::Duration) -> Self {
+        Self {
+            max_age: age,
+            ..self
+        }
+    }
+
+    /// Stopped after this many pages.
+    #[must_use]
+    pub fn max_pages(self, pages: Option<u32>) -> Self {
+        Self {
+            max_pages: pages,
+            ..self
+        }
+    }
+
+    /// Read past the day's accounts rather than pause for them
+    /// (`--same-day`).
+    #[must_use]
+    pub fn same_day(self, on: bool) -> Self {
+        Self {
+            over_budget: on.then_some(snob_ig::pager::OverBudget::Continue),
+            ..self
+        }
+    }
+}
+
+impl ListOutcome {
+    /// Where this list of `kind` came from, as a program reads it: the
+    /// `served` line. `cooldown_until` is when the cooldown it was served
+    /// in lifts ([`served_in`]).
+    pub fn served(
+        &self,
+        kind: ListKind,
+        cooldown_until: Option<Epoch>,
+    ) -> snob_core::doc::lists::Served {
+        snob_core::doc::lists::Served {
+            list: kind,
+            from: self.provenance.as_str().to_string(),
+            taken_at: self.taken_at,
+            cooldown_until,
+            reason: self.reason,
+            own_changes: self.own_changes,
+            limited: self.limited.is_some(),
+        }
+    }
+}
+
+/// When the cooldown `outcome` was served in lifts, read from `app`'s
+/// budget: only a list served in one has such a moment.
+pub fn served_in(app: &App, outcome: &ListOutcome) -> Option<Epoch> {
+    match outcome.provenance {
+        Provenance::Cooldown => app
+            .held()
+            .ok()
+            .flatten()
+            .map(|held| held.until_ms.to_epoch_not_before()),
+        _ => None,
+    }
+}
+
+/// Tells the front where the list of `kind` came from
+/// ([`crate::runtime::host::Progress::served`]), once `outcome` is final.
+pub fn tell_served(app: &App, kind: ListKind, outcome: &ListOutcome) {
+    app.progress().served(&crate::runtime::host::Served {
+        list: kind,
+        from: outcome.provenance.as_str(),
+        taken_at: outcome.taken_at,
+        cooldown_until: served_in(app, outcome),
+        reason: outcome.reason,
+        own_changes: outcome.own_changes,
+        limited: outcome.limited,
+    });
+}
+
+/// [`list`], told to the front as it goes: `walking` before, and `served`
+/// once the list is decided and its provenance final, or `finish` when it
+/// fails, so no bar is left drawn over the failure. How the walk is named
+/// is the front's (`Progress::begin`).
+///
+/// It does **not** finish on success: a crossing walks two lists through
+/// one bar.
+pub async fn list_and_tell(
+    app: &mut App,
+    query: &ListQuery,
+    kind: ListKind,
+) -> Result<(Vec<User>, ListOutcome)> {
+    app.progress().walking(kind);
+    let result = list(app, query, kind).await;
+    match &result {
+        Ok((_, outcome)) => tell_served(app, kind, outcome),
+        Err(_) => app.progress().finish(),
+    }
+    result
+}
+
 /// Gets one list, deciding along the way whether anything needs fetching.
 pub async fn list(
     app: &mut App,
@@ -457,5 +598,219 @@ mod tests {
             exit_code(Provenance::CounterVerified, StopReason::Completed),
             ExitCode::Ok
         );
+    }
+
+    /// The constructors build what MCP's `snob_list` wrote out by hand, and
+    /// the command line's defaults.
+    #[test]
+    fn the_constructors_build_the_queries_the_fronts_wrote_by_hand() {
+        let same = |built: ListQuery, by_hand: ListQuery| {
+            assert_eq!(format!("{built:?}"), format!("{by_hand:?}"));
+        };
+        let by_hand = |cache: bool| ListQuery {
+            target: Some("ghost".into()),
+            yes: true,
+            refresh: !cache,
+            cache,
+            max_age: std::time::Duration::from_secs(3600),
+            no_resume: false,
+            max_pages: Some(3),
+            over_budget: Some(snob_ig::pager::OverBudget::Continue),
+            walk_at_most_every: None,
+        };
+        same(
+            ListQuery::walk(Some("ghost".into()))
+                .consented()
+                .refresh(true)
+                .max_age(std::time::Duration::from_secs(3600))
+                .max_pages(Some(3))
+                .same_day(true),
+            by_hand(false),
+        );
+        same(
+            ListQuery::stored(Some("ghost".into()))
+                .consented()
+                .max_age(std::time::Duration::from_secs(3600))
+                .max_pages(Some(3))
+                .same_day(true),
+            by_hand(true),
+        );
+        same(
+            ListQuery::walk(None),
+            ListQuery {
+                target: None,
+                yes: false,
+                refresh: false,
+                cache: false,
+                max_age: DEFAULT_MAX_AGE,
+                no_resume: false,
+                max_pages: None,
+                over_budget: None,
+                walk_at_most_every: None,
+            },
+        );
+        let off = ListQuery::walk(None)
+            .refresh(true)
+            .refresh(false)
+            .same_day(false);
+        assert!(!off.refresh);
+        assert!(off.over_budget.is_none());
+    }
+
+    /// The `served` document is the line the command line's
+    /// `--progress-json` and MCP's in-process walk said, built as both
+    /// built it from what the engine told them.
+    #[test]
+    fn the_served_document_is_the_line_each_front_told() {
+        let todays = |served: &crate::runtime::host::Served<'_>| {
+            let mut said = serde_json::json!({
+                "list": served.list.as_str(),
+                "from": served.from,
+                "taken_at": served.taken_at,
+                "cooldown_until": served.cooldown_until,
+                "reason": served.reason.as_str(),
+            });
+            if served.own_changes > 0 {
+                said["own_changes"] = serde_json::json!(served.own_changes);
+            }
+            if served.limited.is_some() {
+                said["limited"] = serde_json::json!(true);
+            }
+            said
+        };
+        let walked = ListOutcome::for_test(Provenance::Walked, StopReason::Completed);
+        let cut_short = ListOutcome {
+            limited: Some(Limited {
+                shown: 49,
+                declared: Some(600),
+            }),
+            ..ListOutcome::for_test(Provenance::Walked, StopReason::Truncated)
+        };
+        let in_a_cooldown = ListOutcome {
+            own_changes: 3,
+            taken_at: Epoch::new(1_773_583_200),
+            ..ListOutcome::for_test(Provenance::Cooldown, StopReason::Completed)
+        };
+        for (outcome, kind, lifts) in [
+            (walked, ListKind::Followers, None),
+            (cut_short, ListKind::Following, None),
+            (
+                in_a_cooldown,
+                ListKind::Following,
+                Some(Epoch::new(1_773_590_400)),
+            ),
+        ] {
+            let told = crate::runtime::host::Served {
+                list: kind,
+                from: outcome.provenance.as_str(),
+                taken_at: outcome.taken_at,
+                cooldown_until: lifts,
+                reason: outcome.reason,
+                own_changes: outcome.own_changes,
+                limited: outcome.limited,
+            };
+            assert_eq!(
+                snob_core::doc::Document::to_json(&outcome.served(kind, lifts)),
+                todays(&told)
+            );
+        }
+    }
+
+    /// What a [`crate::runtime::host::Progress`] was told, in order.
+    #[derive(Default)]
+    struct Heard(std::sync::Mutex<Vec<String>>);
+
+    impl Heard {
+        fn said(&self, line: String) {
+            self.0.lock().unwrap().push(line);
+        }
+        fn lines(&self) -> Vec<String> {
+            std::mem::take(&mut *self.0.lock().unwrap())
+        }
+    }
+
+    impl crate::runtime::host::Progress for Heard {
+        fn event(&self, _: &snob_ig::pager::Event) {}
+        fn warn(&self, _: &str) {}
+        fn waiting(&self, _: crate::runtime::host::Wait, _: std::time::Duration) {}
+        fn begin(&self, subject: &str) {
+            self.said(format!("begin {subject}"));
+        }
+        fn walking(&self, list: ListKind) {
+            self.said(format!("walking {}", list.as_str()));
+        }
+        fn served(&self, served: &crate::runtime::host::Served<'_>) {
+            self.said(format!("served {} {}", served.list.as_str(), served.from));
+        }
+        fn finish(&self) {
+            self.said("finish".into());
+        }
+        fn paused(&self, f: &mut dyn FnMut()) {
+            f();
+        }
+    }
+
+    /// The engine's walk tells the front which list it reads, then where it
+    /// came from once, or that it is done when it fails; the walk's name
+    /// stays the front's. Nothing here is sent: the lists are read offline.
+    #[tokio::test]
+    async fn a_walk_tells_walking_then_served_once_and_finish_on_a_failure() {
+        use crate::runtime::host::Front;
+        use snob_core::session::{Session, SessionOrigin};
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = crate::store::paths::AppPaths::rooted_at(tmp.path());
+        let secrets = crate::store::secrets::SecretStore::new(paths.clone(), true).with_service(
+            &format!("snob-ig-test-list-and-tell-{}", std::process::id()),
+        );
+        let account = paths.account(Pk::new(42));
+        let store = secrets.session_of(&account);
+        let session =
+            Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
+        account.admit_session(session.created_at).unwrap();
+        store.save(&session).unwrap();
+
+        let heard = std::sync::Arc::new(Heard::default());
+        let progress = heard.clone();
+        let mut app = App::open(&store, &account, move || Front {
+            progress,
+            ..Front::quiet()
+        })
+        .unwrap()
+        .expect("a session is stored");
+        let members = [User::named(Pk::new(8), "someone")];
+        crate::fixtures::seed_snapshot(
+            &mut app,
+            &crate::fixtures::SnapshotSeed {
+                account: Pk::new(42),
+                is_self: true,
+                kind: ListKind::Followers,
+                declared: Some(1),
+                members: &members,
+                cursor: None,
+                reason: StopReason::Completed,
+            },
+        )
+        .unwrap();
+
+        let (users, outcome) =
+            list_and_tell(&mut app, &ListQuery::stored(None), ListKind::Followers)
+                .await
+                .unwrap();
+        assert_eq!(users.len(), 1);
+        assert_eq!(outcome.provenance, Provenance::CacheFlag);
+        assert_eq!(
+            heard.lines(),
+            ["walking followers", "served followers stored"]
+        );
+
+        let refused = list_and_tell(
+            &mut app,
+            &ListQuery::stored(Some("ghost".into())),
+            ListKind::Following,
+        )
+        .await;
+        assert!(refused.is_err(), "nothing of ghost's is stored");
+        assert_eq!(heard.lines(), ["walking following", "finish"]);
+        store.delete().unwrap();
     }
 }
