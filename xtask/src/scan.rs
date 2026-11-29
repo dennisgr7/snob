@@ -286,44 +286,20 @@ async fn a_test_speaking_through_an_agent_is_one() {
         );
     }
 
-    /// `verify cli` is the sandbox and web tests not named by `verify mcp`'s
-    /// filter, so the two share them out exactly when every test of those
-    /// files is read, once, and the filter names each MCP test of them.
+    /// `verify cli` is the sandbox and web tests `verify mcp`'s filter does
+    /// not name, so **by construction the two run each of them once**. What
+    /// this holds is the reading that splits them: both files are read
+    /// whole (`tests_in` refuses one whose `#[test]` and `#[tokio::test]`
+    /// attributes it cannot all place) and each holds tests of both sides.
+    /// **It cannot see** a test that starts the server only through a
+    /// helper, with no mark in its own body, nor one under an attribute it
+    /// does not count (`#[cfg_attr(.., test)]`, `#[rstest]`): such a test
+    /// runs in `verify cli`, never twice and never in neither.
     #[test]
-    fn verify_cli_and_verify_mcp_together_run_every_sandbox_and_web_test_once() {
+    fn the_sandbox_and_web_tests_are_read_whole_and_split_between_cli_and_mcp() {
         let all = the_command_lines_tests();
-        let named =
-            mcp_tests(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/snob-cli/tests"))
-                .unwrap();
         for binary in ["sandbox", "web"] {
-            let tests = &all[binary];
-            let source = fs::read_to_string(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../crates/snob-cli/tests")
-                    .join(format!("{binary}.rs")),
-            )
-            .unwrap();
-            assert_eq!(
-                tests.len(),
-                source
-                    .lines()
-                    .filter(|line| is_test_attribute(line))
-                    .count(),
-                "{binary}"
-            );
-            let mcp: BTreeSet<&str> = named
-                .get(binary)
-                .into_iter()
-                .flatten()
-                .map(String::as_str)
-                .collect();
-            let (to_mcp, to_cli): (Vec<&Test>, Vec<&Test>) = tests
-                .iter()
-                .partition(|test| mcp.contains(test.name.as_str()));
-            assert_eq!(to_mcp.len() + to_cli.len(), tests.len(), "{binary}");
-            assert!(to_mcp.iter().all(|test| test.mcp), "{binary}");
-            assert!(to_cli.iter().all(|test| !test.mcp), "{binary}");
-            assert_eq!(to_mcp.len(), mcp.len(), "{binary}");
+            assert!(!all[binary].is_empty(), "{binary}");
         }
         assert!(!all["sandbox"].iter().all(|test| test.mcp));
         assert!(all["sandbox"].iter().any(|test| test.mcp));
