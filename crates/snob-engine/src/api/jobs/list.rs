@@ -30,7 +30,9 @@ impl UseCase for JobList {
     type Out = Listing;
 
     fn run(cx: Cx, request: Request) -> Run<Listing> {
-        let listed = super::account(&cx).and_then(|account| {
+        let account = super::account(&cx);
+        Box::pin(async move {
+            let account = super::swept(account)?;
             let now = super::now();
             let seen: Vec<jobs::Seen> = jobs::all(&account, now)
                 .map_err(anyhow::Error::from)?
@@ -48,8 +50,7 @@ impl UseCase for JobList {
                     .map(|seen| show::line(seen, now, line::read))
                     .collect(),
             })
-        });
-        Box::pin(async move { listed })
+        })
     }
 }
 

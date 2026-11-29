@@ -37,7 +37,7 @@ impl UseCase for JobCancel {
         let account = super::account(&cx);
         let stop = super::stop(&cx);
         Box::pin(async move {
-            let account = account?;
+            let account = super::swept(account)?;
             let seen = show::find(&account, &request.id)?;
             let asked = !seen.status.is_over();
             if asked {

@@ -166,9 +166,9 @@ pub enum Run {
     Inline,
     /// A list that may be walked, started as a background job (`snob __job start`).
     Job { wait: u64 },
-    /// One job read back in-process (`jobs::show_doc`).
+    /// One job read back in-process (`cases::jobs::show::job`).
     Show { offset: usize },
-    /// One job asked to stop in-process (`jobs::cancel_doc`).
+    /// One job asked to stop in-process (`cases::jobs::cancel::job`).
     Cancel,
 }
 

@@ -26,12 +26,17 @@ use snob_ig::pace::CancelToken;
 const NOT_IN_THE_APP: Offer =
     Offer::No("the app shows a scan's job as the scan it runs (`jobs::scan`), never as a job");
 
-/// The files of the account the call acts as, what is past its keeping
-/// swept first when nobody holds them: what each of these reads.
+/// The files of the account the call acts as: what each of these reads.
 fn account(cx: &Cx) -> Result<AccountPaths, Failure> {
-    let account = cx
+    Ok(cx
         .account_paths()
-        .ok_or_else(crate::runtime::sentences::no_session)?;
+        .ok_or_else(crate::runtime::sentences::no_session)?)
+}
+
+/// What is past its keeping swept from `account` when nobody holds it:
+/// the first thing each of these does once it runs.
+fn swept(account: Result<AccountPaths, Failure>) -> Result<AccountPaths, Failure> {
+    let account = account?;
     sweep_if_free(&account, now());
     Ok(account)
 }

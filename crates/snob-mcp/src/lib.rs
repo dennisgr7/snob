@@ -1926,7 +1926,7 @@ mod tests {
         let answers: Vec<(&str, Value)> = vec![
             ("snob_automations", chosen(&automations::listed())),
             ("snob_automation_run", chosen(&automations::started())),
-            ("snob_jobs", whole(&jobs::listed())),
+            ("snob_jobs", chosen(&jobs::listed())),
             ("snob_whoami", whole(&checked(whoami::alive()))),
             ("snob_whoami", whole(&checked(whoami::no_session()))),
             ("snob_whoami", whole(&whoami::in_a_cooldown())),
