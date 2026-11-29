@@ -33,11 +33,13 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use snob_core::doc::error::{ErrorDoc, Reason};
 use snob_core::{Epoch, Pk};
-use snob_engine::api::{WhenHeld, Who};
+use snob_engine::api::{Failure, WhenHeld, Who};
 use snob_engine::platform::log;
 use snob_engine::runtime::account;
 use snob_engine::runtime::app::{App, OpenConfig};
+use snob_engine::runtime::exit::ExitCode;
 use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::{CancelToken, Settled, host};
@@ -376,22 +378,129 @@ fn open_as(
         .account(&Who::Pk(viewer))
         .and_then(|account| account.begin(front, WhenHeld::Refuse))
         .map(|app| (viewer, app))
-        .map_err(|failure| unread(paths, viewer, failure.error()))
+        .map_err(|failure| said_as(paths, viewer, &failure.doc, failure.error()))
 }
 
 /// What a failed read is said as: its code logged, never its words.
 fn unread(paths: &AppPaths, viewer: Pk, error: &anyhow::Error) -> Unread {
-    use snob_engine::runtime::exit::{ExitCode, exit_code_for};
-    use snob_engine::runtime::ig::IgError;
-    let instagram = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<IgError>());
-    if matches!(instagram, Some(IgError::NotFound { .. })) {
-        return Unread::Nobody;
-    }
-    match exit_code_for(error) {
-        ExitCode::NoSession => Unread::NoSession,
-        ExitCode::RateLimited | ExitCode::Challenge => Unread::Paused(paused(paths, viewer)),
+    said_as(paths, viewer, &Failure::read(error), error)
+}
+
+/// [`unread`] of the engine's reading of `error`, by its kind and reason. A
+/// pause with no end in the failure itself (a push-back just answered) ends
+/// when the account's budget says.
+fn said_as(paths: &AppPaths, viewer: Pk, doc: &ErrorDoc, error: &anyhow::Error) -> Unread {
+    match (doc.code, doc.reason) {
+        // A name that now answers to another account is nobody by that name,
+        // as the view words it.
+        (_, Some(Reason::NoSuchAccount | Reason::AccountMoved)) => Unread::Nobody,
+        (ExitCode::NoSession, _) => Unread::NoSession,
+        (ExitCode::RateLimited | ExitCode::Challenge, _) => {
+            Unread::Paused(doc.cooldown_until.or_else(|| paused(paths, viewer)))
+        }
         _ => Unread::Failed(log::failed(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use snob_core::EpochMs;
+    use snob_engine::runtime::exit::ExitError;
+    use snob_engine::runtime::ig::IgError;
+
+    use super::*;
+
+    const ME: Pk = Pk::new(42);
+
+    /// A data directory of its own, with no account's budget in it.
+    fn paths() -> (tempfile::TempDir, AppPaths) {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(root.path());
+        paths.ensure_dirs().unwrap();
+        (root, paths)
+    }
+
+    fn said(paths: &AppPaths, error: impl Into<anyhow::Error>) -> Unread {
+        unread(paths, ME, &error.into())
+    }
+
+    #[test]
+    fn a_name_nobody_goes_by_is_nobody() {
+        let (_root, paths) = paths();
+        let missing = IgError::NotFound {
+            what: Some("gone".into()),
+        };
+        assert_eq!(
+            said(&paths, anyhow::Error::from(missing).context("reading gone")),
+            Unread::Nobody
+        );
+    }
+
+    #[test]
+    fn a_name_another_account_took_since_is_nobody_by_that_name() {
+        let (_root, paths) = paths();
+        let moved = ExitError::new(ExitCode::Error, "the name answers to another account")
+            .with_reason("account_moved");
+        assert_eq!(said(&paths, moved), Unread::Nobody);
+    }
+
+    #[test]
+    fn a_dead_or_missing_session_is_no_session() {
+        let (_root, paths) = paths();
+        assert_eq!(said(&paths, IgError::SessionExpired), Unread::NoSession);
+        assert_eq!(said(&paths, IgError::SignedOutHere), Unread::NoSession);
+        let none = ExitError::new(ExitCode::NoSession, "no account is signed in");
+        assert_eq!(said(&paths, none), Unread::NoSession);
+    }
+
+    #[test]
+    fn a_refusal_in_a_cooldown_is_a_pause_until_it_lifts() {
+        let (_root, paths) = paths();
+        let until = EpochMs::new(1_900_000_000_000);
+        let refused = ExitError::new(ExitCode::RateLimited, "paused").with_cooldown_until(until);
+        assert_eq!(
+            said(&paths, refused),
+            Unread::Paused(Some(until.to_epoch()))
+        );
+        let backstop = IgError::InCooldown { until_ms: until };
+        assert_eq!(
+            said(&paths, backstop),
+            Unread::Paused(Some(until.to_epoch()))
+        );
+    }
+
+    #[test]
+    fn a_push_back_just_answered_is_a_pause_until_the_budget_lifts_it() {
+        let (_root, paths) = paths();
+        snob_engine::runtime::budget::start_cooldown_for_test(
+            &paths.account(ME),
+            "rate_limit",
+            Duration::from_secs(3600),
+        )
+        .unwrap();
+        let lifts = paused(&paths, ME);
+        assert!(lifts.is_some(), "the budget holds the cooldown");
+        assert_eq!(said(&paths, IgError::RateLimited), Unread::Paused(lifts));
+    }
+
+    #[test]
+    fn a_challenge_with_no_cooldown_known_is_a_pause_of_no_end() {
+        let (_root, paths) = paths();
+        assert_eq!(
+            said(&paths, IgError::Challenge { url: None }),
+            Unread::Paused(None)
+        );
+    }
+
+    #[test]
+    fn anything_else_is_failed_under_the_code_it_was_logged_as_never_its_words() {
+        let (_root, paths) = paths();
+        let Unread::Failed(code) = said(&paths, anyhow::anyhow!("the disk is full")) else {
+            panic!("not a failure");
+        };
+        assert!(!code.is_empty());
+        assert!(!code.contains("disk"), "{code}");
     }
 }
