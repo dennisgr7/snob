@@ -4,18 +4,19 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use snob_core::doc::lists::ListAsk;
 use snob_core::{Epoch, Pk};
 use snob_engine::actions::lists::cross::{self, Kept};
 use snob_engine::actions::lists::people::FollowedBy;
+use snob_engine::api::{self, By, Call, WhenHeld, Who, Yes};
 use snob_engine::platform::log;
 use snob_engine::platform::system::sync::lock;
 use snob_engine::runtime::account;
-use snob_engine::runtime::app::App;
 use snob_engine::runtime::paths::{AccountPaths, AppPaths, JobId};
 use snob_engine::runtime::{CancelToken, host};
 use tokio::sync::watch;
 
-use super::{Engine, acting_as, open_as, paused, unread};
+use super::{Engine, acting_as, engine_of, found_as, paused, said_as};
 use crate::backend::{
     Answer, Cost, Crossable, Fate, Going, ListCost, Listed, Mutuals, Narrow, NotStarted, Person,
     Scan, ScanEnd, ScanProgress, ScanRow, ScanSet, Scanning, ScansBackend, Short, Tally, Unread,
@@ -105,6 +106,46 @@ fn limited(limited: snob_engine::actions::lists::Limited) -> crate::state::peopl
         shown: limited.shown,
         declared: limited.declared,
     }
+}
+
+/// The list a side of a profile's page is, as the engine is asked for it.
+fn ask_of(side: Side) -> ListAsk {
+    ListAsk::from(kind_of(side))
+}
+
+/// A list the engine read (`api::lists::List`, `api::lists::StoredList`)
+/// as a page shows it, each account with the picture kept of it.
+fn listed(
+    paths: &AppPaths,
+    viewer: Pk,
+    read: &snob_engine::actions::lists::Read,
+    fixed: Option<Epoch>,
+) -> Listed {
+    let outcome = &read.base.outcome;
+    Listed {
+        people: read
+            .accounts
+            .iter()
+            .map(|user| {
+                person(
+                    user,
+                    snob_engine::runtime::cache::picture(paths, viewer, user.pk),
+                )
+            })
+            .collect(),
+        whole: outcome.is_complete(),
+        taken_at: fixed.unwrap_or(outcome.taken_at),
+        limited: outcome.limited.map(limited),
+    }
+}
+
+/// The engine this backend acts on, or the failure a view is told.
+fn engine(paths: &AppPaths) -> Result<snob_engine::Engine, Unread> {
+    engine_of(paths).ok_or_else(|| {
+        Unread::Failed(log::failed(&anyhow::anyhow!(
+            "no engine was opened for this data directory"
+        )))
+    })
 }
 
 fn kind_of(side: Side) -> snob_core::model::ListKind {
@@ -441,72 +482,35 @@ fn scan_row(
 
 impl ScansBackend for Engine {
     fn list_kept(&self, owner: Named, side: Side, viewer: Pk) -> Answer<Option<Listed>> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let paths = self.paths.clone();
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
-            let kind = kind_of(side);
             let viewer = acting_as(&paths, viewer)?;
-            let account = paths.account(viewer);
-            // Not `opened_as`: what was stored is served in a pause too, as
-            // `--offline` serves it.
-            let opened = App::open(&secrets.session_of(&account), &account, || host::Front {
-                notices: host::current_notices(),
-                ..host::Front::quiet()
-            });
-            let mut app = match opened {
-                Ok(Some(app)) => app,
-                Ok(None) => return None,
-                Err(e) => {
-                    tracing::debug!(error = %e, "a stored list could not be read");
-                    return None;
-                }
-            };
+            let engine = engine_of(&paths)?;
             let target = if owner.pk == viewer {
                 None
             } else {
                 Some(owner.username.clone()?)
             };
-            let query = snob_engine::actions::lists::ListQuery {
+            // **From storage alone**, which asks nobody anything, and is
+            // served in a pause too, as `--offline` serves it. A name
+            // stored as one account's and now another's is no list of
+            // this one's (`is`).
+            let request = api::lists::stored_list::Request {
+                ask: ask_of(side),
                 target,
-                // **From storage alone**, which asks nobody anything: no yes
-                // is given here for a list to be walked.
-                yes: false,
-                refresh: false,
-                cache: true,
-                max_age: snob_engine::actions::lists::DEFAULT_MAX_AGE,
-                no_resume: false,
-                max_pages: None,
-                over_budget: None,
-                walk_at_most_every: None,
+                filter: Default::default(),
+                is: Some(owner.pk),
             };
-            let (users, outcome) =
-                match snob_engine::actions::lists::list(&mut app, &query, kind).await {
-                    Ok(served) => served,
-                    // Nothing whole stored is the usual answer, and no failure.
-                    Err(e) => {
-                        tracing::debug!(error = %e, "no stored list was served");
-                        return None;
-                    }
-                };
-            // A name stored as one account's and now another's.
-            if outcome.account_pk != owner.pk {
-                return None;
+            let call = Call::quiet(Who::Pk(viewer));
+            match engine.run::<api::lists::StoredList>(call, request).await {
+                Ok(read) => Some(listed(&paths, viewer, &read, fixed)),
+                // Nothing whole stored is the usual answer, and no failure.
+                Err(failure) => {
+                    tracing::debug!(error = %failure, "no stored list was served");
+                    None
+                }
             }
-            let people = users
-                .iter()
-                .map(|user| {
-                    person(
-                        user,
-                        snob_engine::runtime::cache::picture(&paths, viewer, user.pk),
-                    )
-                })
-                .collect();
-            Some(Listed {
-                people,
-                whole: outcome.is_complete(),
-                taken_at: fixed.unwrap_or(outcome.taken_at),
-                limited: outcome.limited.map(limited),
-            })
         })
     }
 
@@ -518,11 +522,20 @@ impl ScansBackend for Engine {
         walked: watch::Sender<Walked>,
         stop: CancelToken,
     ) -> Answer<Result<Listed, Unread>> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let paths = self.paths.clone();
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
             let kind = kind_of(side);
             let viewer = acting_as(&paths, viewer).ok_or(Unread::NoSession)?;
+            let said =
+                |failure: api::Failure| said_as(&paths, viewer, &failure.doc, failure.error());
+            let engine = engine(&paths)?;
+            // **In a pause the app walks nothing and shows no list as
+            // read now**: refused before anything is opened, where the
+            // list itself would serve what is stored.
+            found_as(&paths, viewer, engine.account(&Who::Pk(viewer)))?
+                .refused(WhenHeld::Refuse)
+                .map_err(said)?;
             let showing = Arc::new(Showing {
                 owner: owner.pk,
                 kind,
@@ -531,73 +544,59 @@ impl ScansBackend for Engine {
                 )),
                 walked: walked.clone(),
             });
-            let progress: Arc<dyn host::Progress> = showing;
-            let (viewer, mut app) = open_as(&paths, &secrets, viewer, Some(stop), Some(progress))?;
-            let own = owner.pk == viewer;
-            let target = if own {
+            let target = if owner.pk == viewer {
                 None
             } else {
                 Some(owner.username.clone().ok_or(Unread::Nobody)?)
             };
-            let query = snob_engine::actions::lists::ListQuery {
-                target,
-                // **The yes the app asked for before this was called**: never
-                // given for another account's list without it.
-                yes: true,
-                refresh: false,
-                cache: false,
-                max_age: snob_engine::actions::lists::DEFAULT_MAX_AGE,
-                no_resume: false,
-                max_pages: None,
-                over_budget: None,
-                walk_at_most_every: None,
+            let call = Call {
+                who: Who::Pk(viewer),
+                front: host::Front {
+                    progress: showing,
+                    notices: host::current_notices(),
+                    cancel: Some(stop),
+                    ..host::Front::quiet()
+                },
+                // **The yes the app asked for before this was called**:
+                // never given for another account's list without it.
+                yes: Some(Yes::Person),
+                by: By::Person,
             };
-            let (users, outcome) = snob_engine::actions::lists::list(&mut app, &query, kind)
-                .await
-                .map_err(|e| unread(&paths, viewer, &e))?;
             // A name that has moved to another account since its row was
-            // drawn: that account's list is never shown as this one's.
-            if outcome.account_pk != owner.pk {
-                tracing::info!("the name now answers to another account");
-                return Err(Unread::Nobody);
-            }
-            let people: Vec<Person> = users
-                .iter()
-                .map(|user| {
-                    person(
-                        user,
-                        snob_engine::runtime::cache::picture(&paths, viewer, user.pk),
-                    )
-                })
-                .collect();
-            walked.send_modify(|shown| shown.people = people.clone());
-            Ok(Listed {
-                people,
-                whole: outcome.is_complete(),
-                taken_at: fixed.unwrap_or(outcome.taken_at),
-                limited: outcome.limited.map(limited),
-            })
+            // drawn is refused (`is`): that account's list is never shown
+            // as this one's.
+            let request = api::lists::list::Request {
+                ask: ask_of(side),
+                walk: api::lists::Walk::of(target),
+                filter: Default::default(),
+                is: Some(owner.pk),
+            };
+            let read = engine
+                .run::<api::lists::List>(call, request)
+                .await
+                .map_err(said)?;
+            let listed = listed(&paths, viewer, &read, fixed);
+            walked.send_modify(|shown| shown.people = listed.people.clone());
+            Ok(listed)
         })
     }
 
     fn scan_cost(&self, owner: Named, viewer: Pk) -> Answer<Result<Cost, Unread>> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            use snob_core::model::ListKind;
             let viewer = acting_as(&paths, viewer).ok_or(Unread::NoSession)?;
-            let account = paths.account(viewer);
             let job = scan_job(viewer, &owner).ok_or(Unread::Nobody)?;
-            // Whether the walk sends from a page, as the command line's dry
-            // run and the MCP server ask it.
-            let (_, estimate) = snob_engine::actions::lists::estimate::estimate_for(
-                &secrets.session_of(&account),
-                &account,
-                &job.query(),
-                &[ListKind::Followers, ListKind::Following],
-                snob_engine::runtime::ig::a_client_would_use_a_page(),
-            )
-            .map_err(|e| unread(&paths, viewer, &e))?;
-            Ok(cost_of(&estimate))
+            // The scan's own dry run, as the command line and the MCP
+            // server price it.
+            let request = api::lists::dry_run::Request {
+                walks: api::lists::dry_run::Walks::Scan,
+                walk: api::lists::Walk::of(job.target),
+            };
+            let priced = engine(&paths)?
+                .run::<api::lists::DryRun>(Call::quiet(Who::Pk(viewer)), request)
+                .await
+                .map_err(|failure| said_as(&paths, viewer, &failure.doc, failure.error()))?;
+            Ok(cost_of(&priced.estimate))
         })
     }
 

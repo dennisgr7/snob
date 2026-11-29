@@ -549,6 +549,14 @@ impl Account {
         self.begin_with(front, held, self.engine.limits())
     }
 
+    /// What [`begin`](Self::begin) would refuse under `held`, from files,
+    /// with nothing opened: for a front that holds a use case to a
+    /// stricter rule than its own (the app walks no list in a cooldown,
+    /// where the list itself serves what is stored).
+    pub fn refused(&self, held: WhenHeld) -> Result<(), Failure> {
+        self.gate(held, crate::store::db::rate_budget::ignoring_cooldowns())
+    }
+
     pub(crate) fn begin_with(
         &self,
         mut front: Front,
