@@ -143,5 +143,11 @@ snob-fake-ig.workspace = true
 # Property tests for the tab's guard, which reads the forms a page posts.
 proptest.workspace = true
 
+# `tests/browser_pipe.rs` runs each test on a desktop of its own, which nobody
+# sees, and hears every window shown on the person's
+# (`tests/browser_pipe/desktop.rs`).
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_StationsAndDesktops", "Win32_UI_Accessibility"] }
+
 [lints]
 workspace = true

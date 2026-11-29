@@ -14,7 +14,14 @@
 //! Nothing here logs into anything. The browser is pointed at its own empty
 //! profile under a temporary directory, asked one question about itself, and
 //! closed.
+//!
+//! **On Windows every test runs on a desktop of its own**, which nobody sees,
+//! watched for anything shown on the person's (`desktop`). Elsewhere nothing
+//! hides the login window but a display of the run's own, the Linux
+//! container's Xvfb, so the flows leave this binary out there
+//! (docs/testing.md).
 
+use std::future::Future;
 use std::path::PathBuf;
 
 // Only the job-object test below uses this, and that test is Windows-only, so
@@ -25,6 +32,46 @@ use std::time::Duration;
 use snob_engine::browser::{self, cdp};
 use snob_engine::runtime::pace::CancelToken;
 use snob_engine::runtime::paths::AppPaths;
+
+#[cfg(windows)]
+#[path = "browser_pipe/desktop.rs"]
+mod desktop;
+
+/// What a test shows where a window would go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shows {
+    /// A window: the watching must hear it on the test's own desktop.
+    AWindow,
+    Nothing,
+}
+
+/// Runs a test's body out of the person's sight: on Windows in a copy of
+/// this binary on a desktop of its own, watched (`desktop`); elsewhere here.
+fn out_of_sight(test: &str, shows: Shows, body: impl Future<Output = ()>) {
+    #[cfg(windows)]
+    if !desktop::is_the_copy() {
+        drop(body);
+        return desktop::run(test, shows);
+    }
+    let _ = (test, shows);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(body);
+}
+
+/// The desktop a test is given is one the person does not see: a window
+/// shown there is heard there, and nothing of it on theirs.
+#[cfg(windows)]
+#[test]
+fn a_window_shown_on_a_tests_own_desktop_is_not_on_the_persons() {
+    out_of_sight(
+        "a_window_shown_on_a_tests_own_desktop_is_not_on_the_persons",
+        Shows::AWindow,
+        async { desktop::show_a_window_for_a_moment() },
+    );
+}
 
 /// Says why a test that needs a browser does not run, or fails it where one
 /// is required.
@@ -74,120 +121,144 @@ async fn started(headless: bool) -> Option<(tempfile::TempDir, PathBuf, cdp::Cdp
 /// The one thing that has to be true of the transport: a browser we started
 /// speaks the protocol over the pipe, and there is no port anywhere. Why a
 /// port is the danger is told in `pipe.rs`.
-#[tokio::test]
-async fn the_browser_answers_on_the_pipe_and_opens_no_port() {
-    let Some((_temporary, profile, cdp)) = started(false).await else {
-        return;
-    };
+#[test]
+fn the_browser_answers_on_the_pipe_and_opens_no_port() {
+    out_of_sight(
+        "the_browser_answers_on_the_pipe_and_opens_no_port",
+        Shows::AWindow,
+        async {
+            let Some((_temporary, profile, cdp)) = started(false).await else {
+                return;
+            };
 
-    let user_agent = cdp.user_agent().await.expect("it reports its User-Agent");
-    assert!(
-        user_agent.contains("Mozilla/5.0"),
-        "that is not a User-Agent: {user_agent}"
+            let user_agent = cdp.user_agent().await.expect("it reports its User-Agent");
+            assert!(
+                user_agent.contains("Mozilla/5.0"),
+                "that is not a User-Agent: {user_agent}"
+            );
+
+            // The file a browser listening on a port writes, and the one anything
+            // looking for the port would read. `launch` removes a stale copy before
+            // starting, so its absence here means this browser did not write one.
+            let active_port = profile.join("DevToolsActivePort");
+            assert!(
+                !active_port.exists(),
+                "the browser wrote {} , so it is listening on a port after all",
+                active_port.display()
+            );
+
+            // And the port itself, asked of the operating system rather than inferred
+            // from the absence of a file. The browser process is the one that would
+            // listen; its renderers do not.
+            #[cfg(windows)]
+            assert_eq!(
+                listening_ports(cdp.browser_pid()),
+                Vec::<String>::new(),
+                "the browser is listening on a socket, which the pipe is there to prevent"
+            );
+
+            cdp.close().await;
+        },
     );
-
-    // The file a browser listening on a port writes, and the one anything
-    // looking for the port would read. `launch` removes a stale copy before
-    // starting, so its absence here means this browser did not write one.
-    let active_port = profile.join("DevToolsActivePort");
-    assert!(
-        !active_port.exists(),
-        "the browser wrote {} , so it is listening on a port after all",
-        active_port.display()
-    );
-
-    // And the port itself, asked of the operating system rather than inferred
-    // from the absence of a file. The browser process is the one that would
-    // listen; its renderers do not.
-    #[cfg(windows)]
-    assert_eq!(
-        listening_ports(cdp.browser_pid()),
-        Vec::<String>::new(),
-        "the browser is listening on a socket, which the pipe is there to prevent"
-    );
-
-    cdp.close().await;
 }
 
 /// A browser that leaves while a login is waited for was closed by the
 /// person, and is said so: not as a profile another browser holds, which is
 /// what the same exit means before it has answered.
-#[tokio::test]
-async fn a_browser_closed_while_a_login_is_waited_for_is_a_closed_window() {
-    let Some((_temporary, _profile, cdp)) = started(true).await else {
-        return;
-    };
-    let cancel = CancelToken::default();
+#[test]
+fn a_browser_closed_while_a_login_is_waited_for_is_a_closed_window() {
+    out_of_sight(
+        "a_browser_closed_while_a_login_is_waited_for_is_a_closed_window",
+        Shows::Nothing,
+        async {
+            let Some((_temporary, _profile, cdp)) = started(true).await else {
+                return;
+            };
+            let cancel = CancelToken::default();
 
-    let (waited, _) = tokio::join!(cdp::wait_for_login(&cdp, &cancel), async {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let _ = cdp
-            .browser_call("Browser.close", serde_json::json!({}))
-            .await;
-    });
+            let (waited, _) = tokio::join!(cdp::wait_for_login(&cdp, &cancel), async {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                let _ = cdp
+                    .browser_call("Browser.close", serde_json::json!({}))
+                    .await;
+            });
 
-    let error = waited.expect_err("nobody logged in");
-    assert!(error.is::<cdp::WindowClosed>(), "{error:#}");
+            let error = waited.expect_err("nobody logged in");
+            assert!(error.is::<cdp::WindowClosed>(), "{error:#}");
+        },
+    );
 }
 
 /// A session set in the browser is seen within a second, so the login
 /// window, which has no guard, closes before the app's first pixel would
 /// leave it (1.24 s after the session, in the capture of 2026-11-21).
-#[tokio::test]
-async fn a_session_set_in_the_browser_is_seen_within_a_second() {
-    let Some((_temporary, _profile, cdp)) = started(true).await else {
-        return;
-    };
-    let cancel = CancelToken::default();
+#[test]
+fn a_session_set_in_the_browser_is_seen_within_a_second() {
+    out_of_sight(
+        "a_session_set_in_the_browser_is_seen_within_a_second",
+        Shows::Nothing,
+        async {
+            let Some((_temporary, _profile, cdp)) = started(true).await else {
+                return;
+            };
+            let cancel = CancelToken::default();
 
-    let (waited, set_at) = tokio::join!(cdp::wait_for_login(&cdp, &cancel), async {
-        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-        cdp.browser_call(
-            "Storage.setCookies",
-            serde_json::json!({ "cookies": [{
-                "name": "sessionid",
-                "value": "42%3Aseen%3A1",
-                "domain": ".instagram.com",
-                "path": "/",
-            }] }),
-        )
-        .await
-        .expect("the browser takes the cookie");
-        std::time::Instant::now()
-    });
+            let (waited, set_at) = tokio::join!(cdp::wait_for_login(&cdp, &cancel), async {
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                cdp.browser_call(
+                    "Storage.setCookies",
+                    serde_json::json!({ "cookies": [{
+                        "name": "sessionid",
+                        "value": "42%3Aseen%3A1",
+                        "domain": ".instagram.com",
+                        "path": "/",
+                    }] }),
+                )
+                .await
+                .expect("the browser takes the cookie");
+                std::time::Instant::now()
+            });
 
-    let seen = waited.expect("the session is seen");
-    assert_eq!(seen.sessionid.expose(), "42%3Aseen%3A1");
-    let after = set_at.elapsed();
-    assert!(
-        after < std::time::Duration::from_secs(1),
-        "seen {after:?} after it was set"
+            let seen = waited.expect("the session is seen");
+            assert_eq!(seen.sessionid.expose(), "42%3Aseen%3A1");
+            let after = set_at.elapsed();
+            assert!(
+                after < std::time::Duration::from_secs(1),
+                "seen {after:?} after it was set"
+            );
+            cdp.close().await;
+        },
     );
-    cdp.close().await;
 }
 
 /// The password manager stays off in the profile the browser ran on: the
 /// preferences seeded before it started are the ones it read, and it wrote
 /// them back as they were when it closed.
-#[tokio::test]
-async fn the_browser_keeps_the_password_manager_off() {
-    let Some((_temporary, profile, cdp)) = started(true).await else {
-        return;
-    };
-    cdp.user_agent().await.expect("it answers");
-    cdp.close().await;
+#[test]
+fn the_browser_keeps_the_password_manager_off() {
+    out_of_sight(
+        "the_browser_keeps_the_password_manager_off",
+        Shows::Nothing,
+        async {
+            let Some((_temporary, profile, cdp)) = started(true).await else {
+                return;
+            };
+            cdp.user_agent().await.expect("it answers");
+            cdp.close().await;
 
-    let file = profile.join("Default").join("Preferences");
-    let preferences: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&file).expect("the profile's preferences"))
-            .expect("JSON");
-    assert_eq!(
-        preferences["credentials_enable_service"], false,
-        "{preferences}"
-    );
-    assert_eq!(
-        preferences["profile"]["password_manager_enabled"], false,
-        "{preferences}"
+            let file = profile.join("Default").join("Preferences");
+            let preferences: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&file).expect("the profile's preferences"))
+                    .expect("JSON");
+            assert_eq!(
+                preferences["credentials_enable_service"], false,
+                "{preferences}"
+            );
+            assert_eq!(
+                preferences["profile"]["password_manager_enabled"], false,
+                "{preferences}"
+            );
+        },
     );
 }
 
@@ -253,37 +324,44 @@ fn listening_ports(pid: u32) -> Vec<String> {
 /// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` empties it. Doing it by drop is what
 /// makes the test deterministic rather than a race against a second process.
 #[cfg(windows)]
-#[tokio::test]
-async fn losing_the_job_handle_takes_the_browser_down() {
-    let Some(found) = browser::detect() else {
-        return skip("no browser installed");
-    };
+#[test]
+fn losing_the_job_handle_takes_the_browser_down() {
+    out_of_sight(
+        "losing_the_job_handle_takes_the_browser_down",
+        Shows::Nothing,
+        async {
+            let Some(found) = browser::detect() else {
+                return skip("no browser installed");
+            };
 
-    let temporary = tempfile::tempdir().expect("a temporary directory");
-    let profile = temporary.path().join("profile");
-    let flags = ["--headless=new".to_string()];
-    let launched = cdp::launch_headless(&found, &profile, &flags).expect("the browser starts");
-    let cdp = cdp::Cdp::connect(launched, &CancelToken::default())
-        .await
-        .expect("it answers on the pipe");
-    let pid = cdp.browser_pid();
-    assert!(pid != 0);
-    assert!(is_running(pid), "it should be up before we let go of it");
+            let temporary = tempfile::tempdir().expect("a temporary directory");
+            let profile = temporary.path().join("profile");
+            let flags = ["--headless=new".to_string()];
+            let launched =
+                cdp::launch_headless(&found, &profile, &flags).expect("the browser starts");
+            let cdp = cdp::Cdp::connect(launched, &CancelToken::default())
+                .await
+                .expect("it answers on the pipe");
+            let pid = cdp.browser_pid();
+            assert!(pid != 0);
+            assert!(is_running(pid), "it should be up before we let go of it");
 
-    // Held so the pipe stays open: the browser closing on its pipe would pass
-    // this test without the job doing anything.
-    let _pipe = cdp.connection().clone();
-    // No kill, no close, no polite request: just letting go, which is what
-    // being killed from outside amounts to.
-    drop(cdp);
+            // Held so the pipe stays open: the browser closing on its pipe would pass
+            // this test without the job doing anything.
+            let _pipe = cdp.connection().clone();
+            // No kill, no close, no polite request: just letting go, which is what
+            // being killed from outside amounts to.
+            drop(cdp);
 
-    for _ in 0..100 {
-        if !is_running(pid) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("the browser outlived the job it was in");
+            for _ in 0..100 {
+                if !is_running(pid) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            panic!("the browser outlived the job it was in");
+        },
+    );
 }
 
 /// Whether a process id still names a live process.
