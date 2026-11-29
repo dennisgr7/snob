@@ -219,7 +219,7 @@ impl Read {
     }
 
     /// Whether it walks the account's followers and following, which is
-    /// what asks for consent on somebody else's (AGENTS.md, "Consent").
+    /// what asks for consent on somebody else's (docs/instagram.md, "Consent").
     pub fn walks_lists(&self) -> bool {
         matches!(
             self,

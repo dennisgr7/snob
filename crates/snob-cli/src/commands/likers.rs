@@ -4,7 +4,7 @@
 //! hide it.
 //!
 //! **They are other people's accounts**, so this keeps the rule a list walk
-//! keeps (AGENTS.md, "Consent"): asked first, before any request, since the
+//! keeps (docs/instagram.md, "Consent"): asked first, before any request, since the
 //! question cannot name the owner before the post is read; `-y` answers in
 //! advance, and no terminal without `-y` is exit 130 with nothing sent.
 

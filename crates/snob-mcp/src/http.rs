@@ -1,6 +1,6 @@
 //! `snob mcp --listen`: the same server over Streamable HTTP, on a loopback
 //! address, behind the key `snob mcp key` keeps, for a tunnel of the person's
-//! own (AGENTS.md, "Over HTTP").
+//! own (docs/mcp.md, "Over HTTP").
 //!
 //! **Loopback only** ([`loopback`]); TLS is the tunnel's job. **The key is
 //! mandatory**: a TCP port on loopback is open to every local user, and

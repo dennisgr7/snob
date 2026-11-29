@@ -13,7 +13,7 @@ repository.workspace = true
 # of its own so that a build that wants the server only as a program its
 # client starts can leave out the HTTP half, hyper's server and what rmcp
 # needs to speak Streamable HTTP; the command line's `mcp-http` turns it on.
-# Its cost is measured in AGENTS.md, under "Costs worth knowing".
+# Its cost is measured in docs/engine.md, under "Costs worth knowing".
 http = [
     "rmcp/transport-streamable-http-server",
     "dep:hyper",

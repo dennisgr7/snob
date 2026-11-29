@@ -1,6 +1,6 @@
 //! The browser snob sends its requests from: the Chromium-based browser
 //! installed on the machine, headless, on snob's own profile, each request a
-//! `fetch()` from an instagram.com tab (AGENTS.md, "Talking to Instagram").
+//! `fetch()` from an instagram.com tab (docs/instagram.md, "Talking to Instagram").
 //! One browser per account, run by the owner (`owner`) or, without one, by the
 //! command itself ([`alone`]). Nothing that spends no network starts one.
 //!

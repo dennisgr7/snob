@@ -1387,7 +1387,7 @@ fn bounded_scan(mut document: Value) -> Value {
 /// accounts in it.
 ///
 /// **An address is a download under another name**, which is the server's to make, into its own
-/// directory and within its bounds (AGENTS.md, the MCP server), so no agent is handed one, and
+/// directory and within its bounds (docs/mcp.md), so no agent is handed one, and
 /// each is a signed address of a few hundred bytes that tokenizes at about three bytes a token: a
 /// page of posts would be mostly query strings.
 pub fn without_media_addresses(value: Value) -> Value {

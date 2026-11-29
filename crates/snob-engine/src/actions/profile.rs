@@ -10,7 +10,7 @@
 //! when asked for ([`MutualPolicy`]). A picture is one download from the CDN,
 //! which Instagram's pace does not count.
 //!
-//! **It asks no consent** (AGENTS.md, "Consent"): the one list it walks is the
+//! **It asks no consent** (docs/instagram.md, "Consent"): the one list it walks is the
 //! viewer's own following. **Reading a highlight's tray or a reel tells nobody
 //! you looked**: `crates/snob-core/tests/no_seen.rs` holds it.
 

@@ -249,7 +249,7 @@ impl Watched {
     ///
     /// **Or when its lists are not read at all**: the consent covers walking
     /// somebody's followers or following, and reading their posts asks for
-    /// none, as `snob posts` does not (AGENTS.md, "Consent").
+    /// none, as `snob posts` does not (docs/instagram.md, "Consent").
     pub fn may_run_unattended(&self) -> bool {
         self.target.is_none() || self.consent.is_some() || !self.lists
     }

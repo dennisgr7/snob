@@ -1007,7 +1007,7 @@ fn print_report(entry: &CapturedShape, diff: &ShapeDiff) {
     }
     // Not proof that Instagram never sends them: a key may come only with a
     // video, or notes. One goes from the fake once a capture of such a case
-    // still lacks it (AGENTS.md, "Open questions").
+    // still lacks it (docs/instagram.md, "Open questions").
     println!(
         "  fake_only ({}), not seen in {} captured answers:",
         diff.fake_only.len(),

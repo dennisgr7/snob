@@ -36,7 +36,7 @@ mcp = ["dep:snob-mcp"]
 # `http` feature). On by default; a feature of its own so that a build that
 # wants the server only as a program its client starts can leave out the
 # HTTP half, hyper's server and what rmcp needs to speak Streamable HTTP. Its
-# cost is measured in AGENTS.md, under "Costs worth knowing".
+# cost is measured in docs/engine.md, under "Costs worth knowing".
 mcp-http = ["mcp", "snob-mcp/http"]
 # Pictures drawn in the terminal, in half blocks (`ui::preview`, and the
 # exception it is to "Stories are handed to the system viewer" in
@@ -45,7 +45,7 @@ mcp-http = ["mcp", "snob-mcp/http"]
 # released binary has it; a feature of its own because it is the one that
 # decodes another person's bytes, behind a decoder nothing else needs, and
 # a build that wants neither leaves both out with `--no-default-features`.
-# Its cost is measured in AGENTS.md, under "Costs worth knowing".
+# Its cost is measured in docs/engine.md, under "Costs worth knowing".
 preview = ["dep:zune-jpeg"]
 testing = ["snob-engine/testing"]
 

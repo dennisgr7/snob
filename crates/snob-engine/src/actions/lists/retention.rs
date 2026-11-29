@@ -1,6 +1,6 @@
 //! Expiring what nothing needs any more in an account's database: old
 //! captures, reports too old to be news, and finished runs
-//! (`crate::store::db::watch::prune`, AGENTS.md "Stored lists").
+//! (`crate::store::db::watch::prune`, docs/instagram.md "Stored lists").
 //!
 //! **Every command takes part, at most once a day** ([`settle_daily`], from
 //! `App::open`); the monitor settles every account's database once a run,

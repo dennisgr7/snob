@@ -182,7 +182,7 @@ impl Operation {
     /// Eight of them had moved by the capture of 2026-11-21: the gallery's two
     /// and the four of the tagged and reposts tabs since 2026-11-14, the
     /// grid's next page since 2026-11-13, and the highlights page since
-    /// 2026-09-29 (AGENTS.md, "Open questions").
+    /// 2026-09-29 (docs/instagram.md, "Open questions").
     pub fn doc_id(self) -> &'static str {
         match self {
             Self::ProfilePage => "40158838120366999",

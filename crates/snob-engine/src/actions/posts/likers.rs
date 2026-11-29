@@ -14,7 +14,7 @@
 //! the dialog's query is not served, carries it on every row.
 //!
 //! **They are other people's accounts**: whoever reads them asks first
-//! (AGENTS.md, "Consent"), which is the front's to do before it calls this.
+//! (docs/instagram.md, "Consent"), which is the front's to do before it calls this.
 
 use anyhow::Result;
 use snob_core::model::post::{Liker, Likers};

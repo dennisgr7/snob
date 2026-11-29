@@ -22,7 +22,7 @@
 //!    --until` reads.
 //! 8. The comparison (`snob_core::watch::posts::compare`).
 //!
-//! Reading somebody's posts asks no consent (AGENTS.md, "Consent"): the consent
+//! Reading somebody's posts asks no consent (docs/instagram.md, "Consent"): the consent
 //! covers walking their followers or following.
 
 use std::time::Duration;

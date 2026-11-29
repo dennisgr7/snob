@@ -1,5 +1,5 @@
 //! A post, a comment and a thread of replies as the JSON contract has them
-//! (`snob_core::model::post`, AGENTS.md's "Output contract").
+//! (`snob_core::model::post`, docs/cli.md's "Output contract").
 
 use serde_json::Value;
 use snob_core::model::post as document;

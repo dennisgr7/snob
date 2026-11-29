@@ -61,7 +61,7 @@
 //!
 //! The desktop app's Reels section tells Instagram which reels it showed, as
 //! instagram.com does, and a reel may be liked from it, the command line and
-//! MCP (AGENTS.md, "Hard lines"). **Each such spelling has one opening: one
+//! MCP (docs/instagram.md, "Hard lines"). **Each such spelling has one opening: one
 //! line of one file** ([`OPENINGS`]), a constant every other file names it
 //! through. Anywhere else, and twice in its own file, it fails as any other
 //! spelling does.

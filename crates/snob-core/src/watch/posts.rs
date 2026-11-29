@@ -9,7 +9,7 @@
 //! The floor is Instagram's time, never this machine's clock.
 //!
 //! A collaboration accepted days later carries its old `taken_at` and is not
-//! reported (AGENTS.md, "Known walls").
+//! reported (docs/instagram.md, "Known walls").
 //!
 //! Pure: no clock, no database, no network.
 

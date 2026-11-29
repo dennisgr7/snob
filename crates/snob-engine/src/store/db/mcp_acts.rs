@@ -1,5 +1,5 @@
 //! What an agent was told yes to through `snob mcp`, and the cap on an
-//! agent's writes in a day (AGENTS.md, "The MCP server": nobody can prove who
+//! agent's writes in a day (docs/mcp.md, "The MCP server": nobody can prove who
 //! said yes, so the person sees what was done and the volume stays human).
 //!
 //! One row per act `snob mcp` ran on a yes, written **before

@@ -6,7 +6,7 @@
 //!
 //! **Filled only from answers already paid for, never a reason to send a
 //! request**, nor to skip one but a post's thumbnail already kept, which
-//! never changes (AGENTS.md, "Local data"). **Kept by the account that saw
+//! never changes (docs/engine.md, "Local data"). **Kept by the account that saw
 //! it**: what a private account showed one viewer is in that viewer's
 //! directory, never another's. An account is found by pk, never by name, a
 //! highlight by its id and a post by its code. Everything here

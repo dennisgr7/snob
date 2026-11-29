@@ -90,7 +90,7 @@ pub fn held_elsewhere() -> anyhow::Error {
 /// **For runs an agent started** (`snob mcp` gives `--spend-alone` to every
 /// child that may reach Instagram): an agent makes its calls in parallel by
 /// habit, and two processes walking one account interleave their requests. A
-/// command a person types does not set it (AGENTS.md, "The MCP server").
+/// command a person types does not set it (docs/mcp.md, "The MCP server").
 ///
 /// Refused as [`held_elsewhere`] while another run holds it, and `None` when
 /// `spend_alone` is false. Held as long as the file is.

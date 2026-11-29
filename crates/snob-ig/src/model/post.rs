@@ -1041,7 +1041,7 @@ pub struct RepliesPage {
 
 impl RepliesPage {
     /// Whether Instagram said the thread holds more. **Never sent for**: no
-    /// capture shows how a second page is asked (AGENTS.md, "Open questions").
+    /// capture shows how a second page is asked (docs/instagram.md, "Open questions").
     pub fn more(&self) -> bool {
         let more = self.has_more_head_child_comments == Some(true)
             || self.has_more_tail_child_comments == Some(true);

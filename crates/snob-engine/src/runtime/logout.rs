@@ -1,7 +1,7 @@
 //! Signing out: the session and the browser profile of an account, or of
 //! every one, removed from this computer.
 //!
-//! **The order is AGENTS.md's "Signing out"**: the jobs stopped and their lock
+//! **The order is docs/engine.md's "Signing out"**: the jobs stopped and their lock
 //! held to the end, every other process signed out, the browsers released,
 //! and only then the session and the profiles removed. What went and what
 //! did not comes back as data ([`Left`]); whoever runs it says it.

@@ -6,7 +6,7 @@
 //! directory names the rest of the engine only through `host`, to say a
 //! notice (`crates/snob-core/tests/layers.rs` reads the sources), so each
 //! can be changed, or ported to another system, with nothing above it open.
-//! The per-platform halves are in AGENTS.md, "Platforms".
+//! The per-platform halves are in docs/release.md, "Platforms".
 
 pub mod child;
 pub mod detach;

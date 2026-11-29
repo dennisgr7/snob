@@ -1,6 +1,6 @@
 //! `snob mcp`: snob as a Model Context Protocol server, on standard input and
 //! output, or with `--listen` over HTTP on loopback behind a key (`http.rs`).
-//! AGENTS.md, "The MCP server", has the rules this keeps.
+//! docs/mcp.md, "The MCP server", has the rules this keeps.
 //!
 //! - **Reads, writes, and stored lookups run in-process on `snob-engine`**;
 //!   only long background walks (`snob_list`, `snob_scan`) spawn a detached
@@ -122,7 +122,7 @@ impl Waits {
 ///   longer of the wait for the budget and a list's wait for its job (at most
 ///   [`tools::MOST_WAIT_SECONDS`], once its supervisor has started).
 /// - **A profile**, run inline: the wait for the budget and the longest rest
-///   between sittings, which `--max-wait` never cuts (AGENTS.md, "Pace").
+///   between sittings, which `--max-wait` never cuts (docs/instagram.md, "Pace").
 /// - **A post read as far as it goes**, also inline: those two, and a comment
 ///   step before each page and thread but the first.
 ///

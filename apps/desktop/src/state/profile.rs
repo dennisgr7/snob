@@ -4,7 +4,7 @@
 //! page into its viewer and back and how far it is zoomed and moved there,
 //! what "About this account" holds, when a tab's posts read on and what is
 //! said under them, and **when a list may be read without asking**: only
-//! the account's own (AGENTS.md, "Consent").
+//! the account's own (docs/instagram.md, "Consent").
 //!
 //! No window, no clock and no engine here.
 

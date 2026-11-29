@@ -121,7 +121,7 @@ impl User {
 /// Strips what a terminal would obey and what a reader cannot see.
 ///
 /// Every string from another person's profile goes through this before it is
-/// printed or put in JSON (AGENTS.md, "Output contract"): an escape sequence
+/// printed or put in JSON (docs/cli.md, "Output contract"): an escape sequence
 /// in a full name can rewrite the screen, and invisible characters can make
 /// two accounts read alike or carry text only a model reads.
 ///
@@ -279,7 +279,7 @@ pub enum StopReason {
     Canceled,
     /// A caller-requested page cap was hit.
     PageLimit,
-    /// Instagram stopped serving pages early (AGENTS.md, "Known walls").
+    /// Instagram stopped serving pages early (docs/instagram.md, "Known walls").
     Truncated,
     RateLimit,
     Network,

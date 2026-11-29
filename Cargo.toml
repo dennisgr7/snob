@@ -221,7 +221,7 @@ console = "0.16.6"
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste", "windows"] }
 # What the interactive views draw with: the browsers and the profile card on the
 # alternate screen, the menu in a small inline viewport. Its measured cost is
-# in AGENTS.md, under "Costs worth knowing".
+# in docs/engine.md, under "Costs worth knowing".
 #
 # `default-features = false` and one feature. `crossterm_0_29` is the backend,
 # pinned to the workspace's crossterm so there is one copy (see above). What the
@@ -256,7 +256,7 @@ url = "2"
 # no such crate -- it goes through `windows-sys`, which is already here.
 # `snob-engine` and `snob-mcp` also take it wherever `std` stops short on
 # Unix, each use
-# saying why; the list of them is kept in one place, AGENTS.md "Platforms".
+# saying why; the list of them is kept in one place, docs/release.md "Platforms".
 # `snob-engine` also takes it for `geteuid` and the `O_DIRECTORY`/`O_NOFOLLOW`
 # flags: the scratch root is opened without following a link, made `0700`
 # through that descriptor, and asked who owns it (`store/fs_security.rs`);
