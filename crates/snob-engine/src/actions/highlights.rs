@@ -9,6 +9,7 @@
 //! number is set aside** and the tray is the answer ([`Tray::shown`]).
 
 use anyhow::Result;
+use snob_core::doc::Document;
 use snob_core::doc::media as doc;
 use snob_core::model::printable;
 use snob_core::{Epoch, Pk};
@@ -46,6 +47,7 @@ pub struct Tray {
 }
 
 /// What the tray's read could see.
+#[derive(Debug, Clone)]
 pub enum Fetched {
     Tray(Tray),
     /// Private, and the viewer does not follow it.
@@ -61,6 +63,138 @@ pub enum Shown<'a> {
     Tray,
     /// What highlight `number` holds.
     Entry { number: usize, entry: &'a Highlight },
+}
+
+/// What a read of an account's highlights answers: its tray, or what one
+/// of its highlights holds, for a front that draws them, each with the
+/// small pictures read beside it when asked for, which are no part of the
+/// document.
+#[derive(Debug, Clone)]
+pub enum Listed {
+    /// The tray as the viewer is shown it, a cover's picture for each
+    /// highlight.
+    Tray {
+        fetched: Fetched,
+        /// As `media::small_pictures` hands them out.
+        pictures: Vec<serde_json::Value>,
+    },
+    /// What highlight `number` of `tray` holds, a picture for each item.
+    Items {
+        tray: Tray,
+        number: usize,
+        items: Vec<Story>,
+        pictures: Vec<serde_json::Value>,
+    },
+}
+
+impl Listed {
+    pub fn pictures(&self) -> &[serde_json::Value] {
+        match self {
+            Listed::Tray { pictures, .. } | Listed::Items { pictures, .. } => pictures,
+        }
+    }
+}
+
+impl Document for Listed {
+    const NAME: &'static str = "highlights";
+    /// The tray's document (`doc::Tray`), or the highlight's
+    /// (`doc::HighlightItems`).
+    fn to_json(&self) -> serde_json::Value {
+        match self {
+            Listed::Tray { fetched, .. } => fetched.document().to_json(),
+            Listed::Items {
+                tray,
+                number,
+                items,
+                ..
+            } => match tray.entry(*number) {
+                Ok((number, entry)) => tray.items_document(number, entry, items).to_json(),
+                // Built with a number its tray has (`read`).
+                Err(_) => tray.document().to_json(),
+            },
+        }
+    }
+}
+
+/// The highlights of the account `typed` names, as `viewer` is shown them:
+/// its tray, or with `number` what that highlight holds ([`Tray::shown`]),
+/// refused when the tray has some and not that one, before anything more is
+/// asked for. `None` when `stop` was raised between two reads.
+pub async fn read(
+    client: &IgClient,
+    typed: &str,
+    viewer: Pk,
+    known: Option<Pk>,
+    number: Option<usize>,
+    stop: impl Fn() -> bool,
+) -> Result<Option<Listed>> {
+    let fetched = tray(client, typed, viewer, known).await?;
+    if stop() {
+        return Ok(None);
+    }
+    let Fetched::Tray(tray) = &fetched else {
+        return Ok(Some(Listed::Tray {
+            fetched,
+            pictures: Vec::new(),
+        }));
+    };
+    match tray.shown(number)? {
+        Shown::Tray => Ok(Some(Listed::Tray {
+            fetched,
+            pictures: Vec::new(),
+        })),
+        Shown::Entry { number, entry } => {
+            let items = items(client, tray, entry).await?;
+            if stop() {
+                return Ok(None);
+            }
+            Ok(Some(Listed::Items {
+                tray: tray.clone(),
+                number,
+                items,
+                pictures: Vec::new(),
+            }))
+        }
+    }
+}
+
+/// `listed` with a small picture beside each thing it lists: a highlight's
+/// cover, an item's thumbnail.
+pub async fn pictured(client: &IgClient, listed: Listed) -> Result<Listed> {
+    let numbered = |addresses: Vec<Option<String>>| {
+        addresses
+            .into_iter()
+            .enumerate()
+            .map(|(index, address)| (index + 1, address))
+            .collect::<Vec<_>>()
+    };
+    Ok(match listed {
+        Listed::Tray {
+            fetched: Fetched::Tray(tray),
+            ..
+        } => {
+            let covers = numbered(tray.entries.iter().map(|e| e.cover.clone()).collect());
+            Listed::Tray {
+                pictures: crate::actions::media::small_pictures(client, covers).await?,
+                fetched: Fetched::Tray(tray),
+            }
+        }
+        Listed::Items {
+            tray,
+            number,
+            items,
+            ..
+        } => {
+            let thumbs = numbered(items.iter().map(|story| story.thumb.clone()).collect());
+            Listed::Items {
+                pictures: crate::actions::media::small_pictures(client, thumbs).await?,
+                tray,
+                number,
+                items,
+            }
+        }
+        hidden @ Listed::Tray { .. } => hidden,
+    })
 }
 
 impl Fetched {
@@ -241,12 +375,112 @@ pub fn cover_of(highlight: &snob_ig::model::Highlight) -> Option<String> {
         .filter(|url| !url.is_empty())
 }
 
+/// A tray of two, one titled with its count declared and one untitled:
+/// snob-core's sample as the engine holds it.
+#[cfg(any(test, feature = "samples"))]
+pub fn populated_tray() -> Listed {
+    let entry = |id: &str, title: &str, declared_items, created_at, updated_at| Highlight {
+        id: id.into(),
+        title: title.into(),
+        declared_items,
+        created_at,
+        updated_at,
+        cover: Some("https://cdn.example/cover.jpg".into()),
+    };
+    Listed::Tray {
+        fetched: Fetched::Tray(Tray {
+            username: "someone".into(),
+            entries: vec![
+                entry(
+                    "highlight:1",
+                    "trip",
+                    Some(5),
+                    Some(Epoch::new(1_773_400_000)),
+                    Some(Epoch::new(1_773_489_600)),
+                ),
+                entry("highlight:2", "", None, None, None),
+            ],
+        }),
+        pictures: Vec::new(),
+    }
+}
+
+/// What the first highlight of [`populated_tray`] holds: snob-core's sample
+/// as the engine holds it.
+#[cfg(any(test, feature = "samples"))]
+pub fn populated_items() -> Listed {
+    use crate::actions::media::Kind;
+    let Listed::Tray {
+        fetched: Fetched::Tray(tray),
+        ..
+    } = populated_tray()
+    else {
+        unreachable!("a tray that is shown");
+    };
+    let story = |number: usize, kind, mentions: &[&str]| Story {
+        pk: format!("40{number}"),
+        kind,
+        taken_at: Epoch::new(1_773_489_600),
+        expiring_at: None,
+        url: Some(format!("https://cdn.example/item{number}.jpg")),
+        mentions: mentions.iter().map(ToString::to_string).collect(),
+        thumb: Some("https://cdn.example/thumb.jpg".into()),
+        best: None,
+    };
+    Listed::Items {
+        tray,
+        number: 1,
+        items: vec![story(1, Kind::Photo, &["a"]), story(2, Kind::Video, &[])],
+        pictures: Vec::new(),
+    }
+}
+
+/// Read by no code: it exists for the documents guard (`snob-core`'s
+/// `tests/documents.rs`), which wants a sample beside every `impl Document`,
+/// this engine value's included.
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<snob_core::doc::Sample> {
+    let tray: Listed = populated_tray();
+    vec![
+        ("highlights", tray.to_json()),
+        ("highlights_items", populated_items().to_json()),
+        (
+            "highlights_hidden",
+            Listed::Tray {
+                fetched: Fetched::Hidden {
+                    username: "someone".into(),
+                },
+                pictures: Vec::new(),
+            }
+            .to_json(),
+        ),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
-    use snob_core::doc::Document as _;
-
     use super::*;
     use crate::actions::media::Kind;
+
+    /// What a front is handed prints the tray's document or the
+    /// highlight's, snob-core's own samples: a cover, a thumbnail and the
+    /// pictures read beside them are no part of either.
+    #[test]
+    fn the_tray_and_a_highlights_items_serialize_to_the_contract_shape() {
+        let tray = populated_tray();
+        assert_eq!(tray.to_json(), doc::tray().to_json());
+        insta::assert_snapshot!(
+            "tray",
+            serde_json::to_string_pretty(&tray.to_json()).unwrap()
+        );
+        let items = populated_items();
+        assert_eq!(items.to_json(), doc::highlight_items().to_json());
+        insta::assert_snapshot!(
+            "items",
+            serde_json::to_string_pretty(&items.to_json()).unwrap()
+        );
+        assert_eq!(samples()[2].1["highlights"], serde_json::Value::Null);
+    }
 
     fn entry(id: &str, title: &str) -> Highlight {
         Highlight {

@@ -1,10 +1,12 @@
-//! `snob fetch`: one file from Instagram's CDN, by an address already known
-//! (`snob_engine::actions::fetch`, which holds it to the CDN and names the file).
+//! `snob fetch`: one file from Instagram's CDN, by an address already known:
+//! the use case `api::media::Fetch`, which holds it to the CDN, names the
+//! file and decides the User-Agent it sends.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use anyhow::Result;
-use snob_engine::actions::fetch;
+use snob_engine::actions::fetch::{self, To};
+use snob_engine::api::{self, Document as _};
 use snob_engine::platform::files;
 use snob_engine::runtime::exit::ExitCode;
 
@@ -12,43 +14,35 @@ use crate::cli::FetchArgs;
 use crate::output;
 use crate::ui;
 
-/// Fetches `args.url`, sending `--user-agent`, else the one `account_ua` reads
-/// off the account, else the installed browser's.
-pub async fn run(
-    args: FetchArgs,
-    account_ua: impl FnOnce() -> Result<Option<String>>,
-) -> Result<ExitCode> {
-    let url = fetch::checked(&args.url)?;
-    let to_stdout_asked = args.output.as_deref().is_some_and(files::is_stdout);
-    if to_stdout_asked {
+pub async fn run(args: FetchArgs) -> Result<ExitCode> {
+    // Refused before the engine resolves an account: what is no file on the
+    // CDN is never asked for, whoever is signed in.
+    fetch::checked(&args.url)?;
+    let to = match (args.output, args.into) {
+        (_, Some(dir)) => To::Dir(dir),
+        (Some(path), None) if files::is_stdout(&path) => To::Stdout,
+        (Some(path), None) => To::File(path),
+        // A file dumped into a terminal is unreadable noise: there it gets
+        // a name of its own.
+        (None, None) if output::Presentation::detect(None).interactive => {
+            To::Dir(PathBuf::from("."))
+        }
+        (None, None) => To::Stdout,
+    };
+    if to == To::Stdout {
         files::one_file_to_stdout(1)?;
     }
-    if let Some(dir) = &args.into
-        && !dir.is_dir()
-    {
-        anyhow::bail!("{} is not a directory", dir.display());
+    let request = api::media::fetch::Request {
+        url: args.url,
+        to,
+        user_agent: args.user_agent,
+    };
+    let fetched = crate::case::run::<api::media::Fetch>(request, None).await?;
+    if args.json {
+        ui::say!("{}", fetched.to_json());
     }
-    let user_agent = fetch::user_agent(args.user_agent.clone(), account_ua)?;
-    let cdn = fetch::client(&user_agent, &url)?;
-
-    match (args.output.as_deref(), args.into.as_deref()) {
-        (_, Some(dir)) => {
-            let path = fetch::into_dir(&cdn, &url, dir).await?;
-            if args.json {
-                println!("{}", serde_json::json!({ "saved": path }));
-            }
-            ui::info(&format!("Saved {}", path.display()));
-        }
-        (Some(_), None) if to_stdout_asked => fetch::to_stdout(&cdn, &url).await?,
-        (Some(path), None) => {
-            fetch::to_path(&cdn, &url, path).await?;
-            ui::info(&format!("Saved {}", path.display()));
-        }
-        (None, None) if output::Presentation::detect(None).interactive => {
-            let path = fetch::into_dir(&cdn, &url, Path::new(".")).await?;
-            ui::info(&format!("Saved {}", path.display()));
-        }
-        (None, None) => fetch::to_stdout(&cdn, &url).await?,
+    if let Some(saved) = &fetched.saved {
+        ui::info(&format!("Saved {saved}"));
     }
     Ok(ExitCode::Ok)
 }

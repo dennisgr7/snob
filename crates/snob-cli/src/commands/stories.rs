@@ -1,7 +1,9 @@
 //! `snob stories`: what an account has up right now, and how to keep a copy.
 //!
-//! The read is the engine's (`snob_engine::actions::stories`), with the rules it
-//! keeps. **Downloading a story does not mark it as seen.**
+//! **The listing is the use case `api::media::Stories`**; a download and
+//! the view read through an account kept open for them
+//! (`snob_engine::actions::stories`), with the rules it keeps.
+//! **Downloading a story does not mark it as seen.**
 
 use std::path::Path;
 
@@ -11,6 +13,7 @@ use snob_core::model::printable;
 use snob_engine::actions::lists::target;
 use snob_engine::actions::media::{self, Stories, left_of, posted_of};
 use snob_engine::actions::stories;
+use snob_engine::api;
 use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::exit::ExitCode;
 use snob_engine::runtime::paths::AccountPaths;
@@ -28,6 +31,29 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
         common::refuse_json_to_stdout(args.action.output.as_deref())?;
     }
     let videos = crate::commands::posts::videos_of(&args.video, &args.action)?;
+
+    // The browser is the default for a person at a terminal; every explicit
+    // flag beats detection. `MediaActionArgs::browses` is the whole rule.
+    let browses = args.action.browses(
+        args.list.format.is_some(),
+        ui::a_human_would_watch_the_listing_scroll_by(),
+    );
+    if !browses && args.action.selection().is_none() {
+        let request = api::media::stories::Request {
+            target: args.target.clone(),
+            pictures: false,
+        };
+        let listed = crate::case::run::<api::media::Stories>(request, None).await?;
+        if listed.stories.items.is_empty() {
+            return none_up(&listed.stories, &args);
+        }
+        return list(
+            &listed.stories,
+            args.list.format,
+            args.action.output.as_deref(),
+        );
+    }
+
     let app = common::reader(&store, paths, args.action.interactive, false)?;
     let typed = common::target_or_own(&app, args.target.as_deref()).await?;
 
@@ -61,24 +87,10 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
     }
 
     if stories.items.is_empty() {
-        ui::info(&format!(
-            "@{} has no stories up right now.",
-            printable(&stories.username)
-        ));
-        if args.action.selection().is_none() && !args.action.interactive {
-            let destination = args.action.output.as_deref();
-            let format = common::checked_format(args.list.format, destination, "a story listing")?;
-            empty_document(format, destination, || as_json(&stories, format))?;
-        }
-        return Ok(ExitCode::Ok);
+        return none_up(&stories, &args);
     }
 
-    // The browser is the default for a person at a terminal; every explicit
-    // flag beats detection. `MediaActionArgs::browses` is the whole rule.
-    if args.action.browses(
-        args.list.format.is_some(),
-        ui::a_human_would_watch_the_listing_scroll_by(),
-    ) {
+    if browses {
         return browse(app, stories, &store, paths).await;
     }
 
@@ -96,6 +108,21 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
     }
 
     list(&stories, args.list.format, args.action.output.as_deref())
+}
+
+/// An account with nothing up: said, and for a run that prints a document
+/// the listing's own, with nothing in it.
+fn none_up(stories: &Stories, args: &StoriesArgs) -> Result<ExitCode> {
+    ui::info(&format!(
+        "@{} has no stories up right now.",
+        printable(&stories.username)
+    ));
+    if args.action.selection().is_none() && !args.action.interactive {
+        let destination = args.action.output.as_deref();
+        let format = common::checked_format(args.list.format, destination, "a story listing")?;
+        empty_document(format, destination, || as_json(stories, format))?;
+    }
+    Ok(ExitCode::Ok)
 }
 
 /// The list, as the account the command runs as and then as each account the
@@ -185,33 +212,15 @@ fn as_table(stories: &Stories, presentation: Presentation) -> String {
     table.to_string()
 }
 
+/// The listing's JSON, the engine's document (`snob_core::doc::media::Stories`):
+/// NDJSON is its stories alone, one to a line. **A story's signed address is
+/// in it**: it is what makes the JSON usable by anything else, and it
+/// expires on its own.
 fn as_json(stories: &Stories, format: Format) -> Result<String> {
-    let rows: Vec<serde_json::Value> = stories
-        .items
-        .iter()
-        .enumerate()
-        .map(|(index, story)| {
-            serde_json::json!({
-                "number": index + 1,
-                "pk": story.pk,
-                "kind": story.kind.label(),
-                "taken_at": story.taken_at,
-                "expiring_at": story.expiring_at,
-                "mentions": story.mentions,
-                // Deliberately included: a signed CDN address is what makes the
-                // JSON usable by anything else, and it is already in the reply
-                // Instagram gave this session. It expires on its own.
-                "url": story.url,
-            })
-        })
-        .collect();
-
-    crate::output::media::rows_or_envelope(rows, format, |rows| {
-        serde_json::json!({
-            "username": stories.username,
-            "stories": rows,
-        })
-    })
+    use snob_engine::api::Document as _;
+    let document = stories.document().to_json();
+    let rows = document["stories"].as_array().cloned().unwrap_or_default();
+    crate::output::media::rows_or_envelope(rows, format, |_| document)
 }
 
 #[cfg(test)]
@@ -290,15 +299,5 @@ mod tests {
             document,
             serde_json::json!({"username": "someone", "stories": rows})
         );
-    }
-
-    #[test]
-    fn a_populated_story_listing_serializes_to_the_contract_shape() {
-        let mut stories = two_stories();
-        for story in &mut stories.items {
-            story.expiring_at = Some(Epoch::new(1_773_662_400));
-            story.thumb = Some("https://cdn.example/thumb.jpg".into());
-        }
-        insta::assert_snapshot!(as_json(&stories, Format::Json).unwrap());
     }
 }

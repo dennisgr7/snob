@@ -5,10 +5,13 @@
 //!
 //! **A listing's `url` is the signed address of the file**, which is what lets
 //! another program fetch it and expires on its own; MCP's exit removes it for
-//! an agent. A part an account keeps from the viewer is `null`.
+//! an agent. A part an account keeps from the viewer is `null`. **Where a
+//! file was saved on this computer is told to a person alone**: an agent is
+//! told the file's name.
 
 use serde::Serialize;
 
+use super::schema::{Described, array, boolean, integer, nullable, object, object_with, string};
 use super::{Document, json};
 use crate::Epoch;
 
@@ -106,18 +109,22 @@ pub struct Picture {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedPicture {
     /// Absolute.
-    pub directory: String,
+    // contract: absent for an agent, which is told no path on this computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
     /// `<account>-<digest>.<extension>`: a changed picture is a new file.
     pub file: String,
     /// An earlier run saved the same picture, and it was not written again.
     pub already: bool,
 }
 
-/// One file fetched from the CDN into a directory.
+/// One file fetched from the CDN.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Fetched {
-    /// Where it was saved.
-    pub saved: String,
+    /// Where it was saved; `null` when it went to standard output.
+    pub saved: Option<String>,
+    /// The name it was saved under; `null` when it went to standard output.
+    pub file: Option<String>,
 }
 
 impl Document for Stories {
@@ -150,8 +157,159 @@ impl Document for Picture {
 
 impl Document for Fetched {
     const NAME: &'static str = "fetched";
+    const AGENT_DROPS: &'static [&'static str] = &["saved"];
     fn to_json(&self) -> serde_json::Value {
         json(self)
+    }
+}
+
+impl Described for Stories {
+    fn schema() -> serde_json::Value {
+        // Every field named: one added does not compile until it is
+        // declared below.
+        let _: fn(&Stories) = |Stories {
+                                   username: _,
+                                   stories: _,
+                               }| {};
+        let _: fn(&StoryRow) = |StoryRow {
+                                    number: _,
+                                    pk: _,
+                                    kind: _,
+                                    taken_at: _,
+                                    expiring_at: _,
+                                    mentions: _,
+                                    url: _,
+                                }| {};
+        object(&[
+            ("username", string()),
+            (
+                "stories",
+                array(object(&[
+                    ("number", integer()),
+                    ("pk", string()),
+                    ("kind", string()),
+                    ("taken_at", integer()),
+                    ("expiring_at", nullable(integer())),
+                    ("mentions", array(string())),
+                    ("url", nullable(string())),
+                ])),
+            ),
+        ])
+    }
+}
+
+impl Described for Tray {
+    fn schema() -> serde_json::Value {
+        // As in `Stories`.
+        let _: fn(&Tray) = |Tray {
+                                username: _,
+                                highlights: _,
+                            }| {};
+        let _: fn(&TrayRow) = |TrayRow {
+                                   number: _,
+                                   id: _,
+                                   title: _,
+                                   items: _,
+                                   created_at: _,
+                                   updated_at: _,
+                               }| {};
+        object(&[
+            ("username", string()),
+            (
+                "highlights",
+                nullable(array(object(&[
+                    ("number", integer()),
+                    ("id", string()),
+                    ("title", string()),
+                    ("items", nullable(integer())),
+                    ("created_at", nullable(integer())),
+                    ("updated_at", nullable(integer())),
+                ]))),
+            ),
+        ])
+    }
+}
+
+impl Described for HighlightItems {
+    fn schema() -> serde_json::Value {
+        // As in `Stories`.
+        let _: fn(&HighlightItems) = |HighlightItems {
+                                          username: _,
+                                          highlight: _,
+                                          items: _,
+                                      }| {};
+        let _: fn(&HighlightRef) = |HighlightRef {
+                                        number: _,
+                                        id: _,
+                                        title: _,
+                                    }| {};
+        let _: fn(&ItemRow) = |ItemRow {
+                                   number: _,
+                                   pk: _,
+                                   kind: _,
+                                   taken_at: _,
+                                   mentions: _,
+                                   url: _,
+                               }| {};
+        object(&[
+            ("username", string()),
+            (
+                "highlight",
+                object(&[("number", integer()), ("id", string()), ("title", string())]),
+            ),
+            (
+                "items",
+                array(object(&[
+                    ("number", integer()),
+                    ("pk", string()),
+                    ("kind", string()),
+                    ("taken_at", integer()),
+                    ("mentions", array(string())),
+                    ("url", nullable(string())),
+                ])),
+            ),
+        ])
+    }
+}
+
+impl Described for Picture {
+    fn schema() -> serde_json::Value {
+        // As in `Stories`.
+        let _: fn(&Picture) = |Picture {
+                                   username: _,
+                                   full_size: _,
+                                   width: _,
+                                   height: _,
+                                   bytes: _,
+                                   saved: _,
+                               }| {};
+        let _: fn(&SavedPicture) = |SavedPicture {
+                                        directory: _,
+                                        file: _,
+                                        already: _,
+                                    }| {};
+        object(&[
+            ("username", string()),
+            ("full_size", boolean()),
+            ("width", nullable(integer())),
+            ("height", nullable(integer())),
+            ("bytes", integer()),
+            (
+                "saved",
+                nullable(object_with(
+                    &[("file", string()), ("already", boolean())],
+                    &[("directory", string())],
+                )),
+            ),
+        ])
+    }
+}
+
+impl Described for Fetched {
+    fn schema() -> serde_json::Value {
+        // As in `Stories`.
+        let _: fn(&Fetched) = |Fetched { saved: _, file: _ }| {};
+        object(&[("saved", nullable(string())), ("file", nullable(string()))])
     }
 }
 
@@ -233,10 +391,19 @@ pub fn picture() -> Picture {
         height: Some(1080),
         bytes: 123_456,
         saved: Some(SavedPicture {
-            directory: "/home/me/pictures".into(),
+            directory: Some("/home/me/pictures".into()),
             file: "someone-0123456789ab.jpg".into(),
             already: false,
         }),
+    }
+}
+
+/// A file saved into a directory under its address's own name.
+#[cfg(any(test, feature = "samples"))]
+pub fn fetched() -> Fetched {
+    Fetched {
+        saved: Some("/home/me/downloads/12345_n.jpg".into()),
+        file: Some("12345_n.jpg".into()),
     }
 }
 
@@ -264,10 +431,12 @@ pub fn samples() -> Vec<super::Sample> {
                 ..picture()
             }),
         ),
+        (Fetched::NAME, json(&fetched())),
         (
-            Fetched::NAME,
+            "fetched_to_standard_output",
             json(&Fetched {
-                saved: "/home/me/downloads/12345_n.jpg".into(),
+                saved: None,
+                file: None,
             }),
         ),
     ]
@@ -314,13 +483,34 @@ mod tests {
 
     #[test]
     fn a_fetched_file_serializes_to_the_contract_shape() {
-        let fetched = Fetched {
-            saved: "/home/me/downloads/12345_n.jpg".into(),
-        };
         insta::assert_snapshot!(
             Fetched::NAME,
-            serde_json::to_string_pretty(&fetched.to_json()).unwrap()
+            serde_json::to_string_pretty(&fetched().to_json()).unwrap()
         );
+    }
+
+    /// Each schema takes every sample of its document, and what an agent
+    /// is handed of a saved picture: no directory.
+    #[test]
+    fn each_schema_takes_its_samples() {
+        use super::super::schema::accepts;
+        for (name, sample) in samples() {
+            let schema = match name {
+                "stories" => Stories::schema(),
+                "tray" | "tray_hidden" => Tray::schema(),
+                "highlight_items" => HighlightItems::schema(),
+                "picture" | "picture_smaller" => Picture::schema(),
+                "fetched" | "fetched_to_standard_output" => Fetched::schema(),
+                other => panic!("{other} has no schema"),
+            };
+            assert_eq!(accepts(&schema, &sample), Ok(()), "{name}");
+        }
+        let mut for_an_agent = picture();
+        for_an_agent.saved.as_mut().unwrap().directory = None;
+        let told = for_an_agent.to_json();
+        assert!(told["saved"].get("directory").is_none(), "{told}");
+        assert_eq!(accepts(&Picture::schema(), &told), Ok(()));
+        assert_eq!(<Fetched as Document>::AGENT_DROPS, ["saved"]);
     }
 
     /// A tray the viewer is not shown is `null`, never an empty list, which

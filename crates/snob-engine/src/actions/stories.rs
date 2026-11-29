@@ -8,6 +8,7 @@
 
 use anyhow::Result;
 use snob_core::Pk;
+use snob_core::doc::Document;
 use snob_core::doc::media as doc;
 use snob_ig::client::IgClient;
 
@@ -30,6 +31,23 @@ pub(crate) async fn of(client: &IgClient, pk: Pk, username: &str) -> Result<Vec<
     Ok(reel
         .map(|reel| reel.items.iter().map(story_from).collect())
         .unwrap_or_default())
+}
+
+/// What a read of an account's stories answers: the stories, for a front
+/// that draws them, and the small pictures read beside them when asked
+/// for, which are no part of the document.
+#[derive(Debug, Clone)]
+pub struct Listed {
+    pub stories: Stories,
+    /// As `media::small_pictures` hands them out.
+    pub pictures: Vec<serde_json::Value>,
+}
+
+impl Document for Listed {
+    const NAME: &'static str = "stories";
+    fn to_json(&self) -> serde_json::Value {
+        self.stories.document().to_json()
+    }
 }
 
 impl Stories {
@@ -64,32 +82,62 @@ impl Stories {
     }
 }
 
+/// A photo tagging two accounts and a video tagging nobody, both expiring,
+/// each with its thumbnail: snob-core's sample as the engine holds it.
+#[cfg(any(test, feature = "samples"))]
+pub fn populated() -> Listed {
+    use crate::actions::media::Kind;
+    let story = |kind, mentions: &[&str]| Story {
+        pk: format!("30{}", mentions.len()),
+        kind,
+        taken_at: snob_core::Epoch::new(1_773_576_000),
+        expiring_at: Some(snob_core::Epoch::new(1_773_662_400)),
+        url: Some(format!("https://cdn.example/{}", mentions.len())),
+        mentions: mentions.iter().map(ToString::to_string).collect(),
+        thumb: Some("https://cdn.example/thumb.jpg".into()),
+        best: None,
+    };
+    Listed {
+        stories: Stories {
+            username: "someone".into(),
+            items: vec![story(Kind::Photo, &["a", "b"]), story(Kind::Video, &[])],
+        },
+        pictures: Vec::new(),
+    }
+}
+
+/// Read by no code: it exists for the documents guard (`snob-core`'s
+/// `tests/documents.rs`), which wants a sample beside every `impl Document`,
+/// this engine value's included.
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<snob_core::doc::Sample> {
+    let listed: Listed = populated();
+    vec![("stories", listed.to_json())]
+}
+
 #[cfg(test)]
 mod tests {
-    use snob_core::Epoch;
-    use snob_core::doc::Document as _;
-
     use super::*;
-    use crate::actions::media::Kind;
+
+    /// The listing a front is handed prints the stories' document, the one
+    /// the command line's snapshot pinned before the listing was the
+    /// engine's: a story's thumbnail and the pictures read beside it are no
+    /// part of it.
+    #[test]
+    fn a_populated_story_listing_serializes_to_the_contract_shape() {
+        let listed = Listed {
+            pictures: vec![serde_json::json!({"of": 1, "missing": "none is offered"})],
+            ..populated()
+        };
+        assert_eq!(samples().len(), 1);
+        insta::assert_snapshot!(serde_json::to_string_pretty(&listed.to_json()).unwrap());
+    }
 
     /// The listing the command line pins, built by the engine: snob-core's
     /// sample, a story's thumbnail left out of it.
     #[test]
     fn the_stories_document_is_the_contracts() {
-        let story = |kind, mentions: &[&str]| Story {
-            pk: format!("30{}", mentions.len()),
-            kind,
-            taken_at: Epoch::new(1_773_576_000),
-            expiring_at: Some(Epoch::new(1_773_662_400)),
-            url: Some(format!("https://cdn.example/{}", mentions.len())),
-            mentions: mentions.iter().map(ToString::to_string).collect(),
-            thumb: Some("https://cdn.example/thumb.jpg".into()),
-            best: None,
-        };
-        let stories = Stories {
-            username: "someone".into(),
-            items: vec![story(Kind::Photo, &["a", "b"]), story(Kind::Video, &[])],
-        };
+        let stories = populated().stories;
         assert_eq!(stories.document(), doc::stories());
         assert_eq!(stories.document().to_json(), doc::stories().to_json());
         assert_eq!(

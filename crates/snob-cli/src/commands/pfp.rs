@@ -1,11 +1,14 @@
-//! `snob pfp`: saves an account's profile picture at the best size Instagram serves over the web
+//! `snob pfp`: saves an account's profile picture at the best size Instagram
+//! serves over the web. **The read is the use case `api::media::Pfp`**,
+//! which saves the picture when `--json` names a directory; the view reads
+//! through an account kept open for it
 //! (`snob_engine::actions::profile::picture`).
 
 use anyhow::Result;
 use snob_core::model::printable;
 use snob_engine::actions::lists::target;
-use snob_engine::actions::media;
 pub use snob_engine::actions::profile::{Picture, Source, picture_named as fetch};
+use snob_engine::api;
 use snob_engine::platform::files;
 use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::exit::ExitCode;
@@ -27,31 +30,38 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
         common::refuse_json_to_stdout(args.output.as_deref())?;
     }
 
-    // No bar: three requests do not need one, and the picture goes to standard
-    // output when there is no `-o`.
-    let app = common::reader(&store, paths, args.interactive, false)?;
-
-    // Nothing here records a cooldown.
-    let before = app.client().pacer().spent();
-    let known = target::known_pk(&app, &args.target)?;
-    let picture = fetch(app.client(), &args.target, known).await?;
-
-    if app.cancel().is_canceled() {
-        return Ok(ExitCode::Interrupted);
-    }
-
-    // The viewer instead of the download — the default at a terminal, the
+    // The viewer instead of the download: the default at a terminal, the
     // decision made above.
     if browses {
+        // No bar: three requests do not need one.
+        let app = common::reader(&store, paths, args.interactive, false)?;
+
+        // Nothing here records a cooldown.
+        let before = app.client().pacer().spent();
+        let known = target::known_pk(&app, &args.target)?;
+        let picture = fetch(app.client(), &args.target, known).await?;
+        if app.cancel().is_canceled() {
+            return Ok(ExitCode::Interrupted);
+        }
         return browse(app, picture, before, &store, paths).await;
     }
 
+    // `--json` with `-o`: the picture is saved by the read, into that
+    // directory.
+    let request = api::media::pfp::Request {
+        target: args.target.clone(),
+        into: args.output.clone().filter(|_| args.json),
+    };
+    let pictured = crate::case::run::<api::media::Pfp>(request, None).await?;
+
     // Said before the file is written, so a smaller picture is not a caveat
     // tacked onto "Written to ...".
-    announce(&picture.source);
+    announce(&pictured.picture.source);
     if args.json {
-        return tell(&picture, args.output.as_deref());
+        crate::case::print_json(&pictured)?;
+        return Ok(ExitCode::Ok);
     }
+    let picture = pictured.picture;
 
     // Worked out before the bytes are moved into the payload: the name comes
     // from what actually arrived, not from the URL.
@@ -83,63 +93,6 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
         None => output::write_rendered(&rendered, None)?,
     }
     Ok(ExitCode::Ok)
-}
-
-/// `--json`: what was fetched, as one document on standard output, the picture
-/// saved first when `-o` names a directory ([`save_named`]).
-fn tell(picture: &Picture, directory: Option<&std::path::Path>) -> Result<ExitCode> {
-    let saved = directory.map(|dir| save_named(picture, dir)).transpose()?;
-    ui::say!(
-        "{}",
-        serde_json::to_string_pretty(&document(picture, saved))?
-    );
-    Ok(ExitCode::Ok)
-}
-
-/// The document `--json` prints.
-fn document(picture: &Picture, saved: Option<serde_json::Value>) -> serde_json::Value {
-    let (width, height) = match &picture.source {
-        Source::FullSize { size: Some((w, h)) } => (Some(*w), Some(*h)),
-        _ => (None, None),
-    };
-    serde_json::json!({
-        "username": picture.username,
-        "full_size": matches!(picture.source, Source::FullSize { .. }),
-        "width": width,
-        "height": height,
-        "bytes": picture.bytes.len(),
-        "saved": saved,
-    })
-}
-
-/// The picture saved into `dir`, a directory made when it is not there, under
-/// `<account>-<digest>` and never over a file that is ([`tell`]): what is
-/// said of it is where it is, and `already` when an earlier run saved the same
-/// picture, which is not written again.
-fn save_named(picture: &Picture, dir: &std::path::Path) -> Result<serde_json::Value> {
-    use anyhow::Context as _;
-
-    std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
-    let directory = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let stem = format!(
-        "{}-{}",
-        printable(&picture.username),
-        media::short_digest(&picture.bytes)
-    );
-    let name = format!("{stem}.{}", picture.extension());
-    let already = directory.join(&name).is_file();
-    if !already {
-        let name = files::default_path(&directory, &stem, picture.extension())?;
-        output::write_new(
-            &Rendered::Bytes(picture.bytes.clone()),
-            &directory.join(name),
-        )?;
-    }
-    Ok(serde_json::json!({
-        "directory": directory.to_string_lossy(),
-        "file": name,
-        "already": already,
-    }))
 }
 
 /// The viewer, as the account the command runs as and then as each account it
@@ -251,51 +204,6 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-
-    /// A picture the tests can hold without a fetch.
-    fn picture_for_tests(username: &str, bytes: Vec<u8>) -> Picture {
-        Picture {
-            username: username.into(),
-            url: String::new(),
-            bytes,
-            source: Source::FullSize { size: None },
-        }
-    }
-
-    /// `--json` saves the picture under the account and a digest of it, so a
-    /// changed picture is a new file and the same one is not written twice,
-    /// and tells where.
-    #[test]
-    fn a_picture_told_as_a_document_is_named_after_its_digest_and_saved_once() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("kept");
-        let first = picture_for_tests("someone", JPEG.to_vec());
-        let saved = save_named(&first, &dir).unwrap();
-        let name = saved["file"].as_str().unwrap().to_string();
-        assert!(
-            name.starts_with("someone-") && name.ends_with(".jpg"),
-            "{name}"
-        );
-        assert_eq!(saved["already"], false);
-        assert_eq!(std::fs::read(dir.join(&name)).unwrap(), JPEG);
-
-        let again = save_named(&first, &dir).unwrap();
-        assert_eq!(
-            (again["file"].as_str(), again["already"].as_bool()),
-            (Some(name.as_str()), Some(true))
-        );
-
-        let mut other = JPEG.to_vec();
-        other.push(1);
-        let changed = save_named(&picture_for_tests("someone", other), &dir).unwrap();
-        assert_ne!(changed["file"], saved["file"]);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
-
-        let told = document(&first, Some(saved));
-        assert_eq!(told["username"], "someone");
-        assert_eq!(told["bytes"], JPEG.len());
-        assert!(told.get("pictures").is_none());
-    }
 
     const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
     const SID: &str = "42%3AAbCdEfGh%3A20";

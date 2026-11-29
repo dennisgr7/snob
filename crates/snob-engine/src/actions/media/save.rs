@@ -952,7 +952,7 @@ pub fn save_picture(username: &str, bytes: &[u8], dir: &Path) -> Result<SavedPic
             .with_context(|| format!("could not write {}", dest.display()))?;
     }
     Ok(SavedPicture {
-        directory: directory.to_string_lossy().into_owned(),
+        directory: Some(directory.to_string_lossy().into_owned()),
         file: name,
         already,
     })

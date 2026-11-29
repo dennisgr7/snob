@@ -1,7 +1,8 @@
 ---
 source: crates/snob-core/src/doc/media.rs
-expression: "serde_json::to_string_pretty(&fetched.to_json()).unwrap()"
+expression: "serde_json::to_string_pretty(&fetched().to_json()).unwrap()"
 ---
 {
+  "file": "12345_n.jpg",
   "saved": "/home/me/downloads/12345_n.jpg"
 }

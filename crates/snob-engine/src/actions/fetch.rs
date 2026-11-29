@@ -78,10 +78,53 @@ pub async fn into_dir(cdn: &CdnClient, url: &url::Url, dir: &Path) -> Result<Pat
     crate::platform::files::place_new(&part.0, dir, &stem, extension)
 }
 
-/// What a fetch into a directory answers: where [`into_dir`] saved the file.
+/// What a fetch that saved a file answers: where it is, and its name.
 pub fn fetched(saved: &Path) -> snob_core::doc::media::Fetched {
     snob_core::doc::media::Fetched {
-        saved: saved.to_string_lossy().into_owned(),
+        saved: Some(saved.to_string_lossy().into_owned()),
+        file: saved
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned()),
+    }
+}
+
+/// Where a fetched file goes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum To {
+    /// Into this directory, under the address's own name ([`into_dir`]).
+    Dir(PathBuf),
+    /// This file, replaced ([`to_path`]).
+    File(PathBuf),
+    /// Standard output ([`to_stdout`]).
+    Stdout,
+}
+
+/// The file at `url`, sent `user_agent`, where `to` says.
+pub async fn fetch(
+    user_agent: &str,
+    url: &url::Url,
+    to: &To,
+) -> Result<snob_core::doc::media::Fetched> {
+    if let To::Dir(dir) = to
+        && !dir.is_dir()
+    {
+        anyhow::bail!("{} is not a directory", dir.display());
+    }
+    let cdn = client(user_agent, url)?;
+    match to {
+        To::Dir(dir) => Ok(fetched(&into_dir(&cdn, url, dir).await?)),
+        To::File(path) => {
+            to_path(&cdn, url, path).await?;
+            Ok(fetched(path))
+        }
+        To::Stdout => {
+            to_stdout(&cdn, url).await?;
+            Ok(snob_core::doc::media::Fetched {
+                saved: None,
+                file: None,
+            })
+        }
     }
 }
 
@@ -245,10 +288,11 @@ mod tests {
         let saved = into_dir(&cdn, &url, &dir).await.unwrap();
         assert_eq!(saved, dir.join("sample_pic.jpg"));
         assert!(saved.is_file());
-        // The document says where, as `{"saved": <path>}` always has.
+        // The document says where, as `saved` always has, and the name
+        // an agent is told in its place.
         assert_eq!(
             snob_core::doc::Document::to_json(&fetched(&saved)),
-            serde_json::json!({ "saved": saved })
+            serde_json::json!({ "saved": saved, "file": "sample_pic.jpg" })
         );
 
         // A second download into the same directory refuses to overwrite,

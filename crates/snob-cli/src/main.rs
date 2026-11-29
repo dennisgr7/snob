@@ -536,7 +536,6 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
     let required = || -> anyhow::Result<AccountPaths> {
         resolved()?.ok_or_else(snob_engine::runtime::sentences::no_session)
     };
-    let session = |account: &AccountPaths| store.session_of(account);
 
     // Whether this run was told which account, rather than left to the
     // registry.
@@ -705,25 +704,7 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
             boxed(|| commands::watch::run(args, store, paths, account)).await
         }
         Command::Import(command) => commands::import::run(command),
-        Command::Fetch(args) => {
-            // Only the User-Agent is read off the account, and only when one
-            // was not given; a registry or session that will not read is no
-            // reason not to fetch a public file.
-            let account_ua = || -> anyhow::Result<Option<String>> {
-                let account = match resolved() {
-                    Ok(Some(account)) => account,
-                    Ok(None) => return Ok(None),
-                    Err(e) if named => return Err(e),
-                    Err(_) => return Ok(None),
-                };
-                Ok(session(&account)
-                    .load()
-                    .ok()
-                    .flatten()
-                    .map(|session| session.user_agent))
-            };
-            boxed(|| commands::fetch::run(args, account_ua)).await
-        }
+        Command::Fetch(args) => boxed(|| commands::fetch::run(args)).await,
         // Answered at the top, and in `run`.
         Command::BrowserOwner
         | Command::Job(_)

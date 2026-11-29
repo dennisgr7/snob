@@ -469,7 +469,8 @@ mod tests {
     }
 
     /// A profile picture is saved under its account and digest, into a
-    /// directory made for it, and an earlier copy is not written again.
+    /// directory made for it; an earlier copy is not written again, and a
+    /// changed picture is a new file.
     #[test]
     fn a_picture_saved_twice_is_written_once() {
         let tmp = tempfile::tempdir().unwrap();
@@ -480,13 +481,18 @@ mod tests {
         assert_eq!(first.file, name);
         assert!(!first.already);
         assert_eq!(
-            first.directory,
-            std::path::absolute(&dir).unwrap().to_string_lossy()
+            first.directory.as_deref(),
+            Some(&*std::path::absolute(&dir).unwrap().to_string_lossy())
         );
         assert_eq!(std::fs::read(dir.join(&name)).unwrap(), jpeg);
         let again = save_picture("some\u{1b}one", &jpeg, &dir).unwrap();
         assert!(again.already);
+        assert_eq!(again.file, name);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let changed = save_picture("some\u{1b}one", &[0xFF, 0xD8, 0xFF, 0xE0, 9], &dir).unwrap();
+        assert!(!changed.already);
+        assert_ne!(changed.file, name);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 
     fn photo_like(pk: &str) -> Story {

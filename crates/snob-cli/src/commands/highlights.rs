@@ -1,17 +1,21 @@
 //! `snob highlights`: the reels an account chose to keep on its profile, and how
 //! to keep a copy.
 //!
-//! AGENTS.md says why the two are not one command with a flag. The reads are
-//! the engine's (`snob_engine::actions::highlights`), with the rules they keep.
+//! AGENTS.md says why the two are not one command with a flag. **The
+//! listings, the tray's and a highlight's, are the use case
+//! `api::media::Highlights`**; a download and the view read through an
+//! account kept open for them (`snob_engine::actions::highlights`), with the
+//! rules they keep.
 
 use std::path::Path;
 
 use anyhow::{Result, anyhow};
 use comfy_table::Cell;
 use snob_core::model::printable;
-use snob_engine::actions::highlights::{self, Fetched, Highlight, Tray};
+use snob_engine::actions::highlights::{self, Fetched, Highlight, Listed, Tray};
 use snob_engine::actions::lists::target;
 use snob_engine::actions::media::{self, Story, download_many, was_canceled};
+use snob_engine::api;
 use snob_engine::platform::files;
 use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::exit::{self, ExitCode, ExitError};
@@ -50,46 +54,60 @@ pub async fn run(
             .into());
         }
     }
+    // Decided once for both levels: the browser is the default for a person at
+    // a terminal, and every explicit flag beats detection.
+    let browses = args.action.browses(
+        args.list.format.is_some(),
+        ui::a_human_would_watch_the_listing_scroll_by(),
+    );
+    if !browses && args.action.selection().is_none() {
+        let request = api::media::highlights::Request {
+            target: args.target.clone(),
+            highlight: args.highlight.map(|number| number as usize),
+            pictures: false,
+        };
+        let listed = crate::case::run::<api::media::Highlights>(request, None).await?;
+        return match &listed {
+            Listed::Tray {
+                fetched: Fetched::Hidden { username },
+                ..
+            } => not_shown(username, &args),
+            Listed::Tray {
+                fetched: Fetched::Tray(tray),
+                ..
+            } if tray.entries.is_empty() => none_kept(tray, &args),
+            Listed::Tray {
+                fetched: Fetched::Tray(tray),
+                ..
+            } => list_tray(tray, args.list.format, args.action.output.as_deref()),
+            Listed::Items {
+                tray,
+                number,
+                items,
+                ..
+            } if items.is_empty() => nothing_inside(tray, *number, items, &args),
+            Listed::Items {
+                tray,
+                number,
+                items,
+                ..
+            } => list_items(
+                tray,
+                *number,
+                items,
+                args.list.format,
+                args.action.output.as_deref(),
+            ),
+        };
+    }
+
     let app = common::reader(&store, paths, args.action.interactive, false)?;
     let typed = common::target_or_own(&app, args.target.as_deref()).await?;
 
     let known = target::known_pk_of(&app, args.target.as_deref(), &typed)?;
     let tray = match highlights::tray(app.client(), &typed, app.viewer().pk, known).await? {
         Fetched::Tray(tray) => tray,
-        Fetched::Hidden { username } => {
-            // An answer, not a failure: the account was found and this is
-            // what it shows the viewer. The wording is `profile`'s.
-            ui::info(&format!(
-                "the highlights of @{} are not visible: the account is private and you do not \
-                 follow it",
-                printable(&username)
-            ));
-            // A document for a script reading JSON, as the empty tray below
-            // writes one, with `null` where `profile` puts it for the same
-            // answer: not "has none", but "not shown".
-            if args.tell.json {
-                // The document a program asked for, with `null` where the
-                // listing puts it for the same answer.
-                crate::ui::say!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "username": username,
-                        "highlights": null,
-                    }))?
-                );
-            } else if args.action.selection().is_none() && !args.action.interactive {
-                let destination = args.action.output.as_deref();
-                let format =
-                    common::checked_format(args.list.format, destination, "a highlight listing")?;
-                empty_document(format, destination, || {
-                    Ok(serde_json::to_string_pretty(&serde_json::json!({
-                        "username": username,
-                        "highlights": null,
-                    }))?)
-                })?;
-            }
-            return Ok(ExitCode::Ok);
-        }
+        Fetched::Hidden { username } => return not_shown(&username, &args),
     };
 
     if app.cancel().is_canceled() {
@@ -99,25 +117,8 @@ pub async fn run(
     // With `--json` an empty tray falls through to the refusal of the
     // highlight's number below: a program asked for one highlight's items.
     if tray.entries.is_empty() && !args.tell.json {
-        ui::info(&format!(
-            "@{} has no highlights.",
-            printable(&tray.username)
-        ));
-        if args.action.selection().is_none() && !args.action.interactive {
-            let destination = args.action.output.as_deref();
-            let format =
-                common::checked_format(args.list.format, destination, "a highlight listing")?;
-            empty_document(format, destination, || tray_json(&tray, format))?;
-        }
-        return Ok(ExitCode::Ok);
+        return none_kept(&tray, &args);
     }
-
-    // Decided once for both levels: the browser is the default for a person at
-    // a terminal, and every explicit flag beats detection.
-    let browses = args.action.browses(
-        args.list.format.is_some(),
-        ui::a_human_would_watch_the_listing_scroll_by(),
-    );
 
     // Checked against the tray before any further request, so `snob
     // highlights someone 9` against a tray of five costs the two requests
@@ -192,6 +193,69 @@ async fn browse(
     .await
 }
 
+/// A tray the viewer is not shown. An answer, not a failure: the account
+/// was found and this is what it shows the viewer, in `profile`'s wording.
+/// A run that prints a document writes the tray's, with `null` where
+/// `profile` puts it for the same answer: not "has none", but "not shown".
+fn not_shown(username: &str, args: &HighlightsArgs) -> Result<ExitCode> {
+    ui::info(&format!(
+        "the highlights of @{} are not visible: the account is private and you do not \
+         follow it",
+        printable(username)
+    ));
+    let hidden = || -> Result<String> {
+        use snob_engine::api::Document as _;
+        let document = Fetched::Hidden {
+            username: username.to_string(),
+        }
+        .document();
+        Ok(serde_json::to_string_pretty(&document.to_json())?)
+    };
+    if args.tell.json {
+        crate::ui::say!("{}", hidden()?);
+    } else if args.action.selection().is_none() && !args.action.interactive {
+        let destination = args.action.output.as_deref();
+        let format = common::checked_format(args.list.format, destination, "a highlight listing")?;
+        empty_document(format, destination, hidden)?;
+    }
+    Ok(ExitCode::Ok)
+}
+
+/// An account with no highlights: said, and for a run that prints a
+/// document the tray's own, with nothing in it.
+fn none_kept(tray: &Tray, args: &HighlightsArgs) -> Result<ExitCode> {
+    ui::info(&format!(
+        "@{} has no highlights.",
+        printable(&tray.username)
+    ));
+    if args.action.selection().is_none() && !args.action.interactive {
+        let destination = args.action.output.as_deref();
+        let format = common::checked_format(args.list.format, destination, "a highlight listing")?;
+        empty_document(format, destination, || tray_json(tray, format))?;
+    }
+    Ok(ExitCode::Ok)
+}
+
+/// A highlight that holds nothing: said, and for a run that lists it the
+/// highlight's document, with nothing in it.
+fn nothing_inside(
+    tray: &Tray,
+    number: usize,
+    items: &[Story],
+    args: &HighlightsArgs,
+) -> Result<ExitCode> {
+    ui::info(&empty_highlight(tray, number));
+    if args.action.selection().is_none() {
+        let destination = args.action.output.as_deref();
+        let format =
+            common::checked_format(args.list.format, destination, "a highlight's listing")?;
+        empty_document(format, destination, || {
+            items_json(tray, number, items, format)
+        })?;
+    }
+    Ok(ExitCode::Ok)
+}
+
 /// The commands that act on the tray listing: download whole entries by
 /// their numbers, or print it.
 async fn at_the_tray(app: &App, tray: &Tray, args: &HighlightsArgs) -> Result<ExitCode> {
@@ -240,16 +304,7 @@ async fn inside_one(
         .await;
     }
     if items.is_empty() {
-        ui::info(&empty_highlight(tray, number));
-        if args.action.selection().is_none() {
-            let destination = args.action.output.as_deref();
-            let format =
-                common::checked_format(args.list.format, destination, "a highlight's listing")?;
-            empty_document(format, destination, || {
-                items_json(tray, number, &items, format)
-            })?;
-        }
-        return Ok(ExitCode::Ok);
+        return nothing_inside(tray, number, &items, args);
     }
 
     if let Some(selection) = args.action.selection() {
@@ -527,63 +582,28 @@ fn items_table(items: &[Story], presentation: Presentation) -> String {
     table.to_string()
 }
 
+/// The tray's JSON, the engine's document (`snob_core::doc::media::Tray`):
+/// NDJSON is its highlights alone, one to a line.
 fn tray_json(tray: &Tray, format: Format) -> Result<String> {
-    let rows: Vec<serde_json::Value> = tray
-        .entries
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            serde_json::json!({
-                "number": index + 1,
-                // The tray's own spelling, prefix included, the way `profile`
-                // already publishes it -- one spelling of the one id.
-                "id": entry.id,
-                "title": entry.title,
-                "items": entry.declared_items,
-                "created_at": entry.created_at,
-                "updated_at": entry.updated_at,
-            })
-        })
-        .collect();
-
-    crate::output::media::rows_or_envelope(rows, format, |rows| {
-        serde_json::json!({
-            "username": tray.username,
-            "highlights": rows,
-        })
-    })
+    use snob_engine::api::Document as _;
+    let document = tray.document().to_json();
+    let rows = document["highlights"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    crate::output::media::rows_or_envelope(rows, format, |_| document)
 }
 
+/// What one highlight holds as JSON, the engine's document
+/// (`snob_core::doc::media::HighlightItems`): NDJSON is its items alone.
+/// **An item's signed address is in it**, as `stories` includes it.
 fn items_json(tray: &Tray, number: usize, items: &[Story], format: Format) -> Result<String> {
-    let entry = &tray.entries[number - 1];
-    let rows: Vec<serde_json::Value> = items
-        .iter()
-        .enumerate()
-        .map(|(index, story)| {
-            serde_json::json!({
-                "number": index + 1,
-                "pk": story.pk,
-                "kind": story.kind.label(),
-                "taken_at": story.taken_at,
-                "mentions": story.mentions,
-                // As `stories` includes it: the signed address is what lets
-                // another program fetch the file, and it expires on its own.
-                "url": story.url,
-            })
-        })
-        .collect();
-
-    crate::output::media::rows_or_envelope(rows, format, |rows| {
-        serde_json::json!({
-            "username": tray.username,
-            "highlight": {
-                "number": number,
-                "id": entry.id,
-                "title": entry.title,
-            },
-            "items": rows,
-        })
-    })
+    use snob_engine::api::Document as _;
+    let document = tray
+        .items_document(number, &tray.entries[number - 1], items)
+        .to_json();
+    let rows = document["items"].as_array().cloned().unwrap_or_default();
+    crate::output::media::rows_or_envelope(rows, format, |_| document)
 }
 
 #[cfg(test)]

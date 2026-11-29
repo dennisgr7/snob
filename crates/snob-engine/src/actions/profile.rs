@@ -440,6 +440,39 @@ impl Picture {
     pub fn extension(&self) -> &'static str {
         media::extension_of(&self.bytes)
     }
+
+    /// The picture as its document, `saved` where it was: **the one home of
+    /// what [`Source`] says of it**, the full size and the size it declared.
+    pub fn document(&self, saved: Option<doc::media::SavedPicture>) -> doc::media::Picture {
+        let (width, height) = match &self.source {
+            Source::FullSize { size: Some((w, h)) } => (Some(*w), Some(*h)),
+            _ => (None, None),
+        };
+        doc::media::Picture {
+            username: self.username.clone(),
+            full_size: matches!(self.source, Source::FullSize { .. }),
+            width,
+            height,
+            bytes: self.bytes.len(),
+            saved,
+        }
+    }
+}
+
+/// What a read of a profile picture answers: the picture, for a front that
+/// shows it or writes it where it was told, and where the read saved it
+/// when it was given a directory.
+#[derive(Debug)]
+pub struct Pictured {
+    pub picture: Picture,
+    pub saved: Option<doc::media::SavedPicture>,
+}
+
+impl Document for Pictured {
+    const NAME: &'static str = "picture";
+    fn to_json(&self) -> serde_json::Value {
+        self.picture.document(self.saved.clone()).to_json()
+    }
 }
 
 /// Reports the size rather than the contents: a derived one would spell out a
@@ -671,10 +704,33 @@ pub fn samples() -> Vec<doc::Sample> {
         profile: populated(),
         requests: 4,
     };
+    let pictured: Pictured = populated_picture();
     vec![
         (Profile::NAME, populated().to_json()),
         ("profile_read", read.to_json()),
+        ("picture", pictured.to_json()),
     ]
+}
+
+/// A full-size picture that declared its size, saved into a directory:
+/// snob-core's sample as the engine holds it.
+#[cfg(any(test, feature = "samples"))]
+pub fn populated_picture() -> Pictured {
+    Pictured {
+        picture: Picture {
+            username: "someone".into(),
+            url: "https://cdn.example/picture.jpg".into(),
+            bytes: vec![0; 123_456],
+            source: Source::FullSize {
+                size: Some((1080, 1080)),
+            },
+        },
+        saved: Some(doc::media::SavedPicture {
+            directory: Some("/home/me/pictures".into()),
+            file: "someone-0123456789ab.jpg".into(),
+            already: false,
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -686,6 +742,23 @@ mod tests {
     #[test]
     fn a_populated_profile_serializes_to_the_contract_shape() {
         insta::assert_snapshot!(serde_json::to_string_pretty(&populated().to_json()).unwrap());
+    }
+
+    /// A picture a front is handed prints the picture's document,
+    /// snob-core's own sample, and neither its address nor its bytes; a
+    /// smaller one says so and declares no size.
+    #[test]
+    fn a_fetched_picture_serializes_to_the_contract_shape() {
+        let pictured = populated_picture();
+        assert_eq!(pictured.to_json(), doc::media::picture().to_json());
+        insta::assert_snapshot!(serde_json::to_string_pretty(&pictured.to_json()).unwrap());
+        let smaller = Picture {
+            source: Source::Smaller { why: None },
+            ..pictured.picture
+        };
+        let told = smaller.document(None);
+        assert!(!told.full_size);
+        assert_eq!((told.width, told.height, told.saved), (None, None, None));
     }
 
     /// The engine's sample is the document's own, field for field, so the
@@ -724,6 +797,6 @@ mod tests {
             requests: 9,
         };
         assert_eq!(read.to_json(), read.profile.to_json());
-        assert_eq!(samples().len(), 2);
+        assert_eq!(samples().len(), 3);
     }
 }

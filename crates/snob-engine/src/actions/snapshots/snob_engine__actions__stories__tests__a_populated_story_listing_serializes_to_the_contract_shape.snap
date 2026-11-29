@@ -1,6 +1,6 @@
 ---
-source: crates/snob-cli/src/commands/stories.rs
-expression: "as_json(&stories, Format::Json).unwrap()"
+source: crates/snob-engine/src/actions/stories.rs
+expression: "serde_json::to_string_pretty(&listed.to_json()).unwrap()"
 ---
 {
   "stories": [
