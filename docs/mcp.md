@@ -270,8 +270,8 @@ runs nothing, takes no permit and is not counted.
 | Connections | 32, counted against those that have shown the key |
 | First request; headers and idle | 2 s; 10 s, 16 KiB buffer |
 
-- `snob mcp config <client> --remote <url>` prints the address and how to send
-  the key from `SNOB_MCP_TOKEN`, never a command or the key.
+- `snob mcp config <client> --remote <url>` (any client but `agy`) prints the
+  address and how to send the key from `SNOB_MCP_TOKEN`, never a command or the key.
 - Ctrl+C stops every child and **waits for their answers to be written**
   before exiting 130.
 

@@ -435,7 +435,7 @@ export const SCRIPTS = {
 export const AGENTS = {
   title: 'The same client,',
   accent: 'for your AI agent.',
-  lead: 'snob mcp serves the same commands to an AI agent: Claude Code, Claude Desktop, Codex, Cursor or VS Code. Each call runs one snob command, under the same request budget and cooldown as your terminal.',
+  lead: 'snob mcp serves the same commands to an AI agent: Claude Code, Claude Desktop, Codex, Cursor, VS Code or Antigravity. Each call runs one snob command, under the same request budget and cooldown as your terminal.',
   points: [
     { term: 'snob_status · snob_list · snob_profile', means: 'the status, the lists and how they cross, and profiles: reads only, unless you start it with --allow-writes' },
     { term: 'your yes', means: "walking another account's lists, and every follow, unfollow or like, waits for it, asked in the client or put to you in the chat" },
@@ -455,7 +455,7 @@ export const AGENTS = {
       { output: '    }' },
       { output: '  }' },
       { output: '}' },
-      { output: [{ text: 'also claude-desktop, codex, cursor and vscode', tone: 'dim' }] },
+      { output: [{ text: 'also agy, claude-desktop, codex, cursor and vscode', tone: 'dim' }] },
     ] as Sample,
   },
 } as const;

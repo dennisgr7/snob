@@ -6204,6 +6204,10 @@ async fn every_revision_with_a_handshake_opens_and_any_other_is_offered_the_newe
                 .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == "snob_status")),
             "{asked}: {tools}"
         );
+        // Tools are all the server offers: a list of anything else is a
+        // method it does not have, not an empty list.
+        let prompts = client.ask("prompts/list", serde_json::json!({})).await;
+        assert_eq!(prompts["error"]["code"], -32601, "{asked}: {prompts}");
         let status = client.call("snob_status", serde_json::json!({})).await;
         assert_eq!(status["isError"], false, "{asked}: {status}");
         let text: serde_json::Value =

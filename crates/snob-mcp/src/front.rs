@@ -649,9 +649,10 @@ where
             _ = heartbeat.tick(), if !peer_closed => {
                 if let Some(tok) = &token {
                     let secs = started.elapsed().as_secs();
-                    let mut param = ProgressNotificationParam::new(tok.clone(), last_progress.beat())
+                    let sent = last_progress.beat();
+                    let mut param = ProgressNotificationParam::new(tok.clone(), sent)
                         .with_message(format!("still running after {secs} s"));
-                    if let Some(total) = last_total {
+                    if let Some(total) = total_beside(last_total, sent) {
                         param = param.with_total(total);
                     }
                     if peer.notify_progress(param).await.is_err() {
@@ -682,9 +683,9 @@ async fn emit_progress(
     let Some(tok) = token else {
         return Ok(());
     };
-    let mut param =
-        ProgressNotificationParam::new(tok.clone(), last_progress.next(update.progress));
-    if let Some(total) = *last_total {
+    let sent = last_progress.next(update.progress);
+    let mut param = ProgressNotificationParam::new(tok.clone(), sent);
+    if let Some(total) = total_beside(*last_total, sent) {
         param = param.with_total(total);
     }
     if let Some(msg) = update.message {
@@ -695,7 +696,7 @@ async fn emit_progress(
 
 /// The progress values one call sends, **each above the one before**, as
 /// every revision has it ("The `progress` value MUST increase with each
-/// notification"): the engine's own go back to nought when a second list
+/// notification"): the engine's own go back to zero when a second list
 /// starts, a wait counts its steps from one, and a heartbeat has nothing new
 /// to say but that the call is alive.
 #[derive(Debug, Default)]
@@ -708,18 +709,27 @@ impl Rising {
     pub(crate) fn next(&mut self, value: f64) -> f64 {
         let next = match self.last {
             Some(last) if value.is_nan() || value <= last => step_past(last),
-            _ => value,
+            Some(_) => value,
+            None if value.is_finite() && value >= 0.0 => value,
+            None => 0.0,
         };
         self.last = Some(next);
         next
     }
 
-    /// What a heartbeat sends: a step past the last value, nought before any.
+    /// What a heartbeat sends: a step past the last value, zero before any.
     pub(crate) fn beat(&mut self) -> f64 {
         let next = self.last.map_or(0.0, step_past);
         self.last = Some(next);
         next
     }
+}
+
+/// The total sent beside `sent`: none once the value has passed it (a second
+/// list's count stepped past the first's end), where a total would read as
+/// more than all of it.
+fn total_beside(total: Option<f64>, sent: f64) -> Option<f64> {
+    total.filter(|total| *total >= sent)
 }
 
 /// The next thousandth above `last`, so a count stepped past reads as that
@@ -882,11 +892,26 @@ mod tests {
     }
 
     #[test]
+    fn a_total_the_value_has_passed_is_left_out() {
+        assert_eq!(total_beside(Some(48.0), 12.0), Some(48.0));
+        assert_eq!(total_beside(Some(48.0), 48.0), Some(48.0));
+        assert_eq!(total_beside(Some(30.0), 48.001), None);
+        assert_eq!(total_beside(None, 1.0), None);
+    }
+
+    #[test]
+    fn the_first_progress_value_is_a_count_too() {
+        assert_eq!(Rising::default().next(f64::NAN), 0.0);
+        assert_eq!(Rising::default().next(-3.0), 0.0);
+        assert_eq!(Rising::default().next(7.0), 7.0);
+    }
+
+    #[test]
     fn every_progress_value_sent_is_above_the_one_before() {
         let mut sent = Rising::default();
-        assert_eq!(sent.beat(), 0.0, "a heartbeat before anything says nought");
+        assert_eq!(sent.beat(), 0.0, "a heartbeat before anything says zero");
         // A walk of two lists, with a wait and heartbeats between: the
-        // engine's values go back to nought and count steps from one.
+        // engine's values go back to zero and count steps from one.
         let said = [
             sent.next(0.0),
             sent.next(24.0),

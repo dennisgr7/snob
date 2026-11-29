@@ -1,6 +1,6 @@
 //! A document's shape as JSON Schema (2020-12), for a client to read beside
 //! the tool that answers with it (MCP's `outputSchema`). **Written beside its
-//! document and held to its samples** ([`accepts`]): a key a sample has and
+//! document and held to its samples** (`accepts`): a key a sample has and
 //! the schema does not, or one the schema requires and a sample lacks, fails
 //! the document's test.
 
