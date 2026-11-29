@@ -25,7 +25,18 @@ pub mod storage;
 pub mod whoami;
 pub mod writes;
 
+use serde::Serialize;
+
+use crate::Pk;
 use crate::watch::RunOutcome;
+
+/// The account a document was made as: the viewer, by its pk and the
+/// username it is known by here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ViewerRef {
+    pub pk: Pk,
+    pub username: Option<String>,
+}
 
 /// A value a use case answers with, and how it reaches each front.
 pub trait Document: std::fmt::Debug + Send + 'static {

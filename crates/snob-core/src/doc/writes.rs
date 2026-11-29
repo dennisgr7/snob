@@ -5,6 +5,7 @@
 
 use serde::Serialize;
 
+pub use super::ViewerRef;
 use super::{Document, json};
 use crate::watch::RunOutcome;
 use crate::{Epoch, Pk};
@@ -88,13 +89,6 @@ impl FollowOutcome {
             },
         })
     }
-}
-
-/// The account a document is about, as the viewer acts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ViewerRef {
-    pub pk: Pk,
-    pub username: Option<String>,
 }
 
 /// The account a follow or an unfollow was made to.

@@ -6,8 +6,7 @@
 
 use serde::Serialize;
 
-use super::writes::ViewerRef;
-use super::{Document, json};
+use super::{Document, ViewerRef, json};
 use crate::session::SessionOrigin;
 use crate::watch::RunOutcome;
 use crate::{Epoch, Pk};
