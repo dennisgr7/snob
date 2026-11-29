@@ -796,7 +796,7 @@ impl Headless {
                 ));
                 told = true;
             }
-            if crate::platform::system::interrupt::install()
+            if crate::platform::system::interrupt::root()
                 .sleep_or_cancel(PROFILE_RETRY)
                 .await
             {

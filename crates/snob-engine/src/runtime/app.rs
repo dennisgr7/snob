@@ -279,9 +279,11 @@ impl App {
             notices,
             cancel,
         } = front();
-        // Armed before the pacer opens the store and the budget, so a Ctrl+C
-        // during those opens stops the run in order rather than killing it.
-        let process = interrupt::install();
+        // Taken before the pacer opens the store and the budget, so a stop
+        // during those opens ends the run in order rather than killing it.
+        // Under a host's root, a run's own: stopping it leaves the next run
+        // alive.
+        let cancel = cancel.unwrap_or_else(interrupt::run_stop);
 
         let pacer = pacer(
             paths,
@@ -295,7 +297,7 @@ impl App {
                     progress.waiting(Wait::Budget, waited);
                 })
             },
-            cancel.unwrap_or(process),
+            cancel,
         )?;
 
         Ok(Some(Self {

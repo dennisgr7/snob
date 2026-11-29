@@ -135,7 +135,7 @@ pub async fn run_viewers(
     observer: &mut dyn RunObserver,
 ) -> RunSummary {
     started(paths, timing.began_at);
-    let cancel = crate::platform::system::interrupt::install();
+    let cancel = crate::platform::system::interrupt::root();
     run_groups(
         paths,
         watched,

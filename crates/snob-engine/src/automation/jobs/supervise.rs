@@ -145,7 +145,7 @@ pub async fn run(
     state.child_pid = Some(child.id());
     write(&dir, "state.json", &state)?;
 
-    let token = crate::platform::system::interrupt::install();
+    let token = crate::platform::system::interrupt::root();
     // Held, never written: dropping it is the request to stop.
     let mut stdin = child.stdin.take();
     let mut asked: Option<Instant> = None;

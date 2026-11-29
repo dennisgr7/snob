@@ -7,8 +7,16 @@ use snob_ig::pace::CancelToken;
 
 use crate::platform::system::sync::lock;
 
-/// The process's cancellation token. See [`install`].
-static TOKEN: OnceLock<CancelToken> = OnceLock::new();
+/// The process's root stop: the host's ([`adopt`]), or the handler's
+/// ([`install`]), whichever came first.
+static TOKEN: OnceLock<Root> = OnceLock::new();
+
+/// The root stop, and whether a host handed it in ([`adopt`]) rather than the
+/// handler made it ([`install`]).
+struct Root {
+    stop: CancelToken,
+    adopted: bool,
+}
 
 /// Set when the system, rather than a person, asked the process to stop.
 static BY_THE_SYSTEM: AtomicBool = AtomicBool::new(false);
@@ -139,10 +147,47 @@ fn wait_for_the_end_of_stdin() {
     }
 }
 
-/// Whether this run was canceled: a Ctrl+C the handler heard, a stop the
-/// system asked for, or a stop key in the interactive browser.
+/// Makes `stop`, a host's, the process's root stop, **installing no
+/// handler**: what [`root`] hands out from now on. Set once, by the engine's
+/// open; `Err` hands `stop` back when a root was already there (the host's
+/// own [`install`] first, as the command line does), which stays.
+pub fn adopt(stop: CancelToken) -> Result<(), CancelToken> {
+    TOKEN
+        .set(Root {
+            stop,
+            adopted: true,
+        })
+        .map_err(|root| root.stop)
+}
+
+/// The process's root stop, for what the engine runs outside any call: the
+/// one an opened engine [`adopt`]ed, else, **in a process that opened no
+/// engine** (the command line's hidden workers), the handler's ([`install`]).
+pub fn root() -> CancelToken {
+    match TOKEN.get() {
+        Some(root) => root.stop.clone(),
+        None => install(),
+    }
+}
+
+/// The stop of a run whose front named none: **a child of a host's root**
+/// ([`adopt`]), so stopping one run leaves the root and the next run alive;
+/// under the handler's own root ([`install`]: the command line, one run a
+/// process), that root, so a stop key in the interactive browser stops the
+/// process as Ctrl+C does.
+pub fn run_stop() -> CancelToken {
+    let root = root();
+    match TOKEN.get() {
+        Some(Root { adopted: true, .. }) => root.child(),
+        _ => root,
+    }
+}
+
+/// Whether the root stop was canceled: a Ctrl+C the handler heard, a stop
+/// the system asked for, a stop key under the handler's root, or the host's.
+/// A run's own child of a host's root is not this.
 pub fn interrupted() -> bool {
-    TOKEN.get().is_some_and(CancelToken::is_canceled)
+    TOKEN.get().is_some_and(|root| root.stop.is_canceled())
 }
 
 /// Whether the system asked the process to stop: a service manager, the
@@ -169,7 +214,10 @@ enum Asked {
 ///
 /// **The system's requests to stop take the same road as Ctrl+C.**
 ///
-/// **Installed once per process, not once per call.**
+/// **Installed once per process, not once per call**, and only by a host
+/// that owns its signals: the engine calls it only through [`root`], in a
+/// process that opened no engine. After [`adopt`] it installs nothing and
+/// hands back the adopted root.
 pub fn install() -> CancelToken {
     TOKEN
         .get_or_init(|| {
@@ -204,8 +252,12 @@ pub fn install() -> CancelToken {
                 }
             });
 
-            token
+            Root {
+                stop: token,
+                adopted: false,
+            }
         })
+        .stop
         .clone()
 }
 

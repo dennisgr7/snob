@@ -356,7 +356,7 @@ async fn run_program(
         .await;
         fold(&mut summary, found, observer);
         if let Some(delivery) = delivery.as_ref() {
-            let cancel = crate::platform::system::interrupt::install();
+            let cancel = crate::platform::system::interrupt::root();
             drain_all(paths, &cancel, delivery, false).await;
         }
     }
@@ -411,7 +411,7 @@ async fn read_others(
             viewers.push(viewer);
         }
     }
-    let cancel = crate::platform::system::interrupt::install();
+    let cancel = crate::platform::system::interrupt::root();
     for viewer in viewers {
         if cancel.is_canceled() {
             break;

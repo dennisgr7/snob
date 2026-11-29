@@ -53,7 +53,7 @@ pub fn client(user_agent: &str, url: &url::Url) -> Result<CdnClient> {
     let cdn = CdnClient::new(
         user_agent,
         snob_ig::client::site(),
-        crate::platform::system::interrupt::install(),
+        crate::platform::system::interrupt::root(),
     )?;
     cdn.check_downloadable(url)?;
     Ok(cdn)

@@ -93,9 +93,11 @@ pub struct Front {
     pub ask: Arc<dyn Ask>,
     /// Where notices for the person go during this run.
     pub notices: Arc<dyn Notices>,
-    /// What stops this run and no other: a child of the process's token
-    /// (`interrupt::install().child()`), for a program that outlives its
-    /// runs. `None` is the process's own, which a command line wants.
+    /// What stops this run and no other. `None` is `interrupt::run_stop()`:
+    /// a child of the host's root stop, given to the engine's open, so
+    /// stopping it leaves the root and the next run alive; or, under the
+    /// Ctrl+C handler's root (the command line, one run a process), that
+    /// root itself.
     pub cancel: Option<CancelToken>,
 }
 
