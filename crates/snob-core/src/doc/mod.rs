@@ -19,6 +19,7 @@ pub mod profile;
 pub mod purge;
 pub mod saved;
 pub mod scan;
+pub mod schema;
 pub mod sign_out;
 pub mod status;
 pub mod storage;

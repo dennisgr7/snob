@@ -345,6 +345,9 @@ pub struct McpClient {
     pub answer: Option<Value>,
     /// The `_meta` every request carries on the stateless revision.
     meta: Option<Value>,
+    /// What `tools/list` says each tool answers (`outputSchema`), read at
+    /// the first call.
+    shapes: Option<std::collections::HashMap<String, Value>>,
 }
 
 impl McpClient {
@@ -414,6 +417,7 @@ impl McpClient {
             next: 0,
             answer: None,
             meta: None,
+            shapes: None,
         }
     }
 
@@ -470,7 +474,8 @@ impl McpClient {
             .expect("an answer within a minute")
     }
 
-    /// One tool called, and its `result`.
+    /// One tool called, and its `result`, **which is held to the shape the
+    /// tool declares** (`outputSchema`), whatever the test asks of it.
     pub async fn call(&mut self, tool: &str, arguments: Value) -> Value {
         let answer = self
             .ask(
@@ -478,7 +483,32 @@ impl McpClient {
                 serde_json::json!({ "name": tool, "arguments": arguments }),
             )
             .await;
-        answer["result"].clone()
+        let result = answer["result"].clone();
+        if let Some(body) = result.get("structuredContent")
+            && let Some(shape) = self.shape_of(tool).await
+            && let Err(why) = snob_core::doc::schema::accepts(&shape, body)
+        {
+            panic!("{tool} answered outside the shape it declares: {why}\n{body}");
+        }
+        result
+    }
+
+    /// The `outputSchema` `tool` is listed with, if any.
+    async fn shape_of(&mut self, tool: &str) -> Option<Value> {
+        if self.shapes.is_none() {
+            let listed = self.ask("tools/list", serde_json::json!({})).await;
+            let shapes = listed["result"]["tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|listed| {
+                    let shape = listed.get("outputSchema")?.clone();
+                    Some((listed["name"].as_str()?.to_string(), shape))
+                })
+                .collect();
+            self.shapes = Some(shapes);
+        }
+        self.shapes.as_ref()?.get(tool).cloned()
     }
 }
 

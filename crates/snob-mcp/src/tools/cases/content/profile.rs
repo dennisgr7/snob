@@ -8,10 +8,13 @@ use serde_json::{Map, Value};
 use snob_engine::actions::profile::MutualPolicy;
 use snob_engine::api;
 
-use crate::answer::document::Shape;
+use crate::answer::document::{self, Shape};
 use crate::tools::case;
-use crate::tools::cases::Found;
+use crate::tools::cases::{Found, Listed};
 use crate::tools::{Offer, Unplannable, account, no_more};
+
+/// It answers with the profile document.
+pub const LISTED: Listed = Listed::answering(document::schema::<snob_core::doc::profile::Profile>);
 
 /// The call as its use case, when it is this file's tool and has moved onto
 /// one; `None` leaves it to the tool's legacy arm.

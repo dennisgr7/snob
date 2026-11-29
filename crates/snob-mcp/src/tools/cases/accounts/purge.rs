@@ -2,8 +2,11 @@
 
 use serde_json::{Map, Value};
 
-use crate::tools::cases::Found;
+use crate::tools::cases::{Found, Listed};
 use crate::tools::{Offer, Unplannable};
+
+/// A person is asked every time; its answer's shape comes with its use case.
+pub const LISTED: Listed = Listed::NOTHING.needing_a_person();
 
 /// The call as its use case, when it is this file's tool and has moved onto
 /// one; `None` leaves it to the tool's legacy arm.

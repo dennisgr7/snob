@@ -46,7 +46,7 @@ use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, ContentBlock,
     CreateTaskResult, ElicitRequest, ElicitRequestParams, ElicitationAction, ElicitationCapability,
     ElicitationSchema, ErrorCode, GetTaskParams, GetTaskResult, Implementation, InputRequest,
-    InputRequiredResult, JsonObject, ListToolsResult, PaginatedRequestParams,
+    InputRequiredResult, JsonObject, ListToolsResult, MetaObject, PaginatedRequestParams,
     ProgressNotificationParam, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
     ToolAnnotations, UpdateTaskParams,
 };
@@ -517,26 +517,7 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let tools = tools::specs(self.offer())
-            .into_iter()
-            .map(|spec| {
-                let schema = match spec.input {
-                    Value::Object(schema) => schema,
-                    _ => JsonObject::new(),
-                };
-                Tool::new(spec.name, spec.description, Arc::new(schema))
-                    .with_title(spec.title)
-                    .with_annotations(
-                        ToolAnnotations::with_title(spec.title)
-                            .read_only(spec.read_only)
-                            .destructive(spec.destructive)
-                            .idempotent(spec.idempotent)
-                            // Instagram is the open world, for the tools
-                            // that may reach it.
-                            .open_world(spec.open_world),
-                    )
-            })
-            .collect();
+        let tools = tools::specs(self.offer()).into_iter().map(listed).collect();
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -1088,6 +1069,42 @@ impl Server {
             }
         }
     }
+}
+
+/// The key of a tool's `_meta` that has Claude Code ask the person before
+/// every call of it, whatever their allow rules and mode
+/// (code.claude.com/docs/en/mcp, "Require approval for a specific tool",
+/// read 2026-11-29).
+const NEEDS_A_PERSON: &str = "anthropic/requiresUserInteraction";
+
+/// A tool as `tools/list` tells it: its spec, and what the file of its use
+/// case adds (`tools::cases::listed`).
+fn listed(spec: tools::Spec) -> Tool {
+    let schema = match spec.input {
+        Value::Object(schema) => schema,
+        _ => JsonObject::new(),
+    };
+    let more = tools::cases::listed(spec.name);
+    let mut tool = Tool::new(spec.name, spec.description, Arc::new(schema))
+        .with_title(spec.title)
+        .with_annotations(
+            ToolAnnotations::with_title(spec.title)
+                .read_only(spec.read_only)
+                .destructive(spec.destructive)
+                .idempotent(spec.idempotent)
+                // Instagram is the open world, for the tools that may reach
+                // it.
+                .open_world(spec.open_world),
+        );
+    if let Some(Value::Object(output)) = more.output.map(|output| output()) {
+        tool = tool.with_raw_output_schema(Arc::new(output));
+    }
+    if more.needs_a_person {
+        let mut meta = JsonObject::new();
+        meta.insert(NEEDS_A_PERSON.into(), Value::Bool(true));
+        tool = tool.with_meta(MetaObject(meta));
+    }
+    tool
 }
 
 /// A call's answer as its result: the body as structured content and as
@@ -1794,6 +1811,153 @@ mod tests {
         let again = in_the_chat("snob_unfollow", question, &ticket, Some(NOT_FOR_THIS_CALL));
         let body = again.structured_content.unwrap();
         assert_eq!(body["previous"], NOT_FOR_THIS_CALL);
+    }
+
+    /// Every tool a server may offer, as `tools/list` tells it.
+    fn every_tool() -> Vec<Value> {
+        let everything = tools::Offer {
+            writes: true,
+            writes_a_day: 10,
+            downloads: Some("/srv/snob downloads"),
+            accounts: true,
+            pinned: None,
+        };
+        tools::specs(everything)
+            .into_iter()
+            .map(|spec| serde_json::to_value(listed(spec)).unwrap())
+            .collect()
+    }
+
+    /// The writes, a sign-out and a purge, each of which already asks a
+    /// yes, and nothing else: Claude Code asks the person before each call
+    /// of them, whatever their allow rules.
+    #[test]
+    fn what_changes_something_on_a_yes_asks_a_person_every_time() {
+        let marked: Vec<String> = every_tool()
+            .into_iter()
+            .filter(|tool| tool.get("_meta").is_some())
+            .map(|tool| {
+                assert_eq!(tool["_meta"], json!({ NEEDS_A_PERSON: true }), "{tool}");
+                tool["name"].as_str().unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                "snob_follow",
+                "snob_unfollow",
+                "snob_like",
+                "snob_unlike",
+                "snob_logout",
+                "snob_logout_all",
+                "snob_purge",
+            ]
+        );
+    }
+
+    /// What a tool answers with as an agent is handed it: the result's
+    /// structured content, which goes through `saying` as every answer does.
+    fn handed(told: answer::Answer) -> Value {
+        saying(told, None).structured_content.unwrap()
+    }
+
+    /// The tools on a use case declare the shape of their answers, and each
+    /// answer they can give fits it: their documents, populated and as they
+    /// end otherwise, a failure, a refusal, warnings beside a document and
+    /// the question asked in the chat.
+    #[test]
+    fn a_tool_on_a_use_case_declares_the_shape_of_every_answer_it_gives() {
+        use answer::document::{Addresses, Shape, document};
+        use snob_core::doc::schema::accepts;
+        use snob_core::doc::{profile, whoami, writes};
+
+        let declared: std::collections::BTreeMap<String, Value> = every_tool()
+            .into_iter()
+            .filter_map(|tool| {
+                let schema = tool.get("outputSchema")?.clone();
+                Some((tool["name"].as_str()?.to_string(), schema))
+            })
+            .collect();
+        assert_eq!(
+            declared.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "snob_follow",
+                "snob_like",
+                "snob_profile",
+                "snob_unfollow",
+                "snob_unlike",
+                "snob_whoami",
+            ]
+        );
+        for schema in declared.values() {
+            assert_eq!(schema["type"], "object", "the protocol's root: {schema}");
+        }
+
+        fn whole<D: snob_core::doc::Document>(doc: &D) -> Value {
+            handed(document(doc, &Shape::Whole, Addresses::OwnLinkOnly))
+        }
+        let checked = |doc| whoami::Checked {
+            doc,
+            held: None,
+            said: None,
+        };
+        let answers: Vec<(&str, Value)> = vec![
+            ("snob_whoami", whole(&checked(whoami::alive()))),
+            ("snob_whoami", whole(&checked(whoami::no_session()))),
+            ("snob_whoami", whole(&whoami::in_a_cooldown())),
+            ("snob_profile", whole(&profile::populated())),
+            (
+                "snob_profile",
+                handed(answer::with_warnings(
+                    document(&profile::kept_back(), &Shape::Whole, Addresses::OwnLinkOnly),
+                    &["the stories could not be read".to_string()],
+                )),
+            ),
+            ("snob_follow", whole(&writes::ran())),
+            ("snob_unfollow", whole(&writes::already())),
+            ("snob_follow", whole(&writes::as_stored())),
+            (
+                "snob_unfollow",
+                whole(&writes::Followed {
+                    outcome: writes::FollowOutcome::Declined,
+                    changed: false,
+                    ..writes::already()
+                }),
+            ),
+            ("snob_like", whole(&writes::liked())),
+            (
+                "snob_unlike",
+                whole(&writes::Liked {
+                    outcome: writes::LikeOutcome::Declined,
+                    changed: false,
+                    ..writes::liked()
+                }),
+            ),
+        ];
+        for (tool, body) in &answers {
+            assert_eq!(accepts(&declared[*tool], body), Ok(()), "{tool}: {body}");
+        }
+        // Not taken: an answer of another tool's shape.
+        assert!(accepts(&declared["snob_like"], &answers[3].1).is_err());
+
+        let failed = handed(answer::from_error(
+            &crate::exit::ExitError::new(ExitCode::NoSession, "no session").into(),
+            &[],
+            None,
+        ));
+        let refused = refusal("busy", "another call is running").structured_content;
+        let sealer = seal::Sealer::new().unwrap();
+        let ticket = sealer
+            .issue(seal::Kind::Chat, "follow a", ANSWER_WITHIN)
+            .unwrap();
+        let asked =
+            in_the_chat("snob_follow", "Follow @a on Instagram?", &ticket, None).structured_content;
+        for schema in declared.values() {
+            for body in [Some(failed.clone()), refused.clone(), asked.clone()] {
+                let body = body.unwrap();
+                assert_eq!(accepts(schema, &body), Ok(()), "{body}");
+            }
+        }
     }
 
     #[test]

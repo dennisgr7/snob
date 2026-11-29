@@ -6,6 +6,9 @@
 use serde::Serialize;
 
 pub use super::ViewerRef;
+use super::schema::{
+    self, Described, boolean, integer, nullable, object, object_with, string, tokens,
+};
 use super::{Document, json};
 use crate::watch::RunOutcome;
 use crate::{Epoch, Pk};
@@ -247,6 +250,121 @@ impl Document for Liked {
     }
 }
 
+impl Described for Followed {
+    fn schema() -> serde_json::Value {
+        // Every field and variant named: one added does not compile until
+        // it is declared below.
+        let _: fn(&Followed) = |Followed {
+                                    action: _,
+                                    target:
+                                        Target {
+                                            pk: _,
+                                            username: _,
+                                            is_private: _,
+                                        },
+                                    outcome: _,
+                                    changed: _,
+                                    following: _,
+                                    requested: _,
+                                    viewer: _,
+                                    would: _,
+                                    as_stored: _,
+                                    message: _,
+                                }| {};
+        use FollowOutcome as F;
+        let _: fn(F) = |outcome| match outcome {
+            F::AlreadyFollowing
+            | F::AlreadyRequested
+            | F::NotFollowing
+            | F::Declined
+            | F::Followed
+            | F::Requested
+            | F::Unfollowed
+            | F::Unchanged => {}
+        };
+        let _: fn(FollowVerb) = |verb| match verb {
+            FollowVerb::Follow | FollowVerb::Unfollow => {}
+        };
+        object_with(
+            &[
+                (
+                    "action",
+                    tokens(&[FollowVerb::Follow, FollowVerb::Unfollow]),
+                ),
+                (
+                    "target",
+                    object(&[
+                        ("pk", integer()),
+                        ("username", string()),
+                        ("is_private", nullable(boolean())),
+                    ]),
+                ),
+                (
+                    "outcome",
+                    tokens(&[
+                        F::AlreadyFollowing,
+                        F::AlreadyRequested,
+                        F::NotFollowing,
+                        F::Declined,
+                        F::Followed,
+                        F::Requested,
+                        F::Unfollowed,
+                        F::Unchanged,
+                    ]),
+                ),
+                ("changed", boolean()),
+                ("following", nullable(boolean())),
+                ("requested", nullable(boolean())),
+                ("viewer", schema::viewer()),
+            ],
+            &[
+                ("would", tokens(&["nothing"])),
+                ("as_stored", integer()),
+                ("message", string()),
+            ],
+        )
+    }
+}
+
+impl Described for Liked {
+    fn schema() -> serde_json::Value {
+        // As for `Followed`.
+        let _: fn(&Liked) = |Liked {
+                                 action: _,
+                                 reel: Reel { code: _, pk: _ },
+                                 outcome: _,
+                                 changed: _,
+                                 liked: _,
+                                 viewer: _,
+                             }| {};
+        use LikeOutcome as L;
+        let _: fn(L) = |outcome| match outcome {
+            L::AlreadyLiked | L::NotLiked | L::Declined | L::Liked | L::Unliked | L::Unchanged => {}
+        };
+        let _: fn(LikeVerb) = |verb| match verb {
+            LikeVerb::Like | LikeVerb::Unlike => {}
+        };
+        object(&[
+            ("action", tokens(&[LikeVerb::Like, LikeVerb::Unlike])),
+            ("reel", object(&[("code", string()), ("pk", string())])),
+            (
+                "outcome",
+                tokens(&[
+                    L::AlreadyLiked,
+                    L::NotLiked,
+                    L::Declined,
+                    L::Liked,
+                    L::Unliked,
+                    L::Unchanged,
+                ]),
+            ),
+            ("changed", boolean()),
+            ("liked", nullable(boolean())),
+            ("viewer", schema::viewer()),
+        ])
+    }
+}
+
 #[cfg(any(test, feature = "samples"))]
 fn viewer() -> ViewerRef {
     ViewerRef {
@@ -363,6 +481,22 @@ mod tests {
             insta::assert_snapshot!(
                 name,
                 serde_json::to_string_pretty(&followed.to_json()).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn their_schemas_take_every_sample() {
+        for (name, sample) in samples() {
+            let schema = if name == Liked::NAME {
+                Liked::schema()
+            } else {
+                Followed::schema()
+            };
+            assert_eq!(
+                schema::accepts(&schema, &sample),
+                Ok(()),
+                "{name}: {sample}"
             );
         }
     }

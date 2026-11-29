@@ -5,10 +5,14 @@ use snob_core::doc::writes::LikeVerb;
 use snob_engine::actions::writes::like::reel_code;
 use snob_engine::api;
 
-use crate::answer::document::Shape;
+use crate::answer::document::{self, Shape};
 use crate::tools::case;
-use crate::tools::cases::Found;
+use crate::tools::cases::{Found, Listed};
 use crate::tools::{Offer, Unplannable, no_more};
+
+/// It answers with the like document, and a person is asked every time.
+pub const LISTED: Listed =
+    Listed::answering(document::schema::<snob_core::doc::writes::Liked>).needing_a_person();
 
 /// The call as its use case, when it is this file's tool and has moved onto
 /// one; `None` leaves it to the tool's legacy arm.

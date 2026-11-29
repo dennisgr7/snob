@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 
+use super::schema::{self, Described, boolean, integer, nullable, object, string, tokens};
 use super::{Document, ViewerRef, json};
 use crate::session::SessionOrigin;
 use crate::watch::RunOutcome;
@@ -75,6 +76,69 @@ impl Document for Whoami {
 
     fn to_json(&self) -> serde_json::Value {
         json(self)
+    }
+}
+
+impl Described for Whoami {
+    fn schema() -> serde_json::Value {
+        // Every field and variant named: one added does not compile until
+        // it is declared below.
+        let _: fn(&Whoami) = |Whoami {
+                                  pk: _,
+                                  username: _,
+                                  origin: _,
+                                  storage: _,
+                                  storage_path: _,
+                                  created_at: _,
+                                  validated_at: _,
+                                  alive: _,
+                                  not_checked: _,
+                                  cooldown_until: _,
+                                  error: _,
+                                  viewer: _,
+                              }| {};
+        let _: fn(SessionOrigin) = |origin| match origin {
+            SessionOrigin::Browser | SessionOrigin::Paste => {}
+        };
+        let _: fn(NotChecked) = |why| match why {
+            NotChecked::NoSession
+            | NotChecked::SignedOut
+            | NotChecked::Offline
+            | NotChecked::Cooldown => {}
+        };
+        let moment = || nullable(integer());
+        object(&[
+            ("pk", nullable(integer())),
+            ("username", nullable(string())),
+            (
+                "origin",
+                nullable(tokens(&[SessionOrigin::Browser, SessionOrigin::Paste])),
+            ),
+            ("storage", string()),
+            ("storage_path", nullable(string())),
+            ("created_at", moment()),
+            ("validated_at", moment()),
+            ("alive", nullable(boolean())),
+            (
+                "not_checked",
+                nullable(tokens(&[
+                    NotChecked::NoSession,
+                    NotChecked::SignedOut,
+                    NotChecked::Offline,
+                    NotChecked::Cooldown,
+                ])),
+            ),
+            ("cooldown_until", moment()),
+            (
+                "error",
+                nullable(object(&[
+                    ("code", tokens(&RunOutcome::ALL.map(RunOutcome::as_str))),
+                    ("url", nullable(string())),
+                    ("message", string()),
+                ])),
+            ),
+            ("viewer", nullable(schema::viewer())),
+        ])
     }
 }
 
@@ -199,6 +263,17 @@ mod tests {
             "whoami_no_session",
             serde_json::to_string_pretty(&no_session().to_json()).unwrap()
         );
+    }
+
+    #[test]
+    fn its_schema_takes_every_sample() {
+        for (_, sample) in samples() {
+            assert_eq!(
+                schema::accepts(&Whoami::schema(), &sample),
+                Ok(()),
+                "{sample}"
+            );
+        }
     }
 
     #[test]

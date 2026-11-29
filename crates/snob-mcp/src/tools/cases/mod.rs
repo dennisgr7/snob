@@ -21,6 +21,54 @@ use super::{Offer, Plan, ToolAction, Unplannable};
 /// What a case's file makes of the call it takes.
 pub type Found = (ToolAction, Plan);
 
+/// What `tools/list` says of a tool beside its spec, as the file of its use
+/// case declares it (`LISTED`).
+#[derive(Debug, Clone, Copy)]
+pub struct Listed {
+    /// The shape of its answers (`outputSchema`): the document it answers
+    /// with, as an agent is handed it (`answer::document::schema`).
+    pub output: Option<fn() -> Value>,
+    /// Claude Code asks the person before every call of it, whatever their
+    /// allow rules and mode (`_meta["anthropic/requiresUserInteraction"]`):
+    /// on what changes something and already needs a yes.
+    pub needs_a_person: bool,
+}
+
+impl Listed {
+    pub const NOTHING: Self = Self {
+        output: None,
+        needs_a_person: false,
+    };
+
+    pub const fn answering(output: fn() -> Value) -> Self {
+        Self {
+            output: Some(output),
+            needs_a_person: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn needing_a_person(self) -> Self {
+        Self {
+            needs_a_person: true,
+            ..self
+        }
+    }
+}
+
+/// What `tools/list` says of the tool called `name` beside its spec.
+pub fn listed(name: &str) -> Listed {
+    match name {
+        "snob_whoami" => accounts::whoami::LISTED,
+        "snob_logout" | "snob_logout_all" => accounts::sign_out::LISTED,
+        "snob_purge" => accounts::purge::LISTED,
+        "snob_profile" => content::profile::LISTED,
+        "snob_follow" | "snob_unfollow" => writes::follow::LISTED,
+        "snob_like" | "snob_unlike" => writes::like::LISTED,
+        _ => Listed::NOTHING,
+    }
+}
+
 /// The call as a use case, when one of the files takes it.
 pub fn parse(
     name: &str,

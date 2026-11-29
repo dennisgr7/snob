@@ -9,9 +9,10 @@
 //! leaves the server (`lib.rs`, `saying`), so no tool, moved onto a use case
 //! or not, hands an agent a picture's address.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use snob_core::doc::Document;
 use snob_core::doc::error::Reason;
+use snob_core::doc::schema::Described;
 use snob_engine::api::Carry;
 use snob_engine::runtime::exit::ExitError;
 
@@ -176,6 +177,125 @@ fn whole(body: Value) -> Answer {
         body,
         whole: None,
         pictures: Vec::new(),
+    }
+}
+
+/// The `outputSchema` of a tool that answers with the document `D` whole: `D`
+/// as [`told`] and [`strip`] hand it to an agent, with the `exit`, `hint` and
+/// `warnings` a call may add beside it, or one of the answers any call may get
+/// instead, a refusal or a failure (`{exit, error}`) and the question the
+/// chat route asks (`confirmation_required`). The protocol has a tool that
+/// declares one answer only what it says.
+pub fn schema<D: Described>() -> Value {
+    let mut told = D::schema();
+    if let Some(fields) = told.as_object_mut() {
+        for key in D::AGENT_DROPS {
+            leave_out(fields, key);
+        }
+        if let Some(Value::Object(properties)) = fields.get_mut("properties") {
+            properties.insert("exit".into(), json!({ "type": "string" }));
+            properties.insert("hint".into(), json!({ "type": "string" }));
+            properties.insert(
+                "warnings".into(),
+                json!({ "type": "array", "items": { "type": "string" } }),
+            );
+        }
+    }
+    json!({
+        "type": "object",
+        "anyOf": [as_handed(told), failed(), asking()],
+    })
+}
+
+/// A refusal or a failure (`answer::from_error`, `lib.rs`'s `refusal`).
+fn failed() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "exit": { "type": "string" },
+            "error": {
+                "type": "object",
+                "properties": {
+                    "code": { "type": "string" },
+                    "message": { "type": "string" },
+                    "hint": { "type": "string" },
+                },
+                "required": ["code", "message"],
+            },
+        },
+        "required": ["error"],
+    })
+}
+
+/// The question a call asks in the chat (`lib.rs`, `in_the_chat`).
+fn asking() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "status": { "const": "confirmation_required" },
+            "done": { "const": false },
+            "question": { "type": "string" },
+            "confirmation": { "type": "string" },
+            "expires_at": { "type": "string" },
+            "previous": { "type": ["string", "null"] },
+        },
+        "required": ["status", "done", "question", "confirmation"],
+    })
+}
+
+/// A document's schema as an agent's answer carries it, at every depth: no
+/// `pfp_url`; any string may be `null`, as [`strip`] and every address left
+/// out make one; and keys beside the declared ones, which a call adds.
+fn as_handed(schema: Value) -> Value {
+    let Value::Object(mut fields) = schema else {
+        return schema;
+    };
+    fields.remove("additionalProperties");
+    leave_out(&mut fields, PFP_URL);
+    let strings = match fields.get("type") {
+        Some(Value::String(kind)) => kind == "string",
+        Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "string"),
+        _ => false,
+    };
+    if strings {
+        let mut kinds = match fields.remove("type") {
+            Some(Value::Array(kinds)) => kinds,
+            Some(kind) => vec![kind],
+            None => Vec::new(),
+        };
+        if !kinds.iter().any(|kind| kind == "null") {
+            kinds.push("null".into());
+        }
+        fields.insert("type".into(), Value::Array(kinds));
+        if let Some(Value::Array(words)) = fields.get_mut("enum")
+            && !words.contains(&Value::Null)
+        {
+            words.push(Value::Null);
+        }
+    }
+    if let Some(Value::Object(properties)) = fields.get_mut("properties") {
+        for property in properties.values_mut() {
+            *property = as_handed(property.take());
+        }
+    }
+    if let Some(items) = fields.get_mut("items") {
+        *items = as_handed(items.take());
+    }
+    if let Some(Value::Array(any)) = fields.get_mut("anyOf") {
+        for one in any.iter_mut() {
+            *one = as_handed(one.take());
+        }
+    }
+    Value::Object(fields)
+}
+
+/// `key` taken out of what an object schema declares and requires.
+fn leave_out(fields: &mut serde_json::Map<String, Value>, key: &str) {
+    if let Some(Value::Object(properties)) = fields.get_mut("properties") {
+        properties.remove(key);
+    }
+    if let Some(Value::Array(required)) = fields.get_mut("required") {
+        required.retain(|name| name != key);
     }
 }
 

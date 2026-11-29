@@ -5,6 +5,7 @@
 
 use serde::Serialize;
 
+use super::schema::{Described, array, boolean, integer, nullable, object, string, user};
 use super::{Document, json};
 use crate::Epoch;
 use crate::model::User;
@@ -83,6 +84,100 @@ impl Document for Profile {
     const NAME: &'static str = "profile";
     fn to_json(&self) -> serde_json::Value {
         json(self)
+    }
+}
+
+impl Described for Profile {
+    fn schema() -> serde_json::Value {
+        // Every field named: one added does not compile until it is
+        // declared below.
+        let _: fn(&Profile) = |Profile {
+                                   username: _,
+                                   full_name: _,
+                                   biography: _,
+                                   external_url: _,
+                                   private: _,
+                                   verified: _,
+                                   category: _,
+                                   counts:
+                                       Counts {
+                                           followers: _,
+                                           following: _,
+                                           posts: _,
+                                       },
+                                   relation: _,
+                                   followed_by: _,
+                                   highlights: _,
+                                   stories_up: _,
+                                   hidden: _,
+                                   read_at: _,
+                               }| {};
+        let _: fn(&Relation) = |Relation {
+                                    you_follow: _,
+                                    follows_you: _,
+                                    you_requested: _,
+                                    they_requested: _,
+                                }| {};
+        let _: fn(&FollowedBy) = |FollowedBy {
+                                      count: _,
+                                      accounts: _,
+                                      complete: _,
+                                  }| {};
+        let _: fn(&HighlightRow) = |HighlightRow {
+                                        number: _,
+                                        id: _,
+                                        title: _,
+                                        items: _,
+                                        updated_at: _,
+                                    }| {};
+        let count = || nullable(integer());
+        object(&[
+            ("username", string()),
+            ("full_name", nullable(string())),
+            ("biography", nullable(string())),
+            ("external_url", nullable(string())),
+            ("private", boolean()),
+            ("verified", boolean()),
+            ("category", nullable(string())),
+            (
+                "counts",
+                object(&[
+                    ("followers", count()),
+                    ("following", count()),
+                    ("posts", count()),
+                ]),
+            ),
+            (
+                "relation",
+                nullable(object(&[
+                    ("you_follow", boolean()),
+                    ("follows_you", boolean()),
+                    ("you_requested", boolean()),
+                    ("they_requested", boolean()),
+                ])),
+            ),
+            (
+                "followed_by",
+                nullable(object(&[
+                    ("count", integer()),
+                    ("accounts", array(user())),
+                    ("complete", boolean()),
+                ])),
+            ),
+            (
+                "highlights",
+                nullable(array(object(&[
+                    ("number", integer()),
+                    ("id", string()),
+                    ("title", string()),
+                    ("items", count()),
+                    ("updated_at", nullable(integer())),
+                ]))),
+            ),
+            ("stories_up", count()),
+            ("hidden", boolean()),
+            ("read_at", integer()),
+        ])
     }
 }
 
@@ -170,6 +265,17 @@ mod tests {
     #[test]
     fn a_populated_profile_serializes_to_the_contract_shape() {
         insta::assert_snapshot!(serde_json::to_string_pretty(&populated().to_json()).unwrap());
+    }
+
+    #[test]
+    fn its_schema_takes_every_sample() {
+        for (_, sample) in samples() {
+            assert_eq!(
+                super::super::schema::accepts(&Profile::schema(), &sample),
+                Ok(()),
+                "{sample}"
+            );
+        }
     }
 
     /// What a private account keeps back is `null`, never an empty list or

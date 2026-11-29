@@ -3,9 +3,12 @@
 use serde_json::{Map, Value};
 use snob_engine::api;
 
-use crate::answer::document::Shape;
-use crate::tools::cases::Found;
+use crate::answer::document::{self, Shape};
+use crate::tools::cases::{Found, Listed};
 use crate::tools::{Offer, Spends, Unplannable, case, flag, no_more};
+
+/// It answers with the whoami document.
+pub const LISTED: Listed = Listed::answering(document::schema::<snob_core::doc::whoami::Whoami>);
 
 /// The call as its use case, when it is this file's tool and has moved onto
 /// one; `None` leaves it to the tool's legacy arm.
