@@ -459,6 +459,15 @@ impl ToFiles {
     }
 }
 
+/// The moment a line of the log is written at: RFC 3339 in UTC, to the
+/// millisecond.
+fn stamp(at: snob_core::EpochMs) -> String {
+    jiff::Timestamp::from_millisecond(at.get())
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
+}
+
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ToFiles {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
         let metadata = event.metadata();
@@ -466,13 +475,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ToFiles {
             return;
         }
         let mut line = serde_json::Map::new();
-        let now = chrono::DateTime::from_timestamp_millis(snob_core::clock::now_ms().get())
-            .unwrap_or_default();
-        line.insert(
-            "ts".into(),
-            now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-                .into(),
-        );
+        line.insert("ts".into(), stamp(snob_core::clock::now_ms()).into());
         line.insert("level".into(), metadata.level().as_str().into());
         line.insert("target".into(), metadata.target().into());
         event.record(&mut Fields(&mut line));
@@ -1157,6 +1160,22 @@ mod tests {
         assert_eq!(lines[0]["took_ms"], 12);
         assert!(lines[0]["ts"].as_str().unwrap().ends_with('Z'));
         assert_eq!(lines[1]["header"], format!("sessionid={HIDDEN}"));
+    }
+
+    /// A line's moment is RFC 3339 in UTC with exactly three digits of the
+    /// second, whole seconds included.
+    #[test]
+    fn a_line_is_stamped_to_the_millisecond_in_utc() {
+        use snob_core::EpochMs;
+        assert_eq!(
+            stamp(EpochMs::new(1_722_700_000_123)),
+            "2024-08-03T15:46:40.123Z"
+        );
+        assert_eq!(
+            stamp(EpochMs::new(1_722_700_000_000)),
+            "2024-08-03T15:46:40.000Z"
+        );
+        assert_eq!(stamp(EpochMs::new(i64::MAX)), "1970-01-01T00:00:00.000Z");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The sentences the engine puts in its refusals and warnings: plain text,
 //! with no styling and no terminal width.
 
+use jiff::tz::TimeZone;
 use snob_core::model::{ListKind, printable};
 use snob_core::{Epoch, EpochMs, Pk};
 
@@ -43,12 +44,8 @@ pub fn stored_on(taken_at: Epoch) -> String {
 
 /// "Aug 3, 2024", for a moment that may be years old.
 pub fn dated(at: Epoch) -> String {
-    chrono::DateTime::from_timestamp(at.get(), 0)
-        .map(|t| {
-            t.with_timezone(&chrono::Local)
-                .format("%b %-d, %Y")
-                .to_string()
-        })
+    wall_clock(at, &TimeZone::system())
+        .map(|t| t.strftime("%b %-d, %Y").to_string())
         .unwrap_or_else(|| "sometime".to_string())
 }
 
@@ -99,16 +96,21 @@ fn brake_sentence(until_ms: EpochMs, accounts: &[String]) -> String {
 ///
 /// **In the local zone**, because everything else the person reads is.
 fn format_epoch(at: Epoch, unknown: &str) -> String {
-    format_epoch_in(at, unknown, &chrono::Local)
+    format_epoch_in(at, unknown, &TimeZone::system())
 }
 
-pub fn format_epoch_in<Z: chrono::TimeZone>(at: Epoch, unknown: &str, zone: &Z) -> String
-where
-    Z::Offset: std::fmt::Display,
-{
-    chrono::DateTime::from_timestamp(at.get(), 0)
-        .map(|t| t.with_timezone(zone).format("%b %-d at %H:%M").to_string())
+pub fn format_epoch_in(at: Epoch, unknown: &str, zone: &TimeZone) -> String {
+    wall_clock(at, zone)
+        .map(|t| t.strftime("%b %-d at %H:%M").to_string())
         .unwrap_or_else(|| unknown.to_string())
+}
+
+/// What the wall clock of `zone` reads at `at`; `None` past the years -9999
+/// to 9999, which is as far as a date reaches.
+fn wall_clock(at: Epoch, zone: &TimeZone) -> Option<jiff::civil::DateTime> {
+    jiff::Timestamp::from_second(at.get())
+        .ok()
+        .map(|at| zone.to_datetime(at))
 }
 
 /// Two stored lists too far apart to be crossed.
@@ -610,7 +612,7 @@ mod tests {
         assert_eq!(stored_on(Epoch::new(i64::MAX)), "earlier");
         assert_eq!(cooldown_ends_at(EpochMs::new(i64::MAX)), "later");
         assert_eq!(
-            format_epoch_in(Epoch::new(1_722_700_000), "earlier", &chrono::Utc),
+            format_epoch_in(Epoch::new(1_722_700_000), "earlier", &TimeZone::UTC),
             "Aug 3 at 15:46"
         );
         // The same moment in milliseconds reads as the same second, which is
@@ -619,7 +621,7 @@ mod tests {
             format_epoch_in(
                 EpochMs::new(1_722_700_000_000).to_epoch(),
                 "later",
-                &chrono::Utc
+                &TimeZone::UTC
             ),
             "Aug 3 at 15:46"
         );
@@ -628,10 +630,35 @@ mod tests {
     /// What is printed is the wall clock, not UTC with no label.
     #[test]
     fn a_moment_is_printed_in_the_zone_the_reader_is_in() {
-        let madrid_in_august = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+        let madrid_in_august = TimeZone::fixed(jiff::tz::offset(2));
         assert_eq!(
             format_epoch_in(Epoch::new(1_722_700_000), "earlier", &madrid_in_august),
             "Aug 3 at 17:46"
+        );
+    }
+
+    /// Windows keeps no copy of the zone database, so the binary carries one
+    /// (jiff's `tzdb-bundle-platform`): without it the zone the machine is
+    /// set to is not found, and every moment would be printed in UTC.
+    #[cfg(windows)]
+    #[test]
+    fn the_machine_s_zone_is_found_with_nothing_beside_the_binary() {
+        let zone = TimeZone::try_system().expect("the zone Windows is set to");
+        assert!(zone.iana_name().is_some(), "{zone:?}");
+    }
+
+    /// The month is named and the day of the month is not padded; the hour
+    /// and the minute are.
+    #[test]
+    fn a_moment_names_its_month_and_does_not_pad_its_day() {
+        let zone = TimeZone::UTC;
+        assert_eq!(
+            format_epoch_in(Epoch::new(1_722_700_000 - 2 * 86_400), "earlier", &zone),
+            "Aug 1 at 15:46"
+        );
+        assert_eq!(
+            format_epoch_in(Epoch::new(0), "earlier", &zone),
+            "Jan 1 at 00:00"
         );
     }
 

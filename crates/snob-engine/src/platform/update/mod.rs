@@ -652,8 +652,9 @@ pub fn report_as(paths: &AppPaths, sandboxed: bool, current: Option<Version>) ->
     let at = |seconds: i64| {
         json!({
             "at": seconds,
-            "at_iso": chrono::DateTime::from_timestamp(seconds, 0)
-                .map(|moment| moment.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+            "at_iso": jiff::Timestamp::from_second(seconds)
+                .ok()
+                .map(|moment| moment.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()),
         })
     };
     let staged = state.staged.as_ref().map(|s| {

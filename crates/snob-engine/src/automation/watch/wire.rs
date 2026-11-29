@@ -489,8 +489,9 @@ fn rename_json(rename: &Rename) -> serde_json::Value {
 }
 
 fn iso(at: Epoch) -> Option<String> {
-    chrono::DateTime::from_timestamp(at.get(), 0)
-        .map(|moment| moment.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    jiff::Timestamp::from_second(at.get())
+        .ok()
+        .map(|moment| moment.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 
 /// A body ready to be signed and sent, and the type it is sent as.
