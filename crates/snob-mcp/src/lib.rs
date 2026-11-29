@@ -698,10 +698,11 @@ impl ServerHandler for Server {
             Run::Job { .. } => {
                 let progress = context.meta.get_progress_token();
                 let peer = context.peer.clone();
+                let mut sent = front::Rising::default();
                 let tick = move |ran: Duration| {
                     let said = progress.clone().map(|token| {
                         let seconds = ran.as_secs();
-                        ProgressNotificationParam::new(token, seconds as f64)
+                        ProgressNotificationParam::new(token, sent.next(seconds as f64))
                             .with_message(format!("still running after {seconds} s"))
                     });
                     let peer = peer.clone();

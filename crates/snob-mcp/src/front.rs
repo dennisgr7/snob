@@ -600,7 +600,7 @@ where
     let mut heartbeat = tokio::time::interval(HEARTBEAT);
     heartbeat.tick().await;
     let started = tokio::time::Instant::now();
-    let mut last_progress = 0.0_f64;
+    let mut last_progress = Rising::default();
     let mut last_total: Option<f64> = None;
     let mut rx_closed = false;
     let mut peer_closed = false;
@@ -649,7 +649,7 @@ where
             _ = heartbeat.tick(), if !peer_closed => {
                 if let Some(tok) = &token {
                     let secs = started.elapsed().as_secs();
-                    let mut param = ProgressNotificationParam::new(tok.clone(), last_progress)
+                    let mut param = ProgressNotificationParam::new(tok.clone(), last_progress.beat())
                         .with_message(format!("still running after {secs} s"));
                     if let Some(total) = last_total {
                         param = param.with_total(total);
@@ -672,18 +672,18 @@ where
 async fn emit_progress(
     peer: &Peer<RoleServer>,
     token: Option<&ProgressToken>,
-    last_progress: &mut f64,
+    last_progress: &mut Rising,
     last_total: &mut Option<f64>,
     update: ProgressUpdate,
 ) -> Result<(), ()> {
-    *last_progress = update.progress;
     if update.total.is_some() {
         *last_total = update.total;
     }
     let Some(tok) = token else {
         return Ok(());
     };
-    let mut param = ProgressNotificationParam::new(tok.clone(), update.progress);
+    let mut param =
+        ProgressNotificationParam::new(tok.clone(), last_progress.next(update.progress));
     if let Some(total) = *last_total {
         param = param.with_total(total);
     }
@@ -691,6 +691,49 @@ async fn emit_progress(
         param = param.with_message(msg);
     }
     peer.notify_progress(param).await.map_err(|_| ())
+}
+
+/// The progress values one call sends, **each above the one before**, as
+/// every revision has it ("The `progress` value MUST increase with each
+/// notification"): the engine's own go back to nought when a second list
+/// starts, a wait counts its steps from one, and a heartbeat has nothing new
+/// to say but that the call is alive.
+#[derive(Debug, Default)]
+pub(crate) struct Rising {
+    last: Option<f64>,
+}
+
+impl Rising {
+    /// `value` when it is above the last value sent, else a step past that.
+    pub(crate) fn next(&mut self, value: f64) -> f64 {
+        let next = match self.last {
+            Some(last) if value.is_nan() || value <= last => step_past(last),
+            _ => value,
+        };
+        self.last = Some(next);
+        next
+    }
+
+    /// What a heartbeat sends: a step past the last value, nought before any.
+    pub(crate) fn beat(&mut self) -> f64 {
+        let next = self.last.map_or(0.0, step_past);
+        self.last = Some(next);
+        next
+    }
+}
+
+/// The next thousandth above `last`, so a count stepped past reads as that
+/// count still; past where a thousandth is lost, the next number there is.
+fn step_past(last: f64) -> f64 {
+    let mut thousandths = (last * 1000.0).floor() + 1.0;
+    for _ in 0..2 {
+        let next = thousandths / 1000.0;
+        if next > last {
+            return next;
+        }
+        thousandths += 1.0;
+    }
+    last.next_up()
 }
 
 fn isolated_root_in(globals: &[OsString]) -> Option<PathBuf> {
@@ -836,6 +879,40 @@ mod tests {
         assert_eq!(served.len(), 1);
         assert_eq!(served[0].from, "cache");
         assert_eq!(served[0].own_changes, 1);
+    }
+
+    #[test]
+    fn every_progress_value_sent_is_above_the_one_before() {
+        let mut sent = Rising::default();
+        assert_eq!(sent.beat(), 0.0, "a heartbeat before anything says nought");
+        // A walk of two lists, with a wait and heartbeats between: the
+        // engine's values go back to nought and count steps from one.
+        let said = [
+            sent.next(0.0),
+            sent.next(24.0),
+            sent.beat(),
+            sent.beat(),
+            sent.next(48.0),
+            sent.next(0.0),
+            sent.next(1.0),
+            sent.beat(),
+            sent.next(30.0),
+            sent.next(f64::NAN),
+            sent.next(1e300),
+            sent.beat(),
+        ];
+        let mut last = 0.0;
+        for value in said {
+            assert!(value > last, "{value} is not above {last} in {said:?}");
+            last = value;
+        }
+        assert_eq!(said[1], 24.0, "a value above the last goes as it is");
+        assert_eq!(said[2], 24.001);
+        assert_eq!(said[3], 24.002);
+        assert_eq!(said[4], 48.0);
+        assert_eq!(said[5], 48.001);
+        assert_eq!(said[7], 48.003);
+        assert_eq!(said[8], 48.004);
     }
 
     #[tokio::test]
