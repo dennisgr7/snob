@@ -10,43 +10,52 @@
 //!   `closing` token into a single `CancelToken` handed to the engine;
 //! - consent is never prompted here (`NobodyToAsk`): MCP elicitation / HMAC
 //!   tickets in `seal` confirm actions before the engine is entered.
+//!
+//! **The engine opens at the first call, once** ([`ServerEnv::engine`]): a
+//! server a client only lists settles nothing and starts nothing, and it
+//! installs no signal handler of its own (`http.rs` keeps the one it has).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use rmcp::Peer;
 use rmcp::RoleServer;
 use rmcp::model::{ProgressNotificationParam, ProgressToken};
 use snob_core::Epoch;
 use snob_core::model::{ListKind, StopReason};
+use snob_engine::api::CancelToken;
 use snob_engine::browser::owner;
-use snob_engine::platform::system::{env, exe};
 use snob_engine::runtime::account::{AccountList, Registry, list_accounts, resolve_if_any};
 use snob_engine::runtime::app::{App, OpenConfig};
 use snob_engine::runtime::host::{self, Front, NobodyToAsk, Notices, Progress, Served, Wait};
-use snob_engine::runtime::layout;
-use snob_engine::runtime::pace::CancelToken;
 use snob_engine::runtime::pager::{Event, Limited};
 use snob_engine::runtime::paths::{AccountPaths, AppPaths};
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::sentences;
+use snob_engine::runtime::tls::Trust;
+use snob_engine::{Engine, EngineConfig, Helper, Layout, Transport};
 use tokio::sync::{OnceCell, mpsc};
 
 use crate::HEARTBEAT;
 use crate::child::Launch;
 
 /// What the MCP server shares across inline calls: resolved filesystem paths,
-/// secret storage, global child arguments, and lazy browser-owner setup.
+/// secret storage, global child arguments, and the engine, opened at the
+/// first call.
 pub struct ServerEnv {
     pub exe: PathBuf,
     pub globals: Vec<OsString>,
     pub paths: AppPaths,
     pub secrets: SecretStore,
     pub isolated: bool,
-    owner_ready: OnceCell<()>,
+    /// How long a call may wait for the request budget (`Waits::call`).
+    max_wait: Duration,
+    /// The server's stop, which every call's cancel is a child of.
+    stop: CancelToken,
+    engine: OnceCell<Engine>,
 }
 
 impl std::fmt::Debug for ServerEnv {
@@ -86,7 +95,9 @@ impl ServerEnv {
             paths,
             secrets,
             isolated,
-            owner_ready: OnceCell::new(),
+            max_wait: crate::MAX_WAIT,
+            stop: CancelToken::default(),
+            engine: OnceCell::new(),
         })
     }
 
@@ -99,41 +110,59 @@ impl ServerEnv {
             paths: self.paths.clone(),
             secrets: secrets.clone(),
             isolated: self.isolated,
-            owner_ready: OnceCell::new(),
+            max_wait: self.max_wait,
+            stop: self.stop.clone(),
+            engine: OnceCell::new(),
         }
     }
 
-    /// Initializes process-wide binary/globals wiring, settles any single-account
-    /// layout migration, and installs the browser owner, once, before the first
-    /// call reads any of it (`Server::call_tool`).
-    pub async fn ensure_ready(&self) -> Result<()> {
-        self.owner_ready
-            .get_or_try_init(|| async {
-                exe::start_as(self.exe.clone());
-                exe::start_with(settings_from_globals(&self.globals));
-                if layout::pending(&self.paths) {
-                    owner::quit(&self.paths).await;
-                    let _ = layout::settle(&self.paths, &self.secrets)?;
-                }
-                if !env::flag("SNOB_NO_BROWSER") {
-                    let start = if env::flag("SNOB_NO_OWNER") {
-                        None
-                    } else {
-                        Some(owner_args(&self.globals))
-                    };
-                    owner::install(&self.paths, start);
-                }
-                owner::attended(false);
-                Ok(())
-            })
-            .await
-            .map(|_| ())
+    /// The engine this server opens, waiting at most `max_wait` for the
+    /// budget in a call and stopped by `stop`.
+    #[must_use]
+    pub fn serving(mut self, max_wait: Duration, stop: CancelToken) -> Self {
+        self.max_wait = max_wait;
+        self.stop = stop;
+        self
     }
 
-    /// Closes browsers owned by this server when the owner was initialized.
+    /// The engine, opened at the first call and **once, whatever calls come
+    /// together**: the browsers' owner, the jobs and an automation's run are
+    /// this binary with the server's flags, a pending layout is settled, the
+    /// trust is the one this run was started with, and nobody is waiting
+    /// on the other side.
+    pub async fn engine(&self) -> Result<&Engine> {
+        self.engine
+            .get_or_try_init(|| async { Ok(Engine::open(self.config()?).await?.engine) })
+            .await
+    }
+
+    /// What [`Self::engine`] opens the engine with.
+    pub(crate) fn config(&self) -> Result<EngineConfig> {
+        Ok(EngineConfig {
+            paths: self.paths.clone(),
+            secrets: self.secrets.clone(),
+            trust: trust_in(&self.globals)?,
+            helper: Some(Helper {
+                program: self.exe.clone(),
+                globals: settings_from_globals(&self.globals),
+                owner_globals: owner_globals(&self.globals),
+            }),
+            transport: Transport::from_env(),
+            layout: Layout::Settle,
+            attended: false,
+            limits: OpenConfig {
+                max_wait: Some(self.max_wait),
+                spend_alone: true,
+            },
+            notices: Arc::new(TracingNotices),
+            stop: self.stop.clone(),
+        })
+    }
+
+    /// Closes the browsers this server's engine used, when it opened one.
     pub async fn shutdown(&self) {
-        if self.owner_ready.initialized() {
-            owner::finish(&self.secrets, &self.paths).await;
+        if let Some(engine) = self.engine.get() {
+            engine.close().await;
         }
     }
 
@@ -142,7 +171,7 @@ impl ServerEnv {
     /// are: **a server runs for days, or is killed**, and would otherwise
     /// store what they rotated only when it leaves ([`Self::shutdown`]).
     pub async fn write_back(&self) {
-        if self.owner_ready.initialized() {
+        if self.engine.initialized() {
             owner::write_back(&self.secrets, &self.paths).await;
         }
     }
@@ -699,7 +728,9 @@ fn settings_from_globals(globals: &[OsString]) -> Vec<OsString> {
     out
 }
 
-fn owner_args(globals: &[OsString]) -> Vec<OsString> {
+/// What the browsers' owner is started with ahead of its command: the
+/// sandbox root and `--verbose`, as the server was given them.
+fn owner_globals(globals: &[OsString]) -> Vec<OsString> {
     let mut args = Vec::new();
     if let Some(root) = isolated_root_in(globals) {
         args.push(OsString::from("--sandbox-root"));
@@ -708,8 +739,52 @@ fn owner_args(globals: &[OsString]) -> Vec<OsString> {
     if globals.iter().any(|arg| arg == "--verbose" || arg == "-v") {
         args.push(OsString::from("--verbose"));
     }
-    args.push(OsString::from(owner::COMMAND));
     args
+}
+
+/// The trust the command line chose for this run, from the flags it hands
+/// every child (`--strict-roots`, each `--tls-extra-root`), its files read
+/// again as a child reads them: **the engine refuses to open on another**.
+fn trust_in(globals: &[OsString]) -> Result<Trust> {
+    let mut strict = false;
+    let mut extra = Vec::new();
+    let mut iter = globals.iter();
+    while let Some(arg) = iter.next() {
+        let text = arg.to_string_lossy();
+        let root = if text == "--strict-roots" {
+            strict = true;
+            continue;
+        } else if text == "--tls-extra-root" {
+            iter.next().map(PathBuf::from)
+        } else {
+            text.strip_prefix("--tls-extra-root=").map(PathBuf::from)
+        };
+        if let Some(root) = root {
+            extra.push(
+                std::fs::read(&root)
+                    .with_context(|| format!("could not read {}", root.display()))?,
+            );
+        }
+    }
+    Ok(if strict {
+        Trust::Narrow { extra }
+    } else {
+        Trust::Platform
+    })
+}
+
+/// Where the engine's notices said outside any call go: the server's log,
+/// never its standard output, which is the protocol's.
+struct TracingNotices;
+
+impl Notices for TracingNotices {
+    fn info(&self, line: &str) {
+        tracing::info!(target: "snob_mcp::front", "{line}");
+    }
+
+    fn warn(&self, line: &str) {
+        tracing::warn!(target: "snob_mcp::front", "{line}");
+    }
 }
 
 #[cfg(test)]
@@ -802,6 +877,56 @@ mod tests {
                 OsString::from("--no-keyring"),
                 OsString::from("--verbose"),
             ]
+        );
+    }
+
+    #[test]
+    fn the_owner_is_started_with_the_sandbox_and_verbose_alone() {
+        let globals = vec![
+            "--sandbox-root".into(),
+            "/tmp/sb".into(),
+            "--account".into(),
+            "alice".into(),
+            "--no-keyring".into(),
+            "-v".into(),
+        ];
+        assert_eq!(
+            owner_globals(&globals),
+            vec![
+                OsString::from("--sandbox-root"),
+                OsString::from("/tmp/sb"),
+                OsString::from("--verbose"),
+            ]
+        );
+        assert!(owner_globals(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_engine_trusts_what_the_command_line_was_told() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (one, two) = (tmp.path().join("one.pem"), tmp.path().join("two.pem"));
+        std::fs::write(&one, b"one").unwrap();
+        std::fs::write(&two, b"two").unwrap();
+        assert_eq!(trust_in(&["--no-keyring".into()]).unwrap(), Trust::Platform);
+        assert_eq!(
+            trust_in(&[
+                "--strict-roots".into(),
+                "--tls-extra-root".into(),
+                one.clone().into(),
+                format!("--tls-extra-root={}", two.display()).into(),
+            ])
+            .unwrap(),
+            Trust::Narrow {
+                extra: vec![b"one".to_vec(), b"two".to_vec()]
+            }
+        );
+        assert!(
+            trust_in(&[
+                "--strict-roots".into(),
+                "--tls-extra-root".into(),
+                tmp.path().join("gone.pem").into(),
+            ])
+            .is_err()
         );
     }
 

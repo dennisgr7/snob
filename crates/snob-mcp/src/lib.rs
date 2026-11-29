@@ -287,7 +287,10 @@ impl Server {
         in_chat: ConfirmInChat,
         closing: CancelToken,
     ) -> anyhow::Result<Self> {
-        let env = Arc::new(front::ServerEnv::from_launch(&launch, None)?);
+        let waits = Waits::given(settings.max_wait);
+        let env = Arc::new(
+            front::ServerEnv::from_launch(&launch, None)?.serving(waits.call, closing.clone()),
+        );
         Ok(Self {
             launch: Arc::new(launch),
             env,
@@ -299,7 +302,7 @@ impl Server {
             writes_a_day: settings
                 .writes_a_day
                 .unwrap_or(snob_engine::runtime::mcp_acts::WRITES_A_DAY),
-            waits: Waits::given(settings.max_wait),
+            waits,
             sealer: Arc::new(seal::Sealer::new()?),
             in_flight: Arc::new(InFlight::default()),
             limits: Arc::new(limits::Limits::default()),
@@ -616,7 +619,7 @@ impl ServerHandler for Server {
         // Before anything reads the engine's process-wide wiring: the checks
         // ahead and a dry run ask whether a request would go from the
         // browser, which is so only once the owner is installed.
-        if let Err(error) = self.env.ensure_ready().await {
+        if let Err(error) = self.env.engine().await {
             return Ok(result(answer::from_error(&error, &[], None), &request.name).into());
         }
         let acting = plan
