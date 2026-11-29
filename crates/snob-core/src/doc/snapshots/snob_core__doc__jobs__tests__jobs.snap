@@ -1,0 +1,63 @@
+---
+source: crates/snob-core/src/doc/jobs.rs
+expression: "serde_json::to_string_pretty(&listed().to_json()).unwrap()"
+---
+{
+  "jobs": [
+    {
+      "account": "someone",
+      "arguments": {
+        "account": "someone",
+        "mode": "refresh"
+      },
+      "claim_frees_at": null,
+      "command": "scan",
+      "created_at": 1773568800,
+      "detached": "left_job",
+      "eta_seconds": {
+        "least": 120,
+        "most": 300
+      },
+      "exit_number": null,
+      "failure": null,
+      "finished_at": null,
+      "job_id": "j01M8J0AZBDAVSGDT3M3VEFJXA3",
+      "progress": {
+        "accounts": 96,
+        "list": "followers",
+        "of": 240,
+        "page": 2,
+        "progress": "page"
+      },
+      "started_at": 1773568801,
+      "started_by": "claude-code 2.1",
+      "status": "running",
+      "stop_asked": false,
+      "tool": "snob_scan",
+      "updated_at": 1773568860
+    },
+    {
+      "account": null,
+      "arguments": {
+        "list": "fans",
+        "mode": "refresh"
+      },
+      "claim_frees_at": null,
+      "command": "fans",
+      "created_at": 1773568800,
+      "detached": "left_job",
+      "eta_seconds": null,
+      "exit_number": 0,
+      "failure": null,
+      "finished_at": 1773569400,
+      "job_id": "j01M8J0B0C1D2E3F4G5H6J7K8M9",
+      "progress": null,
+      "started_at": 1773568801,
+      "started_by": null,
+      "status": "succeeded",
+      "stop_asked": false,
+      "tool": "snob_list",
+      "updated_at": 1773568860
+    }
+  ]
+}

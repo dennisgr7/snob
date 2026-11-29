@@ -1,0 +1,7 @@
+---
+source: crates/snob-core/src/doc/automations.rs
+expression: "serde_json::to_string_pretty(&started().to_json()).unwrap()"
+---
+{
+  "started": "abcd5678"
+}

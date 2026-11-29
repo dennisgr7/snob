@@ -1,0 +1,51 @@
+---
+source: crates/snob-core/src/doc/jobs.rs
+expression: "serde_json::to_string_pretty(&ended().to_json()).unwrap()"
+---
+{
+  "account": null,
+  "arguments": {
+    "list": "fans",
+    "mode": "refresh"
+  },
+  "claim_frees_at": null,
+  "command": "fans",
+  "created_at": 1773568800,
+  "detached": "left_job",
+  "estimate": {
+    "seconds": {
+      "least": 60,
+      "most": 600
+    }
+  },
+  "eta_seconds": null,
+  "exit_number": 0,
+  "failure": null,
+  "finished": {
+    "error": null,
+    "exit": "ok",
+    "exit_number": 0,
+    "output": [
+      {
+        "pk": 1000,
+        "username": "user0"
+      }
+    ],
+    "said": "fans of the account: 1",
+    "served": [
+      {
+        "from": "walk",
+        "list": "followers"
+      }
+    ]
+  },
+  "finished_at": 1773569400,
+  "job_id": "j01M8J0B0C1D2E3F4G5H6J7K8M9",
+  "progress": null,
+  "started_at": 1773568801,
+  "started_by": null,
+  "status": "succeeded",
+  "stop_asked": false,
+  "tool": "snob_list",
+  "updated_at": 1773568860
+}
