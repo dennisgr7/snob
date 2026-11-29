@@ -51,9 +51,19 @@ const PROCESS_STATE: &[(&str, &str, &str)] = &[
         "whether somebody waits on this process; set at start-up; Engine::open's alone from wave 1 (DESIGN 1.3)",
     ),
     (
+        "crates/snob-engine/src/browser/owner/mod.rs",
+        "DECIDED",
+        "an engine was opened and chose the transport, so owner::ensure installs nothing; Engine::open's alone",
+    ),
+    (
         "crates/snob-engine/src/browser/owner/wire.rs",
         "BUILD",
         "which binary this is, worked out once",
+    ),
+    (
+        "crates/snob-engine/src/engine.rs",
+        "OPENED",
+        "what the first Engine::open set for the process, which a second open is held to (engine_open)",
     ),
     (
         "crates/snob-engine/src/platform/system/exe.rs",
@@ -174,6 +184,11 @@ const PROCESS_STATE: &[(&str, &str, &str)] = &[
         "crates/snob-ig/src/client/page.rs",
         "FACTORY",
         "where requests leave from; set at start-up; Engine::open's alone from wave 1 (DESIGN 1.3)",
+    ),
+    (
+        "crates/snob-ig/src/client/page.rs",
+        "PLAIN_HTTP",
+        "whether a client may send without a browser, as the engine's transport chose; Engine::open's alone",
     ),
     (
         "crates/snob-ig/src/client/page.rs",

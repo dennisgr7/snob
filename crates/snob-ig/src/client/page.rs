@@ -221,10 +221,26 @@ pub fn a_page_factory_is_set() -> bool {
     FACTORY.get().is_some()
 }
 
-/// Whether the process chose to send without a browser (`SNOB_NO_BROWSER`:
-/// set, neither empty nor `0`).
+/// What the engine chose at its open ([`choose_plain_http`]).
+static PLAIN_HTTP: OnceLock<bool> = OnceLock::new();
+
+/// The engine's choice, at its open, of whether a client may send without a
+/// browser: `true` under its plain-HTTP transport, `false` under any other,
+/// so **the environment is never read in a process that opened an engine**.
+/// Set once; `Err` hands back the choice already made, which stays.
+pub fn choose_plain_http(chosen: bool) -> Result<(), bool> {
+    PLAIN_HTTP.set(chosen).map_err(|_| plain_http_chosen())
+}
+
+/// Whether the process chose to send without a browser: the engine's choice
+/// ([`choose_plain_http`]), else, in a process that opened none,
+/// `SNOB_NO_BROWSER` (set, neither empty nor `0`).
 pub(crate) fn plain_http_chosen() -> bool {
-    std::env::var_os("SNOB_NO_BROWSER").is_some_and(|value| !value.is_empty() && value != "0")
+    match PLAIN_HTTP.get() {
+        Some(chosen) => *chosen,
+        None => std::env::var_os("SNOB_NO_BROWSER")
+            .is_some_and(|value| !value.is_empty() && value != "0"),
+    }
 }
 
 /// Whether a client built now would send from a browser page, for a command

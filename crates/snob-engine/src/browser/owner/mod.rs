@@ -75,6 +75,10 @@ static REMOTE: OnceLock<Arc<Remote>> = OnceLock::new();
 /// Whether somebody is waiting on this command now. See [`attended`].
 static ATTENDED: AtomicBool = AtomicBool::new(true);
 
+/// Set by [`decided`]: an engine was opened and chose where requests leave
+/// from.
+static DECIDED: AtomicBool = AtomicBool::new(false);
+
 /// Says whether somebody is waiting on this command now, so the browsers it
 /// uses run at the system's normal pace or efficiently (`power::qos`).
 ///
@@ -116,14 +120,24 @@ pub fn install(paths: &AppPaths, start: Option<Vec<OsString>>) {
     let _ = snob_ig::client::page::send_every_request_from(factory);
 }
 
+/// Says that an engine was opened and has chosen where every request leaves
+/// from, whatever it chose (the owner, a browser of this process's, no
+/// browser, nothing at all): [`ensure`] does nothing from now on. Called by
+/// the engine's open alone.
+pub fn decided() {
+    DECIDED.store(true, Ordering::SeqCst);
+}
+
 /// [`install`] for whichever program runs the engine, from the engine's own
 /// doors (`App::open`, a login's check), so **no front has to remember it**:
 /// the owner the binary [`crate::platform::system::exe::start_as`] names runs, or a browser of
 /// this process's own when none was named or `SNOB_NO_OWNER` is set. Nothing
-/// when `SNOB_NO_BROWSER` is set, and nothing over what a front installed
-/// first (the command line's, with its globals).
+/// when `SNOB_NO_BROWSER` is set, nothing over what a front installed first
+/// (the command line's, with its globals), and **nothing in a process that
+/// opened an engine** ([`decided`]), whose transport chose already.
 pub fn ensure(paths: &AppPaths) {
-    if crate::platform::system::env::flag("SNOB_NO_BROWSER")
+    if DECIDED.load(Ordering::SeqCst)
+        || crate::platform::system::env::flag("SNOB_NO_BROWSER")
         || snob_ig::client::page::a_page_factory_is_set()
     {
         return;

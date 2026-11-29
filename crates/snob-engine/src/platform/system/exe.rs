@@ -9,8 +9,8 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Set by [`start_as`].
-static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+/// Set by [`start_as`], or to `None` by [`start_nothing`].
+static PROGRAM: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 /// Set by [`start_with`].
 static GLOBALS: OnceLock<Vec<OsString>> = OnceLock::new();
@@ -54,18 +54,38 @@ pub fn told_of_start(program: &Path, args: &[OsString]) {
 /// call's child) and names in a configuration. Set once, before any is
 /// started; unset, it is the running binary.
 pub fn start_as(program: PathBuf) {
-    let _ = PROGRAM.set(program);
+    let _ = PROGRAM.set(Some(program));
 }
+
+/// Makes the engine start **no** process of its own, for a host that has no
+/// binary with the hidden commands (an engine opened with no helper): every
+/// start is refused ([`has_snob`] is false and [`program`] an error naming
+/// `no_helper`), never the host itself started in its place. Set once,
+/// instead of [`start_as`].
+pub fn start_nothing() {
+    let _ = PROGRAM.set(None);
+}
+
+/// Whether [`start_nothing`] was chosen.
+pub fn starts_nothing() -> bool {
+    matches!(PROGRAM.get(), Some(None))
+}
+
+/// What [`program`] says when [`start_nothing`] was chosen.
+pub const NO_HELPER: &str = "this program starts no process of its own (no_helper)";
 
 /// Whether a front named the binary to start ([`start_as`]): an app that is
 /// not the command line has none of its hidden commands to run itself.
 pub fn was_named() -> bool {
-    PROGRAM.get().is_some()
+    matches!(PROGRAM.get(), Some(Some(_)))
 }
 
 /// Whether a `snob` binary is available to start: named via [`start_as`], or
-/// this running binary itself is `snob`.
+/// this running binary itself is `snob`; never after [`start_nothing`].
 pub fn has_snob() -> bool {
+    if starts_nothing() {
+        return false;
+    }
     was_named()
         || std::env::current_exe().is_ok_and(|running| {
             running
@@ -74,10 +94,12 @@ pub fn has_snob() -> bool {
         })
 }
 
-/// The binary the engine starts for its own processes ([`start_as`]).
+/// The binary the engine starts for its own processes ([`start_as`]);
+/// refused after [`start_nothing`].
 pub fn program() -> std::io::Result<PathBuf> {
     match PROGRAM.get() {
-        Some(program) => Ok(program.clone()),
+        Some(Some(program)) => Ok(program.clone()),
+        Some(None) => Err(std::io::Error::new(std::io::ErrorKind::NotFound, NO_HELPER)),
         None => std::env::current_exe(),
     }
 }
