@@ -19,59 +19,7 @@ pub const DIFFERS: &[Row] = &[Row {
 }];
 
 /// Where they differ and should not, until the package that fixes it.
-pub const KNOWN_DIVERGENCE: &[Row] = &[
-    Row {
-        tool: "snob_scan",
-        at: "/target",
-        why: "a stored scan names its account as stored on the server (someone) and as typed \
-              on the command line (SomeOne), and a walked one as typed on both (W3-SCAN: one \
-              target rule)",
-    },
-    Row {
-        tool: "snob_scan",
-        at: "/served/0/read",
-        why: "a scan served in-process (mode stored) is told without the accounts it read, so \
-              a list that stopped short would say null where the command line's line says \
-              how many (W3-LISTS: the engine tells served)",
-    },
-    Row {
-        tool: "snob_scan",
-        at: "/served/0/of",
-        why: "the same, for how many the list declared",
-    },
-    Row {
-        tool: "snob_scan",
-        at: "/served/1/read",
-        why: "the same, for the second list",
-    },
-    Row {
-        tool: "snob_scan",
-        at: "/served/1/of",
-        why: "the same, for the second list",
-    },
-    Row {
-        tool: "snob_changes",
-        at: "/lists/0/oldest_instead",
-        why: "a comparison from the oldest capture, for want of one as old as asked, is said \
-              to the person on standard error and to nobody in either document (W3-SCAN)",
-    },
-    Row {
-        tool: "snob_changes",
-        at: "/lists/1/oldest_instead",
-        why: "the same, for the second list",
-    },
-    Row {
-        tool: "snob_changes",
-        at: "/lists/0/alone",
-        why: "a list with no capture to compare its one with is said to the person on \
-              standard error, and in either document only as a null from and to (W3-SCAN)",
-    },
-    Row {
-        tool: "snob_changes",
-        at: "/lists/1/alone",
-        why: "the same, for the second list",
-    },
-];
+pub const KNOWN_DIVERGENCE: &[Row] = &[];
 
 /// A fake Instagram that also knows `someone`, however it is typed.
 async fn knowing_someone() -> MockServer {
@@ -190,19 +138,20 @@ async fn a_walked_and_a_stored_scan_agree_on_both_fronts() {
     .await;
 }
 
-/// [`KNOWN_DIVERGENCE`]'s `target`, as it stands: another account's stored
-/// scan is named as typed by the command line and as stored by the server.
+/// One rule names a scan's account, walked or stored, on both fronts: the
+/// name it was asked for by, cleaned.
 #[tokio::test]
-async fn a_stored_scan_of_another_account_is_named_apart_on_the_two_fronts() {
+async fn a_walked_and_a_stored_scan_name_their_account_alike() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = knowing_someone().await;
     log_in(tmp.path(), &instagram);
     let out = snob(
         tmp.path(),
         Some(&instagram),
-        &["scan", "SomeOne", "-y", "--format", "json"],
+        &["scan", "@SomeOne", "-y", "--format", "json"],
     );
     assert_eq!(exit_token(&out), "ok", "{}", stderr(&out));
+    assert_eq!(json(&out)["target"], "SomeOne");
     let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
 
     let out = snob(
@@ -214,10 +163,15 @@ async fn a_stored_scan_of_another_account_is_named_apart_on_the_two_fronts() {
     let answer = client
         .call(
             "snob_scan",
-            json!({ "account": "SomeOne", "mode": "stored" }),
+            json!({ "account": "@SomeOne", "mode": "stored" }),
         )
         .await;
-    assert_eq!(answer["structuredContent"]["target"], "someone", "{answer}");
+    assert_eq!(answer["structuredContent"]["target"], "SomeOne", "{answer}");
+    // The account's own is named by its own name on both.
+    let out = snob(tmp.path(), Some(&instagram), &["scan", "--format", "json"]);
+    assert_eq!(json(&out)["target"], "me", "{}", stderr(&out));
+    let answer = client.call("snob_scan", json!({ "mode": "stored" })).await;
+    assert_eq!(answer["structuredContent"]["target"], "me", "{answer}");
 }
 
 /// The captures, what moved between them and the stored scans are one
@@ -381,34 +335,45 @@ fn bounded(mut document: Value) -> Value {
     document
 }
 
-/// [`KNOWN_DIVERGENCE`]'s `oldest_instead` and `alone`, as they stand: the
-/// person is told on standard error that a comparison started from the
-/// oldest capture, or that a list has one capture alone, and neither
-/// document says either.
+/// What a person is told beside a comparison is in the document too, on
+/// both fronts: that it was compared from the oldest capture stored, for
+/// want of one as old as asked (`oldest_instead`), and the one capture
+/// there was nothing to compare with (`alone`).
 #[tokio::test]
-async fn the_oldest_capture_and_a_capture_alone_are_said_to_the_person_alone() {
+async fn a_comparison_from_the_oldest_capture_says_so_in_json() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     log_in(tmp.path(), &instagram);
     let out = snob(tmp.path(), Some(&instagram), &["scan", "--format", "json"]);
     assert_eq!(exit_token(&out), "ok", "{}", stderr(&out));
     let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let both = async |client: &mut McpClient, args: &[&str], arguments: Value| {
+        let out = snob(
+            tmp.path(),
+            Some(&instagram),
+            &[args, &["--format", "json"]].concat(),
+        );
+        assert_eq!(exit_token(&out), "ok", "{}", stderr(&out));
+        let answer = client.call("snob_changes", arguments).await;
+        assert_eq!(answer["isError"], false, "{answer}");
+        let told = answer["structuredContent"].clone();
+        agree(
+            "snob_changes",
+            &bounded(json(&out)),
+            exit_token(&out),
+            &[],
+            &told,
+        );
+        (stderr(&out), told)
+    };
 
-    let out = snob(
-        tmp.path(),
-        Some(&instagram),
-        &["changes", "--format", "json"],
-    );
-    assert!(
-        stderr(&out).contains("nothing to compare"),
-        "{}",
-        stderr(&out)
-    );
-    let answer = client.call("snob_changes", json!({})).await;
-    for told in [&json(&out), &answer["structuredContent"]] {
-        let list = &told["lists"][0];
+    // One capture of each list: nothing to compare, and none alone.
+    let (said, told) = both(&mut client, &["changes"], json!({})).await;
+    assert!(said.contains("nothing to compare"), "{said}");
+    for list in told["lists"].as_array().unwrap() {
         assert_eq!(list["from"], Value::Null, "{told}");
-        assert!(list.get("alone").is_none(), "{told}");
+        assert_eq!(list["alone"], Value::Null, "{told}");
+        assert_eq!(list["oldest_instead"], Value::Null, "{told}");
     }
 
     let out = snob(
@@ -417,18 +382,46 @@ async fn the_oldest_capture_and_a_capture_alone_are_said_to_the_person_alone() {
         &["scan", "--refresh", "--format", "json"],
     );
     assert_eq!(exit_token(&out), "ok", "{}", stderr(&out));
-    let out = snob(
-        tmp.path(),
-        Some(&instagram),
-        &["changes", "--since", "30d", "--format", "json"],
-    );
+    let (said, told) = both(
+        &mut client,
+        &["changes", "--since", "30d"],
+        json!({ "since": "30d" }),
+    )
+    .await;
     assert!(
-        stderr(&out).contains("compared from the oldest one stored"),
-        "{}",
-        stderr(&out)
+        said.contains("compared from the oldest one stored"),
+        "{said}"
     );
-    let answer = client.call("snob_changes", json!({ "since": "30d" })).await;
-    for told in [&json(&out), &answer["structuredContent"]] {
-        assert!(told["lists"][0].get("oldest_instead").is_none(), "{told}");
+    for list in told["lists"].as_array().unwrap() {
+        assert_eq!(list["oldest_instead"], list["from"], "{told}");
+        assert!(list["oldest_instead"]["id"].is_i64(), "{told}");
+        assert_eq!(list["alone"], Value::Null, "{told}");
     }
+
+    // Up to the oldest capture: there is none before it.
+    let captures = client
+        .call("snob_snapshots", json!({ "list": "followers" }))
+        .await;
+    let oldest = captures["structuredContent"]["items"]
+        .as_array()
+        .and_then(|items| items.last())
+        .map(|capture| capture["id"].clone())
+        .expect("a capture");
+    let (said, told) = both(
+        &mut client,
+        &[
+            "changes",
+            "--list",
+            "followers",
+            "--to",
+            &oldest.to_string(),
+        ],
+        json!({ "list": "followers", "to": oldest }),
+    )
+    .await;
+    assert!(said.contains("no whole capture older"), "{said}");
+    let alone = &told["lists"][0]["alone"];
+    assert_eq!(alone["id"], oldest, "{told}");
+    assert_eq!(alone["missing"], "earlier", "{told}");
+    assert_eq!(told["lists"][0]["from"], Value::Null, "{told}");
 }

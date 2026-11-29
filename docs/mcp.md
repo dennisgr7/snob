@@ -42,8 +42,9 @@ not overridden).
   `snob_unfollow`, `snob_like`, `snob_unlike`, `snob_automations`,
   `snob_automation_run`, `snob_jobs`. `snob_job` and `snob_job_cancel` declare none:
   their answer is the walk's, a page of the list it ended with, or how it stands; nor
-  does `snob_list`, whose answer is a page of accounts, the job that walks them or an
-  estimate. The
+  do `snob_list` and `snob_scan`, whose answer is a page of accounts or the scan, the
+  job that walks it or an estimate, nor `snob_snapshots`, `snob_scans` and
+  `snob_changes`, which answer a page of their rows or lists cut short and counted. The
   document says its shape (`snob_core::doc::schema::Described`), the tool's file names
   its document (`tools::cases::Listed`), and
   `answer::document::schema` makes it the answer as an agent gets it: no
@@ -136,13 +137,19 @@ start`, and `snob_automation_run` starts `snob watch once --automation`.
 
 `snob_list` and `snob_scan` take `same_day` (`--same-day`), always on a yes.
 
-**`snob_list` is asked about exactly when its walk would ask**: the question is its use
-case's (`api::lists::List`, `consent::ahead`), decided once the call is made, from files.
-Another account's list needs a yes, a walk past the day's accounts one too, and what is
-only read from storage needs none: `mode: "stored"`, a page past the first, and in a
-cooldown the stored list the walk would serve, handed over dated and unasked as the
-command line hands it. The walk still runs as a job, the command of the same list, which
-goes through the same use case with the yes on its line (`-y`).
+**`snob_list` and `snob_scan` are asked about exactly when their walk would ask**: the
+question is the use case's (`api::lists::{List, Scan}`, `consent::ahead`), decided once
+the call is made, from files. Another account's lists need a yes, a walk past the day's
+accounts one too, and what is only read from storage needs none: `mode: "stored"`, a
+page past the first, and in a cooldown the stored list the walk would serve, handed over
+dated and unasked as the command line hands it. The walk still runs as a job, the same
+command, which goes through the same use case with the yes on its line (`-y`).
+
+**A scan names its account one way, walked or stored**: as the call asked for it, cleaned
+(`target`), or the account's own name. **`snob_changes` says in its document what the
+command line tells a person beside it**: `oldest_instead`, the oldest capture compared
+from for want of one as old as `since` asked, and `alone`, the one whole capture there
+was nothing to compare with and which side is missing (`later`, `earlier`).
 
 **Never offered**: `login`, `import dyi`, `update`, setting up or changing an
 automation, and **a path or file name as an argument** ("One engine, every

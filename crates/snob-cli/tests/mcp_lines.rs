@@ -31,7 +31,7 @@ fn planned_job(tool: &str, args: Value) -> Plan {
         .unwrap_or_else(|| panic!("{tool} {args} should plan a background job"))
 }
 
-/// A list's walk once its use case has asked for a yes (`Plan::asking`):
+/// A walk once its use case has asked for a yes (`Plan::asking`):
 /// the plan a yes is given to, whose line carries it.
 fn asked(tool: &str, args: Value) -> Plan {
     let mut walk = planned_job(tool, args);
@@ -116,23 +116,17 @@ fn a_scan_and_a_list_walk_are_job_lines_the_command_line_takes() {
             json!({"list": "followers", "account": "someone", "same_day": true, "limit": 50}),
         ),
     ] {
-        // A list's question is its use case's to ask, once the call is
-        // made: its walk is a line the command line takes with the yes and
+        // A walk's question is its use case's to ask, once the call is
+        // made: its line is one the command line takes with the yes and
         // without it.
-        if tool == "snob_list" {
-            let walk = planned_job(tool, args.clone());
-            assert!(walk.ask.is_none(), "{tool} {args}");
-            let line = walk
-                .start_line(tool, args.as_object().unwrap(), Some("client 1"), None)
-                .unwrap();
-            taken(walk.globals().into_iter().chain(line));
-        }
-        let walk = match tool {
-            "snob_list" => asked(tool, args.clone()),
-            _ => planned_job(tool, args.clone()),
-        };
-        // A yes is only given to a call that asked.
-        let yes = walk.ask.is_some().then_some(&BY_CHAT);
+        let unasked = planned_job(tool, args.clone());
+        assert!(unasked.ask.is_none(), "{tool} {args}");
+        let line = unasked
+            .start_line(tool, args.as_object().unwrap(), Some("client 1"), None)
+            .unwrap();
+        taken(unasked.globals().into_iter().chain(line));
+        let walk = asked(tool, args.clone());
+        let yes = Some(&BY_CHAT);
         let line = walk
             .start_line(tool, args.as_object().unwrap(), Some("client 1"), yes)
             .unwrap();

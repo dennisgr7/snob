@@ -405,7 +405,6 @@ pub enum ToolAction {
     Accounts(accounts::AccountCall),
     Automations(automations::AutomationCall),
     Jobs(jobs::JobCall),
-    Lists(lists::ListCall),
     Content(content::ContentCall),
     /// A tool that runs as a use case, on the server's one path for them
     /// (`lib.rs`, `Server::call_case`).
@@ -547,9 +546,6 @@ fn parse_action(
     if let Some((call, plan)) = jobs::parse(name, args, offer)? {
         return Ok((ToolAction::Jobs(call), plan));
     }
-    if let Some((call, plan)) = lists::parse(name, args, offer)? {
-        return Ok((ToolAction::Lists(call), plan));
-    }
     if let Some((call, plan)) = content::parse(name, args, offer)? {
         return Ok((ToolAction::Content(call), plan));
     }
@@ -564,7 +560,6 @@ pub fn refused_ahead(
     acting_account: Option<&str>,
 ) -> Option<Answer> {
     let outcome = match &prepared.action {
-        ToolAction::Lists(call) => lists::refused_ahead(call, &prepared.plan, env, acting_account),
         ToolAction::Content(call) => content::refused_ahead(call, env, acting_account),
         ToolAction::Accounts(call) => accounts::refused_ahead(call, env, acting_account),
         _ => return None,
@@ -594,9 +589,6 @@ pub async fn execute_inline(
         ToolAction::Jobs(jobs::JobCall::Show { .. } | jobs::JobCall::Cancel { .. }) => Err(
             anyhow::anyhow!("job show and cancel are handled directly by the server"),
         ),
-        ToolAction::Lists(call) => {
-            lists::execute_inline(call, env, acting_account, front, max_wait).await
-        }
         ToolAction::Content(call) => {
             content::execute(
                 call,

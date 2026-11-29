@@ -2190,6 +2190,44 @@ mod tests {
         assert!(told.whole.is_none());
     }
 
+    /// A read made in the call that fails after a list was served keeps
+    /// where that list came from and how far it went, as a job's failure
+    /// does.
+    #[test]
+    fn a_failure_in_the_call_keeps_what_was_served_before_it() {
+        use snob_engine::runtime::host::{Progress as _, Served};
+        let (front, _rx) =
+            crate::front::McpFront::new(snob_engine::runtime::CancelToken::default(), false);
+        front.progress.served(&Served {
+            list: snob_core::model::ListKind::Following,
+            from: "walked",
+            taken_at: snob_core::Epoch::new(1_700_000_000),
+            cooldown_until: None,
+            reason: snob_core::model::StopReason::Truncated,
+            own_changes: 0,
+            limited: Some(snob_engine::runtime::pager::Limited {
+                shown: 49,
+                declared: Some(60),
+            }),
+        });
+        let error = anyhow::anyhow!("the following list could not be read in full");
+        let told = from_error(
+            &error,
+            &served_values(&front.progress.served_records()),
+            None,
+        );
+        assert!(told.failed);
+        let error = &told.body["error"];
+        assert_eq!(
+            error["code"],
+            snob_engine::runtime::sentences::LIMITED_REASON,
+            "{error}"
+        );
+        assert_eq!(error["complete"], false, "{error}");
+        assert_eq!(error["served"][0]["list"], "following", "{error}");
+        assert_eq!(error["served"][0]["stopped"], "truncated", "{error}");
+    }
+
     fn finished(code: ExitCode, json: Option<Value>, error: Option<Value>) -> Finished {
         Finished {
             code,
