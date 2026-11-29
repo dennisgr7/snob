@@ -142,9 +142,48 @@ fn snob_beside(exe: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The longest path the app's sockets under a scenario's root may take:
+/// a Unix socket's is at most 107 bytes on Linux and 103 on macOS.
+#[cfg(unix)]
+const MOST_SOCKET_PATH: usize = 100;
+
+/// The longest of those sockets, under the root.
+#[cfg(unix)]
+const SOCKET_IN_A_ROOT: &str = "data/desktop-control.sock";
+
+/// A scenario's root: `<out>/roots/<its name>`, **its name cut short and
+/// told apart by a hash where the app's control socket under it would be
+/// too long a path to listen at** (Unix; a pipe's name on Windows is not a
+/// path).
+fn root_of(out: &Path, name: &str) -> PathBuf {
+    let roots = out.join("roots");
+    let full = slug(name);
+    #[cfg(unix)]
+    {
+        let roots = std::path::absolute(&roots).unwrap_or_else(|_| roots.clone());
+        let taken = roots.as_os_str().len() + 2 + SOCKET_IN_A_ROOT.len();
+        let room = MOST_SOCKET_PATH.saturating_sub(taken);
+        if full.len() > room {
+            // FNV-1a: the same name gets the same root on every run.
+            let mut hash: u32 = 0x811c_9dc5;
+            for byte in name.bytes() {
+                hash ^= u32::from(byte);
+                hash = hash.wrapping_mul(0x0100_0193);
+            }
+            let cut = full[..room.saturating_sub(9).min(full.len())].trim_end_matches('-');
+            return roots.join(if cut.is_empty() {
+                format!("{hash:08x}")
+            } else {
+                format!("{cut}-{hash:08x}")
+            });
+        }
+    }
+    roots.join(full)
+}
+
 /// A scenario's own corner of `out`.
 fn stage<'a>(lab: &'a Lab, out: &Path, name: &str, start: Start) -> anyhow::Result<Stage<'a>> {
-    let root = out.join("roots").join(slug(name));
+    let root = root_of(out, name);
     if root.exists() {
         std::fs::remove_dir_all(&root)?;
     }
