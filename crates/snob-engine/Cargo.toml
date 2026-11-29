@@ -130,6 +130,9 @@ snob-engine = { path = ".", features = ["fixtures"] }
 tokio = { workspace = true, features = ["test-util"] }
 wiremock.workspace = true
 tempfile.workspace = true
+# The documents' own samples, which an engine value's sample is held to
+# (`actions::profile`).
+snob-core = { workspace = true, features = ["watch-config", "samples"] }
 # Snapshots of the documents an engine value prints (`actions::profile`),
 # pinned beside the value as snob-core pins its own.
 insta.workspace = true

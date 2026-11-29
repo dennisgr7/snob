@@ -662,6 +662,9 @@ pub fn populated() -> Profile {
     }
 }
 
+/// Aggregated by nothing: the documents guard (`snob-core`'s
+/// `tests/documents.rs`) wants a sample beside every `impl Document`, this
+/// engine value's included.
 #[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<doc::Sample> {
     let read = Read {
@@ -683,6 +686,13 @@ mod tests {
     #[test]
     fn a_populated_profile_serializes_to_the_contract_shape() {
         insta::assert_snapshot!(serde_json::to_string_pretty(&populated().to_json()).unwrap());
+    }
+
+    /// The engine's sample is the document's own, field for field, so the
+    /// two cannot drift apart.
+    #[test]
+    fn the_populated_profile_is_the_documents_own_sample() {
+        assert_eq!(populated().document(), doc::profile::populated());
     }
 
     /// A private account the viewer does not follow keeps its highlights and
