@@ -1063,6 +1063,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until_screen("start").await?;
             app.click("start-paste").await?;
             app.until_screen("paste").await?;
+            // The list comes once each browser has said its version, which
+            // takes Chromium seconds on a loaded Linux.
+            app.until("the browsers listed", |seen| {
+                node(seen, "paste-browser").is_ok()
+            })
+            .await?;
             app.click("paste-browser").await?;
         }
         "reels-loading" => {
@@ -1503,6 +1509,37 @@ async fn look_like(app: &mut Driven, looks: Looks) -> anyhow::Result<Answer> {
     app.look().await
 }
 
+/// The window once three looks in a row draw it alike. What a view fits to
+/// the size it was last drawn at, as the editor's canvas is, comes a frame
+/// and a task later than a resize, which a loaded machine may not have run
+/// in `look_like`'s wait: a look at it then still has the old fit, and the
+/// audit finds a step cut by the window's edge. Something that keeps moving
+/// is taken as it is after `SETTLE_AT_MOST`.
+async fn settled(app: &mut Driven) -> anyhow::Result<Answer> {
+    const SETTLE_AT_MOST: Duration = Duration::from_secs(3);
+    let alike = |one: &Answer, other: &Answer| {
+        one.window == other.window
+            && one.nodes.len() == other.nodes.len()
+            && one
+                .nodes
+                .iter()
+                .zip(&other.nodes)
+                .all(|(a, b)| a.id == b.id && a.bounds == b.bounds)
+    };
+    let since = Instant::now();
+    let mut seen = app.look().await?;
+    let mut same = 0;
+    loop {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let again = app.look().await?;
+        same = if alike(&seen, &again) { same + 1 } else { 0 };
+        seen = again;
+        if same == 2 || since.elapsed() > SETTLE_AT_MOST {
+            return Ok(seen);
+        }
+    }
+}
+
 /// How far the profile is turned under the band, and a list of people in
 /// its own box, at the usual text.
 const PROFILE_TURN: f32 = 240.0;
@@ -1792,7 +1829,8 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             let outcome = Outcome::of("accessibility", format!("{screen}, {}", look.name), since);
             let audited = async {
                 let app = stage.app()?;
-                let seen = look_like(app, look).await?;
+                look_like(app, look).await?;
+                let seen = settled(app).await?;
                 let wrong = audit(&seen, true);
                 expect(wrong.is_empty(), || wrong.join("; "))
             }
