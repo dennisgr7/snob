@@ -181,9 +181,10 @@ fn stopped(list: &str) -> String {
 /// A moment the job's record gives in seconds, as the extension writes one:
 /// ISO 8601, in UTC.
 fn iso(seconds: i64) -> String {
-    chrono::DateTime::<chrono::Utc>::from_timestamp(seconds, 0)
-        .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    jiff::Timestamp::from_second(seconds)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
 }
 
 #[cfg(test)]

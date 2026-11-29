@@ -1590,8 +1590,11 @@ fn in_the_chat(
     ticket: &seal::Ticket,
     previous: Option<&str>,
 ) -> CallToolResult {
-    let until = chrono::DateTime::<chrono::Local>::from(ticket.expires_at)
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    let until = jiff::Timestamp::try_from(ticket.expires_at)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .strftime("%Y-%m-%dT%H:%M:%S%:z")
+        .to_string();
     let token = &ticket.token;
     let again = match previous {
         Some(EXPIRED) => "The confirmation this call brought had expired, so it is asked again. ",
@@ -1767,10 +1770,7 @@ mod tests {
         assert_eq!(body["confirmation"], ticket.token.as_str());
         assert!(body["previous"].is_null());
         let expires = body["expires_at"].as_str().unwrap();
-        assert!(
-            chrono::DateTime::parse_from_rfc3339(expires).is_ok(),
-            "{expires}"
-        );
+        assert!(expires.parse::<jiff::Timestamp>().is_ok(), "{expires}");
 
         let said = serde_json::to_value(&asked.content[0]).unwrap()["text"]
             .as_str()

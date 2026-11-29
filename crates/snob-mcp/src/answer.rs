@@ -1328,9 +1328,9 @@ pub fn incomplete(body: &Value) -> Option<String> {
 
 /// A moment in seconds since the epoch, in UTC, as an agent is told it.
 fn utc(seconds: i64) -> String {
-    chrono::DateTime::from_timestamp(seconds, 0).map_or_else(
-        || seconds.to_string(),
-        |at| at.format("%Y-%m-%d %H:%M UTC").to_string(),
+    jiff::Timestamp::from_second(seconds).map_or_else(
+        |_| seconds.to_string(),
+        |at| at.strftime("%Y-%m-%d %H:%M UTC").to_string(),
     )
 }
 

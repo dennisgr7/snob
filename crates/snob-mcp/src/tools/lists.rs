@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::TimeZone;
+use jiff::tz::AmbiguousOffset;
 use serde_json::{Map, Value, json};
 use snob_core::Epoch;
 use snob_core::filters::{Attribute, Filter};
@@ -127,7 +127,7 @@ pub enum ChangesPick {
     Between { from: i64, to: Option<i64> },
     UpTo(i64),
     SinceAgo(Duration),
-    SinceDay(chrono::NaiveDate),
+    SinceDay(jiff::civil::Date),
 }
 
 impl ChangesPick {
@@ -141,11 +141,17 @@ impl ChangesPick {
             Self::UpTo(to) => Pick::UpTo(*to),
             Self::SinceAgo(ago) => Pick::Since(now - *ago),
             Self::SinceDay(day) => {
-                let midnight = day.and_hms_opt(0, 0, 0).unwrap_or_default();
-                let at = chrono::Local
-                    .from_local_datetime(&midnight)
-                    .earliest()
-                    .map_or_else(|| midnight.and_utc().timestamp(), |t| t.timestamp());
+                let midnight = day.to_datetime(jiff::civil::Time::midnight());
+                let local = jiff::tz::TimeZone::system().to_ambiguous_timestamp(midnight);
+                let first = match local.offset() {
+                    AmbiguousOffset::Gap { .. } => None,
+                    _ => local.earlier().ok(),
+                };
+                // A midnight the clocks jump over is UTC's.
+                let at = first.map_or_else(
+                    || day.duration_since(jiff::civil::date(1970, 1, 1)).as_secs(),
+                    |t| t.as_second(),
+                );
                 Pick::Since(Epoch::new(at))
             }
         }
@@ -1170,7 +1176,7 @@ fn parse_changes(args: &Map<String, Value>) -> Result<(ListCall, Plan), String> 
     let since = match args.get("since") {
         None | Some(Value::Null) => None,
         Some(Value::String(since)) => {
-            if let Ok(day) = chrono::NaiveDate::parse_from_str(since, "%Y-%m-%d") {
+            if let Ok(day) = jiff::civil::Date::strptime("%Y-%m-%d", since) {
                 Some((since.clone(), ChangesPick::SinceDay(day)))
             } else {
                 let ago = snob_core::duration::parse(since).map_err(|_| {
