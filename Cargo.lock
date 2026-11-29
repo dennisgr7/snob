@@ -3134,6 +3134,7 @@ dependencies = [
  "chrono",
  "directories",
  "fastrand",
+ "insta",
  "keyring-core",
  "libc",
  "proptest",

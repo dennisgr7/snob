@@ -15,6 +15,8 @@
 //! you looked**: `crates/snob-core/tests/no_seen.rs` holds it.
 
 use anyhow::{Result, anyhow};
+use serde::Serialize;
+use snob_core::doc::{self, Document};
 use snob_core::model::{User, printable};
 use snob_core::{Epoch, Pk};
 use snob_ig::client::IgClient;
@@ -121,10 +123,90 @@ impl Profile {
             Visibility::Hidden => Visibility::Hidden,
         })
     }
+
+    /// The page as every front prints and answers it: **the one builder of
+    /// the profile document**.
+    pub fn document(&self) -> doc::profile::Profile {
+        let highlights = match &self.highlights {
+            Visibility::Shown(list) => Some(
+                list.iter()
+                    .enumerate()
+                    .map(|(index, h)| doc::profile::HighlightRow {
+                        number: index + 1,
+                        id: h.id.clone(),
+                        title: h.title.clone(),
+                        items: h.declared_items,
+                        updated_at: h.updated_at,
+                    })
+                    .collect(),
+            ),
+            Visibility::Hidden => None,
+        };
+        let stories_up = match self.stories_up() {
+            Some(Visibility::Shown(n)) => Some(n),
+            Some(Visibility::Hidden) | None => None,
+        };
+        doc::profile::Profile {
+            username: self.username.clone(),
+            full_name: self.full_name.clone(),
+            biography: self.biography.clone(),
+            external_url: self.external_url.clone(),
+            private: self.is_private,
+            verified: self.is_verified,
+            category: self.category.clone(),
+            counts: doc::profile::Counts {
+                followers: self.followers,
+                following: self.following,
+                posts: self.posts,
+            },
+            relation: self.relation.map(|r| doc::profile::Relation {
+                you_follow: r.you_follow,
+                follows_you: r.follows_you,
+                you_requested: r.you_requested,
+                they_requested: r.they_requested,
+            }),
+            followed_by: self.mutual.as_ref().map(|m| doc::profile::FollowedBy {
+                count: m.count,
+                accounts: m.people.clone(),
+                complete: m.complete,
+            }),
+            highlights,
+            stories_up,
+            hidden: !matches!(self.highlights, Visibility::Shown(_)),
+            read_at: self.read_at,
+        }
+    }
+}
+
+/// The engine's value, which carries what the document does not (the pk,
+/// the pictures' addresses, the stories), printed as the document.
+impl Document for Profile {
+    const NAME: &'static str = "profile";
+    fn to_json(&self) -> serde_json::Value {
+        doc::json(&self.document())
+    }
+}
+
+/// A profile read, and what reading it spent: what `api::content::Profile`
+/// answers.
+#[derive(Debug)]
+pub struct Read {
+    pub profile: Profile,
+    /// The requests the call paid for, its look-up of the viewer's own name
+    /// included.
+    pub requests: u32,
+}
+
+impl Document for Read {
+    const NAME: &'static str = "profile";
+    fn to_json(&self) -> serde_json::Value {
+        self.profile.to_json()
+    }
 }
 
 /// Whether a read walks the mutual list or leaves it for a later click.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MutualPolicy {
     WalkNow,
     Defer,
@@ -507,4 +589,131 @@ pub async fn picture(
         bytes,
         source,
     })
+}
+
+/// Another account's page with every part filled, its pictures' addresses
+/// and its stories included, which the document leaves out.
+#[cfg(any(test, feature = "samples"))]
+pub fn populated() -> Profile {
+    let friend = |pk: u64, name: &str| User {
+        pk: Pk::new(pk),
+        username: name.into(),
+        full_name: Some("Friend Name".into()),
+        is_private: Some(false),
+        is_verified: Some(true),
+        pfp_url: Some("https://cdn.example/friend.jpg".into()),
+        pfp_anonymous: None,
+        you_follow: None,
+        you_requested: None,
+    };
+    Profile {
+        pk: Pk::new(7),
+        username: "someone".into(),
+        full_name: Some("Some One".into()),
+        biography: Some("first line\nsecond line".into()),
+        external_url: Some("https://example.test/me".into()),
+        is_private: true,
+        is_verified: false,
+        category: Some("Photographer".into()),
+        followers: Some(244),
+        following: Some(319),
+        posts: Some(0),
+        relation: Some(Relation {
+            you_follow: true,
+            follows_you: true,
+            you_requested: false,
+            they_requested: false,
+        }),
+        mutual: Some(Mutual {
+            count: 33,
+            preview: ["ana", "luis", "eva"].map(String::from).to_vec(),
+            people: vec![
+                friend(10, "pat"),
+                friend(11, "ana"),
+                friend(12, "luis"),
+                friend(13, "eva"),
+            ],
+            complete: false,
+        }),
+        highlights: Visibility::Shown(vec![Highlight {
+            id: "highlight:1".into(),
+            title: "trip".into(),
+            declared_items: Some(5),
+            created_at: None,
+            updated_at: Some(Epoch::new(1_773_489_600)),
+            cover: Some("https://cdn.example/cover.jpg".into()),
+        }]),
+        pfp_url: Some("https://cdn.example/pfp.jpg".into()),
+        pfp_full_size: Some("https://cdn.example/pfp-full.jpg".into()),
+        pfp_small: None,
+        pfp_anonymous: false,
+        story_up: true,
+        stories: Some(Visibility::Shown(vec![Story {
+            pk: "1".into(),
+            kind: media::Kind::Photo,
+            taken_at: Epoch::new(1_773_576_000),
+            expiring_at: Some(Epoch::new(1_773_662_400)),
+            url: Some("https://cdn.example/story.jpg".into()),
+            mentions: vec!["friend".into()],
+            thumb: Some("https://cdn.example/story-thumb.jpg".into()),
+            best: None,
+        }])),
+        read_at: Epoch::new(1_773_576_000),
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<doc::Sample> {
+    let read = Read {
+        profile: populated(),
+        requests: 4,
+    };
+    vec![
+        (Profile::NAME, populated().to_json()),
+        ("profile_read", read.to_json()),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The engine's value prints the profile document, and nothing of what
+    /// it carries besides: its pk, its pictures' addresses, its stories.
+    #[test]
+    fn a_populated_profile_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(serde_json::to_string_pretty(&populated().to_json()).unwrap());
+    }
+
+    /// A private account the viewer does not follow keeps its highlights and
+    /// stories back: `null`, and said so, never an empty list or a zero.
+    #[test]
+    fn a_part_kept_back_is_null_and_said() {
+        let mut profile = populated();
+        profile.highlights = Visibility::Hidden;
+        profile.stories = Some(Visibility::Hidden);
+        let json = profile.to_json();
+        assert!(json["highlights"].is_null(), "{json}");
+        assert!(json["stories_up"].is_null(), "{json}");
+        assert_eq!(json["hidden"], true, "{json}");
+
+        // Stories not asked for are not counted either.
+        profile.highlights = Visibility::Shown(Vec::new());
+        profile.stories = None;
+        let json = profile.to_json();
+        assert_eq!(json["highlights"], serde_json::json!([]), "{json}");
+        assert!(json["stories_up"].is_null(), "{json}");
+        assert_eq!(json["hidden"], false, "{json}");
+    }
+
+    /// What a read answers is its profile's document, whatever it spent.
+    #[test]
+    fn a_read_prints_its_profile() {
+        let read = Read {
+            profile: populated(),
+            requests: 9,
+        };
+        assert_eq!(read.to_json(), read.profile.to_json());
+        assert_eq!(samples().len(), 2);
+    }
 }
