@@ -374,7 +374,7 @@ fn open_as(
         notices: host::current_notices(),
         cancel: stop,
     };
-    let account = found_as(engine.account(&Who::Pk(viewer)))?;
+    let account = found_as(paths, viewer, engine.account(&Who::Pk(viewer)))?;
     account
         .begin(front, WhenHeld::Refuse)
         .map(|app| (viewer, app))
@@ -383,11 +383,20 @@ fn open_as(
 
 /// The account the view acts as, as the engine found it. **Its own account
 /// gone from the registry is no session** (signed out meanwhile), never a
-/// name nobody goes by: [`said_as`] reads only what beginning it refused.
-fn found_as(found: Result<snob_engine::Account, Failure>) -> Result<snob_engine::Account, Unread> {
-    found.map_err(|_| {
-        tracing::info!("the account the view acts as is no longer here");
-        Unread::NoSession
+/// name nobody goes by; any other refusal is said as [`said_as`] says it,
+/// an unreadable registry logged under its code.
+fn found_as(
+    paths: &AppPaths,
+    viewer: Pk,
+    found: Result<snob_engine::Account, Failure>,
+) -> Result<snob_engine::Account, Unread> {
+    found.map_err(|failure| {
+        if failure.doc.reason == Some(Reason::NoSuchAccount) {
+            tracing::info!("the account the view acts as is no longer here");
+            Unread::NoSession
+        } else {
+            said_as(paths, viewer, &failure.doc, failure.error())
+        }
     })
 }
 
@@ -519,9 +528,32 @@ mod tests {
             )
         };
         assert_eq!(gone().reason(), Some(Reason::NoSuchAccount));
-        assert_eq!(found_as(Err(gone())).err(), Some(Unread::NoSession));
+        assert_eq!(
+            found_as(&paths, ME, Err(gone())).err(),
+            Some(Unread::NoSession)
+        );
         let read = gone();
         assert_eq!(said_as(&paths, ME, &read.doc, read.error()), Unread::Nobody);
+    }
+
+    /// A lookup refused for another cause than the account gone (an
+    /// unreadable `accounts.toml`) is a failure logged under its code, not
+    /// a session gone.
+    #[test]
+    fn a_lookup_refused_for_another_cause_is_a_failure_not_no_session() {
+        let (_root, paths) = paths();
+        let unreadable = Failure::of(anyhow::anyhow!("accounts.toml could not be read"));
+        assert_eq!(unreadable.reason(), None);
+        let Some(Unread::Failed(code)) = found_as(&paths, ME, Err(unreadable)).err() else {
+            panic!("not a failure");
+        };
+        assert!(!code.contains("accounts.toml"), "{code}");
+        let signed_out =
+            Failure::of(ExitError::new(ExitCode::NoSession, "no account is signed in").into());
+        assert_eq!(
+            found_as(&paths, ME, Err(signed_out)).err(),
+            Some(Unread::NoSession)
+        );
     }
 
     #[test]
