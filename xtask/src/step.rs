@@ -22,7 +22,11 @@ pub enum Program {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     pub dir: Dir,
+    /// Taken out of the command's environment.
+    pub unset: Vec<&'static str>,
     pub env: Vec<(&'static str, &'static str)>,
+    /// What the program runs under (`xvfb-run -a`), if anything.
+    pub under: Vec<&'static str>,
     pub program: Program,
     pub args: Vec<String>,
 }
@@ -31,7 +35,9 @@ impl Step {
     pub fn cargo<S: AsRef<str>>(dir: Dir, args: &[S]) -> Self {
         Step {
             dir,
+            unset: Vec::new(),
             env: Vec::new(),
+            under: Vec::new(),
             program: Program::Cargo,
             args: args.iter().map(|arg| arg.as_ref().to_string()).collect(),
         }
@@ -51,6 +57,18 @@ impl Step {
     }
 
     #[must_use]
+    pub fn without_env(mut self, name: &'static str) -> Self {
+        self.unset.push(name);
+        self
+    }
+
+    #[must_use]
+    pub fn under(mut self, wrapper: &[&'static str]) -> Self {
+        self.under.extend(wrapper);
+        self
+    }
+
+    #[must_use]
     pub fn with_args<S: AsRef<str>>(mut self, args: &[S]) -> Self {
         self.args
             .extend(args.iter().map(|arg| arg.as_ref().to_string()));
@@ -60,11 +78,19 @@ impl Step {
     /// The command as a person would type it at the repository's root in a
     /// POSIX shell.
     pub fn shown(&self) -> String {
-        let mut words: Vec<String> = self
-            .env
-            .iter()
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect();
+        let mut words: Vec<String> = Vec::new();
+        if !self.unset.is_empty() {
+            words.push("env".to_string());
+            for name in &self.unset {
+                words.push(format!("-u {name}"));
+            }
+        }
+        words.extend(
+            self.env
+                .iter()
+                .map(|(name, value)| format!("{name}={value}")),
+        );
+        words.extend(self.under.iter().map(|word| word.to_string()));
         words.push(
             match self.program {
                 Program::Cargo => "cargo",
@@ -146,12 +172,22 @@ fn command_of(root: &Path, step: &Step) -> Result<Command, String> {
         }
         Program::Bash => bash()?,
     };
-    let mut command = Command::new(program);
+    let mut command = match step.under.split_first() {
+        Some((wrapper, its_args)) => {
+            let mut command = Command::new(wrapper);
+            command.args(its_args).arg(program);
+            command
+        }
+        None => Command::new(program),
+    };
     command.current_dir(match step.dir {
         Dir::Root => root.to_path_buf(),
         Dir::Desktop => root.join("apps").join("desktop"),
     });
     command.args(&step.args);
+    for name in &step.unset {
+        command.env_remove(name);
+    }
     for (name, value) in &step.env {
         command.env(name, value);
     }
@@ -206,6 +242,17 @@ mod tests {
         assert_eq!(
             step.shown(),
             "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run -E 'package(snob-core) & kind(test)'"
+        );
+    }
+
+    #[test]
+    fn a_step_run_under_a_wrapper_without_a_variable_reads_as_typed() {
+        let step = Step::cargo(Dir::Desktop, &["harness", "quick"])
+            .without_env("WAYLAND_DISPLAY")
+            .under(&["xvfb-run", "-a"]);
+        assert_eq!(
+            step.shown(),
+            "(cd apps/desktop && env -u WAYLAND_DISPLAY xvfb-run -a cargo harness quick)"
         );
     }
 

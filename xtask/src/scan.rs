@@ -4,9 +4,14 @@
 //! A test is one when it is gated on an MCP feature or its body starts the
 //! server (`"mcp"` as an argument, or a client of it). The test files are
 //! formatted by rustfmt, so a top-level test is a `fn` at the start of a line
-//! whose body ends at the first `}` alone on a line.
+//! whose body ends at the first `}` alone on a line, or on its own line.
+//!
+//! **Every test of a file is told one or the other, or the file is
+//! refused**: a test this reading does not see (one in a module, one whose
+//! shape it does not know) would otherwise leave `verify mcp` for `verify
+//! cli` in silence.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -14,15 +19,28 @@ use std::path::Path;
 /// argument, or one of the clients the test files speak to it with.
 const STARTS_THE_SERVER: [&str; 3] = ["\"mcp\"", "McpClient", "Agent::start"];
 
-/// The top-level tests of one source file that drive `snob mcp`.
-pub fn mcp_tests_in(source: &str) -> Vec<String> {
+/// One test of a file, and whether it drives `snob mcp`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Test {
+    pub name: String,
+    pub mcp: bool,
+}
+
+fn is_test_attribute(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("#[test]") || line.starts_with("#[tokio::test")
+}
+
+/// Every test of one source file, each told an MCP test or not; refused
+/// when the tests told are not every test attribute of the file, once each.
+pub fn tests_in(source: &str) -> Result<Vec<Test>, String> {
     let mut found = Vec::new();
     let mut attribute_says_test = false;
     let mut attribute_says_mcp = false;
     let mut lines = source.lines();
     while let Some(line) = lines.next() {
         if line.starts_with("#[") {
-            if line.starts_with("#[test]") || line.starts_with("#[tokio::test") {
+            if is_test_attribute(line) {
                 attribute_says_test = true;
             }
             if line.starts_with("#[cfg") && line.contains("feature = \"mcp") {
@@ -47,26 +65,56 @@ pub fn mcp_tests_in(source: &str) -> Vec<String> {
         let Some(name) = name.filter(|name| !name.is_empty()) else {
             continue;
         };
-        if !is_test {
-            continue;
-        }
         let mut starts_the_server = is_mcp;
-        for body in lines.by_ref() {
-            if body == "}" {
-                break;
+        // A body on the line of its `fn` ends there.
+        if !line.trim_end().ends_with('}') {
+            for body in lines.by_ref() {
+                if body == "}" {
+                    break;
+                }
+                starts_the_server |= STARTS_THE_SERVER.iter().any(|mark| body.contains(mark));
             }
-            starts_the_server |= STARTS_THE_SERVER.iter().any(|mark| body.contains(mark));
         }
-        if starts_the_server {
-            found.push(name.to_string());
+        if is_test {
+            found.push(Test {
+                name: name.to_string(),
+                mcp: starts_the_server,
+            });
         }
     }
-    found
+    let attributes = source
+        .lines()
+        .filter(|line| is_test_attribute(line))
+        .count();
+    if found.len() != attributes {
+        return Err(format!(
+            "{attributes} test attributes and {} top-level tests read: a test inside a \
+             module, or of a shape this reading does not know, would be told neither an \
+             MCP test nor a command line's (xtask/src/scan.rs)",
+            found.len()
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    if let Some(twice) = found.iter().find(|test| !seen.insert(test.name.as_str())) {
+        return Err(format!("the test `{}` is read twice", twice.name));
+    }
+    Ok(found)
 }
 
-/// Each integration test file of `dir` (by its binary's name) that holds
-/// tests driving `snob mcp`, with their names.
-pub fn mcp_tests(dir: &Path) -> Result<BTreeMap<String, Vec<String>>, String> {
+/// The top-level tests of one source file that drive `snob mcp`.
+#[cfg(test)]
+pub fn mcp_tests_in(source: &str) -> Vec<String> {
+    tests_in(source)
+        .unwrap()
+        .into_iter()
+        .filter(|test| test.mcp)
+        .map(|test| test.name)
+        .collect()
+}
+
+/// Every integration test file of `dir`, by its binary's name, with its
+/// tests.
+pub fn tests_of(dir: &Path) -> Result<BTreeMap<String, Vec<Test>>, String> {
     let mut by_binary = BTreeMap::new();
     let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
     for entry in entries {
@@ -81,12 +129,26 @@ pub fn mcp_tests(dir: &Path) -> Result<BTreeMap<String, Vec<String>>, String> {
         };
         let source = fs::read_to_string(&path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let names = mcp_tests_in(&source);
-        if !names.is_empty() {
-            by_binary.insert(binary.to_string(), names);
-        }
+        let tests = tests_in(&source).map_err(|why| format!("{}: {why}", path.display()))?;
+        by_binary.insert(binary.to_string(), tests);
     }
     Ok(by_binary)
+}
+
+/// Each integration test file of `dir` (by its binary's name) that holds
+/// tests driving `snob mcp`, with their names.
+pub fn mcp_tests(dir: &Path) -> Result<BTreeMap<String, Vec<String>>, String> {
+    Ok(tests_of(dir)?
+        .into_iter()
+        .filter_map(|(binary, tests)| {
+            let names: Vec<String> = tests
+                .into_iter()
+                .filter(|test| test.mcp)
+                .map(|test| test.name)
+                .collect();
+            (!names.is_empty()).then_some((binary, names))
+        })
+        .collect())
 }
 
 /// A nextest filter matching exactly these tests, binary by binary.
@@ -153,6 +215,33 @@ async fn a_test_speaking_through_an_agent_is_one() {
                 "a_test_speaking_through_an_agent_is_one",
             ]
         );
+        assert_eq!(tests_in(SAMPLE).unwrap().len(), 6);
+    }
+
+    #[test]
+    fn a_test_whose_body_is_on_its_own_line_does_not_swallow_the_next() {
+        let source = "#[test]\nfn empty() {}\n\n#[test]\nfn next() {\n\tsnob(&[\"mcp\"]);\n}\n";
+        assert_eq!(
+            tests_in(source).unwrap(),
+            [
+                Test {
+                    name: "empty".to_string(),
+                    mcp: false
+                },
+                Test {
+                    name: "next".to_string(),
+                    mcp: true
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_with_a_test_this_reading_cannot_tell_is_refused() {
+        let nested = "mod inner {\n\t#[test]\n\tfn hidden() {}\n}\n";
+        assert!(tests_in(nested).is_err());
+        let twice = "#[test]\nfn same() {\n}\n#[test]\nfn same() {\n}\n";
+        assert!(tests_in(twice).is_err());
     }
 
     #[test]
@@ -169,6 +258,10 @@ async fn a_test_speaking_through_an_agent_is_one() {
             Some("(binary(headless) & test(/^(a)$/)) | (binary(sandbox) & test(/^(b|c)$/))")
         );
         assert_eq!(filter_of(&BTreeMap::new()), None);
+    }
+
+    fn the_command_lines_tests() -> BTreeMap<String, Vec<Test>> {
+        tests_of(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/snob-cli/tests")).unwrap()
     }
 
     #[test]
@@ -191,5 +284,48 @@ async fn a_test_speaking_through_an_agent_is_one() {
                 .iter()
                 .any(|name| name == "an_agents_likes_count_toward_max_writes_per_day")
         );
+    }
+
+    /// `verify cli` is the sandbox and web tests not named by `verify mcp`'s
+    /// filter, so the two share them out exactly when every test of those
+    /// files is read, once, and the filter names each MCP test of them.
+    #[test]
+    fn verify_cli_and_verify_mcp_together_run_every_sandbox_and_web_test_once() {
+        let all = the_command_lines_tests();
+        let named =
+            mcp_tests(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/snob-cli/tests"))
+                .unwrap();
+        for binary in ["sandbox", "web"] {
+            let tests = &all[binary];
+            let source = fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../crates/snob-cli/tests")
+                    .join(format!("{binary}.rs")),
+            )
+            .unwrap();
+            assert_eq!(
+                tests.len(),
+                source
+                    .lines()
+                    .filter(|line| is_test_attribute(line))
+                    .count(),
+                "{binary}"
+            );
+            let mcp: BTreeSet<&str> = named
+                .get(binary)
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect();
+            let (to_mcp, to_cli): (Vec<&Test>, Vec<&Test>) = tests
+                .iter()
+                .partition(|test| mcp.contains(test.name.as_str()));
+            assert_eq!(to_mcp.len() + to_cli.len(), tests.len(), "{binary}");
+            assert!(to_mcp.iter().all(|test| test.mcp), "{binary}");
+            assert!(to_cli.iter().all(|test| !test.mcp), "{binary}");
+            assert_eq!(to_mcp.len(), mcp.len(), "{binary}");
+        }
+        assert!(!all["sandbox"].iter().all(|test| test.mcp));
+        assert!(all["sandbox"].iter().any(|test| test.mcp));
     }
 }

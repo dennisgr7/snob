@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::affected::GUARDS_FILTER;
-use crate::args::{Args, chooses_a_profile};
+use crate::args::{Args, chooses_a_profile, filtersets_of, ignores_the_default_filter};
 use crate::scan;
 use crate::step::{Dir, Step};
 
@@ -16,6 +16,12 @@ pub const BROWSER_FILTER: &str = "binary(headless) \
       test(/^browser::headless::tests::[^:]+$/) \
       | test(=browser::owner::tests::an_intent_is_answered_through_the_owner_and_without_one)\
     ))";
+
+/// The one binary whose tests open a browser window that is never headless
+/// (the login window, `cdp::launch`): **on a desktop it opens on the
+/// screen**, so no flow runs it unless `--open-browser-window` says so. The
+/// Linux container runs it on a display of its own (`tools/ci/ci.sh`).
+pub const OPENS_A_WINDOW: &str = "binary(browser_pipe)";
 
 /// The packages that hold a browser-driven test.
 const BROWSER_PACKAGES: [&str; 2] = ["snob-engine", "snob-cli"];
@@ -42,6 +48,10 @@ impl Selection {
             }
         }
     }
+
+    fn may_reach_the_window(&self) -> bool {
+        self.whole_workspace || self.packages.contains(&"snob-engine")
+    }
 }
 
 /// How nextest is to run a selection.
@@ -50,12 +60,78 @@ pub enum Browsers {
     /// The `agent` profile, which skips the browser-driven tests.
     Skipped,
     /// The `ci` profile, which retries a browser's flake, with a browser
-    /// that does not start failing the run instead of skipping it.
+    /// that does not start failing the run instead of skipping it; without
+    /// `browser_pipe`.
     Required,
+    /// `Required`, and `browser_pipe` too (`--open-browser-window`).
+    WithWindow,
 }
 
-/// The nextest command of a selection.
-pub fn nextest(selection: &Selection, browsers: Browsers, extra: &[String]) -> Step {
+impl Browsers {
+    pub fn asked(args: &Args) -> Self {
+        if args.browser_window {
+            Browsers::WithWindow
+        } else if args.browser {
+            Browsers::Required
+        } else {
+            Browsers::Skipped
+        }
+    }
+}
+
+/// One filterset matching what every one given matches. **nextest runs
+/// what any one `-E` matches**, so a flow hands it one, never several.
+pub fn all_of(filtersets: &[String]) -> Option<String> {
+    joined(filtersets, " & ")
+}
+
+fn joined(filtersets: &[String], with: &str) -> Option<String> {
+    match filtersets {
+        [] => None,
+        [one] => Some(one.clone()),
+        many => Some(
+            many.iter()
+                .map(|filterset| parenthesized(filterset))
+                .collect::<Vec<_>>()
+                .join(with),
+        ),
+    }
+}
+
+/// A filterset in parentheses, unless it already is: its first `(` closes
+/// at its very end.
+fn parenthesized(filterset: &str) -> String {
+    let mut depth = 0usize;
+    let mut whole = filterset.starts_with('(');
+    for (at, c) in filterset.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && at + 1 < filterset.len() {
+                    whole = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    if whole && depth == 0 {
+        filterset.to_string()
+    } else {
+        format!("({filterset})")
+    }
+}
+
+/// The nextest command of a selection. **A filterset in `extra` narrows the
+/// flow's filter** (`(<flow>) & (<theirs>)`, several of theirs being what
+/// any of them matches, as nextest reads them), and `browser_pipe` stays
+/// out unless `Browsers::WithWindow`.
+pub fn nextest(
+    selection: &Selection,
+    browsers: Browsers,
+    extra: &[String],
+) -> Result<Step, String> {
+    let (theirs, extra) = filtersets_of(extra)?;
     let mut args = vec!["nextest".to_string(), "run".to_string()];
     if selection.whole_workspace {
         args.push("--workspace".to_string());
@@ -66,26 +142,40 @@ pub fn nextest(selection: &Selection, browsers: Browsers, extra: &[String]) -> S
         }
     }
     args.extend(["--all-features", "--locked"].map(String::from));
-    if !chooses_a_profile(extra) {
+    let profile_chosen = chooses_a_profile(&extra);
+    if !profile_chosen {
         args.push("--profile".to_string());
         args.push(
             match browsers {
                 Browsers::Skipped => "agent",
-                Browsers::Required => "ci",
+                Browsers::Required | Browsers::WithWindow => "ci",
             }
             .to_string(),
         );
     }
-    if let Some(filter) = &selection.filter {
+    // The `agent` profile's default filter leaves it out already.
+    let the_profile_leaves_it_out =
+        browsers == Browsers::Skipped && !profile_chosen && !ignores_the_default_filter(&extra);
+    let mut filtersets: Vec<String> = selection.filter.iter().cloned().collect();
+    if selection.may_reach_the_window()
+        && browsers != Browsers::WithWindow
+        && !the_profile_leaves_it_out
+    {
+        filtersets.push(format!("not {OPENS_A_WINDOW}"));
+    }
+    filtersets.extend(joined(&theirs, " | "));
+    if let Some(filter) = all_of(&filtersets) {
         args.push("-E".to_string());
-        args.push(filter.clone());
+        args.push(filter);
     }
-    args.extend(extra.iter().cloned());
+    args.extend(extra);
     let step = Step::cargo(Dir::Root, &args);
-    match browsers {
+    Ok(match browsers {
         Browsers::Skipped => step,
-        Browsers::Required => step.with_env("SNOB_TEST_REQUIRE_BROWSER", "1"),
-    }
+        Browsers::Required | Browsers::WithWindow => {
+            step.with_env("SNOB_TEST_REQUIRE_BROWSER", "1")
+        }
+    })
 }
 
 /// snob-ig's compile-fail doc tests, which nextest does not run.
@@ -94,7 +184,8 @@ pub fn ig_doc_tests() -> Step {
 }
 
 /// The app's in-process tests, as the harness's `logic` suite runs them:
-/// GPUI's test platform, which opens no window.
+/// GPUI's test platform, which opens no window. Every test binary runs,
+/// so one run reports every failure, as nextest's do.
 pub fn desktop_tests(extra: &[String]) -> Step {
     let step = Step::cargo(
         Dir::Desktop,
@@ -104,6 +195,7 @@ pub fn desktop_tests(extra: &[String]) -> Step {
             "testing",
             "--lib",
             "--tests",
+            "--no-fail-fast",
             "--locked",
         ],
     );
@@ -135,10 +227,9 @@ pub fn test_steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
     }
     let asked = |part: &str| args.words.iter().any(|word| word == part);
     let all = asked("all");
-    let browsers = if args.browser || asked("browser") {
-        Browsers::Required
-    } else {
-        Browsers::Skipped
+    let browsers = match Browsers::asked(args) {
+        Browsers::Skipped if asked("browser") => Browsers::Required,
+        browsers => browsers,
     };
 
     let mut selection = Selection::default();
@@ -179,7 +270,7 @@ pub fn test_steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
     let mut steps = Vec::new();
     if all || !selection.packages.is_empty() {
         let extra: &[String] = if desktop_alone { &[] } else { &args.extra };
-        steps.push(nextest(&selection, browsers, extra));
+        steps.push(nextest(&selection, browsers, extra)?);
     }
     if all || asked("ig") {
         steps.push(ig_doc_tests());
@@ -192,8 +283,11 @@ pub fn test_steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
 
 pub const TARGETS: [&str; 4] = ["cli", "mcp", "browser", "app"];
 
+/// The tests `verify cli` and `verify mcp` share out between them.
+const BINARY_LEVEL: &str = "binary(sandbox) | binary(web)";
+
 /// The steps of `cargo xtask verify [targets]`.
-pub fn verify_steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
+pub fn verify_steps(root: &Path, args: &Args, screen: Screen) -> Result<Vec<Step>, String> {
     for word in &args.words {
         if !TARGETS.contains(&word.as_str()) {
             return Err(format!(
@@ -208,15 +302,14 @@ pub fn verify_steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
     let extra: &[String] = if app_alone { &[] } else { &args.extra };
 
     let mut steps = Vec::new();
-    let binary_level = "binary(sandbox) | binary(web)";
     let filter = match (asked("cli"), asked("mcp")) {
-        (true, true) => Some(format!("package(snob-cli) & ({binary_level})")),
+        (true, true) => Some(format!("package(snob-cli) & ({BINARY_LEVEL})")),
         (true, false) => Some(format!(
-            "package(snob-cli) & ({binary_level}) & not ({})",
+            "package(snob-cli) & ({BINARY_LEVEL}) & not ({})",
             mcp_filter(root)?
         )),
         (false, true) => Some(format!(
-            "package(snob-cli) & ({binary_level}) & ({})",
+            "package(snob-cli) & ({BINARY_LEVEL}) & ({})",
             mcp_filter(root)?
         )),
         (false, false) => None,
@@ -227,7 +320,7 @@ pub fn verify_steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
             filter: Some(filter),
             whole_workspace: false,
         };
-        steps.push(nextest(&selection, Browsers::Skipped, extra));
+        steps.push(nextest(&selection, Browsers::Skipped, extra)?);
     }
     if asked("browser") {
         let selection = Selection {
@@ -235,10 +328,10 @@ pub fn verify_steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
             filter: Some("package(snob-cli) & binary(headless)".to_string()),
             whole_workspace: false,
         };
-        steps.push(nextest(&selection, Browsers::Required, extra));
+        steps.push(nextest(&selection, Browsers::Required, extra)?);
     }
     if asked("app") {
-        steps.push(harness(if app_alone { &args.extra } else { &[] })?);
+        steps.push(harness(if app_alone { &args.extra } else { &[] }, screen)?);
     }
     Ok(steps)
 }
@@ -272,16 +365,58 @@ pub fn harness_args(extra: &[String]) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
-/// `cargo harness quick` (or what `extra` names), the app's windows kept off
-/// the screen wherever the harness can hide them, whatever
-/// `SNOB_HARNESS_WINDOW` says.
-pub fn harness(extra: &[String]) -> Result<Step, String> {
+/// How this system keeps the harness's windows off the person's screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    /// The harness hides them itself (`--window hidden`).
+    Windows,
+    /// The harness cannot hide them: they go to a display that exists
+    /// nowhere, when `xvfb-run` is installed.
+    Linux { xvfb_run: bool },
+    /// Nothing hides them.
+    Other,
+}
+
+impl Screen {
+    pub fn this() -> Self {
+        if cfg!(windows) {
+            Screen::Windows
+        } else if cfg!(target_os = "linux") {
+            Screen::Linux {
+                xvfb_run: on_the_path("xvfb-run"),
+            }
+        } else {
+            Screen::Other
+        }
+    }
+}
+
+fn on_the_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+/// `cargo harness quick` (or what `extra` names), **the app's windows kept
+/// off the screen or the harness refused**: hidden on Windows whatever
+/// `SNOB_HARNESS_WINDOW` says, on a display of their own under `xvfb-run`
+/// on Linux (Wayland's taken away, which GPUI would choose first), and
+/// refused elsewhere, where nothing can hide them.
+pub fn harness(extra: &[String], screen: Screen) -> Result<Step, String> {
     let step = Step::cargo(Dir::Desktop, &["harness"]).with_args(&harness_args(extra)?);
-    Ok(if cfg!(windows) {
-        step.with_args(&["--window", "hidden"])
-    } else {
-        step
-    })
+    match screen {
+        Screen::Windows => Ok(step.with_args(&["--window", "hidden"])),
+        Screen::Linux { xvfb_run: true } => Ok(step
+            .without_env("WAYLAND_DISPLAY")
+            .under(&["xvfb-run", "-a"])),
+        Screen::Linux { xvfb_run: false } => Err("the harness would put the app's window on \
+             this display: install xvfb-run (Debian's `xvfb`) to give it a display of its \
+             own, or run `cargo xtask docker desktop`"
+            .to_string()),
+        Screen::Other => Err("on this system nothing keeps the harness's window off the \
+             screen: run `cargo harness` in apps/desktop at a moment it may open, or `cargo \
+             xtask docker desktop`"
+            .to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -295,11 +430,20 @@ mod tests {
 
     fn asked(words: &[&str]) -> Args {
         let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-        parse(&words, &[Flag::Browser]).unwrap()
+        parse(&words, &[Flag::Browser, Flag::BrowserWindow]).unwrap()
+    }
+
+    fn strings(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
     }
 
     fn shown(steps: &[Step]) -> Vec<String> {
         steps.iter().map(Step::shown).collect()
+    }
+
+    fn filter_of(step: &Step) -> &str {
+        let at = step.args.iter().position(|arg| arg == "-E").expect("a -E");
+        &step.args[at + 1]
     }
 
     #[test]
@@ -354,9 +498,70 @@ mod tests {
             ["nextest", "run", "-p", "snob-engine", "-p", "snob-cli"].map(String::from)
         );
         assert_eq!(
-            steps[0].args.last().unwrap(),
-            &format!("({BROWSER_FILTER})")
+            filter_of(&steps[0]),
+            format!("({BROWSER_FILTER}) & (not binary(browser_pipe))")
         );
+    }
+
+    #[test]
+    fn no_flow_opens_a_browser_window_unless_told_to() {
+        for words in [
+            &["browser"][..],
+            &["engine", "--browser"],
+            &["all", "--browser"],
+            &["browser", "engine"],
+        ] {
+            let step = &test_steps(root(), &asked(words)).unwrap()[0];
+            assert!(
+                filter_of(step).ends_with("(not binary(browser_pipe))")
+                    || filter_of(step) == "not binary(browser_pipe)",
+                "{words:?}: {}",
+                step.shown()
+            );
+        }
+        // The `agent` profile leaves it out by itself, until a profile or
+        // its filter is set aside.
+        let agent = &test_steps(root(), &asked(&["engine"])).unwrap()[0];
+        assert!(!agent.args.contains(&"-E".to_string()), "{}", agent.shown());
+        for set_aside in [&["--profile", "default"][..], &["--ignore-default-filter"]] {
+            let mut args = asked(&["engine"]);
+            args.extra = strings(set_aside);
+            let step = &test_steps(root(), &args).unwrap()[0];
+            assert_eq!(filter_of(step), "not binary(browser_pipe)", "{set_aside:?}");
+        }
+        let window = &test_steps(root(), &asked(&["browser", "--open-browser-window"])).unwrap()[0];
+        assert_eq!(filter_of(window), format!("({BROWSER_FILTER})"));
+        assert!(window.shown().contains("--profile ci"));
+        let engine = &test_steps(root(), &asked(&["engine", "--open-browser-window"])).unwrap()[0];
+        assert!(
+            !engine.args.contains(&"-E".to_string()),
+            "{}",
+            engine.shown()
+        );
+    }
+
+    #[test]
+    fn a_filterset_after_the_separator_narrows_the_flows_and_never_widens_it() {
+        let mut args = asked(&["guards"]);
+        args.extra = strings(&["-E", "test(scan)", "--no-capture"]);
+        assert_eq!(
+            shown(&test_steps(root(), &args).unwrap()),
+            [
+                "cargo nextest run -p snob-core --all-features --locked --profile agent \
+                 -E '(package(snob-core) & kind(test)) & (test(scan))' --no-capture"
+            ]
+        );
+        let mut two = asked(&["browser"]);
+        two.extra = strings(&["-E", "test(a)", "--filterset=test(b)"]);
+        assert_eq!(
+            filter_of(&test_steps(root(), &two).unwrap()[0]),
+            format!("({BROWSER_FILTER}) & (not binary(browser_pipe)) & ((test(a)) | (test(b)))")
+        );
+        let mut whole = asked(&["core"]);
+        whole.extra = strings(&["-E", "test(scan)"]);
+        let step = &test_steps(root(), &whole).unwrap()[0];
+        assert_eq!(filter_of(step), "test(scan)");
+        assert_eq!(step.args.iter().filter(|arg| *arg == "-E").count(), 1);
     }
 
     #[test]
@@ -376,7 +581,9 @@ mod tests {
         args.extra = vec!["scan".to_string()];
         assert_eq!(
             shown(&test_steps(root(), &args).unwrap()),
-            ["(cd apps/desktop && cargo test --features testing --lib --tests --locked -- scan)"]
+            [
+                "(cd apps/desktop && cargo test --features testing --lib --tests --no-fail-fast --locked -- scan)"
+            ]
         );
     }
 
@@ -389,7 +596,10 @@ mod tests {
             steps[0].ends_with("--profile agent --no-capture"),
             "{steps:?}"
         );
-        assert!(steps[1].ends_with("--lib --tests --locked)"), "{steps:?}");
+        assert!(
+            steps[1].ends_with("--lib --tests --no-fail-fast --locked)"),
+            "{steps:?}"
+        );
     }
 
     #[test]
@@ -399,7 +609,7 @@ mod tests {
             [
                 "cargo nextest run --workspace --all-features --locked --profile agent",
                 "cargo test --doc -p snob-ig --locked",
-                "(cd apps/desktop && cargo test --features testing --lib --tests --locked)",
+                "(cd apps/desktop && cargo test --features testing --lib --tests --no-fail-fast --locked)",
             ]
         );
     }
@@ -423,7 +633,7 @@ mod tests {
 
     #[test]
     fn verify_with_no_target_runs_the_binary_the_browser_and_the_app() {
-        let steps = shown(&verify_steps(root(), &asked(&[])).unwrap());
+        let steps = shown(&verify_steps(root(), &asked(&[]), Screen::Windows).unwrap());
         assert_eq!(steps.len(), 3, "{steps:?}");
         assert!(
             steps[0].ends_with("-E 'package(snob-cli) & (binary(sandbox) | binary(web))'"),
@@ -445,8 +655,8 @@ mod tests {
 
     #[test]
     fn verify_cli_leaves_out_what_verify_mcp_runs() {
-        let cli = verify_steps(root(), &asked(&["cli"])).unwrap();
-        let mcp = verify_steps(root(), &asked(&["mcp"])).unwrap();
+        let cli = verify_steps(root(), &asked(&["cli"]), Screen::Windows).unwrap();
+        let mcp = verify_steps(root(), &asked(&["mcp"]), Screen::Windows).unwrap();
         let (cli, mcp) = (cli[0].args.last().unwrap(), mcp[0].args.last().unwrap());
         let server = mcp
             .strip_prefix("package(snob-cli) & (binary(sandbox) | binary(web)) & ")
@@ -458,21 +668,25 @@ mod tests {
     }
 
     #[test]
-    fn the_app_is_verified_with_its_windows_hidden_on_windows() {
-        let shown = harness(&[]).unwrap().shown();
-        if cfg!(windows) {
-            assert_eq!(
-                shown,
-                "(cd apps/desktop && cargo harness quick --window hidden)"
-            );
-        } else {
-            assert_eq!(shown, "(cd apps/desktop && cargo harness quick)");
-        }
+    fn the_harness_keeps_the_apps_windows_off_the_screen_or_is_refused() {
+        assert_eq!(
+            harness(&[], Screen::Windows).unwrap().shown(),
+            "(cd apps/desktop && cargo harness quick --window hidden)"
+        );
+        assert_eq!(
+            harness(&[], Screen::Linux { xvfb_run: true })
+                .unwrap()
+                .shown(),
+            "(cd apps/desktop && env -u WAYLAND_DISPLAY xvfb-run -a cargo harness quick)"
+        );
+        assert!(harness(&[], Screen::Linux { xvfb_run: false }).is_err());
+        assert!(harness(&[], Screen::Other).is_err());
+        assert!(verify_steps(root(), &asked(&["app"]), Screen::Other).is_err());
+        assert!(verify_steps(root(), &asked(&["cli"]), Screen::Other).is_ok());
     }
 
     #[test]
     fn a_suite_or_scenario_named_for_the_harness_takes_the_place_of_quick() {
-        let strings = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         assert_eq!(harness_args(&strings(&["behavior"])).unwrap(), ["behavior"]);
         assert_eq!(harness_args(&strings(&["scan"])).unwrap(), ["scan"]);
         assert_eq!(
@@ -487,12 +701,22 @@ mod tests {
 
     #[test]
     fn the_harness_is_never_asked_to_put_the_app_on_the_screen() {
-        let strings = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         assert!(harness_args(&strings(&["demo"])).is_err());
         assert!(harness_args(&strings(&["quick", "--window", "shown"])).is_err());
         let mut args = asked(&["app"]);
         args.extra = strings(&["demo"]);
-        assert!(verify_steps(root(), &args).is_err());
+        assert!(verify_steps(root(), &args, Screen::Windows).is_err());
+    }
+
+    #[test]
+    fn a_filterset_already_in_parentheses_is_not_wrapped_again() {
+        assert_eq!(parenthesized("(a) | (b)"), "((a) | (b))");
+        assert_eq!(parenthesized("(a | b)"), "(a | b)");
+        assert_eq!(parenthesized("test(/^(a|b)$/)"), "(test(/^(a|b)$/))");
+        assert_eq!(
+            all_of(&strings(&["a", "(b)"])).as_deref(),
+            Some("(a) & (b)")
+        );
     }
 
     #[test]

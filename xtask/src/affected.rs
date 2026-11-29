@@ -1,7 +1,8 @@
 //! `affected`: the tests the changed files can reach.
 //!
 //! In the repository's workspace, the reverse dependencies of each changed
-//! crate and the source-reading guards. **The app is a second workspace, so a
+//! crate and the source-reading guards, then snob-ig's doc tests when it or
+//! snob-core changed. **The app is a second workspace, so a
 //! second cargo**: its tests run after the workspace's when a change is under
 //! `apps/desktop/`, in a crate it links, or in what builds both. When only the
 //! app changed, the workspace's run is the guards alone, snob-core built and
@@ -51,8 +52,15 @@ const PACKAGE_ROOTS: [&str; 2] = ["crates/", "testing/"];
 pub struct Reach {
     /// The workspace's nextest filter, `None` when nothing changed.
     pub filter: Option<String>,
+    /// snob-ig's compile-fail doc tests, which hold the line on what is
+    /// marked as seen and which nextest does not run: when snob-ig or what
+    /// it builds on changed.
+    pub ig_doc_tests: bool,
     pub app: bool,
 }
+
+/// The crates snob-ig's doc tests are built from.
+const THE_IG_DOC_TESTS_BUILD_ON: [&str; 2] = ["snob-ig", "snob-core"];
 
 pub fn steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
     if let Some(word) = args.words.first() {
@@ -65,12 +73,14 @@ pub fn steps(root: &Path, args: &Args) -> Result<Vec<Step>, String> {
     let mut steps = Vec::new();
     if let Some(filter) = reach.filter {
         let selection = selection_of(filter);
-        let browsers = if args.browser {
-            Browsers::Required
-        } else {
-            Browsers::Skipped
-        };
-        steps.push(parts::nextest(&selection, browsers, &args.extra));
+        steps.push(parts::nextest(
+            &selection,
+            Browsers::asked(args),
+            &args.extra,
+        )?);
+    }
+    if reach.ig_doc_tests {
+        steps.push(parts::ig_doc_tests());
     }
     if reach.app {
         steps.push(parts::desktop_tests(&[]));
@@ -173,8 +183,15 @@ pub fn reach_of(paths: &[&str], packages: &BTreeMap<String, String>) -> Reach {
                 .any(|wide| path == wide || (wide.ends_with('/') && path.starts_with(wide)))
             || package_of(path, packages).is_some_and(|package| THE_APP_LINKS.contains(&package))
     });
+    let filter = filter_for(paths, packages);
+    let ig_doc_tests = filter.as_deref() == Some("all()")
+        || paths.iter().any(|path| {
+            package_of(path, packages)
+                .is_some_and(|package| THE_IG_DOC_TESTS_BUILD_ON.contains(&package))
+        });
     Reach {
-        filter: filter_for(paths, packages),
+        filter,
+        ig_doc_tests,
         app,
     }
 }
@@ -346,9 +363,33 @@ mod tests {
             reach_of(&paths, &pkgs),
             Reach {
                 filter: Some("package(snob-core) & kind(test)".to_string()),
+                ig_doc_tests: false,
                 app: false,
             }
         );
+    }
+
+    #[test]
+    fn snob_igs_doc_tests_run_when_it_or_what_it_builds_on_changed() {
+        let pkgs = sample_packages();
+        for path in [
+            "crates/snob-ig/src/model/clips.rs",
+            "crates/snob-core/src/lib.rs",
+            "Cargo.lock",
+            "xtask/src/main.rs",
+            "crates/deleted-crate/src/lib.rs",
+        ] {
+            assert!(reach_of(&[path], &pkgs).ig_doc_tests, "{path}");
+        }
+        for path in [
+            "crates/snob-engine/src/lib.rs",
+            "crates/snob-cli/src/main.rs",
+            "testing/fake-ig/src/world.rs",
+            "apps/desktop/src/main.rs",
+            "AGENTS.md",
+        ] {
+            assert!(!reach_of(&[path], &pkgs).ig_doc_tests, "{path}");
+        }
     }
 
     #[test]
@@ -384,6 +425,7 @@ mod tests {
             reach_of(&["apps/desktop/src/ui/shell.rs"], &sample_packages()),
             Reach {
                 filter: Some(GUARDS_FILTER.to_string()),
+                ig_doc_tests: false,
                 app: true,
             }
         );
@@ -449,7 +491,8 @@ mod tests {
     #[test]
     fn the_guards_alone_build_snob_core_alone_as_test_guards_does() {
         let reach = reach_of(&["apps/desktop/src/main.rs"], &sample_packages());
-        let step = parts::nextest(&selection_of(reach.filter.unwrap()), Browsers::Skipped, &[]);
+        let step =
+            parts::nextest(&selection_of(reach.filter.unwrap()), Browsers::Skipped, &[]).unwrap();
         assert_eq!(
             step.shown(),
             "cargo nextest run -p snob-core --all-features --locked --profile agent \

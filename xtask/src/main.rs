@@ -16,55 +16,76 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use args::Flag;
+use parts::Screen;
 
 const HELP: &str = "\
 cargo xtask <flow> [--print] [-- <arguments>]
 
 snob's test flows, cheapest first. Each prints the commands it runs, runs
 them in order, and stops at the first that fails, with its exit code;
---print prints them and runs nothing. Runs from any directory of the
-repository. Times are this machine's with the build warm; a cold build
-adds about two minutes in the workspace and five for the app.
+--print prints them and runs nothing. It runs from any directory of the
+repository, apps/desktop included (an alias of its own), but two: those
+below apps/desktop, where that alias's relative path misses, and fuzz/, a
+workspace of its own where cargo finds no xtask.
 
-  test <part>... [--browser]                                 10 s to 3 min
+No flow puts a window on this desktop. snob-engine's browser_pipe tests
+open the login window, which is never headless, so every flow leaves them
+out unless given --open-browser-window, and then a real browser window
+opens on the screen; the Linux container runs them on a display of its
+own. The app's harness runs hidden on Windows and under xvfb-run on Linux
+(refused without it), and is refused on macOS, where nothing hides it.
+
+Times are wall-clock with the build warm, measured 2026-11-28 and 29 on
+the author's Windows 11 machine (16 threads); where two are given, the
+longer had other agents' builds and browsers running beside. A cold build
+adds about 5 minutes in the workspace and 6 for the app.
+
+  test <part>... [--browser] [--open-browser-window]         16 s to 19 min
       While working on a part: its tests, the browser-driven ones only
-      with --browser. Parts: guards (the source-reading tests, 20 s),
-      core, ig (and its doc tests), engine, mcp (the server and the
-      command line's tests that start it), cli, desktop (the app's
-      in-process tests, no window, 1.5 min), browser (every
-      browser-driven test, 3 min), all (every part; the browser-driven
-      tests only with --browser).
+      with --browser. Parts: guards (the source-reading tests, 30 s),
+      core (16 s), ig (and its doc tests), engine (45 s, 3 min), mcp
+      (the server and the command line's tests that start it, 100 s,
+      3.5 min), cli, desktop (the app's in-process tests, no window,
+      96 s, 4 min), browser (every browser-driven test, headless,
+      3.5 min, 19 min), all (every part, 5 min; 7 to 12 min with
+      --browser).
 
-  affected [--base <rev>] [--browser]                        10 s to 3 min
+  affected [--base <rev>] [--browser] [--open-browser-window] 30 s to 5 min
       Before each commit: the tests the files changed since the merge
-      base with dev can reach, which are the crates depending on them
-      and the source-reading guards, then, in the app's own cargo, the
-      app's tests when the app, a crate it links or what builds both
-      changed. A change to the app alone runs the guards and the app.
+      base with origin/dev (else dev, or <rev>) can reach: the crates
+      depending on them and the source-reading guards, snob-ig's doc
+      tests when snob-ig or snob-core changed, then, in the app's own
+      cargo, the app's tests when the app, a crate it links or what
+      builds both changed. A change to the app alone runs the guards and
+      the app (30 s and 96 s). Everything changed is `test all`.
 
-  verify [cli|mcp|browser|app]...                            20 s to 10 min
+  verify [cli|mcp|browser|app]...                           2.5 to 40 min
       Before handing over a change a person would see: the real binary
-      against the fake Instagram. cli and mcp drive `snob` and
-      `snob mcp` without a browser (20 s each), browser through a
-      headless one (3 min), app is `cargo harness quick` with its
-      windows hidden. All four when none is named.
+      against the fake Instagram. cli and mcp drive `snob` and `snob mcp`
+      without a browser (2.5 min the two, 4 min), browser through a
+      headless one (5 min, 14 min), app is `cargo harness quick`
+      (30 min). All four when none is named.
 
-  ci [--no-desktop]                                          15 to 30 min
+  ci [--no-desktop] [--open-browser-window]                   7.5 to 50 min
       Before a pull request: every line CI runs on this system, in CI's
       order: fmt, both clippy lines, snob-ig's doc tests, nextest as
-      shipped and with every feature, then the app's lints and
-      `cargo harness quick`.
+      shipped and with every feature (7.5 min, 16 min, with
+      --no-desktop), then the app's lints and `cargo harness quick`.
 
-  docker [cli|desktop]                                       15 to 20 min
+  docker [cli|desktop]                                         18 to 36 min
       For a change Linux may take differently: the Linux job in a
       container, with musl, a real keyring, ffmpeg and Chromium, the
-      browser-driven tests required (cli, the default), or the app's
-      lints and harness under Xvfb (desktop). Longer the first time.
+      browser-driven tests required (cli, the default, about 18 min, its
+      caches partly warm), or the app's lints and harness under Xvfb
+      (desktop, 33 min warm, 36 cold), on Docker Desktop's engine 29.9.
+      A first run of cli also builds the image and compiles every crate,
+      which was not timed.
 
-After `--`, arguments reach nextest (`-- -E 'test(scan)'`, `-- --no-capture`),
-in the container too, where they run its last test line alone, without the
-lints; with `test desktop` alone they reach the app's test binaries, and
-with `verify app` alone or `docker desktop` the harness (`-- behavior`).
+After `--`, arguments reach nextest, and a filterset there narrows the
+flow's own (`-- -E 'test(scan)'`, `-- --no-capture`); in the container they
+run its last test line alone, without the lints. With `test desktop` alone
+they reach the app's test binaries, and with `verify app` alone or `docker
+desktop` the harness (`-- behavior`).
 ";
 
 fn main() -> ExitCode {
@@ -84,14 +105,22 @@ fn main() -> ExitCode {
             print!("{HELP}");
             return ExitCode::SUCCESS;
         }
-        "test" => args::parse(rest, &[Flag::Browser])
+        "test" => args::parse(rest, &[Flag::Browser, Flag::BrowserWindow])
             .and_then(|asked| Ok((parts::test_steps(root, &asked)?, asked.print))),
-        "affected" => args::parse(rest, &[Flag::Base, Flag::Browser])
+        "affected" => args::parse(rest, &[Flag::Base, Flag::Browser, Flag::BrowserWindow])
             .and_then(|asked| Ok((affected::steps(root, &asked)?, asked.print))),
-        "verify" => args::parse(rest, &[])
-            .and_then(|asked| Ok((parts::verify_steps(root, &asked)?, asked.print))),
-        "ci" => args::parse(rest, &[Flag::NoDesktop])
-            .and_then(|asked| Ok((ci::ci_steps(&asked, ci::Os::this())?, asked.print))),
+        "verify" => args::parse(rest, &[]).and_then(|asked| {
+            Ok((
+                parts::verify_steps(root, &asked, Screen::this())?,
+                asked.print,
+            ))
+        }),
+        "ci" => args::parse(rest, &[Flag::NoDesktop, Flag::BrowserWindow]).and_then(|asked| {
+            Ok((
+                ci::ci_steps(&asked, ci::Os::this(), Screen::this())?,
+                asked.print,
+            ))
+        }),
         "docker" => {
             args::parse(rest, &[]).and_then(|asked| Ok((ci::docker_steps(&asked)?, asked.print)))
         }
@@ -116,6 +145,16 @@ mod tests {
     fn the_help_fits_a_terminal_eighty_columns_wide() {
         for line in HELP.lines() {
             assert!(line.chars().count() <= 80, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_help_holds_no_placeholder_for_a_time_left_to_measure() {
+        for word in HELP.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+            let shouting = word.len() > 3
+                && word.contains('_')
+                && word.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+            assert!(!shouting, "{word}");
         }
     }
 

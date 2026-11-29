@@ -7,6 +7,9 @@ pub struct Args {
     pub words: Vec<String>,
     pub print: bool,
     pub browser: bool,
+    /// Also snob-engine's `browser_pipe`, whose tests open a real browser
+    /// window on this desktop.
+    pub browser_window: bool,
     pub no_desktop: bool,
     pub base: Option<String>,
     pub extra: Vec<String>,
@@ -16,6 +19,7 @@ pub struct Args {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Flag {
     Browser,
+    BrowserWindow,
     NoDesktop,
     Base,
 }
@@ -24,6 +28,7 @@ impl Flag {
     fn spelling(self) -> &'static str {
         match self {
             Flag::Browser => "--browser",
+            Flag::BrowserWindow => "--open-browser-window",
             Flag::NoDesktop => "--no-desktop",
             Flag::Base => "--base",
         }
@@ -44,6 +49,9 @@ pub fn parse(args: &[String], takes: &[Flag]) -> Result<Args, String> {
             }
             "--print" => parsed.print = true,
             "--browser" if takes_it(Flag::Browser) => parsed.browser = true,
+            "--open-browser-window" if takes_it(Flag::BrowserWindow) => {
+                parsed.browser_window = true
+            }
             "--no-desktop" if takes_it(Flag::NoDesktop) => parsed.no_desktop = true,
             "--base" if takes_it(Flag::Base) => {
                 let rev = args.get(i).ok_or("--base takes a revision")?;
@@ -79,6 +87,45 @@ pub fn chooses_a_profile(extra: &[String]) -> bool {
     extra
         .iter()
         .any(|arg| arg == "--profile" || arg == "-P" || arg.starts_with("--profile="))
+}
+
+/// Whether nextest arguments set aside the profile's default filter, which
+/// is what keeps the browser-driven tests out of the `agent` profile.
+pub fn ignores_the_default_filter(extra: &[String]) -> bool {
+    extra.iter().any(|arg| arg == "--ignore-default-filter")
+}
+
+/// The filtersets among nextest arguments (`-E`, `--filterset` and its old
+/// name `--filter-expr`, in every spelling clap reads), and the rest, in
+/// their order. Nothing after a `--` of nextest's own is read: that goes to
+/// the test binaries.
+pub fn filtersets_of(extra: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut filtersets = Vec::new();
+    let mut rest = Vec::new();
+    let mut args = extra.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            rest.push(arg.clone());
+            rest.extend(args.by_ref().cloned());
+            break;
+        }
+        if matches!(arg.as_str(), "-E" | "--filterset" | "--filter-expr") {
+            let value = args
+                .next()
+                .ok_or_else(|| format!("`{arg}` takes a filterset"))?;
+            filtersets.push(value.clone());
+            continue;
+        }
+        let joined = ["--filterset=", "--filter-expr=", "-E="]
+            .iter()
+            .find_map(|prefix| arg.strip_prefix(prefix))
+            .or_else(|| arg.strip_prefix("-E").filter(|value| !value.is_empty()));
+        match joined {
+            Some(value) => filtersets.push(value.to_string()),
+            None => rest.push(arg.clone()),
+        }
+    }
+    Ok((filtersets, rest))
 }
 
 #[cfg(test)]
@@ -133,6 +180,31 @@ mod tests {
         assert_eq!(joined.base.as_deref(), Some("0144733"));
         assert!(parse(&strings(&["--base"]), &[Flag::Base]).is_err());
         assert!(parse(&strings(&["--base="]), &[Flag::Base]).is_err());
+    }
+
+    #[test]
+    fn every_spelling_of_a_filterset_is_taken_out_and_the_rest_kept_in_order() {
+        let (filtersets, rest) = filtersets_of(&strings(&[
+            "-E",
+            "test(a)",
+            "--no-capture",
+            "--filterset=test(b)",
+            "-Etest(c)",
+            "-E=test(d)",
+            "--filter-expr",
+            "test(e)",
+            "name",
+            "--",
+            "-E",
+            "for-the-binary",
+        ]))
+        .unwrap();
+        assert_eq!(
+            filtersets,
+            ["test(a)", "test(b)", "test(c)", "test(d)", "test(e)"]
+        );
+        assert_eq!(rest, ["--no-capture", "name", "--", "-E", "for-the-binary"]);
+        assert!(filtersets_of(&strings(&["-E"])).is_err());
     }
 
     #[test]

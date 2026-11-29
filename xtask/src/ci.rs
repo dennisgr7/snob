@@ -2,7 +2,7 @@
 //! on this machine or in the Linux container.
 
 use crate::args::Args;
-use crate::parts;
+use crate::parts::{self, Screen};
 use crate::step::{Dir, Step};
 
 /// The operating system CI's lines are chosen for.
@@ -25,24 +25,28 @@ impl Os {
     }
 }
 
-/// The steps of `cargo xtask ci`, in CI's order.
-pub fn ci_steps(args: &Args, os: Os) -> Result<Vec<Step>, String> {
+/// The steps of `cargo xtask ci`, in CI's order. **But for `browser_pipe`**,
+/// whose tests open a browser window on this desktop, which CI's lines run
+/// only with `--open-browser-window`.
+pub fn ci_steps(args: &Args, os: Os, screen: Screen) -> Result<Vec<Step>, String> {
     if let Some(word) = args.words.first() {
         return Err(format!("ci takes no `{word}`"));
     }
     if !args.extra.is_empty() {
         return Err("ci runs CI's lines as they are and takes nothing after `--`".to_string());
     }
+    let window = format!("not {}", parts::OPENS_A_WINDOW);
     let nextest = |features: &[&str]| {
-        let step = Step::cargo(
-            Dir::Root,
-            &[
-                &["nextest", "run", "--profile", "ci", "--workspace"],
-                features,
-                &["--locked"],
-            ]
-            .concat(),
-        );
+        let mut words = [
+            &["nextest", "run", "--profile", "ci", "--workspace"],
+            features,
+            &["--locked"],
+        ]
+        .concat();
+        if !args.browser_window {
+            words.extend(["-E", window.as_str()]);
+        }
+        let step = Step::cargo(Dir::Root, &words);
         match os {
             Os::Hosted => step.with_env("SNOB_TEST_REQUIRE_BROWSER", "1"),
             Os::Linux => step,
@@ -108,7 +112,8 @@ pub fn ci_steps(args: &Args, os: Os) -> Result<Vec<Step>, String> {
                     "warnings",
                 ],
             ),
-            parts::harness(&[])?,
+            parts::harness(&[], screen)
+                .map_err(|why| format!("{why}; or leave the app out with --no-desktop"))?,
         ]);
     }
     Ok(steps)
@@ -151,7 +156,7 @@ mod tests {
 
     fn asked(words: &[&str]) -> Args {
         let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-        parse(&words, &[Flag::NoDesktop]).unwrap()
+        parse(&words, &[Flag::NoDesktop, Flag::BrowserWindow]).unwrap()
     }
 
     fn shown(steps: &[Step]) -> Vec<String> {
@@ -160,7 +165,7 @@ mod tests {
 
     #[test]
     fn ci_runs_the_workflows_lines_in_their_order_then_the_apps() {
-        let steps = shown(&ci_steps(&asked(&[]), Os::Hosted).unwrap());
+        let steps = shown(&ci_steps(&asked(&[]), Os::Hosted, Screen::Windows).unwrap());
         assert_eq!(
             steps[..6],
             [
@@ -168,29 +173,60 @@ mod tests {
                 "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings",
                 "cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warnings",
                 "cargo test --doc -p snob-ig --locked",
-                "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked",
-                "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --all-features --locked",
+                "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked \
+                 -E 'not binary(browser_pipe)'",
+                "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --all-features \
+                 --locked -E 'not binary(browser_pipe)'",
             ]
         );
         assert_eq!(steps[6], "(cd apps/desktop && cargo fmt --check)");
-        assert!(
-            steps[9].starts_with("(cd apps/desktop && cargo harness quick"),
-            "{steps:?}"
+        assert_eq!(
+            steps[9],
+            "(cd apps/desktop && cargo harness quick --window hidden)"
         );
         assert_eq!(steps.len(), 10);
     }
 
     #[test]
+    fn the_browser_window_is_opened_only_when_asked() {
+        let steps = shown(
+            &ci_steps(
+                &asked(&["--open-browser-window"]),
+                Os::Hosted,
+                Screen::Windows,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            steps[4],
+            "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked"
+        );
+    }
+
+    #[test]
     fn no_desktop_leaves_the_app_out() {
-        let steps = ci_steps(&asked(&["--no-desktop"]), Os::Hosted).unwrap();
-        assert_eq!(steps.len(), 6);
-        assert!(steps.iter().all(|step| step.dir == Dir::Root));
+        for screen in [Screen::Windows, Screen::Other] {
+            let steps = ci_steps(&asked(&["--no-desktop"]), Os::Hosted, screen).unwrap();
+            assert_eq!(steps.len(), 6);
+            assert!(steps.iter().all(|step| step.dir == Dir::Root));
+        }
+    }
+
+    #[test]
+    fn where_nothing_hides_the_app_ci_asks_to_leave_it_out() {
+        let refused = ci_steps(&asked(&[]), Os::Hosted, Screen::Other).unwrap_err();
+        assert!(refused.contains("--no-desktop"), "{refused}");
     }
 
     #[test]
     fn linux_requires_no_browser_as_its_runners_do_not() {
-        let steps = ci_steps(&asked(&[]), Os::Linux).unwrap();
+        let steps = ci_steps(&asked(&[]), Os::Linux, Screen::Linux { xvfb_run: true }).unwrap();
         assert!(steps.iter().all(|step| step.env.is_empty()));
+        assert!(
+            steps[9].shown().contains("xvfb-run -a cargo harness quick"),
+            "{}",
+            steps[9].shown()
+        );
     }
 
     #[test]
