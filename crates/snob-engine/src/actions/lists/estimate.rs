@@ -1140,8 +1140,8 @@ mod tests {
         assert!(spent.0 >= rested.0 + 600, "{spent:?} against {rested:?}");
     }
 
-    /// `snob ... --dry-run --format json` as `commands/dry_run.rs` built it
-    /// by hand before the document, copied whole, MCP's copy being the same.
+    /// `snob ... --dry-run --format json` as `commands/dry_run.rs::as_json`
+    /// builds it by hand, copied whole, MCP's copy being the same.
     fn todays_json(estimate: &Estimate, viewer: &Viewer) -> serde_json::Value {
         use serde_json::json;
         let fate_token = |fate: Fate| match fate {

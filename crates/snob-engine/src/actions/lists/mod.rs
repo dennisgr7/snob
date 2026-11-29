@@ -295,19 +295,25 @@ pub fn tell_served(app: &App, kind: ListKind, outcome: &ListOutcome) {
 }
 
 /// [`list`], told to the front as it goes: `walking` before, and `served`
-/// once the list is decided and its provenance final, or `finish` when it
-/// fails, so no bar is left drawn over the failure. How the walk is named
-/// is the front's (`Progress::begin`).
+/// once the list is decided, its provenance final and `check` passed, or
+/// `finish` when either fails, so no bar is left drawn over the failure and
+/// a list refused by `check` is never said to be served. How the walk is
+/// named is the front's (`Progress::begin`).
 ///
 /// It does **not** finish on success: a crossing walks two lists through
-/// one bar.
+/// one bar. A read that draws no walk, such as a stored list an agent
+/// reads, tells `served` alone: [`list`], then [`tell_served`].
 pub async fn list_and_tell(
     app: &mut App,
     query: &ListQuery,
     kind: ListKind,
+    check: impl FnOnce(&ListOutcome) -> Result<()>,
 ) -> Result<(Vec<User>, ListOutcome)> {
     app.progress().walking(kind);
-    let result = list(app, query, kind).await;
+    let result = list(app, query, kind).await.and_then(|pair| {
+        check(&pair.1)?;
+        Ok(pair)
+    });
     match &result {
         Ok((_, outcome)) => tell_served(app, kind, outcome),
         Err(_) => app.progress().finish(),
@@ -463,23 +469,12 @@ pub async fn ask_consent_with(
     let Some(typed) = args.target.as_deref() else {
         return Ok(()); // your own account, nothing to agree to
     };
+    let Some(shown) = consent::asked(app.viewer(), |name| app.has_consent(name), args) else {
+        return Ok(());
+    };
     // Cleaned before it is used as a key, so the answer is filed under the
     // account rather than under a spelling of it.
     let name = target::clean(typed);
-    if args.yes || app.has_consent(name) {
-        return Ok(());
-    }
-
-    let is_own_name = app
-        .viewer()
-        .username
-        .as_deref()
-        .is_some_and(|mine| mine.eq_ignore_ascii_case(name));
-    if is_own_name {
-        return Ok(());
-    }
-
-    let shown = target::label(app, args.target.as_deref());
 
     // Being unable to ask and being told no are two different events: `confirm`
     // answers with its default the moment nobody can answer, which would blame
@@ -750,33 +745,65 @@ mod tests {
         }
     }
 
+    /// An account `42` signed in under a data directory of its own, with
+    /// its session in files, nobody to ask, and `progress` as its front's.
+    pub(super) struct Sandboxed {
+        pub(super) account: crate::store::paths::AccountPaths,
+        pub(super) sessions: crate::store::secrets::SessionStore,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Sandboxed {
+        pub(super) fn new(name: &str) -> Self {
+            use snob_core::session::{Session, SessionOrigin};
+            let dir = tempfile::tempdir().unwrap();
+            let paths = crate::store::paths::AppPaths::rooted_at(dir.path());
+            let secrets = crate::store::secrets::SecretStore::new(paths.clone(), true)
+                .with_service(&format!("snob-ig-test-{name}-{}", std::process::id()));
+            let account = paths.account(Pk::new(42));
+            let sessions = secrets.session_of(&account);
+            let session =
+                Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste)
+                    .unwrap();
+            account.admit_session(session.created_at).unwrap();
+            sessions.save(&session).unwrap();
+            Self {
+                account,
+                sessions,
+                _dir: dir,
+            }
+        }
+
+        /// The account opened as a run opens it, telling `progress`.
+        pub(super) fn open(
+            &self,
+            progress: std::sync::Arc<dyn crate::runtime::host::Progress>,
+        ) -> App {
+            use crate::runtime::host::Front;
+            App::open(&self.sessions, &self.account, move || Front {
+                progress,
+                ..Front::quiet()
+            })
+            .unwrap()
+            .expect("a session is stored")
+        }
+    }
+
+    impl Drop for Sandboxed {
+        fn drop(&mut self) {
+            let _ = self.sessions.delete();
+        }
+    }
+
     /// The engine's walk tells the front which list it reads, then where it
-    /// came from once, or that it is done when it fails; the walk's name
-    /// stays the front's. Nothing here is sent: the lists are read offline.
+    /// came from once, or that it is done when it or its check fails; the
+    /// walk's name stays the front's. Nothing here is sent: the lists are
+    /// read offline.
     #[tokio::test]
     async fn a_walk_tells_walking_then_served_once_and_finish_on_a_failure() {
-        use crate::runtime::host::Front;
-        use snob_core::session::{Session, SessionOrigin};
-        let tmp = tempfile::tempdir().unwrap();
-        let paths = crate::store::paths::AppPaths::rooted_at(tmp.path());
-        let secrets = crate::store::secrets::SecretStore::new(paths.clone(), true).with_service(
-            &format!("snob-ig-test-list-and-tell-{}", std::process::id()),
-        );
-        let account = paths.account(Pk::new(42));
-        let store = secrets.session_of(&account);
-        let session =
-            Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
-        account.admit_session(session.created_at).unwrap();
-        store.save(&session).unwrap();
-
+        let sandbox = Sandboxed::new("list-and-tell");
         let heard = std::sync::Arc::new(Heard::default());
-        let progress = heard.clone();
-        let mut app = App::open(&store, &account, move || Front {
-            progress,
-            ..Front::quiet()
-        })
-        .unwrap()
-        .expect("a session is stored");
+        let mut app = sandbox.open(heard.clone());
         let members = [User::named(Pk::new(8), "someone")];
         crate::fixtures::seed_snapshot(
             &mut app,
@@ -792,10 +819,15 @@ mod tests {
         )
         .unwrap();
 
-        let (users, outcome) =
-            list_and_tell(&mut app, &ListQuery::stored(None), ListKind::Followers)
-                .await
-                .unwrap();
+        let passes = |_: &ListOutcome| Ok(());
+        let (users, outcome) = list_and_tell(
+            &mut app,
+            &ListQuery::stored(None),
+            ListKind::Followers,
+            passes,
+        )
+        .await
+        .unwrap();
         assert_eq!(users.len(), 1);
         assert_eq!(outcome.provenance, Provenance::CacheFlag);
         assert_eq!(
@@ -807,10 +839,23 @@ mod tests {
             &mut app,
             &ListQuery::stored(Some("ghost".into())),
             ListKind::Following,
+            passes,
         )
         .await;
         assert!(refused.is_err(), "nothing of ghost's is stored");
         assert_eq!(heard.lines(), ["walking following", "finish"]);
-        store.delete().unwrap();
+
+        let checked = list_and_tell(
+            &mut app,
+            &ListQuery::stored(None),
+            ListKind::Followers,
+            |outcome: &ListOutcome| {
+                assert_eq!(outcome.provenance, Provenance::CacheFlag);
+                Err(anyhow::anyhow!("not whole"))
+            },
+        )
+        .await;
+        assert!(checked.is_err(), "the check refused it");
+        assert_eq!(heard.lines(), ["walking followers", "finish"]);
     }
 }
