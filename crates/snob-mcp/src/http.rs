@@ -9,11 +9,13 @@
 //! Each request, in this order:
 //!
 //! 1. **The path**: `/mcp` and nothing else, `/.well-known/` included.
-//! 2. **The key**, in `Authorization: Bearer`, **before any of the body is
+//! 2. **The `Origin`**, when there is one: one not taken is 403, whether or
+//!    not the key comes with it, as the protocol has it ([`foreign_origin`]).
+//! 3. **The key**, in `Authorization: Bearer`, **before any of the body is
 //!    read** and before a session exists ([`Gate`]).
-//! 3. **The body**, read here, at most [`MOST_BODY`] bytes within
+//! 4. **The body**, read here, at most [`MOST_BODY`] bytes within
 //!    [`BODY_WITHIN`]: hyper's header timeout does not cover the body.
-//! 4. **Sessions**: at most [`MOST_SESSIONS`]; a new one past them closes the
+//! 5. **Sessions**: at most [`MOST_SESSIONS`]; a new one past them closes the
 //!    one left idle longest with no call running ([`idlest`]).
 //!
 //! **A connection that has not shown the key holds no place.** **The server
@@ -752,6 +754,8 @@ type Response = http::Response<BoxBody<Bytes, Infallible>>;
 /// What stands in front of the SDK's service.
 struct Front {
     gate: Gate,
+    /// The browser origins taken ([`allowed`]), checked ahead of the key.
+    origins: Vec<String>,
     service: StreamableHttpService<Server, LocalSessionManager>,
     manager: Arc<LocalSessionManager>,
     /// The responses to a `POST` not yet sent whole, from when the request
@@ -774,10 +778,12 @@ impl Front {
         let mut manager = LocalSessionManager::default();
         manager.session_config.keep_alive = Some(SESSION_IDLE);
         let manager = Arc::new(manager);
+        let origins = config.allowed_origins.clone();
         let service =
             StreamableHttpService::new(move || Ok(server.clone()), Arc::clone(&manager), config);
         Self {
             gate,
+            origins,
             service,
             manager,
             answering: Arc::new(InFlight::default()),
@@ -792,6 +798,14 @@ impl Front {
         seen.asked.store(true, Ordering::SeqCst);
         if request.uri().path() != PATH {
             return plain(StatusCode::NOT_FOUND, "Not Found", false);
+        }
+        if foreign_origin(request.headers(), &self.origins) {
+            tracing::debug!("refused a request to snob mcp: an origin it does not take");
+            return plain(
+                StatusCode::FORBIDDEN,
+                "Forbidden: Origin header is not allowed",
+                true,
+            );
         }
         if !self.gate.lets_in(request.headers()) {
             tracing::debug!("refused a request to snob mcp: no key, or not the key");
@@ -1080,6 +1094,42 @@ fn plain(status: StatusCode, said: &'static str, close: bool) -> Response {
         );
     }
     response
+}
+
+/// Whether the request names an `Origin` that is none of `origins`: "If the
+/// `Origin` header is present and invalid, servers MUST respond with HTTP 403
+/// Forbidden", ahead of any key. Read as the SDK reads it (scheme and host in
+/// any case, a host's brackets dropped, a port left out the scheme's own), so
+/// that what is refused here is what the SDK refuses behind the key; one
+/// that is not text, not an origin, or `null` is refused too.
+fn foreign_origin(headers: &HeaderMap, origins: &[String]) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return false;
+    };
+    let Some(origin) = origin.to_str().ok().and_then(origin_of) else {
+        return true;
+    };
+    !origins
+        .iter()
+        .filter_map(|taken| origin_of(taken))
+        .any(|taken| taken == origin)
+}
+
+/// An origin's scheme, host and port, as [`foreign_origin`] compares them.
+fn origin_of(text: &str) -> Option<(String, String, u16)> {
+    let uri = http::Uri::try_from(text.trim()).ok()?;
+    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let authority = uri.authority()?;
+    let port = authority.port_u16().or(match scheme.as_str() {
+        "http" => Some(80),
+        "https" => Some(443),
+        _ => None,
+    })?;
+    let host = authority
+        .host()
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    Some((scheme, host, port))
 }
 
 /// No key, or not the key: 401, with the scheme a client is to use, and the
@@ -1669,6 +1719,144 @@ mod tests {
         assert!(!gate.lets_in(&HeaderMap::new()));
         // What the server keeps is not the key.
         assert!(!gate.expected.contains(key.expose()));
+    }
+
+    #[test]
+    fn an_origin_is_foreign_unless_it_is_one_taken() {
+        let taken = ["https://snob.example.com:443".to_string()];
+        let with = |origin: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            if let Some(origin) = origin {
+                headers.insert(header::ORIGIN, origin.parse().unwrap());
+            }
+            foreign_origin(&headers, &taken)
+        };
+        assert!(!with(None), "no origin is no browser");
+        assert!(!with(Some("https://snob.example.com")));
+        assert!(!with(Some("https://snob.example.com:443")));
+        assert!(!with(Some("HTTPS://Snob.Example.com")), "any case");
+        for foreign in [
+            "https://snob.example.com:8443",
+            "http://snob.example.com",
+            "https://evil.example.com",
+            "https://snob.example.com.evil.example",
+            "null",
+            "not an origin",
+            "",
+        ] {
+            assert!(with(Some(foreign)), "{foreign:?}");
+        }
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::ORIGIN,
+            header::HeaderValue::from_bytes(b"https://\xffsnob").unwrap(),
+        );
+        assert!(foreign_origin(&headers, &taken), "not text");
+        assert!(
+            foreign_origin(&headers, &[]),
+            "with no origin taken, every one is foreign"
+        );
+    }
+
+    /// An `Origin` not taken is answered 403 whether the key comes with it
+    /// or not, before the key is looked at; with no `Origin`, or one taken,
+    /// the key decides as before: 401 without it, served with it.
+    #[tokio::test]
+    async fn a_foreign_origin_is_forbidden_before_the_key_is_looked_at() {
+        let key = key::Key::generate().unwrap();
+        let settings = Settings {
+            writes: false,
+            downloads: None,
+            any_account: false,
+            pinned: None,
+            in_chat: None,
+            writes_a_day: None,
+            max_wait: None,
+        };
+        // No tool is called, so the binary is never started.
+        let launch = child::Launch::new(std::path::PathBuf::from("snob"), Vec::new());
+        let closing = CancelToken::default();
+        let server = Server::new(launch, &settings, ConfirmInChat::Lists, closing.clone()).unwrap();
+        let public = public_url("https://snob.example.com/mcp").unwrap();
+        let front = Arc::new(Front::new(
+            server,
+            Gate::new(&key).unwrap(),
+            config(IpAddr::V4(Ipv4Addr::LOCALHOST), Some(&public)),
+        ));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("http://{}{PATH}", listener.local_addr().unwrap());
+        let serving = {
+            let front = Arc::clone(&front);
+            let closing = closing.clone();
+            tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(connection(
+                        Box::new(stream),
+                        Arc::clone(&front),
+                        closing.clone(),
+                        Arc::new(Seen::default()),
+                    ));
+                }
+            })
+        };
+
+        let hello = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#;
+        let wrong = key::Key::generate().unwrap();
+        let post = async |origin: Option<&str>, bearer: Option<&str>| {
+            let mut request = reqwest::Client::new()
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .body(hello);
+            if let Some(origin) = origin {
+                request = request.header("Origin", origin);
+            }
+            if let Some(bearer) = bearer {
+                request = request.bearer_auth(bearer);
+            }
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            let _ = response.bytes().await;
+            status
+        };
+
+        let foreign = Some("https://evil.example.com");
+        assert_eq!(post(foreign, None).await, 403, "a foreign origin, no key");
+        assert_eq!(
+            post(foreign, Some(wrong.expose())).await,
+            403,
+            "a foreign origin, not the key"
+        );
+        assert_eq!(
+            post(foreign, Some(key.expose())).await,
+            403,
+            "a foreign origin, the key"
+        );
+        assert_eq!(post(Some("null"), None).await, 403, "an opaque origin");
+        let taken = Some("https://snob.example.com");
+        assert_eq!(post(None, None).await, 401, "no origin, no key");
+        assert_eq!(post(taken, None).await, 401, "an origin taken, no key");
+        assert_eq!(
+            post(taken, Some(wrong.expose())).await,
+            401,
+            "an origin taken, not the key"
+        );
+        assert_eq!(post(taken, Some(key.expose())).await, 200);
+        assert_eq!(post(None, Some(key.expose())).await, 200);
+
+        closing.cancel();
+        serving.abort();
+        let open: Vec<Arc<str>> = front
+            .manager
+            .sessions
+            .read()
+            .await
+            .keys()
+            .cloned()
+            .collect();
+        for id in open {
+            let _ = front.manager.close_session(&id).await;
+        }
     }
 
     #[test]
