@@ -30,7 +30,9 @@ is a title until what it shows comes next; reels plays the feed in a fitted
 9:16 video column (`state::reels`, `ui::screens::reels`,
 `ui::screens::reels_comments`, `ui::shell::reels`, `backend::engine::reels`,
 `player/`), checking `ffmpeg` upfront before opening the feed, starting muted
-(remembered in `desktop.json`), stepping by keys (`j`/`k`, arrows,
+(remembered in `desktop.json`), playing silently on the wall clock where
+there is no sound output or the one there asks for no sound for 500 ms
+(`player::pace`), stepping by keys (`j`/`k`, arrows,
 `PageUp`/`PageDown`, `Space`, `m`, `l`, `c`, `s`) and wheel/touchpad,
 reporting one play start when frame 0 plays visibly, pausing without
 auto-resume on focus loss, hide, sleep, shutdown, rest, or leaving, liking

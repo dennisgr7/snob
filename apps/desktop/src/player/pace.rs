@@ -1,10 +1,10 @@
 //! Pacing thread for the Reels player: owns the active and pre-started pairs,
 //! paces frames on the audio clock (or wall clock when no audio device
-//! exists) using a high-resolution waitable timer (never
-//! `cx.background_executor().timer`), loops on one clock with `LOOP_LEAD`
-//! 2.5 s, swaps resize streams only after the new first frame arrives, draws
-//! nothing while paused and lets go of pairs after 30 s, and reopens sound on
-//! device changes and stream errors.
+//! exists, or the one there asks for no sound) using a high-resolution
+//! waitable timer (never `cx.background_executor().timer`), loops on one
+//! clock with `LOOP_LEAD` 2.5 s, swaps resize streams only after the new
+//! first frame arrives, draws nothing while paused and lets go of pairs
+//! after 30 s, and reopens sound on device changes and stream errors.
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -43,6 +43,12 @@ pub const RELEASE_AFTER: Duration = Duration::from_secs(30);
 
 /// Default interval between OS default-device checks while playing.
 const DEFAULT_DEVICE_POLL: Duration = Duration::from_millis(250);
+
+/// How long an open output may go without asking for sound while a reel
+/// plays before the reel goes on silently on the wall clock: a device asks
+/// every 10 ms (WASAPI's default period) to some 100 ms (ALSA's), so one
+/// silent this long plays nothing, and its clock would hold the picture.
+const OUTPUT_SILENT_AFTER: Duration = Duration::from_millis(500);
 
 /// Maximum time an unmuted first frame waits for the audio stream's first
 /// playback timestamp before falling back to showing immediately.
@@ -271,6 +277,11 @@ struct Pacer {
     output: Option<Box<dyn Output>>,
     sink: Option<Arc<AudioSink>>,
     last_device_check: Instant,
+    /// The sink's callbacks when last counted, and since when that count.
+    heard: (u64, Instant),
+    /// The open output has stopped asking for sound: reels play silently on
+    /// the wall clock until it asks again or the device changes.
+    silent: bool,
 
     column: (u32, u32),
     pending_column: Option<((u32, u32), Instant)>,
@@ -357,6 +368,8 @@ impl Pacer {
             output: None,
             sink: None,
             last_device_check: Instant::now(),
+            heard: (0, Instant::now()),
+            silent: false,
             column: config.column,
             pending_column: None,
             muted: config.muted,
@@ -437,11 +450,72 @@ impl Pacer {
         *lock(&sink_slot) = Some(Arc::clone(&sink));
         self.output = Some(output);
         self.sink = Some(sink);
+        self.silent = false;
+        self.heard = (0, Instant::now());
         Some(rate)
     }
 
+    /// The rate new streams are opened at: none without an output, or with
+    /// one that does not ask for sound.
     fn current_rate(&self) -> Option<u32> {
-        self.output.as_ref().map(|o| o.info().rate)
+        self.output
+            .as_ref()
+            .filter(|_| !self.silent)
+            .map(|o| o.info().rate)
+    }
+
+    /// Starts counting the output's silence again from now: a paused output
+    /// asks for nothing, rightly.
+    fn listen_from_now(&mut self) {
+        let calls = self.sink.as_ref().map_or(0, |s| s.callbacks());
+        self.heard = (calls, Instant::now());
+    }
+
+    /// Notices an open output that has stopped asking for sound while a reel
+    /// plays, and hands the reel to the wall clock where it stands; and one
+    /// that asks again, which is opened again so sound comes back.
+    fn check_output_heard(&mut self) {
+        let Some(sink) = self.sink.clone() else {
+            return;
+        };
+        let now = Instant::now();
+        let calls = sink.callbacks();
+        if calls != self.heard.0 {
+            self.heard = (calls, now);
+            if self.silent {
+                sink.mark_errored();
+            }
+            return;
+        }
+        if self.silent || now.duration_since(self.heard.1) < OUTPUT_SILENT_AFTER {
+            return;
+        }
+        tracing::warn!("the sound output asks for nothing: reels play on without sound");
+        let at = self.clock(now);
+        self.silent = true;
+        sink.set_track(None);
+        sink.queue(None);
+        for pair in [self.next_pair.take(), self.loop_next.take()]
+            .into_iter()
+            .flatten()
+        {
+            self.send_reap(ReapItem::Pair(pair));
+        }
+        if let Some(cur) = self.cur.as_mut()
+            && let Some(old) = cur.replace_audio(None, at)
+        {
+            self.send_reap(ReapItem::Audio(old));
+        }
+        self.wall = if self.paused || !self.shown_any {
+            WallClock::reset(at)
+        } else {
+            WallClock::running(at, now)
+        };
+        self.audio_pending = false;
+        self.next_asked = None;
+        self.loop_wanted = true;
+        self.want_next();
+        let _ = self.events.send(PlayerEvent::AudioReopened { rate: None });
     }
 
     fn current_info(&self) -> Option<&StreamInfo> {
@@ -530,6 +604,7 @@ impl Pacer {
             }
 
             self.check_pending_resize();
+            self.check_output_heard();
             self.check_audio_output();
             if self.cur.is_some() {
                 self.step();
@@ -603,6 +678,7 @@ impl Pacer {
             if let Some(output) = &self.output {
                 output.play();
             }
+            self.listen_from_now();
         }
 
         let mut got_by_waiting = false;
@@ -986,6 +1062,9 @@ impl Pacer {
             } else {
                 output.play();
             }
+        }
+        if !paused {
+            self.listen_from_now();
         }
         if !paused && let Some((reel, at_frame)) = self.released.take() {
             self.check_pending_resize();
@@ -1466,5 +1545,163 @@ mod tests {
             "reopening at the same sample rate dropped the queued loop track"
         );
         pacer.shutdown();
+    }
+
+    /// Ten seconds of 16 by 16 frames at 30 a second, and silence beside them.
+    struct TenSeconds;
+
+    struct Frames {
+        picture: Picture,
+        next: u64,
+    }
+
+    impl FrameReader for Frames {
+        fn picture(&self) -> Picture {
+            self.picture
+        }
+
+        fn read_into(&mut self, buf: &mut Vec<u8>) -> std::io::Result<Option<u64>> {
+            if self.next >= 300 {
+                return Ok(None);
+            }
+            buf.resize(self.picture.frame_bytes(), 128);
+            self.next += 1;
+            Ok(Some(self.next - 1))
+        }
+    }
+
+    impl TenSeconds {
+        fn video(from: u64) -> OpenedVideo {
+            let picture = Picture {
+                width: 16,
+                height: 16,
+                layout: Layout::I420,
+                rate: FrameRate::new(30, 1).unwrap(),
+            };
+            OpenedVideo::from_reader(
+                Box::new(Frames {
+                    picture,
+                    next: from,
+                }),
+                true,
+            )
+        }
+
+        fn audio(rate: u32, from: u64) -> AudioStream {
+            use std::io::Read as _;
+            let frames = (10.0 - from as f64 / 30.0) * f64::from(rate);
+            let bytes = (frames.max(0.0) as u64) * 8;
+            AudioStream::from_reader(rate, Box::new(std::io::repeat(0).take(bytes)))
+        }
+    }
+
+    impl MediaOpener for TenSeconds {
+        fn meta(&self, _: u64) -> Option<ReelMeta> {
+            Some(ReelMeta {
+                width: 16,
+                height: 16,
+                rate: FrameRate::new(30, 1).unwrap(),
+                duration: Duration::from_secs(10),
+                bt709: true,
+            })
+        }
+
+        fn open_pair(&self, req: OpenRequest) -> anyhow::Result<OpenedPair> {
+            Ok(OpenedPair {
+                video: Self::video(req.from),
+                audio: req.sound.map(|rate| Self::audio(rate, req.from)),
+                meta: self.meta(req.reel).unwrap(),
+            })
+        }
+
+        fn open_video(
+            &self,
+            _: u64,
+            from: u64,
+            _: (u32, u32),
+            _: When,
+        ) -> anyhow::Result<OpenedVideo> {
+            Ok(Self::video(from))
+        }
+
+        fn open_audio(&self, _: u64, from: u64, rate: u32) -> anyhow::Result<AudioStream> {
+            Ok(Self::audio(rate, from))
+        }
+    }
+
+    /// Plays one reel on `audio` for `during`, then asks `meanwhile` and
+    /// plays on for `after`: the last frame shown by the end of each.
+    fn last_frames(
+        audio: &SimulatedAudio,
+        during: Duration,
+        meanwhile: impl FnOnce(),
+        after: Duration,
+    ) -> (u64, u64) {
+        let (events, mut shown) = tokio::sync::mpsc::unbounded_channel();
+        let cmds = spawn(
+            Config {
+                column: (16, 16),
+                ..Config::default()
+            },
+            Arc::new(TenSeconds),
+            Arc::new(audio.clone()),
+            events,
+        );
+        cmds.send(Command::Play {
+            reel: 1,
+            next: None,
+        })
+        .unwrap();
+        let mut last = 0;
+        let mut play_for = |how_long: Duration| {
+            let until = Instant::now() + how_long;
+            while Instant::now() < until {
+                match shown.try_recv() {
+                    Ok(PlayerEvent::Frame(frame)) => last = last.max(frame.index),
+                    Ok(_) => {}
+                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+            last
+        };
+        let first = play_for(during);
+        meanwhile();
+        let then = play_for(after);
+        let (ack, done) = channel();
+        cmds.send(Command::Shutdown(ack)).unwrap();
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        (first, then)
+    }
+
+    #[test]
+    fn a_reel_plays_on_the_wall_clock_where_there_is_no_sound_device() {
+        let audio = SimulatedAudio::unavailable();
+        let (shown, _) = last_frames(&audio, Duration::from_millis(1500), || {}, Duration::ZERO);
+        assert!(shown >= 10, "only frames up to {shown} were shown");
+        assert_eq!(audio.opened_count(), 0);
+    }
+
+    #[test]
+    fn a_reel_plays_on_silently_where_the_sound_device_never_asks_for_sound() {
+        // A device that opens and never calls back: its clock never starts.
+        let audio = SimulatedAudio::manual(48_000, Duration::from_millis(10));
+        let (shown, _) = last_frames(&audio, Duration::from_millis(2000), || {}, Duration::ZERO);
+        assert_eq!(audio.opened_count(), 1);
+        assert!(shown >= 10, "only frames up to {shown} were shown");
+    }
+
+    #[test]
+    fn a_silent_sound_device_that_asks_again_is_opened_again_for_sound() {
+        let audio = SimulatedAudio::manual(48_000, Duration::from_millis(10));
+        let (before, after) = last_frames(
+            &audio,
+            Duration::from_millis(1000),
+            || {
+                audio.pump_once(480, Instant::now());
+            },
+            Duration::from_millis(1500),
+        );
+        assert_eq!(audio.opened_count(), 2, "the device was not opened again");
+        assert!(after > before, "the reel stopped at frame {before}");
     }
 }

@@ -159,6 +159,7 @@ pub struct AudioSink {
     segments: Mutex<VecDeque<Segment>>,
     switches: AtomicU64,
     underruns: AtomicU64,
+    callbacks: AtomicU64,
 }
 
 impl AudioSink {
@@ -172,6 +173,7 @@ impl AudioSink {
             segments: Mutex::new(VecDeque::with_capacity(SEGMENTS_KEPT)),
             switches: AtomicU64::new(0),
             underruns: AtomicU64::new(0),
+            callbacks: AtomicU64::new(0),
         })
     }
 
@@ -221,8 +223,15 @@ impl AudioSink {
         self.underruns.load(Ordering::Relaxed)
     }
 
+    /// How many times the output device has asked for samples: whether it
+    /// plays at all.
+    pub fn callbacks(&self) -> u64 {
+        self.callbacks.load(Ordering::Relaxed)
+    }
+
     /// Fills `out` (interleaved stereo `f32`) for `moment`.
     pub fn fill(&self, out: &mut [f32], moment: Moment) {
+        self.callbacks.fetch_add(1, Ordering::Relaxed);
         let frames = out.len() / 2;
         let muted = self.muted.load(Ordering::Relaxed);
         let mut cur = lock(&self.current).clone();
