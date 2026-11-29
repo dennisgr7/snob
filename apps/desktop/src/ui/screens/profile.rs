@@ -2214,7 +2214,7 @@ fn list(
 /// A post's date, in the person's time.
 fn day(at: snob_core::Epoch) -> String {
     crate::ui::now::on_the_clock(at)
-        .format("%Y-%m-%d")
+        .strftime("%Y-%m-%d")
         .to_string()
 }
 

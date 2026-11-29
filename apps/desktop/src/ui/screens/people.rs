@@ -1427,8 +1427,13 @@ mod tests {
 
     #[cfg(feature = "testing")]
     fn at(moment: &str) -> Epoch {
-        let at = chrono::NaiveDateTime::parse_from_str(moment, "%Y-%m-%d %H:%M").unwrap();
-        Epoch::new(at.and_utc().timestamp())
+        let at = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M", moment).unwrap();
+        Epoch::new(
+            jiff::tz::TimeZone::UTC
+                .to_timestamp(at)
+                .unwrap()
+                .as_second(),
+        )
     }
 
     #[cfg(feature = "testing")]

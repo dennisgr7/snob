@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{Datelike as _, NaiveDate, NaiveDateTime, Timelike as _};
+use jiff::civil::{Date, DateTime};
 use snob_core::Epoch;
 use snob_core::automation::{Automation, Problem, Read, Stage, Step, Unjoined, WATCH_TOML};
 use snob_core::duration;
@@ -438,24 +438,29 @@ pub fn day_of(at: Epoch, now: Epoch) -> Day {
     day_between(on_the_clock(at).date(), on_the_clock(now).date())
 }
 
-fn day_between(at: NaiveDate, today: NaiveDate) -> Day {
-    match (today - at).num_days() {
+fn day_between(at: Date, today: Date) -> Day {
+    match today.duration_since(at).as_hours() / 24 {
         0 => Day::Today,
         1 => Day::Yesterday,
         -1 => Day::Tomorrow,
         2..=6 => Day::ThisWeek {
-            weekday: Weekday::ALL[at.weekday().num_days_from_sunday() as usize],
+            weekday: Weekday::ALL[usize::from(at.weekday().to_sunday_zero_offset().unsigned_abs())],
         },
         _ if at.year() == today.year() => Day::ThisYear {
-            month: at.month(),
-            day: at.day(),
+            month: field(at.month()),
+            day: field(at.day()),
         },
         _ => Day::Other {
-            year: at.year(),
-            month: at.month(),
-            day: at.day(),
+            year: i32::from(at.year()),
+            month: field(at.month()),
+            day: field(at.day()),
         },
     }
+}
+
+/// A field of a date or a time, none of them negative.
+fn field(value: i8) -> u32 {
+    u32::from(value.unsigned_abs())
 }
 
 /// A day in words as said inside a sentence: "today", "Monday", "March 5",
@@ -489,7 +494,7 @@ pub fn day_words(day: &Day, look: &Look) -> String {
 /// says (`clock-hours`).
 pub fn clock_words(at: Epoch, look: &Look) -> String {
     let at = on_the_clock(at);
-    clock(at.hour(), at.minute(), look).0
+    clock(field(at.hour()), field(at.minute()), look).0
 }
 
 /// A time of day, and its hour as it is said: some languages say the hour
@@ -520,9 +525,9 @@ pub fn moment_words(at: Epoch, now: Epoch, look: &Look) -> String {
     moment_between(on_the_clock(at), on_the_clock(now), look)
 }
 
-fn moment_between(at: NaiveDateTime, now: NaiveDateTime, look: &Look) -> String {
+fn moment_between(at: DateTime, now: DateTime, look: &Look) -> String {
     let day = day_between(at.date(), now.date());
-    let (time, hour) = clock(at.hour(), at.minute(), look);
+    let (time, hour) = clock(field(at.hour()), field(at.minute()), look);
     let hour = u64::from(hour);
     match day {
         Day::Today => look.tr_count("moment-today", hour, &[("time", &time)]),
@@ -582,7 +587,7 @@ pub fn until_words(at: Epoch, now: Epoch, look: &Look) -> String {
 /// is said with.
 fn said_day(at: Epoch, now: Epoch, look: &Look) -> (Day, String, u64) {
     let (at, now) = (on_the_clock(at), on_the_clock(now));
-    let (time, hour) = clock(at.hour(), at.minute(), look);
+    let (time, hour) = clock(field(at.hour()), field(at.minute()), look);
     (day_between(at.date(), now.date()), time, u64::from(hour))
 }
 
@@ -975,8 +980,8 @@ mod tests {
         )
     }
 
-    fn at(day: &str, time: &str) -> NaiveDateTime {
-        NaiveDateTime::parse_from_str(&format!("{day} {time}"), "%Y-%m-%d %H:%M").unwrap()
+    fn at(day: &str, time: &str) -> DateTime {
+        DateTime::strptime("%Y-%m-%d %H:%M", format!("{day} {time}")).unwrap()
     }
 
     fn list(basis: &str, total: usize, added: &[&str], removed: &[&str]) -> ListSaid {
@@ -1258,8 +1263,7 @@ mod tests {
     #[test]
     fn a_day_is_named_against_the_day_handed_in() {
         let today = at("2026-01-02", "00:00").date();
-        let day =
-            |date: &str| day_between(NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap(), today);
+        let day = |date: &str| day_between(Date::strptime("%Y-%m-%d", date).unwrap(), today);
         assert_eq!(day("2026-01-02"), Day::Today);
         assert_eq!(day("2026-01-01"), Day::Yesterday);
         assert_eq!(

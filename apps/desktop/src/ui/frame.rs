@@ -57,7 +57,7 @@ const RESIZE_EDGE: f32 = 6.0;
 
 /// The time of day `at` on the clock a person reads, as the band says it.
 pub fn clock(at: snob_core::Epoch) -> String {
-    super::now::on_the_clock(at).format("%H:%M").to_string()
+    super::now::on_the_clock(at).strftime("%H:%M").to_string()
 }
 
 /// The icon and the words of a status, a moment in it said against `now`.
@@ -760,8 +760,13 @@ mod tests {
     #[test]
     fn a_scan_s_rest_ending_at_one_o_clock_is_said_in_the_singular_hour() {
         let at = |moment: &str| {
-            let at = chrono::NaiveDateTime::parse_from_str(moment, "%Y-%m-%d %H:%M").unwrap();
-            snob_core::Epoch::new(at.and_utc().timestamp())
+            let at = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M", moment).unwrap();
+            snob_core::Epoch::new(
+                jiff::tz::TimeZone::UTC
+                    .to_timestamp(at)
+                    .unwrap()
+                    .as_second(),
+            )
         };
         let resting = Status::Scanning {
             side: Some(crate::state::profile::Side::Followers),
