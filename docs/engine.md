@@ -76,8 +76,8 @@ Every action has its file in `api/` and in `snob-mcp`'s `tools/cases/`, and
 its action still runs on the path it had before the door existed (a command or a tool
 calling `actions::`, `runtime::` or `automation::` itself), which works and is tested.
 
-Use cases today: `accounts::Whoami`, `content::Profile`, `writes::Follow` (follow and
-unfollow) and `writes::Like` (like and unlike). **A new action is written as a use case;
+Use cases today: `accounts::Whoami`, `content::Profile`, `content::Likers`,
+`writes::Follow` (follow and unfollow) and `writes::Like` (like and unlike). **A new action is written as a use case;
 nothing is added to the older path.**
 
 Left to move, in the order they depend on each other:
@@ -88,7 +88,7 @@ Left to move, in the order they depend on each other:
    `lists::list_and_tell`.
 2. Status, the accounts and the account in use; signing out, purge and storage; a list,
    a stored list and the dry run; a scan, a stored scan, captures, changes and scans;
-   posts and a post; likers; stories, highlights, the profile picture and fetch; the
+   posts and a post; stories, highlights, the profile picture and fetch; the
    automations and the jobs.
 3. The engine's functions take an `App`, never a client: no front names `IgClient`,
    `.client()` or `.pacer()` any more, the Reels section and the app's heart included.

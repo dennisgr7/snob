@@ -7,7 +7,9 @@ use serde_json::Value;
 use wiremock::matchers::{method, path as url_path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::client::{McpClient, Row, agree, fake_instagram, log_in};
+use crate::client::{
+    McpClient, Row, agree, exit_token, fake_instagram, log_in, snob, stderr, stdout,
+};
 use crate::media::printed;
 use crate::posts::{POST_CODE, POST_PK, with_a_post};
 
@@ -74,6 +76,15 @@ async fn a_posts_likers_are_one_document_on_both_fronts() {
     )
     .await;
 
+    // The command prints a liker's picture; an agent is never handed it.
+    assert!(cli["accounts"][0]["pfp_url"].is_string(), "{cli}");
+    let handed = agent["accounts"].as_array().expect("its likers");
+    assert_eq!(handed.len(), 3, "{agent}");
+    assert!(
+        handed.iter().all(|liker| liker.get("pfp_url").is_none()),
+        "no pfp_url in MCP's answer: {agent}"
+    );
+
     agree(
         "snob_post_likers",
         &crate::media::off_the_site_nulled(&cli),
@@ -81,6 +92,62 @@ async fn a_posts_likers_are_one_document_on_both_fronts() {
         &[],
         &agent,
     );
+}
+
+/// The requests that reached the post or its likers.
+async fn post_reads(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| request.url.path().starts_with("/api/v1/media/"))
+        .count()
+}
+
+/// With no terminal and no `-y`, the command is exit 130 with reason
+/// `consent_required`; an agent with no yes is asked for one: **neither
+/// sends a request**, and the yes is asked before the post is read.
+#[tokio::test]
+async fn likers_without_a_terminal_or_y_exit_130_and_send_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_post(&instagram).await;
+    with_its_likers(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let link = format!("https://www.instagram.com/p/{POST_CODE}/");
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["likers", &link, "--format", "json"],
+    );
+    assert_eq!(exit_token(&out), "interrupted", "{}", stderr(&out));
+    let said = stderr(&out);
+    let error: Value = serde_json::from_str(said.trim().lines().last().unwrap_or_default())
+        .unwrap_or_else(|e| panic!("no error object ({e}): {said}"));
+    assert_eq!(error["error"]["reason"], "consent_required", "{error}");
+    assert!(
+        said.contains(&format!(
+            "reading the likers of {POST_CODE} needs confirmation"
+        )),
+        "{said}"
+    );
+    assert!(stdout(&out).is_empty(), "{}", stdout(&out));
+
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let asking = client
+        .call("snob_post_likers", serde_json::json!({ "link": POST_CODE }))
+        .await;
+    let told = &asking["structuredContent"];
+    assert_eq!(told["status"], "confirmation_required", "{asking}");
+    assert!(
+        told.to_string().contains(POST_CODE),
+        "the question names the post: {told}"
+    );
+    drop(client);
+
+    assert_eq!(post_reads(&instagram).await, 0, "nothing was sent");
 }
 
 /// A post whose owner hid its counts has its likers without a total on both
