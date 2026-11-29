@@ -1,52 +1,43 @@
 //! `snob likers LINK`: the accounts that liked a post, as many as Instagram
-//! shows the web app (`snob_engine::actions::posts::likers`, which says how many that
-//! is); snob says it is a sample, beside the count when the owner did not
-//! hide it.
+//! shows the web app, through the engine's use case `api::content::Likers`;
+//! snob says it is a sample, beside the count when the owner did not hide it.
 //!
-//! **They are other people's accounts**, so this keeps the rule a list walk
-//! keeps (docs/instagram.md, "Consent"): asked first, before any request, since the
-//! question cannot name the owner before the post is read; `-y` answers in
-//! advance, and no terminal without `-y` is exit 130 with nothing sent.
+//! **They are other people's accounts**, so the engine asks first, before
+//! any request (docs/instagram.md, "Consent"): this hands it the terminal to
+//! ask at and `-y`'s yes, and no terminal without `-y` is exit 130 with
+//! nothing sent.
 
 use anyhow::Result;
 use snob_core::model::post::Likers;
-use snob_engine::actions::posts::{self, refuse_short_day};
-use snob_engine::runtime::app::App;
+use snob_engine::actions::posts;
+use snob_engine::api::{AgentYes, Call, Failure, Yes};
 use snob_engine::runtime::exit::{ExitCode, ExitError};
 use snob_engine::runtime::paths::AccountPaths;
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::sentences;
-use snob_engine::runtime::shortcode::Shortcode;
 
 use crate::cli::{Format, LikersArgs};
 use crate::commands::common;
 use crate::output::Rendered;
 use crate::ui;
 
-pub async fn run(args: LikersArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
-    // Before anything is opened: a link that names no post costs nothing,
-    // and a destination that cannot hold the format must not cost a request.
-    let link = Shortcode::parse(&args.link).map_err(|e| {
-        ExitError::new(
-            ExitCode::Error,
-            format!("{e}: give a post's or a reel's link"),
-        )
-    })?;
+pub async fn run(args: LikersArgs, _store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+    // A destination that cannot hold the format must not cost a request.
     let destination = common::destination(&args.output)?;
-    // Refuses in a cooldown, before anything is asked.
-    let mut app = common::reader(&store, paths, false, false)?;
-
-    // Costs nothing to know, so it is known before the question.
-    refuse_short_day(u64::from(app.client().pacer().accounts_left()?))?;
-
-    ask(&app, args.consent.yes, link.code()).await?;
-    common::record_agent_act(&mut app, &args.agent, "likers", Some(link.code()), None)?;
-
-    let post = posts::fetch_link(app.client(), &link).await?;
-    if app.cancel().is_canceled() {
-        return Ok(ExitCode::Interrupted);
-    }
-    let likers = posts::likers(app.client(), &post).await?;
+    let request = snob_engine::api::content::likers::Request {
+        link: args.link.clone(),
+    };
+    // No progress bar: two requests, the post and its likers.
+    let call = Call {
+        who: crate::front::who(),
+        front: crate::front::front(false),
+        yes: yes(&args, paths),
+        by: crate::front::by(),
+    };
+    let likers = crate::front::engine()
+        .run::<snob_engine::api::content::Likers>(call, request)
+        .await
+        .map_err(|failure| in_our_words(failure, &args.link))?;
     ui::info(&shown_line(&likers));
 
     let accounts: Vec<_> = likers
@@ -63,7 +54,7 @@ pub async fn run(args: LikersArgs, store: SecretStore, paths: &AccountPaths) -> 
                 .collect::<Result<Vec<_>, _>>()?;
             let mut text =
                 crate::output::media::rows_or_envelope(rows, destination.format(), |_| {
-                    serde_json::to_value(&likers).unwrap_or_default()
+                    snob_engine::api::Document::to_json(&likers)
                 })?;
             if !text.is_empty() {
                 text.push('\n');
@@ -75,33 +66,52 @@ pub async fn run(args: LikersArgs, store: SecretStore, paths: &AccountPaths) -> 
     Ok(ExitCode::Ok)
 }
 
-/// Asks before the likers of `code` are read, as a walk of somebody else's list
-/// asks.
-async fn ask(app: &App, yes: bool, code: &str) -> Result<()> {
-    if yes {
-        return Ok(());
+/// The yes the run carries: `-y`'s, or, where `snob mcp` started this run
+/// on a yes it obtained (`--confirmed-via`), that one, recorded as the
+/// agent's act on this account.
+fn yes(args: &LikersArgs, paths: &AccountPaths) -> Option<Yes> {
+    if !args.consent.yes {
+        return None;
     }
-    if !app.can_ask() {
-        return Err(sentences::refuse_unattended(
-            format!("reading the likers of {code} needs confirmation"),
+    Some(match args.agent.confirmed_via {
+        Some(via) => Yes::Agent(AgentYes {
+            via,
+            client: args.agent.confirmed_for.clone(),
+            writes_a_day: snob_engine::runtime::mcp_acts::WRITES_A_DAY,
+            bound_to: paths.pk(),
+        }),
+        None => Yes::Person,
+    })
+}
+
+/// The engine's refusal of a read nobody could confirm, and its no, in the
+/// words this command has always said them, naming the post's code; every
+/// other failure as the engine gave it.
+fn in_our_words(failure: Failure, typed: &str) -> anyhow::Error {
+    use snob_core::doc::error::Reason;
+    let code = || {
+        posts::likers::link(typed)
+            .map(|link| link.code().to_string())
+            .unwrap_or_else(|_| typed.to_string())
+    };
+    match failure.reason() {
+        Some(Reason::ConsentRequired) => sentences::refuse_unattended(
+            format!("reading the likers of {} needs confirmation", code()),
             "Pass -y to confirm in advance.".to_string(),
-        ));
-    }
-    app.warn(crate::report::READING_A_POSTS_LIKERS);
-    if !app
-        .confirm(format!("Read the accounts that liked {code}?"))
-        .await?
-    {
-        return Err(ExitError::new(
+        ),
+        Some(Reason::Declined) => ExitError::new(
             ExitCode::Interrupted,
-            format!("nothing was read: the likers of {code} were not confirmed"),
+            format!(
+                "nothing was read: the likers of {} were not confirmed",
+                code()
+            ),
         )
         // As a list's question answered no (`sentences::refuse_declined`),
         // so a script tells it from a Ctrl+C, which shares the exit code.
         .with_reason("declined")
-        .into());
+        .into(),
+        _ => failure.into_error(),
     }
-    Ok(())
 }
 
 /// What standard error says about how much of the list this is.
@@ -164,86 +174,40 @@ mod tests {
         assert!(!line.contains(" of "), "{line}");
     }
 
-    #[tokio::test]
-    async fn ask_uses_app_confirm_and_preserves_refusals() {
-        use snob_core::Pk;
-        use snob_core::session::{Session, SessionOrigin};
+    /// The engine's refusals, said as this command always said them: the
+    /// exit and the reason are the engine's.
+    #[test]
+    fn a_read_nobody_confirmed_is_said_in_this_commands_words() {
         use snob_engine::runtime::exit;
-        use snob_engine::runtime::host::{Ask, Front};
-        use snob_engine::runtime::paths::AppPaths;
-        use std::sync::{Arc, Mutex};
-
-        struct StubAsk {
-            can: bool,
-            answer: bool,
-            seen: Mutex<Vec<String>>,
-        }
-
-        impl Ask for StubAsk {
-            fn can_ask(&self) -> bool {
-                self.can
-            }
-            fn confirm(&self, question: &str) -> anyhow::Result<bool> {
-                self.seen.lock().unwrap().push(question.to_string());
-                Ok(self.answer)
-            }
-        }
-
-        let tmp = tempfile::tempdir().unwrap();
-        let root = AppPaths::rooted_at(tmp.path());
-        let secrets = SecretStore::new(root.clone(), true)
-            .with_service(&format!("snob-ig-test-likers-ask-{}", std::process::id()));
-        let account = root.account(Pk::new(42));
-        let session =
-            Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
-        account.admit_session(session.created_at).unwrap();
-        secrets.session_of(&account).save(&session).unwrap();
-
-        let open_with = |can: bool, answer: bool| {
-            let ask = Arc::new(StubAsk {
-                can,
-                answer,
-                seen: Mutex::new(Vec::new()),
-            });
-            let ask_trait: Arc<dyn Ask> = ask.clone();
-            let app = App::open(&secrets.session_of(&account), &account, || Front {
-                ask: ask_trait,
-                ..Front::quiet()
-            })
-            .unwrap()
-            .unwrap();
-            (app, ask)
-        };
-
-        let (unattended, _) = open_with(false, false);
-        let err = ask(&unattended, false, "DYflVZABgAL").await.unwrap_err();
-        assert_eq!(exit::from_chain(&err), Some(ExitCode::Interrupted));
-        assert!(err.to_string().contains("no terminal"), "{err}");
-        assert!(err.to_string().contains("-y"), "{err}");
-
-        let (declining, seen_no) = open_with(true, false);
-        let err = ask(&declining, false, "DYflVZABgAL").await.unwrap_err();
-        assert_eq!(exit::from_chain(&err), Some(ExitCode::Interrupted));
+        let link = "https://www.instagram.com/p/DYflVZABgAL/";
+        let unattended = in_our_words(
+            Failure::of(sentences::refuse_unattended(
+                "likers needs a yes".into(),
+                "Give the yes with the call.".into(),
+            )),
+            link,
+        );
+        assert_eq!(exit::from_chain(&unattended), Some(ExitCode::Interrupted));
         assert_eq!(
-            err.downcast_ref::<ExitError>().and_then(ExitError::reason),
+            unattended.to_string(),
+            "reading the likers of DYflVZABgAL needs confirmation, and there is no terminal to \
+             ask at. Pass -y to confirm in advance."
+        );
+        let declined = in_our_words(
+            Failure::of(
+                ExitError::new(ExitCode::Interrupted, "nothing was done")
+                    .with_reason("declined")
+                    .into(),
+            ),
+            link,
+        );
+        assert_eq!(exit::from_chain(&declined), Some(ExitCode::Interrupted));
+        assert_eq!(
+            declined
+                .downcast_ref::<ExitError>()
+                .and_then(ExitError::reason),
             Some("declined")
         );
-        assert_eq!(
-            *seen_no.seen.lock().unwrap(),
-            vec!["Read the accounts that liked DYflVZABgAL?"]
-        );
-
-        let (accepting, seen_yes) = open_with(true, true);
-        ask(&accepting, false, "DYflVZABgAL").await.unwrap();
-        assert_eq!(
-            *seen_yes.seen.lock().unwrap(),
-            vec!["Read the accounts that liked DYflVZABgAL?"]
-        );
-
-        let (preset, seen_preset) = open_with(false, false);
-        ask(&preset, true, "DYflVZABgAL").await.unwrap();
-        assert!(seen_preset.seen.lock().unwrap().is_empty());
-
-        secrets.session_of(&account).delete().unwrap();
+        assert!(declined.to_string().contains("likers of DYflVZABgAL"));
     }
 }
