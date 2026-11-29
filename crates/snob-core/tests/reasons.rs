@@ -23,8 +23,8 @@ const CHECKED_ELSEWHERE: [(&str, &str, &[&str], &str); 2] = [
     (
         "crates/snob-engine/src/automation/jobs/scan.rs",
         "reason",
-        &["STORED_MOMENTS", "DIFFERENT_MOMENTS", "LIMITED_REASON"],
-        "known_reason hands back only a token this build knows",
+        &[],
+        "known_reason hands back only a token Reason::parse reads",
     ),
     (
         "crates/snob-engine/src/runtime/sentences.rs",

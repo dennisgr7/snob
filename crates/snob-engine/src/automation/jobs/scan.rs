@@ -256,30 +256,10 @@ fn refusal(told: &str) -> Option<ExitError> {
     Some(refused)
 }
 
-/// A refusal's `reason` as the token this build knows it by (AGENTS.md,
-/// "Output contract"); one it does not know is none.
+/// A refusal's `reason` as the token this build knows it by
+/// (`snob_core::doc::error::Reason`); one it does not know is none.
 fn known_reason(reason: &str) -> Option<&'static str> {
-    const KNOWN: &[&str] = &[
-        "busy",
-        "mcp_write_cap",
-        "walked_elsewhere",
-        "nothing_stored",
-        crate::runtime::sentences::STORED_MOMENTS,
-        crate::runtime::sentences::DIFFERENT_MOMENTS,
-        "budget_wait",
-        "consent_required",
-        "declined",
-        "no_such_account",
-        "no_such_snapshot",
-        "not_delivered",
-        "not_this_account",
-        "too_many_jobs",
-        "job_stopping",
-        "no_such_job",
-        "refused_argv",
-        crate::runtime::sentences::LIMITED_REASON,
-    ];
-    KNOWN.iter().copied().find(|known| *known == reason)
+    snob_core::doc::error::Reason::parse(reason).map(snob_core::doc::error::Reason::as_str)
 }
 
 /// The account's job running now, as a front finds it.
@@ -695,6 +675,15 @@ mod tests {
 
     fn progress(fields: Value) -> String {
         json!({ "progress": fields }).to_string()
+    }
+
+    #[test]
+    fn a_refusals_reason_is_kept_only_when_this_build_knows_it() {
+        for reason in snob_core::doc::error::Reason::ALL {
+            assert_eq!(known_reason(reason.as_str()), Some(reason.as_str()));
+        }
+        assert_eq!(known_reason("lmited"), None);
+        assert_eq!(known_reason(""), None);
     }
 
     #[test]
