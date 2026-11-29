@@ -82,7 +82,8 @@ Use cases today: `accounts::Whoami`, `accounts::Status`, `accounts::Accounts`,
 `accounts::Purge`, `accounts::Storage` (the app's storage page alone),
 `lists::List` (a list or a crossing, walked), `lists::StoredList`, `lists::DryRun` (of
 a list and of a scan), `lists::Scan`, `lists::StoredScan`, `history::Snapshots`,
-`history::Changes`, `history::Scans`, `content::Profile`, `content::Likers`, `writes::Follow` (follow
+`history::Changes`, `history::Scans`, `content::Profile`, `content::Posts` (a grid's
+or a tab's listing), `content::Post` (a post printed with its comments), `content::Likers`, `writes::Follow` (follow
 and unfollow),
 `writes::Like` (like and unlike), `automations::{AutomationsList, AutomationStart}` and
 `jobs::{JobShow, JobList, JobCancel}`. **A new action is written as a use case; nothing
@@ -91,7 +92,7 @@ is added to the older path.**
 Left to move, in the order they depend on each other:
 
 1. The engine values the posts and the media answer with (their documents).
-2. Posts and a post; stories, highlights, the profile picture and fetch.
+2. Stories, highlights, the profile picture and fetch.
 3. The engine's functions take an `App`, never a client: no front names `IgClient`,
    `.client()` or `.pacer()` any more, the Reels section and the app's heart included.
 4. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the
