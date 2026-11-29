@@ -3,7 +3,8 @@
 //!
 //! **The history is what the engine kept of the runs**
 //! (`Backend::automation_runs`), the newest first, and nothing here sends
-//! anything: "Run now" starts `snob watch once` as the command line does.
+//! anything: "Run now" is `snob watch start`'s use case, which starts
+//! `snob watch once` and refuses what cannot run in the words shown here.
 //! **A run is said to be going only when the engine says so**
 //! (`Run::running`, from its heartbeat), and what a run found is said in
 //! the app's language from what it kept as data (`words::found_lines`),
@@ -52,7 +53,8 @@ pub fn page(
     let unseen = open.unseen;
     let scroll = open.scroll.clone();
     let now = crate::ui::now::of(cx);
-    // What keeps it from running, as `snob watch start` would refuse it.
+    // What keeps it from running, as the start refuses it: "Run now" waits
+    // until nothing does.
     let unfinished = open
         .problems
         .as_ref()

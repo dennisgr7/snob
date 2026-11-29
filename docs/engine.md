@@ -80,9 +80,10 @@ calling `actions::`, `runtime::` or `automation::` itself), which works and is t
 Use cases today: `accounts::Whoami`, `accounts::Status`, `accounts::Accounts`,
 `accounts::UseAccount`, `accounts::SignOut` (logout, of one account or of every one),
 `accounts::Purge`, `accounts::Storage` (the app's storage page alone),
-`content::Profile`, `content::Likers`, `writes::Follow` (follow and unfollow) and
-`writes::Like` (like and unlike). **A new action is written as a use case; nothing is
-added to the older path.**
+`content::Profile`, `content::Likers`, `writes::Follow` (follow and unfollow),
+`writes::Like` (like and unlike), `automations::{AutomationsList, AutomationStart}` and
+`jobs::{JobShow, JobList, JobCancel}`. **A new action is written as a use case; nothing
+is added to the older path.**
 
 Left to move, in the order they depend on each other:
 
@@ -91,8 +92,7 @@ Left to move, in the order they depend on each other:
    `doc::estimate`, `consent::needed`, the `ListQuery` constructors and
    `lists::list_and_tell`.
 2. A list, a stored list and the dry run; a scan, a stored scan, captures, changes and
-   scans; posts and a post; stories, highlights, the profile picture and fetch; the
-   automations and the jobs.
+   scans; posts and a post; stories, highlights, the profile picture and fetch.
 3. The engine's functions take an `App`, never a client: no front names `IgClient`,
    `.client()` or `.pacer()` any more, the Reels section and the app's heart included.
 4. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the
@@ -603,8 +603,11 @@ one webhook (`can_join`), a disabled step left out of a run.
   one place). `snob watch` (the scheduled mode) and a timer's `watch once
   --when-due` run every automation that is due, from its last start in
   `shared.db`'s `automation_runs` (its history, the newest 100); `watch once
-  --automation <id>` runs one now, which the app starts
-  (`automation::automations::run_now`). **A manual trigger** (`Step::Manual`)
+  --automation <id>` runs one now, which `watch start`, `snob_automation_run`
+  and the app's "Run now" start through one use case
+  (`api::automations::AutomationStart`), **refusing one that cannot run before
+  anything is asked or started**, and refusing every run with no `snob` to
+  start (`no_helper`). **A manual trigger** (`Step::Manual`)
   is never due: a scheduled run reads only what a schedule leads to, a run by
   hand what every trigger does (`Automation::reads_when`), and one with no
   schedule is `Next::ByHand`, which neither the scheduled mode nor a timer

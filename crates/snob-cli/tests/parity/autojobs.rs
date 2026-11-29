@@ -171,6 +171,54 @@ async fn the_jobs_are_one_document_on_both_fronts() {
     );
 }
 
+/// An automation that cannot run, and one there is none of, are refused by
+/// `watch start` and by `snob_automation_run` in the same words and with the
+/// same exit, **the agent's before the person is asked**, and no run of
+/// either begins. The app's "Run now" is the same use case, refused the same
+/// way on the engine's backend and the scripted one (apps/desktop,
+/// `tests/engine.rs` and `tests/automation_flow.rs`).
+#[tokio::test]
+async fn an_automation_that_cannot_run_is_refused_on_every_front() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
+    let mut idle = Automation::new("abcd0000", "Nothing to do");
+    idle.insert(Step::Manual {}, (0, 0));
+    snob_engine::fixtures::save_automation_file(&paths, &idle).unwrap();
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+
+    for id in ["abcd0000", "gone"] {
+        let out = snob(
+            tmp.path(),
+            Some(&instagram),
+            &["watch", "start", id, "--json"],
+        );
+        let printed: Value =
+            serde_json::from_str(stderr(&out).lines().last().unwrap_or_default()).unwrap();
+        let answer = client
+            .call("snob_automation_run", json!({ "id": id }))
+            .await;
+        let told = &answer["structuredContent"];
+        assert_ne!(told["status"], "confirmation_required", "{answer}");
+        assert_eq!(answer["isError"], true, "{answer}");
+        assert_eq!(told["exit"], exit_token(&out), "{answer}");
+        assert_eq!(
+            told["error"]["message"], printed["error"]["message"],
+            "{answer}"
+        );
+        let said = printed["error"]["message"].as_str().unwrap_or_default();
+        assert!(
+            said.contains("cannot run") || said.contains("there is no automation"),
+            "{said}"
+        );
+    }
+    let runs =
+        snob_engine::automation::automations::runs(&paths, "abcd0000", 5, snob_core::clock::now())
+            .unwrap();
+    assert!(runs.is_empty(), "nothing was started: {runs:?}");
+}
+
 /// The automations, `watch.toml`'s and the app's, one that cannot run
 /// among them, are one document on both fronts before and after a run each
 /// front started; a start says the same, and one that cannot run is refused

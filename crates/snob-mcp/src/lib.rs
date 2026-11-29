@@ -731,7 +731,7 @@ impl ServerHandler for Server {
                     }
                 };
                 let res = tokio::select! {
-                    res = tools::jobs::show_doc(
+                    res = tools::cases::jobs::show::job(
                         &self.env,
                         acting.as_deref(),
                         id.as_str(),
@@ -769,7 +769,7 @@ impl ServerHandler for Server {
                     }
                 };
                 let res = tokio::select! {
-                    res = tools::jobs::cancel_doc(
+                    res = tools::cases::jobs::cancel::job(
                         &self.env,
                         acting.as_deref(),
                         id.as_str(),
@@ -1000,8 +1000,8 @@ impl Server {
         result(told, tool)
     }
 
-    /// The job a task is, read (`jobs::show_doc`) or asked to stop
-    /// (`jobs::cancel_doc`, when `stop`) in-process, as `snob_job` and
+    /// The job a task is, read (`api::jobs::JobShow`) or asked to stop
+    /// (`api::jobs::JobCancel`, when `stop`) in-process, as `snob_job` and
     /// `snob_job_cancel` do: its document.
     async fn task(
         &self,
@@ -1035,9 +1035,16 @@ impl Server {
         let _running = self.in_flight.enter();
         let fut = async {
             if stop {
-                tools::jobs::cancel_doc(&self.env, self.pinned.as_deref(), id, Duration::ZERO).await
+                tools::cases::jobs::cancel::job(
+                    &self.env,
+                    self.pinned.as_deref(),
+                    id,
+                    Duration::ZERO,
+                )
+                .await
             } else {
-                tools::jobs::show_doc(&self.env, self.pinned.as_deref(), id, Duration::ZERO).await
+                tools::cases::jobs::show::job(&self.env, self.pinned.as_deref(), id, Duration::ZERO)
+                    .await
             }
         };
         let res = tokio::select! {
@@ -1869,7 +1876,9 @@ mod tests {
     fn a_tool_on_a_use_case_declares_the_shape_of_every_answer_it_gives() {
         use answer::document::{Addresses, Shape, document};
         use snob_core::doc::schema::accepts;
-        use snob_core::doc::{accounts, likers, profile, purge, sign_out, status, whoami, writes};
+        use snob_core::doc::{
+            accounts, automations, jobs, likers, profile, purge, sign_out, status, whoami, writes,
+        };
 
         let declared: std::collections::BTreeMap<String, Value> = every_tool()
             .into_iter()
@@ -1883,7 +1892,10 @@ mod tests {
             [
                 "snob_account_use",
                 "snob_accounts",
+                "snob_automation_run",
+                "snob_automations",
                 "snob_follow",
+                "snob_jobs",
                 "snob_like",
                 "snob_logout",
                 "snob_logout_all",
@@ -1908,7 +1920,13 @@ mod tests {
             held: None,
             said: None,
         };
+        fn chosen<D: snob_core::doc::Document>(doc: &D) -> Value {
+            handed(document(doc, &Shape::Whole, Addresses::Chosen))
+        }
         let answers: Vec<(&str, Value)> = vec![
+            ("snob_automations", chosen(&automations::listed())),
+            ("snob_automation_run", chosen(&automations::started())),
+            ("snob_jobs", whole(&jobs::listed())),
             ("snob_whoami", whole(&checked(whoami::alive()))),
             ("snob_whoami", whole(&checked(whoami::no_session()))),
             ("snob_whoami", whole(&whoami::in_a_cooldown())),
@@ -1956,7 +1974,7 @@ mod tests {
             assert_eq!(accepts(&declared[*tool], body), Ok(()), "{tool}: {body}");
         }
         // Not taken: an answer of another tool's shape.
-        assert!(accepts(&declared["snob_like"], &answers[3].1).is_err());
+        assert!(accepts(&declared["snob_like"], &answers[6].1).is_err());
 
         let failed = handed(answer::from_error(
             &crate::exit::ExitError::new(ExitCode::NoSession, "no session").into(),

@@ -1,13 +1,14 @@
 //! Automations, schedules, problems, history and on-demand runs on the engine.
 
 use snob_core::Pk;
+use snob_engine::api::{self, Call, Who};
 use snob_engine::platform::log;
 
-use super::Engine;
+use super::EngineBackend;
 use crate::backend::{Answer, Automation, AutomationsBackend, Next, Problem, Run};
 use crate::state::prefs::Prefs;
 
-impl AutomationsBackend for Engine {
+impl AutomationsBackend for EngineBackend {
     fn automations(&self) -> Answer<Vec<Automation>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
@@ -73,27 +74,37 @@ impl AutomationsBackend for Engine {
         })
     }
 
+    /// `watch start`'s and `snob_automation_run`'s use case: one that cannot
+    /// run, or that this app has no `snob` to start, is refused in its words
+    /// and nothing is started.
     fn run_automation(&self, id: String) -> Answer<Result<(), String>> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            use snob_engine::automation::automations;
+            let call = Call::quiet(Who::Active);
+            let request = api::automations::start::Request {
+                id,
+                flags: Vec::new(),
+            };
             // A test build's files are a sandbox's, and the `snob` it would
-            // start knows nothing of it: **nothing is started**, the door
-            // below never reached. What the engine refuses without starting
-            // anything, an automation not finished, it still refuses as the
-            // door says it, from one read of its problems.
+            // start knows nothing of it: **nothing is started**. What the
+            // use case refuses ahead, from files alone, it still refuses.
             if cfg!(feature = "testing") {
-                let kept = automations::all(&paths).automations;
-                return Err(automations::kept::refusal(&id, &kept)
-                    .unwrap_or_else(|| "a test build starts no run of an automation".to_string()));
+                return match engine.ahead::<api::automations::AutomationStart>(&call, &request) {
+                    Err(refused) => Err(refused.doc.message.clone()),
+                    Ok(_) => Err("a test build starts no run of an automation".to_string()),
+                };
             }
-            // `watch start`'s and `snob_automation_run`'s door: one that is
-            // not finished is refused, and nothing is started.
-            automations::kept::start_automation(&paths, &id, &[])
+            engine
+                .run::<api::automations::AutomationStart>(call, request)
+                .await
                 .map(drop)
-                .map_err(|e| {
-                    let why = e.to_string();
-                    log::failed(&e.context("an automation could not be started"));
+                .map_err(|refused| {
+                    let why = refused.doc.message.clone();
+                    log::failed(
+                        &refused
+                            .into_error()
+                            .context("an automation could not be started"),
+                    );
                     why
                 })
         })

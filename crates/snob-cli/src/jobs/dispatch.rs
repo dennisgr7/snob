@@ -1,13 +1,15 @@
 //! `snob __job …` and `snob jobs …`, as the account this run acts as and on
 //! that account's jobs alone, and what `purge` and `logout` say of the jobs
-//! they stop.
+//! they stop. What is past its keeping is swept by the use cases that read
+//! the jobs (`api::jobs`); a start sweeps under its lock, and a supervisor
+//! touches only its own job.
 
 use std::time::Duration;
 
 use anyhow::Result;
-use serde_json::{Value, json};
-use snob_engine::automation::jobs::show::{ended, find, finished, line, row, settle, whole};
-use snob_engine::automation::jobs::{self, Seen, Stopping, supervise, sweep_if_free};
+use snob_core::doc::Document;
+use snob_engine::api::{self, Call, Failure, UseCase};
+use snob_engine::automation::jobs::{self, Stopping, supervise};
 use snob_engine::runtime::account::{self, Registry};
 use snob_engine::runtime::exit::ExitCode;
 use snob_engine::runtime::paths::{self, AccountPaths};
@@ -15,10 +17,6 @@ use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::sentences;
 
 use super::{argv, start};
-
-fn now() -> i64 {
-    snob_core::clock::now_ms().get()
-}
 
 /// [`snob_engine::automation::jobs::stop_every_job`], saying how many were stopped when there were
 /// any, and warning when one did not stop in time.
@@ -38,7 +36,7 @@ pub async fn stop_before_leaving(accounts: Vec<AccountPaths>) -> Result<Vec<Stop
 }
 
 /// Runs `snob __job …` and `snob jobs …`, as the account this run acts as and
-/// on that account's jobs alone.
+/// on that account's jobs alone: `jobs` is the use cases of `api::jobs`.
 pub async fn dispatch(
     cli: &crate::cli::Cli,
     store: &SecretStore,
@@ -52,15 +50,6 @@ pub async fn dispatch(
         .ok_or_else(sentences::no_session)?;
     crate::front::act_as(viewer.clone());
     let account = app.account(viewer.pk);
-    // What reads the jobs sweeps what is past its keeping first, when the
-    // lock is free: a start sweeps under it, and a supervisor touches only
-    // its own job.
-    if !matches!(
-        cli.command,
-        Command::Job(JobCommand::Start(_) | JobCommand::Run(_))
-    ) {
-        sweep_if_free(&account, snob_core::clock::now_ms().get());
-    }
 
     match &cli.command {
         Command::Job(JobCommand::Start(args)) => start::run(cli, args, store, &account).await,
@@ -71,11 +60,11 @@ pub async fn dispatch(
         Command::Jobs(JobsArgs {
             command: Some(JobsCommand::Show(args)),
             ..
-        }) => show(&account, &args.id, args.wait, args.output.json).await,
+        }) => show(&args.id, args.wait, args.output.json).await,
         Command::Jobs(JobsArgs {
             command: Some(JobsCommand::Cancel(args)),
             ..
-        }) => cancel(&account, &args.id, args.wait, args.output.json).await,
+        }) => cancel(&args.id, args.wait, args.output.json).await,
         Command::Jobs(JobsArgs {
             command: Some(JobsCommand::List(args)),
             ..
@@ -83,48 +72,49 @@ pub async fn dispatch(
         | Command::Jobs(JobsArgs {
             command: None,
             list: args,
-        }) => list(&account, args.all, args.output.json),
+        }) => list(args.all, args.output.json).await,
         _ => unreachable!("only the jobs' commands are dispatched here"),
     }
 }
 
+/// Runs `U` as this run's account, drawing nothing.
+async fn ran<U: UseCase>(request: U::Request) -> Result<U::Out> {
+    let call = Call {
+        who: crate::front::who(),
+        front: crate::front::front(false),
+        yes: None,
+        by: crate::front::by(),
+    };
+    crate::front::engine()
+        .run::<U>(call, request)
+        .await
+        .map_err(Failure::into_error)
+}
+
 /// `show <id>`: the job, and its result once it has one.
-pub async fn show(
-    account: &AccountPaths,
-    id: &str,
-    wait: Duration,
-    json: bool,
-) -> Result<ExitCode> {
-    let seen = settle(account, find(account, id)?, wait).await?;
-    let now = now();
+pub async fn show(id: &str, wait: Duration, json: bool) -> Result<ExitCode> {
+    let shown = ran::<api::jobs::JobShow>(api::jobs::show::Request {
+        id: id.to_string(),
+        wait,
+    })
+    .await?;
     if json {
-        crate::ui::say!(
-            "{}",
-            serde_json::to_string(&whole(&seen, now, argv::walk_of))?
-        );
+        crate::ui::say!("{}", serde_json::to_string(&shown.to_json())?);
     } else {
-        crate::ui::say!("{}", line(&seen, now, argv::walk_of));
-        if let Some(finished) = finished(&seen) {
-            crate::ui::say!("  {}", ended(&finished, seen.id.as_str()));
+        crate::ui::say!("{}", shown.line);
+        if let Some(ended) = &shown.ended {
+            crate::ui::say!("  {ended}");
         }
     }
     Ok(ExitCode::Ok)
 }
 
 /// `list`: the jobs not yet finished, or every one kept with `all`.
-pub fn list(account: &AccountPaths, all: bool, json: bool) -> Result<ExitCode> {
-    let now = now();
-    let jobs: Vec<Seen> = jobs::all(account, now)?
-        .into_iter()
-        .filter(|seen| all || !seen.status.finished())
-        .collect();
+pub async fn list(all: bool, json: bool) -> Result<ExitCode> {
+    let listed = ran::<api::jobs::JobList>(api::jobs::list::Request { all }).await?;
     if json {
-        let records: Vec<Value> = jobs
-            .iter()
-            .map(|seen| row(seen, now, argv::walk_of))
-            .collect();
-        crate::ui::say!("{}", serde_json::to_string(&json!({ "jobs": records }))?);
-    } else if jobs.is_empty() {
+        crate::ui::say!("{}", serde_json::to_string(&listed.to_json())?);
+    } else if listed.lines.is_empty() {
         crate::ui::say!(
             "{}",
             if all {
@@ -134,8 +124,8 @@ pub fn list(account: &AccountPaths, all: bool, json: bool) -> Result<ExitCode> {
             }
         );
     } else {
-        for seen in &jobs {
-            crate::ui::say!("{}", line(seen, now, argv::walk_of));
+        for line in &listed.lines {
+            crate::ui::say!("{line}");
         }
     }
     Ok(ExitCode::Ok)
@@ -143,29 +133,22 @@ pub fn list(account: &AccountPaths, all: bool, json: bool) -> Result<ExitCode> {
 
 /// `cancel <id>`: asks the job to stop, as Ctrl+C stops a walk, keeping what
 /// it read, and waits at most `wait` for it to have.
-pub async fn cancel(
-    account: &AccountPaths,
-    id: &str,
-    wait: Duration,
-    json: bool,
-) -> Result<ExitCode> {
-    let seen = find(account, id)?;
-    let asked = !seen.status.is_over();
-    if asked {
-        jobs::ask_to_stop(&seen)?;
-    }
-    let seen = settle(account, seen, wait).await?;
-    let now = now();
+pub async fn cancel(id: &str, wait: Duration, json: bool) -> Result<ExitCode> {
+    let shown = ran::<api::jobs::JobCancel>(api::jobs::cancel::Request {
+        id: id.to_string(),
+        wait,
+    })
+    .await?;
     if json {
-        crate::ui::say!(
-            "{}",
-            serde_json::to_string(&whole(&seen, now, argv::walk_of))?
-        );
-    } else if asked {
-        crate::ui::say!("{} was asked to stop; it keeps what it read.", seen.id);
-        crate::ui::say!("{}", line(&seen, now, argv::walk_of));
+        crate::ui::say!("{}", serde_json::to_string(&shown.to_json())?);
     } else {
-        crate::ui::say!("{}", line(&seen, now, argv::walk_of));
+        if shown.asked {
+            crate::ui::say!(
+                "{} was asked to stop; it keeps what it read.",
+                shown.job.row.job_id
+            );
+        }
+        crate::ui::say!("{}", shown.line);
     }
     Ok(ExitCode::Ok)
 }

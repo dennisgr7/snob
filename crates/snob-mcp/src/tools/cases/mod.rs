@@ -69,6 +69,11 @@ pub fn listed(name: &str) -> Listed {
         "snob_post_likers" => content::likers::LISTED,
         "snob_follow" | "snob_unfollow" => writes::follow::LISTED,
         "snob_like" | "snob_unlike" => writes::like::LISTED,
+        "snob_automations" => automations::list::LISTED,
+        "snob_automation_run" => automations::start::LISTED,
+        "snob_job" => jobs::show::LISTED,
+        "snob_jobs" => jobs::list::LISTED,
+        "snob_job_cancel" => jobs::cancel::LISTED,
         _ => Listed::NOTHING,
     }
 }

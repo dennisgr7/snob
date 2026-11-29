@@ -39,9 +39,11 @@ not overridden).
 - **A tool on a use case declares the shape of its answers** (`outputSchema`):
   `snob_whoami`, `snob_status`, `snob_accounts`, `snob_account_use`, `snob_logout`,
   `snob_logout_all`, `snob_purge`, `snob_profile`, `snob_post_likers`, `snob_follow`,
-  `snob_unfollow`, `snob_like`, `snob_unlike`. The document says its shape
-  (`snob_core::doc::schema::Described`), the tool's file names its document
-  (`tools::cases::Listed`), and
+  `snob_unfollow`, `snob_like`, `snob_unlike`, `snob_automations`,
+  `snob_automation_run`, `snob_jobs`. `snob_job` and `snob_job_cancel` declare none:
+  their answer is the walk's, a page of the list it ended with, or how it stands. The
+  document says its shape (`snob_core::doc::schema::Described`), the tool's file names
+  its document (`tools::cases::Listed`), and
   `answer::document::schema` makes it the answer as an agent gets it: no
   `pfp_url` and no key an agent never gets, any string possibly `null`, `exit`,
   `hint` and `warnings` beside it, or a failure, a refusal or the question asked in
@@ -80,8 +82,8 @@ prints a client's snippet and never writes it.
   `spend.lock` (`OpenConfig`) as the terminal (`tools/`, `answer.rs`).
 - **Child processes are spawned only for long background walks and
   engine-managed workers**: `snob_list` and `snob_scan` when walking spawn
-  `snob __job start` (`child.rs`), `snob_automation_run` calls
-  `automations::run_now` (spawning `snob watch once --automation`), and the
+  `snob __job start` (`child.rs`), `snob_automation_run` runs the use case
+  `api::automations::AutomationStart` (spawning `snob watch once --automation`), and the
   engine manages `browser-owner` (`__browser-owner`) lazily.
 - Background walk jobs (`child::Launch`) get the server's globals,
   `--max-wait` (5 min, `snob_mcp::MAX_WAIT`, when the server has none; an
@@ -110,7 +112,7 @@ start`, and `snob_automation_run` starts `snob watch once --automation`.
 | `snob_list` | a list or crossing, filtered by `--hide`/`--only` (`verified`, `private`, `no-pfp`), with `--max-age` (a minute to a year, only in mode `auto`); a walk runs as a job (all three are the job's allowed flags too) | another account's lists | always |
 | `snob_scan` | `scan`: the five counts of both lists and `followed_by` (cut to one answer, `answer::bounded_scan`), filtered by `hide`/`only` (`verified`, `private`, `no-pfp`); a walk runs as a job, `dry_run` and `stored` inline (`stored` is the stored scan, `actions::lists::cross::kept`) | another account's lists | always |
 | `snob_whoami` | `whoami --json`, `--offline` sends nothing; a dead session is an answer (exit 3, 4, 5 too), `storage_path` left out | no | always |
-| `snob_job`, `snob_jobs`, `snob_job_cancel` | job status, listing, and cancel (`jobs::show_doc`, `list_jobs`, `cancel_doc` in-process) | no | always |
+| `snob_job`, `snob_jobs`, `snob_job_cancel` | job status, listing, and cancel (the use cases `api::jobs::{JobShow, JobList, JobCancel}`, in-process) | no | always |
 | `snob_profile` | `profile`, inline | no | always |
 | `snob_posts` | a grid or tab, at most 3 pages | no | always |
 | `snob_post` | a post, its comments and replies | no | always |
@@ -128,7 +130,7 @@ start`, and `snob_automation_run` starts `snob watch once --automation`.
 | `snob_accounts` | `account list --json` | no | with `--any-account` |
 | `snob_account_use`, `snob_logout_all`, `snob_purge` | `account use <name>`, `logout --all`, `purge --yes` (one account's as its `--account`); none takes `as_account` | yes (`About::Accounts`) | with `--any-account` |
 | `snob_automations` | `watch automations --json`: each automation, its schedules as `watch.toml` writes them, its problems, its next run and newest runs (whether each is still running, what it found as data); nothing sent | no | always |
-| `snob_automation_run` | `watch start <id> --json`: a run started now (`automations::run_now`), apart from the call, which reads what the automation's steps lead to | yes (`About::Automation`) | always |
+| `snob_automation_run` | `watch start <id> --json`: a run started now (`api::automations::AutomationStart`), apart from the call, which reads what the automation's steps lead to; one that cannot run is refused before the question | yes (`About::Automation`) | always |
 
 `snob_list` and `snob_scan` take `same_day` (`--same-day`), always on a yes.
 

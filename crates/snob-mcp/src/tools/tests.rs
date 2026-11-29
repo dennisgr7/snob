@@ -671,66 +671,6 @@ fn reading_past_the_day_is_always_asked_and_never_from_storage() {
 }
 
 #[test]
-fn an_automation_is_listed_for_nothing_and_run_only_on_a_yes() {
-    let listed = call("snob_automations", json!({})).unwrap();
-    assert_eq!(listed.args, ["watch", "automations", "--json"]);
-    assert!(listed.ask.is_none());
-    assert_eq!(listed.spends, Spends::Nothing);
-    assert!(call("snob_automations", json!({"id": "watch"})).is_err());
-    let anyone = Offer {
-        accounts: true,
-        ..READS
-    };
-    assert!(
-        plan(
-            "snob_automations",
-            json!({AS_ACCOUNT: "me"}).as_object().unwrap(),
-            anyone
-        )
-        .is_err()
-    );
-
-    for id in ["watch", "morning-check", "a1"] {
-        let run = call("snob_automation_run", json!({"id": id})).unwrap();
-        assert_eq!(run.args, ["watch", "start", id, "--json"]);
-        let asked = run.ask.expect("asked");
-        assert_eq!(asked.about, About::Automation);
-        assert!(
-            asked
-                .text
-                .starts_with(&format!("Run the automation \"{id}\" now?"))
-        );
-        assert_eq!(run.spends, Spends::Nothing);
-        assert_eq!(run.run, Run::Inline);
-        assert!(!run.records);
-    }
-    for wrong in [
-        json!({}),
-        json!({"id": ""}),
-        json!({"id": "--automation=x"}),
-        json!({"id": "Upper"}),
-        json!({"id": "a".repeat(41)}),
-        json!({"id": 3}),
-        json!({"id": "watch", "now": true}),
-    ] {
-        assert!(
-            call("snob_automation_run", wrong.clone()).is_err(),
-            "{wrong}"
-        );
-    }
-    // It may act as another account, which its run reads as.
-    let as_other = plan(
-        "snob_automation_run",
-        json!({"id": "watch", AS_ACCOUNT: "other"})
-            .as_object()
-            .unwrap(),
-        anyone,
-    )
-    .unwrap();
-    assert_eq!(as_other.globals(), ["--account=other"]);
-}
-
-#[test]
 fn the_accounts_here_change_only_with_any_account_and_a_yes() {
     let accounts = Offer {
         accounts: true,
@@ -1876,23 +1816,6 @@ fn the_job_tools_read_one_job_by_its_id_and_send_nothing() {
     let cancel = call("snob_job_cancel", json!({"job_id": id})).unwrap();
     assert_eq!(cancel.run, Run::Cancel);
     assert_eq!(cancel.spends, Spends::Nothing);
-
-    let all = prepare(
-        "snob_jobs",
-        json!({"all": true}).as_object().unwrap(),
-        EVERYTHING,
-    )
-    .unwrap();
-    assert_eq!(all.plan.run, Run::Inline);
-    assert!(matches!(
-        all.action,
-        ToolAction::Jobs(jobs::JobCall::List { all: true })
-    ));
-    let running = prepare("snob_jobs", json!({}).as_object().unwrap(), EVERYTHING).unwrap();
-    assert!(matches!(
-        running.action,
-        ToolAction::Jobs(jobs::JobCall::List { all: false })
-    ));
 
     // Offered whether or not writes are.
     let names: Vec<_> = specs(READS).iter().map(|spec| spec.name).collect();

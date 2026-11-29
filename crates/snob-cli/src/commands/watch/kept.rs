@@ -1,10 +1,11 @@
-//! `snob watch automations` and `snob watch start`: CLI listing and launch
-//! wrappers over `snob_engine::automation::automations::kept`.
+//! `snob watch automations` and `snob watch start`: the use cases
+//! `api::automations::AutomationsList` and `api::automations::AutomationStart`,
+//! said for a person or printed as their documents.
 
 use anyhow::Result;
-use serde_json::json;
-use snob_engine::automation::automations::Next;
-use snob_engine::automation::automations::kept::{Listed, list, start_automation};
+use snob_core::doc::Document;
+use snob_core::doc::automations::{Listed, When};
+use snob_engine::api::{self, Call, Failure, UseCase, Who};
 use snob_engine::runtime::exit::ExitCode;
 use snob_engine::runtime::paths::{AccountPaths, AppPaths};
 use snob_engine::runtime::sentences;
@@ -12,29 +13,42 @@ use snob_engine::runtime::sentences;
 use crate::cli::{Cli, WatchAutomationsArgs, WatchStartArgs};
 use crate::ui;
 
+/// Runs `U` as `who`, drawing nothing, from the calls `main` and `watch`
+/// make of these without waiting on them.
+fn ran<U: UseCase>(who: Who, request: U::Request) -> Result<U::Out> {
+    let call = Call {
+        who,
+        front: crate::front::front(false),
+        yes: None,
+        by: crate::front::by(),
+    };
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current()
+            .block_on(crate::front::engine().run::<U>(call, request))
+            .map_err(Failure::into_error)
+    })
+}
+
 /// Lists every automation.
-pub fn automations(args: WatchAutomationsArgs, paths: &AppPaths) -> Result<ExitCode> {
-    let snap = list(paths, snob_core::clock::now())?;
+pub fn automations(args: WatchAutomationsArgs, _paths: &AppPaths) -> Result<ExitCode> {
+    let listed = ran::<api::automations::AutomationsList>(
+        crate::front::who(),
+        api::automations::list::Request {},
+    )?;
 
     if args.output.json {
-        ui::say!(
-            "{}",
-            super::wire::json_line(&json!({
-                "automations": snap.automations.iter().map(Listed::json).collect::<Vec<_>>(),
-                "unreadable": snap.unreadable,
-            }))
-        );
+        ui::say!("{}", super::wire::json_line(&listed.to_json()));
         return Ok(ExitCode::Ok);
     }
-    if snap.automations.is_empty() {
+    if listed.automations.is_empty() {
         ui::info("There is no automation: \"snob watch setup\" writes watch.toml.");
     }
-    for automation in &snap.automations {
+    for automation in &listed.automations {
         for line in lines(automation) {
             ui::say!("{line}");
         }
     }
-    for sentence in &snap.unreadable {
+    for sentence in &listed.unreadable {
         ui::warn(&format!("Could not read an automation: {sentence}"));
     }
     Ok(ExitCode::Ok)
@@ -45,21 +59,25 @@ pub fn automations(args: WatchAutomationsArgs, paths: &AppPaths) -> Result<ExitC
 pub fn start(
     cli: &Cli,
     args: &WatchStartArgs,
-    paths: &AppPaths,
+    _paths: &AppPaths,
     account: Option<&AccountPaths>,
 ) -> Result<ExitCode> {
-    let mut globals = Vec::new();
-    if let Some(account) = account {
-        globals.extend(["--account".into(), account.pk().to_string().into()]);
-    }
-    globals.extend(crate::jobs::argv::settings(cli)?);
-    let id = start_automation(paths, &args.id, &globals)?;
+    let who = account.map_or_else(crate::front::who, |account| Who::Pk(account.pk()));
+    let started = ran::<api::automations::AutomationStart>(
+        who,
+        api::automations::start::Request {
+            id: args.id.clone(),
+            // The engine was handed none of this run's settings.
+            flags: crate::jobs::argv::settings(cli)?,
+        },
+    )?;
 
     if args.output.json {
-        ui::say!("{}", super::wire::json_line(&json!({ "started": id })));
+        ui::say!("{}", super::wire::json_line(&started.to_json()));
     }
     ui::info(&format!(
-        "Started a run of \"{id}\". \"snob watch automations\" shows how it went once it ends."
+        "Started a run of \"{}\". \"snob watch automations\" shows how it went once it ends.",
+        started.started
     ));
     Ok(ExitCode::Ok)
 }
@@ -80,11 +98,11 @@ fn lines(listed: &Listed) -> Vec<String> {
     }));
     lines.push(format!(
         "  Next run: {}.",
-        match listed.next {
-            Next::Now => "due now".to_string(),
-            Next::At(at) => sentences::stored_on(at),
-            Next::ByHand => "only when started by hand".to_string(),
-            Next::Never => "never".to_string(),
+        match (listed.next.when, listed.next.at) {
+            (When::Now, _) => "due now".to_string(),
+            (When::At, Some(at)) => sentences::stored_on(at),
+            (When::ByHand, _) => "only when started by hand".to_string(),
+            (When::Never | When::At, _) => "never".to_string(),
         }
     ));
     lines.extend(
@@ -111,8 +129,8 @@ fn lines(listed: &Listed) -> Vec<String> {
 mod tests {
     use super::*;
     use snob_core::Epoch;
+    use snob_core::doc::automations::{Next, Run};
     use snob_core::watch::schedule::Spec;
-    use snob_engine::automation::AutomationRun;
 
     fn listed(schedules: Vec<Spec>) -> Listed {
         Listed {
@@ -120,15 +138,16 @@ mod tests {
             name: String::new(),
             schedules,
             problems: Vec::new(),
-            next: Next::ByHand,
+            next: Next {
+                when: When::ByHand,
+                at: None,
+            },
             runs: Vec::new(),
         }
     }
 
-    fn run(running: bool, outcome: Option<&str>) -> AutomationRun {
-        AutomationRun {
-            id: 1,
-            automation: "watch".into(),
+    fn run(running: bool, outcome: Option<&str>) -> Run {
+        Run {
             started_at: Epoch::new(1_000),
             ended_at: outcome.map(|_| Epoch::new(1_060)),
             outcome: outcome.map(str::to_string),
@@ -167,5 +186,6 @@ mod tests {
             "  Runs on the 1, first mon of the month, in jan, jul, at 09:00."
         );
         assert_eq!(out[2], "  Runs on no schedule yet.");
+        assert_eq!(out[3], "  Next run: only when started by hand.");
     }
 }

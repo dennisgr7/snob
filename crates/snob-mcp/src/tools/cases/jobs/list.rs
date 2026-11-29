@@ -1,16 +1,29 @@
 //! `snob_jobs`: the account's jobs.
 
 use serde_json::{Map, Value};
+use snob_engine::api;
 
-use crate::tools::cases::Found;
-use crate::tools::{Offer, Unplannable};
+use crate::answer::document::{self, Shape};
+use crate::tools::cases::{Found, Listed};
+use crate::tools::{Offer, Unplannable, case, flag, no_more};
 
-/// The call as its use case, when it is this file's tool and has moved onto
-/// one; `None` leaves it to the tool's legacy arm.
+/// It answers with the jobs' document.
+pub const LISTED: Listed = Listed::answering(document::schema::<snob_core::doc::jobs::Jobs>);
+
+/// The call as its use case, when it is this file's tool.
 pub fn parse(
-    _name: &str,
-    _args: &Map<String, Value>,
+    name: &str,
+    args: &Map<String, Value>,
     _offer: Offer<'_>,
 ) -> Option<Result<Found, Unplannable>> {
-    None
+    (name == "snob_jobs").then(|| planned(args))
+}
+
+fn planned(args: &Map<String, Value>) -> Result<Found, Unplannable> {
+    no_more(args, &["all"])?;
+    let all = flag(args, "all")?;
+    Ok(case::new::<api::jobs::JobList>(
+        api::jobs::list::Request { all },
+        Shape::Whole,
+    ))
 }
