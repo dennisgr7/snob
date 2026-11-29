@@ -349,6 +349,21 @@ pub fn reported(snapshot: &Snapshot, viewer: Option<&Viewer>) -> doc::Report {
     }
 }
 
+/// What an agent is told of the updater (rule 9): `by_hand` never names a
+/// path on this computer, so a `.deb` staged here is named by the command
+/// that installs it (`snob update`) and not by its file.
+pub fn for_an_agent(report: &mut doc::Report) {
+    if let Some(update) = report.doc.update.as_mut()
+        && update
+            .get("by_hand")
+            .is_some_and(serde_json::Value::is_string)
+    {
+        update["by_hand"] = crate::platform::update::how::this_binary()
+            .by_hand(None)
+            .into();
+    }
+}
+
 /// **The one reader of a job's stored line** for a status, on every front:
 /// the engine's own, which needs no command line's grammar.
 const JOB_READER: crate::automation::jobs::Check = crate::automation::jobs::line::read;
@@ -640,6 +655,32 @@ mod tests {
             Status::NoSession { .. } => panic!("expected Ready"),
         }
         secrets.session_of(&account).delete().unwrap();
+    }
+
+    /// A `.deb` staged on this computer is named to an agent by the command,
+    /// never by its file; whatever else the updater said is as it was.
+    #[test]
+    fn an_agent_is_told_how_to_update_by_hand_without_a_path() {
+        let mut report = doc::reported();
+        let update = report.doc.update.as_mut().unwrap();
+        update["by_hand"] = "sudo apt install /home/someone/.cache/snob/snob.deb".into();
+        let before = report.doc.update.clone().unwrap();
+        for_an_agent(&mut report);
+        let after = report.doc.update.clone().unwrap();
+        assert_eq!(
+            after["by_hand"],
+            serde_json::json!(crate::platform::update::how::this_binary().by_hand(None))
+        );
+        assert!(!after.to_string().contains("/home/"), "{after}");
+        let mut rest = after.clone();
+        rest["by_hand"] = before["by_hand"].clone();
+        assert_eq!(rest, before, "nothing else changes");
+
+        let mut nothing_to_install = doc::reported();
+        nothing_to_install.doc.update.as_mut().unwrap()["by_hand"] = serde_json::Value::Null;
+        let unchanged = nothing_to_install.doc.update.clone();
+        for_an_agent(&mut nothing_to_install);
+        assert_eq!(nothing_to_install.doc.update, unchanged);
     }
 
     /// What every front is handed with no session: each section asked for

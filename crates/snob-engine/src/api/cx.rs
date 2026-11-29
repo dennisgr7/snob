@@ -4,7 +4,7 @@
 
 use snob_core::Pk;
 
-use super::{Act, Call, Engine, Failure, Front, Sends, Spec, Viewer, WhenHeld, Yes};
+use super::{Act, By, Call, Engine, Failure, Front, Sends, Spec, Viewer, WhenHeld, Yes};
 
 use crate::runtime::app::{App, OpenConfig};
 use crate::store::paths::AccountPaths;
@@ -58,6 +58,11 @@ impl Cx {
 
     pub fn front(&self) -> &Front {
         &self.call.front
+    }
+
+    /// Whether a person or an agent makes the call.
+    pub fn by(&self) -> By {
+        self.call.by
     }
 
     /// Whether the call carried a yes the engine checked.

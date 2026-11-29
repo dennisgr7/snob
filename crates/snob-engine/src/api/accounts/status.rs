@@ -1,11 +1,12 @@
 //! `status`: what is kept of an account and where it stands, sending nothing.
-//! **It answers with no session instead of refusing** (`WhenHeld::Answer`),
-//! and opens no account: everything it says is read from files
+//! **It answers in a cooldown instead of refusing** (`WhenHeld::Answer`),
+//! the cooldown being part of what it says; with no session it answers too,
+//! saying so. It opens no account: everything it says is read from files
 //! (`runtime::status::report`).
 
 use serde::Serialize;
 
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{By, Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::runtime::status::{self, Sections};
 use snob_core::doc::status::Report;
 
@@ -47,17 +48,23 @@ impl UseCase for Status {
     type Request = Request;
     type Out = Report;
 
+    /// An agent is told how to update by hand without a path on this
+    /// computer (`status::for_an_agent`).
     fn run(cx: Cx, request: Request) -> Run<Report> {
         Box::pin(async move {
             let engine = cx.engine();
-            Ok(status::report(
+            let mut report = status::report(
                 engine.secrets(),
                 engine.paths(),
                 cx.account_paths().as_ref(),
                 cx.viewer(),
                 request.sections,
                 request.update,
-            )?)
+            )?;
+            if cx.by() == By::Agent {
+                status::for_an_agent(&mut report);
+            }
+            Ok(report)
         })
     }
 }
