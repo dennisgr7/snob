@@ -4,7 +4,7 @@
 //!
 //! **A reel alone.** The web's like is one mutation for a post and a reel
 //! alike, so neither its number nor its name tells them apart: a link that
-//! cannot be a reel's is refused with nothing sent ([`refuse_ahead`]), and
+//! cannot be a reel's is refused with nothing sent ([`reel_code`]), and
 //! the item a like is made to is a reel's before the like is armed
 //! ([`is_a_reel`]). By link (the command line and MCP) the reel is read from
 //! its own document ([`reel_by_link`]); in the app, from the item the feed
@@ -26,7 +26,7 @@ use snob_ig::shortcode::{MediaPk, Opens, Shortcode};
 
 use snob_core::doc::writes::{Liked, Reel};
 
-use crate::actions::writes::follow::{Gate, RememberedIds, refuse_no_csrf, viewer_ref, write_gate};
+use crate::actions::writes::follow::{Gate, RememberedIds, viewer_ref, write_gate};
 use crate::runtime::app::{App, Viewer};
 use crate::runtime::exit::{ExitCode, ExitError};
 use crate::runtime::mcp_acts::WaitKind;
@@ -75,34 +75,6 @@ pub struct Done {
     pub pk: MediaPk,
     pub outcome: Outcome,
     pub liked: Option<bool>,
-}
-
-/// Likes or takes back the like of the reel `typed` names, or reports that
-/// it would change nothing: [`refuse_ahead`], [`reel_by_link`], then
-/// [`write`].
-///
-/// `confirmed` is a yes already given (`-y`, or the one `snob mcp` asked
-/// for). Without it, and with nobody there to ask, nothing is sent.
-pub async fn run(app: &mut App, verb: Verb, typed: &str, confirmed: bool) -> Result<Done> {
-    let code = refuse_ahead(app, verb, typed, confirmed)?;
-    let reel = reel_by_link(app, &code).await?;
-    write(app, verb, reel, confirmed).await
-}
-
-/// What would refuse this like before anything is read, **sending
-/// nothing**: a link that is not a reel's, a session with no CSRF token, no
-/// browser (a like has no path without one), a cooldown, or nobody to ask
-/// and no yes given. The reel's code when nothing does.
-pub fn refuse_ahead(app: &App, verb: Verb, typed: &str, confirmed: bool) -> Result<String> {
-    let code = reel_code(typed).map_err(not_a_reel)?;
-    write_gate(
-        app,
-        verb.present(),
-        Some(&|| no_browser(verb)),
-        Some(&format!("{}d", verb.present())),
-        confirmed,
-    )?;
-    Ok(code)
 }
 
 /// A reel read from its own document, for a like by link.
@@ -164,7 +136,7 @@ pub fn is_a_reel(code: &str, seed: &Seed) -> Result<()> {
     .into())
 }
 
-/// The like of `reel`, once [`refuse_ahead`] let it through and
+/// The like of `reel`, once [`clear_ahead`] let it through and
 /// [`reel_by_link`] read it: answered from its document when it would change
 /// nothing, asked unless `confirmed`.
 pub async fn write(app: &mut App, verb: Verb, reel: ByLink, confirmed: bool) -> Result<Done> {
@@ -229,11 +201,6 @@ pub(crate) fn clear_ahead(gate: &Gate<'_>, verb: Verb) -> Result<()> {
         WaitKind::Request,
     )?;
     Ok(())
-}
-
-/// The refusal of a session that has no CSRF token to like with.
-pub fn cannot_write(verb: Verb) -> anyhow::Error {
-    refuse_no_csrf(verb.present())
 }
 
 /// The refusal of a like without a browser: it goes from the reels tab
@@ -717,6 +684,16 @@ mod tests {
             )
         }
 
+        /// A like by link on an opened app, already told yes: the steps
+        /// `api::writes::Like` takes, with the app's own check of the
+        /// session and the cooldown in place of the one from files.
+        async fn by_link(app: &mut App, verb: Verb, typed: &str) -> Result<Done> {
+            let code = super::super::reel_code(typed).map_err(not_a_reel)?;
+            write_gate(app, verb.present(), Some(&|| no_browser(verb)), None, true)?;
+            let reel = reel_by_link(app, &code).await?;
+            write(app, verb, reel, true).await
+        }
+
         async fn sent(server: &wiremock::MockServer) -> usize {
             server.received_requests().await.unwrap_or_default().len()
         }
@@ -725,14 +702,14 @@ mod tests {
         async fn a_like_by_link_goes_out_in_the_for_you_shape() {
             let world = World::new();
             let (mut app, _server) = app_on(&world, Arc::default()).await;
-            let done = run(&mut app, Verb::Like, &link(3), true).await.unwrap();
+            let done = by_link(&mut app, Verb::Like, &link(3)).await.unwrap();
             assert_eq!(done.outcome, Outcome::Liked);
             assert_eq!(done.liked, Some(true));
             assert_eq!(done.code, reel_code(3));
             assert_eq!(done.pk.get(), reel_pk(3));
             assert!(world.is_liked(reel_pk(3)));
 
-            let done = run(&mut app, Verb::Unlike, &reel_code(3), true)
+            let done = by_link(&mut app, Verb::Unlike, &reel_code(3))
                 .await
                 .unwrap();
             assert_eq!(done.outcome, Outcome::Unliked);
@@ -772,7 +749,7 @@ mod tests {
                 format!("instagram.com/tv/{code}/"),
                 format!("https://www.instagram.com/stories/someone/{}/", reel_pk(3)),
             ] {
-                let error = run(&mut app, Verb::Like, &typed, true).await.unwrap_err();
+                let error = by_link(&mut app, Verb::Like, &typed).await.unwrap_err();
                 assert!(error.to_string().contains("not a reel"), "{error}");
             }
             assert_eq!(sent(&server).await, 0);
@@ -784,13 +761,13 @@ mod tests {
             let world = World::new();
             world.serve_as_a_post(3);
             let (mut app, _server) = app_on(&world, Arc::default()).await;
-            let error = run(&mut app, Verb::Like, &link(3), true).await.unwrap_err();
+            let error = by_link(&mut app, Verb::Like, &link(3)).await.unwrap_err();
             let refused = error.downcast_ref::<ExitError>().expect("an exit error");
             assert_eq!(refused.reason(), Some("not_a_reel"), "{error}");
             assert!(world.likes().is_empty());
             assert!(!world.is_liked(reel_pk(3)));
             // The reel next to it is one, and is liked.
-            run(&mut app, Verb::Like, &link(4), true).await.unwrap();
+            by_link(&mut app, Verb::Like, &link(4)).await.unwrap();
             assert!(world.is_liked(reel_pk(4)));
         }
 
@@ -799,7 +776,7 @@ mod tests {
             let world = World::new();
             let budget = Arc::new(Kept::default());
             let (mut app, server) = app_on(&world, Arc::clone(&budget)).await;
-            let code = refuse_ahead(&app, Verb::Like, &link(3), true).unwrap();
+            let code = super::super::reel_code(&link(3)).unwrap();
             let reel = reel_by_link(&app, &code).await.unwrap();
             let charged = budget.charged.load(Ordering::SeqCst);
             assert!(charged > 0, "the reel's page is paid");
@@ -845,11 +822,11 @@ mod tests {
             let budget = Arc::new(Kept::default());
             let (mut app, server) = app_on(&world, Arc::clone(&budget)).await;
             world.push_back_on_likes(true);
-            let error = run(&mut app, Verb::Like, &link(3), true).await.unwrap_err();
+            let error = by_link(&mut app, Verb::Like, &link(3)).await.unwrap_err();
             assert!(budget.cooldown.lock().unwrap().is_some(), "{error}");
             assert_eq!(world.likes().len(), 1, "sent once");
             let before = sent(&server).await;
-            assert!(run(&mut app, Verb::Like, &link(4), true).await.is_err());
+            assert!(by_link(&mut app, Verb::Like, &link(4)).await.is_err());
             assert_eq!(sent(&server).await, before, "nothing more sent");
             assert_eq!(world.likes().len(), 1);
         }
@@ -868,7 +845,7 @@ mod tests {
             assert!(send(&app, press).await.is_err());
             heart.refused();
             assert!(!heart.shows(), "it shows what Instagram last said");
-            assert!(run(&mut app, Verb::Like, &link(3), true).await.is_err());
+            assert!(by_link(&mut app, Verb::Like, &link(3)).await.is_err());
 
             assert_eq!(sent(&server).await, before);
             assert!(world.likes().is_empty());

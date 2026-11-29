@@ -40,29 +40,6 @@ pub struct Done {
     pub status: Option<FriendshipStatus>,
 }
 
-/// Follows or unfollows `typed`, or reports that it would change nothing:
-/// [`refuse_ahead`], [`profile_of`], then [`write`].
-///
-/// `confirmed` is a yes already given (`-y`, or the one `snob mcp` asked
-/// for). Without it, and with nobody there to ask, nothing is sent.
-pub async fn run(app: &mut App, verb: Verb, typed: &str, confirmed: bool) -> Result<Done> {
-    refuse_ahead(app, verb, confirmed)?;
-    let profile = profile_of(app, typed).await?;
-    write(app, verb, profile, confirmed).await
-}
-
-/// What would refuse this write before a profile is read: no CSRF token, a
-/// cooldown, or nobody to ask and no yes given. Nothing is sent.
-pub fn refuse_ahead(app: &App, verb: Verb, confirmed: bool) -> Result<()> {
-    write_gate(
-        app,
-        verb.present(),
-        None,
-        Some(&format!("{}ed", verb.present())),
-        confirmed,
-    )
-}
-
 /// Checks shared by writes before anything is sent: a CSRF token, an optional
 /// browser requirement, any active cooldown, and confirmation availability
 /// when `unattended_past` is given.
@@ -109,7 +86,7 @@ pub async fn profile_of(app: &App, typed: &str) -> Result<WebProfileInfo> {
         .await?)
 }
 
-/// The write to `profile`, once [`refuse_ahead`] let it through and
+/// The write to `profile`, once [`Gate::clear`] let it through and
 /// [`profile_of`] read it: refused for the viewer's own account, answered
 /// from the profile when it would change nothing, asked unless `confirmed`.
 pub async fn write(
@@ -162,11 +139,6 @@ pub async fn write(
         outcome,
         status: Some(status),
     })
-}
-
-/// The refusal of a session that has no CSRF token to write with.
-pub fn cannot_write(verb: Verb) -> anyhow::Error {
-    refuse_no_csrf(verb.present())
 }
 
 /// The refusal of a session with no CSRF token to send the write `verb`.
@@ -382,17 +354,6 @@ pub(crate) fn followed_as_stored(
         own_writes::Followed::Yes { user, taken_at } => Some((user, taken_at)),
         own_writes::Followed::No { .. } | own_writes::Followed::NoCapture => None,
     })
-}
-
-/// Checks [`followed_as_stored`] over an opened [`Ahead`] pre-check store without
-/// exposing the underlying database to callers.
-pub fn followed_ahead(
-    ahead: &crate::runtime::mcp_acts::Ahead,
-    viewer: snob_core::Pk,
-    typed: &str,
-    now: snob_core::Epoch,
-) -> Result<Option<(snob_core::model::User, snob_core::Epoch)>> {
-    followed_as_stored(&ahead.store, viewer, typed, now)
 }
 
 /// What the profile already says, when it says the request would change

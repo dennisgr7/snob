@@ -15,7 +15,7 @@ use snob_engine::actions::highlights::{self, Highlight, Tray};
 use snob_engine::actions::lists::target;
 use snob_engine::actions::media::{self, Story};
 use snob_engine::actions::posts::{self, Fetched, Grid, GridRead};
-use snob_engine::actions::profile::{self, Picture, Profile, Source, Visibility};
+use snob_engine::actions::profile::{self, Picture, Source};
 use snob_engine::actions::stories;
 use snob_engine::platform::files;
 use snob_engine::runtime::VideoQuality;
@@ -88,9 +88,6 @@ impl VideoChoice {
 
 #[derive(Debug, Clone)]
 pub enum ContentCall {
-    Profile {
-        target: Option<String>,
-    },
     Posts {
         target: Option<String>,
         tab: Option<ProfileTab>,
@@ -723,26 +720,6 @@ pub fn parse(
     offer: Offer<'_>,
 ) -> Result<Option<(ContentCall, Plan)>, super::Unplannable> {
     match name {
-        "snob_profile" => {
-            no_more(args, &["account"])?;
-            let target = account(args, false)?;
-            let mut command = vec!["profile".to_string()];
-            command.extend(target.clone());
-            command.extend(["--format", "json", "--no-interactive"].map(String::from));
-            Ok(Some((
-                ContentCall::Profile { target },
-                Plan {
-                    args: command,
-                    ask: None,
-                    answers: &[ExitCode::Ok],
-                    spends: Spends::Reads,
-                    page: None,
-                    run: Run::Inline,
-                    acting_as: None,
-                    records: true,
-                },
-            )))
-        }
         "snob_posts" => Ok(Some(parse_posts(name, args)?)),
         "snob_post" => Ok(Some(parse_post(args)?)),
         "snob_post_likers" => {
@@ -1368,20 +1345,6 @@ async fn answered(
         ContentCall::Fetch { url, directory } => {
             execute_fetch(env, acting_account, &url, Path::new(&directory)).await
         }
-        ContentCall::Profile { target } => {
-            let app = env.open_online(acting_account, max_wait, &front)?;
-            let typed = target_or_own(&app, target.as_deref()).await?;
-            let known = target::known_pk_of(&app, target.as_deref(), &typed)?;
-            let profile = profile::read(
-                &app,
-                &typed,
-                profile::Reads::all(profile::MutualPolicy::WalkNow),
-                known,
-            )
-            .await?;
-            check_canceled(&app)?;
-            Ok(answer::json_object(profile_json(&profile)))
-        }
         ContentCall::Posts {
             target,
             tab,
@@ -1875,61 +1838,6 @@ fn save_pfp(picture: &Picture, dir: &Path) -> Result<Value> {
         "file": name,
         "already": already,
     }))
-}
-
-fn profile_json(profile: &Profile) -> Value {
-    let visible = |v: &Visibility<Value>| match v {
-        Visibility::Shown(value) => value.clone(),
-        Visibility::Hidden => Value::Null,
-    };
-    let highlights = match &profile.highlights {
-        Visibility::Shown(list) => Visibility::Shown(json!(
-            list.iter()
-                .enumerate()
-                .map(|(index, h)| json!({
-                    "number": index + 1,
-                    "id": h.id,
-                    "title": h.title,
-                    "items": h.declared_items,
-                    "updated_at": h.updated_at,
-                }))
-                .collect::<Vec<_>>()
-        )),
-        Visibility::Hidden => Visibility::Hidden,
-    };
-    let stories_up = match profile.stories_up() {
-        Some(Visibility::Shown(n)) => Visibility::Shown(json!(n)),
-        Some(Visibility::Hidden) | None => Visibility::Hidden,
-    };
-    json!({
-        "username": profile.username,
-        "full_name": profile.full_name,
-        "biography": profile.biography,
-        "external_url": profile.external_url,
-        "private": profile.is_private,
-        "verified": profile.is_verified,
-        "category": profile.category,
-        "counts": {
-            "followers": profile.followers,
-            "following": profile.following,
-            "posts": profile.posts,
-        },
-        "relation": profile.relation.map(|r| json!({
-            "you_follow": r.you_follow,
-            "follows_you": r.follows_you,
-            "you_requested": r.you_requested,
-            "they_requested": r.they_requested,
-        })),
-        "followed_by": profile.mutual.as_ref().map(|m| json!({
-            "count": m.count,
-            "accounts": m.people,
-            "complete": m.complete,
-        })),
-        "highlights": visible(&highlights),
-        "stories_up": visible(&stories_up),
-        "hidden": !matches!(profile.highlights, Visibility::Shown(_)),
-        "read_at": profile.read_at,
-    })
 }
 
 fn grid_json(grid: &Grid, asked_until: bool, read: GridRead) -> Value {

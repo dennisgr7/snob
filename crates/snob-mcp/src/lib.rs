@@ -946,14 +946,8 @@ impl Server {
             action: action.clone(),
             plan: plan.clone(),
         };
-        tools::refused_ahead(
-            &prepared,
-            &self.env,
-            acting_account,
-            self.writes_a_day,
-            self.waits.call,
-        )
-        .map(|answer| result(answer, tool))
+        tools::refused_ahead(&prepared, &self.env, acting_account)
+            .map(|answer| result(answer, tool))
     }
 
     /// What a background walk job's `snob __job start` printed, as the call's result.

@@ -2,40 +2,32 @@
 //! `snob_accounts`, `snob_account_use`, `snob_logout`, `snob_logout_all`,
 //! `snob_purge`.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{Map, Value, json};
-use snob_core::Epoch;
 use snob_core::model::printable;
 use snob_engine::automation::jobs::{self, show};
-use snob_engine::browser::owner;
 use snob_engine::runtime::account::{
     self, AccountRow, Registry, Unresolved, resolve_if_any, use_account,
 };
-use snob_engine::runtime::app::{self, Viewer};
+use snob_engine::runtime::app::Viewer;
 use snob_engine::runtime::budget::BucketState;
-use snob_engine::runtime::exit::{self, ExitCode, ExitError};
-use snob_engine::runtime::host::Notices;
-use snob_engine::runtime::ig::IgClient;
+use snob_engine::runtime::exit::{ExitCode, ExitError};
 use snob_engine::runtime::logout::{self, Left, Who};
 use snob_engine::runtime::purge;
-use snob_engine::runtime::sentences;
 use snob_engine::runtime::status::{self, Sections, Snapshot, Status};
 
 use crate::answer::{self, Answer};
 use crate::front::{McpFront, ServerEnv};
 
 use super::{
-    About, Offer, Plan, Question, Run, Spec, Spends, acting_name, confirmation, echoed, flag,
-    no_more,
+    About, Offer, Plan, Question, Run, Spec, Spends, acting_name, confirmation, echoed, no_more,
 };
 
 #[derive(Debug, Clone)]
 pub enum AccountCall {
     Status,
-    Whoami { offline: bool },
     Accounts,
     AccountUse { target: String },
     Logout { target: String },
@@ -258,34 +250,6 @@ pub fn parse(
                 },
             )))
         }
-        "snob_whoami" => {
-            no_more(args, &["offline"])?;
-            let offline = flag(args, "offline")?;
-            let mut command = vec!["whoami".to_string(), "--json".into()];
-            command.extend(offline.then(|| "--offline".to_string()));
-            Ok(Some((
-                AccountCall::Whoami { offline },
-                Plan {
-                    args: command,
-                    ask: None,
-                    answers: &[
-                        ExitCode::Ok,
-                        ExitCode::NoSession,
-                        ExitCode::Challenge,
-                        ExitCode::RateLimited,
-                    ],
-                    spends: if offline {
-                        Spends::Nothing
-                    } else {
-                        Spends::Reads
-                    },
-                    page: None,
-                    run: Run::Inline,
-                    acting_as: None,
-                    records: true,
-                },
-            )))
-        }
         "snob_accounts" => {
             if !offer.accounts {
                 return Err(super::Unplannable::NoSuchTool(name.into()));
@@ -465,13 +429,9 @@ pub async fn execute(
     acting_account: Option<&str>,
     pinned: Option<&str>,
     front: &McpFront,
-    max_wait: Duration,
 ) -> Result<Answer> {
     match call {
         AccountCall::Status => run_status(env, acting_account),
-        AccountCall::Whoami { offline } => {
-            run_whoami(offline, env, acting_account, front, max_wait).await
-        }
         AccountCall::Accounts => run_accounts(env, pinned),
         AccountCall::AccountUse { target } => run_account_use(env, &target),
         AccountCall::Logout { target } => Ok(said_left(
@@ -728,123 +688,6 @@ fn status_json(snapshot: &Snapshot) -> Value {
         out.insert("jobs".into(), json!({ "running": running }));
     }
     Value::Object(out)
-}
-
-async fn run_whoami(
-    offline: bool,
-    env: &ServerEnv,
-    acting_account: Option<&str>,
-    front: &McpFront,
-    max_wait: Duration,
-) -> Result<Answer> {
-    let viewer = resolve_viewer(env, acting_account)?;
-    let account = viewer.as_ref().map(|v| env.paths.account(v.pk));
-    let viewer_json = viewer.as_ref().map(Viewer::json);
-    let store = account.as_ref().map(|paths| env.secrets.session_of(paths));
-    let found = match &store {
-        Some(store) => store.load_located()?,
-        None => None,
-    };
-    let (Some((mut session, kept_in)), Some(store), Some(paths)) = (found, &store, &account) else {
-        return Ok(answer::whoami_result(
-            json!({
-                "pk": Value::Null,
-                "username": Value::Null,
-                "origin": Value::Null,
-                "storage": env.secrets.backend().as_str(),
-                "created_at": Value::Null,
-                "validated_at": Value::Null,
-                "alive": false,
-                "not_checked": "no_session",
-                "cooldown_until": Value::Null,
-                "error": {
-                    "code": ExitCode::NoSession.as_str(),
-                    "message": "no session is stored on this computer",
-                },
-                "viewer": viewer_json,
-            }),
-            ExitCode::NoSession,
-        ));
-    };
-
-    let mut alive = None;
-    let mut cooldown_until: Option<Epoch> = None;
-    let mut failure: Option<Value> = None;
-    let mut code = ExitCode::Ok;
-
-    let signed_out = owner::signed_out(paths, &session);
-    if signed_out {
-        alive = Some(false);
-        code = ExitCode::NoSession;
-        failure = Some(json!({
-            "code": code.as_str(),
-            "url": Value::Null,
-            "message": sentences::SIGNED_OUT_HERE,
-        }));
-    } else if !offline {
-        let pacer = app::pacer_saying_a_line(
-            paths,
-            front.cancel.clone(),
-            Some(max_wait),
-            Arc::clone(&front.notices) as Arc<dyn Notices>,
-        )?;
-        if let Some(held) = app::held(&pacer, Some(paths))? {
-            cooldown_until = Some(held.until_ms.to_epoch());
-        } else {
-            let _alone = app::hold_alone(paths, true)?;
-            let client = IgClient::new(session.clone(), pacer)?;
-            match client.whoami().await {
-                Ok(identity) => {
-                    alive = Some(true);
-                    if identity.username.is_some() && identity.username != session.username {
-                        session.username = identity.username;
-                    }
-                    session.mark_validated();
-                    if let Err(e) = store.save_in(kept_in, &session) {
-                        front.notices.warn(&format!(
-                            "the session could not be updated, so the account name will be \
-                             looked up again next time: {e}"
-                        ));
-                    }
-                }
-                Err(e) => {
-                    alive = Some(false);
-                    code = exit::from_ig_error(&e);
-                    let said = sentences::what_instagram_said(&e);
-                    failure = Some(json!({
-                        "code": code.as_str(),
-                        "url": e.challenge_url(),
-                        "message": said,
-                    }));
-                }
-            }
-        }
-    }
-
-    let not_checked = if signed_out {
-        Some("signed_out")
-    } else if offline {
-        Some("offline")
-    } else if cooldown_until.is_some() {
-        Some("cooldown")
-    } else {
-        None
-    };
-
-    let out = json!({
-        "pk": session.ds_user_id,
-        "username": session.username,
-        "origin": session.origin.as_str(),
-        "storage": kept_in.as_str(),
-        "created_at": session.created_at,
-        "validated_at": session.validated_at,
-        "alive": alive,
-        "not_checked": not_checked,
-        "cooldown_until": cooldown_until,
-        "error": failure,
-        "viewer": viewer_json,
-    });
-    Ok(answer::whoami_result(out, code))
 }
 
 fn run_accounts(env: &ServerEnv, pinned: Option<&str>) -> Result<Answer> {

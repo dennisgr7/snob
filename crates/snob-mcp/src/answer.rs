@@ -517,15 +517,6 @@ pub fn status_result(mut document: Value, exit: ExitCode) -> Answer {
     }
 }
 
-/// Formats a `snob_whoami` document without exposing `storage_path`, setting
-/// `exit` when `!= Ok` and adding the sign-in hint on `NoSession`.
-pub fn whoami_result(mut document: Value, exit: ExitCode) -> Answer {
-    if let Some(fields) = document.as_object_mut() {
-        fields.remove("storage_path");
-    }
-    status_result(document, exit)
-}
-
 /// Formats a `snob_changes` document, bounding account arrays and stripping
 /// profile picture URLs.
 pub fn changes_result(document: Value) -> Answer {
@@ -1561,27 +1552,6 @@ mod tests {
         // Nothing to cut when the account has none: a null, as it came.
         let none = scan_result(json!({ "followed_by": null }), &[]);
         assert!(none.body["followed_by"].is_null());
-    }
-
-    /// A session that does not answer is an answer with its error beside it,
-    /// and the file it is kept in is no business of an agent's.
-    #[test]
-    fn a_dead_session_is_an_answer_without_the_path_it_is_kept_at() {
-        let said = json!({
-            "pk": "42",
-            "username": "me",
-            "storage": "file",
-            "storage_path": "/home/me/.local/share/snob-ig/session.json",
-            "alive": false,
-            "error": { "code": "no_session", "message": "the session expired" },
-        });
-        let told = whoami_result(said, ExitCode::NoSession);
-        assert!(!told.failed, "{}", told.body);
-        assert_eq!(told.body["alive"], false);
-        assert_eq!(told.body["exit"], "no_session");
-        assert_eq!(told.body["error"]["hint"], SIGN_IN);
-        assert!(told.body.get("storage_path").is_none(), "{}", told.body);
-        assert_eq!(told.body["storage"], "file");
     }
 
     /// A profile picture told as a document leaves it as an image, and what is

@@ -37,17 +37,6 @@ impl Viewer {
     }
 }
 
-/// Result of checking whether an opened account's session is still accepted.
-#[derive(Debug)]
-pub enum SessionValidation {
-    /// Instagram accepted the session.
-    Valid,
-    /// Instagram rejected the session as expired.
-    Expired,
-    /// Checking failed for another reason.
-    Other(anyhow::Error),
-}
-
 /// Process-independent settings for opening an account run or pacer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OpenConfig {
@@ -405,15 +394,6 @@ impl App {
 
     pub fn client(&self) -> &IgClient {
         &self.client
-    }
-
-    /// Checks whether this account's session is still accepted by Instagram.
-    pub async fn validate_session(&self) -> SessionValidation {
-        match self.client.validate().await {
-            Ok(()) => SessionValidation::Valid,
-            Err(snob_ig::error::IgError::SessionExpired) => SessionValidation::Expired,
-            Err(err) => SessionValidation::Other(err.into()),
-        }
     }
 
     /// Resolves the signed-in account's username from Instagram.

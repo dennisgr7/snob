@@ -51,7 +51,7 @@ fn the_session_check_is_an_answer_and_spends_only_when_it_asks() {
 
 /// An agent is never told where the session file is; a session that works
 /// is the document alone, and none stored is told with its exit and the
-/// sign-in that is the person's, as the legacy answer told them.
+/// sign-in that is the person's.
 #[test]
 fn an_agent_is_handed_the_document_less_its_path_with_the_exit_beside_it() {
     let told = |checked: Checked| document(&checked, &Shape::Whole, Addresses::OwnLinkOnly).body;
@@ -73,6 +73,9 @@ fn an_agent_is_handed_the_document_less_its_path_with_the_exit_beside_it() {
     assert_eq!(none["exit"], "no_session", "{none}");
     assert_eq!(none["error"]["url"], Value::Null, "{none}");
     assert_eq!(none["error"]["hint"], crate::answer::SIGN_IN, "{none}");
-    let legacy = crate::answer::whoami_result(no_session().to_json(), ExitCode::NoSession).body;
-    assert_eq!(none, legacy);
+    let mut expected = no_session().to_json();
+    expected.as_object_mut().unwrap().remove("storage_path");
+    expected["exit"] = json!("no_session");
+    expected["error"]["hint"] = json!(crate::answer::SIGN_IN);
+    assert_eq!(none, expected);
 }

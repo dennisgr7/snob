@@ -401,7 +401,6 @@ pub enum ToolAction {
     Jobs(jobs::JobCall),
     Lists(lists::ListCall),
     Content(content::ContentCall),
-    Writes(writes::WriteCall),
     /// A tool that runs as a use case, on the server's one path for them
     /// (`lib.rs`, `Server::call_case`).
     Case(Box<dyn case::Case>),
@@ -547,9 +546,6 @@ fn parse_action(
     if let Some((call, plan)) = content::parse(name, args, offer)? {
         return Ok((ToolAction::Content(call), plan));
     }
-    if let Some((call, plan)) = writes::parse(name, args, offer)? {
-        return Ok((ToolAction::Writes(call), plan));
-    }
     Err(Unplannable::NoSuchTool(name.to_string()))
 }
 
@@ -559,13 +555,8 @@ pub fn refused_ahead(
     prepared: &PreparedCall,
     env: &ServerEnv,
     acting_account: Option<&str>,
-    writes_a_day: u32,
-    max_wait: Duration,
 ) -> Option<Answer> {
     let outcome = match &prepared.action {
-        ToolAction::Writes(call) => {
-            writes::refused_ahead(call, env, acting_account, writes_a_day, max_wait)
-        }
         ToolAction::Lists(call) => lists::refused_ahead(call, &prepared.plan, env, acting_account),
         ToolAction::Content(call) => content::refused_ahead(call, env, acting_account),
         ToolAction::Accounts(call) => accounts::refused_ahead(call, env, acting_account),
@@ -589,7 +580,7 @@ pub async fn execute_inline(
 ) -> Result<Answer> {
     match action {
         ToolAction::Accounts(call) => {
-            accounts::execute(call, env, acting_account, offer.pinned, front, max_wait).await
+            accounts::execute(call, env, acting_account, offer.pinned, front).await
         }
         ToolAction::Automations(call) => automations::execute(call, env, acting_account).await,
         ToolAction::Jobs(jobs::JobCall::List { all }) => jobs::list_jobs(env, acting_account, all),
@@ -609,9 +600,6 @@ pub async fn execute_inline(
                 max_wait,
             )
             .await
-        }
-        ToolAction::Writes(call) => {
-            writes::execute(call, env, acting_account, confirmed, front, max_wait).await
         }
         ToolAction::Case(_) => Err(anyhow::anyhow!(
             "a use case runs on the server's own path for them"

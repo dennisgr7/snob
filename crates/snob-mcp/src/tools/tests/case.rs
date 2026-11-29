@@ -638,7 +638,6 @@ fn no_answer_carries_a_media_address_or_a_pfp_url() {
     let builders = [
         crate::answer::json_object(planted.clone()),
         crate::answer::status_result(planted.clone(), crate::exit::ExitCode::Ok),
-        crate::answer::whoami_result(planted.clone(), crate::exit::ExitCode::NoSession),
         crate::answer::changes_result(planted.clone()),
         crate::answer::scan_result(planted.clone(), &[]),
         crate::answer::dry_run_result(planted.clone(), true),
