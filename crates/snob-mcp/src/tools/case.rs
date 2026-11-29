@@ -11,7 +11,7 @@ use std::marker::PhantomData;
 
 use serde_json::{Map, Value};
 use snob_core::Pk;
-use snob_engine::api::{Ahead, Call, Engine, Failure, Run, Sends, Spec, UseCase};
+use snob_engine::api::{Ahead, Call, Engine, Failure, Run, Sends, Spec, UseCase, Who};
 
 use super::cases::Found;
 use super::{Page, Plan, Spends, ToolAction};
@@ -23,6 +23,9 @@ use crate::exit::ExitCode;
 /// its tool's [`Shape`].
 pub trait Case: Send + Sync + std::fmt::Debug {
     fn spec(&self) -> &'static Spec;
+    /// Which account the call acts as, out of the one the server and the
+    /// call name (`UseCase::who`): resolved once, before anything is asked.
+    fn who(&self, given: Who) -> Who;
     /// What a yes to this call made as `tool`, acting as `pk`, is bound to,
     /// and what the list it answers is held under for its later pages.
     fn binding(&self, tool: &str, pk: Option<Pk>) -> String;
@@ -127,6 +130,10 @@ impl<U: UseCase> std::fmt::Debug for Prepared<U> {
 impl<U: UseCase> Case for Prepared<U> {
     fn spec(&self) -> &'static Spec {
         const { &U::SPEC }
+    }
+
+    fn who(&self, given: Who) -> Who {
+        U::who(&self.request, given)
     }
 
     fn binding(&self, tool: &str, pk: Option<Pk>) -> String {

@@ -60,6 +60,9 @@ impl Listed {
 pub fn listed(name: &str) -> Listed {
     match name {
         "snob_whoami" => accounts::whoami::LISTED,
+        "snob_status" => accounts::status::LISTED,
+        "snob_accounts" => accounts::accounts::LISTED,
+        "snob_account_use" => accounts::use_account::LISTED,
         "snob_logout" | "snob_logout_all" => accounts::sign_out::LISTED,
         "snob_purge" => accounts::purge::LISTED,
         "snob_profile" => content::profile::LISTED,

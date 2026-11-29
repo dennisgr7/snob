@@ -841,15 +841,7 @@ fn the_accounts_here_change_only_with_any_account_and_a_yes() {
     }
     let planned = |name: &str, args: Value| plan(name, args.as_object().unwrap(), accounts);
 
-    let using = planned("snob_account_use", json!({"account": "@other"})).unwrap();
-    assert_eq!(using.args, ["account", "use", "other"]);
-    let asked = using.ask.expect("asked");
-    assert_eq!(asked.about, About::Accounts);
-    assert!(asked.text.starts_with("Make other the active account"));
-    assert_eq!(using.spends, Spends::Nothing);
-    assert!(planned("snob_account_use", json!({})).is_err());
-    assert!(planned("snob_account_use", json!({"account": "--all"})).is_err());
-
+    // `snob_account_use` runs as its use case, which asks: `tests/status.rs`.
     let all = planned("snob_logout_all", json!({})).unwrap();
     assert_eq!(all.args, ["logout", "--all"]);
     assert_eq!(all.ask.map(|ask| ask.about), Some(About::Accounts));
@@ -1178,12 +1170,6 @@ fn snob_scan_takes_hide_and_only_as_the_command_line_does() {
             "{wrong}"
         );
     }
-}
-
-#[test]
-fn status_in_cooldown_is_an_answer() {
-    let status = call("snob_status", json!({})).unwrap();
-    assert!(status.answers.contains(&ExitCode::RateLimited));
 }
 
 #[test]
@@ -2083,11 +2069,10 @@ fn the_time_a_walk_takes_is_said_as_the_pace_gives_it() {
     );
 }
 
+/// A list asked for with no session fails: no session is no answer of a
+/// list's (`snob_status` answers it, on its use case: `tests/status.rs`).
 #[test]
-fn status_without_a_session_is_an_answer() {
-    let status = call("snob_status", json!({})).unwrap();
-    assert!(status.answers.contains(&ExitCode::NoSession));
-    // Only `status`: a list asked for with no session did fail.
+fn a_list_without_a_session_is_no_answer() {
     let list = call("snob_list", json!({"list": "followers"})).unwrap();
     assert!(!list.answers.contains(&ExitCode::NoSession));
 }
