@@ -1,100 +1,47 @@
-//! `snob status`: formats the account status snapshot from
-//! [`snob_engine::status`] as text or JSON.
+//! `snob status`: what is kept of the account and where it stands, sending
+//! nothing. **The engine's use case** (`api::accounts::Status`): this file
+//! prints its document with `--json`, or says it as text.
+
+use std::time::Duration;
 
 use anyhow::Result;
-use serde_json::{Value, json};
-use snob_core::EpochMs;
-use snob_core::model::{ListKind, printable};
-use snob_engine::automation::jobs::show;
-use snob_engine::runtime::app::Held;
-use snob_engine::runtime::budget::BucketState;
+use snob_core::doc::status::{Act, Answers, Bucket, Found, Report};
+use snob_core::model::printable;
+use snob_core::{Epoch, EpochMs};
+use snob_engine::api;
+use snob_engine::api::Document;
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::mcp_acts::{self, Via};
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::runtime::mcp_acts::Via;
 use snob_engine::runtime::sentences;
-use snob_engine::runtime::status::{self, Answered, Snapshot, Status};
 
 use crate::cli::StatusArgs;
 use crate::report;
 
-/// Reports on `account`, the account resolved for this run, and with `--json`
-/// and no section named on the updater as well (`update::report`, read from its
-/// file), `sandboxed` saying whether this run is a sandbox's.
-pub fn run(
-    args: StatusArgs,
-    secrets: &SecretStore,
-    paths: &AppPaths,
-    account: Option<AccountPaths>,
-    sandboxed: bool,
-) -> Result<ExitCode> {
-    let viewer = crate::front::acting_as().map(|viewer| viewer.json());
-    let status = status::read(
-        secrets,
-        paths,
-        account.as_ref(),
-        args.sections(),
-        !args.names_a_section(),
-        sandboxed,
-    )?;
-
-    let snapshot = match status {
-        Status::NoSession { why, update } => {
-            return no_session(&args, viewer, why, update);
-        }
-        Status::Ready(snapshot) => snapshot,
-    };
-
-    if args.output.json {
-        let mut out = format_json(&snapshot);
-        out["viewer"] = viewer.unwrap_or(Value::Null);
-        if let Some(update) = snapshot.update {
-            out["update"] = update;
-        }
-        crate::ui::say!("{}", serde_json::to_string_pretty(&out)?);
-    } else {
-        crate::ui::say!("{}", format_text(&snapshot));
+/// Reports on the account this run acts as, and with `--json` and no section
+/// named on the updater as well (`update::report`, read from its file).
+pub async fn run(args: StatusArgs) -> Result<ExitCode> {
+    let report = crate::case::run::<api::accounts::Status>(
+        api::accounts::status::Request {
+            sections: args.sections(),
+            update: !args.names_a_section(),
+        },
+        None,
+    )
+    .await?;
+    // With no session to report on: the sentence on standard error with its
+    // advice, and with `--json` every section asked for null beside the
+    // error, as `whoami` gives every field with no session.
+    if let Some(error) = &report.doc.error {
+        eprintln!("{}. Run \"snob login\".", report::opening(&error.message));
     }
-
+    if args.output.json {
+        crate::case::print_json(&report)?;
+    } else if report.doc.error.is_none() {
+        crate::ui::say!("{}", format_text(&report));
+    }
     // The account's state, whatever sections were printed: a script asks
     // "may I send" with any of them.
-    Ok(if snapshot.held.is_some() {
-        ExitCode::RateLimited
-    } else {
-        ExitCode::Ok
-    })
-}
-
-/// What is said with no session to report on, `why` being the reason: the
-/// sentence on standard error with its advice, and with `--json` every
-/// section asked for there and null, as `whoami` gives every field with no
-/// session, beside the error.
-fn no_session(
-    args: &StatusArgs,
-    viewer: Option<Value>,
-    why: &str,
-    update: Option<Value>,
-) -> Result<ExitCode> {
-    eprintln!("{}. Run \"snob login\".", report::opening(why));
-    if args.output.json {
-        let mut out = serde_json::Map::new();
-        for key in args.sections().names() {
-            out.insert(key.into(), Value::Null);
-        }
-        out.insert(
-            "error".into(),
-            json!({
-                "code": ExitCode::NoSession.as_str(),
-                "message": why,
-            }),
-        );
-        out.insert("viewer".into(), viewer.unwrap_or(Value::Null));
-        if let Some(update) = update {
-            out.insert("update".into(), update);
-        }
-        crate::ui::say!("{}", serde_json::to_string_pretty(&Value::Object(out))?);
-    }
-    Ok(ExitCode::NoSession)
+    Ok(report.outcome())
 }
 
 /// A line of the text form: the label padded to a column, then the value.
@@ -109,7 +56,7 @@ fn row(label: &str, value: &str) -> String {
 
 /// A length of time as a line of `status` says it: milliseconds under a
 /// second, tenths of a second above.
-fn took(wait: std::time::Duration) -> String {
+fn took(wait: Duration) -> String {
     let ms = wait.as_millis();
     if ms < 1_000 {
         format!("{ms} ms")
@@ -118,191 +65,19 @@ fn took(wait: std::time::Duration) -> String {
     }
 }
 
-/// Every value a stable token or a number; moments in seconds, as `whoami`
-/// gives them.
-fn format_json(snapshot: &Snapshot) -> Value {
-    let mut out = serde_json::Map::new();
-    if snapshot.sections.session {
-        out.insert(
-            "session".into(),
-            json!({
-                "pk": snapshot.session.ds_user_id,
-                "username": snapshot.session.username,
-                "origin": snapshot.session.origin.as_str(),
-                "storage": snapshot.storage,
-                "created_at": snapshot.session.created_at,
-                "validated_at": snapshot.session.validated_at,
-            }),
-        );
-    }
-    if snapshot.sections.budget {
-        let b = &snapshot.budget;
-        let bucket = |s: &BucketState| json!({ "left": s.left, "most": s.most, "free_at": s.free_at.to_epoch_not_before() });
-        out.insert(
-            "budget".into(),
-            json!({
-                "requests_now": b.requests_now(),
-                "next_request_at": b.next_request_at().to_epoch_not_before(),
-                "pace": bucket(&b.pace),
-                "day": bucket(&b.daily),
-                "writes": bucket(&b.writes),
-                "next_write_at": b.next_write_at.to_epoch_not_before(),
-                "accounts_read": b.accounts_read,
-                "accounts_ceiling": b.accounts_ceiling,
-                "accounts_left": b.accounts_left(),
-            }),
-        );
-    }
-    if snapshot.sections.answers {
-        let day = &snapshot.answered.day;
-        let ms = |wait: Option<std::time::Duration>| wait.map(|w| w.as_millis() as u64);
-        out.insert(
-            "answers".into(),
-            json!({
-                "count": day.answers,
-                "refused": day.refused,
-                "median_ms": ms(day.median),
-                "p95_ms": ms(day.p95),
-                "slowest_ms": ms(day.slowest),
-                "via": day.via.map(snob_core::budget::Via::as_str),
-                "load": day.load.as_ref().map(|(value, at)| json!({
-                    "value": printable(value),
-                    "at": at.to_epoch(),
-                })),
-                "slowing_ms": ms(snapshot.answered.slowing),
-            }),
-        );
-    }
-    if snapshot.sections.cooldown {
-        let last = snapshot.budget.last_cooldown.as_ref().map(|c| {
-            json!({
-                "until": c.until.to_epoch_not_before(),
-                "set_at": c.set_at.to_epoch(),
-                "reason": c.reason,
-                "strikes": c.strikes,
-                "escalates_until": c.escalates_until().to_epoch_not_before(),
-            })
-        });
-        let brake = snapshot
-            .budget
-            .brake
-            .as_ref()
-            .map(|b| json!({ "until": b.until.to_epoch_not_before(), "accounts": b.accounts }));
-        out.insert(
-            "cooldown".into(),
-            json!({
-                "active": snapshot.held.is_some(),
-                "until": snapshot.held.map(EpochMs::to_epoch_not_before),
-                "last": last,
-                "brake": brake,
-            }),
-        );
-    }
-    if snapshot.sections.lists {
-        let mut lists = serde_json::Map::new();
-        for list in &snapshot.lists {
-            lists.insert(
-                list.kind.as_str().into(),
-                json!({
-                    "taken_at": list.latest.as_ref().and_then(|s| s.taken_at),
-                    "members": list.latest.as_ref().map(|s| s.member_count),
-                    "declared": list.latest.as_ref().and_then(|s| s.declared_count),
-                    "resumable": list.resumable,
-                    "counter": list.counter,
-                    "polled_at": list.polled_at,
-                }),
-            );
-        }
-        out.insert("lists".into(), Value::Object(lists));
-    }
-    if snapshot.sections.watch {
-        let runs: Vec<Value> = snapshot
-            .runs
-            .iter()
-            .map(|(run, name)| {
-                json!({
-                    "pk": run.account_pk,
-                    // Through `printable`, as every name somebody else
-                    // chose is before it reaches a JSON reader.
-                    "username": name.as_deref().map(printable),
-                    "at": run.started_at,
-                    "outcome": run.outcome.as_ref().map(|o| o.as_str()),
-                    "requests": run.requests,
-                    "changes": run.changes,
-                })
-            })
-            .collect();
-        out.insert("watch".into(), json!({ "last_runs": runs }));
-    }
-    if snapshot.sections.agents {
-        // The name is the one the agent's call gave, as the server
-        // checked it, and the client is the server's reduction of what
-        // the client said; both through `printable` all the same.
-        let acts: Vec<Value> = snapshot
-            .acts
-            .iter()
-            .map(|act| {
-                // A like names its reel by code, never an account.
-                let code = reel_of(act);
-                let username = match code {
-                    Some(_) => None,
-                    None => act.target_name.as_deref().map(printable),
-                };
-                json!({
-                    "at": act.at.to_epoch(),
-                    "action": act.action,
-                    "write": act.is_write(),
-                    "target": {
-                        "pk": act.target_pk,
-                        "username": username,
-                    },
-                    "reel": code.map(|code| json!({ "code": printable(code) })),
-                    "via": act.via,
-                    "client": act.client.as_deref().map(printable),
-                })
-            })
-            .collect();
-        out.insert(
-            "agents".into(),
-            json!({ "writes": snapshot.agent_writes(), "acts": acts }),
-        );
-    }
-    if snapshot.sections.jobs {
-        // What `snob jobs --json` says of each, narrowed to what a status
-        // is asked for: what, since when, how far, and for whom.
-        let running: Vec<Value> = snapshot
-            .jobs
-            .iter()
-            .map(|seen| {
-                let record = show::record(seen, snapshot.now.get(), crate::jobs::argv::walk_of);
-                let mut kept = serde_json::Map::new();
-                for key in [
-                    "job_id",
-                    "status",
-                    "command",
-                    "account",
-                    "created_at",
-                    "started_by",
-                    "progress",
-                    "eta_seconds",
-                ] {
-                    kept.insert(key.into(), record[key].clone());
-                }
-                Value::Object(kept)
-            })
-            .collect();
-        out.insert("jobs".into(), json!({ "running": running }));
-    }
-    Value::Object(out)
+/// A section read, when it was asked for.
+fn read<T>(section: &Option<Option<T>>) -> Option<&T> {
+    section.as_ref().and_then(Option::as_ref)
 }
 
-fn format_text(snapshot: &Snapshot) -> String {
+fn format_text(report: &Report) -> String {
+    let found: &Found = &report.doc.found;
+    let now = report.now;
     let mut blocks: Vec<Vec<String>> = Vec::new();
-    if snapshot.sections.session {
-        let s = &snapshot.session;
+    if let Some(s) = read(&found.session) {
         let who = match &s.username {
-            Some(name) => format!("@{} ({})", printable(name), s.ds_user_id),
-            None => s.ds_user_id.to_string(),
+            Some(name) => format!("@{} ({})", printable(name), s.pk),
+            None => s.pk.to_string(),
         };
         let checked = match s.validated_at {
             Some(at) => format!("last checked {}", sentences::stored_on(at)),
@@ -320,7 +95,7 @@ fn format_text(snapshot: &Snapshot) -> String {
                         }
                         snob_core::session::SessionOrigin::Paste => "pasted by hand",
                     },
-                    match snapshot.storage {
+                    match s.storage.as_str() {
                         "keyring" => "the system keyring",
                         _ => "a file",
                     }
@@ -328,17 +103,16 @@ fn format_text(snapshot: &Snapshot) -> String {
             ),
         ]);
     }
-    if snapshot.sections.budget {
-        let b = &snapshot.budget;
+    if let Some(b) = read(&found.budget) {
         blocks.push(vec![
             "Budget".to_string(),
             row(
                 "Requests",
                 &format!(
                     "{} now without a wait{}",
-                    b.requests_now(),
-                    if b.requests_now() == 0 {
-                        format!(", the next {}", when(snapshot.now, b.next_request_at()))
+                    b.requests_now,
+                    if b.requests_now == 0 {
+                        format!(", the next {}", when(now, b.next_request_at))
                     } else {
                         String::new()
                     }
@@ -350,16 +124,16 @@ fn format_text(snapshot: &Snapshot) -> String {
                     "{} of {}{}",
                     b.pace.left,
                     b.pace.most,
-                    free_again(snapshot.now, &b.pace)
+                    free_again(now, &b.pace)
                 ),
             ),
             row(
                 "Today",
                 &format!(
                     "{} of {}{}",
-                    b.daily.left,
-                    b.daily.most,
-                    free_again(snapshot.now, &b.daily)
+                    b.day.left,
+                    b.day.most,
+                    free_again(now, &b.day)
                 ),
             ),
             row(
@@ -370,8 +144,8 @@ fn format_text(snapshot: &Snapshot) -> String {
                     b.writes.most,
                     // Said only when the next one waits: on the write
                     // bucket, or on the reads a write pays as well.
-                    if b.next_write_at > snapshot.now {
-                        format!("; the next {}", when(snapshot.now, b.next_write_at))
+                    if after(now, b.next_write_at) {
+                        format!("; the next {}", when(now, b.next_write_at))
                     } else {
                         String::new()
                     }
@@ -386,52 +160,46 @@ fn format_text(snapshot: &Snapshot) -> String {
             ),
         ]);
     }
-    if snapshot.sections.answers {
-        blocks.push(answers_text(&snapshot.answered));
+    if let Some(answers) = read(&found.answers) {
+        blocks.push(answers_text(answers));
     }
-    if snapshot.sections.cooldown {
+    if let Some(cooldown) = read(&found.cooldown) {
         let mut lines = vec!["Cooldown".to_string()];
-        match snapshot.held {
-            Some(until) => {
-                let said = sentences::held_until(&Held {
-                    until_ms: until,
-                    braked: snapshot.braked.clone(),
-                });
-                lines.push(format!("  {}", report::opening(&said)));
-            }
+        match &report.held {
+            Some(said) => lines.push(format!("  {}", report::opening(said))),
             None => lines.push("  None; requests may go out".to_string()),
         }
-        if let Some(last) = &snapshot.budget.last_cooldown {
+        if let Some(last) = &cooldown.last {
             lines.push(row(
                 "The last one",
                 &format!(
                     "{} on {}, strike {}",
                     printable(&last.reason),
-                    sentences::stored_on(last.set_at.to_epoch()),
+                    sentences::stored_on(last.set_at),
                     last.strikes
                 ),
             ));
-            if snapshot.now < last.escalates_until() {
+            if after(now, last.escalates_until) {
                 lines.push(format!(
                     "  Another push-back before {} would be longer",
-                    sentences::stored_on(last.escalates_until().to_epoch())
+                    sentences::stored_on(last.escalates_until)
                 ));
             }
         }
         blocks.push(lines);
     }
-    if snapshot.sections.lists {
+    if let Some(lists) = read(&found.lists) {
         let mut lines = vec!["Lists".to_string()];
-        for list in &snapshot.lists {
-            let name = match list.kind {
-                ListKind::Followers => "Followers",
-                ListKind::Following => "Following",
+        for (kind, list) in lists {
+            let name = match kind.as_str() {
+                "followers" => "Followers",
+                "following" => "Following",
+                other => other,
             };
-            let stored = match &list.latest {
-                Some(s) => format!(
-                    "{} stored {}",
-                    s.member_count,
-                    s.taken_at
+            let stored = match list.members {
+                Some(members) => format!(
+                    "{members} stored {}",
+                    list.taken_at
                         .map_or("earlier".to_string(), sentences::stored_on)
                 ),
                 None => "none stored".to_string(),
@@ -451,52 +219,49 @@ fn format_text(snapshot: &Snapshot) -> String {
         }
         blocks.push(lines);
     }
-    if snapshot.sections.watch {
+    if let Some(watch) = read(&found.watch) {
         let mut lines = vec!["Monitor".to_string()];
-        if snapshot.runs.is_empty() {
+        if watch.last_runs.is_empty() {
             lines.push("  It has not run from this account".to_string());
         }
-        for (run, name) in &snapshot.runs {
-            let outcome = run.outcome.as_ref().map_or("unfinished", |o| o.as_str());
+        for run in &watch.last_runs {
             lines.push(format!(
-                "  {}  {outcome} {}, {} requests, {} changes",
-                sentences::label(run.account_pk, name.as_deref()),
-                sentences::stored_on(run.started_at),
+                "  {}  {} {}, {} requests, {} changes",
+                sentences::label(run.pk, run.username.as_deref()),
+                run.outcome.as_deref().unwrap_or("unfinished"),
+                sentences::stored_on(run.at),
                 run.requests,
                 run.changes
             ));
         }
         blocks.push(lines);
     }
-    if snapshot.sections.agents {
+    if let Some(agents) = read(&found.agents) {
         let mut lines = vec!["Agents".to_string()];
-        if snapshot.acts.is_empty() {
+        if agents.acts.is_empty() {
             lines.push("  Told yes to nothing through snob mcp in the last 24 hours".to_string());
         } else {
             lines.push(row(
                 "Writes",
-                &format!("{} in the last 24 hours", snapshot.agent_writes()),
+                &format!("{} in the last 24 hours", agents.writes),
             ));
         }
-        for act in &snapshot.acts {
+        for act in &agents.acts {
             lines.push(format!(
                 "  {}  {}",
-                sentences::stored_on(act.at.to_epoch()),
+                sentences::stored_on(act.at),
                 told_yes(act)
             ));
         }
         blocks.push(lines);
     }
-    if snapshot.sections.jobs {
+    if found.jobs.is_some() {
         let mut lines = vec!["Jobs".to_string()];
-        if snapshot.jobs.is_empty() {
+        if report.jobs.is_empty() {
             lines.push("  No walk is running as a job".to_string());
         }
-        for seen in &snapshot.jobs {
-            lines.push(format!(
-                "  {}",
-                show::line(seen, snapshot.now.get(), crate::jobs::argv::walk_of)
-            ));
+        for line in &report.jobs {
+            lines.push(format!("  {line}"));
         }
         blocks.push(lines);
     }
@@ -508,10 +273,9 @@ fn format_text(snapshot: &Snapshot) -> String {
 }
 
 /// The answers of the day, as the text form says them.
-fn answers_text(answered: &Answered) -> Vec<String> {
-    let day = &answered.day;
+fn answers_text(day: &Answers) -> Vec<String> {
     let mut lines = vec!["Answers".to_string()];
-    if day.answers == 0 {
+    if day.count == 0 {
         lines.push("  None from Instagram in the last 24 hours".to_string());
         return lines;
     }
@@ -521,35 +285,35 @@ fn answers_text(answered: &Answered) -> Vec<String> {
     };
     lines.push(row(
         "Last 24 hours",
-        &format!("{}{refused}", report::answers(day.answers)),
+        &format!("{}{refused}", report::answers(day.count)),
     ));
-    if let (Some(median), Some(p95), Some(slowest)) = (day.median, day.p95, day.slowest) {
+    if let (Some(median), Some(p95), Some(slowest)) = (day.median_ms, day.p95_ms, day.slowest_ms) {
         lines.push(row(
             "Took",
             &format!(
                 "{} at the median, {} or less for 95 in 100, {} the slowest",
-                took(median),
-                took(p95),
-                took(slowest)
+                took(Duration::from_millis(median)),
+                took(Duration::from_millis(p95)),
+                took(Duration::from_millis(slowest))
             ),
         ));
     }
-    if let Some((load, at)) = &day.load {
+    if let Some(load) = &day.load {
         lines.push(row(
             "Load",
             &format!(
                 "{} {}",
-                printable(load),
-                sentences::stored_on(at.to_epoch())
+                printable(&load.value),
+                sentences::stored_on(load.at)
             ),
         ));
     }
     lines.push(row(
         "Pace",
-        &match answered.slowing {
+        &match day.slowing_ms {
             Some(floor) => format!(
                 "slowed: the latest answers were slow, so a step lasts at least {}",
-                took(floor)
+                took(Duration::from_millis(floor))
             ),
             None => "as usual: the latest answers were not slow".to_string(),
         },
@@ -557,8 +321,13 @@ fn answers_text(answered: &Answered) -> Vec<String> {
     lines
 }
 
+/// Whether the moment `at`, to the second, is still to come at `now`.
+fn after(now: EpochMs, at: Epoch) -> bool {
+    at.get().saturating_mul(1_000) > now.get()
+}
+
 /// When a spent bucket lets the next one through, said after its count.
-fn free_again(now: EpochMs, bucket: &BucketState) -> String {
+fn free_again(now: EpochMs, bucket: &Bucket) -> String {
     if bucket.left > 0 {
         String::new()
     } else {
@@ -566,24 +335,27 @@ fn free_again(now: EpochMs, bucket: &BucketState) -> String {
     }
 }
 
-/// "now", or the moment, rounded up to its second as the JSON's is.
-fn when(now: EpochMs, at: EpochMs) -> String {
-    if at <= now {
-        "now".to_string()
+/// "now", or the moment, which the document rounds up to its second.
+fn when(now: EpochMs, at: Epoch) -> String {
+    if after(now, at) {
+        sentences::stored_on(at)
     } else {
-        sentences::stored_on(at.to_epoch_not_before())
+        "now".to_string()
     }
 }
 
 /// One act an agent was told yes to, as a line: what, how the yes was
-/// given, and through which client.
-fn told_yes(act: &mcp_acts::Act) -> String {
+/// given, and through which client. Its names are the document's, already
+/// printable.
+fn told_yes(act: &Act) -> String {
     let who = act
-        .target_name
+        .target
+        .username
         .as_deref()
-        .map(|name| format!("@{}", printable(name)));
-    let what = match (act.action.as_str(), &who, reel_of(act)) {
-        (verb, _, Some(code)) => format!("{verb} the reel {}", printable(code)),
+        .map(|name| format!("@{name}"));
+    let code = act.reel.as_ref().map(|reel| reel.code.as_str());
+    let what = match (act.action.as_str(), &who, code) {
+        (verb, _, Some(code)) => format!("{verb} the reel {code}"),
         (verb @ ("follow" | "unfollow"), Some(who), None) => format!("{verb} {who}"),
         (list, Some(who), None) => format!("read {who}'s {}", printable(list)),
         (list, None, None) => format!("read your {}", printable(list)),
@@ -594,28 +366,15 @@ fn told_yes(act: &mcp_acts::Act) -> String {
         None => format!("yes given by {}", printable(&act.via)),
     };
     match &act.client {
-        Some(client) => format!("{what}, {how}, through {}", printable(client)),
+        Some(client) => format!("{what}, {how}, through {client}"),
         None => format!("{what}, {how}"),
     }
-}
-
-/// The code of the reel an act liked or unliked, which `target_name` holds
-/// for those acts alone.
-fn reel_of(act: &mcp_acts::Act) -> Option<&str> {
-    matches!(act.action.as_str(), "like" | "unlike")
-        .then_some(act.target_name.as_deref())
-        .flatten()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::StatusSections;
-    use snob_core::{Epoch, Pk};
-    use snob_engine::actions::history::Snapshot as ListSnapshot;
-    use snob_engine::fixtures::WatchRun;
-    use snob_engine::runtime::budget::{AnswersDay, BudgetState};
-    use snob_engine::runtime::status::{StoredList, slowing};
+    use snob_core::doc::status::{self as doc, Agents, Load, Reel, Target};
 
     fn args(flags: &[&str]) -> StatusArgs {
         use clap::Parser;
@@ -627,34 +386,11 @@ mod tests {
         }
     }
 
-    fn base_snapshot(sections: StatusSections, now: EpochMs) -> Snapshot {
-        let session = snob_core::session::Session::from_sessionid(
-            "42%3AAbCdEfGh%3A20",
-            "Mozilla/5.0",
-            snob_core::session::SessionOrigin::Paste,
-        )
-        .unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let budget = snob_engine::runtime::budget::state_of(
-            &AppPaths::rooted_at(tmp.path()).account(Pk::new(42)),
-            now,
-        )
-        .unwrap();
-        Snapshot {
-            sections,
-            session,
-            storage: "file",
-            budget,
-            answered: Answered::default(),
-            held: None,
-            braked: Vec::new(),
-            lists: Vec::new(),
-            runs: Vec::new(),
-            acts: Vec::new(),
-            jobs: Vec::new(),
-            now,
-            update: None,
-        }
+    /// The populated report with only `found` in it.
+    fn with(found: Found) -> Report {
+        let mut report = doc::reported();
+        report.doc.found = found;
+        report
     }
 
     /// No section named is every section; one named is that one alone.
@@ -671,40 +407,77 @@ mod tests {
         assert_eq!(args(&["--answers"]).sections().names(), ["answers"]);
     }
 
-    /// The JSON carries only what was asked for.
+    /// Every section, said in its block, in order.
     #[test]
-    fn the_json_carries_the_sections_asked_for() {
-        let now = snob_core::clock::now_ms();
-        let snapshot = base_snapshot(args(&["--budget"]).sections(), now);
-        let out = format_json(&snapshot);
-        let keys: Vec<&String> = out.as_object().unwrap().keys().collect();
-        assert_eq!(keys, vec!["budget"]);
-        assert_eq!(out["budget"]["day"]["left"], 2_001);
+    fn every_section_is_said_in_its_block() {
+        let text = format_text(&doc::reported());
+        let headings: Vec<&str> = text
+            .split("\n\n")
+            .map(|block| block.lines().next().unwrap())
+            .collect();
         assert_eq!(
-            out["budget"]["requests_now"], 21,
-            "the pace binds before the day does"
+            headings,
+            [
+                "Account    @me (42)",
+                "Budget",
+                "Answers",
+                "Cooldown",
+                "Lists",
+                "Monitor",
+                "Agents",
+                "Jobs"
+            ],
+            "{text}"
         );
-        assert_eq!(out["budget"]["accounts_left"], 2_000);
-        assert!(format_text(&snapshot).starts_with("Budget"));
+        assert!(
+            text.contains("pasted by hand, kept in the system keyring"),
+            "{text}"
+        );
+        assert!(
+            text.contains("  The account is in cooldown until"),
+            "{text}"
+        );
+        assert!(text.contains("rate_limit on "), "{text}");
+        assert!(text.contains("244 stored "), "{text}");
+        assert!(text.contains("; a walk is left to resume"), "{text}");
+        assert!(text.contains("@someone  ok "), "{text}");
+        assert!(text.contains("  j0123456789ABCDEFGHJKMNPQRS"), "{text}");
+    }
+
+    /// The text says only what was asked for.
+    #[test]
+    fn the_text_says_the_sections_asked_for() {
+        let budget = with(Found {
+            budget: doc::populated_sections().budget,
+            ..Found::default()
+        });
+        assert!(format_text(&budget).starts_with("Budget"));
+        assert!(!format_text(&budget).contains("Cooldown"));
     }
 
     #[test]
-    fn what_an_agent_was_told_yes_to_is_said_in_a_line_and_in_the_json() {
-        let now = snob_core::clock::now_ms();
-        let act =
-            |action: &str, target: Option<&str>, via: &str, client: Option<&str>| mcp_acts::Act {
-                at: now,
-                action: action.into(),
-                target_pk: None,
-                target_name: target.map(str::to_string),
-                via: via.into(),
-                client: client.map(str::to_string),
-            };
+    fn what_an_agent_was_told_yes_to_is_said_in_a_line() {
+        let act = |action: &str,
+                   target: Option<&str>,
+                   reel: Option<&str>,
+                   via: &str,
+                   client: Option<&str>| Act {
+            at: Epoch::new(1_773_575_700),
+            action: action.into(),
+            write: matches!(action, "follow" | "unfollow" | "like" | "unlike"),
+            target: Target {
+                pk: None,
+                username: target.map(str::to_string),
+            },
+            reel: reel.map(|code| Reel { code: code.into() }),
+            via: via.into(),
+            client: client.map(str::to_string),
+        };
         let acts = vec![
-            act("unfollow", Some("someone"), "chat", Some("test 0")),
-            act("followers", Some("other"), "form", None),
-            act("fans", None, "elicitation", Some("x")),
-            act("like", Some("DAbCdEfGhIj"), "form", None),
+            act("unfollow", Some("someone"), None, "chat", Some("test 0")),
+            act("followers", Some("other"), None, "form", None),
+            act("fans", None, None, "elicitation", Some("x")),
+            act("like", None, Some("DAbCdEfGhIj"), "form", None),
         ];
         assert_eq!(
             told_yes(&acts[0]),
@@ -722,56 +495,35 @@ mod tests {
             told_yes(&acts[3]),
             "like the reel DAbCdEfGhIj, yes given in a form"
         );
-
-        let mut snapshot = base_snapshot(args(&["--agents"]).sections(), now);
-        snapshot.acts = acts;
-        let out = format_json(&snapshot);
-        assert_eq!(out["agents"]["writes"], 2);
-        assert_eq!(out["agents"]["acts"][0]["action"], "unfollow");
-        assert_eq!(out["agents"]["acts"][0]["write"], true);
-        assert_eq!(out["agents"]["acts"][0]["target"]["username"], "someone");
-        assert_eq!(out["agents"]["acts"][0]["reel"], Value::Null);
-        assert_eq!(out["agents"]["acts"][0]["via"], "chat");
-        assert_eq!(out["agents"]["acts"][1]["client"], Value::Null);
-        assert_eq!(out["agents"]["acts"][3]["write"], true);
-        assert_eq!(out["agents"]["acts"][3]["target"]["username"], Value::Null);
-        assert_eq!(out["agents"]["acts"][3]["reel"]["code"], "DAbCdEfGhIj");
-        let text = format_text(&snapshot);
+        let text = format_text(&with(Found {
+            agents: Some(Some(Agents { writes: 2, acts })),
+            ..Found::default()
+        }));
         assert!(text.starts_with("Agents\n"), "{text}");
         assert!(text.contains("2 in the last 24 hours"), "{text}");
     }
 
     /// The answers of the day, and the floor the latest of them put under
-    /// a step, said in the JSON and in lines.
+    /// a step, said in lines.
     #[test]
-    fn the_answers_of_the_day_are_said_in_the_json_and_in_lines() {
-        use snob_core::budget::Via;
-        let now = snob_core::clock::now_ms();
-        let day = AnswersDay {
-            answers: 12,
+    fn the_answers_of_the_day_are_said_in_lines() {
+        let day = Answers {
+            count: 12,
             refused: 1,
-            median: Some(std::time::Duration::from_millis(420)),
-            p95: Some(std::time::Duration::from_millis(3_200)),
-            slowest: Some(std::time::Duration::from_millis(3_400)),
-            load: Some(("x-ig-capacity-level=3".to_string(), now)),
-            via: Some(Via::Browser),
+            median_ms: Some(420),
+            p95_ms: Some(3_200),
+            slowest_ms: Some(3_400),
+            via: None,
+            load: Some(Load {
+                value: "x-ig-capacity-level=3".into(),
+                at: Epoch::new(1_773_575_700),
+            }),
+            slowing_ms: Some(6_400),
         };
-        let mut snapshot = base_snapshot(args(&["--answers"]).sections(), now);
-        snapshot.answered = Answered {
-            day,
-            slowing: slowing(Some(std::time::Duration::from_millis(6_400))),
-        };
-        let out = format_json(&snapshot);
-        let keys: Vec<&String> = out.as_object().unwrap().keys().collect();
-        assert_eq!(keys, vec!["answers"]);
-        assert_eq!(out["answers"]["count"], 12);
-        assert_eq!(out["answers"]["refused"], 1);
-        assert_eq!(out["answers"]["median_ms"], 420);
-        assert_eq!(out["answers"]["p95_ms"], 3_200);
-        assert_eq!(out["answers"]["via"], "browser");
-        assert_eq!(out["answers"]["load"]["value"], "x-ig-capacity-level=3");
-        assert_eq!(out["answers"]["slowing_ms"], 6_400);
-        let text = format_text(&snapshot);
+        let text = format_text(&with(Found {
+            answers: Some(Some(day.clone())),
+            ..Found::default()
+        }));
         assert!(text.starts_with("Answers\n"), "{text}");
         assert!(text.contains("12 answers, 1 refused"), "{text}");
         assert!(
@@ -780,178 +532,24 @@ mod tests {
         );
         assert!(text.contains("at least 6.4 s"), "{text}");
 
-        // An answer at no more than the shortest step slows nothing, and
-        // a day with none says so.
-        assert_eq!(slowing(Some(std::time::Duration::from_millis(900))), None);
-        snapshot.answered = Answered::default();
-        assert_eq!(format_json(&snapshot)["answers"]["slowing_ms"], Value::Null);
-        assert!(
-            format_text(&snapshot).contains("None from Instagram"),
-            "{}",
-            format_text(&snapshot)
-        );
+        let none = Answers {
+            count: 0,
+            slowing_ms: None,
+            ..day
+        };
+        let text = format_text(&with(Found {
+            answers: Some(Some(none)),
+            ..Found::default()
+        }));
+        assert!(text.contains("None from Instagram"), "{text}");
     }
 
+    /// A moment is "now" once its second has come, and said otherwise.
     #[test]
-    fn a_populated_status_serializes_to_the_contract_shape() {
-        use snob_core::Pk;
-        use snob_core::budget::{Brake, Via};
-        use snob_core::watch::{RecordedOutcome, RunOutcome};
-        use snob_engine::automation::jobs::{Detached, Job, Seen, State, Status as JobStatus};
-        use snob_engine::runtime::budget::CooldownRecord;
-        use snob_engine::runtime::paths::JobId;
-        use std::time::Duration;
-
+    fn a_moment_is_now_once_its_second_has_come() {
         let now = EpochMs::new(1_773_576_000_000);
-        let mut session = snob_core::session::Session::from_sessionid(
-            "42%3AAbCdEfGh%3A20",
-            "Mozilla/5.0",
-            snob_core::session::SessionOrigin::Paste,
-        )
-        .unwrap();
-        session.username = Some("me".into());
-        session.created_at = Epoch::new(1_773_489_600);
-        session.validated_at = Some(Epoch::new(1_773_570_000));
-
-        let budget = BudgetState {
-            pace: BucketState {
-                left: 19,
-                most: 20,
-                free_at: now + Duration::from_secs(4),
-            },
-            daily: BucketState {
-                left: 1_980,
-                most: 2_000,
-                free_at: now + Duration::from_secs(45),
-            },
-            writes: BucketState {
-                left: 2,
-                most: 3,
-                free_at: now + Duration::from_secs(900),
-            },
-            next_write_at: now + Duration::from_secs(900),
-            accounts_read: 120,
-            accounts_ceiling: 1_000,
-            last_cooldown: Some(CooldownRecord {
-                until: now + Duration::from_secs(3_600),
-                set_at: now - Duration::from_secs(3_600),
-                reason: "rate_limit".into(),
-                strikes: 1,
-            }),
-            brake: Some(Brake {
-                until: now + Duration::from_secs(3_600),
-                accounts: vec![Pk::new(42), Pk::new(99)],
-            }),
-            sitting: None,
-        };
-        let answered = Answered {
-            day: AnswersDay {
-                answers: 15,
-                refused: 1,
-                median: Some(Duration::from_millis(250)),
-                p95: Some(Duration::from_millis(900)),
-                slowest: Some(Duration::from_millis(1_400)),
-                load: Some(("1/1".into(), now - Duration::from_secs(60))),
-                via: Some(Via::Browser),
-            },
-            slowing: Some(Duration::from_millis(500)),
-        };
-        let lists = vec![StoredList {
-            kind: ListKind::Followers,
-            latest: Some(ListSnapshot {
-                id: 1,
-                account_pk: Pk::new(42),
-                kind: ListKind::Followers,
-                started_at: Epoch::new(1_773_570_000),
-                taken_at: Some(Epoch::new(1_773_570_120)),
-                member_count: 244,
-                declared_count: Some(245),
-                next_cursor: None,
-            }),
-            resumable: true,
-            counter: Some(245),
-            polled_at: Some(Epoch::new(1_773_575_000)),
-        }];
-        let runs = vec![(
-            WatchRun {
-                account_pk: Pk::new(7),
-                started_at: Epoch::new(1_773_572_000),
-                finished_at: Some(Epoch::new(1_773_572_020)),
-                requests: 4,
-                outcome: Some(RecordedOutcome::Known(RunOutcome::Ok)),
-                changes: 2,
-                posts_skipped: None,
-                due_at: Some(Epoch::new(1_773_571_900)),
-                began_at: Some(Epoch::new(1_773_571_960)),
-            },
-            Some("someone".into()),
-        )];
-        let acts = vec![mcp_acts::Act {
-            at: now - Duration::from_secs(300),
-            action: "unfollow".into(),
-            target_pk: Some(Pk::new(7)),
-            target_name: Some("someone".into()),
-            via: "form".into(),
-            client: Some("claude".into()),
-        }];
-
-        let job_dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            job_dir.path().join("err.log"),
-            concat!(
-                r#"{"progress":{"event":"page","list":"followers","page":3,"accounts":36,"of":120,"sitting":3,"at":1773575990000}}"#,
-                "\n"
-            ),
-        )
-        .unwrap();
-        let jobs = vec![Seen {
-            id: JobId::parse("j0123456789ABCDEFGHJKMNPQRS").unwrap(),
-            dir: job_dir.path().to_path_buf(),
-            job: Some(Job {
-                schema: 1,
-                id: "j0123456789ABCDEFGHJKMNPQRS".into(),
-                created_at: now.get() - 60_000,
-                viewer_pk: Pk::new(42),
-                tool: Some("snob_followers".into()),
-                arguments: json!({ "account": "someone" }),
-                argv: vec!["followers".into(), "someone".into()],
-                globals: vec![],
-                estimate: None,
-                detached: Some(Detached::LeftJob),
-                started_by: Some("claude".into()),
-                max_wait_seconds: Some(3_600),
-            }),
-            state: Some(State {
-                status: JobStatus::Running,
-                started_at: now.get() - 55_000,
-                updated_at: now.get() - 5_000,
-                finished_at: None,
-                exit_number: None,
-                cancel: false,
-                failure: None,
-                supervisor_pid: Some(1234),
-                child_pid: Some(5678),
-            }),
-            held: true,
-            stop_asked: false,
-            status: JobStatus::Running,
-        }];
-
-        let snapshot = Snapshot {
-            sections: args(&[]).sections(),
-            session,
-            storage: "keyring",
-            budget,
-            answered,
-            held: Some(now + Duration::from_secs(3_600)),
-            braked: vec!["me".into(), "other".into()],
-            lists,
-            runs,
-            acts,
-            jobs,
-            now,
-            update: None,
-        };
-        insta::assert_snapshot!(serde_json::to_string_pretty(&format_json(&snapshot)).unwrap());
+        assert_eq!(when(now, Epoch::new(1_773_576_000)), "now");
+        assert_eq!(when(now, Epoch::new(1_773_575_000)), "now");
+        assert_ne!(when(now, Epoch::new(1_773_576_001)), "now");
     }
 }

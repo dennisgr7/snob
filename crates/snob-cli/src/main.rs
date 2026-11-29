@@ -457,7 +457,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         boxed(|| snob_cli::jobs::dispatch::dispatch(&cli, engine.secrets(), engine.paths())).await
     } else {
         let store = engine.secrets().clone();
-        boxed(|| dispatch(cli, store, engine.paths(), sandboxed)).await
+        boxed(|| dispatch(cli, store, engine.paths())).await
     };
     // Whatever the command came to: the browser kept the session current
     // while it ran, and the stored copy learns what it kept.
@@ -513,12 +513,7 @@ fn somebody_waits(cli: &Cli) -> bool {
 }
 
 /// Runs the command, as the account it resolves to when it acts as one.
-async fn dispatch(
-    cli: Cli,
-    store: SecretStore,
-    paths: &AppPaths,
-    sandboxed: bool,
-) -> anyhow::Result<ExitCode> {
+async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Result<ExitCode> {
     // Read here rather than by clap: `purge` is narrowed to one account only
     // by a flag somebody typed, never by the environment.
     let env = std::env::var("SNOB_ACCOUNT").ok();
@@ -599,7 +594,11 @@ async fn dispatch(
             resolved()?;
             boxed(|| commands::whoami::run(args)).await
         }
-        Command::Status(args) => commands::status::run(args, &store, paths, resolved()?, sandboxed),
+        Command::Status(args) => {
+            // As every command: a name nobody signed in as is refused here.
+            resolved()?;
+            boxed(|| commands::status::run(args)).await
+        }
         Command::Logout(args) => {
             let given =
                 snob_engine::runtime::account::given(cli.account.as_deref(), env.as_deref());
@@ -625,13 +624,7 @@ async fn dispatch(
             // the jobs that would start it again have stopped.
             None => boxed(|| commands::purge::run_everything(args, store, paths)).await,
         },
-        Command::Account(command) => commands::account::run(
-            command,
-            &store,
-            paths,
-            cli.account.as_deref(),
-            env.as_deref(),
-        ),
+        Command::Account(command) => boxed(|| commands::account::run(command)).await,
         Command::Followers(args) => {
             let account = required()?;
             boxed(|| commands::lists::run(args, store, &account, ListKind::Followers)).await

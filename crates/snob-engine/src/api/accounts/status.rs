@@ -63,7 +63,7 @@ impl UseCase for Status {
 }
 
 pub(crate) fn entry() -> Option<Entry> {
-    None
+    Some(Entry::of::<Status>())
 }
 
 #[cfg(test)]

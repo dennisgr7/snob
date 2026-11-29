@@ -69,7 +69,7 @@ impl UseCase for UseAccount {
 }
 
 pub(crate) fn entry() -> Option<Entry> {
-    None
+    Some(Entry::of::<UseAccount>())
 }
 
 #[cfg(test)]

@@ -158,7 +158,7 @@ async fn a_cli_and_an_mcp_status_agree_in_every_state() {
 
 /// `account list --json` and `snob_accounts` are one document with nobody
 /// signed in and with an account, and `account use` says in words what
-/// `snob_account_use` hands back as its text.
+/// `snob_account_use` hands back as its text, beside its document.
 #[tokio::test]
 async fn the_accounts_here_are_one_document_on_both_fronts() {
     let tmp = tempfile::tempdir().unwrap();
@@ -201,9 +201,40 @@ async fn the_accounts_here_are_one_document_on_both_fronts() {
     assert_eq!(answer["isError"], false, "{answer}");
     assert_eq!(
         answer["structuredContent"],
-        json!({ "text": stdout(&out).trim_end() }),
+        json!({
+            "text": stdout(&out).trim_end(),
+            "active": { "pk": PK.get(), "username": "me" },
+            "previous": null,
+            "has_session": true,
+        }),
         "{answer}"
     );
+}
+
+/// `snob_status` carries the updater's state, as `status --json` does when
+/// no section is named: one document, `update` and all, with nobody signed
+/// in and signed in, **a sandbox's told it never updates itself**.
+#[tokio::test]
+async fn snob_status_carries_update() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    for signed_in in [false, true] {
+        if signed_in {
+            log_in(tmp.path(), &instagram);
+        }
+        let cli = status_agrees(tmp.path(), &instagram, &mut client).await;
+        let update = &cli["update"];
+        assert!(update.is_object(), "{cli}");
+        assert_eq!(update["enabled"], false, "{update}");
+        assert_eq!(update["applies"], "never", "{update}");
+        let named = snob(
+            tmp.path(),
+            Some(&instagram),
+            &["status", "--budget", "--json"],
+        );
+        assert!(json(&named).get("update").is_none(), "a section named");
+    }
 }
 
 /// [`settled`]'s rule: moments a few seconds apart are the clock, and any
