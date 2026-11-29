@@ -160,10 +160,13 @@ mod tests {
     }
 
     /// **The sign-out rule**, for a server started for one account
-    /// (pinned), for any account (any) and for none (the active one), and
-    /// for a name that is its own, another's, by pk, by username, nobody's,
-    /// and with no list of accounts here: only the account the call acts as
-    /// leaves, and a name never becomes every account.
+    /// (pinned), for any account (any), for none (the active one) and for
+    /// the app's call by pk, and for a name that is its own, another's, by
+    /// pk, by username, nobody's, and with no list of accounts here: only
+    /// the account the call acts as leaves, and a name never becomes every
+    /// account. To the engine a pinned call is a call as that name, as
+    /// "any, own" is: that a server started for one account names no other
+    /// is snob-mcp's parse (`tools/tests/sign_out.rs`).
     #[tokio::test]
     async fn the_sign_out_rule_table() {
         let not_this = Err(Some(Reason::NotThisAccount));
@@ -171,7 +174,7 @@ mod tests {
         let (_tmp, engine, _, _) = sandbox("table", true).await;
         let pinned = || Who::given(Some("me"));
         let any = |name: &str| Who::given(Some(name));
-        let rows: [(&str, Who, &str, Decided); 15] = [
+        let rows: [(&str, Who, &str, Decided); 18] = [
             ("pinned, own", pinned(), "me", Ok(())),
             ("pinned, by pk", pinned(), "42", Ok(())),
             ("pinned, by username", pinned(), "@me", Ok(())),
@@ -187,6 +190,9 @@ mod tests {
             ("default, other", Who::Active, "other", not_this),
             ("default, other by pk", Who::Active, "43", not_this),
             ("default, unknown", Who::Active, "ghost", nobody),
+            ("app, own", Who::Pk(ME), "42", Ok(())),
+            ("app, other", Who::Pk(ME), "43", not_this),
+            ("app, unknown", Who::Pk(ME), "44", nobody),
         ];
         for (row, who, name, expected) in rows {
             assert_eq!(decided(&engine, who, name), expected, "{row}");
@@ -197,6 +203,7 @@ mod tests {
             ("pinned, empty registry", pinned()),
             ("any, empty registry", any("me")),
             ("default, empty registry", Who::Active),
+            ("app, empty registry", Who::Pk(ME)),
         ] {
             assert_eq!(decided(&engine, who, "me"), nobody, "{row}");
         }
@@ -256,6 +263,29 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    /// The app's sign-out of one pk with no list of accounts here (gone or
+    /// emptied by another process) is refused, and signs neither that
+    /// account nor any other found on disk out.
+    #[tokio::test]
+    async fn a_sign_out_by_pk_with_no_list_of_accounts_signs_nobody_out() {
+        let (_tmp, engine, paths, secrets) = sandbox("unlisted", false).await;
+        let refused = engine
+            .run::<SignOut>(
+                Call::quiet(Who::Pk(ME)),
+                Request {
+                    leaving: Leaving::One(Some(ME.to_string())),
+                },
+            )
+            .await
+            .expect_err("nobody named here");
+        assert_eq!(refused.reason(), Some(Reason::NoSuchAccount));
+        for pk in [ME, OTHER] {
+            let account = paths.account(pk);
+            assert!(account.anybody_signed_in(), "{pk} still signed in here");
+            assert!(secrets.session_of(&account).load().unwrap().is_some());
+        }
     }
 
     /// An agent's sign-out without a yes signs nobody out.

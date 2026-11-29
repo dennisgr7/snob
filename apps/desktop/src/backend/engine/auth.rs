@@ -105,6 +105,16 @@ fn writable(secrets: &SecretStore) -> anyhow::Result<SecretStore> {
     Ok(secrets.clone().using(usable))
 }
 
+/// The sign-out of `pk` alone, **by name, which never widens**: with no
+/// list of accounts here it is refused (`no_such_account`), never every
+/// account found on disk.
+fn leaving(pk: Pk) -> (Call, api::accounts::sign_out::Request) {
+    let request = api::accounts::sign_out::Request {
+        leaving: Leaving::One(Some(pk.to_string())),
+    };
+    (Call::quiet(Who::Pk(pk)), request)
+}
+
 /// The accounts left once `pk`'s sign-out `ran` (`api::accounts::SignOut`).
 /// **A sign-out that left the account signed in here says so**: what runs
 /// for it could not be stopped, so nothing went, and the code it was logged
@@ -306,14 +316,8 @@ impl AuthBackend for EngineBackend {
         self.runtime.run(move || async move {
             tracing::info!("signing out");
             // Its jobs first, and their lock held until the session is gone.
-            let ran = engine
-                .run::<api::accounts::SignOut>(
-                    Call::quiet(Who::Pk(pk)),
-                    api::accounts::sign_out::Request {
-                        leaving: Leaving::One(None),
-                    },
-                )
-                .await;
+            let (call, request) = leaving(pk);
+            let ran = engine.run::<api::accounts::SignOut>(call, request).await;
             signed_out(&paths, pk, ran)
         })
     }
@@ -475,5 +479,49 @@ mod tests {
         account.sign_out().unwrap();
         let left = signed_out(&paths, pk, refused()).expect("signed out, a profile left");
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// The list of accounts gone (another process emptied or deleted it)
+    /// while the app still shows an account: **its sign-out is refused and
+    /// signs nobody out**, and above all not every account found on disk.
+    #[test]
+    fn a_sign_out_with_no_list_of_accounts_signs_nobody_else_out() {
+        use snob_core::doc::error::Reason;
+        use snob_engine::{EngineConfig, Layout, Transport};
+
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(root.path());
+        paths.ensure_dirs().unwrap();
+        let secrets = SecretStore::new(paths.clone(), true).with_service(&format!(
+            "snob-ig-test-desktop-sign-out-unlisted-{}",
+            std::process::id()
+        ));
+        let (me, other) = (Pk::new(42), Pk::new(43));
+        for (pk, id) in [(me, "42%3Aabc%3A1"), (other, "43%3Aabc%3A1")] {
+            let account = paths.account(pk);
+            let session = Session::from_sessionid(id, "Mozilla/5.0", SessionOrigin::Paste).unwrap();
+            account.admit_session(session.created_at).unwrap();
+            secrets.session_of(&account).save(&session).unwrap();
+        }
+        let runtime = crate::runtime::Runtime::start().unwrap();
+        let engine = runtime
+            .block_on(snob_engine::Engine::open(EngineConfig {
+                transport: Transport::Nothing,
+                layout: Layout::LeaveAsIs,
+                ..EngineConfig::new(paths.clone(), secrets.clone())
+            }))
+            .unwrap()
+            .engine;
+
+        let (call, request) = leaving(me);
+        let ran = runtime.block_on(engine.run::<api::accounts::SignOut>(call, request));
+        let reason = ran.as_ref().err().and_then(api::Failure::reason);
+        assert_eq!(reason, Some(Reason::NoSuchAccount));
+        for pk in [me, other] {
+            let account = paths.account(pk);
+            assert!(account.anybody_signed_in(), "{pk} still signed in here");
+            assert!(secrets.session_of(&account).load().unwrap().is_some());
+        }
+        signed_out(&paths, me, ran).expect_err("said: nothing was signed out");
     }
 }

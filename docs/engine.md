@@ -464,9 +464,12 @@ compile; the session is an explicit header on the one client meant to carry it.
 (`runtime::logout::stop_jobs` and `sign_out_everywhere`). **Which accounts leave is
 decided from files before anything is asked** (`Leaving::who`): a name is that account,
 and only the one the call acts as, or a refusal (`not_this_account`,
-`no_such_account`); it never becomes every account. Every account, or a purge of
-everything, acts as no account (`Who::Nobody`), so a list of accounts that is gone or
-damaged never keeps it from running.
+`no_such_account`); it never becomes every account. Only a call as `Who::Active`
+with no name (`snob logout`) signs out every account found when it acts as none; the
+app names the pk it signs out. From the command line, every account (`logout --all`)
+and a purge of everything act as no account (`Who::Nobody`), so a list of accounts
+that is gone or damaged never keeps them from running; over MCP they act as the
+resolved account, to which the yes is bound (docs/mcp.md, "Accounts and hints").
 
 1. Stop the account's jobs and **hold its jobs lock until the session is
    gone**.

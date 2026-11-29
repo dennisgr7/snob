@@ -32,7 +32,10 @@ pub enum Leaving {
     /// One account: the one named, by username or pk, which must be the
     /// one the call acts as; with no name the one the call acts as, and
     /// when it acts as none, every account found (a list of accounts that
-    /// is gone must not leave sessions behind).
+    /// is gone must not leave sessions behind). **No name is for a call
+    /// as `Who::Active` alone** (`snob logout`): a front that knows the
+    /// account, by pk or by name, names it, so a list that is gone is a
+    /// refusal and never every account.
     One(Option<String>),
     /// Every account found here, and every browser profile.
     All,
