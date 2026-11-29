@@ -30,6 +30,7 @@
 //! `history::scans`, the same pairs with the same counts.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use snob_core::{Epoch, Pk};
@@ -60,6 +61,8 @@ type Engine = EngineBackend;
 /// the runtime that engine runs on.
 pub struct EngineBackend {
     engine: snob_engine::Engine,
+    /// Which of `opened_here`'s entries is this backend's.
+    id: u64,
     runtime: Arc<Runtime>,
     paths: AppPaths,
     secrets: SecretStore,
@@ -100,9 +103,12 @@ impl EngineBackend {
             paths.clone(),
             secrets.clone(),
         ));
-        opened_here().push(engine.clone());
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        opened_here().push((id, engine.clone()));
         Self {
             engine,
+            id,
             runtime,
             paths,
             secrets,
@@ -174,7 +180,7 @@ impl EngineBackend {
 
 /// Where the engine's notices for the person go in the app, which has no
 /// standard error: its log, at the level they are said at.
-pub struct ToTheLog;
+struct ToTheLog;
 
 impl host::Notices for ToTheLog {
     fn info(&self, line: &str) {
@@ -193,13 +199,18 @@ impl host::Notices for ToTheLog {
 /// this process's own), so a walk is priced as it will be sent
 /// (`a_client_would_use_a_page`), and somebody waits. **Before there is a
 /// window**, on the calling thread. A layout that does not move is said in
-/// the log and left as it is, and the app starts all the same.
+/// the log and left as it is, and the app starts all the same; an engine
+/// that does not open is said in the log too, since the app has no
+/// standard error to say it on.
 pub fn open(
     runtime: &Runtime,
     paths: AppPaths,
     secrets: SecretStore,
     helper: Option<Helper>,
 ) -> anyhow::Result<snob_engine::Engine> {
+    // One root for both tries: the process adopts the first open's, and
+    // closing the engine must cancel that one.
+    let stop = CancelToken::default();
     let config = |layout| EngineConfig {
         helper: helper.clone(),
         // Without a helper the engine sends from a browser of this
@@ -209,16 +220,24 @@ pub fn open(
         attended: true,
         limits: OpenConfig::default(),
         notices: Arc::new(ToTheLog),
-        stop: CancelToken::default(),
+        stop: stop.clone(),
         ..EngineConfig::new(paths.clone(), secrets.clone())
     };
     let opened = match runtime.block_on(snob_engine::Engine::open(config(Layout::Settle))) {
-        Ok(opened) => opened,
+        Ok(opened) => Ok(opened),
         Err(e) if snob_engine::runtime::layout::pending(&paths) => {
             log::failed(&e.context("the old layout was not moved"));
-            runtime.block_on(snob_engine::Engine::open(config(Layout::LeaveAsIs)))?
+            runtime.block_on(snob_engine::Engine::open(config(Layout::LeaveAsIs)))
         }
-        Err(e) => return Err(e),
+        Err(e) => Err(e),
+    };
+    let opened = match opened {
+        Ok(opened) => opened,
+        Err(e) => {
+            let e = e.context("the engine did not open");
+            log::failed(&e);
+            return Err(e);
+        }
     };
     if let Some(settled) = &opened.settled {
         say_settled(settled);
@@ -245,8 +264,8 @@ fn say_settled(settled: &Settled) {
 
 /// The engines this process's backends act on: the app's one, or one per
 /// sandbox in a test.
-fn opened_here() -> MutexGuard<'static, Vec<snob_engine::Engine>> {
-    static OPENED: Mutex<Vec<snob_engine::Engine>> = Mutex::new(Vec::new());
+fn opened_here() -> MutexGuard<'static, Vec<(u64, snob_engine::Engine)>> {
+    static OPENED: Mutex<Vec<(u64, snob_engine::Engine)>> = Mutex::new(Vec::new());
     OPENED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -255,19 +274,13 @@ fn engine_of(paths: &AppPaths) -> Option<snob_engine::Engine> {
     opened_here()
         .iter()
         .rev()
-        .find(|engine| engine.paths().data_dir() == paths.data_dir())
-        .cloned()
+        .find(|(_, engine)| engine.paths().data_dir() == paths.data_dir())
+        .map(|(_, engine)| engine.clone())
 }
 
 impl Drop for EngineBackend {
     fn drop(&mut self) {
-        let mut opened = opened_here();
-        if let Some(at) = opened
-            .iter()
-            .rposition(|engine| engine.paths().data_dir() == self.paths.data_dir())
-        {
-            opened.remove(at);
-        }
+        opened_here().retain(|(id, _)| *id != self.id);
     }
 }
 
