@@ -160,7 +160,7 @@ async fn a_tray_is_kept_with_the_same_requests_as_without() {
     };
 
     let without = sent_by(&session, async {
-        profile::fetch(app.client(), "someone", me, reads, Some(someone))
+        profile::fetch(&app, "someone", me, reads, Some(someone))
             .await
             .unwrap();
     })

@@ -22,10 +22,10 @@
 
 use anyhow::Result;
 use snob_core::model::post::{Liker, Likers};
-use snob_ig::client::IgClient;
 use snob_ig::model::post::LikersPage;
 
 use super::Post;
+use crate::runtime::app::App;
 use crate::runtime::exit::{ExitCode, ExitError};
 use crate::runtime::shortcode::Shortcode;
 use crate::store::paths::AccountPaths;
@@ -103,8 +103,8 @@ pub fn refuse_short_day(left: u64) -> Result<()> {
 
 /// The accounts that liked `post`, as far as Instagram shows them: one read,
 /// from the post's page.
-pub async fn likers(client: &IgClient, post: &Post) -> Result<Likers> {
-    let page = client.media_likers(post.pk, &post.page()).await?;
+pub async fn likers(app: &App, post: &Post) -> Result<Likers> {
+    let page = app.client().media_likers(post.pk, &post.page()).await?;
     Ok(likers_of(post, &page))
 }
 

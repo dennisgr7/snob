@@ -6,9 +6,9 @@
 //! (`Videos`). `profile` and every view share it.
 
 use anyhow::Result;
-use snob_ig::client::IgClient;
 use snob_ig::error::IgError;
 
+use crate::runtime::app::App;
 use crate::runtime::exit::{ExitCode, ExitError};
 
 #[cfg(test)]
@@ -26,7 +26,7 @@ pub use save::{
     Best, Bounds, MAX_BEST_BYTES, Named, Saved, Told, Videos, bytes_of, default_name,
     download_many, download_named, extension_of, keep_story, save_file, save_file_to, save_picture,
     save_story, save_story_to, save_telling, save_told, stable_stem, stopped_the_run, story_files,
-    told_files, was_canceled, without_dir, without_dir_error,
+    stream_file, told_files, was_canceled, without_dir, without_dir_error,
 };
 pub(crate) use save::{
     Listed, already_saved, best_weight, ends_the_run, join_best, joinable, keep_listed,
@@ -59,7 +59,7 @@ pub(crate) const MOST_SMALL_PICTURES: usize = 4 * 1024 * 1024;
 /// **In the JSON, never on standard output as bytes**, and never an address:
 /// what is handed on is the picture, which names nobody and expires nowhere.
 pub async fn small_pictures(
-    client: &IgClient,
+    app: &App,
     wanted: Vec<(usize, Option<String>)>,
 ) -> Result<Vec<serde_json::Value>> {
     let mut pictures = Vec::with_capacity(wanted.len());
@@ -74,7 +74,11 @@ pub async fn small_pictures(
             pictures.push(missing("past what one answer carries"));
             continue;
         }
-        match client.download_capped(&address, MAX_SMALL_PICTURE).await {
+        match app
+            .client()
+            .download_capped(&address, MAX_SMALL_PICTURE)
+            .await
+        {
             Ok(bytes) => {
                 let entry = picture_entry(of, &bytes);
                 if entry.get("bytes").is_some() {
@@ -261,7 +265,8 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let client = IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
+        let client =
+            snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
 
         // No address, so nothing could be sent whatever the order of the
         // steps; what is under test is what is looked at and made first.
@@ -301,7 +306,17 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let client = IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
+        let client =
+            snob_ig::client::IgClient::new(session.clone(), snob_ig::pace::Pacer::unlimited())
+                .unwrap();
+        let app = App::for_test_in_memory(
+            snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap(),
+            crate::runtime::app::Viewer {
+                pk: snob_core::Pk::new(42),
+                username: None,
+            },
+        )
+        .unwrap();
         // No host of the CDN's, so nothing is sent whatever is tried.
         let silent = Best {
             video: track("https://cdn.invalid/v", None),
@@ -313,7 +328,7 @@ mod tests {
             ..file(Some(silent.clone()), false)
         };
 
-        let saved = save_file_saying(&client, &named, &dir).await;
+        let saved = save_file_saying(&app, &named, &dir).await;
         let error = saved.err().expect("a stem with a separator was used");
         assert!(
             error.to_string().contains("cannot be used as a file name"),
@@ -347,7 +362,14 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let client = IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
+        let app = App::for_test_in_memory(
+            snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap(),
+            crate::runtime::app::Viewer {
+                pk: snob_core::Pk::new(42),
+                username: None,
+            },
+        )
+        .unwrap();
         let photo = Story {
             pk: "1".into(),
             kind: Kind::Photo,
@@ -359,7 +381,7 @@ mod tests {
             best: None,
         };
         let compat = Videos::Compat { say_how: false };
-        let (path, said) = keep_story(&client, "a", &[photo], 0, Some(&seen), &compat, &dir)
+        let (path, said) = keep_story(&app, "a", &[photo], 0, Some(&seen), &compat, &dir)
             .await
             .unwrap();
         assert_eq!(path, dir.join("a-1.jpg"));
@@ -379,7 +401,7 @@ mod tests {
         let ffmpeg =
             std::sync::Arc::new(Ffmpeg::find(Some(&std::env::current_exe().unwrap())).unwrap());
         let kept = keep_story(
-            &client,
+            &app,
             "b",
             &[video],
             0,
@@ -407,7 +429,14 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let client = IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
+        let app = App::for_test_in_memory(
+            snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap(),
+            crate::runtime::app::Viewer {
+                pk: snob_core::Pk::new(42),
+                username: None,
+            },
+        )
+        .unwrap();
         // No address, so nothing can be sent: each file fails before a byte.
         let items = [photo_like("1"), photo_like("2")];
         let compat = Videos::Compat { say_how: false };
@@ -416,7 +445,7 @@ mod tests {
         };
 
         let files = told_files("someone", "story", &items, &[1, 2], &compat);
-        let failed = save_told(&client, about(), files, tmp.path(), Bounds::default())
+        let failed = save_told(&app, about(), files, tmp.path(), Bounds::default())
             .await
             .unwrap();
         assert_eq!(failed.report.failed.len(), 2);
@@ -430,7 +459,7 @@ mod tests {
         assert_eq!(json["failed"][1]["item"], 2);
 
         let files = told_files("someone", "story", &items, &[1, 2], &compat);
-        let (told, failures) = save_telling(&client, files, tmp.path(), Bounds::default())
+        let (told, failures) = save_telling(&app, files, tmp.path(), Bounds::default())
             .await
             .unwrap();
         assert_eq!(failures, 2);
@@ -443,7 +472,7 @@ mod tests {
             within: None,
         };
         let files = told_files("someone", "story", &items, &[1, 2], &compat);
-        let left = save_told(&client, about(), files, tmp.path(), none_fetched)
+        let left = save_told(&app, about(), files, tmp.path(), none_fetched)
             .await
             .unwrap();
         assert_eq!(left.outcome(), snob_core::watch::RunOutcome::Ok);

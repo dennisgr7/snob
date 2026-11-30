@@ -619,21 +619,19 @@ pub async fn ask_consent_with(
 /// Pays a rest the account's sitting owes before the next page of `of`, and
 /// says so ([`crate::runtime::host::info`]): a page read with no bar of its own would
 /// otherwise stand still for minutes. `true` when the wait was stopped.
-pub(crate) async fn rest_before_a_page(
-    client: &snob_ig::client::IgClient,
-    of: &str,
-) -> Result<bool> {
-    rest_before_a_page_telling(client, of, |_| {}).await
+pub(crate) async fn rest_before_a_page(app: &App, of: &str) -> Result<bool> {
+    rest_before_a_page_telling(app, of, |_| {}).await
 }
 
 /// [`rest_before_a_page`], telling `tell` how long the rest is before it
 /// begins, as a view that shows the wait must know.
 pub(crate) async fn rest_before_a_page_telling(
-    client: &snob_ig::client::IgClient,
+    app: &App,
     of: &str,
     tell: impl FnOnce(std::time::Duration),
 ) -> Result<bool> {
-    Ok(client
+    Ok(app
+        .client()
         .rest_before_a_page(&snob_ig::pace::Pace::default(), |left| {
             tell(left);
             crate::runtime::host::info(&format!(

@@ -35,6 +35,7 @@ use crate::actions::lists::target::clean;
 use crate::actions::media::{MAX_LARGE_PICTURE, MAX_SMALL_PICTURE, picture_type};
 use crate::actions::posts::{Grid, Post, PostKind};
 use crate::actions::profile::Visibility;
+use crate::runtime::app::App;
 
 /// What `viewer` was last shown of account `pk`, at once: none when nothing is
 /// kept. For the viewer's own account, what its card says fills what the
@@ -276,8 +277,8 @@ impl Keeper {
 
     /// The small picture of `pk` at `address`, downloaded for a view that
     /// shows it ([`Self::picture`]): the file kept, when there is one.
-    pub async fn fetch_picture(&self, client: &IgClient, pk: Pk, address: &str) -> Option<PathBuf> {
-        let bytes = downloaded(client, address, MAX_SMALL_PICTURE).await?;
+    pub async fn fetch_picture(&self, app: &App, pk: Pk, address: &str) -> Option<PathBuf> {
+        let bytes = downloaded(app.client(), address, MAX_SMALL_PICTURE).await?;
         self.picture(pk, &bytes);
         cache::picture(&self.account, pk)
     }
@@ -287,7 +288,7 @@ impl Keeper {
     /// is one.
     pub async fn fetch_drawing(
         &self,
-        client: &IgClient,
+        app: &App,
         drawing: Drawing,
         key: &str,
         address: &str,
@@ -296,24 +297,18 @@ impl Keeper {
             Drawing::Largest => MAX_LARGE_PICTURE,
             Drawing::Cover | Drawing::Thumb => MAX_SMALL_PICTURE,
         };
-        let bytes = downloaded(client, address, cap).await?;
+        let bytes = downloaded(app.client(), address, cap).await?;
         self.drawing(drawing, key, &bytes)
     }
 
     /// The thumbnail of the post `code` at `address`: **the one kept, with
     /// nothing downloaded, when there is one**, since a post's picture never
     /// changes; else downloaded and kept as [`Self::fetch_drawing`] does.
-    pub async fn fetch_thumb(
-        &self,
-        client: &IgClient,
-        code: &str,
-        address: &str,
-    ) -> Option<PathBuf> {
+    pub async fn fetch_thumb(&self, app: &App, code: &str, address: &str) -> Option<PathBuf> {
         if let Some(kept) = cache::drawing(&self.account, Drawing::Thumb, code) {
             return Some(kept);
         }
-        self.fetch_drawing(client, Drawing::Thumb, code, address)
-            .await
+        self.fetch_drawing(app, Drawing::Thumb, code, address).await
     }
 
     /// Keeps the drawing named `key` **a view already downloaded**: what is
@@ -365,6 +360,24 @@ async fn downloaded(client: &IgClient, address: &str, cap: usize) -> Option<Vec<
     }
 }
 
+/// Preview picture download for terminal galleries, capped at the CDN client's
+/// default asset limit and never logging the URL on error.
+pub(crate) async fn download_preview(
+    client: std::sync::Arc<IgClient>,
+    address: String,
+) -> Option<Vec<u8>> {
+    if address.is_empty() {
+        return None;
+    }
+    match client.download(&address).await {
+        Ok(bytes) => Some(bytes),
+        Err(_) => {
+            tracing::debug!("a preview picture could not be fetched");
+            None
+        }
+    }
+}
+
 /// Fetches cached profile pictures for up to `max_pictures` `(pk, url)` pairs
 /// in chunks of 3, sending `(pk, path, freshly_fetched)` on `came` until all
 /// complete, `stop` is canceled, or the receiver drops.
@@ -409,10 +422,10 @@ pub async fn fetch_avatars_batch(
             return;
         }
         let one = |at: usize| {
-            let (keeper, client) = (&keeper, app.client());
+            let (keeper, app) = (&keeper, &app);
             async move {
                 let (pk, address) = some.get(at)?;
-                let kept = keeper.fetch_picture(client, *pk, address).await?;
+                let kept = keeper.fetch_picture(app, *pk, address).await?;
                 Some((*pk, kept))
             }
         };

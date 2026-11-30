@@ -12,9 +12,8 @@ use ratatui::widgets::{Cell, Row, TableState};
 use snob_core::model::printable;
 use snob_engine::actions::highlights::{self, Highlight, Tray};
 use snob_engine::actions::media::{Saved, Story, Videos, save_story};
-use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::ig::IgClient;
 use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::sentences;
@@ -59,14 +58,14 @@ impl Folder {
 /// Drives the two lists until the user leaves them, or picks another account to
 /// see them as.
 pub async fn browse(
-    client: &IgClient,
+    app: &App,
     tray: &Tray,
     start: Option<usize>,
-    viewer: &Viewer,
     paths: &AppPaths,
     secrets: &SecretStore,
     mut note: String,
 ) -> Result<Browsed> {
+    let viewer = app.viewer();
     let scratch = Scratch::open(paths)?;
 
     let mut tui =
@@ -88,7 +87,7 @@ pub async fn browse(
     // that cannot be opened leaves the user at the tray with the reason in
     // the note line rather than exiting an interface that just appeared.
     if let Some(index) = start {
-        match walk_in(client, tray, index, &mut folders).await {
+        match walk_in(app, tray, index, &mut folders).await {
             Ok(true) => level = Level::Inside(index),
             Ok(false) => note = empty_note(index),
             Err(e) => note = format!("Could not open it: {e}"),
@@ -158,7 +157,7 @@ pub async fn browse(
             };
             gallery.want(wanted.filter(|_| pictures));
             let read = gallery
-                .read(|address| Box::pin(async move { client.download(&address).await.ok() }))
+                .read(|address| Box::pin(app.download_preview(&address)))
                 .await
                 .map_err(input::unreadable)?;
             let Some(action) = bound_from(level, read) else {
@@ -198,8 +197,8 @@ pub async fn browse(
                         let (result, stopped) = busy
                             .run(
                                 &mut tui,
-                                client.pacer().cancel_token(),
-                                walk_in(client, tray, selected, &mut folders),
+                                app.cancel(),
+                                walk_in(app, tray, selected, &mut folders),
                             )
                             .await;
                         match result {
@@ -235,9 +234,9 @@ pub async fn browse(
                         let (result, stopped) = busy
                             .run(
                                 &mut tui,
-                                client.pacer().cancel_token(),
+                                app.cancel(),
                                 crate::ui::stories::open(
-                                    client,
+                                    app,
                                     &stem_of(tray, index),
                                     items,
                                     selected,
@@ -255,9 +254,9 @@ pub async fn browse(
                 Action::Download => match level {
                     Level::Tray => {
                         let (folder_note, stopped) = watching_cancel_keys(
-                            client.pacer().cancel_token(),
+                            app.cancel(),
                             keep_folder(
-                                client,
+                                app,
                                 &mut tui,
                                 tray,
                                 selected,
@@ -296,9 +295,9 @@ pub async fn browse(
                         let (result, stopped) = busy
                             .run(
                                 &mut tui,
-                                client.pacer().cancel_token(),
+                                app.cancel(),
                                 crate::ui::stories::keep(
-                                    client,
+                                    app,
                                     &stem_of(tray, index),
                                     items,
                                     selected,
@@ -432,9 +431,9 @@ pub async fn browse(
                             let (file, stopped) = busy
                                 .run(
                                     &mut tui,
-                                    client.pacer().cancel_token(),
+                                    app.cancel(),
                                     crate::ui::stories::fetched(
-                                        client,
+                                        app,
                                         &stem_of(tray, index),
                                         items,
                                         selected,
@@ -528,13 +527,13 @@ pub(crate) fn stem_of(tray: &Tray, index: usize) -> String {
 
 /// Fetches an entry's items on first opening; the session keeps them after.
 pub(crate) async fn walk_in(
-    client: &IgClient,
+    app: &App,
     tray: &Tray,
     index: usize,
     folders: &mut [Folder],
 ) -> Result<bool> {
     if folders[index].items.is_none() {
-        let items = highlights::items(client, tray, &tray.entries[index]).await?;
+        let items = highlights::items(app, tray, &tray.entries[index]).await?;
         folders[index].opened = vec![None; items.len()];
         folders[index].selected = 0;
         folders[index].items = Some(items);
@@ -547,7 +546,7 @@ pub(crate) async fn walk_in(
 
 /// D on a folder: everything in it, into the working directory, one at a time.
 pub(crate) async fn keep_folder(
-    client: &IgClient,
+    app: &App,
     tui: &mut Tui,
     tray: &Tray,
     index: usize,
@@ -555,7 +554,7 @@ pub(crate) async fn keep_folder(
     viewer: &Viewer,
     receipts: &mut Vec<String>,
 ) -> String {
-    match walk_in(client, tray, index, folders).await {
+    match walk_in(app, tray, index, folders).await {
         Ok(true) => {}
         Ok(false) => return empty_note(index),
         Err(e) => return format!("Could not fetch it: {e}"),
@@ -570,14 +569,14 @@ pub(crate) async fn keep_folder(
         // The watcher wrapping this call cancels the pacer token on q and
         // Ctrl+C; read here, it turns "every remaining item fails fast" into
         // an honest early stop that keeps what already landed.
-        if client.pacer().cancel_token().is_canceled() {
+        if app.cancel().is_canceled() {
             stopped = true;
             break;
         }
         draw_saving(tui, &tray.username, viewer, index, number, total);
         let videos = Videos::Compat { say_how: false };
         match save_story(
-            client,
+            app,
             &stem,
             items,
             number,

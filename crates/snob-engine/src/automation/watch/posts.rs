@@ -326,7 +326,7 @@ async fn read(
         // Zero is an answer the profile already gave.
         (Vec::new(), posts::GridRead::default(), true)
     } else {
-        let (grid, how) = posts::read_pages(app.client(), &username, pages, 0, &until).await?;
+        let (grid, how) = posts::read_pages(app, &username, pages, 0, &until).await?;
         // A read cut short by Ctrl+C reached nowhere in particular, and the
         // floor must not move past what it did not read.
         if app.cancel().is_canceled() {
@@ -471,7 +471,7 @@ pub async fn save_new(app: &App, tick: &mut super::TickReport, watched: &Watched
         };
         let files = videos.prepare(posts::files_of(&[&post]));
         let item_count = files.len();
-        match posts::save_telling(app.client(), &post, files, &dir, bounds).await {
+        match posts::save_telling(app, &post, files, &dir, bounds).await {
             Ok((document, failed)) => {
                 fetched = fetched.saturating_add(document["bytes"].as_u64().unwrap_or(0));
                 let left = document["left"].as_array().map_or(0, Vec::len);

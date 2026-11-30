@@ -58,7 +58,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
     let typed = common::target_or_own(&app, args.target.as_deref()).await?;
 
     let known = target::known_pk_of(&app, args.target.as_deref(), &typed)?;
-    let stories = stories::named(app.client(), &typed, known).await?;
+    let stories = stories::named(&app, &typed, known).await?;
 
     if app.cancel().is_canceled() {
         return Ok(ExitCode::Interrupted);
@@ -82,7 +82,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
             bounds: args.tell.bounds(),
             videos: &videos,
         }
-        .run(app.client(), |number| no_such_story(&stories, number))
+        .run(&app, |number| no_such_story(&stories, number))
         .await;
     }
 
@@ -96,7 +96,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
 
     if let Some(selection) = args.action.selection() {
         return crate::output::media::download_selected(
-            app.client_shared(),
+            &app,
             printable(&stories.username),
             &stories.items,
             selection,
@@ -137,8 +137,7 @@ async fn browse(
     common::switching(
         (app, stories),
         async |(app, stories): &mut (Box<App>, Stories), note: String| {
-            crate::ui::stories::browse(app.client(), stories, app.viewer(), paths, store, note)
-                .await
+            crate::ui::stories::browse(app, stories, paths, store, note).await
         },
         async |(app, stories): &(Box<App>, Stories), to: Viewer| {
             let name = stories.username.clone();
@@ -150,7 +149,7 @@ async fn browse(
                 false,
                 async |app: &mut App| {
                     let known = target::known_pk(app, &name)?;
-                    let stories = stories::named(app.client(), &name, known).await?;
+                    let stories = stories::named(app, &name, known).await?;
                     if stories.items.is_empty() {
                         anyhow::bail!("@{} has no stories up for it", printable(&stories.username));
                     }

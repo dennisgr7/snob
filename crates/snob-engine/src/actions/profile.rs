@@ -19,7 +19,6 @@ use serde::Serialize;
 use snob_core::doc::{self, Document};
 use snob_core::model::{User, printable};
 use snob_core::{Epoch, Pk};
-use snob_ig::client::IgClient;
 use snob_ig::model::{Via, WebProfileInfo};
 use snob_ig::pace::Pace;
 
@@ -235,7 +234,7 @@ impl Reads {
 /// profile answered in the account's cache (`App::profile_named`).
 pub async fn read(app: &App, typed: &str, reads: Reads, known: Option<Pk>) -> Result<Profile> {
     let info = app.profile_named(target::clean(typed), known).await?;
-    let profile = of(app.client(), info, app.viewer().pk, reads).await?;
+    let profile = of(app, info, app.viewer().pk, reads).await?;
     // The tray this read asked for, or knew it had none of: kept for a view
     // to show at once next time (`cache`).
     if let Some(keeper) = app.cache() {
@@ -244,21 +243,24 @@ pub async fn read(app: &App, typed: &str, reads: Reads, known: Option<Pk>) -> Re
     Ok(profile)
 }
 
-/// [`read`] on a client alone, which keeps nothing: for a test against a
-/// mock server.
+/// [`read`] without writing the account's cache: for a test against a mock
+/// server.
 pub async fn fetch(
-    client: &IgClient,
+    app: &App,
     typed: &str,
     viewer: Pk,
     reads: Reads,
     known: Option<Pk>,
 ) -> Result<Profile> {
-    let info = client.profile_named(target::clean(typed), known).await?;
-    of(client, info, viewer, reads).await
+    let info = app
+        .client()
+        .profile_named(target::clean(typed), known)
+        .await?;
+    of(app, info, viewer, reads).await
 }
 
 /// The rest of the page, once the profile is read.
-async fn of(client: &IgClient, info: WebProfileInfo, viewer: Pk, reads: Reads) -> Result<Profile> {
+async fn of(app: &App, info: WebProfileInfo, viewer: Pk, reads: Reads) -> Result<Profile> {
     let own = info.id == viewer;
     let is_private = info.is_private.unwrap_or(false);
     let you_follow = info.followed_by_viewer.unwrap_or(false);
@@ -285,14 +287,7 @@ async fn of(client: &IgClient, info: WebProfileInfo, viewer: Pk, reads: Reads) -
     } else {
         Some(match reads.mutual {
             MutualPolicy::WalkNow => {
-                mutuals(
-                    client,
-                    info.id,
-                    &info.username,
-                    mutual_count,
-                    mutual_preview,
-                )
-                .await?
+                mutuals(app, info.id, &info.username, mutual_count, mutual_preview).await?
             }
             // Nothing spent and nothing claimed: an empty, incomplete list is
             // "not walked yet", which is exactly what it is.
@@ -306,7 +301,7 @@ async fn of(client: &IgClient, info: WebProfileInfo, viewer: Pk, reads: Reads) -
     };
 
     let highlights = if visible {
-        Visibility::Shown(highlights::entries(client, &info).await?)
+        Visibility::Shown(highlights::entries(app, &info).await?)
     } else {
         Visibility::Hidden
     };
@@ -320,7 +315,7 @@ async fn of(client: &IgClient, info: WebProfileInfo, viewer: Pk, reads: Reads) -
         Some(Visibility::Shown(Vec::new()))
     } else if visible {
         Some(Visibility::Shown(
-            stories::of(client, info.id, &info.username).await?,
+            stories::of(app, info.id, &info.username).await?,
         ))
     } else {
         Some(Visibility::Hidden)
@@ -357,7 +352,7 @@ async fn of(client: &IgClient, info: WebProfileInfo, viewer: Pk, reads: Reads) -
 
 /// The accounts you follow that follow this one, walked a page at a time.
 pub async fn mutuals(
-    client: &IgClient,
+    app: &App,
     pk: Pk,
     username: &str,
     count: u64,
@@ -372,9 +367,10 @@ pub async fn mutuals(
         });
     }
 
+    let client = app.client();
     // **A rest a sitting owes is paid first**, before the list is opened,
     // as a list walk pays it: these pages are part of the account's sitting.
-    if crate::actions::lists::rest_before_a_page(client, "the list").await? {
+    if crate::actions::lists::rest_before_a_page(app, "the list").await? {
         return Err(snob_ig::error::IgError::Canceled.into());
     }
     // **Opened as a person opens it**: a look at the profile first, as long
@@ -393,7 +389,7 @@ pub async fn mutuals(
         // **A step between pages, as a person scrolling the list makes**, the
         // same one a list walk takes.
         if page_number > 0
-            && (crate::actions::lists::rest_before_a_page(client, "the list").await?
+            && (crate::actions::lists::rest_before_a_page(app, "the list").await?
                 || client.step_between(&Pace::default()).await)
         {
             return Err(snob_ig::error::IgError::Canceled.into());
@@ -530,19 +526,22 @@ pub(crate) fn sanitize(info: &WebProfileInfo) -> Sanitized {
 
 /// The picture of the account named `typed`, at the best size the web
 /// serves: the profile, then the picture.
-pub async fn picture_named(client: &IgClient, typed: &str, known: Option<Pk>) -> Result<Picture> {
-    let profile = client.profile_named(target::clean(typed), known).await?;
-    picture_of(client, profile).await
+pub async fn picture_named(app: &App, typed: &str, known: Option<Pk>) -> Result<Picture> {
+    let profile = app
+        .client()
+        .profile_named(target::clean(typed), known)
+        .await?;
+    picture_of(app, profile).await
 }
 
 /// The picture of an already-read `profile`, at the best size the web serves.
-pub(crate) async fn picture_of(client: &IgClient, profile: WebProfileInfo) -> Result<Picture> {
+pub(crate) async fn picture_of(app: &App, profile: WebProfileInfo) -> Result<Picture> {
     if profile.anonymous_picture == Some(true) {
         return Err(no_picture(&profile.username));
     }
     let full_size = full_size_of(&profile);
     picture(
-        client,
+        app,
         profile.id,
         &profile.username,
         profile.profile_pic_url_hd.or(profile.profile_pic_url),
@@ -570,12 +569,13 @@ pub fn no_picture(username: &str) -> anyhow::Error {
 /// The half after the name is resolved: the choice of address and the
 /// picture itself.
 pub async fn picture(
-    client: &IgClient,
+    app: &App,
     pk: Pk,
     username: &str,
     fallback: Option<String>,
     full_size: Option<String>,
 ) -> Result<Picture> {
+    let client = app.client();
     if let Some(url) = full_size {
         let bytes = client.download(&url).await?;
         return Ok(Picture {

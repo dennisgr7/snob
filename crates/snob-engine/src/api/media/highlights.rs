@@ -44,7 +44,7 @@ impl UseCase for Highlights {
             let app = cx.account()?;
             let whose = Whose::of(&app, request.target.as_deref()).await?;
             let listed = highlights::read(
-                app.client(),
+                &app,
                 &whose.typed,
                 app.viewer().pk,
                 whose.known,
@@ -56,7 +56,7 @@ impl UseCase for Highlights {
             if !request.pictures {
                 return Ok(listed);
             }
-            Ok(highlights::pictured(app.client(), listed).await?)
+            Ok(highlights::pictured(&app, listed).await?)
         })
     }
 }

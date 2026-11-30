@@ -318,11 +318,7 @@ async fn run(
                     );
                 })?;
                 let (read, stopped) = busy
-                    .run(
-                        tui,
-                        app.client().pacer().cancel_token(),
-                        read_profile(app, &person),
-                    )
+                    .run(tui, app.cancel(), read_profile(app, &person))
                     .await;
                 if let Some(code) = stopped.leave() {
                     return Ok((code, None));

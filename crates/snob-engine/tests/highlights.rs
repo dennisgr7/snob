@@ -11,6 +11,7 @@ use snob_core::Pk;
 use snob_core::budget::UnlimitedRateBudget;
 use snob_core::session::{Session, SessionOrigin};
 use snob_engine::actions::highlights::{self, Fetched};
+use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::ig::IgClient;
 use snob_engine::runtime::pace::Pacer;
 use wiremock::matchers::{method, path, query_param};
@@ -22,12 +23,20 @@ const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
 /// The account the client is signed in as: the id inside its `sessionid`.
 const VIEWER: Pk = Pk::new(42);
 
-/// A client of the mock server, signed in as [`VIEWER`].
-fn client(server: &MockServer) -> IgClient {
+/// An app pointed at the mock server, signed in as [`VIEWER`].
+fn app(server: &MockServer) -> App {
     let session = Session::from_sessionid("42%3AAbCdEfGh%3A20", UA, SessionOrigin::Paste).unwrap();
-    IgClient::new(session, Pacer::new(Arc::new(UnlimitedRateBudget)))
+    let client = IgClient::new(session, Pacer::new(Arc::new(UnlimitedRateBudget)))
         .unwrap()
-        .with_base_url(server.uri().parse().unwrap())
+        .with_base_url(server.uri().parse().unwrap());
+    App::for_test_in_memory(
+        client,
+        Viewer {
+            pk: VIEWER,
+            username: None,
+        },
+    )
+    .unwrap()
 }
 
 /// The fields the tray's read takes from the profile, and nothing else.
@@ -60,7 +69,7 @@ async fn a_private_account_you_do_not_follow_is_not_asked_for_its_tray() {
     let server = MockServer::start().await;
     mount_profile(&server, profile_body(7, true, false)).await;
 
-    let fetched = highlights::tray(&client(&server), "someone", VIEWER, None)
+    let fetched = highlights::tray(&app(&server), "someone", VIEWER, None)
         .await
         .unwrap();
 
@@ -94,7 +103,7 @@ async fn a_followed_private_account_serves_its_tray() {
         .mount(&server)
         .await;
 
-    let fetched = highlights::tray(&client(&server), "someone", VIEWER, None)
+    let fetched = highlights::tray(&app(&server), "someone", VIEWER, None)
         .await
         .unwrap();
 
@@ -141,14 +150,14 @@ async fn the_items_are_asked_for_under_the_prefixed_id() {
         .mount(&server)
         .await;
 
-    let client = client(&server);
-    let Fetched::Tray(tray) = highlights::tray(&client, "someone", VIEWER, None)
+    let app = app(&server);
+    let Fetched::Tray(tray) = highlights::tray(&app, "someone", VIEWER, None)
         .await
         .unwrap()
     else {
         panic!("visible");
     };
-    let items = highlights::items(&client, &tray, &tray.entries[0])
+    let items = highlights::items(&app, &tray, &tray.entries[0])
         .await
         .unwrap();
 
@@ -185,14 +194,14 @@ async fn a_deleted_highlight_answers_empty_rather_than_failing() {
         .mount(&server)
         .await;
 
-    let client = client(&server);
-    let Fetched::Tray(tray) = highlights::tray(&client, "someone", VIEWER, None)
+    let app = app(&server);
+    let Fetched::Tray(tray) = highlights::tray(&app, "someone", VIEWER, None)
         .await
         .unwrap()
     else {
         panic!("visible");
     };
-    let items = highlights::items(&client, &tray, &tray.entries[0])
+    let items = highlights::items(&app, &tray, &tray.entries[0])
         .await
         .unwrap();
     assert!(items.is_empty());
@@ -211,7 +220,7 @@ async fn a_profile_with_no_highlights_is_not_asked_for_its_tray() {
     )
     .await;
 
-    let Fetched::Tray(tray) = highlights::tray(&client(&server), "someone", VIEWER, None)
+    let Fetched::Tray(tray) = highlights::tray(&app(&server), "someone", VIEWER, None)
         .await
         .unwrap()
     else {

@@ -92,7 +92,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
     let (fetched, read) = match args.tab.read() {
         None => {
             read_grid(
-                app.client(),
+                &app,
                 &typed,
                 app.viewer().pk,
                 known,
@@ -104,7 +104,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
         }
         Some(tab) => {
             read_tab(
-                app.client(),
+                &app,
                 &typed,
                 app.viewer().pk,
                 known,
@@ -137,14 +137,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
 
     if browses {
         let start = args.post.map(|number| number as usize - 1);
-        return crate::ui::posts::browse_grid(
-            app.client(),
-            grid.clone(),
-            start,
-            app.viewer(),
-            paths,
-        )
-        .await;
+        return crate::ui::posts::browse_grid(&app, grid.clone(), start, paths).await;
     }
 
     let destination = args.action.output.as_deref();
@@ -159,7 +152,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
             };
             let chosen: Vec<&Post> = chosen.iter().collect();
             let files = videos.prepare(files_of(&chosen));
-            crate::output::posts::download(app.client_shared(), files, destination).await
+            crate::output::posts::download(&app, files, destination).await
         }
         (None, None) => list_grid(grid, &listed, args.list.format, destination),
         (Some(number), selection) => {
@@ -225,7 +218,7 @@ async fn filled_for_a_tab(app: &App, grid: &Grid, chosen: Vec<Post>) -> Result<O
     if grid.tab.is_none() {
         return Ok(Some(chosen));
     }
-    posts::filled(app.client(), chosen).await
+    posts::filled(app, chosen).await
 }
 
 /// `-d` inside one post: the items by the numbers its listing printed.
@@ -239,7 +232,7 @@ pub(crate) async fn download_items(
     let numbers =
         crate::output::media::numbers_of(selection, post.items.len(), |n| no_such_item(post, n))?;
     let files = videos.prepare(numbers.iter().map(|n| post.file(n - 1)).collect());
-    crate::output::posts::download(app.client_shared(), files, destination).await
+    crate::output::posts::download(app, files, destination).await
 }
 
 /// What `-d` saves a video as, decided before anything is asked of Instagram,

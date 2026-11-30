@@ -18,9 +18,8 @@ use snob_engine::actions::media::{
     self, Kind, Stories, Story, Videos, bytes_of, default_name, extension_of, left_of, posted_of,
 };
 use snob_engine::platform::files;
-use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::ig::IgClient;
 use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::sentences;
@@ -37,13 +36,13 @@ use crate::ui::tui;
 /// Drives the list until the user leaves it, or picks another account to see it
 /// as.
 pub async fn browse(
-    client: &IgClient,
+    app: &App,
     stories: &Stories,
-    viewer: &Viewer,
     paths: &AppPaths,
     secrets: &SecretStore,
     mut note: String,
 ) -> Result<Browsed> {
+    let viewer = app.viewer();
     let scratch = Scratch::open(paths)?;
 
     let mut tui =
@@ -89,7 +88,7 @@ pub async fn browse(
                     .filter(|_| pictures && room_for_a_picture(&tui, STORY)),
             );
             let read = gallery
-                .read(|address| Box::pin(async move { client.download(&address).await.ok() }))
+                .read(|address| Box::pin(app.download_preview(&address)))
                 .await
                 .map_err(input::unreadable)?;
             let Some(action) = input::bound(read) else {
@@ -128,9 +127,9 @@ pub async fn browse(
                     let (result, stopped) = busy
                         .run(
                             &mut tui,
-                            client.pacer().cancel_token(),
+                            app.cancel(),
                             open(
-                                client,
+                                app,
                                 &stories.username,
                                 &stories.items,
                                 selected,
@@ -164,9 +163,9 @@ pub async fn browse(
                     let (result, stopped) = busy
                         .run(
                             &mut tui,
-                            client.pacer().cancel_token(),
+                            app.cancel(),
                             keep(
-                                client,
+                                app,
                                 &stories.username,
                                 &stories.items,
                                 selected,
@@ -254,9 +253,9 @@ pub async fn browse(
                     let (file, stopped) = busy
                         .run(
                             &mut tui,
-                            client.pacer().cancel_token(),
+                            app.cancel(),
                             fetched(
-                                client,
+                                app,
                                 &stories.username,
                                 &stories.items,
                                 selected,
@@ -575,14 +574,14 @@ fn item_row(
 /// Writes the story into the scratch directory and hands it to the system
 /// viewer.
 pub(crate) async fn open(
-    client: &IgClient,
+    app: &App,
     stem_base: &str,
     items: &[Story],
     index: usize,
     scratch: &Scratch,
     cache: &mut [Option<PathBuf>],
 ) -> Result<PathBuf> {
-    let path = fetched(client, stem_base, items, index, scratch, cache).await?;
+    let path = fetched(app, stem_base, items, index, scratch, cache).await?;
     opener::open(&path).context("the system viewer would not start")?;
     Ok(path)
 }
@@ -590,7 +589,7 @@ pub(crate) async fn open(
 /// The story as a file in the scratch directory: the one already there when
 /// this session fetched it before, or fetched now and kept for the next time.
 pub(crate) async fn fetched(
-    client: &IgClient,
+    app: &App,
     stem_base: &str,
     items: &[Story],
     index: usize,
@@ -605,7 +604,7 @@ pub(crate) async fn fetched(
         }
     }
 
-    let bytes = bytes_of(client, &items[index]).await?;
+    let bytes = bytes_of(app, &items[index]).await?;
     // Through the same gate as `keep` and `snob stories --download`, and for
     // the same reason: the name came off the server.
     let name = default_name(scratch.dir(), stem_base, index + 1, extension_of(&bytes))?;
@@ -622,7 +621,7 @@ pub(crate) async fn fetched(
 /// already fetched to look at reused when it is what would be saved
 /// (`media::keep_story`).
 pub(crate) async fn keep(
-    client: &IgClient,
+    app: &App,
     stem_base: &str,
     items: &[Story],
     index: usize,
@@ -631,7 +630,7 @@ pub(crate) async fn keep(
 ) -> Result<(PathBuf, Option<String>)> {
     let seen = cache.get(index).cloned().flatten();
     media::keep_story(
-        client,
+        app,
         stem_base,
         items,
         index,

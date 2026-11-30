@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use crate::store::paths::AccountPaths;
 pub use crate::store::viewer::Card;
 use snob_core::model::printable;
-use snob_ig::client::IgClient;
 use snob_ig::page_values::Face;
 
 use crate::actions::media::{MAX_SMALL_PICTURE, picture_type};
@@ -41,7 +40,7 @@ pub async fn read_after_login(app: &App, account: &AccountPaths, username: &str)
             picture: info.profile_pic_url.clone(),
         },
     );
-    picture(app.client(), account).await;
+    picture(app, account).await;
     if info.anonymous_picture == Some(true) {
         return;
     }
@@ -50,7 +49,7 @@ pub async fn read_after_login(app: &App, account: &AccountPaths, username: &str)
     let largest = crate::actions::profile::full_size_of(&info).or(info.profile_pic_url_hd.clone());
     if let (Some(keeper), Some(address)) = (app.cache(), largest) {
         keeper
-            .fetch_drawing(app.client(), Drawing::Largest, &pk.to_string(), &address)
+            .fetch_drawing(app, Drawing::Largest, &pk.to_string(), &address)
             .await;
     }
 }
@@ -79,7 +78,8 @@ pub fn keep(account: &AccountPaths, face: Face) {
 /// of its own**. Without a browser the card is left as it is, since there it
 /// would be one, and only the picture it names is fetched. Returns whether a
 /// new picture was kept.
-pub async fn look_again(client: &IgClient, account: &AccountPaths) -> bool {
+pub async fn look_again(app: &App, account: &AccountPaths) -> bool {
+    let client = app.client();
     if client.has_page() {
         match client.own_face().await {
             Ok(Some((_, face))) => keep(account, face),
@@ -88,7 +88,7 @@ pub async fn look_again(client: &IgClient, account: &AccountPaths) -> bool {
         }
     }
     let before = modified(&account.viewer_picture());
-    picture(client, account).await;
+    picture(app, account).await;
     modified(&account.viewer_picture()) != before
 }
 
@@ -98,7 +98,7 @@ fn modified(file: &std::path::Path) -> Option<std::time::SystemTime> {
 
 /// The account's small picture on disk, fetched first when the one kept is
 /// not the one its card last named. None when there is none to show.
-pub async fn picture(client: &IgClient, account: &AccountPaths) -> Option<PathBuf> {
+pub async fn picture(app: &App, account: &AccountPaths) -> Option<PathBuf> {
     let file = account.viewer_picture();
     let kept = || file.is_file().then(|| file.clone());
     let Some(mut card) = Card::load(account) else {
@@ -115,7 +115,11 @@ pub async fn picture(client: &IgClient, account: &AccountPaths) -> Option<PathBu
     {
         return Some(file);
     }
-    match client.download_capped(&address, MAX_SMALL_PICTURE).await {
+    match app
+        .client()
+        .download_capped(&address, MAX_SMALL_PICTURE)
+        .await
+    {
         Ok(bytes) if picture_type(&bytes).is_some() => {
             if let Err(e) = card.keep_picture(account, &address, &bytes) {
                 tracing::debug!(error = %e, "the account's picture could not be kept");
@@ -126,11 +130,6 @@ pub async fn picture(client: &IgClient, account: &AccountPaths) -> Option<PathBu
         Err(_) => tracing::debug!("the account's picture could not be fetched"),
     }
     kept()
-}
-
-/// Same as [`look_again`] using an already open [`App`].
-pub async fn look_again_app(app: &App, account: &AccountPaths) {
-    look_again(app.client(), account).await;
 }
 
 /// Whether two addresses name one picture: the same file on the CDN, whatever

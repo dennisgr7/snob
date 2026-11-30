@@ -1221,7 +1221,7 @@ async fn highlights_are_read_through_the_tray_and_highlights_queries() {
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
-    let Fetched::Tray(tray) = highlights::tray(app.client(), "someone", common::ME, None)
+    let Fetched::Tray(tray) = highlights::tray(&app, "someone", common::ME, None)
         .await
         .unwrap()
     else {
@@ -1241,7 +1241,7 @@ async fn highlights_are_read_through_the_tray_and_highlights_queries() {
     );
 
     let since = common::requests(&server).await;
-    let items = highlights::items(app.client(), &tray, &tray.entries[0])
+    let items = highlights::items(&app, &tray, &tray.entries[0])
         .await
         .unwrap();
     let urls: Vec<String> = items.iter().filter_map(|s| s.url.clone()).collect();
@@ -1266,7 +1266,7 @@ async fn highlights_are_read_through_the_tray_and_highlights_queries() {
     );
 
     // The second highlight: the window opens at it, and holds it.
-    let items = highlights::items(app.client(), &tray, &tray.entries[1])
+    let items = highlights::items(&app, &tray, &tray.entries[1])
         .await
         .unwrap();
     assert_eq!(items.len(), 1);
@@ -1307,7 +1307,7 @@ async fn a_highlight_deep_in_its_tray_is_found_in_the_window_that_opens_at_it() 
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
-    let Fetched::Tray(tray) = highlights::tray(app.client(), "someone", common::ME, None)
+    let Fetched::Tray(tray) = highlights::tray(&app, "someone", common::ME, None)
         .await
         .unwrap()
     else {
@@ -1315,7 +1315,7 @@ async fn a_highlight_deep_in_its_tray_is_found_in_the_window_that_opens_at_it() 
     };
     assert_eq!(tray.entries.len(), 6);
     for entry in [&tray.entries[0], &tray.entries[4]] {
-        let items = highlights::items(app.client(), &tray, entry).await.unwrap();
+        let items = highlights::items(&app, &tray, entry).await.unwrap();
         let pk = entry.id.trim_start_matches("highlight:17900000000000");
         assert_eq!(
             items
@@ -1408,7 +1408,7 @@ async fn stories_are_the_gallery_anywhere_in_the_tray_run() {
         )
     };
 
-    let stories = snob_engine::actions::stories::named(app.client(), "user0", None)
+    let stories = snob_engine::actions::stories::named(&app, "user0", None)
         .await
         .unwrap();
     assert_eq!(stories.username, "user0");
@@ -1417,7 +1417,7 @@ async fn stories_are_the_gallery_anywhere_in_the_tray_run() {
 
     // The 4th of the run: the fake's window holds the 2nd to the 6th.
     let since = common::requests(&server).await;
-    let stories = snob_engine::actions::stories::named(app.client(), "user3", None)
+    let stories = snob_engine::actions::stories::named(&app, "user3", None)
         .await
         .unwrap();
     assert_eq!(stories.username, "user3");
@@ -1429,7 +1429,7 @@ async fn stories_are_the_gallery_anywhere_in_the_tray_run() {
     );
 
     let since = common::requests(&server).await;
-    let stories = snob_engine::actions::stories::named(app.client(), "someone", None)
+    let stories = snob_engine::actions::stories::named(&app, "someone", None)
         .await
         .unwrap();
     assert_eq!(stories.items.len(), 2);
@@ -1474,7 +1474,7 @@ async fn a_video_story_read_through_the_gallery_is_saved_from_its_best_tracks() 
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
 
-    let stories = snob_engine::actions::stories::named(app.client(), "user0", None)
+    let stories = snob_engine::actions::stories::named(&app, "user0", None)
         .await
         .unwrap();
     let viewers = viewers_since(&server, 0).await;
@@ -1493,16 +1493,10 @@ async fn a_video_story_read_through_the_gallery_is_saved_from_its_best_tracks() 
         snob_engine::platform::ffmpeg::Ffmpeg::find(Some(&ffmpeg)).unwrap(),
     ));
     let since = common::requests(&server).await;
-    let saved = snob_engine::actions::media::save_story(
-        app.client(),
-        "user0",
-        &stories.items,
-        1,
-        &dir,
-        &videos,
-    )
-    .await
-    .unwrap();
+    let saved =
+        snob_engine::actions::media::save_story(&app, "user0", &stories.items, 1, &dir, &videos)
+            .await
+            .unwrap();
     let snob_engine::actions::media::Saved::Now(saved) = saved else {
         panic!("nothing was there before");
     };
@@ -1524,16 +1518,9 @@ async fn a_video_story_read_through_the_gallery_is_saved_from_its_best_tracks() 
     std::fs::create_dir(&plain).unwrap();
     let since = common::requests(&server).await;
     let compat = snob_engine::actions::media::Videos::Compat { say_how: false };
-    snob_engine::actions::media::save_story(
-        app.client(),
-        "user0",
-        &stories.items,
-        1,
-        &plain,
-        &compat,
-    )
-    .await
-    .unwrap();
+    snob_engine::actions::media::save_story(&app, "user0", &stories.items, 1, &plain, &compat)
+        .await
+        .unwrap();
     let fetched = sent_since(&server, since).await;
     assert_eq!(fetched.len(), 1, "{fetched:?}");
     assert!(!fetched[0].contains("-best-"), "{fetched:?}");
@@ -1562,7 +1549,7 @@ async fn a_seen_reel_is_left_out_of_the_gallery_and_read_on_its_own() {
     let flag =
         r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true"#;
 
-    let stories = snob_engine::actions::stories::named(app.client(), "user3", None)
+    let stories = snob_engine::actions::stories::named(&app, "user3", None)
         .await
         .unwrap();
     assert_eq!(stories.items.len(), 1);
@@ -1578,7 +1565,7 @@ async fn a_seen_reel_is_left_out_of_the_gallery_and_read_on_its_own() {
     );
 
     let since = common::requests(&server).await;
-    let stories = snob_engine::actions::stories::named(app.client(), "user0", None)
+    let stories = snob_engine::actions::stories::named(&app, "user0", None)
         .await
         .unwrap();
     assert_eq!(stories.items.len(), 1);
@@ -1605,7 +1592,7 @@ async fn a_profile_with_no_story_up_sends_no_gallery_query() {
     let app = app_on(&server, &world, tmp.path());
 
     let profile = fetch(
-        app.client(),
+        &app,
         "user1",
         common::ME,
         Reads::all(MutualPolicy::Defer),
@@ -1622,7 +1609,7 @@ async fn a_profile_with_no_story_up_sends_no_gallery_query() {
 
     let since = common::requests(&server).await;
     fetch(
-        app.client(),
+        &app,
         "someone",
         common::ME,
         Reads::all(MutualPolicy::Defer),
@@ -1646,7 +1633,7 @@ async fn pfp_downloads_the_full_size_the_profile_query_carries() {
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
 
-    snob_cli::commands::pfp::fetch(app.client(), "someone", None)
+    snob_cli::commands::pfp::fetch(&app, "someone", None)
         .await
         .unwrap();
     let media: Vec<String> = sent_since(&server, 0)
@@ -1656,13 +1643,13 @@ async fn pfp_downloads_the_full_size_the_profile_query_carries() {
         .collect();
     assert_eq!(media, ["/media/9001-full.jpg"]);
     assert_eq!(
-        app.client().pacer().spent(),
+        app.spent(),
         5,
         "the name, then the profile, opened as the app opens one"
     );
 
     let since = common::requests(&server).await;
-    let error = snob_cli::commands::pfp::fetch(app.client(), "user29", None)
+    let error = snob_cli::commands::pfp::fetch(&app, "user29", None)
         .await
         .unwrap_err();
     assert!(
@@ -1692,7 +1679,7 @@ async fn pfp_without_a_full_size_address_takes_the_smaller_picture() {
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
 
-    snob_cli::commands::pfp::fetch(app.client(), "someone", None)
+    snob_cli::commands::pfp::fetch(&app, "someone", None)
         .await
         .unwrap();
     let media: Vec<String> = sent_since(&server, 0)
@@ -1702,7 +1689,7 @@ async fn pfp_without_a_full_size_address_takes_the_smaller_picture() {
         .collect();
     assert_eq!(media, ["/media/9001-small.jpg"]);
     assert_eq!(
-        app.client().pacer().spent(),
+        app.spent(),
         5,
         "the name, then the profile, opened as the app opens one"
     );
@@ -1919,7 +1906,7 @@ async fn a_grid_is_the_posts_query_and_then_its_next_page() {
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
-    let Fetched::Grid(mut grid) = fetch_grid(app.client(), "someone", common::ME, None, 1, 0)
+    let Fetched::Grid(mut grid) = fetch_grid(&app, "someone", common::ME, None, 1, 0)
         .await
         .unwrap()
     else {
@@ -1962,13 +1949,10 @@ async fn a_grid_is_the_posts_query_and_then_its_next_page() {
     );
 
     let since = common::requests(&server).await;
-    assert!(more(app.client(), &mut grid).await.unwrap());
+    assert!(more(&app, &mut grid).await.unwrap());
     assert_eq!(grid.posts.len(), 15);
     assert_eq!(grid.next, None);
-    assert!(
-        !more(app.client(), &mut grid).await.unwrap(),
-        "the grid has ended"
-    );
+    assert!(!more(&app, &mut grid).await.unwrap(), "the grid has ended");
     assert_eq!(
         queries_since(&server, since).await,
         ["PolarisProfilePostsTabContentQuery_connection"]
@@ -2031,7 +2015,7 @@ async fn a_grid_read_stops_at_the_page_that_holds_a_known_post() {
         let (app, server) = (&app, &server);
         async move {
             let since = common::requests(server).await;
-            let (fetched, how) = read_grid(app.client(), "someone", common::ME, None, 3, 0, &until)
+            let (fetched, how) = read_grid(app, "someone", common::ME, None, 3, 0, &until)
                 .await
                 .unwrap();
             let Fetched::Grid(grid) = fetched else {
@@ -2078,7 +2062,7 @@ async fn a_private_grid_is_not_asked_for() {
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
-    let fetched = fetch_grid(app.client(), "ghost", common::ME, None, 1, 0)
+    let fetched = fetch_grid(&app, "ghost", common::ME, None, 1, 0)
         .await
         .unwrap();
     assert!(matches!(fetched, Fetched::Hidden { .. }));
@@ -2088,6 +2072,54 @@ async fn a_private_grid_is_not_asked_for() {
             .iter()
             .any(|q| q.contains("Posts")),
         "the grid was asked for"
+    );
+}
+
+/// Clicking Posts on an already-read profile card fetches only the grid's
+/// first page and sends no second profile request; a private unfollowed
+/// account sends nothing at all.
+#[tokio::test]
+async fn the_cards_posts_click_sends_no_profile_request() {
+    use snob_cli::commands::profile::{MutualPolicy, Reads};
+    use snob_engine::actions::posts::Fetched;
+
+    let world = World::new();
+    world.person(ig::SOMEONE, |p| p.posts = 15);
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_on(&server, &world, tmp.path());
+
+    let profile =
+        snob_engine::actions::profile::read(&app, "someone", Reads::all(MutualPolicy::Defer), None)
+            .await
+            .unwrap();
+    let since = common::requests(&server).await;
+    let Fetched::Grid(grid) = snob_cli::ui::profile::card_posts(&app, &profile)
+        .await
+        .unwrap()
+    else {
+        panic!("someone's grid is shown");
+    };
+    assert_eq!(grid.posts.len(), 12);
+    assert_eq!(grid.declared, Some(15));
+    assert_eq!(
+        queries_since(&server, since).await,
+        ["PolarisProfilePostsQuery"],
+        "no profile query is sent when opening posts from the card"
+    );
+
+    let hidden =
+        snob_engine::actions::profile::read(&app, "ghost", Reads::all(MutualPolicy::Defer), None)
+            .await
+            .unwrap();
+    let since = common::requests(&server).await;
+    let fetched = snob_cli::ui::profile::card_posts(&app, &hidden)
+        .await
+        .unwrap();
+    assert!(matches!(fetched, Fetched::Hidden { .. }));
+    assert!(
+        queries_since(&server, since).await.is_empty(),
+        "a private unfollowed profile sends nothing on posts click"
     );
 }
 
@@ -2106,7 +2138,7 @@ async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
-    let Fetched::Grid(grid) = fetch_grid(app.client(), "someone", common::ME, None, 1, 0)
+    let Fetched::Grid(grid) = fetch_grid(&app, "someone", common::ME, None, 1, 0)
         .await
         .unwrap()
     else {
@@ -2115,7 +2147,7 @@ async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
     assert_eq!(grid.posts[2].ai_label.as_deref(), Some("AI_EDITED"));
     assert_eq!(grid.posts[0].ai_label, None);
     let since = common::requests(&server).await;
-    let (post, mut comments) = open(app.client(), &grid.posts[0]).await.unwrap();
+    let (post, mut comments) = open(&app, &grid.posts[0]).await.unwrap();
     assert_eq!(post.items.len(), 2);
     assert_eq!(comments.lines.len(), 15);
     assert_eq!(comments.lines[0].replies_count, 3);
@@ -2126,11 +2158,7 @@ async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
     assert!(comments.lines[0].replies_missing());
     assert_eq!(comments.lines[1].edited, Some(true));
     assert_eq!(comments.lines[0].edited, Some(false));
-    assert!(
-        more_comments(app.client(), &post, &mut comments)
-            .await
-            .unwrap()
-    );
+    assert!(more_comments(&app, &post, &mut comments).await.unwrap());
     assert_eq!(comments.lines.len(), 20);
     assert_eq!(comments.next, None);
 
@@ -2180,7 +2208,7 @@ async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
     ))
     .unwrap();
     let since = common::requests(&server).await;
-    let (post, comments) = open_link(app.client(), &link).await.unwrap();
+    let (post, comments) = open_link(&app, &link).await.unwrap();
     assert_eq!(post.owner, "someone");
     assert_eq!(post.kind, snob_engine::actions::posts::PostKind::Reel);
     assert_eq!(comments.unwrap().lines.len(), 15);
@@ -2194,7 +2222,7 @@ async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
         "the comments first, as the app sends them"
     );
     let since = common::requests(&server).await;
-    let post = fetch_link(app.client(), &link).await.unwrap();
+    let post = fetch_link(&app, &link).await.unwrap();
     assert_eq!(post.kind, snob_engine::actions::posts::PostKind::Reel);
     let asked: Vec<String> = sent_since(&server, since).await;
     assert_eq!(asked, [format!("/api/v1/media/{reel}/info/")]);
@@ -2233,7 +2261,7 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
     ))
     .unwrap();
     let since = common::requests(&server).await;
-    let (post, comments) = open_link(app.client(), &link).await.unwrap();
+    let (post, comments) = open_link(&app, &link).await.unwrap();
     assert_eq!(post.owner, "someone");
     assert!(comments.is_err(), "the comments' refusal is handed back");
     assert_eq!(
@@ -2252,7 +2280,7 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
     ))
     .unwrap();
     let since = common::requests(&server).await;
-    assert!(open_link(app.client(), &link).await.is_err());
+    assert!(open_link(&app, &link).await.is_err());
     assert_eq!(
         sent_since(&server, since).await,
         [
@@ -2274,7 +2302,7 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
     ))
     .unwrap();
     let since = common::requests(&server).await;
-    let error = open_link(app.client(), &link).await.unwrap_err();
+    let error = open_link(&app, &link).await.unwrap_err();
     assert_eq!(
         snob_engine::runtime::exit::exit_code_for(&error),
         snob_engine::runtime::exit::ExitCode::RateLimited,
@@ -2303,7 +2331,7 @@ async fn a_tab_is_asked_by_pk_from_the_profile() {
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
     let (fetched, how) = read_tab(
-        app.client(),
+        &app,
         "someone",
         common::ME,
         None,
@@ -2553,7 +2581,7 @@ async fn an_account_with_no_posts_can_still_have_reels() {
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
-    let (Fetched::Grid(grid), _) = read_grid(app.client(), "someone", common::ME, None, 1, 0, &[])
+    let (Fetched::Grid(grid), _) = read_grid(&app, "someone", common::ME, None, 1, 0, &[])
         .await
         .unwrap()
     else {
@@ -2566,7 +2594,7 @@ async fn an_account_with_no_posts_can_still_have_reels() {
         (ProfileTab::Reposts, "user0"),
     ] {
         let (Fetched::Grid(read), how) =
-            read_tab(app.client(), "someone", common::ME, None, tab, 1, 0, &[])
+            read_tab(&app, "someone", common::ME, None, tab, 1, 0, &[])
                 .await
                 .unwrap()
         else {
@@ -2620,7 +2648,7 @@ async fn a_private_account_not_followed_is_asked_for_no_tab() {
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
     let (fetched, how) = read_tab(
-        app.client(),
+        &app,
         "ghost",
         common::ME,
         None,
@@ -2655,7 +2683,7 @@ async fn a_tabs_post_is_read_whole_by_its_info_before_it_is_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
     let (Fetched::Grid(grid), _) = read_tab(
-        app.client(),
+        &app,
         "someone",
         common::ME,
         None,
@@ -2673,10 +2701,7 @@ async fn a_tabs_post_is_read_whole_by_its_info_before_it_is_saved() {
     assert_eq!(grid.posts[0].items[0].url, None);
     assert!(grid.posts[0].items[0].thumb.is_some(), "its cover is drawn");
     let since = common::requests(&server).await;
-    let whole = filled(app.client(), grid.posts.clone())
-        .await
-        .unwrap()
-        .unwrap();
+    let whole = filled(&app, grid.posts.clone()).await.unwrap().unwrap();
     assert!(whole[0].items[0].url.as_deref().unwrap().ends_with(".mp4"));
     assert_ne!(whole[0].taken_at, snob_core::Epoch::default());
     let asked = sent_since(&server, since).await;
@@ -2712,7 +2737,7 @@ async fn a_feed_video_of_the_reels_tab_keeps_its_views_apart_from_plays() {
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
     let (Fetched::Grid(grid), _) = read_tab(
-        app.client(),
+        &app,
         "someone",
         common::ME,
         None,
@@ -2730,10 +2755,7 @@ async fn a_feed_video_of_the_reels_tab_keeps_its_views_apart_from_plays() {
     assert_eq!((reel.plays, reel.views), (Some(100), None));
     assert_eq!((video.plays, video.views), (None, Some(1012)));
 
-    let whole = filled(app.client(), vec![video.clone()])
-        .await
-        .unwrap()
-        .unwrap();
+    let whole = filled(&app, vec![video.clone()]).await.unwrap().unwrap();
     assert_eq!((whole[0].plays, whole[0].views), (None, Some(1012)));
 }
 
@@ -2750,16 +2772,16 @@ async fn replies_are_read_under_their_comment_from_the_posts_page() {
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
-    let Fetched::Grid(grid) = fetch_grid(app.client(), "someone", common::ME, None, 1, 0)
+    let Fetched::Grid(grid) = fetch_grid(&app, "someone", common::ME, None, 1, 0)
         .await
         .unwrap()
     else {
         panic!("someone's grid is shown");
     };
-    let (post, mut comments) = open(app.client(), &grid.posts[0]).await.unwrap();
+    let (post, mut comments) = open(&app, &grid.posts[0]).await.unwrap();
     let since = common::requests(&server).await;
     let gone = CommentPk::new(18_000_000_000_009_999);
-    let named = read_threads(app.client(), &post, &mut comments, 10, &[gone])
+    let named = read_threads(&app, &post, &mut comments, 10, &[gone])
         .await
         .unwrap()
         .expect("nothing stopped the reads");
@@ -2828,10 +2850,10 @@ async fn a_posts_likers_are_the_dialogs_query_from_its_page_and_nothing_follows(
     let media = ig::post_pk(ig::SOMEONE, 0);
     let link = snob_engine::runtime::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
     let since = common::requests(&server).await;
-    let post = snob_engine::actions::posts::fetch_link(app.client(), &link)
+    let post = snob_engine::actions::posts::fetch_link(&app, &link)
         .await
         .unwrap();
-    let likers = snob_engine::actions::posts::likers(app.client(), &post)
+    let likers = snob_engine::actions::posts::likers(&app, &post)
         .await
         .unwrap();
     assert_eq!(likers.shown, 4);
@@ -2873,11 +2895,11 @@ async fn a_likers_query_not_served_falls_back_to_the_rest_likers_once() {
     let app = app_on(&server, &world, tmp.path());
     let media = ig::post_pk(ig::SOMEONE, 0);
     let link = snob_engine::runtime::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
-    let post = snob_engine::actions::posts::fetch_link(app.client(), &link)
+    let post = snob_engine::actions::posts::fetch_link(&app, &link)
         .await
         .unwrap();
     let since = common::requests(&server).await;
-    let likers = snob_engine::actions::posts::likers(app.client(), &post)
+    let likers = snob_engine::actions::posts::likers(&app, &post)
         .await
         .unwrap();
     assert_eq!(likers.shown, 4);

@@ -24,9 +24,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Cell, Padding, Paragraph, Row
 use snob_core::model::printable;
 use snob_engine::actions::media::Kind;
 use snob_engine::actions::posts::{self, Comments, Grid, Opened, Post};
-use snob_engine::runtime::app::Viewer;
+use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::ig::IgClient;
 use snob_engine::runtime::paths::AppPaths;
 
 use crate::commands::post::{MORE_NOT_SHOWN, comment_line};
@@ -203,24 +202,22 @@ struct Seen {
 /// Browses `grid`, opening post `start` (zero-based) on the first frame when
 /// one was asked for.
 pub async fn browse_grid(
-    client: &IgClient,
+    app: &App,
     grid: Grid,
     start: Option<usize>,
-    viewer: &Viewer,
     paths: &AppPaths,
 ) -> Result<ExitCode> {
-    let mut session = Session::at_a_grid(client, grid, false);
+    let mut session = Session::at_a_grid(app, grid, false);
     session.selected = start.unwrap_or(0);
     session.first = start.map(First::Open);
-    session.run(viewer, paths).await
+    session.run(app.viewer(), paths).await
 }
 
 /// Browses the one post a link named, inside it from the first frame.
 pub async fn browse_post(
-    client: &IgClient,
+    app: &App,
     post: Post,
     comments: Result<Comments>,
-    viewer: &Viewer,
     paths: &AppPaths,
 ) -> Result<ExitCode> {
     let (comments, note) = match comments {
@@ -228,7 +225,7 @@ pub async fn browse_post(
         Err(e) => (None, format!("Could not read the comments: {e:#}")),
     };
     let session = Session {
-        client,
+        app,
         grid: None,
         details: vec![Some(Detail::new(post, comments))],
         level: Level::Post(0),
@@ -240,20 +237,19 @@ pub async fn browse_post(
         gallery: preview::Gallery::new(),
         pictures: preview::Gallery::draws(),
     };
-    session.run(viewer, paths).await
+    session.run(app.viewer(), paths).await
 }
 
 /// The same grid on a terminal somebody else holds.
 pub(crate) async fn browse_grid_in(
     tui: &mut Tui,
     scratch: &Scratch,
-    client: &IgClient,
+    app: &App,
     grid: Grid,
-    viewer: &Viewer,
     receipts: &mut Vec<String>,
 ) -> Result<Option<ExitCode>> {
-    let mut session = Session::at_a_grid(client, grid, true);
-    let ended = session.run_in(tui, scratch, viewer).await;
+    let mut session = Session::at_a_grid(app, grid, true);
+    let ended = session.run_in(tui, scratch, app.viewer()).await;
     receipts.append(&mut session.receipts);
     Ok(match ended? {
         Ended::Back => None,
@@ -262,7 +258,7 @@ pub(crate) async fn browse_grid_in(
 }
 
 struct Session<'a> {
-    client: &'a IgClient,
+    app: &'a App,
     /// `None` for a post a link named, which has no grid to walk back to.
     grid: Option<Grid>,
     /// Each post of the grid once opened, by index.
@@ -281,10 +277,10 @@ struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    fn at_a_grid(client: &'a IgClient, grid: Grid, lent: bool) -> Self {
+    fn at_a_grid(app: &'a App, grid: Grid, lent: bool) -> Self {
         let details = grid.posts.iter().map(|_| None).collect();
         Self {
-            client,
+            app,
             grid: Some(grid),
             details,
             level: Level::Grid,
@@ -362,7 +358,7 @@ impl<'a> Session<'a> {
             }
         }
 
-        let client = self.client;
+        let app = self.app;
         loop {
             self.draw(tui, &mut list, viewer, colors, &mut seen)?;
             // The small picture of what the cursor is on, where the frame
@@ -375,7 +371,7 @@ impl<'a> Session<'a> {
             self.gallery.want(wanted.as_deref());
             let raw = self
                 .gallery
-                .read(|address| Box::pin(async move { client.download(&address).await.ok() }))
+                .read(|address| Box::pin(app.download_preview(&address)))
                 .await
                 .map_err(input::unreadable)?;
             let key = match raw {
@@ -522,17 +518,11 @@ impl<'a> Session<'a> {
             let busy = Busy::begin(tui, "Reading the next page...", |frame| {
                 self.frame(frame, list, viewer, colors, seen);
             })?;
-            let client = self.client;
+            let app = self.app;
             let Some(grid) = self.grid.as_mut() else {
                 return Ok(None);
             };
-            let (read, stopped) = busy
-                .run(
-                    tui,
-                    client.pacer().cancel_token(),
-                    posts::more(client, grid),
-                )
-                .await;
+            let (read, stopped) = busy.run(tui, app.cancel(), posts::more(app, grid)).await;
             if let Some(code) = stopped.leave() {
                 return Ok(Some(Ended::Leave(code)));
             }
@@ -560,7 +550,7 @@ impl<'a> Session<'a> {
         scratch: &Scratch,
     ) -> Result<Option<Ended>> {
         let leave = |code| Ok(Some(Ended::Leave(code)));
-        let client = self.client;
+        let app = self.app;
         let Some(detail) = self.detail_mut(index) else {
             self.level = Level::Grid;
             return Ok(None);
@@ -601,9 +591,9 @@ impl<'a> Session<'a> {
                 let (result, stopped) = busy
                     .run(
                         tui,
-                        client.pacer().cancel_token(),
+                        app.cancel(),
                         crate::output::posts::open_item(
-                            client,
+                            app,
                             &detail.post,
                             at,
                             scratch.dir(),
@@ -626,9 +616,9 @@ impl<'a> Session<'a> {
                 let (result, stopped) = busy
                     .run(
                         tui,
-                        client.pacer().cancel_token(),
+                        app.cancel(),
                         posts::keep_item(
-                            client,
+                            app,
                             &detail.post,
                             at,
                             &detail.opened,
@@ -670,9 +660,9 @@ impl<'a> Session<'a> {
                 let (file, stopped) = busy
                     .run(
                         tui,
-                        client.pacer().cancel_token(),
+                        app.cancel(),
                         posts::fetched_item(
-                            client,
+                            app,
                             &detail.post,
                             at,
                             scratch.dir(),
@@ -719,8 +709,8 @@ impl<'a> Session<'a> {
                 let (read, stopped) = busy
                     .run(
                         tui,
-                        client.pacer().cancel_token(),
-                        posts::more_comments(client, &detail.post, comments),
+                        app.cancel(),
+                        posts::more_comments(app, &detail.post, comments),
                     )
                     .await;
                 if let Some(code) = stopped.leave() {
@@ -763,11 +753,7 @@ impl<'a> Session<'a> {
                     return Ok(None);
                 };
                 let (read, stopped) = busy
-                    .run(
-                        tui,
-                        client.pacer().cancel_token(),
-                        posts::replies_under(client, &post, line),
-                    )
+                    .run(tui, app.cancel(), posts::replies_under(app, &post, line))
                     .await;
                 if let Some(code) = stopped.leave() {
                     return leave(code);
@@ -819,14 +805,8 @@ impl<'a> Session<'a> {
         let busy = Busy::begin(tui, format!("Opening post {}...", index + 1), |frame| {
             self.frame(frame, list, viewer, colors, seen);
         })?;
-        let client = self.client;
-        let (opened, stopped) = busy
-            .run(
-                tui,
-                client.pacer().cancel_token(),
-                posts::open(client, &post),
-            )
-            .await;
+        let app = self.app;
+        let (opened, stopped) = busy.run(tui, app.cancel(), posts::open(app, &post)).await;
         if let Some(code) = stopped.leave() {
             return Ok(Some(code));
         }
@@ -856,12 +836,12 @@ impl<'a> Session<'a> {
         let busy = Busy::begin(tui, "Saving every item of the post...", |frame| {
             self.frame(frame, list, viewer, colors, seen);
         })?;
-        let client = self.client;
+        let app = self.app;
         let (summary, stopped) = busy
             .run(
                 tui,
-                client.pacer().cancel_token(),
-                posts::keep_post(client, post, std::path::Path::new(".")),
+                app.cancel(),
+                posts::keep_post(app, post, std::path::Path::new(".")),
             )
             .await;
         let saved = summary.kept > 0;

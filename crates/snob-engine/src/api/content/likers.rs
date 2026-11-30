@@ -82,11 +82,11 @@ impl UseCase for Likers {
         Box::pin(async move {
             let link = likers::link(&request.link)?;
             let app = cx.account()?;
-            let post = posts::fetch_link(app.client(), &link).await?;
+            let post = posts::fetch_link(&app, &link).await?;
             if app.cancel().is_canceled() {
                 return Err(Failure::interrupted());
             }
-            Ok(posts::likers(app.client(), &post).await?)
+            Ok(posts::likers(&app, &post).await?)
         })
     }
 }

@@ -889,7 +889,7 @@ async fn answered(
         } => {
             let videos = posts::Videos::resolve(quality.as_engine(), None)?;
             let app = env.open_online(acting_account, max_wait, &front)?;
-            let (post, first) = posts::open_link(app.client(), &link).await?;
+            let (post, first) = posts::open_link(&app, &link).await?;
             check_canceled(&app)?;
             let _ = first?;
             let selected = select_numbers(numbers, post.items.len(), |n| {
@@ -905,10 +905,9 @@ async fn answered(
             let files = videos.prepare(selected.iter().map(|n| post.file(n - 1)).collect());
             let total = files.len();
             let dir = Path::new(&directory);
-            let (mut document, failed) =
-                posts::save_telling(app.client(), &post, files, dir, mcp_bounds())
-                    .await
-                    .map_err(|error| media::without_dir_error(error, dir))?;
+            let (mut document, failed) = posts::save_telling(&app, &post, files, dir, mcp_bounds())
+                .await
+                .map_err(|error| media::without_dir_error(error, dir))?;
             scrub_failed_paths(&mut document, dir);
             Ok(told_saved(document, failed, total))
         }
@@ -922,7 +921,7 @@ async fn answered(
             let app = env.open_online(acting_account, max_wait, &front)?;
             let typed = target_or_own(&app, target.as_deref()).await?;
             let known = target::known_pk_of(&app, target.as_deref(), &typed)?;
-            let stories = stories::named(app.client(), &typed, known).await?;
+            let stories = stories::named(&app, &typed, known).await?;
             check_canceled(&app)?;
             let selected = select_numbers(numbers, stories.items.len(), |n| {
                 anyhow::anyhow!(
@@ -943,7 +942,7 @@ async fn answered(
             );
             let total = files.len();
             let dir = Path::new(&directory);
-            let (told, failed) = media::save_telling(app.client(), files, dir, mcp_bounds())
+            let (told, failed) = media::save_telling(&app, files, dir, mcp_bounds())
                 .await
                 .map_err(|error| media::without_dir_error(error, dir))?;
             let mut document = Map::from_iter([("username".to_string(), stories.username.into())]);
@@ -961,7 +960,7 @@ async fn answered(
             let app = env.open_online(acting_account, max_wait, &front)?;
             let typed = target_or_own(&app, Some(&target)).await?;
             let known = target::known_pk_of(&app, Some(&target), &typed)?;
-            let tray = match highlights::tray(app.client(), &typed, app.viewer().pk, known).await? {
+            let tray = match highlights::tray(&app, &typed, app.viewer().pk, known).await? {
                 highlights::Fetched::Tray(tray) => tray,
                 highlights::Fetched::Hidden { username } => {
                     return Ok(answer::json_object(
@@ -974,7 +973,7 @@ async fn answered(
                 .entries
                 .get(highlight - 1)
                 .ok_or_else(|| no_such_highlight(&tray, highlight))?;
-            let items = highlights::items(app.client(), &tray, entry).await?;
+            let items = highlights::items(&app, &tray, entry).await?;
             check_canceled(&app)?;
             let selected = select_numbers(numbers, items.len(), |n| {
                 anyhow::anyhow!(
@@ -990,7 +989,7 @@ async fn answered(
             let files = media::told_files(&tray.username, "highlight", &items, &selected, &videos);
             let total = files.len();
             let dir = Path::new(&directory);
-            let (told, failed) = media::save_telling(app.client(), files, dir, mcp_bounds())
+            let (told, failed) = media::save_telling(&app, files, dir, mcp_bounds())
                 .await
                 .map_err(|error| media::without_dir_error(error, dir))?;
             let mut document = Map::from_iter([
@@ -1017,10 +1016,10 @@ async fn target_or_own(app: &App, target: Option<&str>) -> Result<String> {
     }
     let refused =
         || anyhow::anyhow!("this session does not know its own username; name an account");
-    if !app.client().has_page() {
+    if !app.has_page() {
         return Err(refused());
     }
-    app.client().whoami().await?.username.ok_or_else(refused)
+    app.whoami_username().await?.ok_or_else(refused)
 }
 
 fn check_canceled(app: &App) -> Result<()> {

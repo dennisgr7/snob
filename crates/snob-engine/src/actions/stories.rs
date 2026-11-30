@@ -10,24 +10,27 @@ use anyhow::Result;
 use snob_core::Pk;
 use snob_core::doc::Document;
 use snob_core::doc::media as doc;
-use snob_ig::client::IgClient;
 
 use crate::actions::lists::target;
 use crate::actions::media::{Holder, Stories, Story, story_from};
+use crate::runtime::app::App;
 
 /// The stories of the account `typed` names: its profile, then its reel.
-pub async fn named(client: &IgClient, typed: &str, known: Option<Pk>) -> Result<Stories> {
-    let profile = client.profile_named(target::clean(typed), known).await?;
+pub async fn named(app: &App, typed: &str, known: Option<Pk>) -> Result<Stories> {
+    let profile = app
+        .client()
+        .profile_named(target::clean(typed), known)
+        .await?;
     Ok(Stories {
-        items: of(client, profile.id, &profile.username).await?,
+        items: of(app, profile.id, &profile.username).await?,
         username: profile.username,
     })
 }
 
 /// The stories `pk` has up, an account already resolved; none when its reel
 /// answers nothing.
-pub(crate) async fn of(client: &IgClient, pk: Pk, username: &str) -> Result<Vec<Story>> {
-    let reel = client.stories(pk, username).await?;
+pub(crate) async fn of(app: &App, pk: Pk, username: &str) -> Result<Vec<Story>> {
+    let reel = app.client().stories(pk, username).await?;
     Ok(reel
         .map(|reel| reel.items.iter().map(story_from).collect())
         .unwrap_or_default())

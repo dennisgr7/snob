@@ -239,8 +239,7 @@ async fn known_followers(app: &mut App, name: &str) -> Result<Vec<User>> {
     let info = app.profile_named(name, known).await?;
     let count = info.mutual.as_ref().map_or(0, |mutual| mutual.count);
     let mutual =
-        crate::actions::profile::mutuals(app.client(), info.id, &info.username, count, Vec::new())
-            .await?;
+        crate::actions::profile::mutuals(app, info.id, &info.username, count, Vec::new()).await?;
     Ok(mutual.people)
 }
 
@@ -272,7 +271,7 @@ async fn save_picture(
         }
     };
     let info = app.profile_named(&typed, known).await?;
-    let picture = crate::actions::profile::picture_of(app.client(), info).await?;
+    let picture = crate::actions::profile::picture_of(app, info).await?;
     let Some(dir) = save_to else {
         return Ok(SavedPicture {
             path: None,

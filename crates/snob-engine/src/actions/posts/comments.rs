@@ -4,7 +4,6 @@
 use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::model::printable;
-use snob_ig::client::IgClient;
 use snob_ig::error::IgError;
 use snob_ig::model::post::{Comment, CommentsPage};
 use snob_ig::pace::Pace;
@@ -12,6 +11,7 @@ use snob_ig::shortcode::CommentPk;
 
 use super::{Post, digits};
 use crate::actions::lists::rest_before_a_page;
+use crate::runtime::app::App;
 
 /// One comment, or a reply shown under one, filtered for a terminal.
 #[derive(Debug, Clone)]
@@ -125,8 +125,12 @@ impl Thread {
 /// request itself (a 4xx that is no push-back, or "not found") are a thread
 /// `found: false`, since a comment named by a person may be gone or on another
 /// post.
-pub async fn read_thread(client: &IgClient, post: &Post, comment: CommentPk) -> Result<Thread> {
-    let page = match client.comment_replies(post.pk, comment, &post.page()).await {
+pub async fn read_thread(app: &App, post: &Post, comment: CommentPk) -> Result<Thread> {
+    let page = match app
+        .client()
+        .comment_replies(post.pk, comment, &post.page())
+        .await
+    {
         Ok(page) => page,
         Err(IgError::NotFound { .. }) => return Ok(Thread::not_found(comment)),
         Err(IgError::Unexpected { status, .. }) if (400..500).contains(&status) => {
@@ -164,7 +168,7 @@ pub fn threads_to_read(comments: &Comments, first: usize) -> Vec<CommentPk> {
 /// replies missing ([`threads_to_read`]), put under their comments, then each
 /// of `of` not read already, which need not be among the comments read.
 pub async fn read_threads(
-    client: &IgClient,
+    app: &App,
     post: &Post,
     comments: &mut Comments,
     first: usize,
@@ -180,10 +184,10 @@ pub async fn read_threads(
     let pace = Pace::for_comments();
     let mut read: Vec<Thread> = Vec::new();
     for comment in asked {
-        if rest_before_a_page(client, "the replies").await? || client.step_between(&pace).await {
+        if rest_before_a_page(app, "the replies").await? || app.client().step_between(&pace).await {
             return Ok(None);
         }
-        let thread = read_thread(client, post, comment).await?;
+        let thread = read_thread(app, post, comment).await?;
         if let Some(line) = comments
             .lines
             .iter_mut()
@@ -202,11 +206,11 @@ pub async fn read_threads(
 
 /// The replies under the comment `line` is, put under it: what the view's
 /// `r` reads. One read.
-pub async fn replies_under(client: &IgClient, post: &Post, line: &mut CommentLine) -> Result<bool> {
+pub async fn replies_under(app: &App, post: &Post, line: &mut CommentLine) -> Result<bool> {
     let Some(comment) = line.comment_pk() else {
         return Ok(false);
     };
-    let thread = read_thread(client, post, comment).await?;
+    let thread = read_thread(app, post, comment).await?;
     thread.fill(line);
     Ok(thread.found)
 }
@@ -229,15 +233,12 @@ impl Comments {
 }
 
 /// The next page of `post`'s comments, one read.
-pub async fn more_comments(
-    client: &IgClient,
-    post: &Post,
-    comments: &mut Comments,
-) -> Result<bool> {
+pub async fn more_comments(app: &App, post: &Post, comments: &mut Comments) -> Result<bool> {
     let Some(after) = comments.next.clone() else {
         return Ok(false);
     };
-    let page = client
+    let page = app
+        .client()
         .media_comments(post.pk, Some(&after), &post.page())
         .await?;
     comments.take(&page);
@@ -245,9 +246,13 @@ pub async fn more_comments(
 }
 
 /// The first page of `post`'s comments, one read.
-pub async fn first_comments(client: &IgClient, post: &Post) -> Result<Comments> {
+pub async fn first_comments(app: &App, post: &Post) -> Result<Comments> {
     let mut comments = Comments::default();
-    comments.take(&client.media_comments(post.pk, None, &post.page()).await?);
+    comments.take(
+        &app.client()
+            .media_comments(post.pk, None, &post.page())
+            .await?,
+    );
     Ok(comments)
 }
 
@@ -261,15 +266,15 @@ pub const MOST_COMMENT_PAGES: u32 = 20;
 /// then each next one a comment step after the page before
 /// ([`Pace::for_comments`]), as "load more" is clicked, past any rest the
 /// account's sitting owes.
-pub async fn comment_pages(client: &IgClient, post: &Post, pages: u32) -> Result<Option<Comments>> {
-    let comments = first_comments(client, post).await?;
-    read_on(client, post, comments, pages).await
+pub async fn comment_pages(app: &App, post: &Post, pages: u32) -> Result<Option<Comments>> {
+    let comments = first_comments(app, post).await?;
+    read_on(app, post, comments, pages).await
 }
 
 /// [`comment_pages`] from a first page already read (`comments`, as
 /// [`super::open_link`] reads it): its next pages, up to `pages` in all.
 pub async fn read_on(
-    client: &IgClient,
+    app: &App,
     post: &Post,
     mut comments: Comments,
     pages: u32,
@@ -279,10 +284,11 @@ pub async fn read_on(
         if comments.next.is_none() {
             break;
         }
-        if rest_before_a_page(client, "the comments").await? || client.step_between(&pace).await {
+        if rest_before_a_page(app, "the comments").await? || app.client().step_between(&pace).await
+        {
             return Ok(None);
         }
-        more_comments(client, post, &mut comments).await?;
+        more_comments(app, post, &mut comments).await?;
     }
     Ok(Some(comments))
 }

@@ -45,7 +45,7 @@ impl UseCase for Pfp {
         Box::pin(async move {
             let app = cx.account()?;
             let whose = Whose::of(&app, Some(&request.target)).await?;
-            let picture = profile::picture_named(app.client(), &whose.typed, whose.known).await?;
+            let picture = profile::picture_named(&app, &whose.typed, whose.known).await?;
             if app.cancel().is_canceled() {
                 return Err(Failure::interrupted());
             }

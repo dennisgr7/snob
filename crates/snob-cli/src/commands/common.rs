@@ -77,7 +77,7 @@ pub fn rewalk_cost(app: &App, pk: Pk, lists: &[(ListKind, usize)]) -> Result<u32
                 .unwrap_or(found as u64)
         })
         .collect();
-    let requests = engine::estimate::rewalk_requests(app.client().has_page(), true, &sizes);
+    let requests = engine::estimate::rewalk_requests(app.has_page(), true, &sizes);
     Ok(u32::try_from(requests).unwrap_or(u32::MAX))
 }
 

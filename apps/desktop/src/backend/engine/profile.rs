@@ -154,9 +154,7 @@ async fn tiles_of(app: &App, grid: &Grid) -> Vec<Tile> {
     for post in &grid.posts {
         let address = post.items.first().and_then(|item| item.thumb.as_deref());
         let thumb = match (&keeper, address) {
-            (Some(keeper), Some(address)) => {
-                keeper.fetch_thumb(app.client(), &post.code, address).await
-            }
+            (Some(keeper), Some(address)) => keeper.fetch_thumb(app, &post.code, address).await,
             _ => None,
         };
         tiles.push(tile_of(snob_engine::runtime::cache::kept_post(post), thumb));
@@ -263,7 +261,7 @@ impl ProfileBackend for Engine {
                 None if read.pfp_anonymous => None,
                 None => match (&keeper, read.pfp_small.as_deref()) {
                     (Some(keeper), Some(address)) => {
-                        keeper.fetch_picture(app.client(), read.pk, address).await
+                        keeper.fetch_picture(&app, read.pk, address).await
                     }
                     _ => None,
                 },
@@ -275,7 +273,7 @@ impl ProfileBackend for Engine {
                     let cover = match (&keeper, highlight.cover.as_deref()) {
                         (Some(keeper), Some(address)) => {
                             keeper
-                                .fetch_drawing(app.client(), Drawing::Cover, &highlight.id, address)
+                                .fetch_drawing(&app, Drawing::Cover, &highlight.id, address)
                                 .await
                         }
                         _ => None,
@@ -511,7 +509,7 @@ impl ProfileBackend for Engine {
             let (_, app) = opened_as(&paths, &secrets, viewer, None, None).ok()?;
             // `snob pfp`'s own choice of picture.
             let picture = snob_engine::actions::profile::picture(
-                app.client(),
+                &app,
                 who.pk,
                 &largest.username,
                 largest.fallback,

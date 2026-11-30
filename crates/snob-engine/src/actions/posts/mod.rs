@@ -25,13 +25,13 @@ use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::model::post::{AccountRef, Music, Place};
 use snob_core::model::printable;
-use snob_ig::client::IgClient;
 use snob_ig::error::IgError;
 use snob_ig::model::post::{LikedBy, Media, Named as NamedAccount};
 use snob_ig::pace::{PAGES_PER_SITTING, Pace};
 use snob_ig::shortcode::{self, CommentPk, MediaPk, Opens, Shortcode};
 
 use crate::actions::media::{Best, Kind, Named};
+use crate::runtime::app::App;
 use crate::runtime::exit::{ExitCode, ExitError};
 
 mod comments;
@@ -605,7 +605,8 @@ fn account(named: &NamedAccount) -> AccountRef {
 /// REST read at all (2026-11-21). A page of comments here would charge some
 /// fifteen accounts of the day and a page of the sitting per post for rows
 /// nothing reads, so this keeps the one read the save needs.
-pub async fn filled(client: &IgClient, posts: Vec<Post>) -> Result<Option<Vec<Post>>> {
+pub async fn filled(app: &App, posts: Vec<Post>) -> Result<Option<Vec<Post>>> {
+    let client = app.client();
     let mut filled = Vec::with_capacity(posts.len());
     for post in posts {
         if client.step_between(&Pace::default()).await {
@@ -624,7 +625,8 @@ pub async fn filled(client: &IgClient, posts: Vec<Post>) -> Result<Option<Vec<Po
 /// its info read again, the pair the app sends, in its order (15 opens of 15
 /// over the captures of 2026-11-13, 2026-11-14 and 2026-11-21, the comments
 /// a millisecond ahead). One after the other, as every request snob sends.
-pub async fn open(client: &IgClient, post: &Post) -> Result<(Post, Comments)> {
+pub async fn open(app: &App, post: &Post) -> Result<(Post, Comments)> {
+    let client = app.client();
     let page = post.page();
     let mut comments = Comments::default();
     comments.take(&client.media_comments(post.pk, None, &page).await?);
@@ -645,16 +647,16 @@ pub async fn open(client: &IgClient, post: &Post) -> Result<(Post, Comments)> {
 /// both: a post that is not there is said so, and one that is comes back
 /// with the comments' refusal beside it, for the front to say or fail on.
 /// Anything else stops before the info.
-pub async fn open_link(client: &IgClient, link: &Shortcode) -> Result<(Post, Result<Comments>)> {
+pub async fn open_link(app: &App, link: &Shortcode) -> Result<(Post, Result<Comments>)> {
     let page = link.page();
-    let first = match client.media_comments(link.pk(), None, &page).await {
+    let first = match app.client().media_comments(link.pk(), None, &page).await {
         Ok(first) => Ok(first),
         Err(error) if matches!(error, IgError::NotFound { .. }) || error.worth_a_second_route() => {
             Err(error)
         }
         Err(error) => return Err(error.into()),
     };
-    let post = post_of_link(client, link).await?;
+    let post = post_of_link(app, link).await?;
     let comments = first.map_err(anyhow::Error::from).map(|first| {
         let mut comments = Comments::default();
         comments.take(&first);
@@ -670,12 +672,12 @@ pub async fn open_link(client: &IgClient, link: &Shortcode) -> Result<(Post, Res
 /// its owner's choice to hide it need. A person reaches the likers dialog
 /// from a post the app opened, which `snob post` reads as the app does
 /// ([`open_link`]).
-pub async fn fetch_link(client: &IgClient, link: &Shortcode) -> Result<Post> {
-    post_of_link(client, link).await
+pub async fn fetch_link(app: &App, link: &Shortcode) -> Result<Post> {
+    post_of_link(app, link).await
 }
 
-async fn post_of_link(client: &IgClient, link: &Shortcode) -> Result<Post> {
-    let media = client.media_info(link.pk(), &link.page()).await?;
+async fn post_of_link(app: &App, link: &Shortcode) -> Result<Post> {
+    let media = app.client().media_info(link.pk(), &link.page()).await?;
     let media = media.ok_or_else(|| {
         ExitError::new(
             ExitCode::Error,

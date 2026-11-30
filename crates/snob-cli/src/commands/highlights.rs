@@ -20,7 +20,6 @@ use snob_engine::platform::files;
 use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::exit::{self, ExitCode, ExitError};
 use snob_engine::runtime::ig::{IgError, Reaction};
-use snob_engine::runtime::pace::Pace;
 use snob_engine::runtime::paths::AccountPaths;
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::sentences;
@@ -105,7 +104,7 @@ pub async fn run(
     let typed = common::target_or_own(&app, args.target.as_deref()).await?;
 
     let known = target::known_pk_of(&app, args.target.as_deref(), &typed)?;
-    let tray = match highlights::tray(app.client(), &typed, app.viewer().pk, known).await? {
+    let tray = match highlights::tray(&app, &typed, app.viewer().pk, known).await? {
         Fetched::Tray(tray) => tray,
         Fetched::Hidden { username } => return not_shown(&username, &args),
     };
@@ -157,16 +156,15 @@ async fn browse(
     common::switching(
         Session { app, tray, start },
         async |s: &mut Session, note: String| {
-            let (client, viewer) = (s.app.client(), s.app.viewer());
             let start = s.start.take();
-            crate::ui::highlights::browse(client, &s.tray, start, viewer, paths, store, note).await
+            crate::ui::highlights::browse(&s.app, &s.tray, start, paths, store, note).await
         },
         async |s: &Session, to: Viewer| {
             let name = s.tray.username.clone();
             let from = s.app.viewer();
             let switched = common::switch(store, paths, from, &to, false, async |app: &mut App| {
                 let known = target::known_pk(app, &name)?;
-                match highlights::tray(app.client(), &name, app.viewer().pk, known).await? {
+                match highlights::tray(app, &name, app.viewer().pk, known).await? {
                     Fetched::Tray(tray) if !tray.entries.is_empty() => Ok(tray),
                     Fetched::Tray(tray) => {
                         Err(anyhow!("@{} has no highlights", printable(&tray.username)))
@@ -274,7 +272,7 @@ async fn inside_one(
     number: usize,
     args: &HighlightsArgs,
 ) -> Result<ExitCode> {
-    let items = highlights::items(app.client(), tray, &tray.entries[number - 1]).await?;
+    let items = highlights::items(app, tray, &tray.entries[number - 1]).await?;
     if app.cancel().is_canceled() {
         return Ok(ExitCode::Interrupted);
     }
@@ -300,7 +298,7 @@ async fn inside_one(
             bounds: args.tell.bounds(),
             videos: &media::Videos::Compat { say_how: false },
         }
-        .run(app.client(), |n| no_such_item(tray, number, &items, n))
+        .run(app, |n| no_such_item(tray, number, &items, n))
         .await;
     }
     if items.is_empty() {
@@ -309,7 +307,7 @@ async fn inside_one(
 
     if let Some(selection) = args.action.selection() {
         return crate::output::media::download_selected(
-            app.client_shared(),
+            app,
             stem_of(tray, number),
             &items,
             selection,
@@ -401,11 +399,11 @@ async fn download_entries(
         }
         // A step between entries, as between the pages of a list: each entry
         // is one request, and a download of every highlight is one action.
-        if at > 0 && app.client().step_between(&Pace::default()).await {
+        if at > 0 && app.step_between().await {
             return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
         }
         let entry = &tray.entries[number - 1];
-        let items = match highlights::items(app.client(), tray, entry).await {
+        let items = match highlights::items(app, tray, entry).await {
             Ok(items) => items,
             // The user, not the server: stopped as the downloads below stop.
             Err(e) if was_canceled(&e) => return Err(e),
@@ -434,7 +432,7 @@ async fn download_entries(
         ));
         let all: Vec<usize> = (1..=items.len()).collect();
         if let Err(e) = download_many(
-            app.client_shared(),
+            app,
             stem_of(tray, number),
             items,
             all,

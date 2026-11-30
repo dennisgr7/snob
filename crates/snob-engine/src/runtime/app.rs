@@ -396,6 +396,32 @@ impl App {
         &self.client
     }
 
+    /// How many requests this run's pacer has sent so far.
+    pub fn spent(&self) -> u32 {
+        self.client.pacer().spent()
+    }
+
+    /// Whether this run sends through a browser page.
+    pub fn has_page(&self) -> bool {
+        self.client.has_page()
+    }
+
+    /// Waits the default step between requests; returns `true` when canceled.
+    pub async fn step_between(&self) -> bool {
+        self.client
+            .step_between(&snob_ig::pace::Pace::default())
+            .await
+    }
+
+    /// Downloads a preview picture from the CDN for a view to draw, returning a
+    /// `'static` future so a TUI gallery can hold it without borrowing `&App`.
+    pub fn download_preview(
+        &self,
+        url: &str,
+    ) -> impl std::future::Future<Output = Option<Vec<u8>>> + Send + 'static {
+        crate::runtime::cache::download_preview(Arc::clone(&self.client), url.to_string())
+    }
+
     /// Resolves the signed-in account's username from Instagram.
     pub async fn whoami_username(&self) -> Result<Option<String>> {
         Ok(self.client.whoami().await?.username)

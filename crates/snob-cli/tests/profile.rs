@@ -15,8 +15,20 @@ use common::{HOUR, ME as VIEWER, account_at, app_account_with, client, start_coo
 use snob_cli::commands::profile::{MutualPolicy, Reads, Visibility, fetch};
 use snob_core::Pk;
 use snob_core::budget::UnlimitedRateBudget;
+use snob_engine::runtime::app::{App, Viewer};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn app(server: &MockServer) -> App {
+    App::for_test_in_memory(
+        client(server),
+        Viewer {
+            pk: VIEWER,
+            username: None,
+        },
+    )
+    .unwrap()
+}
 
 /// A profile answer with the fields `profile` reads, and room for the few
 /// that vary between cases.
@@ -91,7 +103,7 @@ async fn a_private_account_you_do_not_follow_is_not_asked_for_what_it_hides() {
         .await;
 
     let profile = fetch(
-        &client(&server),
+        &app(&server),
         "someone",
         VIEWER,
         Reads::all(MutualPolicy::WalkNow),
@@ -134,7 +146,7 @@ async fn an_account_with_nobody_in_common_costs_no_mutual_request() {
     mount_stories(&server, 0).await;
 
     let profile = fetch(
-        &client(&server),
+        &app(&server),
         "someone",
         VIEWER,
         Reads::all(MutualPolicy::WalkNow),
@@ -196,7 +208,7 @@ async fn the_mutual_list_follows_the_cursor_to_the_end() {
         .await;
 
     let profile = fetch(
-        &client(&server),
+        &app(&server),
         "someone",
         VIEWER,
         Reads::all(MutualPolicy::WalkNow),
@@ -235,7 +247,7 @@ async fn deferring_the_mutual_walk_spends_no_mutual_request() {
     mount_stories(&server, 2).await;
 
     let profile = fetch(
-        &client(&server),
+        &app(&server),
         "someone",
         VIEWER,
         Reads::all(MutualPolicy::Defer),
@@ -275,7 +287,7 @@ async fn your_own_account_has_no_relation_and_no_mutuals() {
     mount_stories(&server, 1).await;
 
     let profile = fetch(
-        &client(&server),
+        &app(&server),
         "someone",
         VIEWER,
         Reads::all(MutualPolicy::WalkNow),

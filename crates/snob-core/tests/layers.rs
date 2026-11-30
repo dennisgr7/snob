@@ -437,6 +437,7 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
         &[
             "platform::ffmpeg",
             "platform::files",
+            "runtime::app",
             "runtime::exit",
             "runtime::host",
             "runtime::sentences",

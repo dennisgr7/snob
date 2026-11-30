@@ -40,7 +40,7 @@ impl UseCase for Stories {
         Box::pin(async move {
             let app = cx.account()?;
             let whose = Whose::of(&app, request.target.as_deref()).await?;
-            let stories = stories::named(app.client(), &whose.typed, whose.known).await?;
+            let stories = stories::named(&app, &whose.typed, whose.known).await?;
             if app.cancel().is_canceled() {
                 return Err(Failure::interrupted());
             }
@@ -51,7 +51,7 @@ impl UseCase for Stories {
                     .enumerate()
                     .map(|(index, story)| (index + 1, story.thumb.clone()))
                     .collect();
-                media::small_pictures(app.client(), thumbs).await?
+                media::small_pictures(&app, thumbs).await?
             } else {
                 Vec::new()
             };

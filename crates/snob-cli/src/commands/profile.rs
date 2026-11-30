@@ -104,7 +104,7 @@ async fn card(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) -> Re
         .map_err(Failure::into_error)?;
     let app = Box::new(app);
     let whose = Whose::of(&app, args.target.as_deref()).await?;
-    let before = app.client().pacer().spent();
+    let before = app.spent();
     // The browser pays for the mutual walk at the click that asks for it.
     let profile = read(
         &app,
@@ -173,7 +173,7 @@ async fn browse(
             })
         },
         |s: &Session, several: bool| {
-            let spent = s.app.client().pacer().spent().saturating_sub(s.before);
+            let spent = s.app.spent().saturating_sub(s.before);
             let whom = if several {
                 format!(" as {}", s.app.viewer().label())
             } else {

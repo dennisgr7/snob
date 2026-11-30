@@ -7,13 +7,14 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use snob_ig::client::{IgClient, ProfileTab};
+use snob_ig::client::ProfileTab;
 use snob_ig::error::IgError;
 use snob_ig::pace::Pace;
 use snob_ig::shortcode::MediaPk;
 
 use super::{MOST_PAGES, Post};
 use crate::actions::lists::{rest_before_a_page, rest_before_a_page_telling};
+use crate::runtime::app::App;
 
 /// A profile's grid as far as it was read.
 #[derive(Debug, Clone)]
@@ -118,20 +119,19 @@ impl After {
 /// **`after` keeps a navigation to the tab once sent**, whether or not its
 /// page came, so reading on from it again does not send another.
 pub async fn page_after(
-    app: &crate::runtime::app::App,
+    app: &App,
     after: &mut After,
     resting: impl FnOnce(Duration),
 ) -> Result<(Grid, Option<After>)> {
-    let client = app.client();
     let mut grid = Grid::of(&after.username, after.tab, Some(after.pk));
     grid.next = Some(after.cursor.clone());
     grid.pages = after.pages;
     grid.tab_opened = after.tab_still_opened();
     let opened_before = grid.tab_opened;
     let of = format!("the {}", grid.what());
-    let read = match rest_before_a_page_telling(client, &of, resting).await {
+    let read = match rest_before_a_page_telling(app, &of, resting).await {
         Ok(true) => Ok(false),
-        Ok(false) => more(client, &mut grid).await,
+        Ok(false) => more(app, &mut grid).await,
         Err(e) => Err(e),
     };
     after.tab_opened = grid.tab_opened;
@@ -162,14 +162,14 @@ pub enum Fetched {
 /// The profile `typed` names and the first `pages` pages of its grid, more if
 /// `at_least` posts take more, up to [`MOST_PAGES`].
 pub async fn fetch_grid(
-    client: &IgClient,
+    app: &App,
     typed: &str,
     viewer: snob_core::Pk,
     known: Option<snob_core::Pk>,
     pages: u32,
     at_least: usize,
 ) -> Result<Fetched> {
-    let (fetched, _) = read_grid(client, typed, viewer, known, pages, at_least, &[]).await?;
+    let (fetched, _) = read_grid(app, typed, viewer, known, pages, at_least, &[]).await?;
     Ok(fetched)
 }
 
@@ -219,12 +219,13 @@ enum Opened {
 }
 
 async fn opened(
-    client: &IgClient,
+    app: &App,
     typed: &str,
     viewer: snob_core::Pk,
     known: Option<snob_core::Pk>,
 ) -> Result<Opened> {
-    let info = client
+    let info = app
+        .client()
         .profile_named(crate::actions::lists::target::clean(typed), known)
         .await?;
     Ok(if crate::actions::lists::target::shown_to(&info, viewer) {
@@ -242,7 +243,7 @@ fn not_shown(username: String) -> (Fetched, GridRead) {
 /// asked for once the pages read hold one of `until` ([`reached`]), so a reader
 /// that comes back each day pays for the new posts and not for the grid.
 pub async fn read_grid(
-    client: &IgClient,
+    app: &App,
     typed: &str,
     viewer: snob_core::Pk,
     known: Option<snob_core::Pk>,
@@ -250,7 +251,7 @@ pub async fn read_grid(
     at_least: usize,
     until: &[MediaPk],
 ) -> Result<(Fetched, GridRead)> {
-    let info = match opened(client, typed, viewer, known).await? {
+    let info = match opened(app, typed, viewer, known).await? {
         Opened::Hidden(username) => return Ok(not_shown(username)),
         Opened::Shown(info) => *info,
     };
@@ -261,7 +262,7 @@ pub async fn read_grid(
         grid.declared = declared;
         return Ok((Fetched::Grid(grid), GridRead::default()));
     }
-    let (mut grid, how) = read_pages(client, &info.username, pages, at_least, until).await?;
+    let (mut grid, how) = read_pages(app, &info.username, pages, at_least, until).await?;
     grid.declared = declared;
     Ok((Fetched::Grid(grid), how))
 }
@@ -272,16 +273,16 @@ pub async fn read_grid(
 /// than `pages` were read and none of `until` has come ([`reached`]); at most
 /// [`MOST_PAGES`].
 pub async fn read_pages(
-    client: &IgClient,
+    app: &App,
     username: &str,
     pages: u32,
     at_least: usize,
     until: &[MediaPk],
 ) -> Result<(Grid, GridRead)> {
     let mut grid = Grid::of(username, None, None);
-    let first = client.profile_posts(&grid.username, None).await?;
+    let first = app.client().profile_posts(&grid.username, None).await?;
     grid.take(first);
-    let how = read_on(client, &mut grid, pages, at_least, until).await?;
+    let how = read_on(app, &mut grid, pages, at_least, until).await?;
     Ok((grid, how))
 }
 
@@ -294,7 +295,7 @@ pub async fn read_pages(
 /// posts over more than a page in the capture of 2026-11-14.
 #[expect(clippy::too_many_arguments, reason = "read_grid's, and the tab")]
 pub async fn read_tab(
-    client: &IgClient,
+    app: &App,
     typed: &str,
     viewer: snob_core::Pk,
     known: Option<snob_core::Pk>,
@@ -303,16 +304,17 @@ pub async fn read_tab(
     at_least: usize,
     until: &[MediaPk],
 ) -> Result<(Fetched, GridRead)> {
-    let info = match opened(client, typed, viewer, known).await? {
+    let info = match opened(app, typed, viewer, known).await? {
         Opened::Hidden(username) => return Ok(not_shown(username)),
         Opened::Shown(info) => *info,
     };
     let mut grid = Grid::of(&info.username, Some(tab), Some(info.id));
-    let first = client
+    let first = app
+        .client()
         .profile_tab(tab, info.id, &grid.username, None)
         .await?;
     grid.take(first);
-    let how = read_on(client, &mut grid, pages, at_least, until).await?;
+    let how = read_on(app, &mut grid, pages, at_least, until).await?;
     Ok((Fetched::Grid(grid), how))
 }
 
@@ -321,7 +323,7 @@ pub async fn read_tab(
 /// shown, with no resolve of its own. Kept in the account's cache for a view
 /// to show at once next time (`cache::Keeper::grid`).
 pub async fn first_page(
-    app: &crate::runtime::app::App,
+    app: &App,
     username: &str,
     pk: snob_core::Pk,
     tab: Option<ProfileTab>,
@@ -344,7 +346,7 @@ pub async fn first_page(
 /// than `at_least` posts are held, or while fewer than `pages` were read and
 /// none of `until` has come ([`reached`]); at most [`MOST_PAGES`].
 async fn read_on(
-    client: &IgClient,
+    app: &App,
     grid: &mut Grid,
     pages: u32,
     at_least: usize,
@@ -356,7 +358,7 @@ async fn read_on(
     while read < MOST_PAGES
         && (grid.posts.len() < at_least || (read < pages && reached(&grid.posts, until).is_none()))
     {
-        if rest_before_a_page(client, "the grid").await? || !more(client, grid).await? {
+        if rest_before_a_page(app, "the grid").await? || !more(app, grid).await? {
             break;
         }
         read += 1;
@@ -411,7 +413,8 @@ impl Grid {
 
 /// The grid's next page, a step after the page before as the pages of an
 /// action are. `false` when the grid had ended, or Ctrl+C stopped the wait.
-pub async fn more(client: &IgClient, grid: &mut Grid) -> Result<bool> {
+pub async fn more(app: &App, grid: &mut Grid) -> Result<bool> {
+    let client = app.client();
     let Some(after) = grid.next.clone() else {
         return Ok(false);
     };

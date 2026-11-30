@@ -8,7 +8,6 @@
 //! ([`fitted`]).
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use anyhow::Result;
 use console::measure_text_width;
@@ -25,7 +24,6 @@ use snob_engine::actions::posts::Fetched;
 use snob_engine::actions::profile::{self, Picture};
 use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::ig::IgClient;
 use snob_engine::runtime::pager;
 use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::secrets::SecretStore;
@@ -239,16 +237,6 @@ fn adopt_avatar<'p>(
     media.avatar.is_none().then_some(address)
 }
 
-/// How a card's gallery fetches an address: a download, which is the tab's
-/// or the CDN client's and no request to Instagram, on a client the task
-/// holds for itself.
-fn fetching(client: &Arc<IgClient>) -> impl FnOnce(String) -> preview::Fetching<'static> + '_ {
-    move |address| {
-        let client = Arc::clone(client);
-        Box::pin(async move { client.download(&address).await.ok() })
-    }
-}
-
 /// Whether a card draws the account's picture: a run that draws pictures
 /// at all (`preview::Gallery::draws`), and an account that has one and says
 /// where a small copy of it is.
@@ -292,7 +280,22 @@ impl Media {
 /// profile named no full-size picture and there is no page to have named it,
 /// which is when `snob_engine::profile::picture` asks the by-id endpoint.
 fn picture_is_a_request(app: &App, profile: &Profile) -> bool {
-    profile.pfp_full_size.is_none() && !app.client().has_page()
+    profile.pfp_full_size.is_none() && !app.has_page()
+}
+
+/// What a click on the card's Posts count reads: the first page of the
+/// account's grid, without re-reading the profile we already hold.
+pub async fn card_posts(app: &App, profile: &Profile) -> Result<Fetched> {
+    let own = app.viewer().pk == profile.pk;
+    if profile.is_private && !own && !profile.relation.is_some_and(|relation| relation.you_follow) {
+        return Ok(Fetched::Hidden {
+            username: profile.username.clone(),
+        });
+    }
+    let mut grid =
+        snob_engine::actions::posts::first_page(app, &profile.username, profile.pk, None).await?;
+    grid.declared = profile.posts;
+    Ok(Fetched::Grid(grid))
 }
 
 /// What a suspended piece of work left the loop to do.
@@ -336,7 +339,6 @@ pub async fn browse(
     // The account's small picture, fetched once the card has been up for a
     // moment and while the keys are read (`preview::Gallery`).
     let mut gallery = preview::Gallery::new();
-    let shared = app.client_shared();
 
     let colors = tui::colors_enabled();
     let mut receipts: Vec<String> = Vec::new();
@@ -392,7 +394,7 @@ pub async fn browse(
             })?;
 
             let event = gallery
-                .read(fetching(&shared))
+                .read(|address| Box::pin(app.download_preview(&address)))
                 .await
                 .map_err(input::unreadable)?;
             let key = match event {
@@ -599,18 +601,7 @@ pub async fn browse(
                                         level_frame!(),
                                     )?;
                                     let (read, stopped) = busy
-                                        .run(
-                                            &mut tui,
-                                            app.client().pacer().cancel_token(),
-                                            snob_engine::actions::posts::fetch_grid(
-                                                app.client(),
-                                                &profile.username,
-                                                viewer.pk,
-                                                Some(profile.pk),
-                                                1,
-                                                0,
-                                            ),
-                                        )
+                                        .run(&mut tui, app.cancel(), card_posts(app, profile))
                                         .await;
                                     if let Some(code) = stopped.leave() {
                                         break Ok(code);
@@ -629,9 +620,8 @@ pub async fn browse(
                                             let left = Box::pin(crate::ui::posts::browse_grid_in(
                                                 &mut tui,
                                                 &scratch,
-                                                app.client(),
+                                                app,
                                                 grid,
-                                                &viewer,
                                                 &mut receipts,
                                             ))
                                             .await?;
@@ -676,13 +666,8 @@ pub async fn browse(
                                 let (result, stopped) = busy
                                     .run(
                                         &mut tui,
-                                        app.client().pacer().cancel_token(),
-                                        walk_in(
-                                            app.client(),
-                                            &media.tray,
-                                            index,
-                                            &mut media.folders,
-                                        ),
+                                        app.cancel(),
+                                        walk_in(app, &media.tray, index, &mut media.folders),
                                     )
                                     .await;
                                 match result {
@@ -698,9 +683,9 @@ pub async fn browse(
                         Action::Download => {
                             if here == CardRow::Highlights {
                                 let (folder_note, stopped) = watching_cancel_keys(
-                                    app.client().pacer().cancel_token(),
+                                    app.cancel(),
                                     keep_folder(
-                                        app.client(),
+                                        app,
                                         &mut tui,
                                         &media.tray,
                                         state.hl_col,
@@ -751,7 +736,7 @@ pub async fn browse(
                                 let (text, stopped) = busy
                                     .run(
                                         &mut tui,
-                                        app.client().pacer().cancel_token(),
+                                        app.cancel(),
                                         pfp_open(app, profile, &mut media, &scratch),
                                     )
                                     .await;
@@ -771,7 +756,7 @@ pub async fn browse(
                                 let (text, stopped) = busy
                                     .run(
                                         &mut tui,
-                                        app.client().pacer().cancel_token(),
+                                        app.cancel(),
                                         pfp_keep(app, profile, &mut media, &mut receipts),
                                     )
                                     .await;
@@ -795,7 +780,7 @@ pub async fn browse(
                                 let (fetched, stopped) = busy
                                     .run(
                                         &mut tui,
-                                        app.client().pacer().cancel_token(),
+                                        app.cancel(),
                                         ensure_pfp(app, profile, &mut media),
                                     )
                                     .await;
@@ -951,9 +936,9 @@ pub async fn browse(
                             let (result, stopped) = busy
                                 .run(
                                     &mut tui,
-                                    app.client().pacer().cancel_token(),
+                                    app.cancel(),
                                     crate::ui::stories::open(
-                                        app.client(),
+                                        app,
                                         &stem,
                                         items,
                                         folder.selected,
@@ -978,9 +963,9 @@ pub async fn browse(
                             let (result, stopped) = busy
                                 .run(
                                     &mut tui,
-                                    app.client().pacer().cancel_token(),
+                                    app.cancel(),
                                     crate::ui::stories::keep(
-                                        app.client(),
+                                        app,
                                         &stem,
                                         items,
                                         folder.selected,
@@ -1015,9 +1000,9 @@ pub async fn browse(
                             let (file, stopped) = busy
                                 .run(
                                     &mut tui,
-                                    app.client().pacer().cancel_token(),
+                                    app.cancel(),
                                     crate::ui::stories::fetched(
-                                        app.client(),
+                                        app,
                                         &stem,
                                         items,
                                         at,
@@ -1315,7 +1300,7 @@ async fn followed_by_open(
             printable(&profile.username)
         );
         let walked = profile::mutuals(
-            app.client(),
+            app,
             profile.pk,
             &profile.username,
             mutual.count,
@@ -1400,7 +1385,7 @@ async fn ensure_pfp(app: &App, profile: &Profile, media: &mut Media) -> Result<(
         }
         media.pfp = Some(
             profile::picture(
-                app.client(),
+                app,
                 profile.pk,
                 &profile.username,
                 profile.pfp_url.clone(),
@@ -1429,9 +1414,9 @@ async fn story_open(
     let (result, stopped) = busy
         .run(
             tui,
-            app.client().pacer().cancel_token(),
+            app.cancel(),
             crate::ui::stories::open(
-                app.client(),
+                app,
                 &profile.username,
                 &media.stories,
                 index,
@@ -1456,9 +1441,9 @@ async fn story_keep(
     let (result, stopped) = busy
         .run(
             tui,
-            app.client().pacer().cancel_token(),
+            app.cancel(),
             crate::ui::stories::keep(
-                app.client(),
+                app,
                 &profile.username,
                 &media.stories,
                 index,
@@ -1484,9 +1469,9 @@ async fn story_fetched(
 ) -> (Result<PathBuf>, Stopped) {
     busy.run(
         tui,
-        app.client().pacer().cancel_token(),
+        app.cancel(),
         crate::ui::stories::fetched(
-            app.client(),
+            app,
             &profile.username,
             &media.stories,
             index,
@@ -1727,7 +1712,6 @@ pub(crate) async fn peek(
     media.pictured = pictured(profile);
     media.pictures = preview::Gallery::draws();
     let mut gallery = preview::Gallery::new();
-    let shared = app.client_shared();
     let mut state = State {
         level: Level::Card,
         row: opening.first().copied().unwrap_or(0),
@@ -1769,7 +1753,7 @@ pub(crate) async fn peek(
         }
         tui.terminal.draw(peek_frame!())?;
         let read = gallery
-            .read(fetching(&shared))
+            .read(|address| Box::pin(app.download_preview(&address)))
             .await
             .map_err(input::unreadable)?;
         let key = match read {
@@ -1921,7 +1905,7 @@ pub(crate) async fn peek(
                     let (text, stopped) = busy
                         .run(
                             tui,
-                            app.client().pacer().cancel_token(),
+                            app.cancel(),
                             pfp_open(app, profile, &mut media, scratch),
                         )
                         .await;
@@ -1938,7 +1922,7 @@ pub(crate) async fn peek(
                     let (text, stopped) = busy
                         .run(
                             tui,
-                            app.client().pacer().cancel_token(),
+                            app.cancel(),
                             pfp_keep(app, profile, &mut media, receipts),
                         )
                         .await;
@@ -1956,11 +1940,7 @@ pub(crate) async fn peek(
                     }
                     let busy = Busy::begin(tui, "Fetching the picture...", peek_frame!())?;
                     let (fetched, stopped) = busy
-                        .run(
-                            tui,
-                            app.client().pacer().cancel_token(),
-                            ensure_pfp(app, profile, &mut media),
-                        )
+                        .run(tui, app.cancel(), ensure_pfp(app, profile, &mut media))
                         .await;
                     if let Some(code) = stopped.leave() {
                         return Ok(Some(code));

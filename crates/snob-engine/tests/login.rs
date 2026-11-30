@@ -451,7 +451,7 @@ async fn a_look_again_from_the_tab_keeps_a_new_picture_and_asks_instagram_nothin
     card.biography = Some("a bio from long ago".into());
     card.save(&account).unwrap();
     let stored = stored_session(&sandbox, world::ME).unwrap();
-    let client = |page: bool| {
+    let app = |page: bool| {
         let client = IgClient::new(
             stored.clone(),
             app::pacer_saying_a_line(
@@ -463,14 +463,22 @@ async fn a_look_again_from_the_tab_keeps_a_new_picture_and_asks_instagram_nothin
             .unwrap(),
         )
         .unwrap();
-        if page {
+        let client = if page {
             client.with_page(std::sync::Arc::new(snob_fake_ig::tab::TestTab::new(
                 world(),
                 &stored,
             )))
         } else {
             client
-        }
+        };
+        app::App::for_test_in_memory(
+            client,
+            app::Viewer {
+                pk: Pk::new(world::ME),
+                username: None,
+            },
+        )
+        .unwrap()
     };
     let asked_instagram = || async {
         asked_with(&session)
@@ -481,14 +489,14 @@ async fn a_look_again_from_the_tab_keeps_a_new_picture_and_asks_instagram_nothin
     };
     let before = asked_instagram().await;
 
-    assert!(!viewer::look_again(&client(false), &account).await);
+    assert!(!viewer::look_again(&app(false), &account).await);
     assert_eq!(
         Card::load(&account).unwrap().picture.as_deref(),
         Some("https://cdn.example.invalid/an-old-picture_n.jpg"),
         "without a browser it would cost a request: the card stays"
     );
 
-    assert!(viewer::look_again(&client(true), &account).await);
+    assert!(viewer::look_again(&app(true), &account).await);
     let card = Card::load(&account).unwrap();
     assert_ne!(
         card.picture.as_deref(),
@@ -506,7 +514,7 @@ async fn a_look_again_from_the_tab_keeps_a_new_picture_and_asks_instagram_nothin
             .starts_with(b"\xff\xd8\xff")
     );
     assert!(
-        !viewer::look_again(&client(true), &account).await,
+        !viewer::look_again(&app(true), &account).await,
         "the same picture is not fetched again"
     );
     assert_eq!(asked_instagram().await, before, "the document said it all");
@@ -518,8 +526,8 @@ async fn the_picture_is_fetched_once_and_goes_with_the_session() {
     let session = sessionid(world::ME, "picture");
     let account = sandbox.paths.account(Pk::new(world::ME));
     paste(&sandbox, &session).await.unwrap();
-    let client = || {
-        IgClient::new(
+    let app = || {
+        let client = IgClient::new(
             stored_session(&sandbox, world::ME).unwrap(),
             app::pacer_saying_a_line(
                 &account,
@@ -529,10 +537,18 @@ async fn the_picture_is_fetched_once_and_goes_with_the_session() {
             )
             .unwrap(),
         )
+        .unwrap();
+        app::App::for_test_in_memory(
+            client,
+            app::Viewer {
+                pk: Pk::new(world::ME),
+                username: None,
+            },
+        )
         .unwrap()
     };
 
-    let picture = viewer::picture(&client(), &account)
+    let picture = viewer::picture(&app(), &account)
         .await
         .expect("the picture is kept");
     assert_eq!(picture, account.viewer_picture());
@@ -550,7 +566,7 @@ async fn the_picture_is_fetched_once_and_goes_with_the_session() {
     };
     let once = fetches().await;
 
-    assert!(viewer::picture(&client(), &account).await.is_some());
+    assert!(viewer::picture(&app(), &account).await.is_some());
     assert_eq!(
         fetches().await,
         once,

@@ -15,6 +15,7 @@ use snob_ig::model::dash::Track;
 use super::{Kind, MAX_STORY_BYTES, Story};
 use crate::platform::ffmpeg::{self, Ffmpeg};
 use crate::platform::files::{self, ABANDONED_AFTER};
+use crate::runtime::app::App;
 use crate::runtime::exit::{ExitCode, ExitError};
 use crate::runtime::host;
 
@@ -31,7 +32,7 @@ pub enum Saved {
 /// written to `<stem>.<pid>.part` and put under its name once whole, never
 /// over one that is there (`files::place_new`).
 pub async fn save_story(
-    client: &IgClient,
+    app: &App,
     stem_base: &str,
     items: &[Story],
     number: usize,
@@ -41,13 +42,13 @@ pub async fn save_story(
     let [file] = &story_files(stem_base, items, &[number], videos)[..] else {
         return Err(anyhow!("story {number} has no downloadable version"));
     };
-    save_file(client, file, dir).await
+    save_file(app, file, dir).await
 }
 
 /// [`save_story`] into `path`, replacing it as `-o` does, but only with a
 /// file that arrived whole ([`save_file_to`]).
 pub async fn save_story_to(
-    client: &IgClient,
+    app: &App,
     stem_base: &str,
     items: &[Story],
     number: usize,
@@ -57,7 +58,7 @@ pub async fn save_story_to(
     let [file] = &story_files(stem_base, items, &[number], videos)[..] else {
         return Err(anyhow!("story {number} has no downloadable version"));
     };
-    save_file_to(client, file, path).await
+    save_file_to(app, file, path).await
 }
 
 /// Saves item `index` of `items` where the user works, as a view's key keeps
@@ -67,7 +68,7 @@ pub async fn save_story_to(
 /// file already there. With it the sentence a video kept as the app's file
 /// instead says.
 pub async fn keep_story(
-    client: &IgClient,
+    app: &App,
     stem_base: &str,
     items: &[Story],
     index: usize,
@@ -88,7 +89,7 @@ pub async fn keep_story(
             .with_context(|| format!("could not write {}", path.display()))?;
         return Ok((path, None));
     }
-    match save_file_saying(client, file, dir).await? {
+    match save_file_saying(app, file, dir).await? {
         (Saved::Now(path), said) => Ok((path, said)),
         (Saved::Already(path), _) => Err(anyhow!("{} is already here", path.display())),
     }
@@ -237,7 +238,7 @@ pub(crate) fn already_saved(dir: &Path, stem: &str) -> Option<PathBuf> {
 
 /// Downloads all of them into a directory, each video as `videos` says.
 pub async fn download_many(
-    client: std::sync::Arc<IgClient>,
+    app: &App,
     stem_base: String,
     items: Vec<Story>,
     numbers: Vec<usize>,
@@ -245,7 +246,7 @@ pub async fn download_many(
     videos: &Videos,
 ) -> Result<ExitCode> {
     let files = story_files(&stem_base, &items, &numbers, videos);
-    download_named(client, files, destination, "stories").await
+    download_named(app, files, destination, "stories").await
 }
 
 /// One file of a [`download_named`]: the number it is reported under, the
@@ -354,8 +355,12 @@ impl Videos {
 /// `file` saved into `dir`: from its best tracks, joined by ffmpeg, when it has
 /// them and an ffmpeg to join them; from its progressive file otherwise, and
 /// when the join fails, which is said on standard error.
-pub async fn save_file(client: &IgClient, file: &Named, dir: &Path) -> Result<Saved> {
-    let (saved, said) = save_file_saying(client, file, dir).await?;
+pub async fn save_file(app: &App, file: &Named, dir: &Path) -> Result<Saved> {
+    save_file_with(app.client(), file, dir).await
+}
+
+async fn save_file_with(client: &IgClient, file: &Named, dir: &Path) -> Result<Saved> {
+    let (saved, said) = save_file_saying_with(client, file, dir).await?;
     if let Some(said) = said {
         host::warn(&said);
     }
@@ -367,6 +372,14 @@ pub async fn save_file(client: &IgClient, file: &Named, dir: &Path) -> Result<Sa
 /// in the middle of a frame breaks it, and shows the sentence in its own
 /// note line instead.
 pub(crate) async fn save_file_saying(
+    app: &App,
+    file: &Named,
+    dir: &Path,
+) -> Result<(Saved, Option<String>)> {
+    save_file_saying_with(app.client(), file, dir).await
+}
+
+async fn save_file_saying_with(
     client: &IgClient,
     file: &Named,
     dir: &Path,
@@ -414,7 +427,8 @@ pub(crate) async fn save_file_saying(
 
 /// [`save_file`] into `path`, replacing it as `-o` does, but only with a
 /// file that arrived whole.
-pub async fn save_file_to(client: &IgClient, file: &Named, path: &Path) -> Result<()> {
+pub async fn save_file_to(app: &App, file: &Named, path: &Path) -> Result<()> {
+    let client = app.client();
     let (best, said) = joinable(file);
     if let Some(said) = said {
         host::warn(&said);
@@ -451,6 +465,20 @@ pub async fn save_file_to(client: &IgClient, file: &Named, path: &Path) -> Resul
     let mut out = files::Replacing::open(path)?;
     client.download_to(url, file.cap, out.file()).await?;
     out.commit()
+}
+
+/// Streams `file` into `sink` as it arrives, capped at `file.cap`.
+pub async fn stream_file(
+    app: &App,
+    file: &Named,
+    sink: &mut (impl std::io::Write + Send),
+) -> Result<()> {
+    let url = file
+        .url
+        .as_deref()
+        .ok_or_else(|| anyhow!("{} has no downloadable version", file.what))?;
+    app.client().download_to(url, file.cap, sink).await?;
+    Ok(())
 }
 
 /// The sentence for a video saved as the app's file because `why`.
@@ -560,7 +588,7 @@ async fn fetch_track(client: &IgClient, url: &str, cap: u64, part: &Path) -> Res
 /// carries: into `destination`, three at a time, past the ones that fail,
 /// said at the end as so many of the `noun`.
 pub async fn download_named(
-    client: std::sync::Arc<IgClient>,
+    app: &App,
     files: Vec<Named>,
     destination: Option<&Path>,
     noun: &str,
@@ -568,6 +596,7 @@ pub async fn download_named(
     use tokio::sync::Semaphore;
     use tokio::task::JoinSet;
 
+    let client = app.client_shared();
     let dir = destination.unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
 
@@ -587,7 +616,7 @@ pub async fn download_named(
             // so the only way this fails is the runtime shutting down, and
             // then there is nobody to report to.
             let _slot = slots.acquire_owned().await.ok()?;
-            let saved = save_file(&client, &file, &dir).await;
+            let saved = save_file_with(&client, &file, &dir).await;
             Some((file.number, saved))
         });
     }
@@ -692,12 +721,12 @@ pub(crate) fn best_weight(file: &Named) -> u64 {
 }
 
 /// The bytes of one story, from the CDN.
-pub async fn bytes_of(client: &IgClient, story: &Story) -> Result<Vec<u8>> {
+pub async fn bytes_of(app: &App, story: &Story) -> Result<Vec<u8>> {
     let url = story
         .url
         .as_deref()
         .ok_or_else(|| anyhow!("Instagram described this story but offered no media for it"))?;
-    Ok(client.download_capped(url, MAX_STORY_BYTES).await?)
+    Ok(app.client().download_capped(url, MAX_STORY_BYTES).await?)
 }
 
 /// What arrived, read from the bytes rather than from the URL.
@@ -778,7 +807,7 @@ pub(crate) struct Listed {
 /// file in order, a rest of `bounds` stopping the ones after it, a push-back
 /// ending the run. A row carries `note` when [`Listed::noted`].
 pub(crate) async fn keep_listed(
-    client: &IgClient,
+    app: &App,
     files: Vec<Listed>,
     dir: &Path,
     bounds: Bounds,
@@ -796,7 +825,7 @@ pub(crate) async fn keep_listed(
         noted,
     } in files
     {
-        if client.pacer().cancel_token().is_canceled() {
+        if app.cancel().is_canceled() {
             return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
         }
         if let Some(why) = bounds.passed(fetched, started) {
@@ -807,9 +836,9 @@ pub(crate) async fn keep_listed(
             continue;
         }
         let kept = if noted {
-            save_file_saying(client, &file, &directory).await
+            save_file_saying(app, &file, &directory).await
         } else {
-            save_file(client, &file, &directory)
+            save_file(app, &file, &directory)
                 .await
                 .map(|kept| (kept, None))
         };
@@ -885,12 +914,12 @@ pub(crate) async fn keep_listed(
 /// --json`, which `snob mcp` runs for an agent); `posts::save_telling` is the
 /// same for a post's items.
 pub async fn save_telling(
-    client: &IgClient,
+    app: &App,
     files: Vec<Told>,
     dir: &Path,
     bounds: Bounds,
 ) -> Result<(serde_json::Map<String, serde_json::Value>, usize)> {
-    let report = told_report(client, files, dir, bounds).await?;
+    let report = told_report(app, files, dir, bounds).await?;
     let failures = report.failed.len();
     let document = match snob_core::doc::json(&report) {
         serde_json::Value::Object(document) => document,
@@ -904,22 +933,17 @@ pub async fn save_telling(
 /// of each file. **Kept whatever became of them**: a file that failed makes
 /// it an error that carries the document ([`saved::Saved::not_all_saved`]).
 pub async fn save_told(
-    client: &IgClient,
+    app: &App,
     about: saved::About,
     files: Vec<Told>,
     dir: &Path,
     bounds: Bounds,
 ) -> Result<saved::Saved> {
-    let report = told_report(client, files, dir, bounds).await?;
+    let report = told_report(app, files, dir, bounds).await?;
     Ok(saved::Saved { about, report })
 }
 
-async fn told_report(
-    client: &IgClient,
-    files: Vec<Told>,
-    dir: &Path,
-    bounds: Bounds,
-) -> Result<Report> {
+async fn told_report(app: &App, files: Vec<Told>, dir: &Path, bounds: Bounds) -> Result<Report> {
     let files = files
         .into_iter()
         .map(|Told { file, pk, kind }| Listed {
@@ -932,7 +956,7 @@ async fn told_report(
             file,
         })
         .collect();
-    keep_listed(client, files, dir, bounds).await
+    keep_listed(app, files, dir, bounds).await
 }
 
 /// `bytes`, the profile picture of `username`, saved into `dir`, a directory

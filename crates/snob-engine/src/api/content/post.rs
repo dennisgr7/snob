@@ -69,28 +69,22 @@ impl UseCase for Post {
             let link = likers::link(&request.link)?;
             let query = request.query.checked()?;
             let app = cx.account()?;
-            let (post, first) = posts::open_link(app.client(), &link).await?;
+            let (post, first) = posts::open_link(&app, &link).await?;
             if app.cancel().is_canceled() {
                 return Err(Failure::interrupted());
             }
-            let Some(mut comments) =
-                posts::read_on(app.client(), &post, first?, query.comments).await?
+            let Some(mut comments) = posts::read_on(&app, &post, first?, query.comments).await?
             else {
                 return Err(Failure::interrupted());
             };
-            let Some(threads) = posts::read_threads(
-                app.client(),
-                &post,
-                &mut comments,
-                query.replies,
-                &query.replies_of,
-            )
-            .await?
+            let Some(threads) =
+                posts::read_threads(&app, &post, &mut comments, query.replies, &query.replies_of)
+                    .await?
             else {
                 return Err(Failure::interrupted());
             };
             let pictures = if request.pictures {
-                media::small_pictures(app.client(), post.thumbs()).await?
+                media::small_pictures(&app, post.thumbs()).await?
             } else {
                 Vec::new()
             };

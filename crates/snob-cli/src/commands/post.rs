@@ -66,13 +66,13 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
     // so neither the view, the printed form nor a download does otherwise;
     // the printed form reads on when asked to. The view opens on a post whose
     // comments were refused and says so; the others fail on it.
-    let (post, first) = posts::open_link(app.client(), &link).await?;
+    let (post, first) = posts::open_link(&app, &link).await?;
     if app.cancel().is_canceled() {
         return Ok(ExitCode::Interrupted);
     }
 
     if browses {
-        return crate::ui::posts::browse_post(app.client(), post, first, app.viewer(), paths).await;
+        return crate::ui::posts::browse_post(&app, post, first, paths).await;
     }
     first?;
     let Some(selection) = args.action.selection() else {
@@ -109,7 +109,7 @@ async fn save_telling(
     let files = videos.prepare(numbers.iter().map(|n| post.file(n - 1)).collect());
     let total = files.len();
     let dir = destination.unwrap_or(Path::new("."));
-    let (document, failed) = posts::save_telling(app.client(), post, files, dir, bounds).await?;
+    let (document, failed) = posts::save_telling(app, post, files, dir, bounds).await?;
     ui::say!("{}", serde_json::to_string_pretty(&document)?);
     if failed > 0 {
         return Err(ExitError::new(

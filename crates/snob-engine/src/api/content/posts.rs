@@ -62,7 +62,7 @@ impl UseCase for Posts {
             let (fetched, read) = match request.tab {
                 None => {
                     posts::read_grid(
-                        app.client(),
+                        &app,
                         &whose.typed,
                         viewer,
                         whose.known,
@@ -74,7 +74,7 @@ impl UseCase for Posts {
                 }
                 Some(tab) => {
                     posts::read_tab(
-                        app.client(),
+                        &app,
                         &whose.typed,
                         viewer,
                         whose.known,
@@ -100,7 +100,7 @@ impl UseCase for Posts {
                             (index + 1, first.and_then(|item| item.thumb.clone()))
                         })
                         .collect();
-                    media::small_pictures(app.client(), firsts).await?
+                    media::small_pictures(&app, firsts).await?
                 }
                 _ => Vec::new(),
             };

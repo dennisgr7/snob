@@ -9,8 +9,8 @@ use snob_engine::actions::media::{
     self, Saved, Story, Videos, bytes_of, download_many, save_story, save_story_to,
 };
 use snob_engine::platform::files;
+use snob_engine::runtime::app::App;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::ig::IgClient;
 
 use crate::cli::{DownloadSelection, Format};
 use crate::output::{self, Presentation, Rendered};
@@ -103,7 +103,7 @@ pub(crate) fn numbers_of(
 /// Downloads items of one listing by the numbers it printed, each video as
 /// `videos` says.
 pub(crate) async fn download_selected(
-    client: std::sync::Arc<IgClient>,
+    app: &App,
     stem_base: String,
     items: &[Story],
     selection: DownloadSelection,
@@ -117,15 +117,7 @@ pub(crate) async fn download_selected(
         files::one_file_to_stdout(numbers.len())?;
     }
     let [number] = numbers[..] else {
-        return download_many(
-            client,
-            stem_base,
-            items.to_vec(),
-            numbers,
-            destination,
-            videos,
-        )
-        .await;
+        return download_many(app, stem_base, items.to_vec(), numbers, destination, videos).await;
     };
     // One-based because that is what the listing shows.
     let story = number
@@ -135,13 +127,13 @@ pub(crate) async fn download_selected(
     match destination {
         // `-o -`: the file itself, and nothing said about where it went.
         Some(_) if to_stdout => {
-            let bytes = bytes_of(&client, story).await?;
+            let bytes = bytes_of(app, story).await?;
             files::write_bytes(&bytes, None)?;
         }
         // A directory that is there already: the file goes into it under the
         // listing's name, as several would.
         Some(dir) if dir.is_dir() => {
-            match save_story(&client, &stem_base, items, number, dir, videos).await? {
+            match save_story(app, &stem_base, items, number, dir, videos).await? {
                 Saved::Now(path) => ui::info(&format!("Saved {}", path.display())),
                 Saved::Already(path) => ui::info(&format!("Already saved {}", path.display())),
             }
@@ -149,11 +141,10 @@ pub(crate) async fn download_selected(
         // The user named it, so replacing what is there is their call -- and so
         // is downloading it again.
         Some(path) => {
-            save_story_to(&client, &stem_base, items, number, path, videos).await?;
+            save_story_to(app, &stem_base, items, number, path, videos).await?;
             ui::info(&format!("Saved {}", path.display()));
         }
-        None => match save_story(&client, &stem_base, items, number, Path::new("."), videos).await?
-        {
+        None => match save_story(app, &stem_base, items, number, Path::new("."), videos).await? {
             Saved::Now(path) => ui::info(&format!("Saved {}", path.display())),
             Saved::Already(path) => ui::info(&format!("Already saved {}", path.display())),
         },
@@ -182,7 +173,7 @@ pub(crate) struct Telling<'a> {
 impl Telling<'_> {
     pub(crate) async fn run(
         self,
-        client: &IgClient,
+        app: &App,
         no_such: impl Fn(usize) -> anyhow::Error,
     ) -> Result<ExitCode> {
         use media::{save_telling, told_files};
@@ -191,7 +182,7 @@ impl Telling<'_> {
         let files = told_files(self.username, self.kind, self.items, &numbers, self.videos);
         let total = files.len();
         let dir = self.destination.unwrap_or(Path::new("."));
-        let (told, failed) = save_telling(client, files, dir, self.bounds).await?;
+        let (told, failed) = save_telling(app, files, dir, self.bounds).await?;
         let mut document = self.about;
         document.extend(told);
         ui::say!(

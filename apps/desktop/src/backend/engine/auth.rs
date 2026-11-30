@@ -82,7 +82,7 @@ async fn done(paths: &AppPaths, secrets: &SecretStore, viewer: Viewer) -> SignIn
     });
     match opened {
         Ok(Some(app)) => {
-            snob_engine::runtime::viewer::look_again_app(&app, &account).await;
+            snob_engine::runtime::viewer::look_again(&app, &account).await;
             if let Some(name) = &username {
                 snob_engine::runtime::viewer::read_after_login(&app, &account, name).await;
             }
@@ -408,7 +408,7 @@ impl AuthBackend for EngineBackend {
                         .and_then(|acting| acting.begin(front, WhenHeld::Refuse))
                     {
                         Ok(app) => {
-                            snob_engine::runtime::viewer::look_again_app(&app, &account).await;
+                            snob_engine::runtime::viewer::look_again(&app, &account).await;
                         }
                         Err(e) => {
                             tracing::debug!(error = %e.error(), "the account was not looked at again");

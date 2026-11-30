@@ -37,9 +37,9 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
         let app = common::reader(&store, paths, args.interactive, false)?;
 
         // Nothing here records a cooldown.
-        let before = app.client().pacer().spent();
+        let before = app.spent();
         let known = target::known_pk(&app, &args.target)?;
-        let picture = fetch(app.client(), &args.target, known).await?;
+        let picture = fetch(&app, &args.target, known).await?;
         if app.cancel().is_canceled() {
             return Ok(ExitCode::Interrupted);
         }
@@ -123,7 +123,7 @@ async fn browse(
             let from = s.app.viewer();
             let switched = common::switch(store, paths, from, &to, false, async |app: &mut App| {
                 let known = target::known_pk(app, &name)?;
-                fetch(app.client(), &name, known).await
+                fetch(app, &name, known).await
             })
             .await?;
             Ok(match switched {
@@ -136,7 +136,7 @@ async fn browse(
             })
         },
         |s: &Session, several: bool| {
-            let spent = s.app.client().pacer().spent().saturating_sub(s.before);
+            let spent = s.app.spent().saturating_sub(s.before);
             let whom = if several {
                 format!(" as {}", s.app.viewer().label())
             } else {
@@ -240,8 +240,16 @@ mod tests {
         let client = IgClient::new(session, Pacer::new(budget.clone()))
             .unwrap()
             .with_base_url(Url::parse(&server.uri()).unwrap());
+        let app = App::for_test_in_memory(
+            client,
+            Viewer {
+                pk: snob_core::Pk::new(42),
+                username: None,
+            },
+        )
+        .unwrap();
 
-        let result = fetch(&client, target, None).await;
+        let result = fetch(&app, target, None).await;
         let reserved = budget.0.load(std::sync::atomic::Ordering::Relaxed);
         (result, reserved)
     }

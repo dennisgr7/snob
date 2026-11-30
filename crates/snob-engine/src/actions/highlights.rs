@@ -13,11 +13,11 @@ use snob_core::doc::Document;
 use snob_core::doc::media as doc;
 use snob_core::model::printable;
 use snob_core::{Epoch, Pk};
-use snob_ig::client::IgClient;
 use snob_ig::model::WebProfileInfo;
 
 use crate::actions::lists::target;
 use crate::actions::media::{Holder, Story, story_from};
+use crate::runtime::app::App;
 
 /// One highlight as the tray lists it: the cover the profile shows, not yet
 /// its items.
@@ -121,14 +121,14 @@ impl Document for Listed {
 /// refused when the tray has some and not that one, before anything more is
 /// asked for. `None` when `stop` was raised between two reads.
 pub async fn read(
-    client: &IgClient,
+    app: &App,
     typed: &str,
     viewer: Pk,
     known: Option<Pk>,
     number: Option<usize>,
     stop: impl Fn() -> bool,
 ) -> Result<Option<Listed>> {
-    let fetched = tray(client, typed, viewer, known).await?;
+    let fetched = tray(app, typed, viewer, known).await?;
     if stop() {
         return Ok(None);
     }
@@ -144,7 +144,7 @@ pub async fn read(
             pictures: Vec::new(),
         })),
         Shown::Entry { number, entry } => {
-            let items = items(client, tray, entry).await?;
+            let items = items(app, tray, entry).await?;
             if stop() {
                 return Ok(None);
             }
@@ -160,7 +160,7 @@ pub async fn read(
 
 /// `listed` with a small picture beside each thing it lists: a highlight's
 /// cover, an item's thumbnail.
-pub async fn pictured(client: &IgClient, listed: Listed) -> Result<Listed> {
+pub async fn pictured(app: &App, listed: Listed) -> Result<Listed> {
     let numbered = |addresses: Vec<Option<String>>| {
         addresses
             .into_iter()
@@ -175,7 +175,7 @@ pub async fn pictured(client: &IgClient, listed: Listed) -> Result<Listed> {
         } => {
             let covers = numbered(tray.entries.iter().map(|e| e.cover.clone()).collect());
             Listed::Tray {
-                pictures: crate::actions::media::small_pictures(client, covers).await?,
+                pictures: crate::actions::media::small_pictures(app, covers).await?,
                 fetched: Fetched::Tray(tray),
             }
         }
@@ -187,7 +187,7 @@ pub async fn pictured(client: &IgClient, listed: Listed) -> Result<Listed> {
         } => {
             let thumbs = numbered(items.iter().map(|story| story.thumb.clone()).collect());
             Listed::Items {
-                pictures: crate::actions::media::small_pictures(client, thumbs).await?,
+                pictures: crate::actions::media::small_pictures(app, thumbs).await?,
                 tray,
                 number,
                 items,
@@ -308,13 +308,11 @@ impl Tray {
 }
 
 /// The tray of the account `typed` names: its profile, then its tray.
-pub async fn tray(
-    client: &IgClient,
-    typed: &str,
-    viewer: Pk,
-    known: Option<Pk>,
-) -> Result<Fetched> {
-    let info = client.profile_named(target::clean(typed), known).await?;
+pub async fn tray(app: &App, typed: &str, viewer: Pk, known: Option<Pk>) -> Result<Fetched> {
+    let info = app
+        .client()
+        .profile_named(target::clean(typed), known)
+        .await?;
     // A private account serves its reels only to its followers, and asking
     // would spend a request on an empty answer and then say "none" for an
     // account that has some.
@@ -324,7 +322,7 @@ pub async fn tray(
         });
     }
     Ok(Fetched::Tray(Tray {
-        entries: entries(client, &info).await?,
+        entries: entries(app, &info).await?,
         username: info.username,
     }))
 }
@@ -334,11 +332,14 @@ pub async fn tray(
 ///
 /// **A profile that says it has none is not asked**: zero is an answer it
 /// already gave, and the tray would spend a request on an empty list.
-pub(crate) async fn entries(client: &IgClient, info: &WebProfileInfo) -> Result<Vec<Highlight>> {
+pub(crate) async fn entries(app: &App, info: &WebProfileInfo) -> Result<Vec<Highlight>> {
     if info.highlight_reel_count == Some(0) {
         return Ok(Vec::new());
     }
-    let tray = client.highlights_tray(info.id, &info.username).await?;
+    let tray = app
+        .client()
+        .highlights_tray(info.id, &info.username)
+        .await?;
     Ok(tray
         .into_iter()
         .map(|h| Highlight {
@@ -353,9 +354,13 @@ pub(crate) async fn entries(client: &IgClient, info: &WebProfileInfo) -> Result<
 }
 
 /// The items of `entry`, one of `tray`'s; none when it no longer exists.
-pub async fn items(client: &IgClient, tray: &Tray, entry: &Highlight) -> Result<Vec<Story>> {
+pub async fn items(app: &App, tray: &Tray, entry: &Highlight) -> Result<Vec<Story>> {
     let ids: Vec<String> = tray.entries.iter().map(|e| e.id.clone()).collect();
-    let Some(reel) = client.highlight(&entry.id, &ids, &tray.username).await? else {
+    let Some(reel) = app
+        .client()
+        .highlight(&entry.id, &ids, &tray.username)
+        .await?
+    else {
         return Ok(Vec::new());
     };
     Ok(reel.items.iter().map(story_from).collect())

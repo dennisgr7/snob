@@ -8,20 +8,20 @@ use anyhow::{Result, anyhow};
 use serde_json::Value;
 use snob_core::doc::Document as _;
 use snob_core::doc::saved;
-use snob_ig::client::IgClient;
 
 use super::{Post, post_document};
 pub use crate::actions::media::Videos;
 use crate::actions::media::{Bounds, Named, Saved, save_file_saying, save_named};
 use crate::platform::files;
+use crate::runtime::app::App;
 
 /// Saves item `index` (zero-based) of `post` into `dir` under its own name,
 /// as its progressive file: what the view hands the system viewer, which
 /// starts at once and plays anywhere (QuickTime plays no VP9).
-async fn save_item(client: &IgClient, post: &Post, index: usize, dir: &Path) -> Result<Saved> {
+async fn save_item(app: &App, post: &Post, index: usize, dir: &Path) -> Result<Saved> {
     let file = post.file(index);
     save_named(
-        client,
+        app.client(),
         &file.stem,
         file.url.as_deref(),
         &file.what,
@@ -49,12 +49,12 @@ fn kept_file(post: &Post, index: usize) -> Result<Named> {
 /// Saves item `index` of `post` into `dir` as the view keeps one, with the
 /// sentence to show when it was saved as the app's smaller file after all.
 async fn keep_one(
-    client: &IgClient,
+    app: &App,
     post: &Post,
     index: usize,
     dir: &Path,
 ) -> Result<(Saved, Option<String>)> {
-    save_file_saying(client, &kept_file(post, index)?, dir).await
+    save_file_saying(app, &kept_file(post, index)?, dir).await
 }
 
 /// What [`keep_item`] saved: where, and the sentence to show beside it
@@ -88,13 +88,13 @@ pub struct Kept {
 /// nothing is, since every file goes in under a name of its own
 /// (`media::save_named`).
 pub async fn save_telling(
-    client: &IgClient,
+    app: &App,
     post: &Post,
     files: Vec<Named>,
     dir: &Path,
     bounds: Bounds,
 ) -> Result<(Value, usize)> {
-    let told = save_told(client, post, files, dir, bounds).await?;
+    let told = save_told(app, post, files, dir, bounds).await?;
     let failures = told.report.failed.len();
     Ok((told.to_json(), failures))
 }
@@ -102,7 +102,7 @@ pub async fn save_telling(
 /// [`save_telling`] as its document: **kept whatever became of the files**,
 /// a file that failed making it an error that carries the document.
 pub async fn save_told(
-    client: &IgClient,
+    app: &App,
     post: &Post,
     files: Vec<Named>,
     dir: &Path,
@@ -123,7 +123,7 @@ pub async fn save_told(
             }
         })
         .collect();
-    let report = crate::actions::media::keep_listed(client, files, dir, bounds).await?;
+    let report = crate::actions::media::keep_listed(app, files, dir, bounds).await?;
     let about = post_document(post, None);
     Ok(saved::Saved {
         about: saved::About::Post {
@@ -165,7 +165,7 @@ pub type Opened = Vec<Option<PathBuf>>;
 /// app's own file, and not opened: once per item, so asking twice is one
 /// download.
 pub async fn fetched_item(
-    client: &IgClient,
+    app: &App,
     post: &Post,
     index: usize,
     scratch: &Path,
@@ -176,7 +176,7 @@ pub async fn fetched_item(
     {
         return Ok(existing);
     }
-    let path = match save_item(client, post, index, scratch).await? {
+    let path = match save_item(app, post, index, scratch).await? {
         Saved::Now(path) | Saved::Already(path) => path,
     };
     if opened.len() < post.items.len() {
@@ -202,7 +202,7 @@ pub struct KeptPost {
 /// Saves item `index` of `post` into `dir`: the copy already fetched to look
 /// at, when there is one and it is what would be saved, and otherwise the CDN's.
 pub async fn keep_item(
-    client: &IgClient,
+    app: &App,
     post: &Post,
     index: usize,
     opened: &Opened,
@@ -223,7 +223,7 @@ pub async fn keep_item(
             said: None,
         });
     }
-    match keep_one(client, post, index, dir).await? {
+    match keep_one(app, post, index, dir).await? {
         (Saved::Now(path), said) => Ok(Kept { path, said }),
         (Saved::Already(path), _) => Err(anyhow!("{} is already here", path.display())),
     }
@@ -231,11 +231,11 @@ pub async fn keep_item(
 
 /// Saves every item of `post` into `dir`, one at a time, returning what was
 /// saved.
-pub async fn keep_post(client: &IgClient, post: &Post, dir: &Path) -> KeptPost {
+pub async fn keep_post(app: &App, post: &Post, dir: &Path) -> KeptPost {
     let total = post.items.len();
     let (mut kept, mut failed, mut smaller) = (0usize, 0usize, 0usize);
     for index in 0..total {
-        if client.pacer().cancel_token().is_canceled() {
+        if app.cancel().is_canceled() {
             return KeptPost {
                 code: post.code.clone(),
                 total,
@@ -245,7 +245,7 @@ pub async fn keep_post(client: &IgClient, post: &Post, dir: &Path) -> KeptPost {
                 canceled: true,
             };
         }
-        match keep_one(client, post, index, dir).await {
+        match keep_one(app, post, index, dir).await {
             Ok((_, said)) => {
                 kept += 1;
                 smaller += usize::from(said.is_some());
