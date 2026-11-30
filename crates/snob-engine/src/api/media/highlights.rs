@@ -64,3 +64,125 @@ impl UseCase for Highlights {
 pub(crate) fn entry() -> Option<Entry> {
     Some(Entry::of::<Highlights>())
 }
+
+#[cfg(test)]
+mod tests {
+    use snob_core::session::{Session, SessionOrigin};
+    use snob_core::{Epoch, Pk};
+
+    use super::*;
+    use crate::api::{By, Call, Engine, Who};
+    use crate::engine::{EngineConfig, Transport};
+    use crate::runtime::app::OpenConfig;
+    use crate::runtime::exit::ExitCode;
+    use crate::store::paths::{AccountPaths, AppPaths};
+    use crate::store::registry::Registry;
+    use crate::store::secrets::SecretStore;
+
+    const ME: Pk = Pk::new(42);
+
+    struct Sandbox {
+        _tmp: tempfile::TempDir,
+        engine: Engine,
+        me: AccountPaths,
+        secrets: SecretStore,
+    }
+
+    impl Drop for Sandbox {
+        fn drop(&mut self) {
+            let _ = self.secrets.session_of(&self.me).delete();
+        }
+    }
+
+    async fn sandbox(name: &str, signed_in: bool) -> Sandbox {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        paths.ensure_dirs().unwrap();
+        let secrets = SecretStore::new(paths.clone(), true).with_service(&format!(
+            "snob-ig-test-highlights-{name}-{}",
+            std::process::id()
+        ));
+        let me = paths.account(ME);
+        if signed_in {
+            let session =
+                Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste)
+                    .unwrap();
+            me.admit_session(session.created_at).unwrap();
+            secrets.session_of(&me).save(&session).unwrap();
+            Registry::update(&paths, |registry| {
+                registry.upsert(ME, "me", Epoch::new(1));
+                registry.active = Some(ME);
+            })
+            .unwrap();
+        }
+        let engine = Engine::open(EngineConfig {
+            transport: Transport::Nothing,
+            limits: OpenConfig {
+                max_wait: None,
+                spend_alone: true,
+            },
+            ..EngineConfig::new(paths, secrets.clone())
+        })
+        .await
+        .unwrap()
+        .engine;
+        Sandbox {
+            _tmp: tmp,
+            engine,
+            me,
+            secrets,
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_session_highlights_refuses_with_no_session() {
+        let sandbox = sandbox("no-session", false).await;
+        let refused = sandbox
+            .engine
+            .run::<Highlights>(
+                Call::quiet(Who::Active),
+                Request {
+                    target: None,
+                    highlight: None,
+                    pictures: false,
+                },
+            )
+            .await
+            .expect_err("no session");
+        assert_eq!(refused.kind(), ExitCode::NoSession);
+    }
+
+    #[tokio::test]
+    async fn in_a_cooldown_highlights_refuses_before_opening_the_account() {
+        let sandbox = sandbox("cooldown", true).await;
+        crate::runtime::budget::start_cooldown_for_test(
+            &sandbox.me,
+            "throttled",
+            std::time::Duration::from_secs(7_200),
+        )
+        .unwrap();
+        let _held = crate::store::fs_security::try_lock_file(&sandbox.me.spend_lock())
+            .unwrap()
+            .expect("nothing else holds it");
+        for (by, highlight) in [(By::Person, None), (By::Agent, Some(1))] {
+            let call = Call {
+                by,
+                ..Call::quiet(Who::Active)
+            };
+            let refused = sandbox
+                .engine
+                .run::<Highlights>(
+                    call,
+                    Request {
+                        target: Some("someone".into()),
+                        highlight,
+                        pictures: false,
+                    },
+                )
+                .await
+                .expect_err("refused in cooldown before spend.lock");
+            assert_eq!(refused.kind(), ExitCode::RateLimited);
+            assert!(refused.doc.cooldown_until.is_some());
+        }
+    }
+}

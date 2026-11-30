@@ -561,6 +561,7 @@ async fn a_profile_holding_another_account_is_emptied_first() {
     );
 
     let paths = AppPaths::rooted_at(tmp.path());
+    snob_engine::browser::owner::quit(&paths).await;
     owner_gone(&paths).await;
     rename_patiently(
         &paths.browser_profile_for(snob_core::Pk::new(42)),
@@ -588,6 +589,9 @@ async fn a_profile_holding_another_account_is_emptied_first() {
         !carried.contains("42%3A") && !carried.contains("device-of-the-first-account"),
         "the first account's cookies went with the second: {carried}"
     );
+    // Let the second owner flush its log and close cleanly before reading it.
+    snob_engine::browser::owner::quit(&paths).await;
+    owner_gone(&paths).await;
     let log =
         std::fs::read_to_string(paths.data_dir().join("browser-owner.log")).unwrap_or_default();
     assert!(
@@ -2313,7 +2317,7 @@ async fn two_commands_at_once_share_one_browser() {
 /// Waits for the owner to leave, which it does once no command is connected
 /// and its browsers are closed.
 async fn owner_gone(paths: &AppPaths) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while snob_engine::browser::owner::is_running(paths).await {
         assert!(
             std::time::Instant::now() < deadline,

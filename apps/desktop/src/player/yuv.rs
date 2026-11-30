@@ -13,12 +13,17 @@ use snob_engine::platform::ffmpeg::play::Layout;
 /// Color matrix for limited-range YCbCr to BGRA conversion.
 #[derive(Debug, Clone, Copy)]
 pub struct Matrix {
-    /// Q15 coefficients: Y gain past 1, V to R past 1, U to G, V to G, U to B
-    /// past 2.
+    /// Q15 coefficients for the AVX2 path: Y gain past 1, V to R past 1,
+    /// U to G, V to G, U to B past 2.
+    #[cfg(target_arch = "x86_64")]
     y: i16,
+    #[cfg(target_arch = "x86_64")]
     rv: i16,
+    #[cfg(target_arch = "x86_64")]
     gu: i16,
+    #[cfg(target_arch = "x86_64")]
     gv: i16,
+    #[cfg(target_arch = "x86_64")]
     bu: i16,
     /// The same coefficients as floats for the scalar path.
     f: [f32; 5],
@@ -32,12 +37,18 @@ impl Matrix {
         } else {
             (1.164384, 1.596027, 0.391762, 0.812968, 2.017232)
         };
+        #[cfg(target_arch = "x86_64")]
         let q = |x: f64| (x * 32768.0).round() as i16;
         Self {
+            #[cfg(target_arch = "x86_64")]
             y: q(y - 1.0),
+            #[cfg(target_arch = "x86_64")]
             rv: q(rv - 1.0),
+            #[cfg(target_arch = "x86_64")]
             gu: q(-gu),
+            #[cfg(target_arch = "x86_64")]
             gv: q(-gv),
+            #[cfg(target_arch = "x86_64")]
             bu: q(bu - 2.0),
             f: [y as f32, rv as f32, gu as f32, gv as f32, bu as f32],
         }

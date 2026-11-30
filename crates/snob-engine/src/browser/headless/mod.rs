@@ -1925,16 +1925,28 @@ mod tests {
         )
         .await
         .unwrap();
-        // Until the reloaded document's app has sent its call.
+        // Until the reloaded document's DOM and app call have both settled:
+        // mid-reload reads can fail transiently while the previous execution
+        // context is torn down.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        let mut last_error = None;
         let reloaded = loop {
-            let values = live.page_values(Tab::Account).await.unwrap();
-            if values.web_session.as_deref() == Some("abc123:def456:jkl012") {
-                break values;
+            match live.page_values(Tab::Account).await {
+                Ok(values)
+                    if values.web_session.as_deref() == Some("abc123:def456:jkl012")
+                        && values
+                            .viewer
+                            .as_ref()
+                            .is_some_and(|v| v.username == "reloaded.viewer") =>
+                {
+                    break values;
+                }
+                Ok(_) => {}
+                Err(error) => last_error = Some(error),
             }
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "the page never reloaded"
+                "the page never reloaded (last error: {last_error:?})"
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         };

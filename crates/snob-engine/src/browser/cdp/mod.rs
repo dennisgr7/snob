@@ -478,9 +478,10 @@ impl Cdp {
 
     /// Whether the browser exited of its own accord, as it does when its last
     /// window is closed. **Waited for a moment**: the pipe closes before the
-    /// process is gone.
+    /// process is gone (up to 10 s on a loaded machine; returns as soon as it
+    /// exits).
     async fn was_closed(&self) -> bool {
-        for _ in 0..20 {
+        for _ in 0..100 {
             let ended = lock(&self.process).try_wait().ok().flatten();
             if let Some(ended) = ended {
                 return ended.code == Some(0);

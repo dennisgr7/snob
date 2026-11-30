@@ -425,3 +425,93 @@ async fn a_comparison_from_the_oldest_capture_says_so_in_json() {
     assert_eq!(alone["missing"], "earlier", "{told}");
     assert_eq!(told["lists"][0]["from"], Value::Null, "{told}");
 }
+
+/// CLI (`snob scans --format json`), MCP (`snob_scans`), and the engine scan
+/// list that desktop's `ScansBackend::scans` reads (`actions::history::scans`
+/// and `api::history::Scans`) return the exact same accounts, order, ownership,
+/// and five counts on the same store.
+#[tokio::test]
+async fn cli_mcp_and_desktop_list_the_same_scans() {
+    use crate::client::PK;
+    use snob_engine::api::{Call, Document as _, Who};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = knowing_someone().await;
+    log_in(tmp.path(), &instagram);
+    for args in [
+        &["scan", "--format", "json"][..],
+        &["scan", "SomeOne", "-y", "--format", "json"],
+    ] {
+        let out = snob(tmp.path(), Some(&instagram), args);
+        assert_eq!(exit_token(&out), "ok", "{}", stderr(&out));
+    }
+
+    let cli_out = snob(tmp.path(), Some(&instagram), &["scans", "--format", "json"]);
+    assert_eq!(exit_token(&cli_out), "ok", "{}", stderr(&cli_out));
+    let cli_items = json(&cli_out);
+
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let mcp_answer = client.call("snob_scans", json!({})).await;
+    assert_eq!(mcp_answer["isError"], false, "{mcp_answer}");
+    let mcp_items = mcp_answer["structuredContent"]["items"].clone();
+
+    // What the desktop app's `ScansBackend::scans` reads (`history::scans`),
+    // and the engine use case (`api::history::Scans`) that underpins CLI/MCP.
+    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
+    let secrets = snob_engine::runtime::secrets::SecretStore::new(paths.clone(), true)
+        .with_service(&format!("snob-ig-test-parity-scans-{}", std::process::id()));
+    let engine = snob_engine::Engine::open(snob_engine::EngineConfig {
+        transport: snob_engine::Transport::Nothing,
+        ..snob_engine::EngineConfig::new(paths.clone(), secrets)
+    })
+    .await
+    .unwrap()
+    .engine;
+    let doc = engine
+        .run::<snob_engine::api::history::Scans>(
+            Call::quiet(Who::Active),
+            snob_engine::api::history::scans::Request {},
+        )
+        .await
+        .unwrap();
+    let engine_items = doc.to_json();
+    let desktop_rows = snob_engine::actions::history::scans(&paths.account(PK), PK).unwrap();
+
+    assert_eq!(cli_items, mcp_items, "CLI and MCP scans match");
+    assert_eq!(cli_items, engine_items, "CLI and engine Scans match");
+    assert_eq!(
+        desktop_rows.len(),
+        cli_items.as_array().unwrap().len(),
+        "desktop row count matches CLI/MCP"
+    );
+    for (row, item) in desktop_rows.iter().zip(cli_items.as_array().unwrap()) {
+        assert_eq!(row.pk.get(), item["account"]["pk"].as_u64().unwrap());
+        assert_eq!(
+            row.username.as_deref(),
+            item["account"]["username"].as_str()
+        );
+        assert_eq!(row.pk == PK, item["own"].as_bool().unwrap());
+        assert_eq!(row.one_moment, item["one_moment"].as_bool().unwrap());
+        let counts = row.counts.expect("both seeded accounts have a full scan");
+        assert_eq!(
+            counts.followers,
+            item["followers"]["count"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            counts.following,
+            item["following"]["count"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            counts.friends,
+            item["counts"]["friends"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            counts.fans,
+            item["counts"]["fans"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            counts.unfollowers,
+            item["counts"]["unfollowers"].as_u64().unwrap() as usize
+        );
+    }
+}

@@ -1026,4 +1026,106 @@ mod tests {
         assert!(checked.is_err(), "the check refused it");
         assert_eq!(heard.lines(), ["walking followers", "finish"]);
     }
+
+    /// A single list, a crossing, and a scan each report each list's `served`
+    /// line exactly once — never duplicated across the inner reads.
+    #[tokio::test]
+    async fn each_served_line_is_told_once() {
+        let sandbox = Sandboxed::new("served-once");
+        let heard = std::sync::Arc::new(Heard::default());
+        let mut app = sandbox.open(heard.clone());
+        let followers = [User::named(Pk::new(8), "a"), User::named(Pk::new(9), "b")];
+        let following = [User::named(Pk::new(9), "b"), User::named(Pk::new(10), "c")];
+        for (kind, members) in [
+            (ListKind::Followers, &followers[..]),
+            (ListKind::Following, &following[..]),
+        ] {
+            crate::fixtures::seed_snapshot(
+                &mut app,
+                &crate::fixtures::SnapshotSeed {
+                    account: Pk::new(42),
+                    is_self: true,
+                    kind,
+                    declared: Some(members.len() as u64),
+                    members,
+                    cursor: None,
+                    reason: StopReason::Completed,
+                },
+            )
+            .unwrap();
+        }
+        let served = |lines: &[String]| -> Vec<String> {
+            lines
+                .iter()
+                .filter(|line| line.starts_with("served "))
+                .cloned()
+                .collect()
+        };
+
+        // Single list.
+        let _ = read(
+            &mut app,
+            ListAsk::Followers,
+            &ListQuery::stored(None),
+            &snob_core::filters::Filter::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(served(&heard.lines()), ["served followers stored"]);
+
+        // Crossing (unfollowers): followers once, following once.
+        let _ = read(
+            &mut app,
+            ListAsk::Unfollowers,
+            &ListQuery::stored(None),
+            &snob_core::filters::Filter::default(),
+        )
+        .await
+        .unwrap();
+        let cross_served = served(&heard.lines());
+        assert_eq!(
+            cross_served
+                .iter()
+                .filter(|line| line.as_str() == "served followers stored")
+                .count(),
+            1,
+            "{cross_served:?}"
+        );
+        assert_eq!(
+            cross_served
+                .iter()
+                .filter(|line| line.as_str() == "served following stored")
+                .count(),
+            1,
+            "{cross_served:?}"
+        );
+        assert_eq!(cross_served.len(), 2, "{cross_served:?}");
+
+        // Scan: followers once, following once.
+        let _ = scan::read(
+            &mut app,
+            &ListQuery::stored(None),
+            &snob_core::filters::Filter::default(),
+        )
+        .await
+        .unwrap();
+        let scan_served = served(&heard.lines());
+        assert_eq!(
+            scan_served
+                .iter()
+                .filter(|line| line.as_str() == "served followers stored")
+                .count(),
+            1,
+            "{scan_served:?}"
+        );
+        assert_eq!(
+            scan_served
+                .iter()
+                .filter(|line| line.as_str() == "served following stored")
+                .count(),
+            1,
+            "{scan_served:?}"
+        );
+        assert_eq!(scan_served.len(), 2, "{scan_served:?}");
+    }
 }
