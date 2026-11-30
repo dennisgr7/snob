@@ -9,8 +9,9 @@
 //! Each request, in this order:
 //!
 //! 1. **The path**: `/mcp` and nothing else, `/.well-known/` included.
-//! 2. **The `Origin`**, when there is one: one not taken is 403, whether or
-//!    not the key comes with it, as the protocol has it ([`foreign_origin`]).
+//! 2. **The `Host`** and **`Origin`**, ahead of the key: a missing or malformed
+//!    `Host` is 400 and a disallowed `Host` or `Origin` is 403, whether or not
+//!    the key comes with it ([`check_host`], [`foreign_origin`]).
 //! 3. **The key**, in `Authorization: Bearer`, **before any of the body is
 //!    read** and before a session exists ([`Gate`]).
 //! 4. **The body**, read here, at most [`MOST_BODY`] bytes within
@@ -754,6 +755,8 @@ type Response = http::Response<BoxBody<Bytes, Infallible>>;
 /// What stands in front of the SDK's service.
 struct Front {
     gate: Gate,
+    /// The `Host` names taken ([`allowed`]), checked ahead of the key.
+    hosts: Vec<String>,
     /// The browser origins taken ([`allowed`]), checked ahead of the key.
     origins: Vec<String>,
     service: StreamableHttpService<Server, LocalSessionManager>,
@@ -778,11 +781,13 @@ impl Front {
         let mut manager = LocalSessionManager::default();
         manager.session_config.keep_alive = Some(SESSION_IDLE);
         let manager = Arc::new(manager);
+        let hosts = config.allowed_hosts.clone();
         let origins = config.allowed_origins.clone();
         let service =
             StreamableHttpService::new(move || Ok(server.clone()), Arc::clone(&manager), config);
         Self {
             gate,
+            hosts,
             origins,
             service,
             manager,
@@ -798,6 +803,10 @@ impl Front {
         seen.asked.store(true, Ordering::SeqCst);
         if request.uri().path() != PATH {
             return plain(StatusCode::NOT_FOUND, "Not Found", false);
+        }
+        if let Err((status, message)) = check_host(request.headers(), &self.hosts) {
+            tracing::debug!("refused a request to snob mcp: {message}");
+            return plain(status, message, true);
         }
         if foreign_origin(request.headers(), &self.origins) {
             tracing::debug!("refused a request to snob mcp: an origin it does not take");
@@ -1094,6 +1103,44 @@ fn plain(status: StatusCode, said: &'static str, close: bool) -> Response {
         );
     }
     response
+}
+
+/// Checks the request's `Host` header against `hosts`, ahead of the key:
+/// missing or malformed is 400, and one not in `hosts` is 403, matching the
+/// SDK's own host check (case-insensitive, IPv6 brackets dropped, port ignored).
+fn check_host(headers: &HeaderMap, hosts: &[String]) -> Result<(), (StatusCode, &'static str)> {
+    let Some(raw) = headers.get(header::HOST) else {
+        return Err((StatusCode::BAD_REQUEST, "Bad Request: Missing Host header"));
+    };
+    let Some(host) = raw.to_str().ok().and_then(host_of) else {
+        return Err((StatusCode::BAD_REQUEST, "Bad Request: Invalid Host header"));
+    };
+    let taken = hosts
+        .iter()
+        .any(|allowed| allowed.trim_matches(['[', ']']).eq_ignore_ascii_case(&host));
+    if taken {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            "Forbidden: Host header is not allowed",
+        ))
+    }
+}
+
+/// A `Host` header's host part, without brackets or port, as [`check_host`]
+/// compares it. Rejects userinfo, empty hosts, and trailing garbage.
+fn host_of(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.contains('@') {
+        return None;
+    }
+    let authority = http::uri::Authority::try_from(trimmed).ok()?;
+    let host = authority.host().trim_matches(['[', ']']);
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
 }
 
 /// Whether the request names an `Origin` that is none of `origins`: "If the
@@ -1843,6 +1890,144 @@ mod tests {
         );
         assert_eq!(post(taken, Some(key.expose())).await, 200);
         assert_eq!(post(None, Some(key.expose())).await, 200);
+
+        closing.cancel();
+        serving.abort();
+        let open: Vec<Arc<str>> = front
+            .manager
+            .sessions
+            .read()
+            .await
+            .keys()
+            .cloned()
+            .collect();
+        for id in open {
+            let _ = front.manager.close_session(&id).await;
+        }
+    }
+
+    #[test]
+    fn host_header_is_checked_case_insensitively_and_without_port_or_brackets() {
+        let taken = vec![
+            "localhost".to_string(),
+            "127.0.0.1".to_string(),
+            "::1".to_string(),
+            "snob.example.com".to_string(),
+        ];
+        let with = |value: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            if let Some(value) = value {
+                headers.insert(header::HOST, value.parse().unwrap());
+            }
+            check_host(&headers, &taken)
+        };
+        for ok in [
+            "localhost",
+            "LOCALHOST:8750",
+            "127.0.0.1:8750",
+            "[::1]",
+            "[::1]:8750",
+            "Snob.Example.Com:443",
+        ] {
+            assert_eq!(with(Some(ok)), Ok(()), "{ok:?}");
+        }
+        assert_eq!(with(None).unwrap_err().0, StatusCode::BAD_REQUEST);
+        for malformed in ["", "user@localhost", "bad host:80", "localhost/mcp"] {
+            assert_eq!(
+                with(Some(malformed)).unwrap_err().0,
+                StatusCode::BAD_REQUEST,
+                "{malformed:?}"
+            );
+        }
+        for foreign in ["evil.example.com", "evil.example.com:8750", "192.168.1.20"] {
+            assert_eq!(
+                with(Some(foreign)).unwrap_err().0,
+                StatusCode::FORBIDDEN,
+                "{foreign:?}"
+            );
+        }
+    }
+
+    /// A `Host` not taken is answered 403 whether the key comes with it or not,
+    /// before the key is looked at.
+    #[tokio::test]
+    async fn a_foreign_host_is_forbidden_before_the_key_is_looked_at() {
+        let key = key::Key::generate().unwrap();
+        let settings = Settings {
+            writes: false,
+            downloads: None,
+            any_account: false,
+            pinned: None,
+            in_chat: None,
+            writes_a_day: None,
+            max_wait: None,
+        };
+        let launch = child::Launch::new(std::path::PathBuf::from("snob"), Vec::new());
+        let closing = CancelToken::default();
+        let server = Server::new(launch, &settings, ConfirmInChat::Lists, closing.clone()).unwrap();
+        let front = Arc::new(Front::new(
+            server,
+            Gate::new(&key).unwrap(),
+            config(IpAddr::V4(Ipv4Addr::LOCALHOST), None),
+        ));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let serving = {
+            let front = Arc::clone(&front);
+            let closing = closing.clone();
+            tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(connection(
+                        Box::new(stream),
+                        Arc::clone(&front),
+                        closing.clone(),
+                        Arc::new(Seen::default()),
+                    ));
+                }
+            })
+        };
+
+        let hello = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#;
+        let wrong = key::Key::generate().unwrap();
+        let raw_post = async |host: &str, bearer: Option<&str>| {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut tcp = TcpStream::connect(addr).await.unwrap();
+            let auth =
+                bearer.map_or_else(String::new, |k| format!("Authorization: Bearer {k}\r\n"));
+            let req = format!(
+                "POST {PATH} HTTP/1.1\r\nHost: {host}\r\n{auth}Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{hello}",
+                hello.len()
+            );
+            tcp.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = Vec::new();
+            tcp.read_to_end(&mut buf).await.unwrap();
+            let head = String::from_utf8_lossy(&buf);
+            let status: u16 = head
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
+            status
+        };
+
+        assert_eq!(raw_post("evil.example.com", None).await, 403);
+        assert_eq!(
+            raw_post("evil.example.com", Some(wrong.expose())).await,
+            403
+        );
+        assert_eq!(raw_post("evil.example.com", Some(key.expose())).await, 403);
+        assert_eq!(
+            raw_post(&format!("127.0.0.1:{}", addr.port()), None).await,
+            401
+        );
+        assert_eq!(
+            raw_post(&format!("127.0.0.1:{}", addr.port()), Some(key.expose())).await,
+            200
+        );
 
         closing.cancel();
         serving.abort();

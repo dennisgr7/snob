@@ -23,6 +23,12 @@ use crate::args::{ConfirmInChat, McpClient, McpConfigArgs};
 use crate::exit::ExitCode;
 use crate::ui;
 
+/// Why `args` asks for a remote configuration this client cannot hold safely,
+/// if it does. Checked by `snob-cli` before dispatch (exit 2) and by [`run`].
+pub fn remote_unsupported(args: &McpConfigArgs) -> Option<&'static str> {
+    (args.remote.is_some() && args.client == McpClient::Agy).then_some(AGY_IS_LOCAL)
+}
+
 /// `globals` are this command line's global flags (`main::mcp_globals`),
 /// which go in front of `mcp`; `max_wait` is the limit the server will hand
 /// its children: the one given, or [`super::MAX_WAIT`].
@@ -33,12 +39,8 @@ pub fn run(
 ) -> anyhow::Result<ExitCode> {
     let within = super::longest_call(max_wait);
     if let Some(url) = &args.remote {
-        if args.client == McpClient::Agy {
-            clap::Error::raw(
-                clap::error::ErrorKind::ArgumentConflict,
-                format!("--remote: {AGY_IS_LOCAL}\n"),
-            )
-            .exit();
+        if let Some(why) = remote_unsupported(args) {
+            anyhow::bail!("--remote: {why}");
         }
         return Ok(remote(args.client, url, &globals, within));
     }
@@ -380,7 +382,8 @@ fn render_remote(client: McpClient, url: &str, within: Duration) -> (String, &'s
              The server takes nothing but the key, as an Authorization header: choose \
              Authentication \"No sign-in\" and give the key under Request headers, which are \
              in beta and offered to some organizations only; snob offers no sign-in of its \
-             own (OAuth).",
+             own (OAuth). A remote connector cannot be edited in place: to change its address \
+             or key, remove it and add it again.",
         ),
         McpClient::Cursor => (
             servers(
@@ -737,6 +740,32 @@ mod tests {
             let refused = remote_url(address).expect_err(address);
             assert!(!refused.contains(secret), "{refused}");
         }
+    }
+
+    #[test]
+    fn claude_desktop_remote_instructions_say_to_remove_and_add_again() {
+        let (_, whereto) = render_remote(McpClient::ClaudeDesktop, REMOTE, within());
+        assert!(
+            whereto.contains("cannot be edited in place")
+                && whereto.contains("remove it and add it again"),
+            "{whereto}"
+        );
+    }
+
+    #[test]
+    fn agy_remote_is_refused_without_exiting() {
+        let args = McpConfigArgs {
+            client: McpClient::Agy,
+            allow_writes: false,
+            confirm_in_chat: None,
+            max_writes_per_day: None,
+            any_account: false,
+            downloads_dir: None,
+            remote: Some(Url::parse(REMOTE).unwrap()),
+        };
+        assert_eq!(remote_unsupported(&args), Some(AGY_IS_LOCAL));
+        let err = run(&args, Vec::new(), within()).unwrap_err();
+        assert!(err.to_string().contains(AGY_IS_LOCAL), "{err}");
     }
 
     /// Two homes would drift: the key's and the server's modules are behind

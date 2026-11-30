@@ -56,9 +56,10 @@ impl Listed {
     }
 }
 
-/// What `tools/list` says of the tool called `name` beside its spec.
-pub fn listed(name: &str) -> Listed {
-    match name {
+/// What `tools/list` says of the tool called `name` beside its spec, when
+/// `name` runs as a use case of `snob_engine::api`.
+fn listed_use_case(name: &str) -> Option<Listed> {
+    Some(match name {
         "snob_whoami" => accounts::whoami::LISTED,
         "snob_status" => accounts::status::LISTED,
         "snob_accounts" => accounts::accounts::LISTED,
@@ -85,8 +86,19 @@ pub fn listed(name: &str) -> Listed {
         "snob_job" => jobs::show::LISTED,
         "snob_jobs" => jobs::list::LISTED,
         "snob_job_cancel" => jobs::cancel::LISTED,
-        _ => Listed::NOTHING,
-    }
+        _ => return None,
+    })
+}
+
+/// What `tools/list` says of the tool called `name` beside its spec.
+pub fn listed(name: &str) -> Listed {
+    listed_use_case(name).unwrap_or(Listed::NOTHING)
+}
+
+/// Whether `name` runs as a use case of `snob_engine::api`.
+#[cfg(test)]
+pub fn is_use_case(name: &str) -> bool {
+    listed_use_case(name).is_some()
 }
 
 /// The call as a use case, when one of the files takes it.

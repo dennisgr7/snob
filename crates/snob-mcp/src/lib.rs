@@ -69,6 +69,12 @@ const HEARTBEAT: Duration = Duration::from_secs(15);
 /// in a form or in the chat, stays good for the answer.
 const ANSWER_WITHIN: Duration = Duration::from_secs(10 * 60);
 
+/// How long a client may cache `tools/list` (`ttlMs` on protocol revision
+/// 2026-07-28): one hour. The tool list depends only on the flags the server
+/// started with and never changes while it runs; without an explicit value,
+/// `rmcp` advertises `ttlMs: 0`.
+const TOOLS_TTL_MS: u64 = 3_600_000;
+
 /// `--max-wait` for a tool call when the server was given none.
 pub const MAX_WAIT: Duration = Duration::from_secs(5 * 60);
 
@@ -518,7 +524,7 @@ impl ServerHandler for Server {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         let tools = tools::specs(self.offer()).into_iter().map(listed).collect();
-        Ok(ListToolsResult::with_all_items(tools))
+        Ok(ListToolsResult::with_all_items(tools).with_ttl_ms(TOOLS_TTL_MS))
     }
 
     async fn call_tool(
@@ -1891,37 +1897,74 @@ mod tests {
             writes,
         };
 
-        let declared: std::collections::BTreeMap<String, Value> = every_tool()
+        // Multi-shape use-case tools whose answers take more than one top-level
+        // shape (paged/job/dry-run/single-vs-list variants) and therefore omit
+        // `outputSchema`. Every other use-case tool must declare one.
+        const MULTI_SHAPE: &[&str] = &[
+            "snob_changes",
+            "snob_highlights",
+            "snob_job",
+            "snob_job_cancel",
+            "snob_list",
+            "snob_post",
+            "snob_posts",
+            "snob_scan",
+            "snob_scans",
+            "snob_snapshots",
+        ];
+        // Legacy download tools still outside `tools::cases` (until W5-DOWNLOADS).
+        const LEGACY_DOWNLOADS: &[&str] = &[
+            "snob_highlights_download",
+            "snob_post_download",
+            "snob_stories_download",
+        ];
+
+        let all_tools = every_tool();
+        let all_names: std::collections::BTreeSet<String> = all_tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_string())
+            .collect();
+        let declared: std::collections::BTreeMap<String, Value> = all_tools
             .into_iter()
             .filter_map(|tool| {
                 let schema = tool.get("outputSchema")?.clone();
                 Some((tool["name"].as_str()?.to_string(), schema))
             })
             .collect();
-        assert_eq!(
-            declared.keys().map(String::as_str).collect::<Vec<_>>(),
-            [
-                "snob_account_use",
-                "snob_accounts",
-                "snob_automation_run",
-                "snob_automations",
-                "snob_fetch",
-                "snob_follow",
-                "snob_jobs",
-                "snob_like",
-                "snob_logout",
-                "snob_logout_all",
-                "snob_pfp",
-                "snob_post_likers",
-                "snob_profile",
-                "snob_purge",
-                "snob_status",
-                "snob_stories",
-                "snob_unfollow",
-                "snob_unlike",
-                "snob_whoami",
-            ]
-        );
+
+        for name in MULTI_SHAPE {
+            assert!(
+                tools::cases::is_use_case(name),
+                "MULTI_SHAPE entry {name} is not a use-case tool"
+            );
+            assert!(
+                all_names.contains(*name),
+                "MULTI_SHAPE entry {name} is not listed in tools/list"
+            );
+            assert!(
+                !declared.contains_key(*name),
+                "MULTI_SHAPE entry {name} now declares outputSchema; remove it from MULTI_SHAPE"
+            );
+        }
+        for name in &all_names {
+            if tools::cases::is_use_case(name) {
+                if !MULTI_SHAPE.contains(&name.as_str()) {
+                    assert!(
+                        declared.contains_key(name),
+                        "use-case tool {name} must declare outputSchema or be listed in MULTI_SHAPE"
+                    );
+                }
+            } else {
+                assert!(
+                    LEGACY_DOWNLOADS.contains(&name.as_str()),
+                    "non-use-case tool {name} is not in LEGACY_DOWNLOADS"
+                );
+                assert!(
+                    !declared.contains_key(name),
+                    "legacy tool {name} unexpectedly declares outputSchema"
+                );
+            }
+        }
         for schema in declared.values() {
             assert_eq!(schema["type"], "object", "the protocol's root: {schema}");
         }
@@ -2013,6 +2056,16 @@ mod tests {
         for (tool, body) in &answers {
             assert_eq!(accepts(&declared[*tool], body), Ok(()), "{tool}: {body}");
         }
+        // Every tool that declares an outputSchema must be tested with at least
+        // one sample answer above.
+        let tested: std::collections::BTreeSet<&str> =
+            answers.iter().map(|(tool, _)| *tool).collect();
+        for name in declared.keys() {
+            assert!(
+                tested.contains(name.as_str()),
+                "declared outputSchema for {name} has no sample answer checked"
+            );
+        }
         // Not taken: an answer of another tool's shape.
         assert!(accepts(&declared["snob_like"], &answers[6].1).is_err());
 
@@ -2072,6 +2125,23 @@ mod tests {
             longest_call(Duration::from_secs(3600)),
             Duration::from_secs(3600) + rest + steps + child::GRACE + Duration::from_secs(30)
         );
+    }
+
+    #[test]
+    fn tools_list_advertises_a_real_cache_ttl() {
+        let tools = tools::specs(tools::Offer {
+            writes: true,
+            writes_a_day: 25,
+            downloads: Some("/tmp"),
+            accounts: true,
+            pinned: None,
+        })
+        .into_iter()
+        .map(listed)
+        .collect();
+        let result = ListToolsResult::with_all_items(tools).with_ttl_ms(TOOLS_TTL_MS);
+        assert_eq!(result.ttl_ms, Some(TOOLS_TTL_MS));
+        const { assert!(TOOLS_TTL_MS > 0) };
     }
 
     #[test]

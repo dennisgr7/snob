@@ -30,7 +30,7 @@ async fn main() -> std::process::ExitCode {
         }
         Err(e) => e.exit(),
     };
-    if let Err(refused) = cli.refuse_a_named_account() {
+    if let Err(refused) = cli.validate() {
         refused.exit();
     }
     init_tracing(cli.verbose, matches!(cli.command, Command::BrowserOwner));

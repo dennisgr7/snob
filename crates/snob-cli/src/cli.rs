@@ -186,6 +186,26 @@ pub struct Cli {
 }
 
 impl Cli {
+    /// Refuses command-line flag combinations clap cannot check on its own:
+    /// `--account` beside a multi-account command, and `--remote` on a client
+    /// that cannot hold a remote key safely.
+    pub fn validate(&self) -> Result<(), clap::Error> {
+        self.refuse_a_named_account()?;
+        #[cfg(feature = "mcp")]
+        if let Command::Mcp(McpArgs {
+            command: Some(McpCommand::Config(config)),
+            ..
+        }) = &self.command
+            && let Some(why) = snob_mcp::config::remote_unsupported(config)
+        {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                format!("--remote: {why}\n"),
+            ));
+        }
+        Ok(())
+    }
+
     /// Refuses `--account` beside `login --add` or `logout --all`, which are
     /// about no one account. Checked here rather than by clap, which does not
     /// see a global flag written before the command.
