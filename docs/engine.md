@@ -549,6 +549,12 @@ known.
 - Release profile: `opt-level = "s"`, fat LTO, one codegen unit, stripped,
   **`panic = "abort"`**: no destructor runs on a panic, so durable state is
   committed as it is made, and code fed by a browser never panics.
+  The app's release profile (`apps/desktop/Cargo.toml`) aborts too, so a panic
+  never leaves it running without one of its tasks. Every process nobody watches
+  keeps a crash report in the log's directory, sent nowhere
+  (`log::keep_crashes`): the app, which offers it at the next start, `snob mcp`,
+  and the processes the commands, the app and a timer start (`unwatched` in
+  `main.rs`); a command a person typed shows its panic on the terminal.
 - `tokio` with exactly two workers (`main.rs`), so a blocked task cannot starve
   the Ctrl+C handler.
 - **Every future `main`, `run` and `dispatch` awaits goes through `boxed`**

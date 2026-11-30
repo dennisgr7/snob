@@ -257,6 +257,12 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     // First, so a typo in a root's path is an error before anything is done.
     let trust = trust_from(&cli)?;
     let (paths, no_keyring, keyring_namespace) = wiring(&cli)?;
+    if let Some(role) = unwatched(&cli.command) {
+        snob_engine::platform::log::keep_crashes(
+            &snob_engine::platform::log::dir(&paths),
+            about(role),
+        );
+    }
     snob_cli::front::set_open_config(snob_engine::runtime::app::OpenConfig {
         max_wait: cli.max_wait,
         spend_alone: cli.spend_alone,
@@ -760,6 +766,41 @@ fn mcp_globals(
     Ok(args)
 }
 
+/// What a process nobody watches is, for a crash report to say, or `None`
+/// for a command a person typed, whose panic is on the terminal in front of
+/// them: the server an agent's client started, and the processes the
+/// commands, the app and a timer start. Their crash reports stay in the log's
+/// directory (`log::keep_crashes`), sent nowhere.
+fn unwatched(command: &Command) -> Option<&'static str> {
+    match command {
+        #[cfg(feature = "mcp")]
+        Command::Mcp(args) if args.command.is_none() => Some("mcp"),
+        Command::BrowserOwner => Some("browser owner"),
+        Command::Updater(_) => Some("updater"),
+        Command::Job(snob_cli::cli::JobCommand::Run(_)) => Some("job"),
+        Command::Watch(args) => match &args.command {
+            Some(snob_cli::cli::WatchCommand::Once(once))
+                if once.automation.is_some() || once.when_due =>
+            {
+                Some("watch once")
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The program, its role, its version and the system, at the top of a crash
+/// report.
+fn about(role: &str) -> String {
+    format!(
+        "snob {} ({role}) on {} {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+}
+
 /// Gives the cursor back if the process dies with a menu on screen.
 fn restore_terminal_on_panic() {
     let previous = std::panic::take_hook();
@@ -821,6 +862,31 @@ mod mcp_tests {
         let waits = snob_mcp::Waits::given(cli.max_wait);
         assert_eq!(waits.call, snob_mcp::MAX_WAIT);
         assert_eq!(waits.job, snob_mcp::JOB_MAX_WAIT);
+    }
+
+    /// The server an agent's client starts, the processes the commands, the
+    /// app and a timer start, and nothing a person types, keep their crashes.
+    #[test]
+    fn only_a_process_nobody_watches_keeps_its_crashes() {
+        let role =
+            |args: &[&str]| unwatched(&Cli::try_parse_from(args).expect("it parses").command);
+        assert_eq!(role(&["snob", "mcp"]), Some("mcp"));
+        assert_eq!(
+            role(&["snob", snob_engine::browser::owner::COMMAND]),
+            Some("browser owner")
+        );
+        assert_eq!(
+            role(&["snob", "watch", "once", "--automation", "a1"]),
+            Some("watch once")
+        );
+        assert_eq!(
+            role(&["snob", "watch", "once", "--when-due"]),
+            Some("watch once")
+        );
+        assert_eq!(role(&["snob", "mcp", "config", "claude-code"]), None);
+        assert_eq!(role(&["snob", "watch", "once"]), None);
+        assert_eq!(role(&["snob", "followers"]), None);
+        assert!(about("mcp").starts_with(&format!("snob {} (mcp) on ", env!("CARGO_PKG_VERSION"))));
     }
 }
 

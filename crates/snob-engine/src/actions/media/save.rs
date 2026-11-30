@@ -605,28 +605,36 @@ pub async fn download_named(
     let slots = std::sync::Arc::new(Semaphore::new(STORY_DOWNLOADS_IN_FLIGHT));
     let total = files.len();
     let mut tasks = JoinSet::new();
+    // Each task's number, for one that ends without saying what it saved.
+    let mut numbers = std::collections::HashMap::new();
     for file in files {
         let (client, dir, slots) = (
             std::sync::Arc::clone(&client),
             std::sync::Arc::clone(&dir),
             std::sync::Arc::clone(&slots),
         );
-        tasks.spawn(async move {
-            // A closed semaphore is impossible here -- nothing closes it --
-            // so the only way this fails is the runtime shutting down, and
-            // then there is nobody to report to.
-            let _slot = slots.acquire_owned().await.ok()?;
-            let saved = save_file_with(&client, &file, &dir).await;
-            Some((file.number, saved))
+        let number = file.number;
+        let task = tasks.spawn(async move {
+            // Nothing closes the semaphore, so this is the runtime shutting down.
+            let _slot = slots
+                .acquire_owned()
+                .await
+                .map_err(|_| anyhow!("its download could not start"))?;
+            save_file_with(&client, &file, &dir).await
         });
+        numbers.insert(task.id(), number);
     }
 
     let mut failed: Vec<(usize, String)> = Vec::new();
-    while let Some(joined) = tasks.join_next().await {
-        let Ok(Some((number, saved))) = joined else {
-            // A task that panicked or was aborted: the runtime is going
-            // down, or Ctrl+C already won below. Nothing to add.
-            continue;
+    while let Some(joined) = tasks.join_next_with_id().await {
+        let (number, saved) = match joined {
+            Ok((id, saved)) => (numbers.get(&id).copied().unwrap_or(0), saved),
+            // A task that panicked, in a build that unwinds, failed its file
+            // like any other failure: it is said, never skipped.
+            Err(ended) => (
+                numbers.get(&ended.id()).copied().unwrap_or(0),
+                Err(anyhow!("its download stopped unexpectedly")),
+            ),
         };
         match saved {
             // Numbered, because they finish in whichever order the network
@@ -641,6 +649,12 @@ pub async fn download_named(
                 // stops their reports from arriving after "stopped".
                 tasks.abort_all();
                 return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
+            }
+            // A push-back, or the cooldown it started: the run ends, with no
+            // further file asked for.
+            Err(e) if stopped_the_run(&e) => {
+                tasks.abort_all();
+                return Err(e);
             }
             Err(e) => failed.push((number, e.to_string())),
         }

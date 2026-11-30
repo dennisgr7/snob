@@ -761,9 +761,14 @@ const MAX_CRASH_BYTES: u64 = 256 * 1024;
 
 /// From now on a panic leaves a report in `dir` before the process goes:
 /// `about` (the program, its version, the system), where it panicked, what
-/// it said and the stack. **Kept on this computer, and sent nowhere.**
+/// it said and the stack. **Kept on this computer, and sent nowhere**, and
+/// like the logs, swept once past [`KEPT_FOR`]: `dir` is made private when
+/// it is not there, for a process that keeps no log in it.
 pub fn keep_crashes(dir: &Path, about: String) {
     let dir = dir.to_path_buf();
+    if fs_security::create_private_dir(&dir).is_ok() {
+        sweep(&dir, SystemTime::now());
+    }
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let said = info

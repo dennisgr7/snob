@@ -126,3 +126,12 @@ undocumented_unsafe_blocks = "warn"
 # full debug info this workspace's target directory reached 102 GB.
 [profile.dev]
 debug = "line-tables-only"
+
+# Abort on a panic, as `snob` does and on purpose: a panic that unwound would
+# end only the task or the thread it happened on, and the app would go on
+# without it, the one that hears Instagram's push-back included. Gone whole,
+# it leaves a crash report the next start offers (`log::keep_crashes`). Only
+# this is set: the size settings of `snob`'s release profile were measured on
+# `snob` alone.
+[profile.release]
+panic = "abort"
