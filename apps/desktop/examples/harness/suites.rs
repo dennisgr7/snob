@@ -348,7 +348,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 61] = [
+const SCREENS: [&str; 62] = [
     "start",
     "paste",
     "failed",
@@ -360,6 +360,7 @@ const SCREENS: [&str; 61] = [
     "settings-languages",
     "palette",
     "settings-search",
+    "settings-mcp",
     "settings-storage",
     "settings-accounts",
     "settings-forget",
@@ -471,23 +472,17 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("settings-search").await?;
             app.type_in("cach").await?;
         }
-        "settings-storage" => {
-            // Come again, nothing typed, and turned down to what is kept.
+        "settings-mcp" => {
+            // Come again, nothing typed, and turned down to the agents'.
             let app = stage.app()?;
             app.click("rail-home").await?;
             app.until_screen("home").await?;
             app.press(SETTINGS_KEYS).await?;
-            let seen = app.until_screen("settings").await?;
-            let (left, top, width, height) = crate::scenarios::bounds(&seen, "settings-list")?;
-            app.point(
-                left + width / 2.0,
-                top + height / 2.0,
-                snob_desktop::control::Pointing::Wheel(330.0),
-            )
-            .await?;
-            // The scrollbar shown by the turn has gone again: a picture
-            // taken while it fades would never be the same twice.
-            tokio::time::sleep(Duration::from_millis(2300)).await;
+            app.until_screen("settings").await?;
+            turned_to(app, "settings-list", "settings-mcp").await?;
+        }
+        "settings-storage" => {
+            turned_to(stage.app()?, "settings-list", "settings-storage").await?;
         }
         "settings-accounts" => {
             // Turned down to the end: the accounts and what they hold.
@@ -1552,13 +1547,34 @@ const PEOPLE_TURN: f32 = 300.0;
 /// on another part. Nothing for any other screen.
 async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Result<()> {
     let (over, by) = match screen {
-        "settings-storage" => ("settings-list", 330.0 * looks.text_scale),
+        "settings-mcp" | "settings-storage" => {
+            return turned_to(app, "settings-list", screen).await;
+        }
         "settings-accounts" => ("settings-list", 100_000.0),
         "profile-scrolled" => ("panel", PROFILE_TURN * looks.text_scale),
         "people-scrolled" => ("people-list", PEOPLE_TURN * looks.text_scale),
         _ => return Ok(()),
     };
     turned(app, over, by).await
+}
+
+/// What `over` holds, turned from its top down until the heading `to` is at
+/// its top, once the scrollbar the turn showed has gone again: where a
+/// section starts depends on the text's size and on what is kept.
+async fn turned_to(app: &mut Driven, over: &str, to: &str) -> anyhow::Result<()> {
+    let seen = app.look().await?;
+    let (left, top, width, height) = crate::scenarios::bounds(&seen, over)?;
+    let (x, y) = (left + width / 2.0, top + height / 2.0);
+    app.point(x, y, snob_desktop::control::Pointing::Wheel(-100_000.0))
+        .await?;
+    let seen = app.look().await?;
+    let (_, at, _, _) = crate::scenarios::bounds(&seen, to)?;
+    app.point(x, y, snob_desktop::control::Pointing::Wheel(at - top))
+        .await?;
+    // A picture taken while the scrollbar fades would never be the same
+    // twice.
+    tokio::time::sleep(Duration::from_millis(2300)).await;
+    Ok(())
 }
 
 /// What `over` holds, turned from its top down by `by`, once the scrollbar
@@ -1874,14 +1890,13 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
                 wanted.retain(|path| path.iter().any(|above| OVER.contains(&above.as_str())));
             }
             // Twice around everything Tab can stop at, a list's rows
-            // included.
+            // included, and what a list turned to its middle holds out of
+            // sight, which Tab comes to on the way round.
             let stops = seen
                 .nodes
                 .iter()
                 .filter(|node| {
-                    node.visible
-                        && (acted_on(node.role.as_deref())
-                            || node.role.as_deref() == Some("ListBoxOption"))
+                    acted_on(node.role.as_deref()) || node.role.as_deref() == Some("ListBoxOption")
                 })
                 .count();
             let presses = stops * 2 + 4;

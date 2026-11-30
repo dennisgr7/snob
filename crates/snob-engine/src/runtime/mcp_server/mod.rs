@@ -207,6 +207,11 @@ pub fn document(stored: &Stored, secrets: &SecretStore) -> McpSettings {
             fingerprint: None,
         },
     };
+    settings_doc(stored, key)
+}
+
+/// The settings document of what is kept, with the key's state `key`.
+pub fn settings_doc(stored: &Stored, key: KeyState) -> McpSettings {
     McpSettings {
         allow_writes: stored.allow_writes,
         confirm_in_chat: stored.confirm_in_chat,

@@ -51,6 +51,7 @@ use crate::state::flow::Named;
 
 mod auth;
 mod automations;
+mod mcp;
 mod profile;
 mod reels;
 mod scans;

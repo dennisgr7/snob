@@ -13,7 +13,13 @@ Moved from the old AGENTS.md:
 start to somebody signed in and welcomed**: the frame and its band, signing
 in through snob's own browser window or with a pasted session ID, several
 accounts, signing out, a command palette, and the settings: the theme and
-the language chosen over the system's, the log, and what snob keeps on the
+the language chosen over the system's, the log; the agents' section, the
+MCP server's settings as the engine keeps them (`api::mcp`, the same
+`snob mcp settings` changes): the writes and how many a day, what a yes in
+the chat confirms, any account, the card, where downloads go and the HTTP
+address (shown, changed from the command line), the key named by its
+fingerprint, and a client's configuration, the address and the key copied
+on a press; and last, so what deletes ends the page, what snob keeps on the
 computer: the disk it is on, and each account's, signed in or not, with
 its cache to clear and its history to delete after a question. A clearing
 or a deletion is the shell's and runs on in the engine whatever screen is
@@ -113,8 +119,8 @@ its version is the release's ("Release and packaging"). GPUI comes through
 
 - **Every rule of this file holds there through the engine.** It builds no
   Instagram client and opens no database of its own: `backend/engine/`
-  (`auth.rs`, `automations.rs`, `profile.rs`, `reels.rs`, `scans.rs`,
-  `storage.rs`) calls what a command calls (`snob_engine::{actions::{fetch,
+  (`auth.rs`, `automations.rs`, `mcp.rs`, `profile.rs`, `reels.rs`,
+  `scans.rs`, `storage.rs`) calls what a command calls (`snob_engine::{actions::{fetch,
   history, lists, media, posts, profile, writes}, automation::{automations,
   jobs}, browser, platform::{ffmpeg, files, log, system}, reels,
   runtime::{account, app, cache, exit, login, logout, storage, viewer}}`);
@@ -125,9 +131,9 @@ its version is the release's ("Release and packaging"). GPUI comes through
   `actions::lists::people::followed_by`).
 - **A view never waits on the engine**, which runs on a tokio runtime of two
   threads of the app's own (`runtime.rs`). A view asks through
-  `backend::Backend` — composed of six domain sub-traits (`AuthBackend`,
+  `backend::Backend` — composed of seven domain sub-traits (`AuthBackend`,
   `ProfileBackend`, `ScansBackend`, `AutomationsBackend`, `StorageBackend`,
-  `ReelsBackend` in `backend/mod.rs`) — and is answered on a channel; the
+  `ReelsBackend`, `McpBackend` in `backend/mod.rs`) — and is answered on a channel; the
   parallel implementations are the engine (`backend/engine/`) and, in a test
   build, a script (`backend/scripted/`).
 - **`Shell` (`ui/shell.rs`) holds GPUI `Entity<T>` section views** rather than
@@ -200,7 +206,8 @@ its version is the release's ("Release and packaging"). GPUI comes through
   says, and where it does not say, assumes one.
 - **No secret reaches the log, the diagnostic report or a file of the
   app's.** The report makes accounts anonymous and is copied by the person,
-  never sent.
+  never sent. **The MCP key reaches the clipboard alone**, on the person's
+  press, and the screen names it by its fingerprint.
 - **A profile page reads what `snob profile` reads, less the stories**
   (`ProfileBackend::profile`, `tiles`, `list`), **and a tab's next page only as
   the person nears its end** (`more_tiles`: one at a time, from the

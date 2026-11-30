@@ -21,7 +21,7 @@ use snob_core::Pk;
 use snob_engine::runtime::storage::Kind;
 
 use super::Shell;
-use crate::backend::{Backend, Cleared, Forgotten, Storage};
+use crate::backend::{Backend, Cleared, Forgotten, McpChange, McpClient, McpSettings, Storage};
 use crate::state::prefs::{Appearance, ThemeChoice};
 use crate::ui::look::Look;
 use crate::ui::screens;
@@ -32,6 +32,21 @@ use crate::ui::scroll::OutlinedScroll;
 pub(crate) enum Done {
     Cleared(Cleared),
     Forgot(Forgotten),
+}
+
+/// What the agents' section last said of what was done there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum McpSaid {
+    /// A client's configuration was copied, with where it goes.
+    Copied(McpClient, String),
+    /// It could not be made: no `snob` beside the app.
+    NotMade,
+    /// The address was copied.
+    AddressCopied,
+    /// The key was copied.
+    KeyCopied,
+    /// A change was refused, and why.
+    Refused(String),
 }
 
 /// The question deleting history asks first.
@@ -73,6 +88,11 @@ pub(crate) struct SettingsPage {
     /// Whether the diagnostic report was copied on this visit to the
     /// settings: said until the screen is left.
     pub report_copied: bool,
+    /// The MCP server's settings, once read; `Some(None)` when they could
+    /// not be.
+    pub mcp: Option<Option<McpSettings>>,
+    /// What the agents' section last said, until the screen is left.
+    pub mcp_said: Option<McpSaid>,
     _watching: Subscription,
 }
 
@@ -112,10 +132,126 @@ impl SettingsPage {
             storage: None,
             forgetting: None,
             report_copied: false,
+            mcp: None,
+            mcp_said: None,
             _watching: watching,
         };
         page.measure(window, cx);
+        page.read_mcp(window, cx);
         page
+    }
+
+    /// Reads the MCP server's settings, for the agents' section.
+    pub(crate) fn read_mcp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let reading = self.backend.mcp_settings();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await.ok().flatten();
+            this.update(cx, |this, cx| {
+                this.mcp = Some(read);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Changes the MCP server's settings as `change` says, and shows them
+    /// as kept after, or why not.
+    pub(crate) fn change_mcp(&mut self, change: McpChange, cx: &mut Context<Self>) {
+        tracing::info!(action = "change_mcp_settings", "action");
+        let changing = self.backend.change_mcp(change);
+        cx.spawn(async move |this, cx| {
+            let Ok(changed) = changing.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                match changed {
+                    Ok(settings) => {
+                        this.mcp = Some(Some(settings));
+                        this.mcp_said = None;
+                    }
+                    Err(why) => this.mcp_said = Some(McpSaid::Refused(why)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Copies what `client` adds to its configuration, and says where it
+    /// goes.
+    pub(crate) fn copy_the_config(&mut self, client: McpClient, cx: &mut Context<Self>) {
+        tracing::info!(
+            action = "copy_mcp_config",
+            client = client.as_str(),
+            "action"
+        );
+        let making = self.backend.mcp_client_config(client);
+        cx.spawn(async move |this, cx| {
+            let Ok(made) = making.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.mcp_said = Some(match made {
+                    Some(config) => {
+                        this.system.copy(&config.snippet, cx);
+                        McpSaid::Copied(client, config.whereto)
+                    }
+                    None => McpSaid::NotMade,
+                });
+                this.say_mcp(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Copies the address clients reach `snob mcp --listen` at.
+    pub(crate) fn copy_the_address(&mut self, cx: &mut Context<Self>) {
+        let Some(Some(address)) = self
+            .mcp
+            .as_ref()
+            .map(|mcp| mcp.as_ref().and_then(|mcp| mcp.address.clone()))
+        else {
+            return;
+        };
+        tracing::info!(action = "copy_mcp_address", "action");
+        self.system.copy(&address, cx);
+        self.mcp_said = Some(McpSaid::AddressCopied);
+        self.say_mcp(cx);
+    }
+
+    /// Copies the key, which goes nowhere else: not to the log, the screen
+    /// or a file.
+    pub(crate) fn copy_the_key(&mut self, cx: &mut Context<Self>) {
+        tracing::info!(action = "copy_mcp_key", "action");
+        let reading = self.backend.mcp_key();
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(key)) = reading.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.system.copy(key.expose(), cx);
+                drop(key);
+                this.mcp_said = Some(McpSaid::KeyCopied);
+                this.say_mcp(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Says what the agents' section did, for a screen reader too.
+    fn say_mcp(&mut self, cx: &mut Context<Self>) {
+        if let Some(said) = &self.mcp_said {
+            let look = Look::now(cx).clone();
+            let said = screens::settings::mcp_said_words(said, &look);
+            self.shell
+                .update(cx, |shell, cx| shell.announce(said, cx))
+                .ok();
+        }
+        cx.notify();
     }
 
     /// Measures what is kept, for the settings shown.

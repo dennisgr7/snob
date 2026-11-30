@@ -13,6 +13,8 @@ use snob_engine::runtime::storage::Kind;
 pub enum Section {
     App,
     Storage,
+    /// The MCP server agents reach snob through.
+    Mcp,
 }
 
 /// One setting, or one line of what is kept.
@@ -30,15 +32,42 @@ pub enum Row {
     Accounts,
     /// What an account with a directory here holds, signed in or not.
     Account(Pk),
+    /// Whether agents may write, and how many writes a day.
+    McpWrites,
+    /// What a yes in the chat may confirm.
+    McpChat,
+    /// Whether a call may say which account it acts as.
+    McpAccounts,
+    /// Whether a client that draws MCP Apps is shown the card.
+    McpCard,
+    /// Where downloads go, and the address over HTTP.
+    McpPlaces,
+    /// The key HTTP clients present.
+    McpKey,
+    /// What each client adds to its configuration.
+    McpClients,
 }
 
+/// The rows of the MCP section, in their order.
+pub const MCP: [Row; 7] = [
+    Row::McpWrites,
+    Row::McpChat,
+    Row::McpAccounts,
+    Row::McpCard,
+    Row::McpPlaces,
+    Row::McpKey,
+    Row::McpClients,
+];
+
 /// The sections as they read before a search: `storage`, the rows of what is
-/// kept, once it was measured.
+/// kept, once it was measured. What is kept comes last, so the controls that
+/// delete are at the end of the page.
 pub fn every(storage: Vec<Row>) -> Vec<(Section, Vec<Row>)> {
     let mut kept = vec![Row::StorageDisk];
     kept.extend(storage);
     vec![
         (Section::App, vec![Row::Theme, Row::Language, Row::Logs]),
+        (Section::Mcp, MCP.to_vec()),
         (Section::Storage, kept),
     ]
 }
@@ -103,6 +132,13 @@ mod tests {
             Row::StorageKind(_) => "Databases Lists and walks",
             Row::Accounts => "Accounts Clear all cache Delete all history",
             Row::Account(_) => "@me Clear cache Delete history",
+            Row::McpWrites => "Follows unfollows and likes Writes a day",
+            Row::McpChat => "A yes in the chat",
+            Row::McpAccounts => "Any account signed in here",
+            Row::McpCard => "Confirmation card",
+            Row::McpPlaces => "Downloads and HTTP Copy address",
+            Row::McpKey => "Key for HTTP clients Copy key",
+            Row::McpClients => "Client configuration Claude Code Codex Cursor",
         }
         .to_string()
     }
@@ -111,6 +147,7 @@ mod tests {
         match section {
             Section::App => "Application",
             Section::Storage => "Storage",
+            Section::Mcp => "Agents (MCP)",
         }
         .to_string()
     }
@@ -129,7 +166,8 @@ mod tests {
         let shown = shown(all(), "  ", words, named);
         assert_eq!(shown, all());
         assert_eq!(shown[0].1[0], Row::Theme);
-        assert_eq!(shown[1].1[0], Row::StorageDisk);
+        assert_eq!(shown[1], (Section::Mcp, MCP.to_vec()));
+        assert_eq!(shown[2].1[0], Row::StorageDisk);
     }
 
     #[test]
@@ -156,6 +194,18 @@ mod tests {
         let found = shown(all(), "storage", words, named);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].1.len(), 5);
+    }
+
+    #[test]
+    fn the_agents_section_is_found_by_its_name() {
+        assert_eq!(
+            shown(all(), "mcp", words, named),
+            [(Section::Mcp, MCP.to_vec())]
+        );
+        assert_eq!(
+            shown(all(), "codex", words, named),
+            [(Section::Mcp, vec![Row::McpClients])]
+        );
     }
 
     #[test]

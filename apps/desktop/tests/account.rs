@@ -339,6 +339,110 @@ async fn the_settings_hold_the_log_s_switch_its_folder_and_the_report(cx: &mut T
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
 }
 
+/// The agents' section shows the MCP server's settings as the engine keeps
+/// them and changes them there; a client's configuration and the key go to
+/// the clipboard alone, and the key's own words are never on the screen.
+#[gpui_kit::test]
+async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_needs(
+    cx: &mut TestAppContext,
+) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.mcp_key();
+    });
+    let app = at_the_settings(cx, backend.clone()).await;
+    let system = app.system.clone();
+    // The section is found by its name, and shown alone.
+    search(&app, cx, "mcp");
+    app.until(cx, move |window, _| {
+        window.try_find("settings-mcp-writes").is_some()
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("settings-mcp").role(), Some(Role::Heading));
+        let writes = window.find("settings-mcp-writes");
+        assert_eq!(writes.role(), Some(Role::Switch));
+        assert_eq!(writes.checked(), Some(false));
+        assert_eq!(window.find("settings-mcp-card").checked(), Some(true));
+        assert_eq!(
+            window.find("settings-mcp-chat-default").checked(),
+            Some(true)
+        );
+    });
+
+    app.click(cx, "settings-mcp-writes");
+    app.until(cx, |window, _| {
+        window.find("settings-mcp-writes").checked() == Some(true)
+    })
+    .await;
+    assert!(backend.asked().iter().any(|asked| matches!(
+        asked,
+        Asked::ChangeMcp(change) if change.allow_writes == Some(true)
+    )));
+
+    app.click(cx, "settings-mcp-fewer");
+    app.until(cx, |window, _| {
+        window
+            .find("settings-mcp-writes-a-day-label-note")
+            .label()
+            .is_some_and(|said| said.starts_with("9 "))
+    })
+    .await;
+
+    app.click(cx, "settings-mcp-chat-lists");
+    app.until(cx, |window, _| {
+        window.find("settings-mcp-chat-lists").checked() == Some(true)
+    })
+    .await;
+
+    // A search finds one row at a time, every one in sight.
+    again_at_the_settings(&app, cx).await;
+    search(&app, cx, "configuration copy");
+    app.click(cx, "settings-copy-mcp-client-codex");
+    let copied = system.clone();
+    app.until(cx, move |_, _| copied.clipboard().is_some())
+        .await;
+    assert!(system.clipboard().unwrap().contains("codex"));
+    assert!(
+        app.label_of(cx, "announcements")
+            .starts_with("Copied for Codex."),
+        "{}",
+        app.label_of(cx, "announcements")
+    );
+
+    again_at_the_settings(&app, cx).await;
+    search(&app, cx, "copy key");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-copy-key").is_some()
+    })
+    .await;
+    app.click(cx, "settings-mcp-copy-key");
+    let copied = system.clone();
+    app.until(cx, move |_, _| {
+        copied
+            .clipboard()
+            .is_some_and(|text| text.starts_with("snob_mcp_"))
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        let note = window.find("settings-mcp-key-label-note");
+        assert_eq!(
+            note.label(),
+            Some("Key copied. Paste it only where the client keeps it.")
+        );
+    });
+    assert!(backend.asked().contains(&Asked::McpKey));
+}
+
+/// Leaves the settings and comes back, with nothing typed in their search.
+async fn again_at_the_settings(app: &App, cx: &mut TestAppContext) {
+    app.click(cx, "rail-home");
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.until_screen(cx, |screen| *screen == Screen::Settings)
+        .await;
+}
+
 /// Types `typed` into the settings' search.
 fn search(app: &App, cx: &mut TestAppContext, typed: &str) {
     app.click(cx, "settings-search");
@@ -451,7 +555,7 @@ async fn a_language_is_chosen_from_its_list_and_every_word_follows(cx: &mut Test
     // A press outside it closes it too.
     app.click(cx, "settings-language");
     assert!(shown(&app, cx, "settings-languages"));
-    app.click(cx, "settings-storage");
+    app.click(cx, "settings-mcp");
     assert!(!shown(&app, cx, "settings-languages"));
     assert_eq!(worn(&app, cx), (false, "en"));
 
@@ -1305,13 +1409,15 @@ async fn looking_again_changes_nothing_while_an_account_is_being_added(cx: &mut 
     ));
 }
 
-/// Sends the window one event of the pointer's, at `x`, `y`.
+/// Sends the window one event of the pointer's, on the settings' scrollbar
+/// near its top, where its thumb is while the list is turned a little
+/// however long the list is.
 fn pointer(app: &App, cx: &mut TestAppContext, event: impl FnOnce(Point<Pixels>) -> PlatformInput) {
     app.in_window(cx, |window, cx| {
         let bounds = window.find("settings-list").bounds();
         let at = point(
             bounds.origin.x + bounds.size.width - px(13.),
-            bounds.origin.y + bounds.size.height * 0.3,
+            bounds.origin.y + bounds.size.height * 0.1,
         );
         window.dispatch_event(event(at), cx);
     });

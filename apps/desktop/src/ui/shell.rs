@@ -49,7 +49,7 @@ pub(crate) use pages::{
 pub use pages::{PeopleList, Results, moving};
 pub(crate) use reels::ReelsPage;
 pub(crate) use scanning::not_started_words;
-pub(crate) use settings::{Done, SettingsPage};
+pub(crate) use settings::{Done, McpSaid, SettingsPage};
 
 /// How long the window rests before where it is gets remembered: a drag
 /// says it moved many times a second.

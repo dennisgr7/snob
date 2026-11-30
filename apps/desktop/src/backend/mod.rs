@@ -31,10 +31,12 @@ use crate::state::prefs::{Appearance, Placement};
 use crate::state::profile::{Side, Tab};
 
 pub use snob_core::automation::{Automation, Problem};
+pub use snob_core::doc::mcp::{ChatYes, McpClient, McpClientConfig, McpSettings};
 pub use snob_core::filters::Narrow;
 pub use snob_core::sets::ScanSet;
 pub use snob_engine::automation::AutomationRun as Run;
 pub use snob_engine::automation::automations::Next;
+pub use snob_engine::runtime::mcp_server::Change as McpChange;
 
 pub mod engine;
 pub mod reels;
@@ -464,8 +466,34 @@ pub trait ReelsBackend: Send + Sync + 'static {
 }
 
 /// Who answers the views: the full set of domain backends composed together.
+/// The MCP server's settings (`snob_engine::api::mcp`): what every `snob mcp`
+/// started on this computer takes, changed here as `snob mcp settings`
+/// changes them, a client's configuration, and the key, **for the clipboard
+/// alone**: never logged, shown or written by the app.
+pub trait McpBackend: Send + Sync + 'static {
+    /// The settings as kept, and the key's state; `None` when they could not
+    /// be read.
+    fn mcp_settings(&self) -> Answer<Option<McpSettings>>;
+
+    /// Changes them, answering them as kept after, or why not.
+    fn change_mcp(&self, change: McpChange) -> Answer<Result<McpSettings, String>>;
+
+    /// What `client` adds to its configuration to start a server that takes
+    /// them; `None` when it could not be made (no `snob` beside the app).
+    fn mcp_client_config(&self, client: McpClient) -> Answer<Option<McpClientConfig>>;
+
+    /// The key; `None` when there is none to copy.
+    fn mcp_key(&self) -> Answer<Option<Secret>>;
+}
+
 pub trait Backend:
-    AuthBackend + ProfileBackend + ScansBackend + AutomationsBackend + StorageBackend + ReelsBackend
+    AuthBackend
+    + ProfileBackend
+    + ScansBackend
+    + AutomationsBackend
+    + StorageBackend
+    + ReelsBackend
+    + McpBackend
 {
 }
 
@@ -475,7 +503,8 @@ impl<
         + ScansBackend
         + AutomationsBackend
         + StorageBackend
-        + ReelsBackend,
+        + ReelsBackend
+        + McpBackend,
 > Backend for T
 {
 }

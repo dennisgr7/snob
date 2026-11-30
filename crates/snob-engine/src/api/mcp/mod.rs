@@ -13,6 +13,3 @@ pub use settings::Settings;
 /// Why the MCP server offers none of these.
 const NOT_AN_AGENTS: &str = "an agent never reads or changes what its own server lets it do, \
                              and these hold paths on this computer";
-
-/// Why the app offers none of these yet.
-const NOT_IN_THE_APP_YET: &str = "the app's settings have no MCP section yet";

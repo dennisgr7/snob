@@ -22,6 +22,7 @@ use crate::state::profile::{Side, Tab};
 
 mod auth;
 mod automations;
+mod mcp;
 mod profile;
 pub mod reels;
 mod scans;
@@ -84,6 +85,10 @@ pub enum Asked {
     ScanKept(Pk),
     ScanSet(Pk, ScanSet, Option<Narrow>),
     Scans,
+    McpSettings,
+    ChangeMcp(super::McpChange),
+    McpClientConfig(super::McpClient),
+    McpKey,
 }
 
 type Held = Box<dyn FnOnce() + Send>;
@@ -200,6 +205,10 @@ struct State {
     scan_rows: Option<Vec<ScanRow>>,
     /// How many of the next reads of a scan's job fail.
     scan_reads_failing: u32,
+    /// The MCP server's settings as kept.
+    mcp: snob_engine::runtime::mcp_server::Stored,
+    /// Whether there is an MCP key.
+    mcp_key: bool,
 }
 
 impl State {
@@ -301,6 +310,8 @@ impl Scripted {
             stopped_scans: Vec::new(),
             scan_rows: None,
             scan_reads_failing: 0,
+            mcp: snob_engine::runtime::mcp_server::Stored::default(),
+            mcp_key: false,
         })))
     }
 
