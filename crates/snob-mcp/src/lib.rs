@@ -43,15 +43,16 @@ mod ui;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine as _;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, ContentBlock,
-    CreateTaskResult, ElicitRequest, ElicitRequestParams, ElicitationAction, ElicitationCapability,
-    ElicitationSchema, ErrorCode, GetTaskParams, GetTaskResult, Implementation, InputRequest,
-    InputRequiredResult, JsonObject, ListResourcesResult, ListToolsResult, MetaObject,
-    PaginatedRequestParams, ProgressNotificationParam, ProtocolVersion, ReadResourceRequestParams,
-    ReadResourceResponse, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
-    UpdateTaskParams,
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams,
+    ContentBlock, CreateTaskResult, DiscoverResult, ElicitRequest, ElicitRequestParams,
+    ElicitationAction, ElicitationCapability, ElicitationSchema, ErrorCode, GetTaskParams,
+    GetTaskResult, Icon, Implementation, InputRequest, InputRequiredResult, JsonObject,
+    ListResourcesResult, ListToolsResult, MetaObject, PaginatedRequestParams,
+    ProgressNotificationParam, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
+    ServerCapabilities, ServerConfig, Tool, ToolAnnotations, UpdateTaskParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceError, ServiceExt};
@@ -76,6 +77,40 @@ const ANSWER_WITHIN: Duration = snob_engine::runtime::mcp_server::ANSWER_WITHIN;
 /// started with and never changes while it runs; without an explicit value,
 /// `rmcp` advertises `ttlMs: 0`.
 const TOOLS_TTL_MS: u64 = 3_600_000;
+
+/// snob's website (`web/src/lib/site.ts`), which a client shows beside the
+/// server.
+const WEBSITE: &str = "https://snob.dennisgr7.dev";
+
+/// The website's own 32-pixel icon, handed as `data:` bytes: a client never
+/// fetches it from anywhere.
+const ICON: &[u8] = include_bytes!("icon-32.png");
+
+/// Who the server is, as `initialize` and `server/discover` say it.
+fn implementation() -> Implementation {
+    let icon = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(ICON)
+    );
+    Implementation::new("snob", env!("CARGO_PKG_VERSION"))
+        .with_title("snob, a native Instagram client")
+        .with_website_url(WEBSITE)
+        .with_icons(vec![
+            Icon::new(icon)
+                .with_mime_type("image/png")
+                .with_sizes(vec!["32x32".into()]),
+        ])
+}
+
+/// What `server/discover` answers: what `initialize` would, **cached for as
+/// long as the tool list and by the one client alone** (`cacheScope:
+/// private`), since what is offered depends on the client
+/// (`Server::draws_cards`) and on the account the server was started for.
+fn discovered(versions: Vec<ProtocolVersion>, info: ServerConfig) -> DiscoverResult {
+    DiscoverResult::from_server_info(versions, info)
+        .with_ttl_ms(TOOLS_TTL_MS)
+        .with_cache_scope(CacheScope::Private)
+}
 
 pub use snob_engine::runtime::mcp_server::{HTTP_PATH, JOB_MAX_WAIT, MAX_WAIT, longest_call};
 
@@ -504,10 +539,7 @@ impl ServerHandler for Server {
                 .enable_resources()
                 .build(),
         )
-        .with_server_info(
-            Implementation::new("snob", env!("CARGO_PKG_VERSION"))
-                .with_title("snob, a native Instagram client"),
-        )
+        .with_server_info(implementation())
         .with_instructions(instructions(
             self.writes,
             self.any_account,
@@ -529,7 +561,19 @@ impl ServerHandler for Server {
         if drawn {
             tools.extend(card::tools());
         }
-        Ok(ListToolsResult::with_all_items(tools).with_ttl_ms(TOOLS_TTL_MS))
+        Ok(ListToolsResult::with_all_items(tools)
+            .with_ttl_ms(TOOLS_TTL_MS)
+            .with_cache_scope(CacheScope::Private))
+    }
+
+    async fn discover(
+        &self,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, McpError> {
+        Ok(discovered(
+            self.supported_protocol_versions().into_owned(),
+            self.get_info(),
+        ))
     }
 
     async fn list_resources(
@@ -542,7 +586,9 @@ impl ServerHandler for Server {
         } else {
             Vec::new()
         };
-        Ok(ListResourcesResult::with_all_items(pages))
+        Ok(ListResourcesResult::with_all_items(pages)
+            .with_ttl_ms(TOOLS_TTL_MS)
+            .with_cache_scope(CacheScope::Private))
     }
 
     /// A card's page, and nothing else: any other address, and a card's on a
@@ -2286,6 +2332,26 @@ mod tests {
         let result = ListToolsResult::with_all_items(tools).with_ttl_ms(TOOLS_TTL_MS);
         assert_eq!(result.ttl_ms, Some(TOOLS_TTL_MS));
         const { assert!(TOOLS_TTL_MS > 0) };
+    }
+
+    /// Discovery says how long it may be kept, and by whom, rather than the
+    /// SDK's `ttlMs: 0`; who the server is carries its website and its icon
+    /// as bytes, never an address to fetch.
+    #[test]
+    fn discovery_is_cached_by_the_client_alone_and_names_the_server_whole() {
+        let info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(implementation());
+        let found = discovered(vec![ProtocolVersion::V_2026_07_28], info);
+        assert_eq!(found.ttl_ms, TOOLS_TTL_MS);
+        assert_eq!(found.cache_scope, CacheScope::Private);
+        let server = found.server_info().expect("who the server is");
+        assert_eq!(server.name, "snob");
+        assert_eq!(server.website_url.as_deref(), Some(WEBSITE));
+        let icons = server.icons.expect("an icon");
+        assert_eq!(icons.len(), 1);
+        assert!(icons[0].src.starts_with("data:image/png;base64,"));
+        assert_eq!(icons[0].sizes.as_deref(), Some(&["32x32".to_string()][..]));
+        assert_eq!(&ICON[1..4], b"PNG");
     }
 
     #[test]

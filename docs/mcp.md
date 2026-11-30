@@ -19,7 +19,9 @@ not overridden).
   with `elicitation/create` on the call's own stream, ten minutes to answer.
 - **2026-07-28: per request.** No `initialize` and no session: each request
   carries its revision and capabilities in `_meta`, and `server/discover` answers
-  from `get_info`, the instructions included. The yes is an `InputRequiredResult`
+  from `get_info`, the instructions included, kept an hour by the one client
+  (`ttlMs`, `cacheScope: private`), as `tools/list` and `resources/list` are: what
+  they offer depends on the client ("The card"). The yes is an `InputRequiredResult`
   holding one form and a `requestState` ticket (`seal.rs`), redeemed once by the
   call that brings it back (`lib.rs`, `in_a_form`); the server sends no request of
   its own. A walk is a task of the extension `io.modelcontextprotocol/tasks`
@@ -49,6 +51,9 @@ and never half a rule. Every combination stays within 4,096 characters, where Cl
 cuts; tests hold both bounds and pin the base text.
 
 ## What `tools/list` says
+
+- **Who the server is** (`serverInfo`): its name, version and title, the website,
+  and its icon as `data:` bytes, never an address a client would fetch.
 
 - Each tool's `title` and annotations (`tools::Spec`): only what changes nothing
   is read-only, and every write is destructive.
