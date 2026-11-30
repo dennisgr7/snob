@@ -172,6 +172,20 @@ impl ExitError {
     pub fn retry_at(&self) -> Option<EpochMs> {
         self.retry_at
     }
+
+    /// This error with its message and hint rewritten by `f`, keeping every
+    /// structured field as it was.
+    #[must_use]
+    pub fn map_text(&self, f: impl Fn(&str) -> String) -> Self {
+        Self {
+            code: self.code,
+            message: f(&self.message),
+            hint: self.hint.as_deref().map(&f),
+            reason: self.reason,
+            cooldown_until: self.cooldown_until,
+            retry_at: self.retry_at,
+        }
+    }
 }
 
 impl std::fmt::Display for ExitError {

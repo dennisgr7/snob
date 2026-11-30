@@ -957,3 +957,59 @@ pub fn save_picture(username: &str, bytes: &[u8], dir: &Path) -> Result<SavedPic
         already,
     })
 }
+
+/// Replaces any path in `text` rooted at `dir` (as given or absolute) so an
+/// agent never sees a path on this computer (AGENTS.md, rule 9): a file
+/// inside `dir` becomes its name alone, and `dir` itself becomes
+/// "the destination directory".
+pub fn without_dir(text: &str, dir: &Path) -> String {
+    let mut roots: Vec<String> = Vec::with_capacity(2);
+    if let Ok(abs) = std::path::absolute(dir) {
+        let abs = abs.to_string_lossy().into_owned();
+        if !abs.is_empty() {
+            roots.push(abs);
+        }
+    }
+    let given = dir.to_string_lossy().into_owned();
+    if !given.is_empty() && !roots.contains(&given) {
+        roots.push(given);
+    }
+    // Longest first so an absolute path wins over a shorter prefix.
+    roots.sort_by_key(|root| std::cmp::Reverse(root.len()));
+    let mut out = text.to_string();
+    for root in roots {
+        let root = root.trim_end_matches(['/', '\\']);
+        if root.is_empty() {
+            continue;
+        }
+        for sep in ['/', '\\'] {
+            let prefix = format!("{root}{sep}");
+            out = out.replace(&prefix, "");
+        }
+        out = out.replace(root, "the destination directory");
+    }
+    out
+}
+
+/// `error` with every path rooted at `dir` removed from its message and
+/// cause chain, so an agent never sees a path on this computer.
+pub fn without_dir_error(error: anyhow::Error, dir: &Path) -> anyhow::Error {
+    let message = error.to_string();
+    let scrubbed = without_dir(&message, dir);
+    let any_changed = scrubbed != message
+        || error
+            .chain()
+            .skip(1)
+            .any(|cause| without_dir(&cause.to_string(), dir) != cause.to_string());
+    if !any_changed {
+        return error;
+    }
+    if let Some(exit) = error.downcast_ref::<ExitError>() {
+        return exit.map_text(|text| without_dir(text, dir)).into();
+    }
+    let chain: Vec<String> = error
+        .chain()
+        .map(|cause| without_dir(&cause.to_string(), dir))
+        .collect();
+    anyhow::anyhow!("{}", chain.join(": "))
+}

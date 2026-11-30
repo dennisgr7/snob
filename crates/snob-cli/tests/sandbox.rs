@@ -8404,6 +8404,10 @@ async fn an_agent_is_told_what_a_sign_out_could_not_do() {
             .any(|line| line.as_str().unwrap().contains("as signed out")),
         "{done}"
     );
+    assert!(
+        !done.to_string().contains(tmp.path().to_str().unwrap()),
+        "no path on this computer reaches an agent: {done}"
+    );
     assert!(warnings.len() <= 6, "{done}");
     assert!(!me.session_file().exists(), "the session went all the same");
 }

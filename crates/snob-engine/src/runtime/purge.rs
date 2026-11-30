@@ -192,6 +192,8 @@ pub fn survey_account(store: &SecretStore, app_paths: &AppPaths, account: Viewer
 pub struct Failure {
     pub what: String,
     pub why: String,
+    /// `why` with no path on this computer, for an agent (AGENTS.md, rule 9).
+    pub why_without_paths: String,
     /// Whether this is the credential rather than a directory of stored data.
     pub credential: bool,
 }
@@ -214,6 +216,16 @@ pub async fn purge_account(
     app_paths: &AppPaths,
     pk: Pk,
 ) -> Result<Outcome> {
+    purge_account_for(plan, store, app_paths, pk, false).await
+}
+
+async fn purge_account_for(
+    plan: &Plan,
+    store: &SecretStore,
+    app_paths: &AppPaths,
+    pk: Pk,
+    omit_paths: bool,
+) -> Result<Outcome> {
     // Its jobs first, so none starts a browser again; then every other
     // process running as it is refused its next request, so none starts the
     // browser again on what goes, and none sends again once a login has made
@@ -221,11 +233,12 @@ pub async fn purge_account(
     // profile as it went, or keep Windows from removing it. The owner and
     // the other accounts' browsers stay.
     let stopped = logout::stop_jobs(vec![app_paths.account(pk)]).await?;
-    logout::sign_out_everywhere(
+    logout::sign_out_everywhere_for(
         app_paths,
         &[pk],
         Browsers::Of(pk),
         &[app_paths.browser_profile_for(pk)],
+        omit_paths,
     )
     .await;
     Ok(executed(plan, store, app_paths, stopped))
@@ -239,6 +252,15 @@ pub async fn purge_everything(
     store: &SecretStore,
     app_paths: &AppPaths,
 ) -> Result<Outcome> {
+    purge_everything_for(plan, store, app_paths, false).await
+}
+
+async fn purge_everything_for(
+    plan: &Plan,
+    store: &SecretStore,
+    app_paths: &AppPaths,
+    omit_paths: bool,
+) -> Result<Outcome> {
     let pks = app_paths.account_dirs();
     let stopped = logout::stop_jobs(pks.iter().map(|pk| app_paths.account(*pk)).collect()).await?;
     // Every other process running as one of them is refused its next request,
@@ -246,11 +268,12 @@ pub async fn purge_everything(
     // session of its own. The whole data directory goes, the owner's log
     // with it, so the owner is asked to leave, not only to close its
     // browsers; after the jobs, which would start it again.
-    logout::sign_out_everywhere(
+    logout::sign_out_everywhere_for(
         app_paths,
         &pks,
         Browsers::Quit,
         &crate::browser::headless::profile::every_profile(app_paths),
+        omit_paths,
     )
     .await;
     Ok(executed(plan, store, app_paths, stopped))
@@ -287,22 +310,36 @@ pub fn planned(
 }
 
 /// `plan` carried out, in a sign-out's sequence, and what refused to go
-/// said as a warning each.
+/// said as a warning each. With `omit_paths`, no path on this computer
+/// reaches a warning (AGENTS.md, rule 9).
 pub async fn carry_out(
     plan: &Plan,
     watched: Option<&WatchReferences>,
     store: &SecretStore,
     app_paths: &AppPaths,
+    omit_paths: bool,
 ) -> Result<Purged> {
     let outcome = match &plan.only {
-        Some(account) => purge_account(plan, store, app_paths, account.pk).await?,
-        None => purge_everything(plan, store, app_paths).await?,
+        Some(account) => purge_account_for(plan, store, app_paths, account.pk, omit_paths).await?,
+        None => purge_everything_for(plan, store, app_paths, omit_paths).await?,
     };
     for failure in &outcome.failures {
-        crate::runtime::host::warn(&format!(
-            "could not remove {}: {}",
-            failure.what, failure.why
-        ));
+        if omit_paths {
+            let what = if failure.credential {
+                "the stored credentials"
+            } else {
+                "a stored directory"
+            };
+            crate::runtime::host::warn(&format!(
+                "could not remove {what}: {}",
+                failure.why_without_paths
+            ));
+        } else {
+            crate::runtime::host::warn(&format!(
+                "could not remove {}: {}",
+                failure.what, failure.why
+            ));
+        }
     }
     Ok(document(plan, watched, Some(&outcome), Purged::DONE))
 }
@@ -366,6 +403,7 @@ pub fn execute(
         failures.push(Failure {
             what: "the stored credentials".to_string(),
             why: e.to_string(),
+            why_without_paths: e.without_paths(),
             credential: true,
         });
     }
@@ -377,9 +415,11 @@ pub fn execute(
         // planted there is removed as a link instead of being reported as our
         // failure to clean up.
         if let Err(e) = remove_tree_patiently(dir) {
+            let why = e.to_string();
             failures.push(Failure {
                 what: dir.display().to_string(),
-                why: e.to_string(),
+                why_without_paths: why.clone(),
+                why,
                 credential: false,
             });
         }
@@ -415,6 +455,7 @@ pub fn execute(
                 account.label()
             ),
             why: e.to_string(),
+            why_without_paths: "could not update the shared state".to_string(),
             credential: false,
         });
     }
@@ -425,6 +466,7 @@ pub fn execute(
         failures.push(Failure {
             what: format!("{} from the accounts signed in here", account.label()),
             why: e.to_string(),
+            why_without_paths: "could not update the account list".to_string(),
             credential: false,
         });
     }

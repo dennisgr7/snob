@@ -214,7 +214,19 @@ pub async fn sign_out_everywhere(
     browsers: Browsers,
     profiles: &[PathBuf],
 ) {
-    owner::sign_out(paths, leaving);
+    sign_out_everywhere_for(paths, leaving, browsers, profiles, false).await;
+}
+
+/// [`sign_out_everywhere`], omitting paths on this computer from any warning
+/// when `omit_paths` is set (AGENTS.md, rule 9).
+pub async fn sign_out_everywhere_for(
+    paths: &AppPaths,
+    leaving: &[Pk],
+    browsers: Browsers,
+    profiles: &[PathBuf],
+    omit_paths: bool,
+) {
+    owner::sign_out_for(paths, leaving, omit_paths);
     match browsers {
         Browsers::Of(pk) => owner::release(paths, Some(pk)).await,
         Browsers::Every => owner::release(paths, None).await,
@@ -247,14 +259,24 @@ pub async fn sign_out(
     secrets: &SecretStore,
     paths: &AppPaths,
     who: &Who,
+    held: &[Stopping],
+) -> Left {
+    sign_out_for(secrets, paths, who, held, false).await
+}
+
+async fn sign_out_for(
+    secrets: &SecretStore,
+    paths: &AppPaths,
+    who: &Who,
     _held: &[Stopping],
+    omit_paths: bool,
 ) -> Left {
     let browsers = match who.leaving.as_slice() {
         [one] if !who.sweep => Browsers::Of(*one),
         _ => Browsers::Every,
     };
     let profiles = who.profiles(paths);
-    sign_out_everywhere(paths, &who.leaving, browsers, &profiles).await;
+    sign_out_everywhere_for(paths, &who.leaving, browsers, &profiles, omit_paths).await;
     let stores: Vec<_> = who
         .leaving
         .iter()
@@ -318,11 +340,13 @@ pub async fn sign_out(
 /// **The whole sign-out**, in docs/engine.md's order: `who`'s jobs stopped
 /// and their locks held to the end, then [`sign_out`]. What refused to go is
 /// said as a warning and the first refusal is the error, the session's
-/// before a profile's; otherwise what went.
+/// before a profile's; otherwise what went. With `omit_paths`, no path on
+/// this computer reaches a warning or an error (AGENTS.md, rule 9).
 pub async fn leave(
     secrets: &SecretStore,
     paths: &AppPaths,
     who: &Who,
+    omit_paths: bool,
 ) -> anyhow::Result<SignedOut> {
     let stopped = stop_jobs(who.accounts(paths)).await?;
     let Left {
@@ -331,30 +355,51 @@ pub async fn leave(
         profiles_deleted,
         too_close,
         profile_failure,
-    } = sign_out(secrets, paths, who, stopped.held()).await;
+    } = sign_out_for(secrets, paths, who, stopped.held(), omit_paths).await;
     let (jobs_stopped, jobs_settled) = (stopped.jobs, stopped.settled);
     stopped.release();
 
     for profile in too_close {
-        crate::runtime::host::warn(&format!(
-            "{} is too close to the root to remove; delete it by hand",
-            profile.display()
-        ));
+        if omit_paths {
+            crate::runtime::host::warn(
+                "a browser profile is too close to the root to remove; delete it by hand",
+            );
+        } else {
+            crate::runtime::host::warn(&format!(
+                "{} is too close to the root to remove; delete it by hand",
+                profile.display()
+            ));
+        }
     }
     // After the profiles, so that one refusal does not decide the other.
     if sessions.is_err()
         && let Some((profile, io)) = &profile_failure
     {
-        crate::runtime::host::warn(&format!(
-            "{} could not be removed either: {io}",
-            profile.display()
-        ));
+        if omit_paths {
+            crate::runtime::host::warn(&format!(
+                "a browser profile could not be removed either: {io}"
+            ));
+        } else {
+            crate::runtime::host::warn(&format!(
+                "{} could not be removed either: {io}",
+                profile.display()
+            ));
+        }
     }
-    sessions?;
+    if let Err(e) = sessions {
+        return Err(if omit_paths {
+            anyhow::anyhow!("{}", e.without_paths())
+        } else {
+            e.into()
+        });
+    }
     if let Some((profile, e)) = profile_failure {
-        return Err(
-            anyhow::Error::new(e).context(format!("{} could not be removed", profile.display()))
-        );
+        let context = if omit_paths {
+            "a browser profile could not be removed".to_string()
+        } else {
+            format!("{} could not be removed", profile.display())
+        };
+        return Err(anyhow::Error::new(e).context(context));
     }
     Ok(SignedOut {
         accounts: who.leaving.clone(),

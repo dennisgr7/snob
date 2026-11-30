@@ -331,16 +331,31 @@ fn reported(snapshot: &Snapshot, viewer: Option<&Viewer>) -> doc::Report {
 
 /// What an agent is told of the updater (rule 9): `by_hand` never names a
 /// path on this computer, so a `.deb` staged here is named by the command
-/// that installs it (`snob update`) and not by its file.
+/// that installs it (`snob update`) and not by its file, and `error.message`
+/// never carries a path from a failed check or install.
 pub fn for_an_agent(report: &mut doc::Report) {
-    if let Some(update) = report.doc.update.as_mut()
-        && update
-            .get("by_hand")
-            .is_some_and(serde_json::Value::is_string)
+    let Some(update) = report.doc.update.as_mut() else {
+        return;
+    };
+    if update
+        .get("by_hand")
+        .is_some_and(serde_json::Value::is_string)
     {
         update["by_hand"] = crate::platform::update::how::this_binary()
             .by_hand(None)
             .into();
+    }
+    if let Some(error) = update
+        .get_mut("error")
+        .and_then(serde_json::Value::as_object_mut)
+        && error
+            .get("message")
+            .is_some_and(serde_json::Value::is_string)
+    {
+        error.insert(
+            "message".into(),
+            "the last update failed; run \"snob update --status\" in a terminal for details".into(),
+        );
     }
 }
 
@@ -675,6 +690,24 @@ mod tests {
         let unchanged = nothing_to_install.doc.update.clone();
         for_an_agent(&mut nothing_to_install);
         assert_eq!(nothing_to_install.doc.update, unchanged);
+
+        let mut failed = doc::reported();
+        failed.doc.update.as_mut().unwrap()["error"] = serde_json::json!({
+            "at": 1_773_576_000,
+            "at_iso": "2026-03-15T12:00:00Z",
+            "message": "could not write /home/someone/.cache/snob/snob.deb: permission denied",
+        });
+        for_an_agent(&mut failed);
+        let error = &failed.doc.update.as_ref().unwrap()["error"];
+        assert_eq!(error["at"], 1_773_576_000);
+        assert!(!error.to_string().contains("/home/"), "{error}");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("snob update --status"),
+            "{error}"
+        );
     }
 
     /// What every front is handed with no session: each section asked for

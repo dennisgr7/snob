@@ -57,7 +57,12 @@ impl UseCase for Pfp {
                     // A megabyte written while the engine's one thread has
                     // other calls to answer.
                     let mut saved = tokio::task::spawn_blocking(move || {
-                        media::save_picture(&username, &bytes, &dir)
+                        let outcome = media::save_picture(&username, &bytes, &dir);
+                        if by == By::Agent {
+                            outcome.map_err(|error| media::without_dir_error(error, &dir))
+                        } else {
+                            outcome
+                        }
                     })
                     .await
                     .map_err(anyhow::Error::from)??;

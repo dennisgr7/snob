@@ -12,6 +12,7 @@ mod likers;
 mod lists;
 mod media;
 mod posts;
+mod privacy;
 mod profile;
 mod scan;
 mod sign_out;

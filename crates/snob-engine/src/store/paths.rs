@@ -42,6 +42,21 @@ pub enum PathError {
     },
 }
 
+impl PathError {
+    /// This error described with no path on this computer, for an agent
+    /// (AGENTS.md, rule 9).
+    pub fn without_paths(&self) -> String {
+        match self {
+            Self::NoHome => self.to_string(),
+            Self::Create { source, .. } => format!("could not create the directory: {source}"),
+            Self::NotPrivate { detail, .. } => {
+                format!("could not restrict the directory to your account: {detail}")
+            }
+            Self::Write { source, .. } => format!("could not write the file: {source}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppPaths {
     config: PathBuf,

@@ -10,7 +10,7 @@ use serde::Serialize;
 use snob_core::doc::purge::Purged;
 
 use crate::api::{
-    About, Ahead, AskAt, Before, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends, Spec,
+    About, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends, Spec,
     UseCase, Viewer, WhenHeld,
 };
 use crate::engine::Engine;
@@ -132,7 +132,14 @@ impl UseCase for Purge {
             let engine = cx.engine();
             let only = whose(engine, request.only.as_deref(), cx.viewer())?;
             let (plan, watched) = purge::planned(engine.secrets(), engine.paths(), only);
-            Ok(purge::carry_out(&plan, watched.as_ref(), engine.secrets(), engine.paths()).await?)
+            Ok(purge::carry_out(
+                &plan,
+                watched.as_ref(),
+                engine.secrets(),
+                engine.paths(),
+                cx.by() == By::Agent,
+            )
+            .await?)
         })
     }
 }

@@ -904,14 +904,12 @@ async fn answered(
             })?;
             let files = videos.prepare(selected.iter().map(|n| post.file(n - 1)).collect());
             let total = files.len();
-            let (document, failed) = posts::save_telling(
-                app.client(),
-                &post,
-                files,
-                Path::new(&directory),
-                mcp_bounds(),
-            )
-            .await?;
+            let dir = Path::new(&directory);
+            let (mut document, failed) =
+                posts::save_telling(app.client(), &post, files, dir, mcp_bounds())
+                    .await
+                    .map_err(|error| media::without_dir_error(error, dir))?;
+            scrub_failed_paths(&mut document, dir);
             Ok(told_saved(document, failed, total))
         }
         ContentCall::StoriesDownload {
@@ -944,12 +942,15 @@ async fn answered(
                 &videos,
             );
             let total = files.len();
-            let (told, failed) =
-                media::save_telling(app.client(), files, Path::new(&directory), mcp_bounds())
-                    .await?;
+            let dir = Path::new(&directory);
+            let (told, failed) = media::save_telling(app.client(), files, dir, mcp_bounds())
+                .await
+                .map_err(|error| media::without_dir_error(error, dir))?;
             let mut document = Map::from_iter([("username".to_string(), stories.username.into())]);
             document.extend(told);
-            Ok(told_saved(Value::Object(document), failed, total))
+            let mut document = Value::Object(document);
+            scrub_failed_paths(&mut document, dir);
+            Ok(told_saved(document, failed, total))
         }
         ContentCall::HighlightsDownload {
             target,
@@ -988,9 +989,10 @@ async fn answered(
             let videos = media::Videos::Compat { say_how: false };
             let files = media::told_files(&tray.username, "highlight", &items, &selected, &videos);
             let total = files.len();
-            let (told, failed) =
-                media::save_telling(app.client(), files, Path::new(&directory), mcp_bounds())
-                    .await?;
+            let dir = Path::new(&directory);
+            let (told, failed) = media::save_telling(app.client(), files, dir, mcp_bounds())
+                .await
+                .map_err(|error| media::without_dir_error(error, dir))?;
             let mut document = Map::from_iter([
                 ("username".to_string(), tray.username.into()),
                 (
@@ -999,7 +1001,9 @@ async fn answered(
                 ),
             ]);
             document.extend(told);
-            Ok(told_saved(Value::Object(document), failed, total))
+            let mut document = Value::Object(document);
+            scrub_failed_paths(&mut document, dir);
+            Ok(told_saved(document, failed, total))
         }
     }
 }
@@ -1046,6 +1050,21 @@ fn mcp_bounds() -> media::Bounds {
     media::Bounds {
         bytes: Some(SAVE_AT_MOST),
         within: Some(SAVE_WITHIN),
+    }
+}
+
+/// Removes any path rooted at `dir` from each item's failure sentence so an
+/// agent never sees a path on this computer (AGENTS.md, rule 9).
+fn scrub_failed_paths(document: &mut Value, dir: &Path) {
+    if let Some(failed) = document.get_mut("failed").and_then(Value::as_array_mut) {
+        for item in failed {
+            if let Some(why) = item.get("why").and_then(Value::as_str) {
+                let scrubbed = media::without_dir(why, dir);
+                if scrubbed != why {
+                    item["why"] = Value::String(scrubbed);
+                }
+            }
+        }
     }
 }
 

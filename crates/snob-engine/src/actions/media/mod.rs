@@ -26,7 +26,7 @@ pub use save::{
     Best, Bounds, MAX_BEST_BYTES, Named, Saved, Told, Videos, bytes_of, default_name,
     download_many, download_named, extension_of, keep_story, save_file, save_file_to, save_picture,
     save_story, save_story_to, save_telling, save_told, stable_stem, stopped_the_run, story_files,
-    told_files, was_canceled,
+    told_files, was_canceled, without_dir, without_dir_error,
 };
 pub(crate) use save::{
     Listed, already_saved, best_weight, ends_the_run, join_best, joinable, keep_listed,
@@ -537,5 +537,34 @@ mod tests {
             "error sending request for url (an address)"
         );
         assert_eq!(without_addresses("no space left"), "no space left");
+    }
+
+    /// A failure handed to an agent names no path on this computer: a file
+    /// under `dir` is named by its file name alone, and `dir` itself as
+    /// "the destination directory".
+    #[test]
+    fn a_download_failure_told_to_an_agent_names_no_local_path() {
+        let dir = std::path::Path::new("/tmp/snob-agent-downloads");
+        let file = dir.join("someone-abc.jpg");
+        let err = anyhow::anyhow!("permission denied")
+            .context(format!("could not create {}", dir.display()));
+        let scrubbed = without_dir_error(err, dir);
+        assert!(
+            !scrubbed.to_string().contains("/tmp/snob-agent-downloads"),
+            "{scrubbed:#}"
+        );
+        assert!(
+            scrubbed
+                .to_string()
+                .contains("could not create the destination directory"),
+            "{scrubbed:#}"
+        );
+
+        let file_err =
+            anyhow::anyhow!("disk full").context(format!("could not write {}", file.display()));
+        let scrubbed = without_dir_error(file_err, dir);
+        let full = format!("{scrubbed:#}");
+        assert!(!full.contains("/tmp/snob-agent-downloads"), "{full}");
+        assert!(full.contains("could not write someone-abc.jpg"), "{full}");
     }
 }

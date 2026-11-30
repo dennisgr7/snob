@@ -151,6 +151,19 @@ pub enum SecretsError {
     Dpapi { operation: &'static str, code: u32 },
 }
 
+impl SecretsError {
+    /// This error described with no path on this computer, for an agent
+    /// (AGENTS.md, rule 9).
+    pub fn without_paths(&self) -> String {
+        match self {
+            Self::Read { source, .. } => format!("could not read the stored session: {source}"),
+            Self::Write { source, .. } => format!("could not write the stored session: {source}"),
+            Self::Paths(error) => error.without_paths(),
+            other => other.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     /// The operating system keyring.

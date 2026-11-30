@@ -8,8 +8,8 @@ use serde::Serialize;
 use snob_core::doc::sign_out::SignedOut;
 
 use crate::api::{
-    About, Ahead, AskAt, Before, Cx, Entry, Failure, Fronts, Question, Run, Sends, Spec, UseCase,
-    WhenHeld,
+    About, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Question, Run, Sends, Spec,
+    UseCase, WhenHeld,
 };
 use crate::runtime::logout::{self, Leaving};
 
@@ -74,7 +74,7 @@ impl UseCase for SignOut {
         Box::pin(async move {
             let engine = cx.engine();
             let who = request.leaving.who(engine.paths(), cx.viewer())?;
-            Ok(logout::leave(engine.secrets(), engine.paths(), &who).await?)
+            Ok(logout::leave(engine.secrets(), engine.paths(), &who, cx.by() == By::Agent).await?)
         })
     }
 }

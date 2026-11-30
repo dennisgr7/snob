@@ -202,10 +202,21 @@ pub async fn release(paths: &AppPaths, pk: Option<Pk>) {
 /// stored and any a login replaced while a walk still held it: only a later login's own is
 /// let in again (`AccountPaths::admit_session`).
 pub fn sign_out(paths: &AppPaths, leaving: &[Pk]) {
+    sign_out_for(paths, leaving, false);
+}
+
+/// [`sign_out`], omitting paths on this computer from any warning when
+/// `omit_paths` is set (AGENTS.md, rule 9).
+pub fn sign_out_for(paths: &AppPaths, leaving: &[Pk], omit_paths: bool) {
     for pk in leaving {
         if let Err(e) = paths.account(*pk).sign_out() {
+            let detail = if omit_paths {
+                e.kind().to_string()
+            } else {
+                e.to_string()
+            };
             crate::runtime::host::warn(&format!(
-                "could not mark account {pk} as signed out ({e}); a command still running \
+                "could not mark account {pk} as signed out ({detail}); a command still running \
                  as it may go on sending until it ends"
             ));
         }

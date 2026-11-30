@@ -70,9 +70,14 @@ impl UseCase for Fetch {
                     session.ok().flatten().map(|session| session.user_agent)
                 }))
             })?;
-            fetch::fetch(&user_agent, &url, &request.to)
-                .await
-                .map_err(Failure::from)
+            let fetched = fetch::fetch(&user_agent, &url, &request.to).await;
+            let fetched = match (&request.to, cx.by()) {
+                (To::Dir(dir), By::Agent) => {
+                    fetched.map_err(|error| crate::actions::media::without_dir_error(error, dir))
+                }
+                _ => fetched,
+            };
+            fetched.map_err(Failure::from)
         })
     }
 }
