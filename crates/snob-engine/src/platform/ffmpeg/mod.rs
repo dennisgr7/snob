@@ -287,8 +287,10 @@ mod tests {
             c.args(["/C", "ping -n 30 127.0.0.1 >NUL"]);
             c
         } else {
+            // `exec`, so what is killed is the process holding the pipe:
+            // a shell that forked `sleep` would leave it open for 30 s.
             let mut c = Command::new("sh");
-            c.args(["-c", "sleep 30"]);
+            c.args(["-c", "exec sleep 30"]);
             c
         };
         waiting
