@@ -39,6 +39,20 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
   test killed half-way leaves its sandbox where `cargo clean` removes it, never on the
   system's drive. A bare `cargo nextest` still uses the system's temporary directory.
 
+## Setting up a checkout
+
+`bash tools/setup.sh` gets a checkout, or a new worktree, ready for the flows above: the
+toolchain `rust-toolchain.toml` pins, the `cargo-nextest` version `ci.yml` pins, and both
+workspaces' dependencies fetched with `--locked`. It is safe to run again, never uses
+`sudo` without `--apt`, and never exports `RUSTFLAGS`. `--check` changes nothing and
+says what is missing; `--deny` adds `cargo-deny` (minutes to compile); `--web` adds Node
+and pnpm for `web/`; `--help` lists the rest.
+
+Agent harnesses run the same file when they make a worktree: Cursor through
+`.cursor/worktrees.json`, and T3 Code through a project script, set in its settings, with
+"run on worktree creation" on. No hook runs it. Each worktree compiles its own `target`
+(15 to 25 GB).
+
 ## The guards
 
 Source-reading tests in `crates/snob-core/tests/` hold the rules that span files; a guard

@@ -98,7 +98,8 @@ workspace of its own with its own `Cargo.lock`, links `snob-engine` and `snob-co
 - **Tests**: `cargo xtask test <part>` while working, `cargo xtask affected` before each
   commit, `cargo xtask verify` before handing over what a person would see, `cargo xtask
   ci` before a pull request; `cargo xtask` lists them (testing). The app builds and
-  tests from `apps/desktop`.
+  tests from `apps/desktop`. `bash tools/setup.sh` readies a new checkout or worktree
+  (testing).
 - **A guard in `crates/snob-core/tests/` that fails is telling you the rule**: change
   the code, or, when the architecture legitimately changes, the guard in the same commit,
   saying so.
