@@ -22,6 +22,9 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
 
 - Arguments after `--` reach nextest; a filterset given there narrows the flow's own
   (`(<flow>) & (<yours>)`), never widens it.
+- **On a branch far ahead of `dev`, name the base.** The merge base then makes
+  `affected` run everything. `cargo xtask affected --base HEAD` runs what the uncommitted
+  changes reach, and `--base <the work's first commit>^` what a stretch of work does.
 - **A green run is quiet.** nextest's `agent` profile, which the flows use without
   `--browser`, prints a line only for a test that fails, is slow or flaky, the output of
   each failure once at the end, and the summary; the app's tests print a dot per test
@@ -210,8 +213,12 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   test): one fully populated value of each main JSON shape a person, a
   script, an agent or a webhook reads: an account, a post, its comments,
   replies and likers, a grid, stories, a profile, `status`, the webhook's
-  payload, an MCP list page, the error object, the stored scans (`scans`)
-  and a like (`a_like_serializes_to_the_contract_shape`).
+  payload, an MCP list page, the error object, the stored scans (`scans`),
+  a like (`a_like_serializes_to_the_contract_shape`), an MCP job running
+  (`snob_mcp__job__tests__a_running_job_serializes_to_the_contract_shape`), the MCP
+  server's base instructions (`snob_mcp__tests__the_base_instructions_are_pinned`) and
+  the card a yes is asked with (`snob_core__doc__confirm__tests__confirm_card` and
+  `snob_core__doc__confirm__tests__confirm_card_like`).
   Not pinned yet: `snapshots`,
   `changes`, `account list`, `watch status`, `watch automations` (its runs'
   `found`, `automations::said`), `highlights`, `update`, the
