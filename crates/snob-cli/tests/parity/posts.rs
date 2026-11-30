@@ -393,7 +393,7 @@ async fn probe() -> Result<(), String> {
     let found = browser::detect().ok_or("no browser installed")?;
     let temporary = tempfile::tempdir().expect("a temporary directory");
     let paths = snob_engine::runtime::paths::AppPaths::rooted_at(temporary.path());
-    let cancel = snob_engine::runtime::pace::CancelToken::default();
+    let cancel = snob_engine::runtime::CancelToken::default();
     let flags = ["--headless=new".to_string()];
     let started = match cdp::launch_headless(&found, &paths.browser_profile(), &flags) {
         Ok(launched) => cdp::Cdp::connect(launched, &cancel).await,

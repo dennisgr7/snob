@@ -362,7 +362,7 @@ async fn the_own_account_is_named_from_the_document_when_the_session_is_not() {
         .await
         .unwrap();
     assert_eq!(own, "me");
-    assert_eq!(app.client().pacer().spent(), 0);
+    assert_eq!(app.spent(), 0);
 }
 
 /// An `App` asking through a new tab on `world`, over the database under
@@ -514,16 +514,12 @@ async fn the_own_profile_is_read_by_the_sessions_pk() {
     );
 
     let profile = app
-        .client()
+        .client_for_test()
         .profile_named("me", Some(common::ME))
         .await
         .unwrap();
     assert_eq!(profile.id, common::ME);
-    assert_eq!(
-        app.client().pacer().spent(),
-        4,
-        "the profile, opened as the app opens one"
-    );
+    assert_eq!(app.spent(), 4, "the profile, opened as the app opens one");
     assert_eq!(
         sent_since(&server, 0).await,
         ["/api/graphql"; 4],
@@ -810,7 +806,11 @@ async fn unfollowers_polls_the_counters_once_per_list() {
             Operation::HoverCard.friendly_name()
         ]
     );
-    assert_eq!(app.client().pacer().actions(), 2, "one walk per list");
+    assert_eq!(
+        app.client_for_test().pacer().actions(),
+        2,
+        "one walk per list"
+    );
 }
 
 /// Somebody else's counters come with the profile that named the account:
@@ -1021,7 +1021,7 @@ async fn a_list_of_thirty_walks_in_three_pages_of_twelve() {
         &[(ListKind::Followers, 30)],
     )
     .unwrap();
-    assert!(app.client().has_page());
+    assert!(app.has_page());
     assert_eq!(
         cost,
         4 + 7,

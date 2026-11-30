@@ -15,9 +15,10 @@ use snob_engine::actions::lists::{Provenance, retention};
 use snob_engine::automation::watch::check::{self, CheckReport, Problem, Verdict, What};
 use snob_engine::automation::watch::{self, Consent, Skipped, TickReport, Watched};
 use snob_engine::fixtures;
+use snob_engine::runtime::CancelToken;
 use snob_engine::runtime::app::{App, Viewer};
 use snob_engine::runtime::ig::IgClient;
-use snob_engine::runtime::pace::{CancelToken, Pacer};
+use snob_engine::runtime::pace::Pacer;
 use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1401,14 +1402,14 @@ async fn checking_twice_spends_twice() {
     let secrets = secrets(&paths, "cost");
     let watched = [Watched::own()];
 
-    let before = app.client().pacer().spent();
+    let before = app.spent();
     let mut first = CheckReport::default();
     with_a_session(&app, &secrets, &watched, &mut first).await;
-    let after_one = app.client().pacer().spent();
+    let after_one = app.spent();
 
     let mut second = CheckReport::default();
     with_a_session(&app, &secrets, &watched, &mut second).await;
-    let after_two = app.client().pacer().spent();
+    let after_two = app.spent();
 
     assert_eq!(
         after_one - before,

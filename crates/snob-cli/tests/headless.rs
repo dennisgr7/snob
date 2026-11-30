@@ -27,10 +27,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use snob_engine::browser::{self, cdp};
 use snob_engine::fixtures;
+use snob_engine::runtime::CancelToken;
 use snob_engine::runtime::budget;
 use snob_engine::runtime::fs_security::{remove_tree_patiently, rename_patiently};
 use snob_engine::runtime::ig::allowlist::Operation;
-use snob_engine::runtime::pace::CancelToken;
 use snob_engine::runtime::paths::AppPaths;
 use wiremock::matchers::{method, path as url_path, path_regex};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};

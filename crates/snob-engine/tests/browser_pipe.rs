@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use snob_engine::browser::{self, cdp};
-use snob_engine::runtime::pace::CancelToken;
+use snob_engine::runtime::CancelToken;
 use snob_engine::runtime::paths::AppPaths;
 
 #[cfg(windows)]

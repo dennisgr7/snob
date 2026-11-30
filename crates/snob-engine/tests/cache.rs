@@ -11,13 +11,13 @@ use snob_core::model::ListKind;
 use snob_engine::actions::lists::{self, ListQuery};
 use snob_engine::actions::profile::{self, MutualPolicy, Reads};
 use snob_engine::automation::jobs;
+use snob_engine::runtime::CancelToken;
 use snob_engine::runtime::app::App;
 use snob_engine::runtime::cache;
 use snob_engine::runtime::host::Front;
 use snob_engine::runtime::ig;
 use snob_engine::runtime::login::{self, Agent};
 use snob_engine::runtime::logout::{self, Who};
-use snob_engine::runtime::pace::CancelToken;
 use snob_engine::runtime::viewer;
 use snob_engine::sandbox::Sandbox;
 use snob_fake_ig::world::{self, World};
@@ -121,7 +121,10 @@ async fn a_profile_read_sends_the_same_requests_with_the_cache_as_without() {
     let someone = Pk::new(world::SOMEONE);
 
     let without = sent_by(&session, async {
-        app.client().profile_named("someone", None).await.unwrap();
+        app.client_for_test()
+            .profile_named("someone", None)
+            .await
+            .unwrap();
     })
     .await;
     assert_eq!(cache::shown(&sandbox.paths, me, someone), None);

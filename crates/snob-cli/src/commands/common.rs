@@ -660,7 +660,7 @@ mod tests {
         // Nothing polled: 60 and 10 accounts are five pages of twelve and
         // one. This client sends directly, a request a page: the finding,
         // the two walks, and the second list's poll.
-        assert!(!app.client().has_page());
+        assert!(!app.has_page());
         assert_eq!(rewalk_cost(&app, them, &lists).unwrap(), 1 + 5 + 1 + 1);
 
         let user = User {

@@ -10,7 +10,7 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph};
-use snob_engine::runtime::pace::CancelToken;
+use snob_engine::runtime::CancelToken;
 
 use crate::ui::browser::input::{self, Stopped, watching_cancel_keys};
 use crate::ui::tui::{self, Tui};

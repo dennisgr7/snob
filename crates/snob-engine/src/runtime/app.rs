@@ -128,7 +128,7 @@ pub fn pacer_saying_a_line(
 }
 
 /// [`Pacer::cooldown`], and whether it is the brake on every account.
-pub fn held(pacer: &Pacer, paths: Option<&AppPaths>) -> Result<Option<Held>> {
+pub(crate) fn held(pacer: &Pacer, paths: Option<&AppPaths>) -> Result<Option<Held>> {
     let Some(until_ms) = pacer.cooldown()? else {
         return Ok(None);
     };
@@ -392,7 +392,16 @@ impl App {
         Ok(())
     }
 
-    pub fn client(&self) -> &IgClient {
+    /// The client, for the engine's own modules: a front reaches Instagram
+    /// through the engine's door alone.
+    pub(crate) fn client(&self) -> &IgClient {
+        &self.client
+    }
+
+    /// The client, for another crate's test to look into.
+    #[cfg(any(test, feature = "fixtures"))]
+    #[doc(hidden)]
+    pub fn client_for_test(&self) -> &IgClient {
         &self.client
     }
 
@@ -465,7 +474,7 @@ impl App {
     }
 
     /// The client, to be held by a task.
-    pub fn client_shared(&self) -> Arc<IgClient> {
+    pub(crate) fn client_shared(&self) -> Arc<IgClient> {
         Arc::clone(&self.client)
     }
 

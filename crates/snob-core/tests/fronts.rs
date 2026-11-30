@@ -10,9 +10,16 @@
 //!
 //! **[`PERMANENT`] and [`EVERY_FRONT_MAY_NAME`] are what a front may name
 //! forever**, each with its reason, and are counted against no bound.
+//!
+//! **A way to send ([`WAYS_TO_SEND`]) has no bound at all** since wave 4's
+//! seal: a front names none outside [`PERMANENT`], and the engine re-exports
+//! none of them, nor hands out its client, outside a test build
+//! (`the_engine_reexports_values_and_never_a_way_to_send`).
 
 mod common;
-use common::{is_test_file, production_lines, relative, repo_root, source_files, test_modules};
+use common::{
+    gated_len, is_test_file, production_lines, relative, repo_root, source_files, test_modules,
+};
 use std::collections::BTreeMap;
 
 /// Each front's sources.
@@ -23,14 +30,14 @@ const FRONTS: [&str; 3] = [
 ];
 
 /// A way to send, a pace of its own, a browser by hand, an account opened
-/// past the door, and the engine's start-up.
-const NAMES: [&str; 18] = [
+/// past the door, and the engine's start-up. `runtime::pace` holds the pace's
+/// numbers alone since the seal, so naming it is no longer counted.
+const NAMES: [&str; 17] = [
     ".client()",
     "client_shared",
     "IgClient",
     ".pacer()",
     "Pacer",
-    "runtime::pace::",
     "cdp::",
     "App::open",
     "App::open_with",
@@ -43,6 +50,16 @@ const NAMES: [&str; 18] = [
     "tls::use_trust",
     "tell_notices_to",
     "interrupt::install",
+];
+
+/// A client, its pacer, or a way to reach them: bound to none (wave 4's
+/// seal), and re-exported by the engine only to a test build.
+const WAYS_TO_SEND: [&str; 5] = [
+    ".client()",
+    "client_shared",
+    "IgClient",
+    ".pacer()",
+    "Pacer",
 ];
 
 /// A document built by hand, counted only where a command or a tool answers.
@@ -112,27 +129,12 @@ const EVERY_FRONT_MAY_NAME: [(&str, &str); 3] = [
 /// Today's counts: a file, a name, and the most of it the file may hold.
 const BOUNDS: &[(&str, &str, usize)] = &[
     ("apps/desktop/src/backend/engine/auth.rs", "App::open", 1),
-    ("apps/desktop/src/backend/engine/profile.rs", ".client()", 4),
-    ("apps/desktop/src/backend/engine/reels.rs", ".client()", 10),
-    ("apps/desktop/src/backend/mod.rs", "runtime::pace::", 1),
-    ("crates/snob-cli/src/commands/common.rs", ".client()", 1),
     (
         "crates/snob-cli/src/commands/common.rs",
         "App::open_with",
         1,
     ),
-    ("crates/snob-cli/src/commands/highlights.rs", ".client()", 7),
-    (
-        "crates/snob-cli/src/commands/highlights.rs",
-        "client_shared",
-        2,
-    ),
     ("crates/snob-cli/src/commands/highlights.rs", "json!(", 1),
-    (
-        "crates/snob-cli/src/commands/highlights.rs",
-        "runtime::pace::",
-        1,
-    ),
     ("crates/snob-cli/src/commands/import.rs", "json!(", 1),
     ("crates/snob-cli/src/commands/login.rs", "cdp::", 5),
     (
@@ -141,25 +143,7 @@ const BOUNDS: &[(&str, &str, usize)] = &[
         2,
     ),
     ("crates/snob-cli/src/commands/login.rs", "json!(", 1),
-    (
-        "crates/snob-cli/src/commands/login.rs",
-        "runtime::pace::",
-        1,
-    ),
-    ("crates/snob-cli/src/commands/pfp.rs", ".client()", 4),
-    ("crates/snob-cli/src/commands/pfp.rs", ".pacer()", 2),
-    ("crates/snob-cli/src/commands/post.rs", ".client()", 3),
-    ("crates/snob-cli/src/commands/posts.rs", ".client()", 4),
-    ("crates/snob-cli/src/commands/posts.rs", "client_shared", 2),
     ("crates/snob-cli/src/commands/posts.rs", "json!(", 1),
-    ("crates/snob-cli/src/commands/profile.rs", ".client()", 2),
-    ("crates/snob-cli/src/commands/profile.rs", ".pacer()", 2),
-    ("crates/snob-cli/src/commands/stories.rs", ".client()", 4),
-    (
-        "crates/snob-cli/src/commands/stories.rs",
-        "client_shared",
-        1,
-    ),
     (
         "crates/snob-cli/src/commands/watch/deliver.rs",
         "interrupt::install",
@@ -175,47 +159,15 @@ const BOUNDS: &[(&str, &str, usize)] = &[
         "owner::finish",
         1,
     ),
-    (
-        "crates/snob-cli/src/commands/watch/setup.rs",
-        "runtime::pace::",
-        1,
-    ),
     ("crates/snob-cli/src/jobs/start.rs", "interrupt::install", 1),
-    ("crates/snob-cli/src/output/media.rs", "IgClient", 3),
-    ("crates/snob-cli/src/output/posts.rs", "IgClient", 3),
-    (
-        "crates/snob-cli/src/ui/browser/busy.rs",
-        "runtime::pace::",
-        1,
-    ),
     (
         "crates/snob-cli/src/ui/browser/input.rs",
         "owner::attended",
         2,
     ),
-    (
-        "crates/snob-cli/src/ui/browser/input.rs",
-        "runtime::pace::",
-        1,
-    ),
-    ("crates/snob-cli/src/ui/highlights.rs", ".pacer()", 6),
-    ("crates/snob-cli/src/ui/highlights.rs", "IgClient", 4),
-    ("crates/snob-cli/src/ui/people.rs", ".client()", 1),
-    ("crates/snob-cli/src/ui/people.rs", ".pacer()", 1),
-    ("crates/snob-cli/src/ui/posts.rs", ".pacer()", 8),
-    ("crates/snob-cli/src/ui/posts.rs", "IgClient", 6),
-    ("crates/snob-cli/src/ui/profile.rs", ".client()", 28),
-    ("crates/snob-cli/src/ui/profile.rs", ".pacer()", 15),
-    ("crates/snob-cli/src/ui/profile.rs", "IgClient", 2),
-    ("crates/snob-cli/src/ui/profile.rs", "client_shared", 2),
-    ("crates/snob-cli/src/ui/stories.rs", ".pacer()", 3),
-    ("crates/snob-cli/src/ui/stories.rs", "IgClient", 5),
     ("crates/snob-cli/src/ui/tui.rs", "owner::attended", 1),
     ("crates/snob-mcp/src/front.rs", "App::open_with", 1),
-    ("crates/snob-mcp/src/http.rs", "runtime::pace::", 1),
-    ("crates/snob-mcp/src/lib.rs", "runtime::pace::", 3),
     ("crates/snob-mcp/src/tools/accounts.rs", "json!(", 7),
-    ("crates/snob-mcp/src/tools/content.rs", ".client()", 9),
     ("crates/snob-mcp/src/tools/content.rs", "json!(", 17),
     ("crates/snob-mcp/src/tools/jobs.rs", "json!(", 4),
     ("crates/snob-mcp/src/tools/lists.rs", "json!(", 8),
@@ -252,6 +204,176 @@ fn no_front_holds_more_of_a_way_to_send_than_its_bound() {
         over.join("\n"),
         table(&counts)
     );
+}
+
+#[test]
+fn no_bound_lets_a_front_hold_a_way_to_send() {
+    let bounded: Vec<_> = BOUNDS
+        .iter()
+        .filter(|(_, name, _)| WAYS_TO_SEND.contains(name))
+        .collect();
+    assert!(
+        bounded.is_empty(),
+        "a front may hold no way to send since wave 4's seal: {bounded:?}"
+    );
+    for way in WAYS_TO_SEND {
+        assert!(NAMES.contains(&way), "{way} is counted");
+    }
+}
+
+/// What the engine re-exports a front could send with, or reach a client
+/// through: the client, the CDN's client and the pacer, by whatever path.
+const NEVER_REEXPORTED: [&str; 3] = ["IgClient", "CdnClient", "Pacer"];
+
+/// The same, named only from `snob-ig`, where the names are its own: the
+/// pacer's settings and a browser page to send from (the engine has a
+/// document named `Page` of its own).
+const NEVER_REEXPORTED_FROM_IG: [&str; 3] = ["Pace", "Page", "PageFactory"];
+
+/// The modules of `snob-ig` whose whole re-export would hand out a way to send.
+const SENDING_MODULES: [&str; 4] = [
+    "snob_ig::client",
+    "snob_ig::pace",
+    "snob_ig::http",
+    "snob_ig",
+];
+
+/// The accessors of `App` that hand out its client, which only the engine
+/// and a test build may call.
+const CLIENT_ACCESSORS: [&str; 3] = ["fn client(", "fn client_shared(", "fn pacer("];
+
+#[test]
+fn the_engine_reexports_values_and_never_a_way_to_send() {
+    let Some(root) = repo_root() else {
+        return; // packaged build, nothing to walk
+    };
+    let mut found = Vec::new();
+    let mut read = 0;
+    for file in source_files(&root, &["rs"]) {
+        let name = relative(&root, &file);
+        if !name.starts_with("crates/snob-engine/src/") {
+            continue;
+        }
+        let Ok(contents) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        read += 1;
+        found.extend(ways_to_send_handed_out(&name, &contents));
+    }
+    assert!(read > 50, "the walk read {read} engine files");
+    assert!(
+        found.is_empty(),
+        "the engine hands a front a way to send outside a test build:\n{}\n\n\
+         Re-export values only, keep the accessor `pub(crate)`, or gate it with \
+         #[cfg(any(test, feature = \"fixtures\"))] or #[cfg(feature = \"testing\")].",
+        found.join("\n")
+    );
+}
+
+/// The `pub use`s and `pub fn`s of `contents` a build with no test seam
+/// compiles that hand out a way to send.
+fn ways_to_send_handed_out(name: &str, contents: &str) -> Vec<String> {
+    let lines: Vec<&str> = contents.lines().collect();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let line = lines[at].trim_start();
+        if is_a_test_build_gate(line) {
+            at += gated_len(&lines[at..]);
+            continue;
+        }
+        if line.starts_with("pub use ") {
+            let end = lines[at..]
+                .iter()
+                .position(|l| l.trim_end().ends_with(';'))
+                .map_or(lines.len(), |n| at + n + 1);
+            let statement = lines[at..end].join(" ");
+            if hands_out_a_way_to_send(&statement) {
+                found.push(format!("{name}:{}: {}", at + 1, line.trim_end()));
+            }
+            at = end;
+            continue;
+        }
+        if CLIENT_ACCESSORS
+            .iter()
+            .any(|accessor| line.starts_with(&format!("pub {accessor}")))
+        {
+            found.push(format!("{name}:{}: {}", at + 1, line.trim_end()));
+        }
+        at += 1;
+    }
+    found
+}
+
+/// Whether a `pub use` statement names a way to send, or re-exports a
+/// sending module of `snob-ig` whole.
+fn hands_out_a_way_to_send(statement: &str) -> bool {
+    let words: Vec<&str> = statement
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let from_ig = statement.contains("snob_ig::");
+    if words
+        .iter()
+        .any(|w| NEVER_REEXPORTED.contains(w) || (from_ig && NEVER_REEXPORTED_FROM_IG.contains(w)))
+    {
+        return true;
+    }
+    let path = statement
+        .trim()
+        .trim_start_matches("pub use ")
+        .trim_end_matches(';')
+        .split(" as ")
+        .next()
+        .unwrap_or("")
+        .trim();
+    path.ends_with("::*") || SENDING_MODULES.contains(&path)
+}
+
+/// Whether `line` gates the next item for a test build: `cfg(test)`, the
+/// `fixtures` feature or the `testing` seam, and not their negation.
+fn is_a_test_build_gate(line: &str) -> bool {
+    line.starts_with("#[cfg(")
+        && !line.contains("not(")
+        && (line.contains("test")
+            || line.contains("feature = \"fixtures\"")
+            || line.contains("feature = \"testing\""))
+}
+
+#[test]
+fn a_way_to_send_handed_out_is_caught() {
+    let planted = "\
+pub use snob_ig::client::{Direction, IgClient, ProfileTab};
+pub use snob_ig::pace::{
+    ACCOUNTS_PER_PAGE, Pacer,
+};
+pub use snob_ig::client::page::a_client_would_use_a_page;
+pub use snob_ig::pace::*;
+pub use snob_ig::client;
+pub(crate) use snob_ig::pace::Pacer;
+impl App {
+    pub fn client(&self) -> &IgClient {
+        &self.client
+    }
+    pub(crate) fn client_shared(&self) -> Arc<IgClient> {
+        Arc::clone(&self.client)
+    }
+}
+#[cfg(any(test, feature = \"fixtures\"))]
+pub use snob_ig::client::IgClient;
+#[cfg(feature = \"testing\")]
+pub mod pace {
+    pub use snob_ig::pace::{CancelToken, Pacer};
+}
+#[cfg(not(feature = \"testing\"))]
+pub use snob_ig::pace::Pace;
+";
+    let found = ways_to_send_handed_out("crates/snob-engine/src/runtime/ig.rs", planted);
+    let lines: Vec<usize> = found
+        .iter()
+        .map(|f| f.split(':').nth(1).unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(lines, [1, 2, 6, 7, 10, 24], "{found:#?}");
 }
 
 #[test]

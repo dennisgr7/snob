@@ -47,7 +47,7 @@ changes only when the architecture legitimately changes, in the same commit, say
 | Guard | Holds |
 |---|---|
 | `layers.rs` | which crate may depend on which, and which part of the engine may name which |
-| `fronts.rs` | what a front may still name of the engine's insides: a count per file and name, an upper bound that only goes down |
+| `fronts.rs` | what a front may still name of the engine's insides: a count per file and name, an upper bound that only goes down; no way to send at all, and none re-exported by the engine outside a test build |
 | `documents.rs` | every document of `snob_core::doc` is pinned by a snapshot and offered as its use case says |
 | `reasons.rs` | every failure reason is one of `snob_core::doc::error::Reason` |
 | `process_state.rs` | every process-wide static, each with its owner and why |

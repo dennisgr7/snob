@@ -1,5 +1,6 @@
 //! Runtime, accounts, sessions, `App`, host interfaces, caching, storage,
-//! status, purge and safe value/config/path/secret/TLS/pacing facades.
+//! status, purge and safe value/config/path/secret/TLS/pacing facades, which
+//! re-export values and never a way to send.
 
 pub mod account;
 pub mod app;
@@ -30,11 +31,11 @@ pub mod tls;
 pub mod viewer;
 pub mod watch_config;
 
-pub use ig::{IgClient, IgError, ProfileTab, Reaction};
+pub use ig::{IgError, ProfileTab, Reaction};
 pub use layout::{LayoutError, Settled, pending_layout, settle_layout};
-pub use pace::CancelToken;
 pub use paths::{AccountPaths, AppPaths, JobId, PathError};
 pub use secrets::{Backend, Kind, SecretStore, SecretsError, SessionStore, Stored};
+pub use snob_ig::pace::CancelToken;
 pub use tls::Trust;
 pub use watch_config::{
     AccountConfig, ConsentConfig, PostsConfig, VideoQuality, WatchConfig, WebhookConfig,

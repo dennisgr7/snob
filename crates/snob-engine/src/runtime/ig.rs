@@ -1,12 +1,22 @@
-//! Safe re-exports of Instagram protocol value/error types for fronts so
-//! fronts never depend on `snob-ig` directly.
+//! The values of Instagram's protocol a front may name, so it never depends
+//! on `snob-ig`: never a client, a pacer or a page to send with
+//! (`crates/snob-core/tests/fronts.rs`,
+//! `the_engine_reexports_values_and_never_a_way_to_send`). The client is
+//! there for other crates' tests alone, and the rest of `snob-ig` for the
+//! `testing` seam.
 
 pub use snob_ig::client::page::a_client_would_use_a_page;
-pub use snob_ig::client::{Direction, IgClient, ProfileTab};
+pub use snob_ig::client::{Direction, ProfileTab};
 pub use snob_ig::error::{IgError, Reaction};
 pub use snob_ig::login::BrowserCookies;
 pub use snob_ig::model::post::Media as PostMedia;
 pub use snob_ig::model::{FriendshipStatus, WebProfileInfo};
+
+/// The client another crate's test builds by hand and wires an app around
+/// (`App::for_test_in_memory`).
+#[cfg(any(test, feature = "fixtures"))]
+#[doc(hidden)]
+pub use snob_ig::client::IgClient;
 
 #[cfg(feature = "testing")]
 pub use snob_ig::client::page::{

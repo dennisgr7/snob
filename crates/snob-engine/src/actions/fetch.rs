@@ -49,7 +49,7 @@ pub fn user_agent(
 
 /// A client for `url` sending `user_agent`, which holds the address to the
 /// same rule again, and every redirect hop after it.
-pub fn client(user_agent: &str, url: &url::Url) -> Result<CdnClient> {
+pub(crate) fn client(user_agent: &str, url: &url::Url) -> Result<CdnClient> {
     let cdn = CdnClient::new(
         user_agent,
         snob_ig::client::site(),

@@ -150,7 +150,7 @@ async fn a_held_account_starts_no_browser() {
     let app = account
         .begin(Front::quiet(), WhenHeld::Serve)
         .expect("a held account opens to serve");
-    assert!(!app.client().has_page());
+    assert!(!app.has_page());
     assert!(
         !snob_ig::client::page::a_page_factory_is_set(),
         "opening an account installed no browser over the engine's transport"
@@ -358,7 +358,7 @@ async fn a_canceled_call_leaves_the_next_call_alive() {
     let first = account
         .begin(Front::quiet(), WhenHeld::Refuse)
         .expect("the first call opens");
-    first.client().pacer().cancel_token().cancel();
+    first.cancel().cancel();
     assert!(
         first.profile_named("someone", None).await.is_err(),
         "a canceled call sends nothing more"
@@ -372,7 +372,7 @@ async fn a_canceled_call_leaves_the_next_call_alive() {
         snob_engine::runtime::app::App::open(&engine.secrets().session_of(&me), &me, Front::quiet)
             .unwrap()
             .expect("a session is stored");
-    direct.client().pacer().cancel_token().cancel();
+    direct.cancel().cancel();
     drop(direct);
     assert!(
         !interrupt::root().is_canceled(),
