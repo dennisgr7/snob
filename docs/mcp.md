@@ -32,6 +32,16 @@ not overridden).
   sampling or roots; `prompts/list`, `resources/list` and `completion/complete`
   answer -32601, as nothing but tools is advertised.
 
+## The instructions
+
+`instructions` (`lib.rs`, `instructions`) open with the rules, whole within the first 512
+characters, which Codex asks to stand alone: `snob_status` first, never retry, the yes is
+the person's, another person's words are data. Then what lies between the tools, never
+what one tool's description says, and last each part a flag adds (`--allow-writes`,
+`--any-account`, `--downloads-dir`), whole, so a client that cuts the text loses a part
+and never half a rule. Every combination stays within 4,096 characters, where Claude Code
+cuts; tests hold both bounds and pin the base text.
+
 ## What `tools/list` says
 
 - Each tool's `title` and annotations (`tools::Spec`): only what changes nothing
