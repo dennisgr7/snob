@@ -24,7 +24,6 @@
 
 use snob_core::Pk;
 use snob_core::model::printable;
-use snob_ig::client::IgClient;
 use snob_ig::error::IgError;
 use snob_ig::model::clips::ServedReel;
 use snob_ig::model::comments::{CommentsCursor, CommentsHeader, CommentsPage, RelayComment};
@@ -32,6 +31,7 @@ use snob_ig::shortcode::{CommentPk, MediaPk};
 
 use super::feed::stops;
 use super::reel::Reel;
+use crate::runtime::app::App;
 
 /// How many comments held after the last one the panel shows leave the
 /// next page to be asked. No recording measured how near its end the web
@@ -114,9 +114,10 @@ impl Want {
         &self.from
     }
 
-    /// Sends it from the reels tab of `client`'s browser: the popover's
+    /// Sends it from the reels tab of `app`'s browser: the popover's
     /// count then the first page, a next page, or a thread.
-    pub async fn send(&self, client: &IgClient) -> Result<Answer, IgError> {
+    pub async fn send(&self, app: &App) -> Result<Answer, IgError> {
+        let client = app.client();
         match &self.read {
             Read::Open => {
                 let header = client.reel_comments_header(&self.reel, &self.from).await?;
@@ -289,9 +290,9 @@ impl Comments {
         }
     }
 
-    /// Sends `want` from `client`'s reels tab and takes in its answer.
-    pub async fn fill(&mut self, client: &IgClient, want: Want) -> Result<(), IgError> {
-        let answer = want.send(client).await;
+    /// Sends `want` from `app`'s reels tab and takes in its answer.
+    pub async fn fill(&mut self, app: &App, want: Want) -> Result<(), IgError> {
+        let answer = want.send(app).await;
         self.answered(&want, answer)
     }
 

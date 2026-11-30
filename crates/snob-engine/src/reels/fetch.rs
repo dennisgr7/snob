@@ -26,12 +26,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use snob_core::EpochMs;
-use snob_ig::client::{CdnClient, IgClient};
+use snob_ig::client::CdnClient;
 use snob_ig::model::dash::{self, Representation, Track};
 use snob_ig::shortcode::MediaPk;
 
 use super::reel::Reel;
 use crate::actions::posts::MAX_POST_BYTES;
+use crate::runtime::app::App;
 
 /// How long a changed decode size holds before the tracks are chosen again.
 pub const SETTLE: Duration = Duration::from_millis(500);
@@ -149,11 +150,12 @@ fn lapsing(reel: &Reel, now: EpochMs) -> bool {
 
 /// `reel` with its addresses read again from `from`, the current reel's
 /// address, when they are older than [`REFRESH_AFTER`]; as it is otherwise.
-pub async fn refreshed(client: &IgClient, reel: &Reel, from: &str) -> Result<Reel> {
+pub async fn refreshed(app: &App, reel: &Reel, from: &str) -> Result<Reel> {
     if !lapsing(reel, snob_core::clock::now_ms()) {
         return Ok(reel.clone());
     }
-    let media = client
+    let media = app
+        .client()
         .reel_info(reel.served(), from)
         .await?
         .ok_or_else(|| anyhow!("Instagram no longer says what this reel is"))?;
@@ -180,9 +182,10 @@ pub struct Fetcher {
 
 impl Fetcher {
     /// Fetches into `dir`, the session's scratch directory, made when it is
-    /// not there, from the CDN, sending `client`'s User-Agent and stopped
+    /// not there, from the CDN, sending `app`'s User-Agent and stopped
     /// by its cancel.
-    pub fn new(client: &IgClient, dir: PathBuf) -> Result<Self> {
+    pub fn new(app: &App, dir: PathBuf) -> Result<Self> {
+        let client = app.client();
         let cdn = CdnClient::new(
             &client.session().user_agent,
             snob_ig::client::site(),
@@ -203,22 +206,17 @@ impl Fetcher {
 
     /// `chosen`'s files of `reel`, each fetched whole unless it is on disk
     /// already, each after the person's pace has said nothing stops it.
-    pub async fn fetch(
-        &mut self,
-        client: &IgClient,
-        reel: &Reel,
-        chosen: &Chosen,
-    ) -> Result<Files> {
+    pub async fn fetch(&mut self, app: &App, reel: &Reel, chosen: &Chosen) -> Result<Files> {
         let pk = reel.pk();
         let video_name = format!(
             "{pk}-video-{}x{}.mp4",
             chosen.video.width.unwrap_or(0),
             chosen.video.height.unwrap_or(0)
         );
-        let video = self.file(client, pk, &video_name, &chosen.video).await?;
+        let video = self.file(app, pk, &video_name, &chosen.video).await?;
         let audio = match &chosen.audio {
             Some(track) => Some(
-                self.file(client, pk, &format!("{pk}-audio.mp4"), track)
+                self.file(app, pk, &format!("{pk}-audio.mp4"), track)
                     .await?,
             ),
             None => None,
@@ -226,18 +224,12 @@ impl Fetcher {
         Ok(Files { video, audio })
     }
 
-    async fn file(
-        &mut self,
-        client: &IgClient,
-        pk: MediaPk,
-        name: &str,
-        track: &Track,
-    ) -> Result<PathBuf> {
+    async fn file(&mut self, app: &App, pk: MediaPk, name: &str, track: &Track) -> Result<PathBuf> {
         let path = self.dir.join(name);
         if self.kept.iter().any(|(_, kept)| *kept == path) && path.is_file() {
             return Ok(path);
         }
-        client.pacer().clear_for_the_person().await?;
+        app.client().pacer().clear_for_the_person().await?;
         let mut part = crate::platform::files::Replacing::open(&path)?;
         self.cdn
             .download_to(&track.url, MAX_POST_BYTES, part.file())
@@ -391,14 +383,23 @@ mod tests {
         }
     }
 
-    fn client(cooled: bool) -> IgClient {
+    fn app(cooled: bool) -> App {
         let session = snob_core::session::Session::from_sessionid(
             "42%3Areels%3A1",
             UA,
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        IgClient::new(session, Pacer::new(Arc::new(Cooled(cooled)))).unwrap()
+        let client =
+            snob_ig::client::IgClient::new(session, Pacer::new(Arc::new(Cooled(cooled)))).unwrap();
+        App::for_test_in_memory(
+            client,
+            crate::runtime::app::Viewer {
+                pk: snob_core::Pk::new(42),
+                username: None,
+            },
+        )
+        .unwrap()
     }
 
     /// A server of files, counting the requests it answers.
@@ -437,12 +438,12 @@ mod tests {
     async fn a_reels_tracks_are_fetched_whole_from_the_cdn() {
         let (server, asked) = cdn().await;
         let tmp = tempfile::tempdir().unwrap();
-        let client = client(false);
+        let app = app(false);
         let mut fetcher = fetcher(&server, tmp.path().join("reels"));
         let reel = reel(5, &server.uri());
         let chosen = tracks(&reel, size(700, 1200)).unwrap();
 
-        let files = fetcher.fetch(&client, &reel, &chosen).await.unwrap();
+        let files = fetcher.fetch(&app, &reel, &chosen).await.unwrap();
         let video = std::fs::read_to_string(&files.video).unwrap();
         assert!(
             video.ends_with(&format!("reel-{}-v1280.mp4", reel.pk())),
@@ -452,7 +453,7 @@ mod tests {
         assert!(audio.ends_with("-audio.mp4"), "{audio}");
         assert_eq!(asked.load(Ordering::SeqCst), 2);
 
-        let again = fetcher.fetch(&client, &reel, &chosen).await.unwrap();
+        let again = fetcher.fetch(&app, &reel, &chosen).await.unwrap();
         assert_eq!(again, files);
         assert_eq!(asked.load(Ordering::SeqCst), 2, "nothing fetched twice");
         assert!(
@@ -472,10 +473,7 @@ mod tests {
         let chosen = tracks(&reel, size(270, 480)).unwrap();
 
         let mut fetcher = fetcher(&server, tmp.path().join("reels"));
-        let error = fetcher
-            .fetch(&client(true), &reel, &chosen)
-            .await
-            .unwrap_err();
+        let error = fetcher.fetch(&app(true), &reel, &chosen).await.unwrap_err();
         assert!(
             matches!(
                 error.downcast_ref::<snob_ig::error::IgError>(),
@@ -483,8 +481,8 @@ mod tests {
             ),
             "{error:?}"
         );
-        let canceled = client(false);
-        canceled.pacer().cancel_token().cancel();
+        let canceled = app(false);
+        canceled.cancel().cancel();
         let error = fetcher.fetch(&canceled, &reel, &chosen).await.unwrap_err();
         assert!(
             matches!(
@@ -513,13 +511,13 @@ mod tests {
             .await;
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("reels");
-        let client = client(false);
+        let app = app(false);
         let mut fetcher = fetcher(&server, dir.clone());
         let reel = reel(8, &server.uri());
         let chosen = tracks(&reel, size(270, 480)).unwrap();
         let on_disk = || std::fs::read_dir(&dir).unwrap().count();
 
-        let mut fetching = Box::pin(fetcher.fetch(&client, &reel, &chosen));
+        let mut fetching = Box::pin(fetcher.fetch(&app, &reel, &chosen));
         let started = Instant::now();
         while on_disk() == 0 {
             assert!(started.elapsed() < Duration::from_secs(5), "no piece begun");
@@ -544,11 +542,11 @@ mod tests {
         assert!(lapsing(&reel, EpochMs::new(served + lapse)));
 
         // A client with no tab: reading again is refused as it asks.
-        let client = client(false);
-        let kept = refreshed(&client, &reel, "/reels/x/").await.unwrap();
+        let app = app(false);
+        let kept = refreshed(&app, &reel, "/reels/x/").await.unwrap();
         assert_eq!(kept.served_at(), reel.served_at(), "fresh, not read again");
         let old = reel.clone().handed_out_at(EpochMs::new(served - lapse));
-        let error = refreshed(&client, &old, "/reels/x/").await.unwrap_err();
+        let error = refreshed(&app, &old, "/reels/x/").await.unwrap_err();
         assert!(
             matches!(
                 error.downcast_ref::<snob_ig::error::IgError>(),
@@ -565,13 +563,13 @@ mod tests {
         let (server, _) = cdn().await;
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("reels");
-        let client = client(false);
+        let app = app(false);
         let mut fetcher = fetcher(&server, dir.clone());
         let mut reels = Vec::new();
         for n in 0..5 {
             let reel = reel(n, &server.uri());
             let chosen = tracks(&reel, size(270, 480)).unwrap();
-            fetcher.fetch(&client, &reel, &chosen).await.unwrap();
+            fetcher.fetch(&app, &reel, &chosen).await.unwrap();
             reels.push(reel.pk());
         }
         let on_disk = || std::fs::read_dir(&dir).unwrap().count();

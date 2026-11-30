@@ -525,7 +525,7 @@ impl Reels for EngineReels {
                 return Ok(Self::snapshot(&v.feed));
             };
             loop {
-                let answer = want.send(app.client()).await;
+                let answer = want.send(&app).await;
                 let mut v = lock(&this.visit);
                 if v.era != era {
                     return Err(ReelsError::Failed(String::new()));
@@ -576,7 +576,7 @@ impl Reels for EngineReels {
             let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
                 .map_err(from_unread)?;
             loop {
-                let answer = want.send(app.client()).await;
+                let answer = want.send(&app).await;
                 let mut v = lock(&this.visit);
                 if v.era != era {
                     return Ok(None);
@@ -616,7 +616,7 @@ impl Reels for EngineReels {
                 .get()
                 .saturating_sub(reel.served_at().get());
             let reel = if age_ms >= fetch::REFRESH_AFTER.as_millis() as i64 {
-                match fetch::refreshed(app.client(), &reel, &from_addr).await {
+                match fetch::refreshed(&app, &reel, &from_addr).await {
                     Ok(fresh) => {
                         let mut v = lock(&this.visit);
                         if v.era == era {
@@ -665,12 +665,12 @@ impl Reels for EngineReels {
                     if let Some((_, mut old)) = guard.take() {
                         old.clear();
                     }
-                    let created = fetch::Fetcher::new(app.client(), scratch_dir.clone())
+                    let created = fetch::Fetcher::new(&app, scratch_dir.clone())
                         .map_err(|e| ReelsError::Failed(log::failed(&e)))?;
                     *guard = Some((era, created));
                 }
                 let (_, fetcher) = guard.as_mut().expect("fetcher initialized for era");
-                let fetched = fetcher.fetch(app.client(), &reel, &chosen).await;
+                let fetched = fetcher.fetch(&app, &reel, &chosen).await;
                 let still_same = lock(&this.visit).era == era;
                 if !still_same {
                     if let Some((_, mut old)) = guard.take() {
@@ -778,7 +778,7 @@ impl Reels for EngineReels {
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
                 .map_err(from_unread)?;
-            let sent = play.send(app.client()).await;
+            let sent = play.send(&app).await;
             let mut v = lock(&this.visit);
             if v.era != era {
                 return Ok(());
@@ -893,7 +893,7 @@ impl Reels for EngineReels {
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
                 .map_err(from_unread)?;
-            let answer = want.send(app.client()).await;
+            let answer = want.send(&app).await;
             let mut v = lock(&this.visit);
             if v.era != era {
                 return Err(ReelsError::Failed(String::new()));
@@ -928,7 +928,7 @@ impl Reels for EngineReels {
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
                 .map_err(from_unread)?;
-            let answer = want.send(app.client()).await;
+            let answer = want.send(&app).await;
             let mut v = lock(&this.visit);
             if v.era != era {
                 return Ok(None);
@@ -967,7 +967,7 @@ impl Reels for EngineReels {
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
                 .map_err(from_unread)?;
-            let answer = want.send(app.client()).await;
+            let answer = want.send(&app).await;
             let mut v = lock(&this.visit);
             if v.era != era {
                 return Err(ReelsError::Failed(String::new()));
@@ -1014,7 +1014,7 @@ impl Reels for EngineReels {
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) = opened_as(&this.paths, &this.secrets, viewer, Some(cancel), None)
                 .map_err(from_unread)?;
-            match save::save(app.client(), &reel, &from, Arc::new(ffmpeg), &folder).await {
+            match save::save(&app, &reel, &from, Arc::new(ffmpeg), &folder).await {
                 Ok(save::Outcome::Saved { path, .. }) => Ok(Saved::Saved {
                     name: file_name(&path),
                 }),

@@ -23,12 +23,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use snob_ig::client::IgClient;
 
 use super::fetch;
 use super::reel::Reel;
 use crate::actions::media::{self, Named, Saved, Videos};
 use crate::platform::ffmpeg::Ffmpeg;
+use crate::runtime::app::App;
 
 /// What a save of a reel came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +49,7 @@ pub fn stem_of(reel: &Reel) -> String {
 /// by `ffmpeg`, its addresses read again from `from`, the current reel's
 /// address, when they are about to lapse.
 pub async fn save(
-    client: &IgClient,
+    app: &App,
     reel: &Reel,
     from: &str,
     ffmpeg: Arc<Ffmpeg>,
@@ -63,7 +63,8 @@ pub async fn save(
     if let Some(existing) = media::already_saved(dir, &stem) {
         return Ok(Outcome::AlreadySaved(existing));
     }
-    let reel = fetch::refreshed(client, reel, from).await?;
+    let reel = fetch::refreshed(app, reel, from).await?;
+    let client = app.client();
     let (file, mut said) = held_to_the_best_ceiling(named(&reel, stem, ffmpeg));
     if let (Some(best), Some(ffmpeg)) = (&file.best, &file.ffmpeg) {
         match media::join_best(client, &file.stem, best, Some(ffmpeg), dir, || async {
@@ -220,15 +221,24 @@ mod tests {
         )
         .unwrap();
         // No page and no base: anything sent would fail.
-        let client = IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
-        let outcome = save(&client, &reel, &reel.address(), ffmpeg(), tmp.path())
+        let client =
+            snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
+        let app = App::for_test_in_memory(
+            client,
+            crate::runtime::app::Viewer {
+                pk: snob_core::Pk::new(42),
+                username: None,
+            },
+        )
+        .unwrap();
+        let outcome = save(&app, &reel, &reel.address(), ffmpeg(), tmp.path())
             .await
             .unwrap();
         assert_eq!(outcome, Outcome::AlreadySaved(there.clone()));
         assert_eq!(std::fs::read(&there).unwrap(), b"kept");
         let missing = tmp.path().join("not-here");
         assert!(
-            save(&client, &reel, &reel.address(), ffmpeg(), &missing)
+            save(&app, &reel, &reel.address(), ffmpeg(), &missing)
                 .await
                 .is_err()
         );

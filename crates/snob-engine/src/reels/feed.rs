@@ -27,7 +27,6 @@
 //! A push-back stops the feed: nothing more is wanted of it, no page and
 //! no report.
 
-use snob_ig::client::IgClient;
 use snob_ig::error::IgError;
 use snob_ig::model::clips::{Connection, Cursor, ServedReel};
 
@@ -37,6 +36,7 @@ use snob_ig::web::PlayStart;
 use super::played::PlayStarted;
 use super::reel::Reel;
 use super::shown::ShownReel;
+use crate::runtime::app::App;
 
 /// How many loaded reels after the current one leave a page to be asked
 /// (2026-11-22: the address change that left two after it, 2 to 3 ms
@@ -106,8 +106,9 @@ impl NextPage {
 }
 
 impl Want {
-    /// Sends it from the reels tab of `client`'s browser.
-    pub async fn send(&self, client: &IgClient) -> Result<Connection, IgError> {
+    /// Sends it from the reels tab of `app`'s browser.
+    pub async fn send(&self, app: &App) -> Result<Connection, IgError> {
+        let client = app.client();
         match self {
             Self::Entry(_) => {
                 let first = client.clips_home("/").await?;
@@ -265,27 +266,27 @@ impl Feed {
         sent
     }
 
-    /// The play start owed `reel` reported from `client`'s reels tab, when
+    /// The play start owed `reel` reported from `app`'s reels tab, when
     /// one is owed ([`Self::presented`]); `Ok(false)` when none is.
     pub async fn play(
         &mut self,
-        client: &IgClient,
+        app: &App,
         reel: &ShownReel,
         start: PlayStart,
     ) -> Result<bool, IgError> {
         let Some(play) = self.presented(reel, start) else {
             return Ok(false);
         };
-        let sent = play.send(client).await;
+        let sent = play.send(app).await;
         self.reported(sent).map(|()| true)
     }
 
     /// Sends `want` and every want its answer leads to at once, from
-    /// `client`'s reels tab.
-    pub async fn fill(&mut self, client: &IgClient, want: Want) -> Result<(), IgError> {
+    /// `app`'s reels tab.
+    pub async fn fill(&mut self, app: &App, want: Want) -> Result<(), IgError> {
         let mut want = want;
         loop {
-            let answer = want.send(client).await;
+            let answer = want.send(app).await;
             match self.answered(&want, answer)? {
                 Some(next) => want = next,
                 None => return Ok(()),
@@ -578,20 +579,28 @@ pub(super) mod tests {
         )
         .unwrap();
         let tab = snob_fake_ig::tab::TestTab::new(&world, &session);
-        let client = IgClient::new(session, snob_ig::pace::Pacer::unlimited())
+        let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
             .unwrap()
             .with_base_url(server.uri().parse().unwrap())
             .with_page(std::sync::Arc::new(tab));
+        let app = App::for_test_in_memory(
+            client,
+            crate::runtime::app::Viewer {
+                pk: snob_core::Pk::new(ME),
+                username: None,
+            },
+        )
+        .unwrap();
 
         let mut feed = Feed::new();
         let start = feed.start().unwrap();
-        feed.fill(&client, start).await.unwrap();
+        feed.fill(&app, start).await.unwrap();
         let mut at = 0;
         while feed.has(at) {
             let (shown, want) = feed.make_current(at).unwrap();
             assert_eq!(shown.pk().get(), reel_pk(at));
             if let Some(want) = want {
-                feed.fill(&client, want).await.unwrap();
+                feed.fill(&app, want).await.unwrap();
             }
             at += 1;
         }
@@ -852,12 +861,12 @@ pub(super) mod tests {
             }
         }
 
-        /// A feed entered on `world` from a tab, and the client it sends
+        /// A feed entered on `world` from a tab, and the app it sends
         /// with, paid from `budget`.
         pub(in crate::reels) async fn entered_on(
             world: &World,
             budget: Arc<Kept>,
-        ) -> (Feed, IgClient, wiremock::MockServer) {
+        ) -> (Feed, App, wiremock::MockServer) {
             let server = world.serve_web().await;
             let session = snob_core::session::Session::from_sessionid(
                 &format!("{ME}%3Aplays%3A20"),
@@ -867,25 +876,29 @@ pub(super) mod tests {
             )
             .unwrap();
             let tab = snob_fake_ig::tab::TestTab::new(world, &session);
-            let client = IgClient::new(session, Pacer::new(budget))
+            let client = snob_ig::client::IgClient::new(session, Pacer::new(budget))
                 .unwrap()
                 .with_base_url(server.uri().parse().unwrap())
                 .with_page(Arc::new(tab));
+            let app = App::for_test_in_memory(
+                client,
+                crate::runtime::app::Viewer {
+                    pk: snob_core::Pk::new(ME),
+                    username: None,
+                },
+            )
+            .unwrap();
             let mut feed = Feed::new();
             let start = feed.start().unwrap();
-            feed.fill(&client, start).await.unwrap();
-            (feed, client, server)
+            feed.fill(&app, start).await.unwrap();
+            (feed, app, server)
         }
 
         /// Makes the reel at `at` current, sending the page it wants.
-        pub(in crate::reels) async fn go_to(
-            feed: &mut Feed,
-            client: &IgClient,
-            at: usize,
-        ) -> ShownReel {
+        pub(in crate::reels) async fn go_to(feed: &mut Feed, app: &App, at: usize) -> ShownReel {
             let (shown, want) = feed.make_current(at).unwrap();
             if let Some(want) = want {
-                feed.fill(client, want).await.unwrap();
+                feed.fill(app, want).await.unwrap();
             }
             shown
         }
