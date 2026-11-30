@@ -58,6 +58,17 @@ workspaces' dependencies fetched with `--locked`. It is safe to run again, never
 says what is missing; `--deny` adds `cargo-deny` (minutes to compile); `--web` adds Node
 and pnpm for `web/`; `--help` lists the rest.
 
+**On Linux, link with mold.** Linking is most of an incremental build there. `bash
+tools/setup.sh --mold` (with `--apt`, it installs mold too) adds to your own
+`$CARGO_HOME/config.toml`, never the repository's, a `[target.<host>]` table with
+`rustflags = ["-Clink-arg=-fuse-ld=mold"]`, which cargo joins with the repository's
+tables. It is the machine's setting, not the project's: nothing of it is committed, and no
+`RUSTFLAGS` is exported for it. The first build after it compiles everything again.
+Measured on a Raspberry Pi 5 (4 cores, gcc 14, mold 2.37), warm, against GNU ld: after
+touching snob-engine, the workspace's tests build in 51 s instead of 93 and the app's in
+73 s instead of 179; one test binary relinks in 2.6 s instead of 7.2. The rebuild took
+4.5 minutes for the workspace and 7.5 for the app.
+
 Agent harnesses run the same file when they make a worktree: Cursor through
 `.cursor/worktrees.json`, and T3 Code through a project script, set in its settings, with
 "run on worktree creation" on. No hook runs it. Each worktree compiles its own `target`

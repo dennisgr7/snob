@@ -15,7 +15,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-tools/setup.sh [--web] [--apt] [--check] [--no-desktop] [--deny]
+tools/setup.sh [--web] [--apt] [--check] [--no-desktop] [--deny] [--mold]
                [--install-rustup] [--install-node] [--persist-path]
 
   --web             also set up web/: Node (web/.node-version) and pnpm
@@ -26,6 +26,10 @@ tools/setup.sh [--web] [--apt] [--check] [--no-desktop] [--deny]
   --no-desktop      leave apps/desktop out (its packages and its fetch)
   --deny            also install cargo-deny, which CI's supply-chain check
                     runs (it compiles for minutes)
+  --mold            Linux: link this machine's builds with mold, in your own
+                    $CARGO_HOME/config.toml (never the repository's); with
+                    --apt it installs mold too. The first build after it
+                    compiles everything again. docs/testing.md has the numbers
   --install-rustup  fetch rustup from https://sh.rustup.rs when there is none
   --install-node    with --web, unpack the pinned Node under
                     ~/.cache/snob-setup when the Node on PATH differs
@@ -35,7 +39,7 @@ tools/setup.sh [--web] [--apt] [--check] [--no-desktop] [--deny]
 EOF
 }
 
-WEB=0 APT=0 CHECK=0 DESKTOP=1 DENY=0 GET_RUSTUP=0 GET_NODE=0 PERSIST=0
+WEB=0 APT=0 CHECK=0 DESKTOP=1 DENY=0 MOLD=0 GET_RUSTUP=0 GET_NODE=0 PERSIST=0
 for arg in "$@"; do
   case "$arg" in
     --web) WEB=1 ;;
@@ -43,6 +47,7 @@ for arg in "$@"; do
     --check) CHECK=1 ;;
     --no-desktop) DESKTOP=0 ;;
     --deny) DENY=1 ;;
+    --mold) MOLD=1 ;;
     --install-rustup) GET_RUSTUP=1 ;;
     --install-node) GET_NODE=1 ;;
     --persist-path) PERSIST=1 ;;
@@ -197,6 +202,38 @@ if [[ "$os" == "Linux" ]]; then
 elif [[ "$os" == "Darwin" ]]; then
   step "System packages"
   if xcode-select -p >/dev/null 2>&1; then ok "Xcode command line tools"; else lack "xcode-select --install"; fi
+fi
+
+# 4b. mold as this machine's linker, asked for alone: a table of the user's
+# cargo configuration, which cargo joins with the repository's (RUSTFLAGS
+# would replace it).
+if (( MOLD )); then
+  step "mold (--mold)"
+  user_config="${CARGO_HOME:-$HOME/.cargo}/config.toml"
+  host="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+  if [[ "$os" != "Linux" ]]; then
+    skip "Linux only"
+  elif grep -qF 'fuse-ld=mold' "$user_config" 2>/dev/null; then
+    ok "$user_config links with mold"
+  elif [[ -z "$host" ]]; then
+    lack "no rustc to name this machine's target with"
+  else
+    if ! have mold && (( APT && ! CHECK )); then
+      sudo apt-get install -y --no-install-recommends mold
+    fi
+    if ! have mold; then
+      lack "mold (--apt installs it)"
+    elif (( CHECK )); then
+      lack "$user_config does not link with mold yet"
+    elif grep -qF "[target.$host]" "$user_config" 2>/dev/null; then
+      lack "$user_config has a [target.$host] table already: add -Clink-arg=-fuse-ld=mold to its rustflags yourself"
+    else
+      mkdir -p "$(dirname "$user_config")"
+      printf '\n# Link with mold on this machine (snob tools/setup.sh --mold).\n[target.%s]\nrustflags = ["-Clink-arg=-fuse-ld=mold"]\n' \
+        "$host" >> "$user_config"
+      did "$user_config links $host with mold $(mold --version | awk '{print $2}')"
+    fi
+  fi
 fi
 
 # 5. Dependencies of both workspaces, from their lockfiles only.
