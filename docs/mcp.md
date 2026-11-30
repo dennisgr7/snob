@@ -32,8 +32,11 @@ not overridden).
   is nobody's there is -32602, unknown.
 - **On both**: a progress value is always above the one before (`front::Rising`),
   the engine's and the heartbeat's, sent every 15 s while a call runs; no logging,
-  sampling or roots; `prompts/list`, `resources/list` and `completion/complete`
-  answer -32601, as nothing but tools is advertised.
+  sampling or roots; `prompts/list` and `completion/complete` answer -32601. **The
+  only resources are the card's pages** (`ui://snob/card/<action>`, "The card"),
+  listed to a client drawn cards; any other address, and a card's on a server that
+  draws none, is -32602. Nothing read from Instagram, stored here or on disk is a
+  resource.
 
 ## The instructions
 
@@ -198,10 +201,12 @@ front" says why). The list depends on the server's flags alone.
 
 ### The yes
 
-- **Asked in a form the client shows**; for a client with none, the call answers
+- **Asked in a form the client shows**; for a client with none that draws MCP
+  Apps, on a card ("The card"); for any other, the call answers
   `status: "confirmation_required"` with a question and a `confirmation` token
-  the agent hands back on a yes. A no, dismissal or timeout in a form is never a
-  reason to ask in the chat.
+  the agent hands back on a yes. **Never two questions**: a client that shows a
+  form is drawn the card as a preview with no button. A no, dismissal or timeout
+  in a form or on a card is never a reason to ask another way.
 - `--confirm-in-chat none|lists|all` (`all` on stdio, `lists` with `--listen`)
   limits **the chat route only**; signing out, changing the accounts here and
   starting an automation's run go through the chat only under `all`.
@@ -228,6 +233,31 @@ front" says why). The list depends on the server's flags alone.
   Agents' writes (follows, unfollows, likes and their undoing) past
   `--max-writes-per-day` are refused with nothing sent (exit 1, `mcp_write_cap`, `retry_at`); attempts count, and what a
   person types is neither recorded nor counted.
+
+### The card
+
+For a client that declared the extension `io.modelcontextprotocol/ui` (MCP Apps), on
+a server with the writes and the card on (`--no-ui` turns it off), the four writes
+link a page (`_meta.ui.resourceUri`) that draws what is stored here about the account
+or the reel (`card.rs`).
+
+- **The page is static and reaches nothing**: the same text for every call, which
+  declares no domain, sends no message to the conversation, opens no link and hands
+  the model no context; another person's words are set as text, never as markup.
+- **It is filled through two tools only the page calls** (`_meta.ui.visibility:
+  ["app"]`), listed only to such a client: `snob_card`, the engine's
+  `api::writes::Card` from files alone (no request, no allowlist entry, no reel
+  marked seen) with the picture stored here as `data:` bytes, and
+  `snob_card_answer`.
+- **Its Yes is the yes only where no form can be shown**: the write's call answers
+  the model with the question and the card's id (`confirmation: "card.…"`), which is
+  no yes by itself; the page fetches a one-use ticket of its own kind
+  (`seal::Kind::Card`, bound to the card and the call) with the card, and the
+  person's answer comes back with it. The write called again with the id waits for
+  that answer (raced with its cancel), runs once on a yes and is recorded as
+  `card`; a no or a card left unanswered runs nothing and spends no write.
+- **What the model sees carries no picture and no ticket.** Whether the page alone
+  calls those tools is the client's to keep, as a form's answer is.
 
 ### Limits
 

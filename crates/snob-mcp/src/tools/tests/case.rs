@@ -203,6 +203,12 @@ async fn sandbox() -> Sandbox {
 /// [`sandbox`] whose children would be started from a file named `exe` in
 /// it, which the test changes as an upgrade would.
 async fn sandbox_from(exe: Option<&str>) -> Sandbox {
+    sandbox_with(exe, false, json!({})).await
+}
+
+/// [`sandbox_from`] on a server that offers the writes and, with `card`,
+/// draws cards, to a client that declares `capabilities`.
+async fn sandbox_with(exe: Option<&str>, card: bool, capabilities: Value) -> Sandbox {
     let _ = case::PROBE.set(parse);
     let tmp = tempfile::tempdir().unwrap();
     let exe = match exe {
@@ -215,14 +221,14 @@ async fn sandbox_from(exe: Option<&str>) -> Sandbox {
     };
     let launch = Launch::new(exe, vec!["--sandbox-root".into(), tmp.path().into()]);
     let settings = crate::Settings {
-        writes: false,
+        writes: card,
         downloads: None,
         in_chat: None,
         writes_a_day: None,
         max_wait: None,
         any_account: false,
         pinned: None,
-        card: false,
+        card,
     };
     let server = crate::Server::new(
         crate::front::sandboxed(tmp.path(), launch.exe.clone()),
@@ -253,7 +259,7 @@ async fn sandbox_from(exe: Option<&str>) -> Sandbox {
         ),
     )
     .unwrap();
-    let client = Client::start(server.clone()).await;
+    let client = Client::start(server.clone(), capabilities).await;
     Sandbox {
         _tmp: tmp,
         paths,
@@ -315,7 +321,7 @@ struct Client {
 }
 
 impl Client {
-    async fn start(server: crate::Server) -> Self {
+    async fn start(server: crate::Server, capabilities: Value) -> Self {
         let (ours, theirs) = tokio::io::duplex(1 << 22);
         tokio::spawn(async move {
             let running = server.serve(tokio::io::split(theirs)).await?;
@@ -333,7 +339,7 @@ impl Client {
                 "initialize",
                 json!({
                     "protocolVersion": "2025-11-25",
-                    "capabilities": {},
+                    "capabilities": capabilities,
                     "clientInfo": { "name": "test", "version": "0" }
                 }),
             )
@@ -555,6 +561,174 @@ async fn a_yes_is_bound_to_the_account_it_was_asked_for() {
         RUNS.load(Ordering::SeqCst),
         ran + 1,
         "handed back from what was held"
+    );
+}
+
+/// A client that draws MCP Apps and shows no form is asked on a card: the
+/// model is handed the question and the card's id, never a picture or the
+/// page's ticket; the page's yes, with its ticket, lets the call coming back
+/// with the id run once; a no runs nothing and records no act, so it spends
+/// none of the day's writes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_s_yes_runs_the_call_once_and_its_no_runs_nothing() {
+    let _serial = SERIAL.lock().await;
+    let ui = json!({ "extensions": { crate::card::EXTENSION: {} } });
+    let mut sandbox = sandbox_with(None, true, ui).await;
+    let ran = RUNS.load(Ordering::SeqCst);
+
+    let listed = sandbox.client.ask("tools/list", json!({})).await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let tool = |name: &str| tools.iter().find(|tool| tool["name"] == name).cloned();
+    for name in [crate::card::CARD_TOOL, crate::card::ANSWER_TOOL] {
+        let app = tool(name).unwrap_or_else(|| panic!("{name} is listed"));
+        assert_eq!(app["_meta"]["ui"]["visibility"], json!(["app"]), "{app}");
+    }
+    let follow = tool("snob_follow").expect("the writes are offered");
+    assert_eq!(
+        follow["_meta"]["ui"]["resourceUri"],
+        "ui://snob/card/follow"
+    );
+    let pages = sandbox.client.ask("resources/list", json!({})).await;
+    assert_eq!(pages["result"]["resources"].as_array().unwrap().len(), 4);
+    let page = sandbox
+        .client
+        .ask("resources/read", json!({ "uri": "ui://snob/card/like" }))
+        .await;
+    let contents = &page["result"]["contents"][0];
+    assert_eq!(contents["mimeType"], crate::card::MIME);
+    assert!(contents["text"].as_str().unwrap().contains("<html"));
+    for uri in ["ui://snob/other", "file:///etc/hosts", "snob://captures"] {
+        let refused = sandbox
+            .client
+            .ask("resources/read", json!({ "uri": uri }))
+            .await;
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    }
+
+    let raw = sandbox
+        .client
+        .ask(
+            "tools/call",
+            json!({"name": "snob_probe", "arguments": {"ask": true}}),
+        )
+        .await;
+    let asked = &raw["result"]["structuredContent"];
+    assert_eq!(asked["status"], "confirmation_required", "{raw}");
+    assert_eq!(asked["on_card"], true);
+    assert_eq!(asked["question"], "Probe the account?");
+    let said = raw.to_string();
+    assert!(!said.contains("data:"), "no picture for the model: {said}");
+    assert!(!said.contains("ticket"), "no ticket for the model: {said}");
+    assert_eq!(
+        RUNS.load(Ordering::SeqCst),
+        ran,
+        "nothing ran before the yes"
+    );
+    let id = asked["confirmation"].clone();
+
+    let card = sandbox
+        .client
+        .call(crate::card::CARD_TOOL, json!({ "pending": id }))
+        .await;
+    assert_eq!(card["question"], "Probe the account?", "{card}");
+    let ticket = card["ticket"]
+        .as_str()
+        .expect("the page's ticket")
+        .to_string();
+    // A chat token is no card's ticket.
+    let wrong = sandbox
+        .client
+        .call(
+            crate::card::ANSWER_TOOL,
+            json!({ "pending": id, "ticket": "AAAA.1.ffff", "yes": true }),
+        )
+        .await;
+    assert_eq!(wrong["error"]["code"], "not_confirmed", "{wrong}");
+    let answered = sandbox
+        .client
+        .call(
+            crate::card::ANSWER_TOOL,
+            json!({ "pending": id, "ticket": ticket, "yes": true }),
+        )
+        .await;
+    assert_eq!(answered["answered"], true, "{answered}");
+    let twice = sandbox
+        .client
+        .call(
+            crate::card::ANSWER_TOOL,
+            json!({ "pending": id, "ticket": ticket, "yes": true }),
+        )
+        .await;
+    assert!(twice["error"]["code"].is_string(), "{twice}");
+
+    let told = sandbox
+        .client
+        .call("snob_probe", json!({"ask": true, "confirmation": id}))
+        .await;
+    assert_eq!(told["given"], true, "{told}");
+    assert_eq!(sandbox.acts(ME), ["probe"]);
+    assert_eq!(RUNS.load(Ordering::SeqCst), ran + 1);
+    let spent = sandbox
+        .client
+        .call("snob_probe", json!({"ask": true, "confirmation": id}))
+        .await;
+    assert_eq!(spent["error"]["code"], "not_confirmed", "{spent}");
+    assert_eq!(RUNS.load(Ordering::SeqCst), ran + 1, "a yes counts once");
+
+    let asked = sandbox
+        .client
+        .call("snob_probe", json!({"ask": true}))
+        .await;
+    let id = asked["confirmation"].clone();
+    let card = sandbox
+        .client
+        .call(crate::card::CARD_TOOL, json!({ "pending": id }))
+        .await;
+    sandbox
+        .client
+        .call(
+            crate::card::ANSWER_TOOL,
+            json!({ "pending": id, "ticket": card["ticket"], "yes": false }),
+        )
+        .await;
+    let refused = sandbox
+        .client
+        .call("snob_probe", json!({"ask": true, "confirmation": id}))
+        .await;
+    assert_eq!(refused["error"]["code"], "not_confirmed", "{refused}");
+    assert_eq!(RUNS.load(Ordering::SeqCst), ran + 1, "a no runs nothing");
+    assert_eq!(sandbox.acts(ME), ["probe"], "and spends no write");
+}
+
+/// A client that declared no MCP Apps is offered no card: no page, no
+/// tool of the page's, and the yes asked as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_draws_no_card_is_offered_none() {
+    let _serial = SERIAL.lock().await;
+    let mut sandbox = sandbox_with(None, true, json!({})).await;
+    let listed = sandbox.client.ask("tools/list", json!({})).await;
+    let said = listed.to_string();
+    assert!(said.contains("snob_follow"), "{said}");
+    assert!(!said.contains("snob_card"), "{said}");
+    assert!(!said.contains("ui://"), "{said}");
+    let pages = sandbox.client.ask("resources/list", json!({})).await;
+    assert_eq!(pages["result"]["resources"], json!([]), "{pages}");
+    let refused = sandbox
+        .client
+        .ask(
+            "tools/call",
+            json!({"name": crate::card::CARD_TOOL, "arguments": {}}),
+        )
+        .await;
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    let asked = sandbox
+        .client
+        .call("snob_probe", json!({"ask": true}))
+        .await;
+    assert!(asked.get("on_card").is_none(), "{asked}");
+    assert!(
+        asked["confirmation"].is_string(),
+        "asked in the chat: {asked}"
     );
 }
 

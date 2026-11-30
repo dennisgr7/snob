@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>snob</title>
+<style>
+  :root { color-scheme: light dark; --text: #1d1d1f; --soft: #6e6e73; --line: #d2d2d7; --panel: #ffffff; --accent: #0a63d1; --on-accent: #ffffff; }
+  :root[data-theme="dark"] { --text: #f5f5f7; --soft: #a1a1a6; --line: #3a3a3c; --panel: #1c1c1e; --accent: #3b8cf0; --on-accent: #ffffff; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text); background: transparent; }
+  main { margin: 8px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .who { display: flex; gap: 12px; align-items: center; }
+  img { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; flex: none; }
+  img[hidden] { display: none; }
+  h1 { font-size: 16px; margin: 0; }
+  p { margin: 6px 0 0; }
+  .soft { color: var(--soft); font-size: 13px; }
+  .facts { margin: 12px 0 0; padding: 0; list-style: none; }
+  .facts li { padding: 2px 0; }
+  .buttons { display: flex; gap: 8px; margin-top: 14px; }
+  button { min-height: 32px; min-width: 72px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
+  button.yes { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main aria-live="polite">
+  <div class="who">
+    <img id="picture" alt="" hidden>
+    <div>
+      <h1 id="title">snob</h1>
+      <p id="subtitle" class="soft"></p>
+    </div>
+  </div>
+  <ul id="facts" class="facts"></ul>
+  <p id="effect"></p>
+  <p id="question" class="soft"></p>
+  <div id="buttons" class="buttons" hidden>
+    <button id="yes" class="yes" type="button">Yes</button>
+    <button id="no" type="button">No</button>
+  </div>
+  <p id="status" class="soft" role="status"></p>
+</main>
+<script>
+"use strict";
+(function () {
+  /* The action this card is for: fixed by the page, never by a call. */
+  var ACTION = "{{ACTION}}";
+  var VERBS = { follow: "Follow", unfollow: "Unfollow", like: "Like the reel", unlike: "Take back the like of the reel" };
+  var next = 1;
+  var waiting = {};
+  var pending = null;
+  var ticket = null;
+  var shown = false;
+
+  function send(message) { window.parent.postMessage(message, "*"); }
+  function request(method, params) {
+    var id = next++;
+    send({ jsonrpc: "2.0", id: id, method: method, params: params });
+    return new Promise(function (resolve, reject) { waiting[id] = { resolve: resolve, reject: reject }; });
+  }
+  function notify(method, params) { send({ jsonrpc: "2.0", method: method, params: params || {} }); }
+  function text(id, said) { document.getElementById(id).textContent = said || ""; }
+  function resize() {
+    var main = document.querySelector("main");
+    notify("ui/notifications/size-changed", { width: Math.ceil(main.scrollWidth + 16), height: Math.ceil(main.scrollHeight + 16) });
+  }
+  function theme(context) {
+    if (context && (context.theme === "dark" || context.theme === "light")) {
+      document.documentElement.setAttribute("data-theme", context.theme);
+    }
+  }
+  function stored(fact, yes, no) {
+    if (!fact) { return null; }
+    var when = new Date(fact.as_of * 1000).toLocaleDateString();
+    return (fact.holds ? yes : no) + " (as stored here on " + when + ")";
+  }
+
+  function draw(told) {
+    if (!told) { return; }
+    shown = true;
+    var card = told.card || {};
+    var account = card.account;
+    var title = VERBS[ACTION] || "snob";
+    if (account && (ACTION === "follow" || ACTION === "unfollow")) { title += " @" + account.username; }
+    else if (card.reel) { title += " " + card.reel.code; }
+    title += "?";
+    text("title", title);
+    /* Another person's words: set as text, never as markup. */
+    text("subtitle", account && account.name ? account.name : "");
+    var picture = document.getElementById("picture");
+    if (typeof told.picture === "string" && told.picture.indexOf("data:image/") === 0) {
+      picture.src = told.picture;
+      picture.hidden = false;
+    } else {
+      picture.hidden = true;
+    }
+    var facts = document.getElementById("facts");
+    facts.textContent = "";
+    var lines = [];
+    if (account) {
+      if (account.is_verified) { lines.push("Verified"); }
+      if (account.is_private === true) { lines.push("Private account"); }
+      if (account.is_private === false) { lines.push("Public account"); }
+      lines.push(stored(account.you_follow, "You follow them", "You do not follow them"));
+      lines.push(stored(account.follows_you, "They follow you", "They do not follow you"));
+    }
+    if (card.writes_left !== null && card.writes_left !== undefined) {
+      lines.push("Writes agents have left today: " + card.writes_left + " of " + card.writes_a_day);
+    }
+    lines.forEach(function (line) {
+      if (!line) { return; }
+      var item = document.createElement("li");
+      item.textContent = line;
+      facts.appendChild(item);
+    });
+    text("effect", card.effect || "");
+    text("question", told.question || "");
+    ticket = typeof told.ticket === "string" ? told.ticket : null;
+    document.getElementById("buttons").hidden = !ticket;
+    if (!ticket && !pending) { text("status", "Preview: the client asks you for the yes."); }
+    resize();
+  }
+
+  function answer(yes) {
+    if (!pending || !ticket) { return; }
+    document.getElementById("yes").disabled = true;
+    document.getElementById("no").disabled = true;
+    request("tools/call", { name: "snob_card_answer", arguments: { pending: pending, ticket: ticket, yes: yes } })
+      .then(function (result) {
+        var said = result && result.structuredContent;
+        text("status", said && said.said ? said.said : (yes ? "Answered yes." : "Answered no."));
+        document.getElementById("buttons").hidden = true;
+        ticket = null;
+        resize();
+      }, function () {
+        text("status", "The answer did not reach snob; nothing was done.");
+        resize();
+      });
+  }
+
+  function card(args) {
+    return request("tools/call", { name: "snob_card", arguments: args }).then(function (result) {
+      if (result && !result.isError) { draw(result.structuredContent); }
+    }, function () {});
+  }
+
+  function onInput(params) {
+    if (pending || shown) { return; }
+    var args = params && params.arguments ? params.arguments : {};
+    var target = ACTION === "like" || ACTION === "unlike" ? args.reel : args.account;
+    if (typeof target !== "string") { return; }
+    var asked = { action: ACTION, target: target };
+    if (typeof args.as_account === "string") { asked.as_account = args.as_account; }
+    card(asked);
+  }
+
+  function onResult(result) {
+    var said = result && result.structuredContent;
+    if (said && said.on_card === true && typeof said.confirmation === "string") {
+      pending = said.confirmation;
+      card({ pending: pending });
+      return;
+    }
+    if (said && said.done === true) { text("status", "Done."); }
+    else if (result && result.isError) { text("status", "Nothing was done."); }
+    document.getElementById("buttons").hidden = true;
+    resize();
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent) { return; }
+    var message = event.data;
+    if (!message || message.jsonrpc !== "2.0") { return; }
+    if (message.id !== undefined && waiting[message.id] && message.method === undefined) {
+      var call = waiting[message.id];
+      delete waiting[message.id];
+      if (message.error) { call.reject(message.error); } else { call.resolve(message.result); }
+      return;
+    }
+    switch (message.method) {
+      case "ui/notifications/tool-input": onInput(message.params); break;
+      case "ui/notifications/tool-result": onResult(message.params); break;
+      case "ui/notifications/host-context-changed": theme(message.params); break;
+      case "ui/resource-teardown": send({ jsonrpc: "2.0", id: message.id, result: {} }); break;
+      default:
+        if (message.id !== undefined && message.method) {
+          send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "not handled" } });
+        }
+    }
+  });
+
+  document.getElementById("yes").addEventListener("click", function () { answer(true); });
+  document.getElementById("no").addEventListener("click", function () { answer(false); });
+
+  request("ui/initialize", {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "snob-card", version: "1" },
+    appCapabilities: {}
+  }).then(function (result) {
+    theme(result && result.hostContext);
+    notify("ui/notifications/initialized");
+    resize();
+  }, function () {});
+})();
+</script>
+</body>
+</html>

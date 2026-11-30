@@ -193,15 +193,16 @@ Moved from the old AGENTS.md:
     walk it, their dry run says so, and what was read is served as cut
     short.
 
-  - **No front offers the card a yes is asked with yet** (`api::writes::Card`, the
+  - **The card a yes is asked with is offered to MCP alone** (`api::writes::Card`, the
     document `snob_core::doc::confirm::ConfirmCard`): for a follow, an unfollow, a
     like, its undoing, a sign-out or a purge, what is stored here of the account or
     the reel, what the yes does, the writes agents have left today, and the kept
     picture as bytes beside the JSON (at most a small picture's 512 KiB), **from
     files alone**: nothing is sent, no reel is read and none marked seen, and no
-    address or path is in it (`actions::writes::facts`). It is for an MCP Apps card
-    the client draws and never hands the model; a person at a terminal is asked the
-    question itself, in the same words (`follow::question_ahead`).
+    address or path is in it (`actions::writes::facts`). It fills the MCP Apps card
+    the client draws (mcp, "The card") and is never handed the model; a person at a
+    terminal is asked the question itself, in the same words
+    (`follow::question_ahead`).
 
   A new exception goes in this list in the same change. An unlisted gap is a bug.
 - Parity is a review rule, not yet a test: nothing fails when a front falls

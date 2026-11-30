@@ -6,8 +6,9 @@
 //!   only long background walks (`snob_list`, `snob_scan`) spawn a detached
 //!   child `snob __job start` (`tools/mod.rs`, `child.rs`).
 //! - **What reaches someone else runs only after a yes for that one call**,
-//!   asked in a form the client shows, else in the chat with a `confirmation`
-//!   token (`seal.rs`). The yes comes from the client, not provably from the
+//!   asked in a form the client shows, else on a card a client that draws
+//!   MCP Apps shows (`card.rs`), else in the chat with a `confirmation` token
+//!   (`seal.rs`). The yes comes from the client, not provably from the
 //!   person.
 //! - **A few calls at a time, and one that may reach Instagram**
 //!   (`limits.rs`), decided before anything is asked; past a limit a call
@@ -23,6 +24,7 @@ use snob_engine::runtime::{exit, sentences};
 
 pub(crate) mod answer;
 pub mod args;
+mod card;
 pub mod child;
 pub mod config;
 pub(crate) mod front;
@@ -46,9 +48,10 @@ use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, ContentBlock,
     CreateTaskResult, ElicitRequest, ElicitRequestParams, ElicitationAction, ElicitationCapability,
     ElicitationSchema, ErrorCode, GetTaskParams, GetTaskResult, Implementation, InputRequest,
-    InputRequiredResult, JsonObject, ListToolsResult, MetaObject, PaginatedRequestParams,
-    ProgressNotificationParam, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
-    ToolAnnotations, UpdateTaskParams,
+    InputRequiredResult, JsonObject, ListResourcesResult, ListToolsResult, MetaObject,
+    PaginatedRequestParams, ProgressNotificationParam, ProtocolVersion, ReadResourceRequestParams,
+    ReadResourceResponse, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+    UpdateTaskParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceError, ServiceExt};
@@ -232,6 +235,10 @@ struct Server {
     pinned: Option<Arc<str>>,
     /// What a yes given in the chat may confirm.
     in_chat: ConfirmInChat,
+    /// Whether a client that draws MCP Apps is drawn the card (`card.rs`),
+    /// and the writes waiting on one.
+    card: bool,
+    cards: Arc<card::Pending>,
     /// How long a call's children may wait for the request budget.
     waits: Waits,
     /// Hands out the ticket that goes with a question and redeems it once,
@@ -274,6 +281,8 @@ impl Server {
             any_account: settings.any_account,
             pinned: settings.pinned.as_deref().map(Arc::from),
             in_chat,
+            card: settings.card,
+            cards: Arc::default(),
             waits,
             sealer: Arc::new(seal::Sealer::new()?),
             in_flight: Arc::new(InFlight::default()),
@@ -357,6 +366,9 @@ enum Consent {
     /// To be asked in the chat: the call answers with the question and the
     /// token a yes comes back with.
     InChat(CallToolResult),
+    /// Asked on a card the client draws: the call answers with the question
+    /// and the card's id, which the yes on the card makes good.
+    OnCard(CallToolResult),
     /// Nothing is run; `code` is the refusal's, for the agent to tell apart.
     Refused { code: &'static str, why: String },
 }
@@ -484,9 +496,12 @@ impl ServerHandler for Server {
         // Tasks (SEP-2663): a long walk is answered with a task to a client
         // that declared them (`tasks.rs`), and with a job's id to any other.
         ServerConfig::new(
+            // Resources: the card's pages alone (`card.rs`), never anything
+            // read from Instagram, stored here or a path.
             ServerCapabilities::builder()
                 .enable_tools()
                 .enable_tasks()
+                .enable_resources()
                 .build(),
         )
         .with_server_info(
@@ -503,10 +518,48 @@ impl ServerHandler for Server {
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let tools = tools::specs(self.offer()).into_iter().map(listed).collect();
+        let drawn = self.draws_cards(&context);
+        let mut tools: Vec<Tool> = tools::specs(self.offer())
+            .into_iter()
+            .map(listed)
+            .map(|tool| if drawn { card::linked(tool) } else { tool })
+            .collect();
+        if drawn {
+            tools.extend(card::tools());
+        }
         Ok(ListToolsResult::with_all_items(tools).with_ttl_ms(TOOLS_TTL_MS))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        let pages = if self.draws_cards(&context) {
+            card::resources()
+        } else {
+            Vec::new()
+        };
+        Ok(ListResourcesResult::with_all_items(pages))
+    }
+
+    /// A card's page, and nothing else: any other address, and a card's on a
+    /// server that draws none, is no resource here.
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        match card::read(&request.uri).filter(|_| self.card && self.writes) {
+            Some(page) => Ok(page.into()),
+            // The address is the client's, and the message goes back to it.
+            None => Err(McpError::invalid_params(
+                format!("there is no resource {}", tools::echoed(&request.uri)),
+                None,
+            )),
+        }
     }
 
     async fn call_tool(
@@ -514,6 +567,15 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        if [card::CARD_TOOL, card::ANSWER_TOOL].contains(&&*request.name) {
+            if !self.draws_cards(&context) {
+                return Err(McpError::invalid_params(
+                    format!("there is no tool called {}", request.name),
+                    None,
+                ));
+            }
+            return Ok(self.card_call(&request).await?.into());
+        }
         let mut arguments = request.arguments.clone().unwrap_or_default();
         // How a yes comes back, not part of the command (`tools::Plan`).
         let offered = arguments.remove(tools::CONFIRMATION);
@@ -617,11 +679,13 @@ impl ServerHandler for Server {
                 binding: tools::bound_as(plan.binding(&request.name), bound),
                 offered: offered.as_deref(),
                 session: session.as_deref(),
+                target: card::target_of(&request),
+                pk: bound,
             };
             match self.consent(&asked, &request, &context).await? {
                 Consent::Given(how) => via = Some(how),
                 Consent::Pending(asking) => return Ok(asking.into()),
-                Consent::InChat(asking) => return Ok(asking.into()),
+                Consent::InChat(asking) | Consent::OnCard(asking) => return Ok(asking.into()),
                 Consent::Refused { code, why } => return Ok(refusal(code, &why).into()),
             }
         }
@@ -1285,11 +1349,13 @@ impl Server {
                 binding: binding.clone(),
                 offered: offered.as_deref(),
                 session: session.as_deref(),
+                target: card::target_of(request),
+                pk: Some(bound_to),
             };
             match self.consent(&asked, request, &context).await? {
                 Consent::Given(via) => given = Some((via, bound_to)),
                 Consent::Pending(asking) => return Ok(asking.into()),
-                Consent::InChat(asking) => return Ok(asking.into()),
+                Consent::InChat(asking) | Consent::OnCard(asking) => return Ok(asking.into()),
                 Consent::Refused { code, why } => return Ok(refusal(code, &why).into()),
             }
         }
@@ -1395,12 +1461,17 @@ struct Asked<'a> {
     offered: Option<&'a str>,
     /// The connection's session, when the transport has sessions.
     session: Option<&'a str>,
+    /// The account or the reel the call names, and the account it acts as,
+    /// for a card.
+    target: Option<String>,
+    pk: Option<snob_core::Pk>,
 }
 
 impl Server {
     /// Asks the person, in whichever way the client can be asked, in this
-    /// order: the token a yes in the chat came back with, then a form, then
-    /// the chat.
+    /// order: the card's id or the token a yes in the chat came back with,
+    /// then a form, then a card, then the chat. **Never two questions**: a
+    /// client that shows a form is drawn the card as a preview alone.
     async fn consent(
         &self,
         asked: &Asked<'_>,
@@ -1409,6 +1480,15 @@ impl Server {
     ) -> Result<Consent, McpError> {
         let in_chat = may_confirm_in_chat(self.in_chat, asked.question.about);
         let chat_binding = chat_binding(&asked.binding, asked.session);
+
+        // A yes on a card, coming back: the call waits for it.
+        if self.card
+            && let Some(id) = asked
+                .offered
+                .filter(|token| token.starts_with(card::PENDING))
+        {
+            return Ok(self.on_card(id, &chat_binding, context).await);
+        }
 
         // A yes given in the chat, coming back.
         let mut previous = None;
@@ -1443,6 +1523,30 @@ impl Server {
             }
         }
 
+        // **The card's Yes is the yes only where no form can be shown**,
+        // whatever the chat may confirm: it is the client's to draw, as a
+        // form is.
+        if self.draws_cards(context)
+            && let Some(action) = card::action_of(asked.tool)
+        {
+            let about = card::About {
+                action,
+                target: asked.target.clone(),
+                pk: asked.pk,
+                question: asked.question.text.clone(),
+                binding: chat_binding,
+            };
+            let id = self
+                .cards
+                .open(about, ANSWER_WITHIN)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            return Ok(Consent::OnCard(card::asked(
+                asked.tool,
+                &asked.question.text,
+                &id,
+            )));
+        }
+
         if !in_chat {
             return Ok(Consent::refused(
                 "cannot_confirm",
@@ -1459,6 +1563,41 @@ impl Server {
             &ticket,
             previous,
         )))
+    }
+
+    /// Waits for the person's answer on the card `id`, raced against the
+    /// call being canceled and the server stopping; a card unanswered stays
+    /// open for a call that comes back with it.
+    async fn on_card(
+        &self,
+        id: &str,
+        binding: &str,
+        context: &RequestContext<RoleServer>,
+    ) -> Consent {
+        let answered = tokio::select! {
+            answered = self.cards.wait(id, binding) => answered,
+            () = self.stopped(context) => {
+                return Consent::refused(
+                    "not_confirmed",
+                    "the call was canceled, or the server is stopping, before the card was \
+                     answered; nothing was done",
+                );
+            }
+        };
+        match answered {
+            Ok(()) => Consent::Given(ConfirmedVia::Card),
+            Err(card::NoYes::Declined) => Consent::refused("not_confirmed", NOT_CONFIRMED),
+            Err(card::NoYes::Expired) => Consent::refused(
+                "not_confirmed",
+                "the card was not answered in time, so nothing was done; call again without \
+                 a confirmation to be asked again",
+            ),
+            Err(card::NoYes::NotThisCall | card::NoYes::Answered) => Consent::refused(
+                "not_confirmed",
+                "this confirmation is not this call's, or was used already, so nothing was \
+                 done; call again without a confirmation to be asked again",
+            ),
+        }
     }
 
     /// Asks in a form the client shows.
@@ -1632,11 +1771,7 @@ fn in_the_chat(
     ticket: &seal::Ticket,
     previous: Option<&str>,
 ) -> CallToolResult {
-    let until = jiff::Timestamp::try_from(ticket.expires_at)
-        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        .to_zoned_datetime(jiff::tz::TimeZone::system())
-        .strftime("%Y-%m-%dT%H:%M:%S%:z")
-        .to_string();
+    let until = shown_time(ticket.expires_at);
     let token = &ticket.token;
     let again = match previous {
         Some(EXPIRED) => "The confirmation this call brought had expired, so it is asked again. ",
@@ -1665,6 +1800,15 @@ fn in_the_chat(
     ]);
     result.structured_content = Some(body);
     result
+}
+
+/// `at` as the person reads it, in the system's time zone.
+fn shown_time(at: std::time::SystemTime) -> String {
+    jiff::Timestamp::try_from(at)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .strftime("%Y-%m-%dT%H:%M:%S%:z")
+        .to_string()
 }
 
 /// What an answer brought back with a ticket comes to: a yes only when the
@@ -1749,6 +1893,7 @@ mod tests {
             Consent::Given(_) => "given another way",
             Consent::Pending(_) => "pending",
             Consent::InChat(_) => "in_chat",
+            Consent::OnCard(_) => "on_card",
             Consent::Refused { code, .. } => code,
         };
         assert_eq!(code(redeemed(Ok(()), true)), "given");

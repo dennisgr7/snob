@@ -363,6 +363,7 @@ fn told_yes(act: &Act) -> String {
     let how = match Via::parse(&act.via) {
         Some(Via::Form | Via::Elicitation) => "yes given in a form".to_string(),
         Some(Via::Chat) => "yes given in the chat".to_string(),
+        Some(Via::Card) => "yes given on a card".to_string(),
         None => format!("yes given by {}", printable(&act.via)),
     };
     match &act.client {
@@ -494,6 +495,10 @@ mod tests {
         assert_eq!(
             told_yes(&acts[3]),
             "like the reel DAbCdEfGhIj, yes given in a form"
+        );
+        assert_eq!(
+            told_yes(&act("follow", Some("someone"), None, "card", None)),
+            "follow @someone, yes given on a card"
         );
         let text = format_text(&with(Found {
             agents: Some(Some(Agents { writes: 2, acts })),

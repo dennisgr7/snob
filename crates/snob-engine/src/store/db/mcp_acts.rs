@@ -48,16 +48,20 @@ pub enum Via {
     Elicitation,
     /// A token the agent handed back after asking in the chat.
     Chat,
+    /// The yes on a card an MCP Apps client drew, for a client that shows
+    /// no form.
+    Card,
 }
 
 impl Via {
-    pub const ALL: [Self; 3] = [Self::Form, Self::Elicitation, Self::Chat];
+    pub const ALL: [Self; 4] = [Self::Form, Self::Elicitation, Self::Chat, Self::Card];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Form => "form",
             Self::Elicitation => "elicitation",
             Self::Chat => "chat",
+            Self::Card => "card",
         }
     }
 

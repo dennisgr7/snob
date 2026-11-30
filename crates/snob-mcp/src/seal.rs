@@ -5,7 +5,7 @@
 //!   bytes (base64url), the second of this process's life past which it no
 //!   longer redeems, and the first 128 bits of an HMAC-SHA256, under a key this
 //!   process drew at start and never shows, over its kind (a form the client
-//!   shows, or a question put in the chat), the nonce, `until` and the binding,
+//!   shows, a question put in the chat, or a card the client draws), the nonce, `until` and the binding,
 //!   which is the command line the question was about (`tools::Plan::binding`).
 //! - **Once.** A ticket that verifies and is in time is spent: its nonce goes
 //!   into a set kept until the ticket would have expired anyway.
@@ -38,6 +38,8 @@ pub enum Kind {
     Form,
     /// With a question the agent puts to the person in the chat.
     Chat,
+    /// With a card an MCP Apps client draws, to its page alone (`card.rs`).
+    Card,
 }
 
 impl Kind {
@@ -45,6 +47,7 @@ impl Kind {
         match self {
             Kind::Form => "form",
             Kind::Chat => "chat",
+            Kind::Card => "card",
         }
     }
 }
@@ -243,6 +246,32 @@ mod tests {
             "another key, another server"
         );
         assert_eq!(sealer.redeem_at(Kind::Form, &form, "follow a", 0), Ok(()));
+    }
+
+    /// A card's ticket is no form's or chat's, and neither of theirs is a
+    /// card's: each kind redeems its own, once.
+    #[test]
+    fn a_card_s_ticket_and_the_others_never_stand_in_for_each_other() {
+        let sealer = sealer();
+        let card = ticket(&sealer, Kind::Card, "follow a", 1, 0);
+        for other in [Kind::Form, Kind::Chat] {
+            assert_eq!(
+                sealer.redeem_at(other, &card, "follow a", 0),
+                Err(Spoiled::NotThisCall),
+                "{other:?}"
+            );
+            let theirs = ticket(&sealer, other, "follow a", 2, 0);
+            assert_eq!(
+                sealer.redeem_at(Kind::Card, &theirs, "follow a", 0),
+                Err(Spoiled::NotThisCall),
+                "{other:?}"
+            );
+        }
+        assert_eq!(sealer.redeem_at(Kind::Card, &card, "follow a", 0), Ok(()));
+        assert_eq!(
+            sealer.redeem_at(Kind::Card, &card, "follow a", 0),
+            Err(Spoiled::Used)
+        );
     }
 
     #[test]

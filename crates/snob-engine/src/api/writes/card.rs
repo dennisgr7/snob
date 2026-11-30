@@ -35,10 +35,9 @@ impl UseCase for Card {
                 "a person at a terminal is asked the question itself, and the profile a \
                  follow reads before it",
             ),
-            mcp: Offer::No(
-                "for an MCP Apps card, drawn by the client and never handed to the model; \
-                 the server offers no card yet",
-            ),
+            // To the card's page alone, never to the model (`snob-mcp`'s
+            // `card.rs`).
+            mcp: Offer::Yes,
             app: Offer::No("the app's one write is the heart of the reel its Reels section shows"),
         },
     };
