@@ -225,6 +225,7 @@ mod simulated {
         nonzero_samples: u64,
         paused_calls: usize,
         play_calls: usize,
+        device_checks: usize,
         active: Option<ActiveStream>,
     }
 
@@ -278,6 +279,7 @@ mod simulated {
                     nonzero_samples: 0,
                     paused_calls: 0,
                     play_calls: 0,
+                    device_checks: 0,
                     active: None,
                 })),
                 next_stream: Arc::new(AtomicU64::new(1)),
@@ -348,6 +350,11 @@ mod simulated {
 
         pub fn opened_count(&self) -> usize {
             lock(&self.state).opened_count
+        }
+
+        /// How often the system was asked whether its device changed.
+        pub fn device_checks(&self) -> usize {
+            lock(&self.state).device_checks
         }
 
         pub fn frames_played(&self) -> u64 {
@@ -480,7 +487,8 @@ mod simulated {
         }
 
         fn device_changed(&self, current: Option<&StreamInfo>) -> bool {
-            let state = lock(&self.state);
+            let mut state = lock(&self.state);
+            state.device_checks += 1;
             state.device.as_ref() != current
         }
     }

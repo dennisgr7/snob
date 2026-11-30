@@ -18,12 +18,15 @@ cargo clippy --all-targets --locked -- -D warnings
 # in the container's own target directory: a scenario's root holds a socket,
 # which a directory shared with a Windows host cannot.
 (( $# )) || set -- quick
+# What openbox says is kept, and printed when it does not answer.
 xvfb-run -a bash -c '
-  openbox --sm-disable >/dev/null 2>&1 &
+  said=$(mktemp)
+  openbox --sm-disable >/dev/null 2>"$said" &
   for _ in $(seq 100); do
     xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id" && exec "$@"
     sleep 0.1
   done
-  echo "tools/ci: no window manager answered on the display in 10 s" >&2
+  echo "tools/ci: no window manager answered on the display in 10 s; openbox said:" >&2
+  cat "$said" >&2
   exit 1' with-a-window-manager \
   cargo run --quiet --locked --features testing --example harness -- "$@"

@@ -1509,12 +1509,14 @@ async fn look_like(app: &mut Driven, looks: Looks) -> anyhow::Result<Answer> {
     app.look().await
 }
 
-/// The window once three looks in a row draw it alike. What a view fits to
-/// the size it was last drawn at, as the editor's canvas is, comes a frame
-/// and a task later than a resize, which a loaded machine may not have run
-/// in `look_like`'s wait: a look at it then still has the old fit, and the
-/// audit finds a step cut by the window's edge. Something that keeps moving
-/// is taken as it is after `SETTLE_AT_MOST`.
+/// The window once three frames in a row are drawn alike. What a view fits
+/// to the size it was last drawn at, as the editor's canvas is, comes a
+/// frame and a task later than a resize: so each look draws a frame first
+/// (`draw`), and the task a frame starts has run on the window's thread
+/// before the next request, which waits behind it, is answered. Three alike
+/// are then a window that no longer moves, whatever the machine's load,
+/// where looks alone could be three of a window not drawn again yet.
+/// Something that keeps moving is taken as it is after `SETTLE_AT_MOST`.
 async fn settled(app: &mut Driven) -> anyhow::Result<Answer> {
     const SETTLE_AT_MOST: Duration = Duration::from_secs(3);
     let alike = |one: &Answer, other: &Answer| {
@@ -1527,11 +1529,11 @@ async fn settled(app: &mut Driven) -> anyhow::Result<Answer> {
                 .all(|(a, b)| a.id == b.id && a.bounds == b.bounds)
     };
     let since = Instant::now();
-    let mut seen = app.look().await?;
+    let mut seen = app.draw().await?;
     let mut same = 0;
     loop {
         tokio::time::sleep(Duration::from_millis(40)).await;
-        let again = app.look().await?;
+        let again = app.draw().await?;
         same = if alike(&seen, &again) { same + 1 } else { 0 };
         seen = again;
         if same == 2 || since.elapsed() > SETTLE_AT_MOST {

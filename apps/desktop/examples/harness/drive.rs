@@ -164,7 +164,7 @@ impl Driven {
     pub async fn ask(&mut self, request: Request) -> anyhow::Result<Answer> {
         let acted = !matches!(
             request,
-            Request::Look | Request::Capture { .. } | Request::Quit
+            Request::Look | Request::Draw | Request::Capture { .. } | Request::Quit
         );
         let answer = self.asked(request).await?;
         if acted && let Some((folder, frames)) = self.film.clone() {
@@ -194,6 +194,11 @@ impl Driven {
 
     pub async fn look(&mut self) -> anyhow::Result<Answer> {
         self.ask(Request::Look).await
+    }
+
+    /// Has the window drawn once, and reads it then ([`Request::Draw`]).
+    pub async fn draw(&mut self) -> anyhow::Result<Answer> {
+        self.ask(Request::Draw).await
     }
 
     /// Waits until `wanted` holds of the window, and answers with it then.

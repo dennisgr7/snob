@@ -36,6 +36,10 @@ pub const CONTROL: Endpoint = Endpoint {
 pub enum Request {
     /// Reads the window: the screen, the status, every control.
     Look,
+    /// Draws the window once, then reads it as [`Request::Look`] does: what
+    /// a view fits to the size it was last drawn at shows only in a frame
+    /// drawn after it, which a hidden window may not draw by itself.
+    Draw,
     /// Presses the control `id` with the pointer, in its middle.
     Click { id: String },
     /// Presses a key, with its modifiers: `tab`, `shift-tab`, `ctrl-,`.
@@ -334,6 +338,10 @@ impl Driven {
         tracing::debug!(?request, "a test asked");
         let done: Result<(), String> = match request {
             Request::Look => Ok(()),
+            Request::Draw => self
+                .window
+                .update(cx, |_, window, cx| window.render_frame(cx))
+                .map_err(|e| e.to_string()),
             // Minimized or maximized, a hidden window would be on the screen.
             Request::Click { id } if self.hidden() && SHOWS_THE_WINDOW.contains(&id.as_str()) => {
                 Err(format!("{id} would show the hidden window"))
@@ -511,6 +519,7 @@ mod tests {
     fn a_request_is_one_line_of_json_a_test_can_write_by_hand() {
         for (line, request) in [
             (r#"{"do":"look"}"#, Request::Look),
+            (r#"{"do":"draw"}"#, Request::Draw),
             (
                 r#"{"do":"click","id":"start-paste"}"#,
                 Request::Click {

@@ -44,6 +44,11 @@ pub const RELEASE_AFTER: Duration = Duration::from_secs(30);
 /// Default interval between OS default-device checks while playing.
 const DEFAULT_DEVICE_POLL: Duration = Duration::from_millis(250);
 
+/// The interval between checks for a device to appear while none is there:
+/// one plugged in is heard within it, and on a Linux with no sound card each
+/// check is several lines of ALSA's errors on standard error.
+const NO_DEVICE_POLL: Duration = Duration::from_secs(5);
+
 /// How long an open output may go without asking for sound while a reel
 /// plays before the reel goes on silently on the wall clock: a device asks
 /// every 10 ms (WASAPI's default period) to some 100 ms (ALSA's), so one
@@ -473,7 +478,11 @@ impl Pacer {
 
     /// Notices an open output that has stopped asking for sound while a reel
     /// plays, and hands the reel to the wall clock where it stands; and one
-    /// that asks again, which is opened again so sound comes back.
+    /// that asks again, whose sound comes back on the stream that asks.
+    ///
+    /// **Not opened again**: a stream opened anew may take longer than
+    /// [`OUTPUT_SILENT_AFTER`] to ask, which would leave a device slow to
+    /// wake silent again, then opened again, and never heard.
     fn check_output_heard(&mut self) {
         let Some(sink) = self.sink.clone() else {
             return;
@@ -483,7 +492,11 @@ impl Pacer {
         if calls != self.heard.0 {
             self.heard = (calls, now);
             if self.silent {
-                sink.mark_errored();
+                tracing::info!("the sound output asks again: reels play with sound");
+                let at = self.clock(now);
+                self.silent = false;
+                let rate = self.current_rate();
+                self.sound_from(at, now, None, rate);
             }
             return;
         }
@@ -506,10 +519,12 @@ impl Pacer {
         {
             self.send_reap(ReapItem::Audio(old));
         }
-        self.wall = if self.paused || !self.shown_any {
-            WallClock::reset(at)
-        } else {
+        // Never paused here: a paused output asks for nothing, rightly, and
+        // is not listened to (`run`).
+        self.wall = if self.shown_any {
             WallClock::running(at, now)
+        } else {
+            WallClock::reset(at)
         };
         self.audio_pending = false;
         self.next_asked = None;
@@ -1280,7 +1295,12 @@ impl Pacer {
     /// clock when no device exists).
     fn check_audio_output(&mut self) {
         let errored = self.sink.as_ref().is_some_and(|s| s.errored());
-        let should_poll = self.last_device_check.elapsed() >= self.config.device_poll;
+        let every = if self.output.is_some() {
+            self.config.device_poll
+        } else {
+            self.config.device_poll.max(NO_DEVICE_POLL)
+        };
+        let should_poll = self.last_device_check.elapsed() >= every;
         if !errored && !should_poll {
             return;
         }
@@ -1294,7 +1314,13 @@ impl Pacer {
         let at = self.clock(now);
         let old_rate = self.current_rate();
         let new_rate = self.open_audio_stream();
+        self.sound_from(at, now, old_rate, new_rate);
+    }
 
+    /// Plays the current reel's sound from `at` at `new_rate`, the output's
+    /// rate now, or on the wall clock from `at` with no output; the pairs
+    /// started ahead at `old_rate` are started again when it changed.
+    fn sound_from(&mut self, at: f64, now: Instant, old_rate: Option<u32>, new_rate: Option<u32>) {
         if old_rate != new_rate {
             if let Some(next) = self.next_pair.take() {
                 self.send_reap(ReapItem::Pair(next));
@@ -1339,7 +1365,7 @@ impl Pacer {
                         }
                     }
                     Err(err) => {
-                        tracing::warn!(error = %err, "reopened audio stream failed to start audio");
+                        tracing::warn!(error = %err, "the reel's sound failed to start again");
                         let old = cur.replace_audio(None, start_secs);
                         if let Some(old) = old {
                             self.send_reap(ReapItem::Audio(old));
@@ -1679,6 +1705,11 @@ mod tests {
         let (shown, _) = last_frames(&audio, Duration::from_millis(1500), || {}, Duration::ZERO);
         assert!(shown >= 10, "only frames up to {shown} were shown");
         assert_eq!(audio.opened_count(), 0);
+        assert!(
+            audio.device_checks() <= 1,
+            "with no device, {} looks for one in 1.5 s",
+            audio.device_checks()
+        );
     }
 
     #[test]
@@ -1691,7 +1722,7 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_sound_device_that_asks_again_is_opened_again_for_sound() {
+    fn a_silent_sound_device_that_asks_again_plays_the_sound_on_the_stream_that_asks() {
         let audio = SimulatedAudio::manual(48_000, Duration::from_millis(10));
         let (before, after) = last_frames(
             &audio,
@@ -1701,7 +1732,27 @@ mod tests {
             },
             Duration::from_millis(1500),
         );
-        assert_eq!(audio.opened_count(), 2, "the device was not opened again");
+        assert_eq!(audio.opened_count(), 1, "the device was opened again");
+        assert!(after > before, "the reel stopped at frame {before}");
+    }
+
+    #[test]
+    fn a_sound_device_slow_to_wake_each_time_is_never_opened_again() {
+        // It asks once, then stays quiet past `OUTPUT_SILENT_AFTER`, again
+        // and again: each time its sound comes back on the stream it has.
+        let audio = SimulatedAudio::manual(48_000, Duration::from_millis(10));
+        let (before, after) = last_frames(
+            &audio,
+            Duration::from_millis(800),
+            || {
+                for _ in 0..3 {
+                    audio.pump_once(480, Instant::now());
+                    std::thread::sleep(OUTPUT_SILENT_AFTER + Duration::from_millis(200));
+                }
+            },
+            Duration::from_millis(1000),
+        );
+        assert_eq!(audio.opened_count(), 1, "the device was opened again");
         assert!(after > before, "the reel stopped at frame {before}");
     }
 }
