@@ -206,6 +206,7 @@ front" says why). The list depends on the server's flags alone.
 | Lists held for later pages | 4, 30 min, 16 MiB | `pages.rs` |
 | A child's output; its messages | 64 MiB; 4 MiB | `child::MOST_OUTPUT`, `MOST_SAID` |
 | A job's wait in a call | 20 s default, at most 50; a task's 5 s | `tools::WAIT_SECONDS`, `MOST_WAIT_SECONDS`, `tasks::WAIT_SECONDS` |
+| Between two polls of a job or a task | a tenth of the least time left, 5 to 30 s; 15 s unknown | `tasks::poll_interval` |
 | Posts named in `until` | 24 | `tools::MOST_UNTIL` |
 | One download call | 1 GiB or 2 min, then no new file | `tools::SAVE_AT_MOST`, `SAVE_WITHIN` |
 | Items named in a post's download; in a tray's | 20; 100 | `tools::MOST_ITEMS`, `MOST_TRAY_ITEMS` |
@@ -225,7 +226,10 @@ runs nothing, takes no permit and is not counted.
   `complete: false`, its `served` entry `limited` and the failure's code
   `list_limited` when Instagram said it shows only part of the list.
 - **A list that may be walked is a job** (`tools::Run::Job`), answered inline
-  when it ends within `wait_seconds`, else with its `job_id`. One job per
+  when it ends within `wait_seconds`, else with its `job_id`, `poll_with`,
+  `poll_after_seconds` (a task's `pollIntervalMs` for the same job, at most 30 s, where
+  Claude Code clamps it) and `wait_seconds_max` (`job::standing`, pinned by a snapshot),
+  and a sentence telling the agent to leave it and come back. One job per
   account. A client that declared MCP Tasks gets a task with the job's id
   (`tasks.rs`), unless the call names `as_account`. People start the same job
   with `--background`. **`scan` is one too** (`jobs::argv::check` takes it, with

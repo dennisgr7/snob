@@ -1,0 +1,27 @@
+---
+source: crates/snob-mcp/src/job.rs
+expression: "serde_json::to_string_pretty(&told.body).unwrap()"
+---
+{
+  "account": "someone",
+  "command": "followers",
+  "created_at": 1800000000,
+  "detached": "left_job",
+  "done": false,
+  "eta_seconds": {
+    "least": 100,
+    "most": 400
+  },
+  "job_id": "j0000000000000000000000000",
+  "poll_after_seconds": 10,
+  "poll_with": "snob_job",
+  "progress": {
+    "accounts": 24,
+    "event": "page",
+    "of": 300
+  },
+  "started_by": "mcp",
+  "status": "running",
+  "stop_asked": false,
+  "wait_seconds_max": 50
+}

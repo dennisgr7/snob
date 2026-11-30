@@ -208,6 +208,8 @@ pub fn standing(doc: &Value, cancel: bool) -> (Answer, String) {
     }
     if going {
         body["poll_with"] = json!("snob_job");
+        body["poll_after_seconds"] = json!(poll_after(doc));
+        body["wait_seconds_max"] = json!(crate::tools::MOST_WAIT_SECONDS);
     }
 
     // Lost: its supervisor went away with the walk unfinished, or before it
@@ -270,11 +272,15 @@ pub fn standing(doc: &Value, cancel: bool) -> (Answer, String) {
             })
             .unwrap_or_default();
         let mut said = format!(
-            "The walk goes on as job {id}{left}. Call snob_job with \"job_id\": \"{id}\" to hear \
-             how it is going; it waits up to wait_seconds for the walk to end, and then answers \
-             with its result. snob_job_cancel stops it and keeps what it read. The same \
-             call made again is answered with this job; another walk of this account \
-             is refused while it runs."
+            "The walk goes on as job {id}{left}. Leave it and come back: do not start the walk \
+             again, and do something else meanwhile. In about {after} s, call snob_job with \
+             \"job_id\": \"{id}\" to hear how it is going; with wait_seconds, up to {most}, it \
+             waits that long for the walk to end, and once it has ended it answers with its \
+             result, which is kept for a day. In a later conversation, snob_jobs lists it. \
+             snob_job_cancel stops it and keeps what it read. The same call made again is \
+             answered with this job; another walk of this account is refused while it runs.",
+            after = poll_after(doc),
+            most = crate::tools::MOST_WAIT_SECONDS,
         );
         if doc.get("detached").and_then(Value::as_str)
             == Some(crate::jobs::Detached::InClientJob.as_str())
@@ -297,6 +303,12 @@ pub fn standing(doc: &Value, cancel: bool) -> (Answer, String) {
         },
         snob_core::model::printable(&said),
     )
+}
+
+/// How many seconds to leave a running job before asking about it again:
+/// the poll interval a task of it would give (`tasks::poll_interval`).
+fn poll_after(doc: &Value) -> u64 {
+    crate::tasks::poll_interval(doc).as_secs()
 }
 
 #[cfg(test)]
@@ -452,8 +464,12 @@ mod tests {
         assert_eq!(told.body["status"], "running");
         assert_eq!(told.body["done"], false);
         assert_eq!(told.body["poll_with"], "snob_job");
+        assert_eq!(told.body["poll_after_seconds"], 10);
+        assert_eq!(told.body["wait_seconds_max"], 50);
         assert_eq!(told.body["eta_seconds"]["most"], 400);
         assert!(said.contains("snob_job with \"job_id\": \"j0000"), "{said}");
+        assert!(said.contains("Leave it and come back"), "{said}");
+        assert!(said.contains("In about 10 s"), "{said}");
         assert!(said.contains("with about 2 to 7 minutes left"), "{said}");
         assert!(!said.contains("Closing this client"), "{said}");
 
@@ -480,6 +496,38 @@ mod tests {
         assert!(!said.contains("walked_elsewhere"), "{said}");
     }
 
+    /// The answer to a walk still going, as an agent reads it: a contract.
+    #[test]
+    fn a_running_job_serializes_to_the_contract_shape() {
+        let mut running = doc("running", Value::Null);
+        running["created_at"] = json!(1_800_000_000);
+        running["started_by"] = json!("mcp");
+        let (told, _) = standing(&running, false);
+        insta::assert_snapshot!(serde_json::to_string_pretty(&told.body).unwrap());
+    }
+
+    /// An agent without tasks is told to come back when a task's client would
+    /// be told to poll: one number, whatever the walk has left.
+    #[test]
+    fn a_job_is_polled_when_its_task_would_be() {
+        for eta in [
+            json!({"least": 3, "most": 9}),
+            json!({"least": 100, "most": 400}),
+            json!({"least": 3000, "most": 4000}),
+            Value::Null,
+        ] {
+            let mut running = doc("running", Value::Null);
+            running["eta_seconds"] = eta;
+            let (told, _) = standing(&running, false);
+            let task = crate::tasks::task(&running);
+            assert_eq!(
+                told.body["poll_after_seconds"].as_u64().map(|s| s * 1000),
+                task.poll_interval_ms,
+                "{running}"
+            );
+        }
+    }
+
     #[test]
     fn a_cancel_says_whether_the_walk_has_stopped() {
         let mut asked = doc("running", Value::Null);
@@ -492,6 +540,8 @@ mod tests {
         let (told, said) = standing(&asked, true);
         assert_eq!(told.body["done"], true);
         assert!(told.body.get("poll_with").is_none());
+        assert!(told.body.get("poll_after_seconds").is_none());
+        assert!(told.body.get("wait_seconds_max").is_none());
         assert!(said.contains("has stopped (canceled)"), "{said}");
 
         let (_, said) = standing(&doc("succeeded", Value::Null), true);

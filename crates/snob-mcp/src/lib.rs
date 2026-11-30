@@ -447,9 +447,10 @@ const BASE_SAID: &str = " Prefer stored answers (mode \"stored\") and dry runs w
                          A list that has to be walked takes minutes to an hour at a human pace, \
                          so it runs as a job: when it has not ended within wait_seconds, the \
                          call answers status running with a job_id. Leave it and come back: \
-                         never start the walk again; do something else, or call snob_job with \
-                         that job_id (wait_seconds up to 50) for how it stands and, once it \
-                         ended, its result, kept for a day. In a new conversation, snob_jobs \
+                         never start the walk again; do something else, and after its \
+                         poll_after_seconds call snob_job with that job_id (wait_seconds up to \
+                         wait_seconds_max) for how it stands and, once it ended, its result, \
+                         kept for a day. In a new conversation, snob_jobs \
                          lists the jobs before you start one; snob_job_cancel stops one, \
                          keeping what it read. One job runs at a time for an account. A client \
                          that supports MCP Tasks gets a task for such a walk instead, whose id \
@@ -489,6 +490,19 @@ const DOWNLOADS_SAID: &str = " Downloads: snob_post_download, snob_stories_downl
                               names; a file already there is not fetched again, so the \
                               directory itself says what you have. snob_fetch saves one file \
                               from Instagram's CDN by an address the person gave you.";
+
+// Held when the program is built as well as by the tests: the rules fit the
+// opening, and the whole text with every flag fits what a client keeps
+// (bytes, never fewer than characters).
+const _: () = assert!(RULES_SAID.len() <= INSTRUCTIONS_HEAD);
+const _: () = assert!(
+    RULES_SAID.len()
+        + BASE_SAID.len()
+        + WRITES_SAID.len()
+        + ACCOUNTS_SAID.len()
+        + DOWNLOADS_SAID.len()
+        <= INSTRUCTIONS_AT_MOST
+);
 
 /// The server's instructions: **the rules first**, then what lies between
 /// the tools, then each part that depends on a flag, last and whole, so a

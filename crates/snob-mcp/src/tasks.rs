@@ -31,15 +31,16 @@ const KEEP: Duration = crate::jobs::KEEP_RESULT;
 /// (`pollIntervalMs`), around a tenth of the time the walk has left: each
 /// poll is a process of its own, and a walk that takes most of an hour does
 /// not need to be asked about every second, nor one about to end left for
-/// minutes.
+/// minutes. **At most 30 s, where Claude Code clamps the interval**
+/// (code.claude.com/docs/en/mcp, read 2026-11-30), so the interval said is
+/// the one kept.
 const POLL_AT_LEAST: Duration = Duration::from_secs(5);
-const POLL_AT_MOST: Duration = Duration::from_secs(60);
+const POLL_AT_MOST: Duration = Duration::from_secs(30);
 
 /// The poll asked for when the walk's end cannot be estimated
 /// (`jobs::show::eta`: a job recorded with no estimate, or a list under way
-/// whose size nobody knows): a quarter of the
-/// most, so a walk about to end is not left long, and a long one is asked
-/// about a few times a minute.
+/// whose size nobody knows): half the most, so a walk about to end is not
+/// left long, and a long one is asked about a few times a minute.
 const POLL_UNKNOWN: Duration = Duration::from_secs(15);
 
 /// The task a job's document is, for a client that takes tasks, with what
@@ -132,7 +133,9 @@ fn failed(message: &str, data: Option<Value>) -> TaskPayload {
 
 /// How long to ask the client to wait before it polls again: a tenth of the
 /// least the walk has left, within [`POLL_AT_LEAST`] and [`POLL_AT_MOST`].
-fn poll_interval(doc: &Value) -> Duration {
+/// **The same for a task and a job's id** (`job::standing`,
+/// `poll_after_seconds`).
+pub fn poll_interval(doc: &Value) -> Duration {
     doc.get("eta_seconds")
         .and_then(|eta| eta.get("least"))
         .and_then(Value::as_u64)
