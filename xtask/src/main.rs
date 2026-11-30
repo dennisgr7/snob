@@ -76,6 +76,14 @@ adds about 5 minutes in the workspace and 6 for the app.
       headless one (5 min, 14 min), app is `cargo harness quick`
       (30 min). All four when none is named.
 
+  quick-ci [--no-desktop] [--open-browser-window]                     7 min
+      While a branch is under way: ci but the two lines that build snob
+      as it ships, without the testing feature (nextest without
+      --all-features, snob-cli's clippy without its default features),
+      which CI still runs. With --no-desktop, after a change to the
+      engine, on a 4-core Raspberry Pi 5: 7 min, where ci took 9; the
+      app's lines are ci's.
+
   ci [--no-desktop] [--open-browser-window]                   7.5 to 50 min
       Before a pull request: every line CI runs on this system, in CI's
       order: fmt, both clippy lines, snob-ig's doc tests, nextest as
@@ -129,17 +137,25 @@ fn main() -> ExitCode {
                 asked.print,
             ))
         }),
-        "ci" => args::parse(rest, &[Flag::NoDesktop, Flag::BrowserWindow]).and_then(|asked| {
-            Ok((
-                ci::ci_steps(&asked, ci::Os::this(), Screen::this())?,
-                asked.print,
-            ))
-        }),
+        "ci" | "quick-ci" => {
+            args::parse(rest, &[Flag::NoDesktop, Flag::BrowserWindow]).and_then(|asked| {
+                let lines = if flow == "ci" {
+                    ci::Lines::All
+                } else {
+                    ci::Lines::Quick
+                };
+                Ok((
+                    ci::ci_steps(&asked, ci::Os::this(), Screen::this(), lines)?,
+                    asked.print,
+                ))
+            })
+        }
         "docker" => {
             args::parse(rest, &[]).and_then(|asked| Ok((ci::docker_steps(&asked)?, asked.print)))
         }
         other => Err(format!(
-            "no flow `{other}` (test, affected, verify, ci, docker; `cargo xtask` lists them)"
+            "no flow `{other}` (test, affected, verify, quick-ci, ci, docker; `cargo xtask` lists \
+             them)"
         )),
     };
     match planned {
@@ -171,7 +187,7 @@ mod tests {
             })
             .map(|line| (line.chars().count(), line))
             .collect();
-        assert_eq!(ends.len(), 5, "{ends:?}");
+        assert_eq!(ends.len(), 6, "{ends:?}");
         assert!(ends.iter().all(|(end, _)| *end == ends[0].0), "{ends:?}");
     }
 
@@ -187,7 +203,7 @@ mod tests {
 
     #[test]
     fn the_help_names_every_flow_and_every_part() {
-        for flow in ["test", "affected", "verify", "ci", "docker"] {
+        for flow in ["test", "affected", "verify", "quick-ci", "ci", "docker"] {
             assert!(HELP.contains(&format!("\n  {flow} ")), "{flow}");
         }
         for part in parts::PARTS {

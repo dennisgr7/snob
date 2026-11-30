@@ -1,5 +1,5 @@
-//! `ci` and `docker`: what `.github/workflows/ci.yml` and `desktop.yml` run,
-//! on this machine or in the Linux container.
+//! `ci`, `quick-ci` and `docker`: what `.github/workflows/ci.yml` and
+//! `desktop.yml` run, on this machine or in the Linux container.
 
 use crate::args::Args;
 use crate::parts::{self, Screen};
@@ -25,15 +25,38 @@ impl Os {
     }
 }
 
-/// The steps of `cargo xtask ci`, in CI's order. **But for `browser_pipe`**
-/// where nothing hides its login window, off Windows: there CI's lines run
-/// it only with `--open-browser-window`.
-pub fn ci_steps(args: &Args, os: Os, screen: Screen) -> Result<Vec<Step>, String> {
+/// Which of CI's lines a flow runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lines {
+    /// Every one (`ci`).
+    All,
+    /// All but the two that build snob as it ships, without the `testing`
+    /// feature, which CI still runs (`quick-ci`): nextest without
+    /// `--all-features`, and snob-cli's clippy without its default features.
+    Quick,
+}
+
+impl Lines {
+    fn flow(self) -> &'static str {
+        match self {
+            Lines::All => "ci",
+            Lines::Quick => "quick-ci",
+        }
+    }
+}
+
+/// The steps of `cargo xtask ci` or `quick-ci`, in CI's order. **But for
+/// `browser_pipe`** where nothing hides its login window, off Windows: there
+/// CI's lines run it only with `--open-browser-window`.
+pub fn ci_steps(args: &Args, os: Os, screen: Screen, lines: Lines) -> Result<Vec<Step>, String> {
+    let flow = lines.flow();
     if let Some(word) = args.words.first() {
-        return Err(format!("ci takes no `{word}`"));
+        return Err(format!("{flow} takes no `{word}`"));
     }
     if !args.extra.is_empty() {
-        return Err("ci runs CI's lines as they are and takes nothing after `--`".to_string());
+        return Err(format!(
+            "{flow} runs CI's lines as they are and takes nothing after `--`"
+        ));
     }
     let window = format!("not {}", parts::OPENS_A_WINDOW);
     let nextest = |features: &[&str]| {
@@ -67,7 +90,9 @@ pub fn ci_steps(args: &Args, os: Os, screen: Screen) -> Result<Vec<Step>, String
                 "warnings",
             ],
         ),
-        Step::cargo(
+    ];
+    if lines == Lines::All {
+        steps.push(Step::cargo(
             Dir::Root,
             &[
                 "clippy",
@@ -80,11 +105,13 @@ pub fn ci_steps(args: &Args, os: Os, screen: Screen) -> Result<Vec<Step>, String
                 "-D",
                 "warnings",
             ],
-        ),
-        parts::ig_doc_tests(),
-        nextest(&[]),
-        nextest(&["--all-features"]),
-    ];
+        ));
+    }
+    steps.push(parts::ig_doc_tests());
+    if lines == Lines::All {
+        steps.push(nextest(&[]));
+    }
+    steps.push(nextest(&["--all-features"]));
     if !args.no_desktop {
         steps.extend([
             Step::cargo(Dir::Desktop, &["fmt", "--check"]),
@@ -165,7 +192,7 @@ mod tests {
 
     #[test]
     fn ci_runs_the_workflows_lines_in_their_order_then_the_apps() {
-        let steps = shown(&ci_steps(&asked(&[]), Os::Hosted, Screen::Windows).unwrap());
+        let steps = shown(&ci_steps(&asked(&[]), Os::Hosted, Screen::Windows, Lines::All).unwrap());
         assert_eq!(
             steps[..6],
             [
@@ -188,8 +215,9 @@ mod tests {
 
     #[test]
     fn where_nothing_hides_the_login_window_it_is_opened_only_when_asked() {
-        let lines =
-            |words: &[&str]| shown(&ci_steps(&asked(words), Os::Hosted, Screen::Other).unwrap());
+        let lines = |words: &[&str]| {
+            shown(&ci_steps(&asked(words), Os::Hosted, Screen::Other, Lines::All).unwrap())
+        };
         assert_eq!(
             lines(&["--no-desktop"])[4],
             "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked \
@@ -199,14 +227,21 @@ mod tests {
             lines(&["--no-desktop", "--open-browser-window"])[4],
             "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked"
         );
-        let linux = ci_steps(&asked(&[]), Os::Linux, Screen::Linux { xvfb_run: true }).unwrap();
+        let linux = ci_steps(
+            &asked(&[]),
+            Os::Linux,
+            Screen::Linux { xvfb_run: true },
+            Lines::All,
+        )
+        .unwrap();
         assert!(linux[4].shown().ends_with("-E 'not binary(browser_pipe)'"));
     }
 
     #[test]
     fn no_desktop_leaves_the_app_out() {
         for screen in [Screen::Windows, Screen::Other] {
-            let steps = ci_steps(&asked(&["--no-desktop"]), Os::Hosted, screen).unwrap();
+            let steps =
+                ci_steps(&asked(&["--no-desktop"]), Os::Hosted, screen, Lines::All).unwrap();
             assert_eq!(steps.len(), 6);
             assert!(steps.iter().all(|step| step.dir == Dir::Root));
         }
@@ -214,19 +249,52 @@ mod tests {
 
     #[test]
     fn where_nothing_hides_the_app_ci_asks_to_leave_it_out() {
-        let refused = ci_steps(&asked(&[]), Os::Hosted, Screen::Other).unwrap_err();
+        let refused = ci_steps(&asked(&[]), Os::Hosted, Screen::Other, Lines::All).unwrap_err();
         assert!(refused.contains("--no-desktop"), "{refused}");
     }
 
     #[test]
     fn linux_requires_no_browser_as_its_runners_do_not() {
-        let steps = ci_steps(&asked(&[]), Os::Linux, Screen::Linux { xvfb_run: true }).unwrap();
+        let steps = ci_steps(
+            &asked(&[]),
+            Os::Linux,
+            Screen::Linux { xvfb_run: true },
+            Lines::All,
+        )
+        .unwrap();
         assert!(steps.iter().all(|step| step.env.is_empty()));
         assert!(
             steps[9].shown().contains("xvfb-run -a cargo harness quick"),
             "{}",
             steps[9].shown()
         );
+    }
+
+    #[test]
+    fn quick_ci_is_ci_without_the_two_lines_that_build_snob_as_it_ships() {
+        let all = shown(&ci_steps(&asked(&[]), Os::Hosted, Screen::Windows, Lines::All).unwrap());
+        let quick =
+            shown(&ci_steps(&asked(&[]), Os::Hosted, Screen::Windows, Lines::Quick).unwrap());
+        let left_out: Vec<&String> = all.iter().filter(|line| !quick.contains(line)).collect();
+        assert_eq!(
+            left_out,
+            [
+                "cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warnings",
+                "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked",
+            ]
+        );
+        assert!(quick.iter().all(|line| all.contains(line)), "{quick:?}");
+        let no_desktop = ci_steps(
+            &asked(&["--no-desktop"]),
+            Os::Linux,
+            Screen::Other,
+            Lines::Quick,
+        )
+        .unwrap();
+        assert_eq!(no_desktop.len(), 4);
+        let refused =
+            ci_steps(&asked(&["fast"]), Os::Hosted, Screen::Windows, Lines::Quick).unwrap_err();
+        assert!(refused.starts_with("quick-ci takes no"), "{refused}");
     }
 
     #[test]
