@@ -13071,3 +13071,55 @@ async fn the_automations_are_listed_for_nothing_and_a_missing_one_is_not_started
         "nothing reaches Instagram"
     );
 }
+
+/// What `snob mcp settings` keeps is what a server started afterwards takes:
+/// the writes kept on are offered to a server given no flag, a flag adds to
+/// what is kept, and `--no-ui` is the one flag that takes away.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn the_mcp_server_takes_the_settings_kept_here() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    let listed = |listed: &serde_json::Value| -> Vec<String> {
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let mut bare = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let tools = listed(&bare.ask("tools/list", serde_json::json!({})).await);
+    assert!(!tools.iter().any(|tool| tool == "snob_follow"), "{tools:?}");
+    drop(bare);
+
+    let kept = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["mcp", "settings", "--allow-writes", "on", "--json"],
+    );
+    assert!(kept.status.success(), "{}", stderr(&kept));
+    assert_eq!(json(&kept)["allow_writes"], true);
+    let read = snob(tmp.path(), None, &["mcp", "settings", "--json"]);
+    assert_eq!(json(&read)["allow_writes"], true, "kept, not just said");
+
+    let mut bare = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let tools = listed(&bare.ask("tools/list", serde_json::json!({})).await);
+    assert!(tools.iter().any(|tool| tool == "snob_follow"), "{tools:?}");
+    assert!(
+        !tools.iter().any(|tool| tool == "snob_accounts"),
+        "{tools:?}"
+    );
+    drop(bare);
+
+    // A flag adds to what is kept.
+    let mut more = McpClient::start(tmp.path(), &instagram, &["--any-account"]).await;
+    let tools = listed(&more.ask("tools/list", serde_json::json!({})).await);
+    assert!(tools.iter().any(|tool| tool == "snob_follow"), "{tools:?}");
+    assert!(
+        tools.iter().any(|tool| tool == "snob_accounts"),
+        "{tools:?}"
+    );
+}

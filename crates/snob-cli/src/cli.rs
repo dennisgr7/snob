@@ -8,7 +8,9 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 #[cfg(feature = "mcp")]
-pub use snob_mcp::args::{ConfirmInChat, McpArgs, McpClient, McpCommand, McpConfigArgs};
+pub use snob_mcp::args::{
+    ConfirmInChat, McpArgs, McpClient, McpCommand, McpConfigArgs, McpSettingsArgs,
+};
 #[cfg(feature = "mcp-http")]
 pub use snob_mcp::args::{McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs};
 

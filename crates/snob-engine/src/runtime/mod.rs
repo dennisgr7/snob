@@ -16,6 +16,7 @@ pub mod layout;
 pub mod login;
 pub mod logout;
 pub mod mcp_acts;
+pub mod mcp_server;
 pub mod pace;
 pub mod pager;
 pub mod paths;

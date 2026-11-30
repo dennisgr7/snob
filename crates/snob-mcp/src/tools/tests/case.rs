@@ -222,8 +222,10 @@ async fn sandbox_from(exe: Option<&str>) -> Sandbox {
         max_wait: None,
         any_account: false,
         pinned: None,
+        card: false,
     };
     let server = crate::Server::new(
+        crate::front::sandboxed(tmp.path(), launch.exe.clone()),
         launch,
         &settings,
         ConfirmInChat::All,

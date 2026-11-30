@@ -1,0 +1,282 @@
+//! The MCP server's settings as this computer keeps them, what a client adds
+//! to its configuration to start or reach the server, and the key a person
+//! copies. **For a person alone**: no agent is handed any of these, since
+//! they hold paths on this computer and say what an agent may do.
+
+use serde::{Deserialize, Serialize};
+
+use super::{Document, json};
+use crate::secret::Secret;
+
+/// What a yes the agent relays from the chat may confirm, for a client that
+/// cannot show a form (`--confirm-in-chat`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatYes {
+    /// Nothing: a call that needs a yes needs a client that can ask.
+    None,
+    /// Reading another account's lists, and not the writes.
+    Lists,
+    /// The walks and the writes.
+    All,
+}
+
+impl ChatYes {
+    /// As the command line spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Lists => "lists",
+            Self::All => "all",
+        }
+    }
+}
+
+/// A client snob prints a configuration for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum McpClient {
+    ClaudeCode,
+    ClaudeDesktop,
+    Codex,
+    Cursor,
+    Vscode,
+    Agy,
+}
+
+impl McpClient {
+    /// Every client, in the order the command line lists them.
+    pub const ALL: [Self; 6] = [
+        Self::ClaudeCode,
+        Self::ClaudeDesktop,
+        Self::Codex,
+        Self::Cursor,
+        Self::Vscode,
+        Self::Agy,
+    ];
+
+    /// As the command line spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude-code",
+            Self::ClaudeDesktop => "claude-desktop",
+            Self::Codex => "codex",
+            Self::Cursor => "cursor",
+            Self::Vscode => "vscode",
+            Self::Agy => "agy",
+        }
+    }
+}
+
+/// Where the key a server started now would take is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyHeld {
+    /// The system keyring.
+    Keyring,
+    /// `SNOB_MCP_KEY`, in the environment of whatever read it.
+    Environment,
+    /// Nowhere: `snob mcp --listen` refuses to start.
+    Nowhere,
+    /// Somewhere that does not read: no keyring here, or a key snob did not
+    /// make.
+    Unreadable,
+}
+
+/// The key, named without being shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeyState {
+    pub held: KeyHeld,
+    /// The first characters of an HMAC under the key; `null` unless a key is
+    /// held.
+    pub fingerprint: Option<String>,
+}
+
+/// The server's settings as kept here, which every `snob mcp` started on
+/// this computer takes, a flag on its own command line adding to them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct McpSettings {
+    /// Follow, unfollow and a reel's like offered, each after a yes.
+    pub allow_writes: bool,
+    /// What a yes relayed from the chat may confirm; `null` is each
+    /// transport's own (`all` on standard input and output, `lists` over
+    /// HTTP).
+    pub confirm_in_chat: Option<ChatYes>,
+    /// The writes agents may make in any 24 hours, as kept; `null` is the
+    /// default.
+    pub max_writes_per_day: Option<u32>,
+    /// The cap a server started now holds agents' writes to.
+    pub writes_a_day: u32,
+    /// The most `max_writes_per_day` may be.
+    pub writes_a_day_most: u32,
+    /// A call may say which of the accounts signed in here it acts as.
+    pub any_account: bool,
+    /// Where an agent's downloads go; `null`: none is offered.
+    pub downloads_dir: Option<String>,
+    /// Whether a client that draws MCP Apps is shown the card a yes is
+    /// asked with.
+    pub card: bool,
+    /// Where `snob mcp --listen` serves when given no address: a loopback
+    /// address with its port, or `socket`; `null`: none kept.
+    pub listen: Option<String>,
+    /// The https address a tunnel serves it at; `null`: none kept.
+    pub public_url: Option<String>,
+    /// The address a client reaches that server at: the tunnel's, else the
+    /// loopback one; `null` when there is neither.
+    pub address: Option<String>,
+    pub key: KeyState,
+}
+
+impl Document for McpSettings {
+    const NAME: &'static str = "mcp_settings";
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+/// What to add to a client's configuration, and what to do with it, in the
+/// order a person reads it: the warnings, the snippet, where it goes, then
+/// the advice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct McpClientConfig {
+    pub client: McpClient,
+    /// The address of a server already serving the client reaches; `null`
+    /// for one the client starts.
+    pub remote: Option<String>,
+    pub snippet: String,
+    pub whereto: String,
+    pub warnings: Vec<String>,
+    pub advice: Vec<String>,
+}
+
+impl Document for McpClientConfig {
+    const NAME: &'static str = "mcp_client_config";
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+/// The key, for a person to copy: its fingerprint in the JSON, the key
+/// itself beside it and never in it.
+#[derive(Clone)]
+pub struct McpKey {
+    pub held: KeyHeld,
+    pub fingerprint: String,
+    pub key: Secret,
+}
+
+impl std::fmt::Debug for McpKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpKey")
+            .field("held", &self.held)
+            .field("fingerprint", &self.fingerprint)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Serialize)]
+struct Told<'a> {
+    held: KeyHeld,
+    fingerprint: &'a str,
+}
+
+impl Document for McpKey {
+    const NAME: &'static str = "mcp_key";
+    fn to_json(&self) -> serde_json::Value {
+        json(&Told {
+            held: self.held,
+            fingerprint: &self.fingerprint,
+        })
+    }
+}
+
+/// Settings with every field filled.
+#[cfg(any(test, feature = "samples"))]
+pub fn settings() -> McpSettings {
+    McpSettings {
+        allow_writes: true,
+        confirm_in_chat: Some(ChatYes::Lists),
+        max_writes_per_day: Some(5),
+        writes_a_day: 5,
+        writes_a_day_most: 99,
+        any_account: true,
+        downloads_dir: Some("/home/me/Downloads/snob".into()),
+        card: true,
+        listen: Some("127.0.0.1:8750".into()),
+        public_url: Some("https://snob.example.com/mcp".into()),
+        address: Some("https://snob.example.com/mcp".into()),
+        key: KeyState {
+            held: KeyHeld::Keyring,
+            fingerprint: Some("0a1b2c3d4e5f".into()),
+        },
+    }
+}
+
+/// A remote client's configuration.
+#[cfg(any(test, feature = "samples"))]
+pub fn client_config() -> McpClientConfig {
+    McpClientConfig {
+        client: McpClient::Codex,
+        remote: Some("https://snob.example.com/mcp".into()),
+        snippet: "[mcp_servers.snob]\nurl = \"https://snob.example.com/mcp\"".into(),
+        whereto: "Add it to ~/.codex/config.toml.".into(),
+        warnings: vec!["the server answers at /mcp only".into()],
+        advice: vec!["Set SNOB_MCP_TOKEN to the key.".into()],
+    }
+}
+
+/// A key, as a person copies it.
+#[cfg(any(test, feature = "samples"))]
+pub fn key() -> McpKey {
+    McpKey {
+        held: KeyHeld::Keyring,
+        fingerprint: "0a1b2c3d4e5f".into(),
+        key: Secret::new("snob_mcp_N2u3l9q0aYyK0w7mQxk1vR4cT8bZp5sJdE6fGhIoUjA"),
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<super::Sample> {
+    vec![
+        (McpSettings::NAME, settings().to_json()),
+        (McpClientConfig::NAME, client_config().to_json()),
+        (McpKey::NAME, key().to_json()),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_documents_serialize_to_the_contract_shape() {
+        for (name, told) in samples() {
+            insta::assert_snapshot!(name, serde_json::to_string_pretty(&told).unwrap());
+        }
+    }
+
+    /// The key is copied by a person from the document's value, and is never
+    /// in its JSON nor its debug form.
+    #[test]
+    fn the_key_is_never_in_its_json_nor_its_debug_form() {
+        let told = key().to_json().to_string();
+        assert!(!told.contains("snob_mcp_"), "{told}");
+        assert!(!format!("{:?}", key()).contains("snob_mcp_"));
+    }
+
+    #[test]
+    fn a_client_is_spelled_as_the_command_line_spells_it() {
+        for client in McpClient::ALL {
+            assert_eq!(
+                serde_json::to_value(client).unwrap(),
+                serde_json::json!(client.as_str())
+            );
+        }
+        for yes in [ChatYes::None, ChatYes::Lists, ChatYes::All] {
+            assert_eq!(
+                serde_json::to_value(yes).unwrap(),
+                serde_json::json!(yes.as_str())
+            );
+        }
+    }
+}

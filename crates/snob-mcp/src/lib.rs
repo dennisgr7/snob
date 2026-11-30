@@ -18,7 +18,7 @@
 
 // What the server reads of the engine, by the names it has always used.
 use snob_engine::automation::jobs;
-use snob_engine::platform::system::{exe, random};
+use snob_engine::platform::system::random;
 use snob_engine::runtime::{exit, sentences};
 
 pub(crate) mod answer;
@@ -64,10 +64,9 @@ use tools::{About, Run};
 /// How often a running call tells the client it is alive.
 const HEARTBEAT: Duration = Duration::from_secs(15);
 
-/// How long the person has to answer a question asked with
-/// `elicitation/create`, and how long a ticket handed out with a question,
-/// in a form or in the chat, stays good for the answer.
-const ANSWER_WITHIN: Duration = Duration::from_secs(10 * 60);
+/// How long the person has to answer a question, and how long a ticket
+/// handed out with a question stays good for the answer.
+const ANSWER_WITHIN: Duration = snob_engine::runtime::mcp_server::ANSWER_WITHIN;
 
 /// How long a client may cache `tools/list` (`ttlMs` on protocol revision
 /// 2026-07-28): one hour. The tool list depends only on the flags the server
@@ -75,18 +74,10 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(10 * 60);
 /// `rmcp` advertises `ttlMs: 0`.
 const TOOLS_TTL_MS: u64 = 3_600_000;
 
-/// `--max-wait` for a tool call when the server was given none.
-pub const MAX_WAIT: Duration = Duration::from_secs(5 * 60);
-
-/// `--max-wait` for a list walked as a job when the server was given none.
-pub const JOB_MAX_WAIT: Duration = Duration::from_secs(60 * 60);
-
-/// The one path `snob mcp --listen` serves (`http::PATH`), and the one a
-/// configuration for a remote server points at (`config`).
-pub const HTTP_PATH: &str = "/mcp";
+pub use snob_engine::runtime::mcp_server::{HTTP_PATH, JOB_MAX_WAIT, MAX_WAIT, longest_call};
 
 /// What every MCP key starts with (`key::PREFIX`).
-pub const KEY_PREFIX: &str = "snob_mcp_";
+pub const KEY_PREFIX: &str = snob_engine::runtime::mcp_server::key::PREFIX;
 
 /// How long the children of a call may wait for the request budget
 /// (`--max-wait`): the server's own `--max-wait` for both when it was given
@@ -119,39 +110,6 @@ impl Waits {
     }
 }
 
-/// The longest one tool call may take when children wait at most `max_wait`
-/// for the budget, for a client that cuts calls short (`config`, Codex's
-/// `tool_timeout_sec`): the longest of these, then the grace a stopped child
-/// gets, and half a minute for the request itself.
-///
-/// - **A call that asks**: the person's answer ([`ANSWER_WITHIN`]), then the
-///   longer of the wait for the budget and a list's wait for its job (at most
-///   [`tools::MOST_WAIT_SECONDS`], once its supervisor has started).
-/// - **A profile**, run inline: the wait for the budget and the longest rest
-///   between sittings, which `--max-wait` never cuts (docs/instagram.md, "Pace").
-/// - **A post read as far as it goes**, also inline: those two, and a comment
-///   step before each page and thread but the first.
-///
-/// **A download is not counted**: it starts no file after
-/// [`tools::SAVE_WITHIN`], which is under what a call that asks is given for
-/// its answer alone.
-pub fn longest_call(max_wait: Duration) -> Duration {
-    let job = Duration::from_secs(tools::MOST_WAIT_SECONDS) + crate::jobs::SUPERVISOR_WITHIN;
-    let asked = ANSWER_WITHIN + max_wait.max(job);
-    let rest = Duration::from_millis(snob_engine::runtime::pace::SITTING_PAUSE_MS.1);
-    let profile = max_wait + rest;
-    let steps = u64::from(snob_engine::actions::posts::MOST_COMMENT_PAGES - 1)
-        + u64::try_from(snob_engine::actions::posts::MOST_THREADS).unwrap_or(u64::MAX);
-    let post = max_wait
-        + rest
-        + Duration::from_millis(
-            snob_engine::runtime::pace::COMMENT_STEP_MS
-                .1
-                .saturating_mul(steps),
-        );
-    asked.max(profile).max(post) + child::GRACE + Duration::from_secs(30)
-}
-
 /// The key the question is answered under, in `inputResponses`.
 const CONFIRM: &str = "confirm";
 
@@ -177,6 +135,9 @@ pub struct Settings {
     /// `SNOB_ACCOUNT`, as `tools::acting_name` reads it
     /// (`tools::Offer::pinned`).
     pub pinned: Option<String>,
+    /// Whether a client that draws MCP Apps is shown the card a yes is asked
+    /// with (`--no-ui` turns it off).
+    pub card: bool,
 }
 
 /// Serves until the client closes standard input.
@@ -190,11 +151,15 @@ pub struct Settings {
 /// output the client is a program the person started themselves, and refusing
 /// the chat would leave most clients, which show no form, unable to make any
 /// call that asks.
-pub async fn serve(launch: Launch, settings: Settings) -> anyhow::Result<ExitCode> {
+pub async fn serve(
+    config: snob_engine::EngineConfig,
+    launch: Launch,
+    settings: Settings,
+) -> anyhow::Result<ExitCode> {
     let in_chat = settings.in_chat.unwrap_or(ConfirmInChat::All);
     // Nothing stops this server but its client: the token is never
     // canceled, and each call is stopped by its own.
-    let server = Server::new(launch, &settings, in_chat, CancelToken::default())?;
+    let server = Server::new(config, launch, &settings, in_chat, CancelToken::default())?;
     let in_flight = Arc::clone(&server.in_flight);
     let env = Arc::clone(&server.env);
     let running = server.serve(rmcp::transport::stdio()).await?;
@@ -286,6 +251,7 @@ struct Server {
 
 impl Server {
     fn new(
+        config: snob_engine::EngineConfig,
         launch: Launch,
         settings: &Settings,
         in_chat: ConfirmInChat,
@@ -295,7 +261,7 @@ impl Server {
         let writes_a_day = settings
             .writes_a_day
             .unwrap_or(snob_engine::runtime::mcp_acts::WRITES_A_DAY);
-        let env = Arc::new(front::ServerEnv::from_launch(&launch, None)?.serving(
+        let env = Arc::new(front::ServerEnv::new(config).serving(
             waits.call,
             writes_a_day,
             closing.clone(),
@@ -315,15 +281,6 @@ impl Server {
             pages: Arc::new(pages::Held::default()),
             closing,
         })
-    }
-
-    #[cfg(feature = "http")]
-    pub(crate) fn with_secrets(
-        mut self,
-        secrets: &snob_engine::runtime::secrets::SecretStore,
-    ) -> Self {
-        self.env = Arc::new(self.env.with_secrets(secrets));
-        self
     }
 
     /// What this server offers beyond the reads (`tools::Offer`).

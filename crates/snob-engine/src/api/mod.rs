@@ -14,6 +14,7 @@ mod entries;
 pub mod history;
 pub mod jobs;
 pub mod lists;
+pub mod mcp;
 pub mod media;
 mod run;
 pub mod writes;

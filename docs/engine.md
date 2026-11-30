@@ -88,8 +88,9 @@ or a tab's listing), `content::Post` (a post printed with its comments),
 highlight holds), `media::Pfp`, `media::Fetch`, `writes::Follow` (follow and
 unfollow), `writes::Like` (like and unlike), `writes::Card` (the card a yes is
 asked with),
-`automations::{AutomationsList, AutomationStart}` and
-`jobs::{JobShow, JobList, JobCancel}`. **A new action is written as a use case; nothing
+`automations::{AutomationsList, AutomationStart}`,
+`jobs::{JobShow, JobList, JobCancel}` and `mcp::{Settings, ClientConfig, Key}` (the
+MCP server's settings, a client's configuration and the key, for a person alone). **A new action is written as a use case; nothing
 is added to the older path.**
 
 Left to move, in the order they depend on each other:
@@ -309,12 +310,13 @@ Inside `snob-cli` and `snob-engine`:
   only through `expose()` (keep it greppable), `==` in constant time. Never log
   or print a token. The headers that carry one (`Cookie`, `X-CSRFToken`,
   `X-FB-LSD`, a webhook's stored `Authorization`) are marked sensitive.
-- **The MCP key** (`snob-mcp`, `key.rs`): `snob_mcp_` and 43 base64url
-  characters, nothing else accepted. Keyring only, whatever `--no-keyring`
-  says; where there is none, `SNOB_MCP_KEY` in the server's environment, which
-  wins wherever it is set. Clients read theirs from `SNOB_MCP_TOKEN`. Printed
-  only to a terminal unless `--print`, otherwise named by a 12-digit
-  fingerprint. Neither variable reaches a child (`automation::jobs::NEVER_INHERITED`).
+- **The MCP key** (`runtime::mcp_server::key`; `snob mcp key` in `snob-mcp`'s
+  `key.rs`): `snob_mcp_` and 43 base64url characters, nothing else accepted.
+  Keyring only, whatever `--no-keyring` says; where there is none,
+  `SNOB_MCP_KEY` in the server's environment, which wins wherever it is set.
+  Clients read theirs from `SNOB_MCP_TOKEN`. Printed only to a terminal unless
+  `--print`, otherwise named by a 12-digit fingerprint; the app copies it for
+  the person (`api::mcp::Key`, the key beside its document, never in its JSON). Neither variable reaches a child (`automation::jobs::NEVER_INHERITED`).
 - The webhook's token and signing key live in the keyring, never in
   `watch.toml`, and stay `Secret` until the request is made
   (`automation::watch::webhook::Webhook`).

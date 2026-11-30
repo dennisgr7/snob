@@ -72,15 +72,40 @@ cuts; tests hold both bounds and pin the base text.
   `snob_purge`) carries `_meta["anthropic/requiresUserInteraction"]: true`: Claude
   Code asks the person before every call of it, whatever their allow rules.
 
+## The settings
+
+**The server's settings are the engine's** (`runtime::mcp_server`): what every `snob mcp`
+started on this computer takes, kept in `mcp.json` in the configuration directory,
+shown and changed by `snob mcp settings` and by the app's MCP settings through the use
+case `api::mcp::Settings`, each value checked as its flag checks it. No front keeps a
+copy, and no agent is offered them.
+
+- **A flag only adds** (`mcp_server::resolve`): `--allow-writes` turns the writes on
+  whatever is kept, `--confirm-in-chat` and `--max-writes-per-day` replace what is kept,
+  and `--no-ui` is the one flag that turns off what is kept (the card, "The yes"). A
+  server held to one account (`--account`, `SNOB_ACCOUNT`) takes no kept
+  `any_account`; only the flag is refused beside it. A kept downloads directory that
+  is gone offers no download, said in the log.
+- **A server reads them when it starts**, and keeps what it read until its client
+  starts it again.
+- `snob mcp --listen` given no address serves at the one kept (`--listen` of `snob mcp
+  settings`), with the kept `--public-url`.
+- **The command line hands the server the engine it would open** (`EngineConfig`: the
+  files, the secrets, the trust, the helper, where requests leave from), and the server
+  opens it at its first call with its own limits, notices and stop; nothing is read
+  again from its arguments.
+
 ## `snob mcp config <client>`
 
-`claude-code`, `claude-desktop`, `codex`, `cursor`, `vscode`, `agy` (`config.rs`),
-printed, never written. VS Code's is Copilot's own format (`mcpServers`, `type`,
-`"tools": ["*"]`, in a workspace's `.mcp.json` or `~/.copilot/mcp-config.json`),
-not `.vscode/mcp.json`. Codex's carries `default_tools_approval_mode = "writes"`
-and `tool_timeout_sec`. `agy`, the Antigravity CLI, is for a server it starts
-only: `--remote` is refused, since it documents no variable in a header and the
-key is never written into a file.
+`claude-code`, `claude-desktop`, `codex`, `cursor`, `vscode`, `agy`
+(`runtime::mcp_server::clients`, the use case `api::mcp::ClientConfig`, which the app's
+MCP settings copy from too), printed, never written. VS Code's is Copilot's own format
+(`mcpServers`, `type`, `"tools": ["*"]`, in a workspace's `.mcp.json` or
+`~/.copilot/mcp-config.json`), not `.vscode/mcp.json`. Codex's carries
+`default_tools_approval_mode = "writes"` and `tool_timeout_sec`. `agy`, the Antigravity
+CLI, is for a server it starts only: `--remote` is refused, since it documents no
+variable in a header and the key is never written into a file. A snippet with no flag
+starts a server that takes the settings kept here.
 
 ---
 
@@ -332,7 +357,7 @@ runs nothing, takes no permit and is not counted.
 
 ### Upgrades
 
-`snob mcp config` prints a path that outlives an upgrade (`config::stable_exe`).
+`snob mcp config` prints a path that outlives an upgrade (`exe::to_print`).
 **A server whose binary changed refuses every call (`upgraded`)**; the client
 restarts it. Codex's snippet carries `tool_timeout_sec` from
-`snob_mcp::longest_call`.
+`mcp_server::longest_call`.

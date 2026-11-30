@@ -14,6 +14,7 @@ pub mod history;
 pub mod jobs;
 pub mod likers;
 pub mod lists;
+pub mod mcp;
 pub mod media;
 pub mod posts;
 pub mod profile;
@@ -119,6 +120,7 @@ pub fn samples() -> Vec<Sample> {
         jobs::samples(),
         likers::samples(),
         lists::samples(),
+        mcp::samples(),
         media::samples(),
         posts::samples(),
         profile::samples(),

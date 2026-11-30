@@ -48,7 +48,6 @@ use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use snob_core::secret::Secret;
 use snob_core::watch::sign;
 use snob_engine::runtime::CancelToken;
-use snob_engine::runtime::secrets::SecretStore;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{AbortHandle, JoinSet};
@@ -125,78 +124,7 @@ pub struct Listen {
     pub data_dir: std::path::PathBuf,
 }
 
-/// `--listen`'s value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListenAt {
-    /// A port on this machine's loopback ([`loopback`]).
-    Address(SocketAddr),
-    /// `socket`, on Unix: a socket in the data directory that only this
-    /// user can reach, and nobody else can take (`http/socket.rs`).
-    Socket,
-}
-
-/// `--listen`'s value: `socket` where there are Unix sockets, and
-/// otherwise a loopback address ([`loopback`]).
-pub fn listen_at(text: &str) -> Result<ListenAt, String> {
-    if text == "socket" {
-        return if cfg!(unix) {
-            Ok(ListenAt::Socket)
-        } else {
-            Err(
-                "a socket is for Linux and macOS; on Windows, give a loopback address with a \
-                 port, such as 127.0.0.1:8750"
-                    .to_owned(),
-            )
-        };
-    }
-    loopback(text).map(ListenAt::Address).map_err(|refused| {
-        if cfg!(unix) {
-            format!("{refused}; or \"socket\", for a socket only you can reach")
-        } else {
-            refused
-        }
-    })
-}
-
-/// `--listen`'s value: an address on this machine's loopback, `localhost`
-/// standing for `127.0.0.1`. **Anything else is refused**, whatever it
-/// would have reached: a wildcard, a LAN address, a public one.
-pub fn loopback(text: &str) -> Result<SocketAddr, String> {
-    let refused = || {
-        format!(
-            "\"{text}\" is not a loopback address with a port, such as 127.0.0.1:8750 or \
-             [::1]:8750; snob mcp listens on this machine only, and is reached from elsewhere \
-             through a tunnel of your own (ssh -L, cloudflared, a VPN)"
-        )
-    };
-    let address = match text.strip_prefix("localhost:") {
-        Some(port) => SocketAddr::new(
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-            port.parse().map_err(|_| refused())?,
-        ),
-        None => text.parse::<SocketAddr>().map_err(|_| refused())?,
-    };
-    if address.ip().is_loopback() {
-        Ok(address)
-    } else {
-        Err(refused())
-    }
-}
-
-/// `--public-url`'s value: the `https` address a tunnel serves this at.
-pub fn public_url(text: &str) -> Result<Url, String> {
-    let url = Url::parse(text).map_err(|e| format!("\"{text}\" is not an address: {e}"))?;
-    if url.scheme() != "https" {
-        return Err(format!(
-            "\"{text}\" is not https: the key travels in every request, and only a tunnel that \
-             ends TLS keeps it from everything on the way"
-        ));
-    }
-    if url.host_str().is_none_or(str::is_empty) {
-        return Err(format!("\"{text}\" names no host"));
-    }
-    Ok(url)
-}
+pub use snob_engine::runtime::mcp_server::{ListenAt, listen_at, loopback, public_url};
 
 /// The `Host` values and browser origins taken: loopback's names, the
 /// address the server is bound to (any of 127/8 may be, and a client told
@@ -230,12 +158,12 @@ fn allowed(bound: IpAddr, public: Option<&Url>) -> (Vec<String>, Vec<String>) {
 /// system, or standard input closing under `--stop-when-stdin-closes`), then
 /// gives the calls still running their grace and exits 130.
 pub async fn serve(
+    engine: snob_engine::EngineConfig,
     launch: child::Launch,
     settings: Settings,
     listen: Listen,
-    store: &SecretStore,
 ) -> Result<ExitCode> {
-    let Some((key, source)) = key::load(store)? else {
+    let Some((key, source)) = key::load(&engine.secrets)? else {
         return Err(ExitError::new(
             ExitCode::Error,
             "snob mcp --listen needs a key for its clients to present, and there is none",
@@ -250,7 +178,7 @@ pub async fn serve(
     // confirm a write whatever this says, which [`writes_warning`] tells.
     let in_chat = settings.in_chat.unwrap_or(ConfirmInChat::Lists);
     let closing = snob_engine::platform::system::interrupt::install();
-    let server = Server::new(launch, &settings, in_chat, closing.clone())?.with_secrets(store);
+    let server = Server::new(engine, launch, &settings, in_chat, closing.clone())?;
     let in_flight = Arc::clone(&server.in_flight);
     let env = Arc::clone(&server.env);
 
@@ -1446,11 +1374,22 @@ mod tests {
             in_chat: None,
             writes_a_day: None,
             max_wait: None,
+            card: false,
         };
         // No tool is called, so the binary is never started.
         let launch = child::Launch::new(std::path::PathBuf::from("snob"), Vec::new());
         let closing = CancelToken::default();
-        let server = Server::new(launch, &settings, ConfirmInChat::Lists, closing.clone()).unwrap();
+        let server = Server::new(
+            crate::front::sandboxed(
+                &std::env::temp_dir().join("snob-mcp-never-opened"),
+                "snob".into(),
+            ),
+            launch,
+            &settings,
+            ConfirmInChat::Lists,
+            closing.clone(),
+        )
+        .unwrap();
         let front = Arc::new(Front::new(
             server,
             Gate::new(&key).unwrap(),
@@ -1539,11 +1478,22 @@ mod tests {
             in_chat: None,
             writes_a_day: None,
             max_wait: None,
+            card: false,
         };
         // No tool is called, so the binary is never started.
         let launch = child::Launch::new(std::path::PathBuf::from("snob"), Vec::new());
         let closing = CancelToken::default();
-        let server = Server::new(launch, &settings, ConfirmInChat::Lists, closing.clone()).unwrap();
+        let server = Server::new(
+            crate::front::sandboxed(
+                &std::env::temp_dir().join("snob-mcp-never-opened"),
+                "snob".into(),
+            ),
+            launch,
+            &settings,
+            ConfirmInChat::Lists,
+            closing.clone(),
+        )
+        .unwrap();
         let front = Arc::new(Front::new(
             server,
             Gate::new(&key).unwrap(),
@@ -1819,11 +1769,22 @@ mod tests {
             in_chat: None,
             writes_a_day: None,
             max_wait: None,
+            card: false,
         };
         // No tool is called, so the binary is never started.
         let launch = child::Launch::new(std::path::PathBuf::from("snob"), Vec::new());
         let closing = CancelToken::default();
-        let server = Server::new(launch, &settings, ConfirmInChat::Lists, closing.clone()).unwrap();
+        let server = Server::new(
+            crate::front::sandboxed(
+                &std::env::temp_dir().join("snob-mcp-never-opened"),
+                "snob".into(),
+            ),
+            launch,
+            &settings,
+            ConfirmInChat::Lists,
+            closing.clone(),
+        )
+        .unwrap();
         let public = public_url("https://snob.example.com/mcp").unwrap();
         let front = Arc::new(Front::new(
             server,
@@ -1961,10 +1922,21 @@ mod tests {
             in_chat: None,
             writes_a_day: None,
             max_wait: None,
+            card: false,
         };
         let launch = child::Launch::new(std::path::PathBuf::from("snob"), Vec::new());
         let closing = CancelToken::default();
-        let server = Server::new(launch, &settings, ConfirmInChat::Lists, closing.clone()).unwrap();
+        let server = Server::new(
+            crate::front::sandboxed(
+                &std::env::temp_dir().join("snob-mcp-never-opened"),
+                "snob".into(),
+            ),
+            launch,
+            &settings,
+            ConfirmInChat::Lists,
+            closing.clone(),
+        )
+        .unwrap();
         let front = Arc::new(Front::new(
             server,
             Gate::new(&key).unwrap(),

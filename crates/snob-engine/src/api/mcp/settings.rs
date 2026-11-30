@@ -1,0 +1,53 @@
+//! `mcp_settings`: the MCP server's settings as kept here, shown or changed.
+//! **A change is checked whole before anything is kept**, as each flag checks
+//! its value, and a server already running keeps what it started with.
+
+use serde::Serialize;
+use snob_core::doc::mcp::McpSettings;
+
+use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::runtime::exit::{ExitCode, ExitError};
+use crate::runtime::mcp_server::{self, Change};
+
+pub struct Settings;
+
+/// What is asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Request {
+    Show,
+    Change(Change),
+}
+
+impl UseCase for Settings {
+    const SPEC: Spec = Spec {
+        name: "mcp_settings",
+        sends: Sends::Nothing,
+        held: WhenHeld::Answer,
+        fronts: Fronts {
+            cli: Offer::Yes,
+            mcp: Offer::No(super::NOT_AN_AGENTS),
+            app: Offer::No(super::NOT_IN_THE_APP_YET),
+        },
+    };
+    type Request = Request;
+    type Out = McpSettings;
+
+    fn run(cx: Cx, request: Request) -> Run<McpSettings> {
+        let engine = cx.engine().clone();
+        Box::pin(async move {
+            let paths = engine.paths();
+            let mut kept = mcp_server::stored(paths)?;
+            if let Request::Change(change) = &request {
+                kept = mcp_server::changed(&kept, change)
+                    .map_err(|why| anyhow::Error::from(ExitError::new(ExitCode::Error, why)))?;
+                mcp_server::keep(paths, &kept)?;
+            }
+            Ok(mcp_server::document(&kept, engine.secrets()))
+        })
+    }
+}
+
+pub(crate) fn entry() -> Option<Entry> {
+    Some(Entry::of::<Settings>())
+}

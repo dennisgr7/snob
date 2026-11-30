@@ -195,7 +195,10 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
         },
         // The protocol is on standard output; its failures are JSON-RPC.
         #[cfg(feature = "mcp")]
-        Command::Mcp(_) => false,
+        Command::Mcp(args) => matches!(
+            &args.command,
+            Some(snob_cli::cli::McpCommand::Settings(settings)) if settings.json
+        ),
     };
     if json { Wording::Json } else { Wording::Prose }
 }
@@ -321,78 +324,27 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         snob_cli::progress::progress_json();
     }
     // Before the layout, the owner and the session: the server spends nothing
-    // and stores nothing itself.
+    // and stores nothing itself. A client's configuration and the settings
+    // are the engine's, answered below once it is open.
     #[cfg(feature = "mcp")]
-    if let Command::Mcp(args) = &cli.command {
-        // The server opens its own engine, at its first call, under the
-        // trust its globals name (`--strict-roots`, `--tls-extra-root`).
+    if let Command::Mcp(args) = &cli.command
+        && !matches!(
+            args.command,
+            Some(snob_cli::cli::McpCommand::Config(_) | snob_cli::cli::McpCommand::Settings(_))
+        )
+    {
+        let store = SecretStore::new(paths.clone(), no_keyring);
+        let store = match &keyring_namespace {
+            Some(service) => store.with_service(service),
+            None => store,
+        };
         return match &args.command {
-            Some(snob_cli::cli::McpCommand::Config(config)) => snob_mcp::config::run(
-                config,
-                mcp_globals(&cli, cli.max_wait)?,
-                cli.max_wait.unwrap_or(snob_mcp::MAX_WAIT),
-            ),
             // The key is the machine's, in the keyring whatever
             // `--no-keyring` says (`snob_mcp::key`); a sandbox's under
             // its own name, like everything else it keeps there.
             #[cfg(feature = "mcp-http")]
-            Some(snob_cli::cli::McpCommand::Key(key)) => {
-                let store = SecretStore::new(paths.clone(), no_keyring);
-                let store = match &keyring_namespace {
-                    Some(service) => store.with_service(service),
-                    None => store,
-                };
-                snob_mcp::key::run(key, &store)
-            }
-            None => {
-                // `--max-wait` is the server's to hand each child, which
-                // waits as long as what it runs allows (`mcp::Waits`).
-                let launch = snob_mcp::child::Launch::new(
-                    snob_engine::platform::system::exe::program()?,
-                    mcp_globals(&cli, None)?,
-                );
-                // The account the server is held to, by a flag or by the
-                // environment its children inherit; a server for any account
-                // is held to none, so the two are refused together.
-                let env = std::env::var("SNOB_ACCOUNT").ok();
-                let pinned =
-                    snob_engine::runtime::account::given(cli.account.as_deref(), env.as_deref());
-                if args.any_account && pinned.is_some() {
-                    return Err(snob_engine::runtime::exit::ExitError::new(
-                        ExitCode::Error,
-                        "--any-account lets a call say which account it acts as, and \
-                         SNOB_ACCOUNT holds this server to one",
-                    )
-                    .with_hint("unset SNOB_ACCOUNT for this server, or leave --any-account out")
-                    .into());
-                }
-                let settings = snob_mcp::Settings {
-                    writes: args.allow_writes,
-                    any_account: args.any_account,
-                    pinned: pinned.and_then(snob_mcp::tools::acting_name),
-                    downloads: args.downloads_dir.clone(),
-                    in_chat: args.confirm_in_chat,
-                    writes_a_day: args.max_writes_per_day,
-                    max_wait: cli.max_wait,
-                };
-                // Over HTTP the one thing the server reads is the key its
-                // clients present, from where `snob mcp key` keeps it.
-                #[cfg(feature = "mcp-http")]
-                if let Some(at) = args.listen {
-                    let store = SecretStore::new(paths.clone(), no_keyring);
-                    let store = match &keyring_namespace {
-                        Some(service) => store.with_service(service),
-                        None => store,
-                    };
-                    let listen = snob_mcp::http::Listen {
-                        at,
-                        public: args.public_url.clone(),
-                        data_dir: paths.data_dir().to_path_buf(),
-                    };
-                    return boxed(|| snob_mcp::http::serve(launch, settings, listen, &store)).await;
-                }
-                boxed(|| snob_mcp::serve(launch, settings)).await
-            }
+            Some(snob_cli::cli::McpCommand::Key(key)) => snob_mcp::key::run(key, &store),
+            _ => boxed(|| serve_mcp(&cli, args, paths, store, trust)).await,
         };
     }
     if let Command::BrowserOwner = cli.command {
@@ -413,6 +365,12 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     // The jobs send nothing themselves and use no browser: a walk a job runs
     // is a process of its own, which comes through here again.
     let jobs = matches!(cli.command, Command::Job(_) | Command::Jobs(_));
+    // A client's configuration and the server's settings send nothing and
+    // read no account.
+    #[cfg(feature = "mcp")]
+    let mcp_settings = matches!(cli.command, Command::Mcp(_));
+    #[cfg(not(feature = "mcp"))]
+    let mcp_settings = false;
     // Its own lines carry the command line's flags; the owner of the browsers
     // is given where its files are.
     let helper = Helper::this_binary(Vec::new(), detached_globals(&cli)?)?;
@@ -425,17 +383,18 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             secrets: store,
             trust,
             helper: Some(helper),
-            transport: if jobs {
+            transport: if jobs || mcp_settings {
                 Transport::Nothing
             } else {
                 Transport::from_env()
             },
             // `purge` removes the old layout with the rest, an import reads
             // its own file, and a fetch reads no account's files.
-            layout: if matches!(
-                cli.command,
-                Command::Purge(_) | Command::Import(_) | Command::Fetch(_)
-            ) {
+            layout: if mcp_settings
+                || matches!(
+                    cli.command,
+                    Command::Purge(_) | Command::Import(_) | Command::Fetch(_)
+                ) {
                 Layout::LeaveAsIs
             } else {
                 Layout::Settle
@@ -718,9 +677,12 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
         | Command::Jobs(_)
         | Command::Update(_)
         | Command::Updater(_) => Ok(ExitCode::Ok),
-        // Answered in `run`.
+        // The server and its key are answered in `run`.
         #[cfg(feature = "mcp")]
-        Command::Mcp(_) => Ok(ExitCode::Ok),
+        Command::Mcp(ref args) => {
+            let globals = mcp_globals(&cli, cli.max_wait)?;
+            snob_cli::commands::mcp::run(args, globals, cli.max_wait).await
+        }
     }
 }
 
@@ -739,6 +701,109 @@ fn detached_globals(cli: &Cli) -> anyhow::Result<Vec<std::ffi::OsString>> {
         args.push("--verbose".into());
     }
     Ok(args)
+}
+
+/// `snob mcp`: serves on standard input and output, or with `--listen` over
+/// HTTP, on the engine this command line would open (`EngineConfig`), with
+/// the settings kept here and the flags given added to them
+/// (`mcp_server::resolve`).
+#[cfg(feature = "mcp")]
+async fn serve_mcp(
+    cli: &Cli,
+    args: &snob_cli::cli::McpArgs,
+    paths: AppPaths,
+    store: SecretStore,
+    trust: snob_engine::runtime::tls::Trust,
+) -> anyhow::Result<ExitCode> {
+    use snob_engine::runtime::mcp_server;
+    // The account the server is held to, by a flag or by the environment its
+    // children inherit; a server for any account is held to none, so the two
+    // are refused together.
+    let env = std::env::var("SNOB_ACCOUNT").ok();
+    let pinned = snob_engine::runtime::account::given(cli.account.as_deref(), env.as_deref());
+    if args.any_account && pinned.is_some() {
+        return Err(snob_engine::runtime::exit::ExitError::new(
+            ExitCode::Error,
+            "--any-account lets a call say which account it acts as, and \
+             SNOB_ACCOUNT holds this server to one",
+        )
+        .with_hint("unset SNOB_ACCOUNT for this server, or leave --any-account out")
+        .into());
+    }
+    let kept = mcp_server::stored(&paths)?;
+    let resolved = mcp_server::resolve(
+        &kept,
+        &mcp_server::Given {
+            allow_writes: args.allow_writes,
+            confirm_in_chat: args.confirm_in_chat.map(Into::into),
+            max_writes_per_day: args.max_writes_per_day,
+            any_account: args.any_account,
+            downloads_dir: args.downloads_dir.clone(),
+            no_ui: args.no_ui,
+        },
+        pinned.is_some(),
+    );
+    let settings = snob_mcp::Settings {
+        writes: resolved.allow_writes,
+        any_account: resolved.any_account,
+        pinned: pinned.and_then(snob_mcp::tools::acting_name),
+        downloads: resolved.downloads_dir,
+        in_chat: resolved.confirm_in_chat.map(Into::into),
+        writes_a_day: resolved.max_writes_per_day,
+        max_wait: cli.max_wait,
+        card: resolved.card,
+    };
+    // `--max-wait` is the server's to hand each child, which waits as long as
+    // what it runs allows (`mcp::Waits`).
+    let program = snob_engine::platform::system::exe::program()?;
+    let launch = snob_mcp::child::Launch::new(program.clone(), mcp_globals(cli, None)?);
+    // What this command line would open the engine with: the server sets
+    // its limits, its notices and its stop when it opens it, at its first
+    // call.
+    let config = EngineConfig {
+        trust,
+        helper: Some(Helper {
+            program,
+            globals: snob_cli::jobs::start::settings(cli)?,
+            owner_globals: detached_globals(cli)?,
+        }),
+        transport: Transport::from_env(),
+        ..EngineConfig::new(paths.clone(), store)
+    };
+    #[cfg(feature = "mcp-http")]
+    if let Some(given) = args.listen {
+        let at = match given {
+            Some(at) => at,
+            None => match kept.listen.as_deref() {
+                Some(kept) => snob_mcp::http::listen_at(kept).map_err(anyhow::Error::msg)?,
+                None => {
+                    return Err(snob_engine::runtime::exit::ExitError::new(
+                        ExitCode::Error,
+                        "--listen was given no address, and none is kept",
+                    )
+                    .with_hint(
+                        "give one, such as --listen 127.0.0.1:8750, or keep one with \
+                         \"snob mcp settings --listen <ADDRESS>\"",
+                    )
+                    .into());
+                }
+            },
+        };
+        let public = match (&args.public_url, &kept.public_url) {
+            (Some(given), _) => Some(given.clone()),
+            (None, Some(kept)) if given.is_none() => {
+                Some(snob_mcp::http::public_url(kept).map_err(anyhow::Error::msg)?)
+            }
+            _ => None,
+        };
+        let listen = snob_mcp::http::Listen {
+            at,
+            public,
+            data_dir: paths.data_dir().to_path_buf(),
+        };
+        return snob_mcp::http::serve(config, launch, settings, listen).await;
+    }
+    snob_mcp::serve(config, launch, settings).await
 }
 
 /// What every command `snob mcp` runs for a tool call is started with, ahead of

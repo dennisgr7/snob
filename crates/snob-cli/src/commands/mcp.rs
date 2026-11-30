@@ -1,0 +1,100 @@
+//! `snob mcp config` and `snob mcp settings`: the engine's use cases
+//! (`api::mcp::ClientConfig`, `api::mcp::Settings`); this file prints what
+//! came back. `snob mcp` itself and its key are `snob_mcp`'s.
+
+use std::ffi::OsString;
+use std::time::Duration;
+
+use anyhow::Result;
+use snob_core::doc::mcp::{ChatYes, KeyHeld, McpSettings};
+use snob_engine::api;
+use snob_engine::runtime::exit::ExitCode;
+
+use crate::cli::{McpArgs, McpCommand};
+
+/// Answers `snob mcp config` and `snob mcp settings`; `globals` are this
+/// command line's global flags, which a client's server is started with.
+pub async fn run(
+    args: &McpArgs,
+    globals: Vec<OsString>,
+    max_wait: Option<Duration>,
+) -> Result<ExitCode> {
+    match &args.command {
+        Some(McpCommand::Config(config)) => {
+            let told = crate::case::run::<api::mcp::ClientConfig>(
+                snob_mcp::config::request(config, globals, max_wait),
+                None,
+            )
+            .await?;
+            snob_mcp::config::print(&told);
+        }
+        Some(McpCommand::Settings(settings)) => {
+            let change = settings.change();
+            let request = if change.is_empty() {
+                api::mcp::settings::Request::Show
+            } else {
+                api::mcp::settings::Request::Change(change)
+            };
+            let changed = matches!(request, api::mcp::settings::Request::Change(_));
+            let told = crate::case::run::<api::mcp::Settings>(request, None).await?;
+            if settings.json {
+                crate::case::print_json(&told)?;
+            } else {
+                crate::ui::say!("{}", describe(&told));
+            }
+            if changed {
+                crate::ui::info(
+                    "A server reads these when it starts: restart the client of one already \
+                     running for it to take them.",
+                );
+            }
+        }
+        // Answered before the engine opens.
+        _ => {}
+    }
+    Ok(ExitCode::Ok)
+}
+
+/// The settings, a line each.
+fn describe(told: &McpSettings) -> String {
+    let on = |yes: bool| if yes { "on" } else { "off" };
+    let chat = match told.confirm_in_chat {
+        None => "each transport's own (all on standard input and output, lists over HTTP)",
+        Some(ChatYes::None) => "none",
+        Some(ChatYes::Lists) => "lists",
+        Some(ChatYes::All) => "all",
+    };
+    let writes = match told.max_writes_per_day {
+        Some(writes) => format!("{writes} (at most {})", told.writes_a_day_most),
+        None => format!(
+            "{} (the default; at most {})",
+            told.writes_a_day, told.writes_a_day_most
+        ),
+    };
+    let key = match (told.key.held, &told.key.fingerprint) {
+        (KeyHeld::Keyring, Some(print)) => format!("in the system keyring, fingerprint {print}"),
+        (KeyHeld::Environment, Some(print)) => format!("in SNOB_MCP_KEY, fingerprint {print}"),
+        (KeyHeld::Unreadable, _) => "unreadable here (\"snob mcp key show\" says why)".into(),
+        _ => "none (\"snob mcp key new\" makes one)".into(),
+    };
+    let or_none = |value: &Option<String>| value.clone().unwrap_or_else(|| "none".into());
+    [
+        (
+            "Writes (follow, unfollow, like):",
+            on(told.allow_writes).to_string(),
+        ),
+        ("A yes in the chat confirms:", chat.to_string()),
+        ("Writes a day:", writes),
+        ("Any account:", on(told.any_account).to_string()),
+        ("Downloads into:", or_none(&told.downloads_dir)),
+        ("Card for clients with MCP Apps:", on(told.card).to_string()),
+        ("Listens at (--listen):", or_none(&told.listen)),
+        ("Public address:", or_none(&told.public_url)),
+        ("Clients reach it at:", or_none(&told.address)),
+        ("Key:", key),
+    ]
+    .iter()
+    .map(|(label, value)| format!("{label:<34}{value}"))
+    .collect::<Vec<_>>()
+    .join("\n")
+}

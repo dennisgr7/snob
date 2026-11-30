@@ -230,7 +230,9 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   (`snob_mcp__job__tests__a_running_job_serializes_to_the_contract_shape`), the MCP
   server's base instructions (`snob_mcp__tests__the_base_instructions_are_pinned`) and
   the card a yes is asked with (`snob_core__doc__confirm__tests__confirm_card` and
-  `snob_core__doc__confirm__tests__confirm_card_like`).
+  `snob_core__doc__confirm__tests__confirm_card_like`), and the MCP server's settings, a
+  client's configuration and the key (`snob_core__doc__mcp__tests__mcp_settings`,
+  `mcp_client_config`, `mcp_key`).
   Not pinned yet: `snapshots`,
   `changes`, `account list`, `watch status`, `watch automations` (its runs'
   `found`, `automations::said`), `highlights`, `update`, the

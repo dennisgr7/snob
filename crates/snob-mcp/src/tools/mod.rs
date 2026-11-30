@@ -52,7 +52,7 @@ pub const WAIT_SECONDS: u64 = 20;
 /// The longest a call may wait for a job: with the supervisor's start
 /// (`jobs::start::SUPERVISOR_WITHIN`) on top, a call still answers inside the
 /// minute some clients cut a call at, and the walk goes on as a job past it.
-pub const MOST_WAIT_SECONDS: u64 = 50;
+pub const MOST_WAIT_SECONDS: u64 = snob_engine::runtime::mcp_server::MOST_WAIT_SECONDS;
 
 /// How long `snob_job_cancel` waits for the walk to have stopped before it
 /// answers.

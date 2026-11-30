@@ -2,6 +2,8 @@
 //! command.
 
 use clap::{Args, Subcommand, ValueEnum};
+use snob_core::doc::mcp::ChatYes;
+use snob_engine::runtime::mcp_server::Change;
 
 /// `snob mcp`: serve, or print what a client needs to start it.
 #[derive(Args, Debug)]
@@ -33,14 +35,16 @@ pub struct McpArgs {
     /// Serve over HTTP on this address of this machine's loopback, such as
     /// 127.0.0.1:8750, or on Linux and macOS on "socket", a socket in snob's
     /// data directory only you can reach, for a tunnel of your own; clients
-    /// present the key "snob mcp key new" makes
+    /// present the key "snob mcp key new" makes. Given alone, the address
+    /// "snob mcp settings --listen" kept
     #[cfg(feature = "http")]
     #[arg(
         long,
         value_name = "ADDRESS",
+        num_args = 0..=1,
         value_parser = crate::http::listen_at
     )]
-    pub listen: Option<crate::http::ListenAt>,
+    pub listen: Option<Option<crate::http::ListenAt>>,
 
     /// With --listen, the https address the tunnel serves this at, so that
     /// requests addressed to it are taken
@@ -78,24 +82,19 @@ pub struct McpArgs {
     // (`Cli::refuse_a_named_account`).
     #[arg(long)]
     pub any_account: bool,
+
+    /// Show no card for a yes to a client that draws MCP Apps, whatever
+    /// "snob mcp settings" keeps; the question is asked as it would be
+    /// without one
+    #[arg(long)]
+    pub no_ui: bool,
 }
 
-/// `snob mcp --downloads-dir`: a directory that is there, as its absolute
-/// path, refused by clap (exit 2) otherwise. **It has to exist**: one made
-/// from a mistyped path would be files nobody finds, and making directories
-/// is not something a server started in the background should do. In UTF-8,
-/// since it becomes an argument of every download's command line
-/// (`tools::download`).
+/// `--downloads-dir`'s value, checked by the engine
+/// (`mcp_server::downloads_dir`): a directory that is there, as its absolute
+/// path, refused by clap (exit 2) otherwise.
 fn downloads_dir(value: &str) -> Result<String, String> {
-    let path = std::path::Path::new(value);
-    if !path.is_dir() {
-        return Err("that is not a directory that exists; make it first".into());
-    }
-    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
-    absolute
-        .to_str()
-        .map(str::to_string)
-        .ok_or_else(|| "its path is not valid UTF-8".to_string())
+    snob_engine::runtime::mcp_server::downloads_dir(value)
 }
 
 /// What `snob mcp` takes a yes in the chat for (`Server::consent`).
@@ -107,6 +106,26 @@ pub enum ConfirmInChat {
     Lists,
     /// The walks and the writes.
     All,
+}
+
+impl From<ConfirmInChat> for ChatYes {
+    fn from(what: ConfirmInChat) -> Self {
+        match what {
+            ConfirmInChat::None => Self::None,
+            ConfirmInChat::Lists => Self::Lists,
+            ConfirmInChat::All => Self::All,
+        }
+    }
+}
+
+impl From<ChatYes> for ConfirmInChat {
+    fn from(what: ChatYes) -> Self {
+        match what {
+            ChatYes::None => Self::None,
+            ChatYes::Lists => Self::Lists,
+            ChatYes::All => Self::All,
+        }
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -130,6 +149,17 @@ pub enum McpCommand {
                       settings, so for them only the address is printed."
     )]
     Config(McpConfigArgs),
+
+    /// Show or change the settings every "snob mcp" started on this computer
+    /// takes, which the app's settings show and change too
+    #[command(
+        after_help = "A server reads them when it starts, and keeps what it read until its \
+                      client starts it again. A flag on the server's own command line adds to \
+                      them: --allow-writes turns the writes on whatever is kept, and only \
+                      --no-ui turns off what is kept. \"none\" and \"default\" put a value \
+                      back to none kept."
+    )]
+    Settings(McpSettingsArgs),
 
     /// Keep the key a client presents to reach this server over the
     /// network, in the system keyring
@@ -234,6 +264,10 @@ pub struct McpConfigArgs {
     #[arg(long, conflicts_with = "remote")]
     pub any_account: bool,
 
+    /// Start it with --no-ui
+    #[arg(long, conflicts_with = "remote")]
+    pub no_ui: bool,
+
     /// Start it with --max-writes-per-day
     #[arg(
         long,
@@ -267,3 +301,123 @@ pub enum McpClient {
 /// How the server obtained a yes, as the child is told it
 /// (`--confirmed-via`).
 pub use snob_engine::runtime::mcp_acts::Via as ConfirmedVia;
+
+/// A value, or `none`/`default` for none kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrNone<T>(pub Option<T>);
+
+/// On or off.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    On,
+    Off,
+}
+
+impl Switch {
+    fn on(self) -> bool {
+        self == Self::On
+    }
+}
+
+/// `snob mcp settings --confirm-in-chat`'s value.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatChoice {
+    None,
+    Lists,
+    All,
+    /// Each transport's own: all on standard input and output, lists over
+    /// HTTP.
+    Default,
+}
+
+/// `snob mcp settings`: each flag given changes that setting.
+#[derive(Args, Debug)]
+pub struct McpSettingsArgs {
+    /// Offer follow, unfollow and a reel's like, each after a yes
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub allow_writes: Option<Switch>,
+
+    /// What a yes relayed from the chat may confirm
+    #[arg(long, value_enum, value_name = "WHAT")]
+    pub confirm_in_chat: Option<ChatChoice>,
+
+    /// The writes agents may make in any 24 hours, or "default"
+    #[arg(long, value_name = "N|default", value_parser = writes_or_default)]
+    pub max_writes_per_day: Option<OrNone<u32>>,
+
+    /// Let a call say which account signed in here it acts as
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub any_account: Option<Switch>,
+
+    /// Where an agent's downloads go, a directory that exists, or "none"
+    #[arg(long, value_name = "DIR|none", value_parser = dir_or_none)]
+    pub downloads_dir: Option<OrNone<String>>,
+
+    /// Show the card a yes is asked with to a client that draws MCP Apps
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub card: Option<Switch>,
+
+    /// Where "snob mcp --listen" serves when given no address, or "none"
+    #[arg(long, value_name = "ADDRESS|none", value_parser = listen_or_none)]
+    pub listen: Option<OrNone<String>>,
+
+    /// The https address a tunnel serves it at, or "none"
+    #[arg(long, value_name = "URL|none", value_parser = url_or_none)]
+    pub public_url: Option<OrNone<String>>,
+
+    /// Print the settings as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+impl McpSettingsArgs {
+    /// What the flags change.
+    pub fn change(&self) -> Change {
+        Change {
+            allow_writes: self.allow_writes.map(Switch::on),
+            confirm_in_chat: self.confirm_in_chat.map(|what| match what {
+                ChatChoice::None => Some(ChatYes::None),
+                ChatChoice::Lists => Some(ChatYes::Lists),
+                ChatChoice::All => Some(ChatYes::All),
+                ChatChoice::Default => None,
+            }),
+            max_writes_per_day: self.max_writes_per_day.clone().map(|set| set.0),
+            any_account: self.any_account.map(Switch::on),
+            downloads_dir: self.downloads_dir.clone().map(|set| set.0),
+            card: self.card.map(Switch::on),
+            listen: self.listen.clone().map(|set| set.0),
+            public_url: self.public_url.clone().map(|set| set.0),
+        }
+    }
+}
+
+fn writes_or_default(value: &str) -> Result<OrNone<u32>, String> {
+    if value == "default" {
+        return Ok(OrNone(None));
+    }
+    let writes: u32 = value
+        .parse()
+        .map_err(|_| "a number of writes, or \"default\"".to_string())?;
+    snob_engine::runtime::mcp_server::writes_a_day(writes).map(|writes| OrNone(Some(writes)))
+}
+
+fn dir_or_none(value: &str) -> Result<OrNone<String>, String> {
+    if value == "none" {
+        return Ok(OrNone(None));
+    }
+    downloads_dir(value).map(|dir| OrNone(Some(dir)))
+}
+
+fn listen_or_none(value: &str) -> Result<OrNone<String>, String> {
+    if value == "none" {
+        return Ok(OrNone(None));
+    }
+    snob_engine::runtime::mcp_server::listen_at(value).map(|at| OrNone(Some(at.to_string())))
+}
+
+fn url_or_none(value: &str) -> Result<OrNone<String>, String> {
+    if value == "none" {
+        return Ok(OrNone(None));
+    }
+    snob_engine::runtime::mcp_server::public_url(value).map(|url| OrNone(Some(url.to_string())))
+}

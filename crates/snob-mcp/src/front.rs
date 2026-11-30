@@ -15,12 +15,14 @@
 //! server a client only lists settles nothing and starts nothing, and it
 //! installs no signal handler of its own (`http.rs` keeps the one it has).
 
+#[cfg(test)]
 use std::ffi::OsString;
+#[cfg(test)]
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use rmcp::Peer;
 use rmcp::RoleServer;
 use rmcp::model::{ProgressNotificationParam, ProgressToken};
@@ -40,17 +42,16 @@ use snob_engine::{Engine, EngineConfig, Helper, Layout, Transport};
 use tokio::sync::{OnceCell, mpsc};
 
 use crate::HEARTBEAT;
-use crate::child::Launch;
 
-/// What the MCP server shares across inline calls: resolved filesystem paths,
-/// secret storage, global child arguments, and the engine, opened at the
-/// first call.
+/// What the MCP server shares across inline calls: what the command line
+/// opens the engine with (`EngineConfig`, taken whole, never read again from
+/// its arguments), and the engine, opened at the first call.
 pub struct ServerEnv {
-    pub exe: PathBuf,
-    pub globals: Vec<OsString>,
     pub paths: AppPaths,
     pub secrets: SecretStore,
-    pub isolated: bool,
+    trust: Trust,
+    helper: Option<Helper>,
+    transport: Transport,
     /// How long a call may wait for the request budget (`Waits::call`).
     max_wait: Duration,
     /// The day's cap on an agent's writes (`--max-writes-per-day`).
@@ -63,59 +64,27 @@ pub struct ServerEnv {
 impl std::fmt::Debug for ServerEnv {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ServerEnv")
-            .field("exe", &self.exe)
             .field("paths", &self.paths)
-            .field("isolated", &self.isolated)
+            .field("helper", &self.helper)
             .finish_non_exhaustive()
     }
 }
 
 impl ServerEnv {
-    /// Builds an environment from `launch`, discovering paths (or honoring an
-    /// isolated root flag in `launch.globals`) without starting any browser yet.
-    pub fn from_launch(launch: &Launch, secrets: Option<&SecretStore>) -> Result<Self> {
-        let isolated_root = isolated_root_in(&launch.globals);
-        let isolated = isolated_root.is_some();
-        let no_keyring = isolated || launch.globals.iter().any(|arg| arg == "--no-keyring");
-        let paths = match &isolated_root {
-            Some(root) => AppPaths::rooted_at(root),
-            None => AppPaths::discover()?,
-        };
-        let secrets = match secrets {
-            Some(store) => store.clone(),
-            None => {
-                let store = SecretStore::new(paths.clone(), no_keyring);
-                match &isolated_root {
-                    Some(root) => store.with_service(&isolated_service_for(root)),
-                    None => store,
-                }
-            }
-        };
-        Ok(Self {
-            exe: launch.exe.clone(),
-            globals: launch.globals.clone(),
-            paths,
-            secrets,
-            isolated,
+    /// The environment of an engine opened with `config`, at the first call:
+    /// its files, its secrets, its trust, its helper and where its requests
+    /// leave from are the host's; the server sets the rest
+    /// ([`Self::serving`]).
+    pub fn new(config: EngineConfig) -> Self {
+        Self {
+            paths: config.paths,
+            secrets: config.secrets,
+            trust: config.trust,
+            helper: config.helper,
+            transport: config.transport,
             max_wait: crate::MAX_WAIT,
             writes_a_day: snob_engine::runtime::mcp_acts::WRITES_A_DAY,
             stop: CancelToken::default(),
-            engine: OnceCell::new(),
-        })
-    }
-
-    /// Replaces the secret store (used by HTTP mode, which already built a
-    /// `SecretStore` from CLI wiring).
-    pub fn with_secrets(&self, secrets: &SecretStore) -> Self {
-        Self {
-            exe: self.exe.clone(),
-            globals: self.globals.clone(),
-            paths: self.paths.clone(),
-            secrets: secrets.clone(),
-            isolated: self.isolated,
-            max_wait: self.max_wait,
-            writes_a_day: self.writes_a_day,
-            stop: self.stop.clone(),
             engine: OnceCell::new(),
         }
     }
@@ -151,13 +120,9 @@ impl ServerEnv {
         Ok(EngineConfig {
             paths: self.paths.clone(),
             secrets: self.secrets.clone(),
-            trust: trust_in(&self.globals)?,
-            helper: Some(Helper {
-                program: self.exe.clone(),
-                globals: settings_from_globals(&self.globals),
-                owner_globals: owner_globals(&self.globals),
-            }),
-            transport: Transport::from_env(),
+            trust: self.trust.clone(),
+            helper: self.helper.clone(),
+            transport: self.transport,
             layout: Layout::Settle,
             attended: false,
             limits: OpenConfig {
@@ -772,87 +737,6 @@ fn step_past(last: f64) -> f64 {
     last.next_up()
 }
 
-fn isolated_root_in(globals: &[OsString]) -> Option<PathBuf> {
-    let mut iter = globals.iter();
-    while let Some(arg) = iter.next() {
-        let text = arg.to_string_lossy();
-        if text == "--sandbox-root" {
-            return iter.next().map(PathBuf::from);
-        }
-        if let Some(rest) = text.strip_prefix("--sandbox-root=") {
-            return Some(PathBuf::from(rest));
-        }
-    }
-    None
-}
-
-fn isolated_service_for(root: &Path) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in root.as_os_str().as_encoded_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("snob-ig-sandbox-{hash:016x}")
-}
-
-fn settings_from_globals(globals: &[OsString]) -> Vec<OsString> {
-    let mut out = Vec::new();
-    let mut iter = globals.iter();
-    while let Some(arg) = iter.next() {
-        let text = arg.to_string_lossy();
-        if text == "--account" || text == "--max-wait" {
-            let _ = iter.next();
-            continue;
-        }
-        if text.starts_with("--account=") || text.starts_with("--max-wait=") {
-            continue;
-        }
-        out.push(arg.clone());
-    }
-    out
-}
-
-/// What the browsers' owner is started with ahead of its command: the
-/// sandbox root and `--verbose`, as the server was given them.
-fn owner_globals(globals: &[OsString]) -> Vec<OsString> {
-    let mut args = Vec::new();
-    if let Some(root) = isolated_root_in(globals) {
-        args.push(OsString::from("--sandbox-root"));
-        args.push(OsString::from(root));
-    }
-    if globals.iter().any(|arg| arg == "--verbose" || arg == "-v") {
-        args.push(OsString::from("--verbose"));
-    }
-    args
-}
-
-/// The trust the command line chose for this run, from the flags it hands
-/// every child (`--strict-roots`, each `--tls-extra-root`), its files read
-/// again as a child reads them, and only under `--strict-roots`, as the
-/// command line reads them: **the engine refuses to open on another**.
-fn trust_in(globals: &[OsString]) -> Result<Trust> {
-    if !globals.iter().any(|arg| arg == "--strict-roots") {
-        return Ok(Trust::Platform);
-    }
-    let mut extra = Vec::new();
-    let mut iter = globals.iter();
-    while let Some(arg) = iter.next() {
-        let text = arg.to_string_lossy();
-        let root = if text == "--tls-extra-root" {
-            iter.next().map(PathBuf::from)
-        } else {
-            text.strip_prefix("--tls-extra-root=").map(PathBuf::from)
-        };
-        if let Some(root) = root {
-            extra.push(
-                std::fs::read(&root)
-                    .with_context(|| format!("could not read {}", root.display()))?,
-            );
-        }
-    }
-    Ok(Trust::Narrow { extra })
-}
-
 /// Where the engine's notices said outside any call go: the server's log,
 /// never its standard output, which is the protocol's.
 struct TracingNotices;
@@ -864,6 +748,31 @@ impl Notices for TracingNotices {
 
     fn warn(&self, line: &str) {
         tracing::warn!(target: "snob_mcp::front", "{line}");
+    }
+}
+
+/// An engine's configuration confined to `root`, as a test's sandbox is:
+/// every file under it, the secrets in a file on a keyring service of its
+/// own, and the children started from `exe` with `--sandbox-root`.
+#[cfg(test)]
+pub(crate) fn sandboxed(root: &Path, exe: PathBuf) -> EngineConfig {
+    let paths = AppPaths::rooted_at(root);
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in root.as_os_str().as_encoded_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let secrets =
+        SecretStore::new(paths.clone(), true).with_service(&format!("snob-ig-sandbox-{hash:016x}"));
+    let globals: Vec<OsString> = vec!["--sandbox-root".into(), root.into()];
+    EngineConfig {
+        helper: Some(Helper {
+            program: exe,
+            globals: globals.clone(),
+            owner_globals: globals,
+        }),
+        transport: Transport::from_env(),
+        ..EngineConfig::new(paths, secrets)
     }
 }
 
@@ -984,89 +893,6 @@ mod tests {
         assert_eq!(b.lines(), vec!["from-b"]);
         assert_eq!(a.warnings(), vec!["warn-a"]);
         assert!(b.warnings().is_empty());
-    }
-
-    #[test]
-    fn settings_from_globals_strips_account_and_max_wait() {
-        let globals = vec![
-            "--sandbox-root".into(),
-            "/tmp/sb".into(),
-            "--account".into(),
-            "alice".into(),
-            "--max-wait=15s".into(),
-            "--no-keyring".into(),
-            "--verbose".into(),
-        ];
-        let settings = settings_from_globals(&globals);
-        assert_eq!(
-            settings,
-            vec![
-                OsString::from("--sandbox-root"),
-                OsString::from("/tmp/sb"),
-                OsString::from("--no-keyring"),
-                OsString::from("--verbose"),
-            ]
-        );
-    }
-
-    #[test]
-    fn the_owner_is_started_with_the_sandbox_and_verbose_alone() {
-        let globals = vec![
-            "--sandbox-root".into(),
-            "/tmp/sb".into(),
-            "--account".into(),
-            "alice".into(),
-            "--no-keyring".into(),
-            "-v".into(),
-        ];
-        assert_eq!(
-            owner_globals(&globals),
-            vec![
-                OsString::from("--sandbox-root"),
-                OsString::from("/tmp/sb"),
-                OsString::from("--verbose"),
-            ]
-        );
-        assert!(owner_globals(&[]).is_empty());
-    }
-
-    #[test]
-    fn the_engine_trusts_what_the_command_line_was_told() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (one, two) = (tmp.path().join("one.pem"), tmp.path().join("two.pem"));
-        std::fs::write(&one, b"one").unwrap();
-        std::fs::write(&two, b"two").unwrap();
-        assert_eq!(trust_in(&["--no-keyring".into()]).unwrap(), Trust::Platform);
-        // Without --strict-roots the extra roots are not read, as the
-        // command line does not read them.
-        assert_eq!(
-            trust_in(&[
-                "--tls-extra-root".into(),
-                tmp.path().join("gone.pem").into()
-            ])
-            .unwrap(),
-            Trust::Platform
-        );
-        assert_eq!(
-            trust_in(&[
-                "--strict-roots".into(),
-                "--tls-extra-root".into(),
-                one.clone().into(),
-                format!("--tls-extra-root={}", two.display()).into(),
-            ])
-            .unwrap(),
-            Trust::Narrow {
-                extra: vec![b"one".to_vec(), b"two".to_vec()]
-            }
-        );
-        assert!(
-            trust_in(&[
-                "--strict-roots".into(),
-                "--tls-extra-root".into(),
-                tmp.path().join("gone.pem").into(),
-            ])
-            .is_err()
-        );
     }
 
     #[test]

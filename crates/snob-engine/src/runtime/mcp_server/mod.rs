@@ -1,0 +1,534 @@
+//! The MCP server's settings: what every `snob mcp` started on this computer
+//! takes ([`Stored`], kept in `mcp.json` in the configuration directory), the
+//! flags of its own command line added to them ([`resolve`]), the key its
+//! clients present over HTTP ([`key`]), the configuration a client is given
+//! ([`clients`]), and the times a call may take. **One home**: the command
+//! line, the server and the app read and change them here, and no front keeps
+//! a copy.
+//!
+//! **A flag only adds**: `--allow-writes` turns the writes on whatever is
+//! kept, and nothing on a command line turns off what is kept but `--no-ui`.
+//! **A server reads them when it starts**, and keeps what it read until its
+//! client starts it again.
+
+pub mod clients;
+pub mod key;
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result};
+use serde::{Deserialize, Serialize};
+use snob_core::doc::mcp::{ChatYes, KeyHeld, KeyState, McpSettings};
+use url::Url;
+
+use crate::runtime::mcp_acts::{MOST_WRITES_A_DAY, WRITES_A_DAY};
+use crate::runtime::paths::AppPaths;
+use crate::runtime::secrets::SecretStore;
+
+/// The one path `snob mcp --listen` serves, and the one a configuration for a
+/// remote server points at.
+pub const HTTP_PATH: &str = "/mcp";
+
+/// `--max-wait` for a tool call when the server was given none.
+pub const MAX_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// `--max-wait` for a list walked as a job when the server was given none.
+pub const JOB_MAX_WAIT: Duration = Duration::from_secs(60 * 60);
+
+/// How long the person has to answer a question asked with
+/// `elicitation/create` or on a card, and how long a ticket handed out with a
+/// question stays good for the answer.
+pub const ANSWER_WITHIN: Duration = Duration::from_secs(10 * 60);
+
+/// The longest a call waits for a job to end before handing back its id.
+pub const MOST_WAIT_SECONDS: u64 = 50;
+
+/// The file the settings are kept in, in the configuration directory.
+const FILE: &str = "mcp.json";
+
+/// The settings as kept: what a person chose, each absent one the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stored {
+    pub allow_writes: bool,
+    pub confirm_in_chat: Option<ChatYes>,
+    pub max_writes_per_day: Option<u32>,
+    pub any_account: bool,
+    pub downloads_dir: Option<String>,
+    /// `false` turns the card off; absent is on.
+    pub card: Option<bool>,
+    pub listen: Option<String>,
+    pub public_url: Option<String>,
+}
+
+/// What a person changes, each `None` left as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Change {
+    pub allow_writes: Option<bool>,
+    pub confirm_in_chat: Option<Option<ChatYes>>,
+    pub max_writes_per_day: Option<Option<u32>>,
+    pub any_account: Option<bool>,
+    pub downloads_dir: Option<Option<String>>,
+    pub card: Option<bool>,
+    pub listen: Option<Option<String>>,
+    pub public_url: Option<Option<String>>,
+}
+
+impl Change {
+    /// Whether it changes nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The settings kept here; the defaults when none are.
+pub fn stored(paths: &AppPaths) -> Result<Stored> {
+    let path = paths.config_dir().join(FILE);
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("{} does not read as snob's MCP settings", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Stored::default()),
+        Err(e) => Err(e).with_context(|| format!("could not read {}", path.display())),
+    }
+}
+
+/// `stored` with `change` made, each value checked as its flag checks it.
+pub fn changed(stored: &Stored, change: &Change) -> Result<Stored, String> {
+    let mut next = stored.clone();
+    if let Some(allow) = change.allow_writes {
+        next.allow_writes = allow;
+    }
+    if let Some(what) = change.confirm_in_chat {
+        next.confirm_in_chat = what;
+    }
+    if let Some(writes) = change.max_writes_per_day {
+        if let Some(writes) = writes {
+            writes_a_day(writes)?;
+        }
+        next.max_writes_per_day = writes;
+    }
+    if let Some(any) = change.any_account {
+        next.any_account = any;
+    }
+    if let Some(directory) = &change.downloads_dir {
+        next.downloads_dir = match directory {
+            Some(directory) => Some(downloads_dir(directory)?),
+            None => None,
+        };
+    }
+    if let Some(card) = change.card {
+        next.card = (!card).then_some(false);
+    }
+    if let Some(listen) = &change.listen {
+        next.listen = match listen {
+            Some(listen) => Some(listen_at(listen)?.to_string()),
+            None => None,
+        };
+    }
+    if let Some(url) = &change.public_url {
+        next.public_url = match url {
+            Some(url) => Some(public_url(url)?.to_string()),
+            None => None,
+        };
+    }
+    Ok(next)
+}
+
+/// Keeps `settings`, whole, readable by this user alone.
+pub fn keep(paths: &AppPaths, settings: &Stored) -> Result<()> {
+    let dir = paths.config_dir();
+    crate::store::fs_security::create_private_dir(dir)?;
+    let path = dir.join(FILE);
+    let text = serde_json::to_string_pretty(settings)?;
+    crate::store::fs_security::replace_private_alone(
+        &path,
+        &path.with_extension("json.new"),
+        text.as_bytes(),
+    )
+    .map_err(|(path, source)| anyhow::anyhow!("could not write {}: {source}", path.display()))
+}
+
+/// The flags of a server's own command line, which add to what is kept.
+pub type Given = clients::ServerFlags;
+
+/// What a server started now runs with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub allow_writes: bool,
+    pub confirm_in_chat: Option<ChatYes>,
+    pub max_writes_per_day: Option<u32>,
+    pub any_account: bool,
+    pub downloads_dir: Option<String>,
+    pub card: bool,
+}
+
+/// `given` added to `stored`. **A server held to one account** (`pinned`)
+/// takes no kept `any_account`: only the flag is refused beside it.
+/// **A kept directory that is gone is no directory**: the server offers no
+/// download rather than refusing to start, and says why in its log.
+pub fn resolve(stored: &Stored, given: &Given, pinned: bool) -> Resolved {
+    let kept_dir = stored
+        .downloads_dir
+        .as_deref()
+        .and_then(|dir| match downloads_dir(dir) {
+            Ok(dir) => Some(dir),
+            Err(why) => {
+                tracing::warn!(
+                    target: "snob_engine::mcp",
+                    "the downloads directory kept for the MCP server is not used: {why}"
+                );
+                None
+            }
+        });
+    Resolved {
+        allow_writes: given.allow_writes || stored.allow_writes,
+        confirm_in_chat: given.confirm_in_chat.or(stored.confirm_in_chat),
+        max_writes_per_day: given.max_writes_per_day.or(stored.max_writes_per_day),
+        any_account: given.any_account || (stored.any_account && !pinned),
+        downloads_dir: given.downloads_dir.clone().or(kept_dir),
+        card: !given.no_ui && stored.card != Some(false),
+    }
+}
+
+/// The settings document: what is kept, and the key's state in `secrets`.
+pub fn document(stored: &Stored, secrets: &SecretStore) -> McpSettings {
+    let key = match key::load(secrets) {
+        Ok(Some((key, source))) => KeyState {
+            held: source.held(),
+            fingerprint: Some(key.fingerprint()),
+        },
+        Ok(None) => KeyState {
+            held: KeyHeld::Nowhere,
+            fingerprint: None,
+        },
+        Err(_) => KeyState {
+            held: KeyHeld::Unreadable,
+            fingerprint: None,
+        },
+    };
+    McpSettings {
+        allow_writes: stored.allow_writes,
+        confirm_in_chat: stored.confirm_in_chat,
+        max_writes_per_day: stored.max_writes_per_day,
+        writes_a_day: stored.max_writes_per_day.unwrap_or(WRITES_A_DAY),
+        writes_a_day_most: MOST_WRITES_A_DAY,
+        any_account: stored.any_account,
+        downloads_dir: stored.downloads_dir.clone(),
+        card: stored.card != Some(false),
+        listen: stored.listen.clone(),
+        public_url: stored.public_url.clone(),
+        address: address(stored),
+        key,
+    }
+}
+
+/// The address a client reaches a server serving on `stored`'s address at:
+/// the tunnel's, else the loopback one.
+pub fn address(stored: &Stored) -> Option<String> {
+    if let Some(url) = &stored.public_url {
+        return Some(url.clone());
+    }
+    match listen_at(stored.listen.as_deref()?).ok()? {
+        ListenAt::Address(at) => Some(format!("http://{at}{HTTP_PATH}")),
+        ListenAt::Socket => None,
+    }
+}
+
+/// `--max-writes-per-day`'s value: 1 to [`MOST_WRITES_A_DAY`].
+pub fn writes_a_day(writes: u32) -> Result<u32, String> {
+    if (1..=MOST_WRITES_A_DAY).contains(&writes) {
+        Ok(writes)
+    } else {
+        Err(format!(
+            "the writes a day are 1 to {MOST_WRITES_A_DAY}, what the write budget allows in a \
+             day anyway"
+        ))
+    }
+}
+
+/// `--downloads-dir`'s value: a directory that is there, as its absolute
+/// path. **It has to exist**: one made from a mistyped path would be files
+/// nobody finds, and making directories is not something a server started
+/// in the background should do. In UTF-8, since it becomes an argument of
+/// every download's command line.
+pub fn downloads_dir(value: &str) -> Result<String, String> {
+    let path = std::path::Path::new(value);
+    if !path.is_dir() {
+        return Err("that is not a directory that exists; make it first".into());
+    }
+    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+    absolute
+        .to_str()
+        .map(str::to_string)
+        .ok_or_else(|| "its path is not valid UTF-8".to_string())
+}
+
+/// `--listen`'s value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListenAt {
+    /// A port on this machine's loopback ([`loopback`]).
+    Address(SocketAddr),
+    /// `socket`, on Unix: a socket in the data directory that only this
+    /// user can reach, and nobody else can take.
+    Socket,
+}
+
+impl std::fmt::Display for ListenAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Address(at) => write!(f, "{at}"),
+            Self::Socket => f.write_str("socket"),
+        }
+    }
+}
+
+/// `--listen`'s value: `socket` where there are Unix sockets, and
+/// otherwise a loopback address ([`loopback`]).
+pub fn listen_at(text: &str) -> Result<ListenAt, String> {
+    if text == "socket" {
+        return if cfg!(unix) {
+            Ok(ListenAt::Socket)
+        } else {
+            Err(
+                "a socket is for Linux and macOS; on Windows, give a loopback address with a \
+                 port, such as 127.0.0.1:8750"
+                    .to_owned(),
+            )
+        };
+    }
+    loopback(text).map(ListenAt::Address).map_err(|refused| {
+        if cfg!(unix) {
+            format!("{refused}; or \"socket\", for a socket only you can reach")
+        } else {
+            refused
+        }
+    })
+}
+
+/// `--listen`'s value: an address on this machine's loopback, `localhost`
+/// standing for `127.0.0.1`. **Anything else is refused**, whatever it
+/// would have reached: a wildcard, a LAN address, a public one.
+pub fn loopback(text: &str) -> Result<SocketAddr, String> {
+    let refused = || {
+        format!(
+            "\"{text}\" is not a loopback address with a port, such as 127.0.0.1:8750 or \
+             [::1]:8750; snob mcp listens on this machine only, and is reached from elsewhere \
+             through a tunnel of your own (ssh -L, cloudflared, a VPN)"
+        )
+    };
+    let address = match text.strip_prefix("localhost:") {
+        Some(port) => SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port.parse().map_err(|_| refused())?,
+        ),
+        None => text.parse::<SocketAddr>().map_err(|_| refused())?,
+    };
+    if address.ip().is_loopback() {
+        Ok(address)
+    } else {
+        Err(refused())
+    }
+}
+
+/// `--public-url`'s value: the `https` address a tunnel serves this at.
+pub fn public_url(text: &str) -> Result<Url, String> {
+    let url = Url::parse(text).map_err(|e| format!("\"{text}\" is not an address: {e}"))?;
+    if url.scheme() != "https" {
+        return Err(format!(
+            "\"{text}\" is not https: the key travels in every request, and only a tunnel that \
+             ends TLS keeps it from everything on the way"
+        ));
+    }
+    if url.host_str().is_none_or(str::is_empty) {
+        return Err(format!("\"{text}\" names no host"));
+    }
+    Ok(url)
+}
+
+/// The longest one tool call may take when children wait at most `max_wait`
+/// for the budget, for a client that cuts calls short (Codex's
+/// `tool_timeout_sec`): the longest of these, then the grace a stopped child
+/// gets, and half a minute for the request itself.
+///
+/// - **A call that asks**: the person's answer ([`ANSWER_WITHIN`]), then the
+///   longer of the wait for the budget and a list's wait for its job (at most
+///   [`MOST_WAIT_SECONDS`], once its supervisor has started).
+/// - **A profile**, run inline: the wait for the budget and the longest rest
+///   between sittings, which `--max-wait` never cuts (docs/instagram.md, "Pace").
+/// - **A post read as far as it goes**, also inline: those two, and a comment
+///   step before each page and thread but the first.
+///
+/// **A download is not counted**: it starts no file after two minutes, which
+/// is under what a call that asks is given for its answer alone.
+pub fn longest_call(max_wait: Duration) -> Duration {
+    let job = Duration::from_secs(MOST_WAIT_SECONDS) + crate::automation::jobs::SUPERVISOR_WITHIN;
+    let asked = ANSWER_WITHIN + max_wait.max(job);
+    let rest = Duration::from_millis(crate::runtime::pace::SITTING_PAUSE_MS.1);
+    let profile = max_wait + rest;
+    let steps = u64::from(crate::actions::posts::MOST_COMMENT_PAGES - 1)
+        + u64::try_from(crate::actions::posts::MOST_THREADS).unwrap_or(u64::MAX);
+    let post = max_wait
+        + rest
+        + Duration::from_millis(
+            crate::runtime::pace::COMMENT_STEP_MS
+                .1
+                .saturating_mul(steps),
+        );
+    asked.max(profile).max(post) + crate::automation::jobs::GRACE + Duration::from_secs(30)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_kept_is_every_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        assert_eq!(stored(&paths).unwrap(), Stored::default());
+        let resolved = resolve(&Stored::default(), &Given::default(), false);
+        assert_eq!(
+            resolved,
+            Resolved {
+                allow_writes: false,
+                confirm_in_chat: None,
+                max_writes_per_day: None,
+                any_account: false,
+                downloads_dir: None,
+                card: true,
+            }
+        );
+    }
+
+    #[test]
+    fn what_is_changed_is_kept_and_read_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        let next = changed(
+            &Stored::default(),
+            &Change {
+                allow_writes: Some(true),
+                max_writes_per_day: Some(Some(5)),
+                card: Some(false),
+                listen: Some(Some("localhost:8750".into())),
+                ..Change::default()
+            },
+        )
+        .unwrap();
+        keep(&paths, &next).unwrap();
+        let read = stored(&paths).unwrap();
+        assert_eq!(read, next);
+        assert_eq!(read.listen.as_deref(), Some("127.0.0.1:8750"));
+        assert_eq!(read.card, Some(false));
+        assert_eq!(address(&read).as_deref(), Some("http://127.0.0.1:8750/mcp"));
+        // On again is absent again, as nothing kept is.
+        let on = changed(
+            &read,
+            &Change {
+                card: Some(true),
+                ..Change::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(on.card, None);
+    }
+
+    /// A value is checked as its flag checks it, and nothing is kept of a
+    /// change refused.
+    #[test]
+    fn a_change_is_checked_as_its_flag_is() {
+        for refused in [
+            Change {
+                max_writes_per_day: Some(Some(0)),
+                ..Change::default()
+            },
+            Change {
+                max_writes_per_day: Some(Some(MOST_WRITES_A_DAY + 1)),
+                ..Change::default()
+            },
+            Change {
+                downloads_dir: Some(Some("/no/such/directory/here".into())),
+                ..Change::default()
+            },
+            Change {
+                listen: Some(Some("0.0.0.0:8750".into())),
+                ..Change::default()
+            },
+            Change {
+                public_url: Some(Some("http://snob.example.com/mcp".into())),
+                ..Change::default()
+            },
+        ] {
+            assert!(
+                changed(&Stored::default(), &refused).is_err(),
+                "{refused:?}"
+            );
+        }
+    }
+
+    /// A flag adds to what is kept and never takes away, but for `--no-ui`;
+    /// a server held to one account takes no kept `any_account`.
+    #[test]
+    fn a_flag_adds_to_what_is_kept() {
+        let kept = Stored {
+            allow_writes: true,
+            confirm_in_chat: Some(ChatYes::None),
+            max_writes_per_day: Some(3),
+            any_account: true,
+            ..Stored::default()
+        };
+        let bare = resolve(&kept, &Given::default(), false);
+        assert!(bare.allow_writes && bare.any_account && bare.card);
+        assert_eq!(bare.confirm_in_chat, Some(ChatYes::None));
+        assert_eq!(bare.max_writes_per_day, Some(3));
+        let given = Given {
+            confirm_in_chat: Some(ChatYes::All),
+            max_writes_per_day: Some(7),
+            no_ui: true,
+            ..Given::default()
+        };
+        let flagged = resolve(&kept, &given, true);
+        assert_eq!(flagged.confirm_in_chat, Some(ChatYes::All));
+        assert_eq!(flagged.max_writes_per_day, Some(7));
+        assert!(!flagged.card);
+        assert!(!flagged.any_account, "held to one account");
+        assert!(
+            resolve(
+                &Stored::default(),
+                &Given {
+                    any_account: true,
+                    ..Given::default()
+                },
+                true
+            )
+            .any_account
+        );
+    }
+
+    #[test]
+    fn a_kept_directory_that_is_gone_offers_no_download() {
+        let kept = Stored {
+            downloads_dir: Some("/no/such/directory/here".into()),
+            ..Stored::default()
+        };
+        assert_eq!(resolve(&kept, &Given::default(), false).downloads_dir, None);
+    }
+
+    #[test]
+    fn a_socket_has_no_address_but_its_tunnels() {
+        if !cfg!(unix) {
+            return;
+        }
+        let mut kept = Stored {
+            listen: Some("socket".into()),
+            ..Stored::default()
+        };
+        assert_eq!(address(&kept), None);
+        kept.public_url = Some("https://snob.example.com/mcp".into());
+        assert_eq!(
+            address(&kept).as_deref(),
+            Some("https://snob.example.com/mcp")
+        );
+    }
+}

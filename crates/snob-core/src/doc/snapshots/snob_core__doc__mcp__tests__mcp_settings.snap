@@ -1,0 +1,21 @@
+---
+source: crates/snob-core/src/doc/mcp.rs
+expression: "serde_json::to_string_pretty(&told).unwrap()"
+---
+{
+  "address": "https://snob.example.com/mcp",
+  "allow_writes": true,
+  "any_account": true,
+  "card": true,
+  "confirm_in_chat": "lists",
+  "downloads_dir": "/home/me/Downloads/snob",
+  "key": {
+    "fingerprint": "0a1b2c3d4e5f",
+    "held": "keyring"
+  },
+  "listen": "127.0.0.1:8750",
+  "max_writes_per_day": 5,
+  "public_url": "https://snob.example.com/mcp",
+  "writes_a_day": 5,
+  "writes_a_day_most": 99
+}
