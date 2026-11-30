@@ -459,6 +459,31 @@ pub fn any_capture(conn: &Connection, account_pk: Pk, kind: ListKind) -> Result<
     Ok(found.is_some())
 }
 
+/// Whether the newest whole capture of `account_pk`'s `kind` list holds
+/// `member`, with when that walk ended; `None` with no whole capture. **A
+/// seek for the capture and one for the member**, as
+/// `own_writes::followed` makes them.
+pub fn held_in_newest(
+    conn: &Connection,
+    account_pk: Pk,
+    kind: ListKind,
+    member: Pk,
+) -> Result<Option<(Epoch, bool)>, StoreError> {
+    let held = conn
+        .query_row(
+            "SELECT s.taken_at, EXISTS (
+               SELECT 1 FROM snapshot_members m
+               WHERE m.snapshot_id = s.id AND m.user_pk = ?3)
+             FROM usable_snapshots s
+             WHERE s.account_pk = ?1 AND s.kind = ?2
+             ORDER BY s.taken_at DESC, s.id DESC LIMIT 1",
+            params![pk_to_sql(account_pk), kind.as_str(), pk_to_sql(member)],
+            |row| Ok((Epoch::new(row.get(0)?), row.get(1)?)),
+        )
+        .optional()?;
+    Ok(held)
+}
+
 /// One usable snapshot by id; `None` for a walk that stopped short.
 pub fn find_usable(conn: &Connection, id: i64) -> Result<Option<Snapshot>, StoreError> {
     let snapshot = conn
@@ -830,6 +855,41 @@ mod tests {
 
     fn standing(u: &User) -> (Option<bool>, Option<bool>) {
         (u.you_follow, u.you_requested)
+    }
+
+    /// The newest whole capture says who it holds; one cut short says
+    /// nothing, and an account with none is unknown.
+    #[test]
+    fn a_member_is_sought_in_the_newest_whole_capture() {
+        let mut db = base();
+        let me = Pk::new(1);
+        assert_eq!(
+            held_in_newest(db.conn(), me, ListKind::Followers, Pk::new(10)).unwrap(),
+            None
+        );
+        let whole = begin(db.conn(), me, ListKind::Followers, None).unwrap().id;
+        save_page(&mut db, whole, &[user(10)], None).unwrap();
+        close(db.conn(), whole, StopReason::Completed).unwrap();
+        let (_, held) = held_in_newest(db.conn(), me, ListKind::Followers, Pk::new(10))
+            .unwrap()
+            .expect("a whole capture");
+        assert!(held);
+        let (_, held) = held_in_newest(db.conn(), me, ListKind::Followers, Pk::new(11))
+            .unwrap()
+            .unwrap();
+        assert!(!held);
+        assert_eq!(
+            held_in_newest(db.conn(), me, ListKind::Following, Pk::new(10)).unwrap(),
+            None,
+            "another list"
+        );
+        let cut = begin(db.conn(), me, ListKind::Followers, None).unwrap().id;
+        save_page(&mut db, cut, &[user(11)], Some("next")).unwrap();
+        close(db.conn(), cut, StopReason::RateLimit).unwrap();
+        let (_, held) = held_in_newest(db.conn(), me, ListKind::Followers, Pk::new(11))
+            .unwrap()
+            .unwrap();
+        assert!(!held, "a walk cut short is no capture");
     }
 
     #[test]

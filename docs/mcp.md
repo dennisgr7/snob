@@ -179,9 +179,14 @@ front" says why). The list depends on the server's flags alone.
   starting an automation's run go through the chat only under `all`.
 - **The yes comes from the client, not provably from the person**, so the gate
   on a write is the client's own prompt: keep the writes on "ask". **The
-  question is snob's words and the validated username or reel code only**
-  (`tools::Question`; a like's is `actions::writes::like::question`), never
-  text another person wrote, a reel's author or caption included.
+  question is snob's words, the validated username or reel code, and what is
+  stored here said as flags, a date and numbers** (`tools::Question`, built in the
+  engine by `actions::writes::follow::question_ahead` and `like::question` from
+  `actions::writes::facts`, read from files with nothing sent): what kind of account it
+  is, whether you follow it as stored and since when, what the write does, and the
+  writes agents have left today. Never text another person wrote, a name, a reel's
+  author or caption included. A person at the command line is asked in the same
+  words, from the profile read just before.
 - **A yes counts once, for the command it was given for** (`seal.rs`): an HMAC
   ticket over its kind, a nonce, a deadline (10 min) and the command with its
   account (`Plan::binding`); a nonce is spent once (4,096 kept, full refuses).

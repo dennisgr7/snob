@@ -6236,7 +6236,17 @@ async fn a_yes_given_in_the_chat_sends_one_unfollow() {
         .await;
     let told = &asking["structuredContent"];
     assert_eq!(told["status"], "confirmation_required", "{asking}");
-    assert_eq!(told["question"], "Unfollow @someone on Instagram?");
+    let question = told["question"].as_str().unwrap();
+    assert!(
+        question.starts_with("Unfollow @someone on Instagram? "),
+        "{question}"
+    );
+    assert!(question.contains("They are not notified."), "{question}");
+    assert!(
+        question
+            .ends_with("Agents' writes left on this account today, this one included: 10 of 10."),
+        "{question}"
+    );
     let token = told["confirmation"].as_str().unwrap().to_string();
     assert_eq!(writes_sent(&instagram).await, 0, "nothing was sent");
 

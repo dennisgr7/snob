@@ -3644,7 +3644,10 @@ async fn an_agents_likes_count_toward_max_writes_per_day() {
     assert_eq!(asked["status"], "confirmation_required", "{asking}");
     assert_eq!(
         asked["question"],
-        format!("Like the reel {code} on Instagram? Its author will be notified."),
+        format!(
+            "Like the reel {code} on Instagram? Its author will be notified. Agents' writes \
+             left on this account today, this one included: 1 of 1."
+        ),
         "{asking}"
     );
     assert!(world.likes().is_empty(), "nothing before the yes");

@@ -7,6 +7,7 @@
 
 pub mod accounts;
 pub mod automations;
+pub mod confirm;
 pub mod error;
 pub mod estimate;
 pub mod history;

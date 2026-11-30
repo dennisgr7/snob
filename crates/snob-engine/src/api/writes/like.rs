@@ -62,10 +62,13 @@ impl UseCase for Like {
         let viewer = before
             .viewer()
             .ok_or_else(crate::runtime::sentences::no_session)?;
-        super::follow::cleared(before, viewer, |gate| like::clear_ahead(gate, request.verb))?;
+        let budget = super::follow::cleared(before, viewer, |gate| {
+            let cleared = like::clear_ahead(gate, request.verb)?;
+            super::follow::facts_budget(gate, &cleared)
+        })?;
         Ok(Ahead::Ask {
             question: Question {
-                text: like::question(request.verb, &code),
+                text: like::question(request.verb, &code, budget),
                 warning: None,
                 about: About::Write,
             },

@@ -169,6 +169,13 @@ pub fn over_the_cap(
     }))
 }
 
+/// How many writes were recorded in the day before `now`, which the cap
+/// counts ([`over_the_cap`]).
+pub fn writes_in_the_day(conn: &Connection, now: EpochMs) -> Result<u32, StoreError> {
+    let writes = writes_since(conn, now.get() - DAY_MS)?;
+    Ok(u32::try_from(writes.len()).unwrap_or(u32::MAX))
+}
+
 /// The moments of the writes recorded after `after_ms`, oldest first.
 fn writes_since(conn: &Connection, after_ms: i64) -> Result<Vec<i64>, StoreError> {
     let mut statement = conn.prepare_cached(
@@ -264,6 +271,21 @@ mod tests {
             last_day(other.conn(), now).unwrap()[0].target_pk,
             Some(Pk::new(9001))
         );
+    }
+
+    /// What a question says is left is what the cap counts: writes of the
+    /// day, never walks, never older ones.
+    #[test]
+    fn the_writes_of_the_day_are_what_the_cap_counts() {
+        let mut store = Store::in_memory().unwrap();
+        let start = EpochMs::new(1_000 * DAY_MS);
+        assert_eq!(writes_in_the_day(store.conn(), start).unwrap(), 0);
+        for action in ["follow", "followers", "like"] {
+            record(&mut store, &act(action), Some(10), start).unwrap();
+        }
+        assert_eq!(writes_in_the_day(store.conn(), start).unwrap(), 2);
+        let next_day = EpochMs::new(start.get() + DAY_MS);
+        assert_eq!(writes_in_the_day(store.conn(), next_day).unwrap(), 0);
     }
 
     #[test]

@@ -8,7 +8,8 @@
 use serde::Serialize;
 use snob_core::doc::writes::Followed;
 
-use crate::actions::writes::follow::{self, Asker, Gate, Verb};
+use crate::actions::writes::facts;
+use crate::actions::writes::follow::{self, Asker, Cleared, Gate, Verb};
 use crate::api::{
     About, Act, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends,
     Spec, UseCase, Viewer, WhenHeld,
@@ -51,8 +52,11 @@ impl UseCase for Follow {
         let viewer = before
             .viewer()
             .ok_or_else(crate::runtime::sentences::no_session)?;
-        let cleared = cleared(before, viewer, |gate| {
-            follow::clear_ahead(gate, request.verb)
+        let (cleared, stored, budget) = cleared(before, viewer, |gate| {
+            let cleared = follow::clear_ahead(gate, request.verb)?;
+            let stored = facts::account(gate.paths, &cleared.store, viewer.pk, &request.target)?;
+            let budget = facts_budget(gate, &cleared)?;
+            Ok((cleared, stored, budget))
         })?;
         // Where somebody can be asked, the profile is read and they are
         // asked about it; where nobody can, the stored list spares the
@@ -65,7 +69,7 @@ impl UseCase for Follow {
         }
         Ok(Ahead::Ask {
             question: Question {
-                text: follow::question_ahead(request.verb, &request.target),
+                text: follow::question_ahead(request.verb, &request.target, Some(&stored), budget),
                 warning: None,
                 about: About::Write,
             },
@@ -133,6 +137,20 @@ pub(super) fn cleared<T>(
         max_wait: engine.limits().max_wait,
     };
     Ok(check(&gate)?)
+}
+
+/// The writes an agent has left today, which its question says; none for a
+/// person, whose writes no cap counts.
+pub(super) fn facts_budget(
+    gate: &Gate<'_>,
+    cleared: &Cleared,
+) -> anyhow::Result<Option<facts::Budget>> {
+    match gate.asker {
+        Asker::Person => Ok(None),
+        Asker::Agent { writes_a_day } => {
+            facts::budget(&cleared.store, writes_a_day, snob_core::clock::now_ms()).map(Some)
+        }
+    }
 }
 
 pub(crate) fn entry() -> Option<Entry> {

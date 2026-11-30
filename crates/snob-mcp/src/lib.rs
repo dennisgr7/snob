@@ -1644,8 +1644,8 @@ fn chat_binding(binding: &str, session: Option<&str>) -> String {
 /// The answer of a call to be asked in the chat: **not an error**, since
 /// nothing went wrong, and nothing was done.
 ///
-/// **Composed of our words, the question (`tools::Question`, our words and a
-/// validated username), the tool's name and the token**, nothing else: the
+/// **Composed of our words, the question (`tools::Question`: our words, a
+/// validated username and stored facts), the tool's name and the token**, nothing else: the
 /// agent is told to read the question out word for word.
 fn in_the_chat(
     tool: &str,

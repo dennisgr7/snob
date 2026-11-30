@@ -26,7 +26,8 @@ use snob_ig::shortcode::{MediaPk, Opens, Shortcode};
 
 use snob_core::doc::writes::{Liked, Reel};
 
-use crate::actions::writes::follow::{Gate, RememberedIds, viewer_ref, write_gate};
+use crate::actions::writes::facts;
+use crate::actions::writes::follow::{Cleared, Gate, RememberedIds, viewer_ref, write_gate};
 use crate::runtime::app::{App, Viewer};
 use crate::runtime::exit::{ExitCode, ExitError};
 use crate::runtime::mcp_acts::WaitKind;
@@ -149,7 +150,7 @@ pub async fn write(app: &mut App, verb: Verb, reel: ByLink, confirmed: bool) -> 
     if let Some(settled) = already_done(verb, reel.has_liked) {
         return Ok(done(settled, reel.has_liked));
     }
-    if !confirmed && !app.confirm(question(verb, &reel.code)).await? {
+    if !confirmed && !app.confirm(question(verb, &reel.code, None)).await? {
         return Ok(done(Outcome::Declined, reel.has_liked));
     }
     let ids = RememberedIds { db: app.db() };
@@ -166,13 +167,27 @@ pub async fn write(app: &mut App, verb: Verb, reel: ByLink, confirmed: bool) -> 
     Ok(done(outcome(verb, liked), Some(liked)))
 }
 
-/// The question a like is asked with: snob's words and the reel's code
-/// alone, never its author's name or its caption.
-pub fn question(verb: Verb, code: &str) -> String {
-    match verb {
-        Verb::Like => format!("Like the reel {code} on Instagram? Its author will be notified."),
-        Verb::Unlike => format!("Take back your like of the reel {code} on Instagram?"),
-    }
+/// The question a like is asked with: snob's words, the reel's code and, for
+/// an agent, the writes it has left today (`facts::budget_said`), **never
+/// its author's name or its caption**.
+pub fn question(verb: Verb, code: &str, budget: Option<facts::Budget>) -> String {
+    let (first, effect) = match verb {
+        Verb::Like => (
+            format!("Like the reel {code} on Instagram?"),
+            Some(facts::LIKE_EFFECT),
+        ),
+        Verb::Unlike => (
+            format!("Take back your like of the reel {code} on Instagram?"),
+            None,
+        ),
+    };
+    facts::question(
+        first,
+        effect
+            .map(str::to_string)
+            .into_iter()
+            .chain(budget.map(facts::budget_said)),
+    )
 }
 
 /// The document of a like that ran, as the account `viewer` made it.
@@ -194,13 +209,12 @@ pub fn liked(verb: Verb, done: &Done, viewer: &Viewer) -> Liked {
 /// (`follow::Gate::clear`): **a like has no path without snob's browser**,
 /// and waits for no write bucket, so an agent's is bounded by the wait for
 /// a request.
-pub(crate) fn clear_ahead(gate: &Gate<'_>, verb: Verb) -> Result<()> {
+pub(crate) fn clear_ahead(gate: &Gate<'_>, verb: Verb) -> Result<Cleared> {
     gate.clear(
         verb.present(),
         Some(&|| no_browser(verb)),
         WaitKind::Request,
-    )?;
-    Ok(())
+    )
 }
 
 /// The refusal of a like without a browser: it goes from the reels tab
@@ -587,16 +601,26 @@ mod tests {
         assert!(heart.press(true).is_some(), "a later press goes");
     }
 
-    /// The question is snob's words and the code alone.
+    /// The question is snob's words, the code and, for an agent, the writes
+    /// it has left.
     #[test]
     fn the_question_names_the_reel_by_its_code_alone() {
         assert_eq!(
-            question(Verb::Like, "DAbCdEfGhIj"),
+            question(Verb::Like, "DAbCdEfGhIj", None),
             "Like the reel DAbCdEfGhIj on Instagram? Its author will be notified."
         );
         assert_eq!(
-            question(Verb::Unlike, "DAbCdEfGhIj"),
+            question(Verb::Unlike, "DAbCdEfGhIj", None),
             "Take back your like of the reel DAbCdEfGhIj on Instagram?"
+        );
+        assert_eq!(
+            question(
+                Verb::Like,
+                "DAbCdEfGhIj",
+                Some(facts::Budget { left: 3, of: 10 })
+            ),
+            "Like the reel DAbCdEfGhIj on Instagram? Its author will be notified. Agents' \
+             writes left on this account today, this one included: 3 of 10."
         );
     }
 

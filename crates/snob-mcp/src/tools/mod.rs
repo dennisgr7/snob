@@ -316,8 +316,9 @@ pub enum Spends {
 /// What a call has to ask before it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
-    /// What the person is asked, **composed of our words and the validated
-    /// username or reel code only**.
+    /// What the person is asked, **composed of our words, the validated
+    /// username or reel code, and stored facts said as flags, a date and
+    /// numbers** (`actions::writes::facts`), never another person's words.
     pub text: String,
     /// What a yes to it lets happen, which decides whether it may be given
     /// in the chat (`--confirm-in-chat`).

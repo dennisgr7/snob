@@ -11,12 +11,14 @@
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
+use snob_core::doc::confirm::CardAccount;
 use snob_core::doc::writes::{Followed, Target, ViewerRef};
 use snob_core::model::printable;
 use snob_core::session::Session;
 use snob_ig::graphql::DocIds;
 use snob_ig::model::{FriendshipStatus, WebProfileInfo};
 
+use crate::actions::writes::facts;
 use crate::runtime::app::{App, Viewer};
 use crate::runtime::exit::{ExitCode, ExitError};
 use crate::runtime::mcp_acts::{self, AheadOptions, WaitKind};
@@ -95,14 +97,18 @@ pub async fn write(
         });
     }
 
-    let name = printable(&profile.username);
-    let question = match verb {
-        Verb::Follow if profile.is_private == Some(true) => {
-            format!("Send @{name} a follow request?")
-        }
-        Verb::Follow => format!("Follow @{name}?"),
-        Verb::Unfollow => format!("Unfollow @{name}?"),
+    // Asked with what the profile just read says, in the words an agent's
+    // question has from what is stored.
+    let read = CardAccount {
+        pk: Some(profile.id),
+        username: printable(&profile.username),
+        name: None,
+        is_verified: profile.is_verified,
+        is_private: profile.is_private,
+        you_follow: None,
+        follows_you: None,
     };
+    let question = question_ahead(verb, &read.username, Some(&read), None);
     if !confirmed && !app.confirm(question).await? {
         return Ok(Done {
             profile,
@@ -225,17 +231,37 @@ pub(crate) fn clear_ahead(gate: &Gate<'_>, verb: Verb) -> Result<Cleared> {
     gate.clear(verb.present(), None, WaitKind::Write)
 }
 
-/// The question a write is asked with before its profile is read: snob's
-/// words and the validated username alone.
-pub fn question_ahead(verb: Verb, target: &str) -> String {
+/// The question a write is asked with: snob's words, the validated
+/// username, and what `stored` and `budget` say in snob's words
+/// (`facts::stored_said`, `facts::budget_said`), **never a name or anything
+/// else another person wrote**. The same for a person, asked once the
+/// profile is read, and an agent, asked before anything is.
+pub fn question_ahead(
+    verb: Verb,
+    target: &str,
+    stored: Option<&CardAccount>,
+    budget: Option<facts::Budget>,
+) -> String {
     let target = crate::actions::lists::target::clean(target);
-    match verb {
-        Verb::Follow => format!(
-            "Follow @{target} on Instagram? They will be notified (for a private account, a \
-             follow request is sent)."
+    let (first, effect) = match verb {
+        Verb::Follow => (
+            format!("Follow @{target} on Instagram?"),
+            facts::follow_effect(stored.and_then(|stored| stored.is_private)),
         ),
-        Verb::Unfollow => format!("Unfollow @{target} on Instagram?"),
-    }
+        Verb::Unfollow => (
+            format!("Unfollow @{target} on Instagram?"),
+            facts::UNFOLLOW_EFFECT,
+        ),
+    };
+    facts::question(
+        first,
+        stored
+            .map(facts::stored_said)
+            .unwrap_or_default()
+            .into_iter()
+            .chain([effect.to_string()])
+            .chain(budget.map(facts::budget_said)),
+    )
 }
 
 /// The document of a write that ran, as the account `viewer` made it.
