@@ -23,10 +23,13 @@ not overridden).
   holding one form and a `requestState` ticket (`seal.rs`), redeemed once by the
   call that brings it back (`lib.rs`, `in_a_form`); the server sends no request of
   its own. A walk is a task of the extension `io.modelcontextprotocol/tasks`
-  (`tasks.rs`), only for a client that declared it and a call that names no
-  `as_account`: `tasks/get`, `tasks/update` (nothing to answer) and `tasks/cancel`,
-  its id the job's, its `ttlMs` the time the walk took and a day, which is how long
-  a finished walk's result is kept (`jobs::KEEP_RESULT`).
+  (`tasks.rs`), only for a client that declared it, a call that names `as_account`
+  included: `tasks/get`, `tasks/update` (nothing to answer) and `tasks/cancel`, its
+  id the job's, its `ttlMs` the time the walk took and a day, which is how long a
+  finished walk's result is kept (`jobs::KEEP_RESULT`). **An id names no account**:
+  with `--any-account` the engine finds the account whose jobs hold it among those
+  signed in here (`api::jobs::owner`), else it is the server's account's; one that
+  is nobody's there is -32602, unknown.
 - **On both**: a progress value is always above the one before (`front::Rising`),
   the engine's and the heartbeat's, sent every 15 s while a call runs; no logging,
   sampling or roots; `prompts/list`, `resources/list` and `completion/complete`
@@ -236,7 +239,7 @@ runs nothing, takes no permit and is not counted.
   Claude Code clamps it) and `wait_seconds_max` (`job::standing`, pinned by a snapshot),
   and a sentence telling the agent to leave it and come back. One job per
   account. A client that declared MCP Tasks gets a task with the job's id
-  (`tasks.rs`), unless the call names `as_account`. People start the same job
+  (`tasks.rs`), whatever account the call names. People start the same job
   with `--background`. **`scan` is one too** (`jobs::argv::check` takes it, with
   both lists as its claim), though a person has no `--background` for it.
 - **A finished job's list is held by the server that handed back a page of it**

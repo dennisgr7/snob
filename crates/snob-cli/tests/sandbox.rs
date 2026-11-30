@@ -10935,6 +10935,68 @@ async fn a_task_of_another_account_is_unknown() {
     assert_eq!(got["result"]["status"], "working", "{got}");
 }
 
+/// On a server that may act as any account, a walk named for one of them is
+/// a task too, and its id is found among the accounts signed in here by
+/// every task method; an id that is nobody's is unknown.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn a_walk_named_for_an_account_is_a_task_found_among_the_servers_accounts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = two_accounts(tmp.path()).await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/v1/friendships/\d+/followers/$"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(120)))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    let jobs = Jobs {
+        root: tmp.path(),
+        instagram: &instagram,
+    };
+    let mut client = McpClient::taking_tasks(tmp.path(), &instagram, &["--any-account"]).await;
+
+    // "me" is not the active account: the call names it.
+    let started = client
+        .call(
+            "snob_list",
+            serde_json::json!({ "list": "followers", "as_account": "me" }),
+        )
+        .await;
+    let id = started["result"]["taskId"]
+        .as_str()
+        .or_else(|| started["taskId"].as_str())
+        .unwrap_or_else(|| panic!("a task: {started}"))
+        .to_string();
+    let got = client
+        .ask("tasks/get", serde_json::json!({ "taskId": id }))
+        .await;
+    assert_eq!(got["result"]["status"], "working", "{got}");
+    let updated = client
+        .ask(
+            "tasks/update",
+            serde_json::json!({ "taskId": id, "inputResponses": {} }),
+        )
+        .await;
+    assert!(updated["error"].is_null(), "{updated}");
+
+    let none_such = format!("j{}", "0".repeat(26));
+    for method in ["tasks/get", "tasks/cancel"] {
+        let answer = client
+            .ask(method, serde_json::json!({ "taskId": none_such }))
+            .await;
+        assert_eq!(answer["error"]["code"], -32602, "{method}: {answer}");
+    }
+
+    let canceled = client
+        .ask("tasks/cancel", serde_json::json!({ "taskId": id }))
+        .await;
+    assert!(canceled["error"].is_null(), "{canceled}");
+    assert!(
+        jobs.dirs()[0].join("stop").exists(),
+        "the cancel found the job of the account it was started as"
+    );
+}
+
 /// A key in snob's form, as `snob mcp key new` makes one. A fixed one, since
 /// these tests hand it over through `SNOB_MCP_KEY` and never make one: that
 /// would write the system keyring.

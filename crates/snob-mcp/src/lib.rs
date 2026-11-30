@@ -847,7 +847,7 @@ impl ServerHandler for Server {
     ) -> Result<GetTaskResult, McpError> {
         let doc = self.task(&request.task_id, false, &context).await?;
         // Held as `snob_job` for that id would hold it: a task is read as
-        // the account the server acts as, and so are the pages asked of it.
+        // the account whose job it is, and so are the pages asked of it.
         let held_as = tools::job_held_as(&request.task_id);
         Ok(GetTaskResult::new(tasks::detailed(&doc, |walk| {
             self.handed_back(&doc, walk, 0, "snob_job", Some(&held_as))
@@ -895,10 +895,12 @@ impl Server {
         bound: Option<snob_core::Pk>,
         context: &RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let as_task = plan.acting_as.is_none()
-            && context
-                .client_capabilities()
-                .is_some_and(|capabilities| capabilities.supports_tasks());
+        // **A call that names its account gets a task too**: the task's id is
+        // the job's, which `tasks/get` finds among the accounts this server
+        // may act as ([`Server::task`]).
+        let as_task = context
+            .client_capabilities()
+            .is_some_and(|capabilities| capabilities.supports_tasks());
         if let (true, Run::Job { wait }) = (as_task, &mut plan.run) {
             *wait = (*wait).min(tasks::WAIT_SECONDS);
         }
@@ -1036,17 +1038,37 @@ impl Server {
             .take(prepared.plan.spends)
             .map_err(|busy| McpError::internal_error(busy.why(), None))?;
         let _running = self.in_flight.enter();
+        // **A task names no account**: on a server that may act as any, the
+        // engine finds the one whose jobs hold it (`api::jobs::owner`), and
+        // one that is nobody's here is unknown; on any other, it is the
+        // server's account's or unknown.
+        let acting = if self.any_account {
+            let engine = self
+                .env
+                .engine()
+                .await
+                .map_err(|_| McpError::internal_error("snob could not be opened", None))?;
+            match snob_engine::api::jobs::owner(engine, id) {
+                Ok(Some(pk)) => Some(pk.to_string()),
+                Ok(None) => return Err(unknown()),
+                // Not its own words: they may name a file on this computer.
+                Err(_) => {
+                    return Err(McpError::internal_error(
+                        "the task could not be read: the accounts signed in here could not be \
+                         read",
+                        None,
+                    ));
+                }
+            }
+        } else {
+            self.pinned.as_deref().map(str::to_string)
+        };
         let fut = async {
             if stop {
-                tools::cases::jobs::cancel::job(
-                    &self.env,
-                    self.pinned.as_deref(),
-                    id,
-                    Duration::ZERO,
-                )
-                .await
+                tools::cases::jobs::cancel::job(&self.env, acting.as_deref(), id, Duration::ZERO)
+                    .await
             } else {
-                tools::cases::jobs::show::job(&self.env, self.pinned.as_deref(), id, Duration::ZERO)
+                tools::cases::jobs::show::job(&self.env, acting.as_deref(), id, Duration::ZERO)
                     .await
             }
         };

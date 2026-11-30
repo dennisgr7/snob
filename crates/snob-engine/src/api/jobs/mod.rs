@@ -17,14 +17,34 @@ use snob_core::doc::jobs::{Job, Shown};
 use crate::api::{Cx, Failure, Offer};
 use crate::automation::jobs::show as record;
 use crate::automation::jobs::{Seen, line, sweep_if_free};
+use crate::engine::Engine;
 use crate::platform::system::interrupt;
+use crate::runtime::account::Registry;
 use crate::store::paths::AccountPaths;
+use crate::store::paths::JobId;
+use snob_core::Pk;
 use snob_ig::pace::CancelToken;
 
 /// Why the app offers none of them: its scans are its jobs, and it reads
 /// them as the scans they are (`jobs::scan`).
 const NOT_IN_THE_APP: Offer =
     Offer::No("the app shows a scan's job as the scan it runs (`jobs::scan`), never as a job");
+
+/// The account signed in here whose jobs hold `id`, from files alone: how a
+/// front that may act as any of them (`snob mcp --any-account`) reads a
+/// task's id, which names no account. `None` when no account here holds it,
+/// or `id` cannot be a job's.
+pub fn owner(engine: &Engine, id: &str) -> Result<Option<Pk>, Failure> {
+    let Some(id) = JobId::parse(id) else {
+        return Ok(None);
+    };
+    let registry = Registry::load(engine.paths()).map_err(anyhow::Error::from)?;
+    Ok(registry
+        .accounts
+        .iter()
+        .map(|account| account.pk)
+        .find(|pk| engine.paths().account(*pk).job_dir(&id).is_dir()))
+}
 
 /// The files of the account the call acts as: what each of these reads.
 fn account(cx: &Cx) -> Result<AccountPaths, Failure> {
@@ -127,6 +147,46 @@ mod tests {
             stop_asked: false,
             status: Status::Succeeded,
         }
+    }
+
+    /// A job's id is found among the accounts signed in here, under the one
+    /// whose jobs hold it, and under nobody's when none does.
+    #[tokio::test]
+    async fn a_jobs_owner_is_the_account_whose_jobs_hold_it() {
+        use crate::engine::{EngineConfig, Transport};
+        use crate::store::paths::AppPaths;
+        use crate::store::registry::Registry as Kept;
+        use crate::store::secrets::SecretStore;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        paths.ensure_dirs().unwrap();
+        let (me, other) = (Pk::new(42), Pk::new(43));
+        Kept::update(&paths, |registry| {
+            registry.upsert(me, "me", Epoch::new(1));
+            registry.upsert(other, "other", Epoch::new(1));
+            registry.active = Some(me);
+        })
+        .unwrap();
+        let id = "j01M661CR224ZNFPRANE9AWWZDM";
+        std::fs::create_dir_all(paths.account(other).job_dir(&JobId::parse(id).unwrap())).unwrap();
+        let secrets = SecretStore::new(paths.clone(), true)
+            .with_service(&format!("snob-ig-test-job-owner-{}", std::process::id()));
+        let engine = Engine::open(EngineConfig {
+            transport: Transport::Nothing,
+            ..EngineConfig::new(paths, secrets)
+        })
+        .await
+        .unwrap()
+        .engine;
+
+        assert_eq!(
+            owner(&engine, id).unwrap(),
+            Some(other),
+            "not the active one"
+        );
+        assert_eq!(owner(&engine, "j00000000000000000000000000").unwrap(), None);
+        assert_eq!(owner(&engine, "../other").unwrap(), None, "no job's id");
     }
 
     /// **Every key of a job's record is a key of its document**, and reads
