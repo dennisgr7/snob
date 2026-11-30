@@ -15,7 +15,6 @@
 //!   never jobs**.
 
 pub mod accounts;
-pub mod automations;
 pub mod case;
 pub mod cases;
 pub mod content;
@@ -30,9 +29,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{Map, Value, json};
-use snob_engine::runtime::mcp_acts::Confirmation;
 
-use crate::answer::{self, Answer};
+use crate::answer::Answer;
 use crate::args::ConfirmedVia;
 use crate::exit::ExitCode;
 use crate::front::{McpFront, ServerEnv};
@@ -310,24 +308,6 @@ pub struct Confirmed<'a> {
     pub writes_a_day: u32,
 }
 
-/// Owned [`Confirmed`] moved onto an inline blocking engine task.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OwnedConfirmed {
-    pub via: ConfirmedVia,
-    pub client: Option<String>,
-    pub writes_a_day: u32,
-}
-
-impl OwnedConfirmed {
-    pub fn as_borrowed(&self) -> Confirmed<'_> {
-        Confirmed {
-            via: self.via,
-            client: self.client.as_deref(),
-            writes_a_day: self.writes_a_day,
-        }
-    }
-}
-
 /// What a command may send to Instagram.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spends {
@@ -402,8 +382,6 @@ impl From<String> for Unplannable {
 /// Domain-typed action parsed for an MCP tool call.
 #[derive(Debug, Clone)]
 pub enum ToolAction {
-    Accounts(accounts::AccountCall),
-    Automations(automations::AutomationCall),
     Jobs(jobs::JobCall),
     Content(content::ContentCall),
     /// A tool that runs as a use case, on the server's one path for them
@@ -424,7 +402,7 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
     let core = accounts::core_specs();
     // snob_status
     specs.push(core[0].clone());
-    specs.extend(automations::specs());
+    specs.extend(cases::automations::specs());
     specs.push(lists::list_spec());
     // snob_whoami
     specs.push(core[1].clone());
@@ -537,12 +515,6 @@ fn parse_action(
     if let Some(found) = cases::parse(name, args, offer)? {
         return Ok(found);
     }
-    if let Some((call, plan)) = accounts::parse(name, args, offer)? {
-        return Ok((ToolAction::Accounts(call), plan));
-    }
-    if let Some((call, plan)) = automations::parse(name, args, offer)? {
-        return Ok((ToolAction::Automations(call), plan));
-    }
     if let Some((call, plan)) = jobs::parse(name, args, offer)? {
         return Ok((ToolAction::Jobs(call), plan));
     }
@@ -552,69 +524,25 @@ fn parse_action(
     Err(Unplannable::NoSuchTool(name.to_string()))
 }
 
-/// Checks in-process before asking the person whether a call would be refused
-/// or change nothing.
-pub fn refused_ahead(
-    prepared: &PreparedCall,
-    env: &ServerEnv,
-    acting_account: Option<&str>,
-) -> Option<Answer> {
-    let outcome = match &prepared.action {
-        ToolAction::Content(call) => content::refused_ahead(call, env, acting_account),
-        ToolAction::Accounts(call) => accounts::refused_ahead(call, env, acting_account),
-        _ => return None,
-    };
-    match outcome {
-        Ok(answer) => answer,
-        Err(error) => Some(answer::from_error(&error, &[], None)),
-    }
-}
-
 /// Executes an inline [`ToolAction`] directly against `snob-engine`.
 pub async fn execute_inline(
     action: ToolAction,
     env: &ServerEnv,
     acting_account: Option<&str>,
-    offer: Offer<'_>,
-    confirmed: Option<&Confirmed<'_>>,
     front: &McpFront,
     max_wait: Duration,
 ) -> Result<Answer> {
     match action {
-        ToolAction::Accounts(call) => {
-            accounts::execute(call, env, acting_account, offer.pinned, front).await
-        }
-        ToolAction::Automations(call) => automations::execute(call, env, acting_account).await,
-        ToolAction::Jobs(jobs::JobCall::List { all }) => jobs::list_jobs(env, acting_account, all),
         ToolAction::Jobs(jobs::JobCall::Show { .. } | jobs::JobCall::Cancel { .. }) => Err(
             anyhow::anyhow!("job show and cancel are handled directly by the server"),
         ),
         ToolAction::Content(call) => {
-            content::execute(
-                call,
-                env,
-                front.clone(),
-                acting_account,
-                confirmed,
-                max_wait,
-            )
-            .await
+            content::execute(call, env, front.clone(), acting_account, max_wait).await
         }
         ToolAction::Case(_) => Err(anyhow::anyhow!(
             "a use case runs on the server's own path for them"
         )),
     }
-}
-
-/// How the yes a call ran on was given, as `mcp_acts` records it: **nothing
-/// when there was none**, never a yes nobody gave.
-pub(crate) fn confirmed_record<'a>(
-    confirmed: Option<&'a Confirmed<'a>>,
-) -> Option<Confirmation<'a>> {
-    confirmed.map(|c| Confirmation {
-        via: c.via,
-        client: c.client,
-    })
 }
 
 pub(crate) fn confirmation() -> Value {

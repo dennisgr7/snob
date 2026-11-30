@@ -1,39 +1,21 @@
 //! `snob __job …` and `snob jobs …`, as the account this run acts as and on
-//! that account's jobs alone, and what `purge` and `logout` say of the jobs
-//! they stop. What is past its keeping is swept by the use cases that read
-//! the jobs (`api::jobs`); a start sweeps under its lock, and a supervisor
-//! touches only its own job.
+//! that account's jobs alone. What is past its keeping is swept by the use
+//! cases that read the jobs (`api::jobs`); a start sweeps under its lock, and
+//! a supervisor touches only its own job.
 
 use std::time::Duration;
 
 use anyhow::Result;
 use snob_core::doc::Document;
 use snob_engine::api::{self, Call, Failure, UseCase};
-use snob_engine::automation::jobs::{self, Stopping, supervise};
+use snob_engine::automation::jobs::supervise;
 use snob_engine::runtime::account::{self, Registry};
 use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::{self, AccountPaths};
+use snob_engine::runtime::paths;
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::sentences;
 
 use super::{argv, start};
-
-/// [`snob_engine::automation::jobs::stop_every_job`], saying how many were stopped when there were
-/// any, and warning when one did not stop in time.
-pub async fn stop_before_leaving(accounts: Vec<AccountPaths>) -> Result<Vec<Stopping>> {
-    let (stopping, settled) = jobs::stop_every_job(accounts).await?;
-    let count: usize = stopping.iter().map(|jobs| jobs.ids.len()).sum();
-    if count > 0 {
-        crate::ui::say!(
-            "Stopped {count} {} first.",
-            if count == 1 { "job" } else { "jobs" }
-        );
-    }
-    if !settled {
-        crate::ui::warn("a job did not stop in time; what it holds may not all go");
-    }
-    Ok(stopping)
-}
 
 /// Runs `snob __job …` and `snob jobs …`, as the account this run acts as and
 /// on that account's jobs alone: `jobs` is the use cases of `api::jobs`.

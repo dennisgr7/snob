@@ -665,7 +665,7 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
         }
         Command::Likers(args) => {
             let account = required()?;
-            boxed(|| commands::likers::run(args, store, &account)).await
+            boxed(|| commands::likers::run(args, &account)).await
         }
         Command::Follow(args) => {
             required()?;

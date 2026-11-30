@@ -92,57 +92,57 @@ impl Sections {
 /// The answers of the day, and how much longer than its shortest the next
 /// step would be for them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Answered {
-    pub day: AnswersDay,
-    pub slowing: Option<Duration>,
+struct Answered {
+    day: AnswersDay,
+    slowing: Option<Duration>,
 }
 
 /// The floor slow answers put under a step, when it is longer than the
 /// shortest step the pace draws: only then does it lengthen any.
-pub fn slowing(floor: Option<Duration>) -> Option<Duration> {
+fn slowing(floor: Option<Duration>) -> Option<Duration> {
     let shortest = Duration::from_millis(snob_ig::pace::STEP_MS.0);
     floor.filter(|floor| *floor > shortest)
 }
 
 /// One of the account's own lists, as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoredList {
-    pub kind: ListKind,
-    pub latest: Option<snapshots::Snapshot>,
-    pub resumable: bool,
-    pub counter: Option<u64>,
-    pub polled_at: Option<Epoch>,
+struct StoredList {
+    kind: ListKind,
+    latest: Option<snapshots::Snapshot>,
+    resumable: bool,
+    counter: Option<u64>,
+    polled_at: Option<Epoch>,
 }
 
-/// Everything read for the account's status, ready for a front to render.
+/// Everything read for the account's status, ready for [`reported`].
 #[derive(Debug)]
-pub struct Snapshot {
-    pub sections: Sections,
-    pub session: snob_core::session::Session,
-    pub storage: &'static str,
-    pub budget: BudgetState,
-    pub answered: Answered,
-    pub held: Option<EpochMs>,
-    pub braked: Vec<String>,
-    pub lists: Vec<StoredList>,
-    pub runs: Vec<(watch_store::Run, Option<String>)>,
-    pub acts: Vec<mcp_acts::Act>,
-    pub jobs: Vec<crate::automation::jobs::Seen>,
-    pub now: EpochMs,
-    pub update: Option<serde_json::Value>,
+struct Snapshot {
+    sections: Sections,
+    session: snob_core::session::Session,
+    storage: &'static str,
+    budget: BudgetState,
+    answered: Answered,
+    held: Option<EpochMs>,
+    braked: Vec<String>,
+    lists: Vec<StoredList>,
+    runs: Vec<(watch_store::Run, Option<String>)>,
+    acts: Vec<mcp_acts::Act>,
+    jobs: Vec<crate::automation::jobs::Seen>,
+    now: EpochMs,
+    update: Option<serde_json::Value>,
 }
 
 impl Snapshot {
     /// How many of the acts were writes (follows, unfollows and likes): what
     /// the cap counts.
-    pub fn agent_writes(&self) -> usize {
+    fn agent_writes(&self) -> usize {
         self.acts.iter().filter(|act| act.is_write()).count()
     }
 }
 
 /// What reading an account's status produced.
 #[derive(Debug)]
-pub enum Status {
+enum Status {
     /// No usable session is stored here (either missing or signed out on this computer).
     NoSession {
         why: &'static str,
@@ -152,28 +152,8 @@ pub enum Status {
     Ready(Box<Snapshot>),
 }
 
-/// Reads the status snapshot for `account` at the current clock time.
-pub fn read(
-    secrets: &SecretStore,
-    paths: &AppPaths,
-    account: Option<&AccountPaths>,
-    sections: Sections,
-    include_update: bool,
-    sandboxed: bool,
-) -> Result<Status> {
-    read_at(
-        secrets,
-        paths,
-        account,
-        sections,
-        include_update,
-        sandboxed,
-        snob_core::clock::now_ms(),
-    )
-}
-
-/// [`read`] evaluated at `now`.
-pub fn read_at(
+/// Reads the status snapshot for `account` at `now`.
+fn read_at(
     secrets: &SecretStore,
     paths: &AppPaths,
     account: Option<&AccountPaths>,
@@ -285,7 +265,7 @@ pub fn read_at(
     })))
 }
 
-/// **The status every front reports**: [`read`] of `account`, the account
+/// **The status every front reports**: reads `account`, the account
 /// `viewer` resolved to, as its document, with the updater's state when
 /// `include_update` and every section of `sections`. A sandbox's run
 /// (`AppPaths::is_a_sandbox`) is told it never updates itself.
@@ -324,7 +304,7 @@ pub fn report(
 }
 
 /// The document of what was read, as `viewer`.
-pub fn reported(snapshot: &Snapshot, viewer: Option<&Viewer>) -> doc::Report {
+fn reported(snapshot: &Snapshot, viewer: Option<&Viewer>) -> doc::Report {
     let held = snapshot.held.map(|until_ms| {
         crate::runtime::sentences::held_until(&crate::runtime::app::Held {
             until_ms,

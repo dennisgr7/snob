@@ -18,15 +18,14 @@ use snob_engine::runtime::VideoQuality;
 use snob_engine::runtime::app::App;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
 use snob_engine::runtime::ig::IgError;
-use snob_engine::runtime::mcp_acts::{self, AheadOptions, WaitKind};
 use snob_engine::runtime::shortcode::Shortcode;
 
 use crate::answer::{self, Answer};
 use crate::front::{McpFront, ServerEnv};
 
 use super::{
-    About, Confirmed, Offer, Plan, Question, Run, Spec, Spends, account, confirmation, count,
-    echoed, link_property, no_more, pictures_property,
+    Offer, Plan, Run, Spec, Spends, account, confirmation, count, echoed, link_property, no_more,
+    pictures_property,
 };
 
 /// The most pages of a grid one `snob_posts` call reads: three requests,
@@ -84,9 +83,6 @@ impl VideoChoice {
 
 #[derive(Debug, Clone)]
 pub enum ContentCall {
-    PostLikers {
-        link: Shortcode,
-    },
     PostDownload {
         link: Shortcode,
         numbers: Option<Vec<usize>>,
@@ -684,36 +680,6 @@ pub fn parse(
     offer: Offer<'_>,
 ) -> Result<Option<(ContentCall, Plan)>, super::Unplannable> {
     match name {
-        "snob_post_likers" => {
-            no_more(args, &["link"])?;
-            let (parsed, address) = link(args)?;
-            let code = parsed.code().to_string();
-            Ok(Some((
-                ContentCall::PostLikers { link: parsed },
-                Plan {
-                    args: vec![
-                        "likers".into(),
-                        address,
-                        "-y".into(),
-                        "--format".into(),
-                        "json".into(),
-                    ],
-                    ask: Some(Question {
-                        text: format!(
-                            "Read the accounts that liked the post {code} on Instagram? They are \
-                             other people's accounts, about a hundred of them."
-                        ),
-                        about: About::Walk,
-                    }),
-                    answers: &[ExitCode::Ok],
-                    spends: Spends::Reads,
-                    page: None,
-                    run: Run::Inline,
-                    acting_as: None,
-                    records: true,
-                },
-            )))
-        }
         "snob_post_download" if offer.downloads.is_some() => {
             let directory = offer.downloads.expect("checked by the arm").to_string();
             Ok(Some(parse_post_download(args, directory)?))
@@ -891,38 +857,7 @@ fn link(args: &Map<String, Value>) -> Result<(Shortcode, String), String> {
     Ok((parsed, page))
 }
 
-/// Checks ahead for content reads that ask before acting (`snob_post_likers`).
-pub fn refused_ahead(
-    call: &ContentCall,
-    env: &ServerEnv,
-    acting_account: Option<&str>,
-) -> Result<Option<Answer>> {
-    if !matches!(call, ContentCall::PostLikers { .. }) {
-        return Ok(None);
-    }
-    let account = env.resolve_account(acting_account)?;
-    let secrets = env.secrets.session_of(&account);
-    let now = snob_core::clock::now_ms();
-    match mcp_acts::check_ahead(
-        &secrets,
-        &account,
-        now,
-        AheadOptions {
-            cooldown_doing: "nothing can be sent",
-            write_cap: None,
-            wait: WaitKind::None,
-            max_wait: None,
-        },
-        |_| Ok(()),
-    )
-    .and_then(|ahead| posts::refuse_short_day(ahead.budget.accounts_left()))
-    {
-        Ok(()) => Ok(None),
-        Err(error) => Ok(Some(answer::from_error(&error, &[], None))),
-    }
-}
-
-/// Executes a content, media, or download call in-process over `snob-engine`.
+/// Executes a download call in-process over `snob-engine`.
 /// **Every answer, a failure's included, leaves through
 /// [`answer::for_an_agent`]**, so none hands an agent a media address.
 pub async fn execute(
@@ -930,10 +865,9 @@ pub async fn execute(
     env: &ServerEnv,
     front: McpFront,
     acting_account: Option<&str>,
-    confirmed: Option<&Confirmed<'_>>,
     max_wait: Duration,
 ) -> Result<Answer> {
-    let told = answered(call, env, front, acting_account, confirmed, max_wait)
+    let told = answered(call, env, front, acting_account, max_wait)
         .await
         .unwrap_or_else(|error| answer::from_error(&error, &[], None));
     Ok(answer::for_an_agent(told))
@@ -944,20 +878,9 @@ async fn answered(
     env: &ServerEnv,
     front: McpFront,
     acting_account: Option<&str>,
-    confirmed: Option<&Confirmed<'_>>,
     max_wait: Duration,
 ) -> Result<Answer> {
     match call {
-        ContentCall::PostLikers { link } => {
-            let mut app = env.open_online(acting_account, max_wait, &front)?;
-            posts::refuse_short_day(app.client().pacer().accounts_left()?.into())?;
-            let confirmation = super::confirmed_record(confirmed);
-            mcp_acts::record(&mut app, confirmation, "likers", Some(link.code()), None)?;
-            let post = posts::fetch_link(app.client(), &link).await?;
-            check_canceled(&app)?;
-            let likers = posts::likers(app.client(), &post).await?;
-            Ok(answer::json_object(serde_json::to_value(&likers)?))
-        }
         ContentCall::PostDownload {
             link,
             numbers,

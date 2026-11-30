@@ -400,23 +400,6 @@ mod tests {
     }
 
     #[test]
-    fn a_populated_likers_document_serializes_to_the_contract_shape() {
-        let doc = Likers {
-            code: "DdzEShhEWCR".into(),
-            url: "https://www.instagram.com/p/DdzEShhEWCR/".into(),
-            likes: Some(80),
-            shown: 1,
-            complete: false,
-            accounts: vec![Liker {
-                account: sample_user(9, "close"),
-                you_follow: Some(true),
-                follows_you: Some(false),
-            }],
-        };
-        insta::assert_snapshot!(serde_json::to_string_pretty(&doc).unwrap());
-    }
-
-    #[test]
     fn a_liker_from_the_dialog_leaves_is_private_out_rather_than_saying_false() {
         let mut account = sample_user(9, "close");
         account.is_private = None;

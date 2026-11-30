@@ -505,16 +505,6 @@ pub fn json_object(mut document: Value) -> Answer {
     }
 }
 
-/// Formats a plain-text result into `{ "text": ... }`, bounded by [`PAGE_BYTES`].
-pub fn text_result(printed: &str) -> Answer {
-    Answer {
-        failed: false,
-        body: cleaned(text(printed)),
-        whole: None,
-        pictures: Vec::new(),
-    }
-}
-
 /// The most warnings an answer carries: the last ones, as a child's last
 /// lines were once said back.
 const MOST_WARNINGS: usize = 6;
@@ -1905,8 +1895,8 @@ mod tests {
     #[test]
     fn warnings_go_beside_the_answer_bounded() {
         assert_eq!(
-            with_warnings(text_result("Done."), &[]),
-            text_result("Done.")
+            with_warnings(json_object(json!({ "text": "Done." })), &[]),
+            json_object(json!({ "text": "Done." }))
         );
 
         let said: Vec<String> = (0..10)

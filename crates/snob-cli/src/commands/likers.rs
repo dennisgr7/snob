@@ -13,7 +13,6 @@ use snob_engine::actions::posts;
 use snob_engine::api::{AgentYes, Call, Failure, Yes};
 use snob_engine::runtime::exit::{ExitCode, ExitError};
 use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::sentences;
 
 use crate::cli::{Format, LikersArgs};
@@ -21,7 +20,7 @@ use crate::commands::common;
 use crate::output::Rendered;
 use crate::ui;
 
-pub async fn run(args: LikersArgs, _store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: LikersArgs, paths: &AccountPaths) -> Result<ExitCode> {
     // A destination that cannot hold the format must not cost a request.
     let destination = common::destination(&args.output)?;
     let request = snob_engine::api::content::likers::Request {

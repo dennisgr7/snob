@@ -618,14 +618,6 @@ impl ServerHandler for Server {
             .then(|| self.env.resolve_pk(acting.as_deref()).ok().flatten())
             .flatten();
         let acting = bound.map(|pk| pk.to_string()).or(acting);
-        if plan.ask.is_some()
-            && (plan.spends != tools::Spends::Nothing
-                || matches!(action, tools::ToolAction::Accounts(_)))
-            && let Some(refused) =
-                self.refused_ahead(&action, &plan, acting.as_deref(), &request.name)
-        {
-            return Ok(refused.into());
-        }
         let mut via = None;
         if let Some(question) = &plan.ask {
             // So that a token printed in one conversation is no yes in
@@ -766,18 +758,8 @@ impl ServerHandler for Server {
                 let still_running = (running, permits);
                 let env = Arc::clone(&self.env);
                 let acting_owned = acting.clone();
-                let pinned_owned = self.pinned.clone();
-                let downloads_owned = self.downloads.clone();
-                let writes = self.writes;
-                let writes_a_day = self.writes_a_day;
-                let any_account = self.any_account;
                 let max_wait = self.waits.call;
                 let sends = plan.spends != tools::Spends::Nothing;
-                let confirmed_owned = confirmed.map(|c| tools::OwnedConfirmed {
-                    via: c.via,
-                    client: c.client.map(str::to_string),
-                    writes_a_day: c.writes_a_day,
-                });
                 let ct = context.ct.clone();
                 let outcome = front::run_in_front(
                     front,
@@ -788,22 +770,10 @@ impl ServerHandler for Server {
                     context.meta.get_progress_token(),
                     front::on_the_engine(&watched, move || async move {
                         let _still_running = still_running;
-                        let offer = tools::Offer {
-                            writes,
-                            writes_a_day,
-                            downloads: downloads_owned.as_deref(),
-                            accounts: any_account,
-                            pinned: pinned_owned.as_deref(),
-                        };
-                        let confirmed_ref = confirmed_owned
-                            .as_ref()
-                            .map(tools::OwnedConfirmed::as_borrowed);
                         let told = tools::execute_inline(
                             action,
                             &env,
                             acting_owned.as_deref(),
-                            offer,
-                            confirmed_ref.as_ref(),
                             &work_front,
                             max_wait,
                         )
@@ -879,23 +849,6 @@ impl ServerHandler for Server {
 }
 
 impl Server {
-    /// Checks in-process before asking the person whether a call would be refused
-    /// or change nothing (`tools::refused_ahead`), sending nothing.
-    fn refused_ahead(
-        &self,
-        action: &tools::ToolAction,
-        plan: &tools::Plan,
-        acting_account: Option<&str>,
-        tool: &str,
-    ) -> Option<CallToolResult> {
-        let prepared = tools::PreparedCall {
-            action: action.clone(),
-            plan: plan.clone(),
-        };
-        tools::refused_ahead(&prepared, &self.env, acting_account)
-            .map(|answer| result(answer, tool))
-    }
-
     /// A walk started as a job (`snob __job start`) and waited for as long
     /// as the call says, its answer handed back: the walk's own when it
     /// ended, else how the job stands, or the task it is to a client that

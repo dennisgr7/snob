@@ -5,7 +5,7 @@
 //! **Taken before anything is asked**, so nobody says yes to a call that is
 //! then refused and no ticket is spent on one. **Never queued**: a call over a
 //! limit answers `busy` at once. A job's walk holds none of these once the
-//! call that started it has answered; `Server::refused_ahead` asks its
+//! call that started it has answered; `tools::lists::job_refused_ahead` asks its
 //! account's jobs.
 
 use std::sync::{Arc, Mutex};

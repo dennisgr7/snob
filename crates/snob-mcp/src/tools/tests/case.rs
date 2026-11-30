@@ -19,7 +19,7 @@ use snob_engine::api::{
     Spec, UseCase, WhenHeld,
 };
 use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::status::{self, Sections, Status};
+use snob_engine::runtime::status::{self, Sections};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};
 
 use crate::answer::document::{self, Addresses, Shape, Told};
@@ -263,19 +263,28 @@ async fn sandbox_from(exe: Option<&str>) -> Sandbox {
 impl Sandbox {
     fn acts(&self, pk: Pk) -> Vec<String> {
         let account = self.paths.account(pk);
-        match status::read(
+        let report = status::report(
             &self.server.env.secrets,
             &self.paths,
             Some(&account),
+            None,
             Sections::all(),
             false,
-            true,
         )
-        .unwrap()
-        {
-            Status::Ready(snapshot) => snapshot.acts.into_iter().map(|act| act.action).collect(),
-            Status::NoSession { why, .. } => panic!("{why}"),
+        .unwrap();
+        if let Some(error) = report.doc.error {
+            panic!("{}", error.message);
         }
+        report
+            .doc
+            .found
+            .agents
+            .flatten()
+            .unwrap()
+            .acts
+            .into_iter()
+            .map(|act| act.action)
+            .collect()
     }
 
     fn switch_to(&self, pk: Pk) {

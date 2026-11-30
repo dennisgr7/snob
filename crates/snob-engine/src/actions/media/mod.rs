@@ -108,21 +108,6 @@ pub fn picture_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// A listing's JSON document with `pictures` beside what it lists
-/// ([`small_pictures`]).
-pub fn with_pictures(text: String, pictures: Option<Vec<serde_json::Value>>) -> Result<String> {
-    let Some(pictures) = pictures else {
-        return Ok(text);
-    };
-    match serde_json::from_str::<serde_json::Value>(&text) {
-        Ok(serde_json::Value::Object(mut document)) => {
-            document.insert("pictures".into(), serde_json::Value::Array(pictures));
-            Ok(serde_json::to_string_pretty(&document)?)
-        }
-        _ => Ok(text),
-    }
-}
-
 /// Twelve hex digits of the SHA-256 of `bytes`: what tells one picture from
 /// another in a file's name (`pfp --json`), so a changed picture is a new file
 /// and one already saved is not saved again.
