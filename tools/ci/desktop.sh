@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # What the desktop app's container runs: the Linux lines of
-# .github/workflows/desktop.yml, in the same order. Keep the two in step:
-# the window manager below is the one line the workflow does not have yet.
+# .github/workflows/desktop.yml, in the same order. Keep the two in step.
 #
 # Arguments go to the harness in place of `quick`: `bash tools/ci/run-desktop.sh
 # behavior` runs one suite.

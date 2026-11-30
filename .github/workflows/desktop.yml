@@ -74,7 +74,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libxcb1-dev libx11-xcb-dev libfontconfig1-dev libfreetype6-dev \
-            libasound2-dev libvulkan1 mesa-vulkan-drivers xvfb xauth
+            libasound2-dev libvulkan1 mesa-vulkan-drivers xvfb xauth \
+            openbox x11-utils
       # snob signs in as a browser that is installed, a pasted session ID
       # included: without one every scenario past the first screen fails.
       - name: A browser, where the image has none
@@ -93,7 +94,18 @@ jobs:
         run: |
           run=(cargo run --quiet --locked --features testing --example harness -- $SUITES)
           if [[ "$RUNNER_OS" == Linux ]]; then
-            xvfb-run -a "${run[@]}"
+            # A window manager focuses each window as it opens: the app plays
+            # a reel only while its window is looked at (tools/ci/desktop.sh).
+            xvfb-run -a bash -c '
+              said=$(mktemp)
+              openbox --sm-disable >/dev/null 2>"$said" &
+              for _ in $(seq 100); do
+                xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id" && exec "$@"
+                sleep 0.1
+              done
+              echo "desktop.yml: no window manager answered on the display in 10 s; openbox said:" >&2
+              cat "$said" >&2
+              exit 1' with-a-window-manager "${run[@]}"
           else
             "${run[@]}"
           fi
