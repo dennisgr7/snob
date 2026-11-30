@@ -37,7 +37,10 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
 - It works from anywhere in the repository except below `apps/desktop` and in `fuzz/`.
 - On Windows what a flow runs keeps its temporary files under `target/tmp/xtask`, so a
   test killed half-way leaves its sandbox where `cargo clean` removes it, never on the
-  system's drive. A bare `cargo nextest` still uses the system's temporary directory.
+  system's drive. Elsewhere a temporary directory longer than 50 bytes, as an agent's
+  harness may set, is replaced by `/tmp`: the sockets a test's sandbox makes below it
+  would pass the 100 bytes snob takes for a socket's path. A bare `cargo nextest` still
+  uses the system's temporary directory.
 
 ## Setting up a checkout
 

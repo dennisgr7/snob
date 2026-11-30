@@ -31,6 +31,8 @@ workspace of its own where cargo finds no xtask.
 On Windows what a flow runs keeps its temporary files under target/tmp/xtask,
 not in the system's: a test killed half-way leaves its sandbox there, where
 the next flow removes it once a day old and `cargo clean` at once.
+Elsewhere a temporary directory longer than 50 bytes, as an agent's harness
+may set, is replaced by /tmp: a test's sockets would not fit below it.
 
 No flow puts a window on this desktop. snob-engine's browser_pipe tests
 open the login window, which is never headless. On Windows each puts it

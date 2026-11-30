@@ -171,16 +171,16 @@ pub fn run_all(root: &Path, steps: &[Step], print: bool) -> ExitCode {
 /// How long what a flow left in its scratch directory is kept.
 const SCRATCH_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Where what a flow runs keeps its temporary files **on Windows**: under
+/// Where what a flow runs keeps its temporary files. **On Windows**: under
 /// the workspace's `target`, made here and emptied of what is older than
 /// [`SCRATCH_KEPT`]. A test killed half-way leaves its sandbox behind, a
 /// browser's profile included; there `cargo clean` removes it, and it never
-/// lands on the system's drive. Elsewhere `None`: a Unix socket's path has
-/// a short limit, which a sandbox under a deep `target` would pass, and the
-/// system empties `/tmp` itself.
+/// lands on the system's drive. Elsewhere the system's, unless too long for
+/// a test's sockets ([`short_enough`]): a sandbox under a deep `target`
+/// would pass a socket's limit, and the system empties `/tmp` itself.
 fn scratch_of(root: &Path) -> Option<PathBuf> {
     if !cfg!(windows) {
-        return None;
+        return short_enough(&env::temp_dir());
     }
     let dir = root.join("target").join("tmp").join("xtask");
     std::fs::create_dir_all(&dir).ok()?;
@@ -198,6 +198,20 @@ fn scratch_of(root: &Path) -> Option<PathBuf> {
         }
     }
     Some(dir)
+}
+
+/// The longest temporary directory handed on as it is off Windows. A
+/// test's sandbox puts its sockets about 36 bytes below it, and snob takes
+/// a socket's path of at most 100 (`MOST_SOCKET_PATH` in snob-engine's
+/// relay): measured, every socket test passes under a 50-byte one, which
+/// also holds macOS's 49, and a 98-byte one, as an agent's harness may set,
+/// fails 12 tests.
+const LONGEST_TEMP: usize = 50;
+
+/// `/tmp` in place of a temporary directory longer than [`LONGEST_TEMP`],
+/// else `None`: the one inherited stays.
+fn short_enough(inherited: &Path) -> Option<PathBuf> {
+    (inherited.as_os_str().len() > LONGEST_TEMP).then(|| PathBuf::from("/tmp"))
 }
 
 /// Whether something last written at `modified` is no run's any more.
@@ -227,8 +241,12 @@ fn command_of(root: &Path, step: &Step, scratch: Option<&Path>) -> Result<Comman
     });
     command.args(&step.args);
     if let Some(scratch) = scratch {
-        // Both names Windows reads for its temporary directory.
-        command.env("TMP", scratch).env("TEMP", scratch);
+        if cfg!(windows) {
+            // Both names Windows reads for its temporary directory.
+            command.env("TMP", scratch).env("TEMP", scratch);
+        } else {
+            command.env("TMPDIR", scratch);
+        }
     }
     for name in &step.unset {
         command.env_remove(name);
@@ -332,15 +350,41 @@ mod tests {
         let step = Step::cargo(Dir::Root, &["nextest", "run"]);
         let scratch = Path::new("somewhere").join("target").join("tmp");
         let command = command_of(Path::new("."), &step, Some(&scratch)).unwrap();
+        let names: &[&str] = if cfg!(windows) {
+            &["TMP", "TEMP"]
+        } else {
+            &["TMPDIR"]
+        };
         let set: Vec<_> = command
             .get_envs()
-            .filter(|(name, _)| *name == "TMP" || *name == "TEMP")
+            .filter(|(name, _)| names.iter().any(|wanted| name == wanted))
             .map(|(_, value)| value.map(Path::new))
             .collect();
-        assert_eq!(set, [Some(scratch.as_path()), Some(scratch.as_path())]);
+        assert_eq!(set, vec![Some(scratch.as_path()); names.len()]);
 
         let command = command_of(Path::new("."), &step, None).unwrap();
-        assert!(command.get_envs().all(|(name, _)| name != "TMP"));
+        assert!(
+            command
+                .get_envs()
+                .all(|(name, _)| !["TMP", "TEMP", "TMPDIR"].iter().any(|set| name == *set))
+        );
+    }
+
+    #[test]
+    fn a_temporary_directory_too_long_for_a_tests_sockets_is_replaced_by_tmp() {
+        assert_eq!(short_enough(Path::new("/tmp")), None);
+        assert_eq!(
+            short_enough(Path::new(
+                "/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T/"
+            )),
+            None
+        );
+        let harness =
+            "/tmp/claude-1000/-home-someone-dev-snob/9533f0fc-1236-4696-b742-565126ac038f/x";
+        assert_eq!(
+            short_enough(Path::new(harness)),
+            Some(PathBuf::from("/tmp"))
+        );
     }
 
     #[test]
