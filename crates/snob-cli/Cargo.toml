@@ -115,8 +115,10 @@ snob-engine = { workspace = true, features = ["fixtures", "samples"] }
 snob-core = { workspace = true, features = ["samples"] }
 # The sockets the tests stand in for an owner and a page with
 # (`tests/headless.rs`, `tests/sandbox.rs`); already compiled in through the
-# engine.
-tokio = { workspace = true, features = ["net", "io-util"] }
+# engine. `test-util` uses nothing here: it is what the workspace's build
+# turns on (snob-engine's tests), so `-p snob-cli` builds tokio, and all
+# above it, as `--workspace` does instead of a second time.
+tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
 wiremock.workspace = true
 # The fake Instagram, and a tab on it with no browser (`tests/common`).
 snob-fake-ig.workspace = true
