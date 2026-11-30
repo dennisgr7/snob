@@ -22,6 +22,10 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
 
 - Arguments after `--` reach nextest; a filterset given there narrows the flow's own
   (`(<flow>) & (<yours>)`), never widens it.
+- **A green run is quiet.** nextest's `agent` profile, which the flows use without
+  `--browser`, prints a line only for a test that fails, is slow or flaky, the output of
+  each failure once at the end, and the summary; the app's tests print a dot per test
+  (`--format terse`). `-- --status-level pass` shows every test again.
 - **No flow opens a window on the desktop.** The one test binary that starts a headful
   browser, `browser_pipe` (snob-engine), runs each test on Windows in a copy of itself
   on a desktop of its own, which nobody sees, in a job holding every process it starts;

@@ -93,8 +93,13 @@ inherits = "ci"
 default-filter = "binary(browser_pipe)"
 
 # Quick local loop skipping the browser-driven tests; run the default profile
-# before opening a pull request.
+# before opening a pull request. Quiet where nothing is wrong: a line for each
+# test that fails, is slow or flaky, their output once at the end, and the
+# summary (a green workspace run went from 412 KB of output to 0.6 KB).
 [profile.agent]
+status-level = "slow"
+final-status-level = "flaky"
+failure-output = "final"
 default-filter = """
   not (
     binary(headless)

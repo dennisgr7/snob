@@ -167,7 +167,7 @@ pub fn ig_doc_tests() -> Step {
 /// The app's in-process tests, as the harness's `logic` suite runs them:
 /// GPUI's test platform, which opens no window; and the harness's own unit
 /// tests, which start nothing. Every test binary runs, so one run reports
-/// every failure, as nextest's do.
+/// every failure, as nextest's do; each passing test is a dot, not a line.
 pub fn desktop_tests(extra: &[String]) -> Step {
     let step = Step::cargo(
         Dir::Desktop,
@@ -183,11 +183,8 @@ pub fn desktop_tests(extra: &[String]) -> Step {
             "--locked",
         ],
     );
-    if extra.is_empty() {
-        step
-    } else {
-        step.with_args(&["--"]).with_args(extra)
-    }
+    step.with_args(&["--", "--format", "terse"])
+        .with_args(extra)
 }
 
 /// The filter of the command line's tests that drive `snob mcp`.
@@ -614,7 +611,7 @@ mod tests {
         assert_eq!(
             shown(&nothing_hides(&args).unwrap()),
             [
-                "(cd apps/desktop && cargo test --features testing --lib --tests --example harness --no-fail-fast --locked -- scan)"
+                "(cd apps/desktop && cargo test --features testing --lib --tests --example harness --no-fail-fast --locked -- --format terse scan)"
             ]
         );
     }
@@ -629,7 +626,7 @@ mod tests {
             "{steps:?}"
         );
         assert!(
-            steps[1].ends_with("--lib --tests --example harness --no-fail-fast --locked)"),
+            steps[1].ends_with("--no-fail-fast --locked -- --format terse)"),
             "{steps:?}"
         );
     }
@@ -641,7 +638,7 @@ mod tests {
             [
                 "cargo nextest run --workspace --all-features --locked --profile agent",
                 "cargo test --doc -p snob-ig --locked",
-                "(cd apps/desktop && cargo test --features testing --lib --tests --example harness --no-fail-fast --locked)",
+                "(cd apps/desktop && cargo test --features testing --lib --tests --example harness --no-fail-fast --locked -- --format terse)",
             ]
         );
     }
