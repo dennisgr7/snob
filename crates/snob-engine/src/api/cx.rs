@@ -95,7 +95,7 @@ impl Cx {
                 Some(confirmation),
                 self.act.action,
                 self.act.target.as_deref(),
-                Some(yes.writes_a_day),
+                Some(self.engine.writes_a_day()),
             )?;
         }
         Ok(app)

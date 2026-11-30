@@ -183,7 +183,6 @@ mod tests {
             ..Call::quiet(Who::Pk(ME)).with_yes(Yes::Agent(AgentYes {
                 via: Via::Form,
                 client: Some("a client".into()),
-                writes_a_day: 10,
                 bound_to: ME,
             }))
         }

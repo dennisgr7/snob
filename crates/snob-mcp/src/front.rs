@@ -53,6 +53,8 @@ pub struct ServerEnv {
     pub isolated: bool,
     /// How long a call may wait for the request budget (`Waits::call`).
     max_wait: Duration,
+    /// The day's cap on an agent's writes (`--max-writes-per-day`).
+    writes_a_day: u32,
     /// The server's stop, which every call's cancel is a child of.
     stop: CancelToken,
     engine: OnceCell<Engine>,
@@ -96,6 +98,7 @@ impl ServerEnv {
             secrets,
             isolated,
             max_wait: crate::MAX_WAIT,
+            writes_a_day: snob_engine::runtime::mcp_acts::WRITES_A_DAY,
             stop: CancelToken::default(),
             engine: OnceCell::new(),
         })
@@ -111,16 +114,18 @@ impl ServerEnv {
             secrets: secrets.clone(),
             isolated: self.isolated,
             max_wait: self.max_wait,
+            writes_a_day: self.writes_a_day,
             stop: self.stop.clone(),
             engine: OnceCell::new(),
         }
     }
 
     /// The engine this server opens, waiting at most `max_wait` for the
-    /// budget in a call and stopped by `stop`.
+    /// budget in a call, capped at `writes_a_day` writes, and stopped by `stop`.
     #[must_use]
-    pub fn serving(mut self, max_wait: Duration, stop: CancelToken) -> Self {
+    pub fn serving(mut self, max_wait: Duration, writes_a_day: u32, stop: CancelToken) -> Self {
         self.max_wait = max_wait;
+        self.writes_a_day = writes_a_day;
         self.stop = stop;
         self
     }
@@ -159,6 +164,7 @@ impl ServerEnv {
                 max_wait: Some(self.max_wait),
                 spend_alone: true,
             },
+            writes_a_day: self.writes_a_day,
             notices: Arc::new(TracingNotices),
             stop: self.stop.clone(),
         })

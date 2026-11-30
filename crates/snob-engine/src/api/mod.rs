@@ -184,7 +184,6 @@ pub enum Yes {
 pub struct AgentYes {
     pub via: Via,
     pub client: Option<String>,
-    pub writes_a_day: u32,
     pub bound_to: Pk,
 }
 
@@ -256,10 +255,12 @@ impl Before<'_> {
         self.call.front.ask.can_ask()
     }
 
-    /// The check made before a yes is asked for, sending and writing
-    /// nothing: the session, nothing else of the account's using it, the
-    /// cooldown (`doing` says what is not done in one), the day's cap on an
-    /// agent's writes when `cap` is given, and the engine's `max_wait`.
+    /// The check made before a yes is asked for on an agent's call, sending
+    /// and writing nothing: the session, nothing else of the account's using
+    /// it, the cooldown (`doing` says what is not done in one; deliberately
+    /// ignores `SNOB_IGNORE_COOLDOWN`, which is a person-only escape hatch),
+    /// the day's cap on an agent's writes when `cap` is given, and the
+    /// engine's `max_wait`.
     pub fn check(&self, wait: WaitKind, cap: Option<u32>, doing: &str) -> Result<Checked, Failure> {
         let viewer = self
             .viewer

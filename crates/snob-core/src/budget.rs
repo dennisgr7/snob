@@ -411,9 +411,11 @@ pub struct RateBudgetError(pub String);
 
 /// Grants everything and counts nothing. **Tests only**: using it against
 /// Instagram skips rate control entirely.
+#[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub struct UnlimitedRateBudget;
 
+#[cfg(any(test, feature = "fixtures"))]
 impl RateBudget for UnlimitedRateBudget {
     fn reserve(&self) -> Result<Duration, RateBudgetError> {
         Ok(Duration::ZERO)

@@ -18,6 +18,10 @@ watch-config = ["dep:toml"]
 # tests of the crates that print, answer or draw them. Turned on only from
 # `[dev-dependencies]`, so no build of a front carries the values.
 samples = []
+# Test-only rate budget that charges nothing (`budget::UnlimitedRateBudget`).
+# Turned on only through `snob-ig/fixtures` in `[dev-dependencies]`, so no
+# release build carries it.
+fixtures = []
 
 [dependencies]
 serde.workspace = true

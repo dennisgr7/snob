@@ -18,7 +18,6 @@ use snob_engine::api::{self, AgentYes, Failure, Yes};
 use snob_engine::platform::files;
 use snob_engine::runtime::app::{App, Held, Viewer};
 use snob_engine::runtime::exit::{self, ExitCode, ExitError};
-use snob_engine::runtime::mcp_acts;
 use snob_engine::runtime::pager::OverBudget;
 use snob_engine::runtime::paths::{AccountPaths, AppPaths};
 use snob_engine::runtime::secrets::{SecretStore, SessionStore};
@@ -161,7 +160,6 @@ pub(crate) fn yes(walk: &WalkArgs, agent: &AgentArgs, pk: Pk) -> Option<Yes> {
         Some(via) => Some(Yes::Agent(AgentYes {
             via,
             client: agent.confirmed_for.clone(),
-            writes_a_day: mcp_acts::WRITES_A_DAY,
             bound_to: pk,
         })),
         None => walk.consent.yes.then_some(Yes::Person),

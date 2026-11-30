@@ -9807,7 +9807,7 @@ async fn logout_stops_running_jobs() {
     let out = snob(tmp.path(), Some(&instagram), &["logout"]);
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
     assert!(
-        stdout(&out).contains("Stopped 1 job first."),
+        stdout(&out).starts_with("Stopped 1 job first.\nSession deleted."),
         "{}",
         stdout(&out)
     );

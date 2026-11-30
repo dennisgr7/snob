@@ -537,6 +537,33 @@ impl AccountPaths {
         }
     }
 
+    /// Runs `f` while holding [`Self::signed_in_lock`], only if the session
+    /// made at `made` is still admitted (neither signed out nor its directory
+    /// removed). Serializes session writes (login, cookie write-back) against
+    /// [`Self::sign_out`] so a sign-out can never be undone by a concurrent
+    /// save. Returns `Ok(None)` when the session is already refused.
+    pub fn while_signed_in<T, E>(
+        &self,
+        made: snob_core::Epoch,
+        f: impl FnOnce() -> Result<T, E>,
+    ) -> Result<Option<T>, E> {
+        let _held = match self.hold_signed_in() {
+            Ok(held) => held,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                tracing::debug!(error = %e, "could not lock signed-in while saving session");
+                if self.refuses_session(made) {
+                    return Ok(None);
+                }
+                return f().map(Some);
+            }
+        };
+        if self.refuses_session(made) {
+            return Ok(None);
+        }
+        f().map(Some)
+    }
+
     /// Whether the session made at `made` may no longer be sent as: the
     /// account was signed out of here since, and no login let that session
     /// in again ([`Self::signed_in`]); or the account's directory is gone, as

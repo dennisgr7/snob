@@ -18,7 +18,7 @@ testing = []
 # server (`IgClient::with_base_url`, which also turns the waits off) and a
 # pacer that charges nothing (`Pacer::unlimited`). Turned on only from tests,
 # through the engine's own `fixtures`; a release build has neither.
-fixtures = []
+fixtures = ["snob-core/fixtures"]
 
 [dependencies]
 snob-core.workspace = true
@@ -89,6 +89,7 @@ reqwest = { workspace = true, features = ["native-tls"] }
 windows-sys.workspace = true
 
 [dev-dependencies]
+snob-core = { workspace = true, features = ["fixtures"] }
 tokio = { workspace = true, features = ["rt", "macros", "test-util"] }
 tracing-subscriber.workspace = true
 wiremock.workspace = true

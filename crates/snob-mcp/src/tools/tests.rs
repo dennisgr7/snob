@@ -21,7 +21,6 @@ fn plan(name: &str, args: &Map<String, Value>, offer: Offer<'_>) -> Result<Plan,
 /// [`DOWNLOADS`].
 const EVERYTHING: Offer<'static> = Offer {
     writes: true,
-    writes_a_day: 10,
     downloads: Some(DOWNLOADS),
     accounts: true,
     pinned: None,
@@ -30,7 +29,6 @@ const DOWNLOADS: &str = "/srv/snob downloads";
 /// One that offers the reads alone.
 const READS: Offer<'static> = Offer {
     writes: false,
-    writes_a_day: 10,
     downloads: None,
     accounts: false,
     pinned: None,
@@ -499,7 +497,6 @@ fn a_job_run_on_a_yes_is_told_how_it_was_given_after_the_binding() {
             Some(&Confirmed {
                 via: ConfirmedVia::Chat,
                 client: Some("Claude Code 2.1"),
-                writes_a_day: 10,
             }),
         )
         .unwrap();
@@ -523,7 +520,6 @@ fn a_job_run_on_a_yes_is_told_how_it_was_given_after_the_binding() {
             Some(&Confirmed {
                 via: ConfirmedVia::Form,
                 client: None,
-                writes_a_day: 10,
             }),
         )
         .unwrap();
@@ -660,7 +656,6 @@ fn wait_seconds_and_offset_stay_out_of_the_command_line() {
             Some(&Confirmed {
                 via: ConfirmedVia::Chat,
                 client: Some("client 1"),
-                writes_a_day: 10,
             }),
         )
         .unwrap();

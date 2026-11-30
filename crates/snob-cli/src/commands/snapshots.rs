@@ -6,12 +6,12 @@
 use anyhow::Result;
 use snob_core::model::ListKind;
 use snob_engine::actions::history::Listed;
-use snob_engine::api;
+use snob_engine::api::{self, Document as _};
 use snob_engine::runtime::exit::ExitCode;
 
-use crate::cli::SnapshotsArgs;
+use crate::cli::{Format, SnapshotsArgs};
 use crate::output::grid::{Grid, Value};
-use crate::output::{self, Presentation};
+use crate::output::{self, Presentation, Rendered};
 
 pub async fn run(args: SnapshotsArgs) -> Result<ExitCode> {
     let destination = args.output.path.as_deref();
@@ -28,8 +28,14 @@ pub async fn run(args: SnapshotsArgs) -> Result<ExitCode> {
     .await?;
     let (whose, listed) = (&captures.account, &captures.listed);
 
-    let grid = grid(listed);
-    let rendered = grid.render(format, Presentation::detect(destination))?;
+    let rendered = match format {
+        Format::Json => {
+            let mut text = serde_json::to_string_pretty(&captures.to_json())?;
+            text.push('\n');
+            Rendered::Text(text)
+        }
+        other => grid(listed).render(other, Presentation::detect(destination))?,
+    };
     output::write_rendered(&rendered, destination)?;
     crate::ui::info(&match listed.len() {
         0 => format!("No capture of {whose}'s lists is stored."),

@@ -14,7 +14,6 @@ use crate::api::{
     Spec, UseCase, Viewer, WhenHeld,
 };
 use crate::runtime::exit::{ExitCode, ExitError};
-use crate::runtime::mcp_acts;
 
 pub struct Follow;
 
@@ -24,10 +23,6 @@ pub struct Request {
     pub verb: Verb,
     /// The account, by its username, as typed.
     pub target: String,
-    /// The day's cap on an agent's writes, as the server that asks for the
-    /// yes was started with, so a write past it is refused before anybody
-    /// is asked. `None`: the default cap (`mcp_acts::WRITES_A_DAY`).
-    pub writes_a_day: Option<u32>,
 }
 
 impl UseCase for Follow {
@@ -56,7 +51,7 @@ impl UseCase for Follow {
         let viewer = before
             .viewer()
             .ok_or_else(crate::runtime::sentences::no_session)?;
-        let cleared = cleared(before, viewer, request.writes_a_day, |gate| {
+        let cleared = cleared(before, viewer, |gate| {
             follow::clear_ahead(gate, request.verb)
         })?;
         // Where somebody can be asked, the profile is read and they are
@@ -98,20 +93,23 @@ fn refuse_unless_a_username(target: &str) -> Result<(), Failure> {
     if snob_core::model::possible_username(target) {
         return Ok(());
     }
-    Err(anyhow::Error::from(ExitError::new(
-        ExitCode::Error,
-        "that cannot be an Instagram username (letters, digits, '.' and '_', at most 30), so \
-         nothing was asked or sent",
-    ))
+    Err(anyhow::Error::from(
+        ExitError::new(
+            ExitCode::Error,
+            "that cannot be an Instagram username (letters, digits, '.' and '_', at most 30), so \
+             nothing was asked or sent",
+        )
+        .with_reason("not_a_username"),
+    )
     .into())
 }
 
 /// What `check` makes of the write's [`Gate`] for the account `viewer`, as
-/// the call's caller asks: a person, or an agent capped at `writes_a_day`.
+/// the call's caller asks: a person, or an agent capped at the engine's
+/// `writes_a_day`.
 pub(super) fn cleared<T>(
     before: &Before<'_>,
     viewer: &Viewer,
-    writes_a_day: Option<u32>,
     check: impl FnOnce(&Gate<'_>) -> anyhow::Result<T>,
 ) -> Result<T, Failure> {
     let engine = before.engine();
@@ -120,7 +118,7 @@ pub(super) fn cleared<T>(
     let asker = match before.by() {
         By::Person => Asker::Person,
         By::Agent => Asker::Agent {
-            writes_a_day: writes_a_day.unwrap_or(mcp_acts::WRITES_A_DAY),
+            writes_a_day: engine.writes_a_day(),
         },
     };
     let gate = Gate {
@@ -173,6 +171,10 @@ mod tests {
     /// An engine that sends nothing, signed in as `ME`, whose session has a
     /// CSRF token when `writes`.
     async fn sandbox(name: &str, writes: bool) -> Sandbox {
+        sandbox_with_cap(name, writes, crate::runtime::mcp_acts::WRITES_A_DAY).await
+    }
+
+    async fn sandbox_with_cap(name: &str, writes: bool, writes_a_day: u32) -> Sandbox {
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(tmp.path());
         paths.ensure_dirs().unwrap();
@@ -195,6 +197,7 @@ mod tests {
         .unwrap();
         let engine = Engine::open(EngineConfig {
             transport: Transport::Nothing,
+            writes_a_day,
             ..EngineConfig::new(paths, secrets.clone())
         })
         .await
@@ -218,24 +221,22 @@ mod tests {
             .collect()
     }
 
-    /// A call an agent was told yes to through a client, capped at `cap`.
-    fn agents(cap: u32) -> Call {
+    /// A call an agent was told yes to through a client.
+    fn agents() -> Call {
         Call {
             by: By::Agent,
             ..Call::quiet(Who::Active).with_yes(Yes::Agent(AgentYes {
                 via: Via::Chat,
                 client: Some("a client".into()),
-                writes_a_day: cap,
                 bound_to: ME,
             }))
         }
     }
 
-    fn of(verb: Verb, cap: u32) -> Request {
+    fn of(verb: Verb) -> Request {
         Request {
             verb,
             target: "@someone".into(),
-            writes_a_day: Some(cap),
         }
     }
 
@@ -246,7 +247,7 @@ mod tests {
         // the profile's read is refused.
         let _ = sandbox
             .engine
-            .run::<Follow>(agents(10), of(Verb::Unfollow, 10))
+            .run::<Follow>(agents(), of(Verb::Unfollow))
             .await;
         assert_eq!(
             acts(&sandbox.me),
@@ -256,21 +257,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_write_at_its_cap_sends_nothing_and_records_one_attempt() {
-        let sandbox = sandbox("cap", true).await;
+        let sandbox = sandbox_with_cap("cap", true, 1).await;
         let _ = sandbox
             .engine
-            .run::<Follow>(agents(1), of(Verb::Follow, 1))
+            .run::<Follow>(agents(), of(Verb::Follow))
             .await;
         assert_eq!(acts(&sandbox.me).len(), 1, "the attempt counts");
 
         let ahead = sandbox
             .engine
-            .ahead::<Follow>(&agents(1), &of(Verb::Unfollow, 1));
+            .ahead::<Follow>(&agents(), &of(Verb::Unfollow));
         let refused = ahead.err().expect("refused before anybody is asked");
         assert_eq!(refused.reason(), Some(Reason::McpWriteCap));
         let refused = sandbox
             .engine
-            .run::<Follow>(agents(1), of(Verb::Unfollow, 1))
+            .run::<Follow>(agents(), of(Verb::Unfollow))
             .await
             .expect_err("past the cap");
         assert_eq!(refused.reason(), Some(Reason::McpWriteCap));
@@ -280,7 +281,7 @@ mod tests {
         // A person's write is never an agent's, and counts toward no cap.
         let person = sandbox
             .engine
-            .ahead::<Follow>(&Call::quiet(Who::Active), &of(Verb::Unfollow, 1));
+            .ahead::<Follow>(&Call::quiet(Who::Active), &of(Verb::Unfollow));
         assert!(matches!(
             person,
             Ok(Ahead::Ask {
@@ -306,15 +307,15 @@ mod tests {
             let request = Request {
                 verb: Verb::Follow,
                 target: target.to_string(),
-                writes_a_day: Some(10),
             };
-            for call in [agents(10), Call::quiet(Who::Active)] {
+            for call in [agents(), Call::quiet(Who::Active)] {
                 let refused = sandbox
                     .engine
                     .ahead::<Follow>(&call, &request)
                     .err()
                     .expect("refused before anybody is asked");
                 assert_eq!(refused.kind(), ExitCode::Error, "{target:?}");
+                assert_eq!(refused.reason(), Some(Reason::NotAUsername), "{target:?}");
                 assert!(
                     target.is_empty() || !refused.doc.message.contains(target),
                     "the refusal does not say back what it was handed: {refused:?}"
@@ -322,16 +323,17 @@ mod tests {
             }
             let refused = sandbox
                 .engine
-                .run::<Follow>(agents(10), request)
+                .run::<Follow>(agents(), request)
                 .await
                 .expect_err("refused");
             assert_eq!(refused.kind(), ExitCode::Error, "{target:?}");
+            assert_eq!(refused.reason(), Some(Reason::NotAUsername), "{target:?}");
         }
         assert!(acts(&sandbox.me).is_empty(), "nothing recorded");
         assert!(
             sandbox
                 .engine
-                .ahead::<Follow>(&agents(10), &of(Verb::Follow, 10))
+                .ahead::<Follow>(&agents(), &of(Verb::Follow))
                 .is_ok(),
             "\"@someone\" is a name"
         );
@@ -343,7 +345,7 @@ mod tests {
         let tokenless = sandbox("no-token", false).await;
         let refused = tokenless
             .engine
-            .run::<Follow>(agents(10), of(Verb::Follow, 10))
+            .run::<Follow>(agents(), of(Verb::Follow))
             .await
             .expect_err("no token");
         assert_eq!(refused.kind(), ExitCode::NoSession);
@@ -354,11 +356,10 @@ mod tests {
         let refused = sandbox
             .engine
             .run::<super::super::Like>(
-                agents(10),
+                agents(),
                 super::super::like::Request {
                     verb: crate::actions::writes::like::Verb::Like,
                     reel: "DAbCdEfGhIj".into(),
-                    writes_a_day: Some(10),
                 },
             )
             .await
@@ -375,7 +376,7 @@ mod tests {
         .unwrap();
         let refused = sandbox
             .engine
-            .run::<Follow>(agents(10), of(Verb::Unfollow, 10))
+            .run::<Follow>(agents(), of(Verb::Unfollow))
             .await
             .expect_err("a cooldown");
         assert_eq!(refused.kind(), ExitCode::RateLimited);

@@ -105,10 +105,6 @@ pub struct Spec {
 pub struct Offer<'a> {
     /// `--allow-writes`: follow, unfollow, and a reel's like and its undo.
     pub writes: bool,
-    /// `--max-writes-per-day`: the writes agents may make on an account in
-    /// any 24 hours, which a write's check ahead holds it to before anybody
-    /// is asked.
-    pub writes_a_day: u32,
     /// `--downloads-dir`: the directory a download's files go to, absolute,
     /// as the person who started the server named it. `None`: no download
     /// is offered. **The only place a path comes from.**
@@ -304,8 +300,6 @@ pub struct Confirmed<'a> {
     pub via: ConfirmedVia,
     /// The client, as [`client_label`] gave it.
     pub client: Option<&'a str>,
-    /// `--max-writes-per-day`, for a write.
-    pub writes_a_day: u32,
 }
 
 /// What a command may send to Instagram.

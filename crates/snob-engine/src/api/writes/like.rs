@@ -24,9 +24,6 @@ pub struct Request {
     pub verb: Verb,
     /// The reel's link or its code, as typed.
     pub reel: String,
-    /// The day's cap on an agent's writes, as for a follow
-    /// (`api::writes::follow::Request::writes_a_day`).
-    pub writes_a_day: Option<u32>,
 }
 
 impl Request {
@@ -65,9 +62,7 @@ impl UseCase for Like {
         let viewer = before
             .viewer()
             .ok_or_else(crate::runtime::sentences::no_session)?;
-        super::follow::cleared(before, viewer, request.writes_a_day, |gate| {
-            like::clear_ahead(gate, request.verb)
-        })?;
+        super::follow::cleared(before, viewer, |gate| like::clear_ahead(gate, request.verb))?;
         Ok(Ahead::Ask {
             question: Question {
                 text: like::question(request.verb, &code),

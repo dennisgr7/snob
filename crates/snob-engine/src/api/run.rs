@@ -356,7 +356,6 @@ mod tests {
         Yes::Agent(AgentYes {
             via: Via::Form,
             client: Some("a client".into()),
-            writes_a_day: 10,
             bound_to,
         })
     }

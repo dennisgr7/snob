@@ -585,16 +585,19 @@ pub async fn finish_with(
         Err(LoginError::Instagram(ig)) if ig.invalidates_session()
     );
     let stored = match validated {
-        Ok((outcome, face)) => store
-            .save(&session)
-            .map(|()| {
-                // Beside the session it came with, and gone with it.
-                if let Some(face) = face {
-                    crate::runtime::viewer::keep(&account, face);
+        Ok((outcome, face)) => {
+            match account.while_signed_in(session.created_at, || store.save(&session)) {
+                Ok(Some(())) => {
+                    // Beside the session it came with, and gone with it.
+                    if let Some(face) = face {
+                        crate::runtime::viewer::keep(&account, face);
+                    }
+                    Ok(outcome)
                 }
-                outcome
-            })
-            .map_err(Into::into),
+                Ok(None) => Err(anyhow::anyhow!(IgError::SignedOutHere)),
+                Err(e) => Err(e.into()),
+            }
+        }
         // A rejection during login means different things depending on where
         // the session came from.
         Err(e) => Err(match &e {

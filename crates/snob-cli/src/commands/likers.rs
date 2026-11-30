@@ -76,7 +76,6 @@ fn yes(args: &LikersArgs, paths: &AccountPaths) -> Option<Yes> {
         Some(via) => Yes::Agent(AgentYes {
             via,
             client: args.agent.confirmed_for.clone(),
-            writes_a_day: snob_engine::runtime::mcp_acts::WRITES_A_DAY,
             bound_to: paths.pk(),
         }),
         None => Yes::Person,

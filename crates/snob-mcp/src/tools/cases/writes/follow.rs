@@ -44,11 +44,7 @@ fn planned(
         return Err(Unplannable::Invalid("\"account\" is required".into()));
     };
     Ok(case::new::<api::writes::Follow>(
-        api::writes::follow::Request {
-            verb,
-            target,
-            writes_a_day: Some(offer.writes_a_day),
-        },
+        api::writes::follow::Request { verb, target },
         Shape::Whole,
     ))
 }

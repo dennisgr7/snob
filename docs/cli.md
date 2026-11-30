@@ -57,7 +57,7 @@ Moved from the old AGENTS.md:
   `budget_wait`,
   `consent_required`, `declined`, `no_such_account`, `no_such_snapshot`,
   `not_delivered`, `not_this_account`, `too_many_jobs`, `job_stopping`,
-  `no_such_job`, `refused_argv`, `list_limited`, `not_a_reel`.
+  `no_such_job`, `refused_argv`, `list_limited`, `not_a_reel`, `not_a_username`.
 
 | Exit | Token | Means |
 |---|---|---|

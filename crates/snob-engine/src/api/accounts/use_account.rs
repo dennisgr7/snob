@@ -170,5 +170,34 @@ mod tests {
             "{}",
             again.text
         );
+
+        // If the account an agent confirmed disappears before execution, the
+        // refusal carries `no_such_account` rather than `reason: null`.
+        Registry::update(&paths, |registry| {
+            registry.remove(B);
+        })
+        .unwrap();
+        let gone_direct = account::made_active(B, engine.secrets(), engine.paths()).unwrap_err();
+        assert_eq!(
+            Failure::of(gone_direct).reason(),
+            Some(Reason::NoSuchAccount)
+        );
+        let gone = engine
+            .run::<UseAccount>(
+                Call {
+                    by: By::Agent,
+                    ..Call::quiet(Who::Active).with_yes(crate::api::Yes::Agent(
+                        crate::api::AgentYes {
+                            via: crate::api::Via::Chat,
+                            client: None,
+                            bound_to: B,
+                        },
+                    ))
+                },
+                using("bob"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(gone.reason(), Some(Reason::NoSuchAccount));
     }
 }

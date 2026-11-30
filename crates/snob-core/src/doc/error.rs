@@ -42,6 +42,8 @@ pub enum Reason {
     AccountMoved,
     /// A download that kept some of its files and not all.
     NotAllSaved,
+    /// A target that cannot be an Instagram username.
+    NotAUsername,
 }
 
 impl Reason {
@@ -70,6 +72,7 @@ impl Reason {
         Self::EngineOpen,
         Self::AccountMoved,
         Self::NotAllSaved,
+        Self::NotAUsername,
     ];
 
     /// The token, as the JSON failure's `reason` writes it.
@@ -99,6 +102,7 @@ impl Reason {
             Self::EngineOpen => "engine_open",
             Self::AccountMoved => "account_moved",
             Self::NotAllSaved => "not_all_saved",
+            Self::NotAUsername => "not_a_username",
         }
     }
 

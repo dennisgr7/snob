@@ -25,10 +25,12 @@ impl Rotated {
 }
 
 /// Writes back whatever the browsers rotated, each to its own account's
-/// session, where that session was found.
+/// session, where that session was found. Held under the account's
+/// `signed_in_lock` so a concurrent sign-out is never undone by a write-back.
 pub fn keep(secrets: &SecretStore, paths: &AppPaths, rotated: Vec<Rotated>) {
     for rotated in rotated {
-        let store = secrets.session_of(&paths.account(rotated.pk));
+        let account = paths.account(rotated.pk);
+        let store = secrets.session_of(&account);
         let (stored, backend) = match store.load_located() {
             Ok(Some(found)) => found,
             Ok(None) => continue,
@@ -43,8 +45,20 @@ pub fn keep(secrets: &SecretStore, paths: &AppPaths, rotated: Vec<Rotated>) {
         let Some(fresh) = merged(&stored, &rotated.handed, &rotated.jar) else {
             continue;
         };
-        if let Err(e) = store.save_in(backend, &fresh) {
-            tracing::warn!(error = %e, "the cookies the browser rotated could not be stored");
+        let saved = match account
+            .while_signed_in(stored.created_at, || store.save_in(backend, &fresh))
+        {
+            Ok(Some(())) => true,
+            Ok(None) => {
+                tracing::debug!("skipping cookie write-back: account was signed out");
+                false
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "the cookies the browser rotated could not be stored");
+                false
+            }
+        };
+        if !saved {
             continue;
         }
         tracing::debug!("stored the cookies the browser rotated");
@@ -194,7 +208,9 @@ mod tests {
         let mut rotated = Vec::new();
         for (sessionid, token) in [("42%3Aabc%3A1", "t42"), ("43%3Adef%3A1", "t43")] {
             let session = stored(sessionid);
-            let store = secrets.session_of(&paths.account(session.ds_user_id));
+            let account = paths.account(session.ds_user_id);
+            account.admit_session(session.created_at).unwrap();
+            let store = secrets.session_of(&account);
             store.save(&session).unwrap();
             rotated.push(Rotated::new(
                 session.ds_user_id,
@@ -229,5 +245,40 @@ mod tests {
         assert_eq!(fresh.csrftoken.unwrap().expose(), "old-token");
         assert_eq!(fresh.mid.as_deref(), Some("device-mid"));
         assert_eq!(fresh.datr.as_deref(), Some("fresh-datr"));
+    }
+
+    /// A session signed out while the browser held cookies is never written
+    /// back over the sign-out.
+    #[test]
+    fn a_signed_out_account_keeps_no_rotated_cookies() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        let secrets = SecretStore::new(paths.clone(), true).with_service(&format!(
+            "snob-ig-test-write-back-signed-out-{}",
+            std::process::id()
+        ));
+        let session = stored("42%3Aabc%3A1");
+        let account = paths.account(session.ds_user_id);
+        let store = secrets.session_of(&account);
+        store.save(&session).unwrap();
+        account.admit_session(session.created_at).unwrap();
+        account.sign_out().unwrap();
+
+        keep(
+            &secrets,
+            &paths,
+            vec![Rotated::new(
+                session.ds_user_id,
+                session.fingerprint(),
+                jar("42%3Aabc%3A1", "rotated-token"),
+            )],
+        );
+
+        let kept = store.load().unwrap().unwrap();
+        assert_eq!(
+            kept.csrftoken.unwrap().expose(),
+            "old-token",
+            "write-back must not overwrite after sign_out"
+        );
     }
 }

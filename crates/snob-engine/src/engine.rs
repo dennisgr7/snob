@@ -38,6 +38,10 @@ pub struct EngineConfig {
     pub attended: bool,
     /// This host's `max_wait` and `spend_alone`, for every account it opens.
     pub limits: OpenConfig,
+    /// The day's cap on an agent's writes (`mcp_acts::WRITES_A_DAY` by
+    /// default): the one place the cap lives across checks ahead and act
+    /// recording.
+    pub writes_a_day: u32,
     /// Where notices said outside any call go.
     pub notices: Arc<dyn Notices>,
     /// The host's root stop. **The engine installs no signal handler**:
@@ -63,6 +67,7 @@ impl EngineConfig {
             layout: Layout::Settle,
             attended: false,
             limits: OpenConfig::default(),
+            writes_a_day: crate::runtime::mcp_acts::WRITES_A_DAY,
             notices: crate::runtime::host::stderr_notices(),
             stop: CancelToken::default(),
         }
@@ -195,6 +200,7 @@ struct Inner {
     helper: Option<Helper>,
     transport: Transport,
     limits: OpenConfig,
+    writes_a_day: u32,
     stop: CancelToken,
 }
 
@@ -320,6 +326,7 @@ impl Engine {
             layout,
             attended,
             limits,
+            writes_a_day,
             notices,
             stop,
         } = config;
@@ -383,6 +390,7 @@ impl Engine {
                 helper,
                 transport,
                 limits,
+                writes_a_day,
                 stop,
             })),
             settled,
@@ -414,6 +422,10 @@ impl Engine {
 
     pub fn limits(&self) -> OpenConfig {
         self.0.limits.clone()
+    }
+
+    pub fn writes_a_day(&self) -> u32 {
+        self.0.writes_a_day
     }
 
     pub fn stop(&self) -> &CancelToken {
@@ -486,13 +498,6 @@ impl Engine {
         match found {
             Ok(viewer) => Ok(Some(viewer)),
             Err(Unresolved::NoAccount) => Ok(None),
-            Err(unknown @ Unresolved::Unknown(_)) => {
-                let error = unknown.into_error();
-                Err(Failure::of(match error.downcast::<ExitError>() {
-                    Ok(exit) => exit.with_reason("no_such_account").into(),
-                    Err(error) => error,
-                }))
-            }
             Err(other) => Err(Failure::of(other.into_error())),
         }
     }
@@ -687,6 +692,7 @@ mod tests {
             helper: None,
             transport: Transport::Nothing,
             limits: OpenConfig::default(),
+            writes_a_day: crate::runtime::mcp_acts::WRITES_A_DAY,
             stop: CancelToken::default(),
         }));
         (engine, me)

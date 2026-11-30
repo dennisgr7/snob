@@ -41,17 +41,7 @@ fn whose(
         return Ok(None);
     };
     let registry = Registry::load(engine.paths()).map_err(anyhow::Error::from)?;
-    let named = match crate::runtime::account::named(name, &registry) {
-        Ok(viewer) => viewer,
-        Err(unknown @ Unresolved::Unknown(_)) => {
-            let error = unknown.into_error();
-            return Err(match error.downcast::<ExitError>() {
-                Ok(exit) => exit.with_reason("no_such_account").into(),
-                Err(error) => error.into(),
-            });
-        }
-        Err(other) => return Err(other.into_error().into()),
-    };
+    let named = crate::runtime::account::named(name, &registry).map_err(Unresolved::into_error)?;
     if acting.map(|viewer| viewer.pk) != Some(named.pk) {
         return Err(ExitError::new(
             crate::runtime::exit::ExitCode::Error,

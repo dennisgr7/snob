@@ -21,7 +21,6 @@ pub async fn run(args: FollowArgs, verb: Verb) -> Result<ExitCode> {
     let request = snob_engine::api::writes::follow::Request {
         verb,
         target: args.target.clone(),
-        writes_a_day: None,
     };
     // No progress bar: two requests, and the write may sit on the write
     // budget for a quarter of an hour, which is a wait to be told about in a

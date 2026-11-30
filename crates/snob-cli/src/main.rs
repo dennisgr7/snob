@@ -439,6 +439,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 max_wait: cli.max_wait,
                 spend_alone: cli.spend_alone,
             },
+            writes_a_day: snob_engine::runtime::mcp_acts::WRITES_A_DAY,
             notices: snob_cli::front::notices(),
             stop,
         })

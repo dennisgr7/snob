@@ -193,6 +193,10 @@ pub struct Ahead {
 /// `after_session` (for command-specific session/browser requirements), reads
 /// standing budget state, refuses active cooldowns, enforces any agent write
 /// cap, and checks `max_wait`. Sends nothing and writes nothing.
+///
+/// **`SNOB_IGNORE_COOLDOWN` is deliberately not honored here**: that escape
+/// hatch is for a person at a terminal alone (`detach::NEVER_INHERITED`,
+/// `snob-mcp/src/child.rs`), never for an agent.
 pub fn check_ahead(
     secrets: &SessionStore,
     paths: &AccountPaths,

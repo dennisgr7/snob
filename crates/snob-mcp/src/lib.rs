@@ -267,9 +267,6 @@ struct Server {
     pinned: Option<Arc<str>>,
     /// What a yes given in the chat may confirm.
     in_chat: ConfirmInChat,
-    /// How many writes agents may make on the account in a day, which each
-    /// write's child is handed and enforces (`tools::Confirmed`).
-    writes_a_day: u32,
     /// How long a call's children may wait for the request budget.
     waits: Waits,
     /// Hands out the ticket that goes with a question and redeems it once,
@@ -295,9 +292,14 @@ impl Server {
         closing: CancelToken,
     ) -> anyhow::Result<Self> {
         let waits = Waits::given(settings.max_wait);
-        let env = Arc::new(
-            front::ServerEnv::from_launch(&launch, None)?.serving(waits.call, closing.clone()),
-        );
+        let writes_a_day = settings
+            .writes_a_day
+            .unwrap_or(snob_engine::runtime::mcp_acts::WRITES_A_DAY);
+        let env = Arc::new(front::ServerEnv::from_launch(&launch, None)?.serving(
+            waits.call,
+            writes_a_day,
+            closing.clone(),
+        ));
         Ok(Self {
             launch: Arc::new(launch),
             env,
@@ -306,9 +308,6 @@ impl Server {
             any_account: settings.any_account,
             pinned: settings.pinned.as_deref().map(Arc::from),
             in_chat,
-            writes_a_day: settings
-                .writes_a_day
-                .unwrap_or(snob_engine::runtime::mcp_acts::WRITES_A_DAY),
             waits,
             sealer: Arc::new(seal::Sealer::new()?),
             in_flight: Arc::new(InFlight::default()),
@@ -331,7 +330,6 @@ impl Server {
     fn offer(&self) -> tools::Offer<'_> {
         tools::Offer {
             writes: self.writes,
-            writes_a_day: self.writes_a_day,
             downloads: self.downloads.as_deref(),
             accounts: self.any_account,
             pinned: self.pinned.as_deref(),
@@ -662,7 +660,6 @@ impl ServerHandler for Server {
         let confirmed = via.map(|via| tools::Confirmed {
             via,
             client: client.as_deref(),
-            writes_a_day: self.writes_a_day,
         });
 
         let response = match plan.run {
@@ -1307,7 +1304,6 @@ impl Server {
             let confirmed = given.map(|(via, _)| tools::Confirmed {
                 via,
                 client: client.as_deref(),
-                writes_a_day: self.writes_a_day,
             });
             let arguments = request.arguments.clone().unwrap_or_default();
             return self
@@ -1326,7 +1322,6 @@ impl Server {
             Yes::Agent(AgentYes {
                 via,
                 client,
-                writes_a_day: self.writes_a_day,
                 bound_to,
             })
         });
@@ -1840,7 +1835,6 @@ mod tests {
     fn every_tool() -> Vec<Value> {
         let everything = tools::Offer {
             writes: true,
-            writes_a_day: 10,
             downloads: Some("/srv/snob downloads"),
             accounts: true,
             pinned: None,
@@ -2131,7 +2125,6 @@ mod tests {
     fn tools_list_advertises_a_real_cache_ttl() {
         let tools = tools::specs(tools::Offer {
             writes: true,
-            writes_a_day: 25,
             downloads: Some("/tmp"),
             accounts: true,
             pinned: None,

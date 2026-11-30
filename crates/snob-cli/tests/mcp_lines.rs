@@ -13,7 +13,6 @@ use snob_mcp::tools::{Confirmed, Offer, Plan, job_plan};
 
 const EVERYTHING: Offer<'static> = Offer {
     writes: true,
-    writes_a_day: 10,
     downloads: Some("/srv/snob downloads"),
     accounts: true,
     pinned: None,
@@ -22,7 +21,6 @@ const EVERYTHING: Offer<'static> = Offer {
 const BY_CHAT: Confirmed<'static> = Confirmed {
     via: ConfirmedVia::Chat,
     client: Some("client 1"),
-    writes_a_day: 10,
 };
 
 fn planned_job(tool: &str, args: Value) -> Plan {

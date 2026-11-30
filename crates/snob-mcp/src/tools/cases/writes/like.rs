@@ -48,11 +48,7 @@ fn planned(
         Some(_) => Err("\"reel\" is not a reel's link nor its code".to_string()),
     }?;
     Ok(case::new::<api::writes::Like>(
-        api::writes::like::Request {
-            verb,
-            reel,
-            writes_a_day: Some(offer.writes_a_day),
-        },
+        api::writes::like::Request { verb, reel },
         Shape::Whole,
     ))
 }

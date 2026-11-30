@@ -20,7 +20,6 @@ pub async fn run(args: LikeArgs, verb: Verb) -> Result<ExitCode> {
     let request = snob_engine::api::writes::like::Request {
         verb,
         reel: args.target.clone(),
-        writes_a_day: None,
     };
     // No progress bar: two requests, the reel's page and the like.
     let call = Call {

@@ -58,6 +58,7 @@ impl Unresolved {
                 ExitCode::Error,
                 format!("no account {} is signed in here", shown(&name)),
             )
+            .with_reason("no_such_account")
             .with_hint("see \"snob account list\", or sign in as it with \"snob login --add\"")
             .into(),
             Self::Ambiguous(name) => ExitError::new(
