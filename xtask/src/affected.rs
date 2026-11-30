@@ -1,7 +1,8 @@
 //! `affected`: the tests the changed files can reach.
 //!
 //! In the repository's workspace, the reverse dependencies of each changed
-//! crate and the source-reading guards, then snob-ig's doc tests when it or
+//! crate (of a change to its integration tests alone, that crate's tests)
+//! and the source-reading guards, then snob-ig's doc tests when it or
 //! snob-core changed. **The app is a second workspace, so a
 //! second cargo**: its tests run after the workspace's when a change is under
 //! `apps/desktop/`, in a crate it links, or in what builds both. When only the
@@ -20,12 +21,16 @@ use crate::step::Step;
 /// Nextest filter matching the source-reading guards that walk the repository.
 pub const GUARDS_FILTER: &str = "package(snob-core) & kind(test)";
 
+/// snob-core's tests, the guards among them: what a change to its
+/// integration tests alone reaches.
+const CORE_FILTER: &str = "package(snob-core)";
+
 /// Root paths whose changes affect how the whole workspace builds or tests.
-const BUILD_WIDE_FILES: [&str; 5] = [
+/// Not `deny.toml`: `cargo deny` reads it, and no test but the guards.
+const BUILD_WIDE_FILES: [&str; 4] = [
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
-    "deny.toml",
     ".config/nextest.toml",
 ];
 
@@ -46,6 +51,10 @@ const APP_DIR: &str = "apps/desktop/";
 /// Workspace directories that hold member crates (`crates/<dir>/` and
 /// `testing/<dir>/`).
 const PACKAGE_ROOTS: [&str; 2] = ["crates/", "testing/"];
+
+/// A crate's integration tests, below its directory: each is a binary of
+/// that crate alone, which nothing else builds on or reads but the guards.
+const TESTS_DIR: &str = "tests/";
 
 /// What a set of changed paths runs.
 #[derive(Debug, PartialEq, Eq)]
@@ -89,10 +98,10 @@ pub fn steps(root: &Path, args: &Args, screen: Screen) -> Result<Vec<Step>, Stri
     Ok(steps)
 }
 
-/// What nextest builds for a filter: the guards alone are snob-core's, so
-/// only it is built; anything else may reach any crate.
+/// What nextest builds for a filter: the guards, or snob-core's tests, alone
+/// are snob-core's, so only it is built; anything else may reach any crate.
 fn selection_of(filter: String) -> Selection {
-    if filter == GUARDS_FILTER {
+    if filter == GUARDS_FILTER || filter == CORE_FILTER {
         return Selection {
             packages: vec!["snob-core"],
             filter: Some(filter),
@@ -182,12 +191,12 @@ pub fn reach_of(paths: &[&str], packages: &BTreeMap<String, String>) -> Reach {
             || BUILDS_THE_APP_TOO
                 .iter()
                 .any(|wide| path == wide || (wide.ends_with('/') && path.starts_with(wide)))
-            || package_of(path, packages).is_some_and(|package| THE_APP_LINKS.contains(&package))
+            || built_on(path, packages).is_some_and(|package| THE_APP_LINKS.contains(&package))
     });
     let filter = filter_for(paths, packages);
     let ig_doc_tests = filter.as_deref() == Some("all()")
         || paths.iter().any(|path| {
-            package_of(path, packages)
+            built_on(path, packages)
                 .is_some_and(|package| THE_IG_DOC_TESTS_BUILD_ON.contains(&package))
         });
     Reach {
@@ -208,6 +217,21 @@ fn package_of<'a>(path: &str, packages: &'a BTreeMap<String, String>) -> Option<
         .map(String::as_str)
 }
 
+/// The package a path belongs to when what depends on that package builds
+/// on it: anywhere in it but its integration tests.
+fn built_on<'a>(path: &str, packages: &'a BTreeMap<String, String>) -> Option<&'a str> {
+    package_of(path, packages).filter(|_| !in_tests_dir(path))
+}
+
+/// Whether a path is in a package's integration tests (`<root><dir>/tests/`).
+fn in_tests_dir(path: &str) -> bool {
+    PACKAGE_ROOTS
+        .iter()
+        .find_map(|prefix| path.strip_prefix(prefix))
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(_, inside)| inside.starts_with(TESTS_DIR))
+}
+
 /// Decides the nextest `-E` filter expression for a list of repository-relative paths.
 /// Returns `None` when nothing changed.
 fn filter_for(paths: &[&str], packages: &BTreeMap<String, String>) -> Option<String> {
@@ -216,6 +240,7 @@ fn filter_for(paths: &[&str], packages: &BTreeMap<String, String>) -> Option<Str
     }
 
     let mut affected = BTreeSet::new();
+    let mut tests_alone = BTreeSet::new();
     for &path in paths {
         if BUILD_WIDE_FILES.contains(&path)
             || BUILD_WIDE_PREFIXES.iter().any(|p| path.starts_with(p))
@@ -243,18 +268,27 @@ fn filter_for(paths: &[&str], packages: &BTreeMap<String, String>) -> Option<Str
                 // Unknown or removed crate directory: fall back safely.
                 return Some("all()".to_string());
             };
-            affected.insert(pkg.as_str());
+            if in_tests_dir(path) {
+                tests_alone.insert(pkg.as_str());
+            } else {
+                affected.insert(pkg.as_str());
+            }
         }
     }
 
-    if affected.is_empty() {
+    if affected.is_empty() && tests_alone.is_empty() {
         return Some(GUARDS_FILTER.to_string());
     }
+    if affected.is_empty() && tests_alone.iter().eq(["snob-core"].iter()) {
+        return Some(CORE_FILTER.to_string());
+    }
 
-    let mut terms: Vec<String> = affected
-        .into_iter()
-        .map(|p| format!("rdeps({p})"))
-        .collect();
+    let mut terms: Vec<String> = affected.iter().map(|p| format!("rdeps({p})")).collect();
+    terms.extend(
+        tests_alone
+            .difference(&affected)
+            .map(|p| format!("package({p})")),
+    );
     terms.push(format!("({GUARDS_FILTER})"));
     Some(terms.join(" | "))
 }
@@ -289,13 +323,70 @@ mod tests {
             "Cargo.toml",
             "Cargo.lock",
             "rust-toolchain.toml",
-            "deny.toml",
             ".config/nextest.toml",
             ".cargo/config.toml",
             "xtask/src/main.rs",
         ] {
             assert_eq!(filter_for(&[path], &pkgs).as_deref(), Some("all()"));
         }
+    }
+
+    #[test]
+    fn the_deny_configuration_reaches_the_guards_alone() {
+        assert_eq!(
+            reach_of(&["deny.toml"], &sample_packages()),
+            Reach {
+                filter: Some(GUARDS_FILTER.to_string()),
+                ig_doc_tests: false,
+                app: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_crates_integration_test_reaches_that_crate_alone() {
+        let pkgs = sample_packages();
+        assert_eq!(
+            reach_of(&["crates/snob-engine/tests/login.rs"], &pkgs),
+            Reach {
+                filter: Some(
+                    "package(snob-engine) | (package(snob-core) & kind(test))".to_string()
+                ),
+                ig_doc_tests: false,
+                app: false,
+            }
+        );
+        // A guard changed: snob-core's tests, built as `test guards` does.
+        let guard = reach_of(&["crates/snob-core/tests/fronts.rs"], &pkgs);
+        assert_eq!(
+            guard,
+            Reach {
+                filter: Some(CORE_FILTER.to_string()),
+                ig_doc_tests: false,
+                app: false,
+            }
+        );
+        let selection = selection_of(guard.filter.unwrap());
+        assert_eq!(selection.packages, ["snob-core"]);
+        assert!(!selection.whole_workspace);
+        // Its sources beside still reach what depends on it.
+        assert_eq!(
+            filter_for(
+                &[
+                    "crates/snob-cli/tests/common/mod.rs",
+                    "crates/snob-engine/tests/layout.rs",
+                    "crates/snob-engine/src/lib.rs",
+                ],
+                &pkgs
+            )
+            .as_deref(),
+            Some("rdeps(snob-engine) | package(snob-cli) | (package(snob-core) & kind(test))")
+        );
+        // A crate's `src/tests/` is its sources, not its integration tests.
+        assert_eq!(
+            filter_for(&["crates/snob-ig/src/tests/x.rs"], &pkgs).as_deref(),
+            Some("rdeps(snob-ig) | (package(snob-core) & kind(test))")
+        );
     }
 
     #[test]

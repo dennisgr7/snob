@@ -62,10 +62,11 @@ adds about 5 minutes in the workspace and 6 for the app.
   affected [--base <rev>] [--browser] [--open-browser-window] 30 s to 5 min
       Before each commit: the tests the files changed since the merge
       base with origin/dev (else dev, or <rev>) can reach: the crates
-      depending on them and the source-reading guards, snob-ig's doc
-      tests when snob-ig or snob-core changed, then, in the app's own
-      cargo, the app's tests when the app, a crate it links or what
-      builds both changed. A change to the app alone runs the guards and
+      depending on them (on a crate's tests/ alone, that crate's tests)
+      and the source-reading guards, snob-ig's doc tests when snob-ig
+      or snob-core changed, then, in the app's own cargo, the app's
+      tests when the app, a crate it links or what builds both
+      changed. A change to the app alone runs the guards and
       the app (30 s and 96 s). Everything changed is `test all`.
 
   verify [cli|mcp|browser|app]...                             2.5 to 40 min
