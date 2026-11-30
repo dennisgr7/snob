@@ -45,7 +45,7 @@ Static CRT and `/Brepro` on Windows come from `.cargo/config.toml`.
 1. Changes land on `dev` by pull request; Dependabot targets `dev` weekly
    (cargo updates lockfile-only).
 2. A release commit sets the version (subject `Snob CLI X.Y.Z`); `dev` goes to
-   `main` by pull request, reviewed by `claude-code-review.yml`. **The
+   `main` by pull request. **The
    release after 0.9.0's commit also moves `packaging/render.sh`'s
    description to the three writes**, in the `.deb`'s words: CI renders the
    released version's manifests and fails on any difference, and 0.9.0's
@@ -92,8 +92,7 @@ for byte):
   when it is the newest version, attested like the archives.
 
 Workflows pin every action to a commit SHA with its version in a comment, and
-start from `permissions: contents: read`. `claude.yml` and
-`claude-code-review.yml` take effect only once identical on `main`.
+start from `permissions: contents: read`.
 
 ## Git
 
