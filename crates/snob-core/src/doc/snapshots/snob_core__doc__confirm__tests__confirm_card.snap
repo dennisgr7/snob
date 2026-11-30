@@ -1,0 +1,35 @@
+---
+source: crates/snob-core/src/doc/confirm.rs
+expression: "serde_json::to_string_pretty(&card.to_json()).unwrap()"
+---
+{
+  "account": {
+    "follows_you": {
+      "as_of": 1799990000,
+      "holds": true
+    },
+    "is_private": false,
+    "is_verified": true,
+    "name": "Some One",
+    "pk": 7,
+    "username": "someone",
+    "you_follow": {
+      "as_of": 1800000000,
+      "holds": false
+    }
+  },
+  "action": "follow",
+  "effect": "They will be notified.",
+  "picture": {
+    "bytes": 3,
+    "mime": "image/jpeg",
+    "of": "account"
+  },
+  "reel": null,
+  "viewer": {
+    "pk": 42,
+    "username": "me"
+  },
+  "writes_a_day": 10,
+  "writes_left": 7
+}

@@ -93,7 +93,7 @@ impl UseCase for Follow {
 /// **A target that cannot be a username is refused before anything else**,
 /// so nothing a front was handed reaches the question or the record of an
 /// agent's act but a name Instagram could give.
-fn refuse_unless_a_username(target: &str) -> Result<(), Failure> {
+pub(super) fn refuse_unless_a_username(target: &str) -> Result<(), Failure> {
     if snob_core::model::possible_username(target) {
         return Ok(());
     }

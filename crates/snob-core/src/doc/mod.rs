@@ -112,6 +112,7 @@ pub fn samples() -> Vec<Sample> {
     [
         accounts::samples(),
         automations::samples(),
+        confirm::samples(),
         error::samples(),
         estimate::samples(),
         history::samples(),

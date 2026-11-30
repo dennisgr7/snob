@@ -283,3 +283,109 @@ async fn a_sign_out_takes_the_accounts_cache() {
         None
     );
 }
+
+/// The card a yes is asked with is what is stored here: the profile a read
+/// kept, and the small picture a view kept, **with nothing sent**, no
+/// address and no path in it.
+#[tokio::test]
+async fn a_card_is_made_from_what_is_kept_and_sends_nothing() {
+    use snob_core::doc::confirm::{CardAction, PictureOf};
+    use snob_engine::api::{self, Call};
+    use snob_engine::{Engine, EngineConfig, Opened, Transport};
+
+    let (_root, sandbox) = sandbox();
+    let (app, session) = signed_in(&sandbox, world::ME, "card").await;
+    let me = Pk::new(world::ME);
+    let someone = Pk::new(world::SOMEONE);
+    app.profile_named("someone", None).await.unwrap();
+    app.seed_user_for_test(&snob_core::model::User::named(someone, "someone"))
+        .unwrap();
+    let account = sandbox.paths.account(me);
+    let jpeg = [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3];
+    std::fs::create_dir_all(account.cached_picture(someone).parent().unwrap()).unwrap();
+    std::fs::write(account.cached_picture(someone), jpeg).unwrap();
+    drop(app);
+
+    let Opened { engine, .. } = Engine::open(EngineConfig {
+        helper: None,
+        transport: Transport::PlainHttp,
+        ..EngineConfig::new(sandbox.paths.clone(), sandbox.secrets())
+    })
+    .await
+    .expect("the engine opens");
+    let card = |action, target: Option<&str>| {
+        let engine = engine.clone();
+        let target = target.map(str::to_string);
+        async move {
+            engine
+                .run::<api::writes::Card>(
+                    Call::quiet(api::Who::Pk(me)),
+                    api::writes::card::Request { action, target },
+                )
+                .await
+                .expect("a card")
+        }
+    };
+    let sent = sent_by(&session, async {
+        let follow = card(CardAction::Follow, Some("@someone")).await;
+        let stored = follow.account.as_ref().expect("the account");
+        assert_eq!(stored.pk, Some(someone));
+        assert_eq!(stored.username, "someone");
+        let picture = follow.picture.as_ref().expect("the kept picture");
+        assert_eq!(picture.of, PictureOf::Account);
+        assert_eq!(picture.mime, "image/jpeg");
+        assert_eq!(picture.data, jpeg);
+        assert_eq!(follow.writes_left, None, "a person's call counts no writes");
+        assert!(stored.name.is_some(), "the name the profile read kept");
+        let told = snob_core::doc::Document::to_json(&follow).to_string();
+        let data_dir = sandbox.paths.data_dir().display().to_string();
+        for never in ["http", "pfp_url", "cdninstagram", &data_dir] {
+            assert!(!told.contains(never), "{never} in {told}");
+        }
+
+        // A like's card reads no reel: what is kept of it, here nothing.
+        let like = card(
+            CardAction::Like,
+            Some("https://www.instagram.com/reel/DAbCdEfGhIj/"),
+        )
+        .await;
+        assert_eq!(
+            like.reel.as_ref().map(|reel| reel.code.as_str()),
+            Some("DAbCdEfGhIj")
+        );
+        assert!(like.picture.is_none());
+
+        let agents = engine
+            .run::<api::writes::Card>(
+                Call {
+                    by: api::By::Agent,
+                    ..Call::quiet(api::Who::Pk(me))
+                },
+                api::writes::card::Request {
+                    action: CardAction::Unfollow,
+                    target: Some("someone".into()),
+                },
+            )
+            .await
+            .expect("an agent's card");
+        assert_eq!(agents.writes_left, Some(agents.writes_a_day.unwrap()));
+
+        let logout = card(CardAction::Logout, None).await;
+        assert_eq!(logout.account.as_ref().and_then(|own| own.pk), Some(me));
+    })
+    .await;
+    assert!(sent.is_empty(), "a card sends nothing: {sent:?}");
+
+    // What the write would refuse, the card refuses too.
+    let refused = engine
+        .run::<api::writes::Card>(
+            Call::quiet(api::Who::Pk(me)),
+            api::writes::card::Request {
+                action: CardAction::Like,
+                target: Some("https://www.instagram.com/p/DAbCdEfGhIj/".into()),
+            },
+        )
+        .await;
+    assert!(refused.is_err());
+    engine.close().await;
+}

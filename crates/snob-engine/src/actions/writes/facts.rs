@@ -1,16 +1,26 @@
-//! What is stored here about the account a write is about, and the writes
-//! agents have left, read before the yes: **from files alone, nothing sent
-//! and nothing marked seen**. It fills a write's question
-//! (`follow::question_ahead`, `like::question`).
+//! What is stored here about the account or the reel a write is about, and
+//! the writes agents have left, read before the yes: **from files alone,
+//! nothing sent and nothing marked seen** (no reel is read: a like's picture
+//! is the thumbnail a view already kept). It fills a write's question
+//! (`follow::question_ahead`, `like::question`) and the card a front may
+//! draw (`api::writes::Card`).
 
 use anyhow::Result;
-use snob_core::doc::confirm::{CardAccount, Stored};
+use snob_core::doc::ViewerRef;
+use snob_core::doc::confirm::{
+    CardAccount, CardAction, CardPicture, CardReel, ConfirmCard, PictureOf, Stored,
+};
 use snob_core::model::{ListKind, printable};
 use snob_core::{Epoch, EpochMs, Pk};
 
-use crate::store::cache;
+use crate::runtime::app::Viewer;
+use crate::store::cache::{self, Drawing};
 use crate::store::db::{Store, mcp_acts, own_writes, snapshots, users};
 use crate::store::paths::AccountPaths;
+
+/// The most a stored picture may weigh to be handed on: a small picture's
+/// most.
+const PICTURE_AT_MOST: usize = crate::actions::media::MAX_SMALL_PICTURE;
 
 /// The writes agents may still make on an account today, this one included,
 /// out of the day's cap.
@@ -101,6 +111,122 @@ fn newer(one: Option<Stored>, other: Option<Stored>) -> Option<Stored> {
         (Some(one), Some(other)) if other.as_of > one.as_of => Some(other),
         (one, other) => one.or(other),
     }
+}
+
+/// The small picture of `pk` a view kept for this account, when one is and
+/// it is a picture under [`PICTURE_AT_MOST`].
+pub fn account_picture(paths: &AccountPaths, pk: Pk) -> Option<CardPicture> {
+    kept(cache::picture(paths, pk)?, PictureOf::Account)
+}
+
+/// The thumbnail of the reel `code` a view kept for this account, when one
+/// is: **a file read, never the reel**, which nothing here may mark seen.
+pub fn reel_picture(paths: &AccountPaths, code: &str) -> Option<CardPicture> {
+    kept(
+        cache::drawing(paths, Drawing::Thumb, code)?,
+        PictureOf::Reel,
+    )
+}
+
+/// The picture at `file`, of `of`, read up to [`PICTURE_AT_MOST`]: none when
+/// it is larger, cannot be read, or is not one of the kinds Instagram serves.
+fn kept(file: std::path::PathBuf, of: PictureOf) -> Option<CardPicture> {
+    use std::io::Read as _;
+    let mut data = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take(PICTURE_AT_MOST as u64 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    if data.len() > PICTURE_AT_MOST {
+        return None;
+    }
+    let mime = crate::actions::media::picture_type(&data)?;
+    Some(CardPicture {
+        of,
+        mime,
+        bytes: data.len(),
+        data,
+    })
+}
+
+/// The card for `action` as `viewer`, from files alone: `target` is the
+/// account's username for a follow or an unfollow, the reel's code for a
+/// like or its undoing, each as the use case checked it, and nothing for a
+/// sign-out or a purge, which are of `viewer`. `writes_a_day` is the cap of
+/// an agent's call; none for a person's.
+pub fn card(
+    paths: &AccountPaths,
+    viewer: &Viewer,
+    action: CardAction,
+    target: Option<&str>,
+    writes_a_day: Option<u32>,
+) -> Result<ConfirmCard> {
+    let store = Store::open(paths)?;
+    let is_a_write = matches!(
+        action,
+        CardAction::Follow | CardAction::Unfollow | CardAction::Like | CardAction::Unlike
+    );
+    let budget = match writes_a_day {
+        Some(cap) if is_a_write => Some(budget(&store, cap, snob_core::clock::now_ms())?),
+        _ => None,
+    };
+    let target = target.unwrap_or_default();
+    let (account, reel, picture) = match action {
+        CardAction::Follow | CardAction::Unfollow => {
+            let account = account(paths, &store, viewer.pk, target)?;
+            let picture = account.pk.and_then(|pk| account_picture(paths, pk));
+            (Some(account), None, picture)
+        }
+        CardAction::Like | CardAction::Unlike => (
+            None,
+            Some(CardReel {
+                code: target.to_string(),
+            }),
+            reel_picture(paths, target),
+        ),
+        CardAction::Logout | CardAction::Purge => {
+            let mut own = account(
+                paths,
+                &store,
+                viewer.pk,
+                viewer.safe_username().as_deref().unwrap_or_default(),
+            )?;
+            own.pk = Some(viewer.pk);
+            // How an account stands with itself says nothing.
+            own.you_follow = None;
+            own.follows_you = None;
+            (Some(own), None, account_picture(paths, viewer.pk))
+        }
+    };
+    let effect = match action {
+        CardAction::Follow => {
+            follow_effect(account.as_ref().and_then(|account| account.is_private)).to_string()
+        }
+        CardAction::Unfollow => UNFOLLOW_EFFECT.to_string(),
+        CardAction::Like => LIKE_EFFECT.to_string(),
+        CardAction::Unlike => UNLIKE_EFFECT.to_string(),
+        CardAction::Logout => "snob signs this account out on this computer: nothing can act as \
+                               it again until the person signs in."
+            .to_string(),
+        CardAction::Purge => "Everything snob keeps of this account on this computer goes: its \
+                              session, its stored lists, its jobs and its browser profile. It \
+                              cannot be undone."
+            .to_string(),
+    };
+    Ok(ConfirmCard {
+        action,
+        account,
+        reel,
+        effect,
+        writes_left: budget.map(|budget| budget.left),
+        writes_a_day: budget.map(|budget| budget.of),
+        picture,
+        viewer: ViewerRef {
+            pk: viewer.pk,
+            username: viewer.safe_username(),
+        },
+    })
 }
 
 /// What a follow does, as far as it is known whether the account is private.
@@ -215,6 +341,25 @@ mod tests {
         assert_eq!(unknown.pk, None);
         assert_eq!(unknown.username, "nobody");
         assert_eq!(unknown.you_follow, None);
+    }
+
+    /// A picture is handed on up to a small one's most, and only one of the
+    /// kinds Instagram serves.
+    #[test]
+    fn a_kept_picture_is_handed_on_only_as_a_small_picture() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("picture");
+        let mut jpeg = vec![0xff, 0xd8, 0xff];
+        jpeg.resize(PICTURE_AT_MOST, 0);
+        std::fs::write(&file, &jpeg).unwrap();
+        let kept_one = kept(file.clone(), PictureOf::Reel).expect("at the most");
+        assert_eq!(kept_one.bytes, PICTURE_AT_MOST);
+        assert_eq!(kept_one.mime, "image/jpeg");
+        jpeg.push(0);
+        std::fs::write(&file, &jpeg).unwrap();
+        assert!(kept(file.clone(), PictureOf::Reel).is_none(), "over it");
+        std::fs::write(&file, b"<html>").unwrap();
+        assert!(kept(file, PictureOf::Reel).is_none(), "not a picture");
     }
 
     #[test]

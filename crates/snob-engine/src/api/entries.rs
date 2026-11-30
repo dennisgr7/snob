@@ -65,6 +65,7 @@ pub fn entries() -> Vec<Entry> {
         media::highlights::entry(),
         media::pfp::entry(),
         media::stories::entry(),
+        writes::card::entry(),
         writes::follow::entry(),
         writes::like::entry(),
     ]

@@ -86,7 +86,8 @@ a list and of a scan), `lists::Scan`, `lists::StoredScan`, `history::Snapshots`,
 or a tab's listing), `content::Post` (a post printed with its comments),
 `content::Likers`, `media::Stories`, `media::Highlights` (the tray, or what one
 highlight holds), `media::Pfp`, `media::Fetch`, `writes::Follow` (follow and
-unfollow), `writes::Like` (like and unlike),
+unfollow), `writes::Like` (like and unlike), `writes::Card` (the card a yes is
+asked with),
 `automations::{AutomationsList, AutomationStart}` and
 `jobs::{JobShow, JobList, JobCancel}`. **A new action is written as a use case; nothing
 is added to the older path.**
@@ -190,6 +191,16 @@ Moved from the old AGENTS.md:
     scan that shows nothing. `snob scan`, a job's `scan` and `snob_scan`
     walk it, their dry run says so, and what was read is served as cut
     short.
+
+  - **No front offers the card a yes is asked with yet** (`api::writes::Card`, the
+    document `snob_core::doc::confirm::ConfirmCard`): for a follow, an unfollow, a
+    like, its undoing, a sign-out or a purge, what is stored here of the account or
+    the reel, what the yes does, the writes agents have left today, and the kept
+    picture as bytes beside the JSON (at most a small picture's 512 KiB), **from
+    files alone**: nothing is sent, no reel is read and none marked seen, and no
+    address or path is in it (`actions::writes::facts`). It is for an MCP Apps card
+    the client draws and never hands the model; a person at a terminal is asked the
+    question itself, in the same words (`follow::question_ahead`).
 
   A new exception goes in this list in the same change. An unlisted gap is a bug.
 - Parity is a review rule, not yet a test: nothing fails when a front falls
