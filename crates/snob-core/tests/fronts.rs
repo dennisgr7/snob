@@ -13,7 +13,8 @@
 //!
 //! **A way to send ([`WAYS_TO_SEND`]) has no bound at all** since wave 4's
 //! seal: a front names none outside [`PERMANENT`], and the engine re-exports
-//! none of them, nor hands out its client, outside a test build
+//! none of them, nor hands out its client or the browser's protocol, outside
+//! a test build
 //! (`the_engine_reexports_values_and_never_a_way_to_send`).
 
 mod common;
@@ -52,14 +53,16 @@ const NAMES: [&str; 17] = [
     "interrupt::install",
 ];
 
-/// A client, its pacer, or a way to reach them: bound to none (wave 4's
-/// seal), and re-exported by the engine only to a test build.
-const WAYS_TO_SEND: [&str; 5] = [
+/// A client, its pacer, a browser driven by hand, or a way to reach them:
+/// bound to none (wave 4's seal), and handed out by the engine only to a
+/// test build.
+const WAYS_TO_SEND: [&str; 6] = [
     ".client()",
     "client_shared",
     "IgClient",
     ".pacer()",
     "Pacer",
+    "cdp::",
 ];
 
 /// A document built by hand, counted only where a command or a tool answers.
@@ -136,7 +139,6 @@ const BOUNDS: &[(&str, &str, usize)] = &[
     ),
     ("crates/snob-cli/src/commands/highlights.rs", "json!(", 1),
     ("crates/snob-cli/src/commands/import.rs", "json!(", 1),
-    ("crates/snob-cli/src/commands/login.rs", "cdp::", 5),
     (
         "crates/snob-cli/src/commands/login.rs",
         "interrupt::install",
@@ -238,9 +240,9 @@ const SENDING_MODULES: [&str; 4] = [
     "snob_ig",
 ];
 
-/// The accessors of `App` that hand out its client, which only the engine
-/// and a test build may call.
-const CLIENT_ACCESSORS: [&str; 3] = ["fn client(", "fn client_shared(", "fn pacer("];
+/// What hands out the client or the browser's protocol, which only the
+/// engine and a test build may reach: `App`'s accessors and `browser::cdp`.
+const HANDED_OUT: [&str; 4] = ["fn client(", "fn client_shared(", "fn pacer(", "mod cdp"];
 
 #[test]
 fn the_engine_reexports_values_and_never_a_way_to_send() {
@@ -294,9 +296,9 @@ fn ways_to_send_handed_out(name: &str, contents: &str) -> Vec<String> {
             at = end;
             continue;
         }
-        if CLIENT_ACCESSORS
+        if HANDED_OUT
             .iter()
-            .any(|accessor| line.starts_with(&format!("pub {accessor}")))
+            .any(|item| line.starts_with(&format!("pub {item}")))
         {
             found.push(format!("{name}:{}: {}", at + 1, line.trim_end()));
         }
@@ -367,13 +369,18 @@ pub mod pace {
 }
 #[cfg(not(feature = \"testing\"))]
 pub use snob_ig::pace::Pace;
+pub mod cdp;
+#[cfg(feature = \"fixtures\")]
+pub mod cdp;
+#[cfg(not(feature = \"fixtures\"))]
+pub(crate) mod cdp;
 ";
     let found = ways_to_send_handed_out("crates/snob-engine/src/runtime/ig.rs", planted);
     let lines: Vec<usize> = found
         .iter()
         .map(|f| f.split(':').nth(1).unwrap().parse().unwrap())
         .collect();
-    assert_eq!(lines, [1, 2, 6, 7, 10, 24], "{found:#?}");
+    assert_eq!(lines, [1, 2, 6, 7, 10, 24, 25], "{found:#?}");
 }
 
 #[test]

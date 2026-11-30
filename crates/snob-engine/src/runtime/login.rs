@@ -26,6 +26,7 @@ use crate::browser::headless::profile::{self, ProfileSwap};
 use crate::browser::{cdp, owner};
 use crate::runtime::app::{Held, OpenConfig, Viewer};
 use crate::runtime::host::{self, Notices, Progress, Wait};
+use crate::runtime::relay::Relay;
 
 /// Where a session came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -384,6 +385,67 @@ async fn collect(
     };
 
     Ok((cookies, user_agent))
+}
+
+/// How long a login in a browser is waited for before it is given up on.
+pub const LOGIN_TIMEOUT: std::time::Duration = cdp::LOGIN_TIMEOUT;
+
+/// [`in_a_window`], for a login watched from another machine: `browser` runs
+/// here without a window on `profile`, and its tab is relayed through a
+/// tunnel to a page in the person's own browser (`runtime::relay`) until the
+/// session is in it. `relayed` is handed the relay once the login page is
+/// on, for the front to say how to reach it. As in a windowed login, a
+/// profile still signed in is taken as it is, and `requested_user_agent`
+/// wins over the browser's own.
+pub async fn remotely(
+    browser: &Browser,
+    requested_user_agent: Option<String>,
+    profile: &Path,
+    paths: &AppPaths,
+    cancel: &CancelToken,
+    progress: &dyn Progress,
+    relayed: impl FnOnce(&Relay),
+) -> Result<(BrowserCookies, String)> {
+    let notices = host::current_notices();
+    let relay = Relay::bind(paths)?;
+    let crate::browser::headless::RemoteLogin {
+        cdp,
+        tab,
+        user_agent,
+    } = crate::browser::headless::for_a_remote_login(browser, profile, paths, cancel).await?;
+    let user_agent = requested_user_agent.unwrap_or(user_agent);
+    let outcome = relay_the_tab(&cdp, &tab, relay, cancel, progress, &*notices, relayed).await;
+    cdp.close().await;
+    outcome.map(|cookies| (cookies, user_agent))
+}
+
+async fn relay_the_tab(
+    cdp: &cdp::Cdp,
+    tab: &str,
+    relay: Relay,
+    cancel: &CancelToken,
+    progress: &dyn Progress,
+    notices: &dyn Notices,
+    relayed: impl FnOnce(&Relay),
+) -> Result<BrowserCookies> {
+    if let Some(existing) = cdp.instagram_cookies().await? {
+        notices.info(STILL_LOGGED_IN);
+        return Ok(existing);
+    }
+    // Only now, with the tab dressed (`headless::for_a_remote_login`): the
+    // login page's first request already carries the identity every request
+    // after it will.
+    cdp.page_call(
+        tab,
+        "Page.navigate",
+        serde_json::json!({ "url": cdp::login_url() }),
+        cdp::CALL_TIMEOUT,
+    )
+    .await?;
+    relayed(&relay);
+    let captured = relay.serve(cdp, tab, cancel, progress).await;
+    progress.finish();
+    captured
 }
 
 /// Said when the profile a login opens is still signed in.

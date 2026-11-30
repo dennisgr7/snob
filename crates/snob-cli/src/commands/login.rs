@@ -6,12 +6,10 @@
 //! that there was nowhere to put the result.
 
 use anyhow::{Context, Result, bail};
-use snob_engine::browser::{self, cdp};
+use snob_engine::browser;
 use snob_engine::platform::system::{interrupt, seat};
-use snob_engine::runtime::CancelToken;
 use snob_engine::runtime::app::Viewer;
 use snob_engine::runtime::exit::{self, ExitCode, ExitError};
-use snob_engine::runtime::ig::BrowserCookies;
 use snob_engine::runtime::login::{self, Agent, ByBrowser, Check, Method, Opened, Stored};
 use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::relay::Relay;
@@ -264,7 +262,17 @@ async fn by_browser(
                     found.name,
                     opened.kept_at.display(),
                 ));
-                capture_remotely(&found, requested, opened.profile, paths, &cancel).await
+                let progress = Progress::new(true);
+                login::remotely(
+                    &found,
+                    requested,
+                    opened.profile,
+                    paths,
+                    &cancel,
+                    &progress,
+                    |relay| ui::info(&remote_instructions(relay, seat.ssh.as_ref())),
+                )
+                .await
             } else {
                 ui::info(&format!(
                     "Opening {} on Instagram's login page.\n\
@@ -274,7 +282,7 @@ async fn by_browser(
                      {} minutes. Ctrl+C to cancel.",
                     found.name,
                     opened.kept_at.display(),
-                    cdp::LOGIN_TIMEOUT.as_secs() / 60
+                    login::LOGIN_TIMEOUT.as_secs() / 60
                 ));
                 let progress = Progress::new(true);
                 login::in_a_window(&found, requested, opened.profile, &cancel, &progress).await
@@ -289,61 +297,6 @@ async fn by_browser(
             Ok(ExitCode::Interrupted)
         }
     }
-}
-
-/// [`login::in_a_window`], for a login watched from another machine: the browser runs here
-/// without a window, and its tab is relayed through a tunnel to a page in the
-/// person's own browser (`snob_engine::runtime::relay`), until the session is in it.
-async fn capture_remotely(
-    found: &browser::Browser,
-    requested_user_agent: Option<String>,
-    profile: &std::path::Path,
-    paths: &AppPaths,
-    cancel: &CancelToken,
-) -> Result<(BrowserCookies, String)> {
-    let relay = Relay::bind(paths)?;
-    let browser::headless::RemoteLogin {
-        cdp,
-        tab,
-        user_agent,
-    } = browser::headless::for_a_remote_login(found, profile, paths, cancel).await?;
-    // An explicit --user-agent still wins, as in a windowed login.
-    let user_agent = requested_user_agent.unwrap_or(user_agent);
-    let outcome = relayed(&cdp, &tab, relay, cancel).await;
-    cdp.close().await;
-    outcome.map(|cookies| (cookies, user_agent))
-}
-
-async fn relayed(
-    cdp: &cdp::Cdp,
-    tab: &str,
-    relay: Relay,
-    cancel: &CancelToken,
-) -> Result<BrowserCookies> {
-    // As in a windowed login: a profile still signed in is taken as it is.
-    if let Some(existing) = cdp.instagram_cookies().await? {
-        ui::info(login::STILL_LOGGED_IN);
-        return Ok(existing);
-    }
-    // Only now, with the tab dressed (`headless::for_a_remote_login`): the
-    // login page's first request already carries the identity every request
-    // after it will.
-    cdp.page_call(
-        tab,
-        "Page.navigate",
-        serde_json::json!({ "url": cdp::login_url() }),
-        cdp::CALL_TIMEOUT,
-    )
-    .await?;
-    ui::info(&remote_instructions(
-        &relay,
-        seat::Seat::here().ssh.as_ref(),
-    ));
-    // One bar, started once nothing else is printed.
-    let progress = Progress::new(true);
-    let captured = relay.serve(cdp, tab, cancel, &progress).await;
-    progress.finish();
-    captured
 }
 
 /// What to do on the computer the person is at, for `relay`.
@@ -369,7 +322,7 @@ fn remote_instructions(relay: &Relay, ssh: Option<&seat::Ssh>) -> String {
          use \"snob login --paste\" instead.\n",
         relay.tunnel(ssh),
         relay.link(),
-        cdp::LOGIN_TIMEOUT.as_secs() / 60
+        login::LOGIN_TIMEOUT.as_secs() / 60
     )
 }
 

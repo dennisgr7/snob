@@ -16,7 +16,14 @@
 //! engine it names `system`, and `host` and `sentences` for what it says
 //! (`crates/snob-core/tests/layers.rs` reads the sources).
 
+// The browser's protocol is the engine's own: a front drives no browser by
+// hand (`crates/snob-core/tests/fronts.rs`). Other crates' tests probe a
+// browser with it.
+#[cfg(feature = "fixtures")]
+#[doc(hidden)]
 pub mod cdp;
+#[cfg(not(feature = "fixtures"))]
+pub(crate) mod cdp;
 pub mod headless;
 mod installed;
 pub mod owner;

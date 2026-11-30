@@ -95,15 +95,14 @@ Left to move, in the order they depend on each other:
 
 1. The downloads (a post's files, the stories', a highlight's), a post looked into
    from a grid, and the page of a profile as the app reads it.
-2. The login window driven from a distance (`login --remote`), which the command line
-   still choreographs over `browser::cdp` itself.
-3. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the
+2. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the
    engine's insides no longer public.
 
 **No front holds a way to send**: the engine's functions take an `App`, never a client,
-`App::client` and `App::client_shared` are the engine's own, and `runtime::ig` and
-`runtime::pace` re-export values alone; the client and the pacer reach another crate
-only in a test build (`fronts.rs`, `the_engine_reexports_values_and_never_a_way_to_send`).
+`App::client`, `App::client_shared` and `browser::cdp` are the engine's own (a login
+watched from another machine is `runtime::login::remotely`), and `runtime::ig` and
+`runtime::pace` re-export values alone; the client, the pacer and the browser's protocol
+reach another crate only in a test build (`fronts.rs`, `the_engine_reexports_values_and_never_a_way_to_send`).
 
 `fronts.rs` counts what is left, per file and name; a count only goes down.
 
