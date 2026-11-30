@@ -439,7 +439,17 @@ mod tests {
         let mut child = start(command).unwrap();
         assert!(!child.nothing_left());
         child.kill();
-        assert!(child.nothing_left());
+        // What the shell started is reaped by init, not here, so its group
+        // can outlive the kill by a moment: under load, long enough to fail
+        // a single look 2 runs in 3.
+        let started = std::time::Instant::now();
+        while !child.nothing_left() {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "something the child started outlived its kill"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     /// The rule the header states, held deterministically: while a browser
