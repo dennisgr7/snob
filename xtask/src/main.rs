@@ -41,8 +41,9 @@ shows on this one, so they run with the other browser-driven tests, and
 --open-browser-window changes nothing there. Elsewhere every flow leaves
 them out unless given it, and then a real browser window opens on the
 screen; the Linux container runs them on a display of its own. The
-app's harness runs hidden on Windows and under xvfb-run on Linux
-(refused without it), and is refused on macOS, where nothing hides it.
+app's harness runs hidden on Windows and under xvfb-run with openbox
+on Linux, as CI runs it (refused without them, saying what to install),
+and is refused on macOS, where nothing hides it.
 
 Times are wall-clock with the build warm, measured 2026-11-28 and 29 on
 the author's Windows 11 machine (16 threads); where two are given, the

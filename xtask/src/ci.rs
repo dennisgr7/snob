@@ -230,7 +230,10 @@ mod tests {
         let linux = ci_steps(
             &asked(&[]),
             Os::Linux,
-            Screen::Linux { xvfb_run: true },
+            Screen::Linux {
+                xvfb_run: true,
+                window_manager: true,
+            },
             Lines::All,
         )
         .unwrap();
@@ -258,13 +261,18 @@ mod tests {
         let steps = ci_steps(
             &asked(&[]),
             Os::Linux,
-            Screen::Linux { xvfb_run: true },
+            Screen::Linux {
+                xvfb_run: true,
+                window_manager: true,
+            },
             Lines::All,
         )
         .unwrap();
         assert!(steps.iter().all(|step| step.env.is_empty()));
         assert!(
-            steps[9].shown().contains("xvfb-run -a cargo harness quick"),
+            steps[9].shown().contains(
+                "xvfb-run -a bash ../../tools/ci/with-a-window-manager.sh cargo harness quick"
+            ),
             "{}",
             steps[9].shown()
         );

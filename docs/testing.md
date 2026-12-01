@@ -41,7 +41,10 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
   and run by hand there, nextest takes `-E 'not binary(browser_pipe)'`. Its login
   window opens on a page the test serves on a loopback port, never Instagram's: the build
   without the `testing` seam cannot point it there, and ignores that test. The app's
-  harness hides its windows on Windows and runs under `xvfb-run` on Linux.
+  harness hides its windows on Windows and runs under `xvfb-run` on Linux, with
+  openbox on that display as CI runs it (`tools/ci/with-a-window-manager.sh`), and
+  is refused, saying what to install, without `xvfb-run`, `openbox` or `xprop`:
+  without a window manager no window is focused and no reel plays.
 - It works from anywhere in the repository except below `apps/desktop` and in `fuzz/`.
 - On Windows what a flow runs keeps its temporary files under `target/tmp/xtask`, so a
   test killed half-way leaves its sandbox where `cargo clean` removes it, never on the

@@ -190,8 +190,10 @@ if [[ "$os" == "Linux" ]]; then
   elif (( DESKTOP )); then
     skip "no dpkg here; see tools/ci/desktop.Dockerfile for what the app links"
   fi
-  # Tools some tests use and skip without; nothing here is required.
-  for tool in ffmpeg xvfb-run; do
+  # Tools some tests use and skip without; nothing here is required. The
+  # harness's step of `cargo xtask ci` asks for the last three
+  # (tools/ci/with-a-window-manager.sh).
+  for tool in ffmpeg xvfb-run openbox xprop; do
     if have "$tool"; then ok "optional: $tool"; else skip "optional, not installed: $tool"; fi
   done
   if have chromium || have chromium-browser || have google-chrome; then

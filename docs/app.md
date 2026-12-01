@@ -359,8 +359,8 @@ pictures, one of the window when it failed, and the app's log.
   runs the Linux ones in Docker under Xvfb, with a browser in the image and
   a window manager (openbox) on the display, without which no window is
   ever looked at and Reels never plays (`tools/ci/desktop.sh` runs the
-  workflow's lines, and the window manager, which the workflow does not
-  start yet). The source-reading
+  workflow's lines; the workflow, the container and `cargo xtask ci` start
+  the window manager with `tools/ci/with-a-window-manager.sh`). The source-reading
   guards of `crates/snob-core/tests/` read `apps/desktop` too, from the root.
 
 ### What is verified, and what is not

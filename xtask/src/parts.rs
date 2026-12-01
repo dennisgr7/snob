@@ -350,8 +350,13 @@ pub enum Screen {
     /// puts its login window on a desktop of its own.
     Windows,
     /// The harness cannot hide them: they go to a display that exists
-    /// nowhere, when `xvfb-run` is installed.
-    Linux { xvfb_run: bool },
+    /// nowhere, when `xvfb-run` is installed, with a window manager on it
+    /// when openbox and xprop are, which focuses each window as it opens
+    /// (`tools/ci/with-a-window-manager.sh`).
+    Linux {
+        xvfb_run: bool,
+        window_manager: bool,
+    },
     /// Nothing hides them.
     Other,
 }
@@ -368,6 +373,7 @@ impl Screen {
         } else if cfg!(target_os = "linux") {
             Screen::Linux {
                 xvfb_run: on_the_path("xvfb-run"),
+                window_manager: on_the_path("openbox") && on_the_path("xprop"),
             }
         } else {
             Screen::Other
@@ -383,16 +389,36 @@ fn on_the_path(program: &str) -> bool {
 /// `cargo harness quick` (or what `extra` names), **the app's windows kept
 /// off the screen or the harness refused**: hidden on Windows whatever
 /// `SNOB_HARNESS_WINDOW` says, on a display of their own under `xvfb-run`
-/// on Linux (Wayland's taken away, which GPUI would choose first), and
-/// refused elsewhere, where nothing can hide them.
+/// on Linux (Wayland's taken away, which GPUI would choose first) with
+/// openbox on it, as CI runs it, and refused elsewhere, where nothing can
+/// hide them. Without a window manager no window is focused and the app
+/// plays no reel, so the reels scenarios would fail: refused too, saying
+/// what to install.
 pub fn harness(extra: &[String], screen: Screen) -> Result<Step, String> {
     let step = Step::cargo(Dir::Desktop, &["harness"]).with_args(&harness_args(extra)?);
     match screen {
         Screen::Windows => Ok(step.with_args(&["--window", "hidden"])),
-        Screen::Linux { xvfb_run: true } => Ok(step
-            .without_env("WAYLAND_DISPLAY")
-            .under(&["xvfb-run", "-a"])),
-        Screen::Linux { xvfb_run: false } => Err("the harness would put the app's window on \
+        Screen::Linux {
+            xvfb_run: true,
+            window_manager: true,
+        } => Ok(step.without_env("WAYLAND_DISPLAY").under(&[
+            "xvfb-run",
+            "-a",
+            "bash",
+            "../../tools/ci/with-a-window-manager.sh",
+        ])),
+        Screen::Linux {
+            xvfb_run: true,
+            window_manager: false,
+        } => Err(
+            "the harness's display needs a window manager, which focuses the app's \
+             window as it opens, or its reels play nothing: install openbox and xprop \
+             (Debian's `openbox x11-utils`), or run `cargo xtask docker desktop`"
+                .to_string(),
+        ),
+        Screen::Linux {
+            xvfb_run: false, ..
+        } => Err("the harness would put the app's window on \
              this display: install xvfb-run (Debian's `xvfb`) to give it a display of its \
              own, or run `cargo xtask docker desktop`"
             .to_string()),
@@ -513,7 +539,11 @@ mod tests {
             agent.shown()
         );
         assert!(!agent.args.contains(&"-E".to_string()), "{}", agent.shown());
-        for elsewhere in [Screen::Linux { xvfb_run: true }, Screen::Other] {
+        let linux = Screen::Linux {
+            xvfb_run: true,
+            window_manager: true,
+        };
+        for elsewhere in [linux, Screen::Other] {
             assert!(!elsewhere.hides_the_login_window(), "{elsewhere:?}");
         }
     }
@@ -711,13 +741,18 @@ mod tests {
             harness(&[], Screen::Windows).unwrap().shown(),
             "(cd apps/desktop && cargo harness quick --window hidden)"
         );
+        let linux = |xvfb_run, window_manager| Screen::Linux {
+            xvfb_run,
+            window_manager,
+        };
         assert_eq!(
-            harness(&[], Screen::Linux { xvfb_run: true })
-                .unwrap()
-                .shown(),
-            "(cd apps/desktop && env -u WAYLAND_DISPLAY xvfb-run -a cargo harness quick)"
+            harness(&[], linux(true, true)).unwrap().shown(),
+            "(cd apps/desktop && env -u WAYLAND_DISPLAY xvfb-run -a bash \
+             ../../tools/ci/with-a-window-manager.sh cargo harness quick)"
         );
-        assert!(harness(&[], Screen::Linux { xvfb_run: false }).is_err());
+        let no_window_manager = harness(&[], linux(true, false)).unwrap_err();
+        assert!(no_window_manager.contains("openbox"), "{no_window_manager}");
+        assert!(harness(&[], linux(false, true)).is_err());
         assert!(harness(&[], Screen::Other).is_err());
         assert!(verify_steps(root(), &asked(&["app"]), Screen::Other).is_err());
         assert!(verify_steps(root(), &asked(&["cli"]), Screen::Other).is_ok());

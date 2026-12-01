@@ -95,17 +95,8 @@ jobs:
           run=(cargo run --quiet --locked --features testing --example harness -- $SUITES)
           if [[ "$RUNNER_OS" == Linux ]]; then
             # A window manager focuses each window as it opens: the app plays
-            # a reel only while its window is looked at (tools/ci/desktop.sh).
-            xvfb-run -a bash -c '
-              said=$(mktemp)
-              openbox --sm-disable >/dev/null 2>"$said" &
-              for _ in $(seq 100); do
-                xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id" && exec "$@"
-                sleep 0.1
-              done
-              echo "desktop.yml: no window manager answered on the display in 10 s; openbox said:" >&2
-              cat "$said" >&2
-              exit 1' with-a-window-manager "${run[@]}"
+            # a reel only while its window is looked at.
+            xvfb-run -a bash ../../tools/ci/with-a-window-manager.sh "${run[@]}"
           else
             "${run[@]}"
           fi
