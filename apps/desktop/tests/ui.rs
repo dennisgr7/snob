@@ -805,3 +805,38 @@ async fn the_band_goes_back_over_the_steps_taken_by_its_arrow_and_its_keys(
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
     assert!(disabled(&app, cx, "band-back"));
 }
+
+/// A tip's box is the panel's color and its words the text's: never a
+/// white box under the dark theme's light words, nor an empty one with more
+/// contrast.
+async fn a_tip_is_drawn_in_the_look_s_colors(cx: &mut TestAppContext, more_contrast: bool) {
+    use gpui_kit::component::Theme;
+    use snob_desktop::ui::look::color;
+
+    let app = open_with(
+        cx,
+        Scripted::with(Vec::new()),
+        Settings {
+            dark: true,
+            more_contrast,
+            ..Settings::default()
+        },
+    );
+    app.until_screen(cx, start()).await;
+    let palette = Palette::of(Scheme::Dark, more_contrast);
+    cx.update(|cx| {
+        let theme = Theme::global(cx);
+        assert_eq!(theme.tokens.popover.color, color(palette.panel));
+        assert_eq!(theme.popover_foreground, color(palette.text));
+    });
+}
+
+#[gpui_kit::test]
+async fn a_tip_is_drawn_in_the_dark_theme_s_colors(cx: &mut TestAppContext) {
+    a_tip_is_drawn_in_the_look_s_colors(cx, false).await;
+}
+
+#[gpui_kit::test]
+async fn a_tip_is_drawn_in_the_dark_theme_s_colors_with_more_contrast(cx: &mut TestAppContext) {
+    a_tip_is_drawn_in_the_look_s_colors(cx, true).await;
+}

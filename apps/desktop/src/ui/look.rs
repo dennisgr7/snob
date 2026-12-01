@@ -124,6 +124,9 @@ pub fn wear(look: Look, cx: &mut App) {
     theme.primary_foreground = color(palette.on_accent);
     theme.popover = color(palette.panel);
     theme.popover_foreground = color(palette.text);
+    // A tip's box is drawn from the toolkit's token, not its color: kept
+    // to the panel's, or it stays white under the dark theme's light text.
+    theme.tokens.popover = theme.colors.popover.into();
     theme.danger = color(palette.error);
     // What the toolkit's own moves follow: its scrollbar's.
     cx.set_reduce_motion(look.settings.reduce_motion);
