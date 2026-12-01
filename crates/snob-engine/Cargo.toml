@@ -100,8 +100,12 @@ base64.workspace = true
 # already names; on Unix, `F_SETPIPE_SZ` and `killpg` (`src/platform/system/child.rs`).
 # Also DPAPI session sealing (`store::secrets`), directory DACLs (`store::fs_security`),
 # `GetDiskFreeSpaceExW` (`store::disk`), and the native Windows keyring backend.
+# `RtlGetVersion` and `GlobalMemoryStatusEx`, the system's version and its
+# memory for what snob records of the machine (`platform::system::machine`):
+# `Wdk_System_SystemServices` declares the first, and both name types of
+# `Win32_System_SystemInformation`. No crate is added.
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_System_SystemInformation"] }
 # Native Windows Credential Manager store.
 windows-native-keyring-store.workspace = true
 

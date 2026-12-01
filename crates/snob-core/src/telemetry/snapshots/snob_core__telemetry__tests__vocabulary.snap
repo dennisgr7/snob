@@ -461,6 +461,11 @@ About
   spend
   download
   other
+  walk
+  likers
+  sign_out
+  accounts
+  automation
 Reaction
   retry
   cooldown
@@ -679,6 +684,7 @@ Ram
   to_16
   to_32
   over_32
+  unknown
 Kind
   null
   bool

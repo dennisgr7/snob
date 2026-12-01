@@ -132,6 +132,12 @@ impl AppPaths {
         self.data.join("shared.db")
     }
 
+    /// What snob records of its own use (`store::telemetry`): its database,
+    /// and what a panic left for the next process to move into it.
+    pub fn telemetry_dir(&self) -> PathBuf {
+        self.data.join("telemetry")
+    }
+
     /// Where a database whose account could not be told goes, until a login
     /// claims it.
     pub fn unclaimed_dir(&self) -> PathBuf {

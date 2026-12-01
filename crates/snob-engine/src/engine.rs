@@ -1,6 +1,7 @@
 //! The engine of one data directory, opened once per process. **The only code
 //! that sets the process-wide state** (trust, the helper binary, where requests
-//! leave from, the layout, attended, where notices go, the root stop).
+//! leave from, the layout, attended, where notices go, the root stop, and the
+//! recorder of what the process does, when the host has not begun it).
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ use crate::session::app::{Acting, OpenConfig};
 use crate::store::paths::{AccountPaths, AppPaths};
 use crate::store::secrets::SecretStore;
 use snob_core::outcome::Outcome;
+use snob_core::telemetry::Process;
 
 /// What a host opens the engine with.
 pub struct EngineConfig {
@@ -54,6 +56,10 @@ pub struct EngineConfig {
     /// what runs**: a host leaving in order calls [`Engine::close`] first,
     /// which cancels it after the browsers' cookies are kept.
     pub stop: CancelToken,
+    /// What this process is, for what it records of its own use
+    /// (`telemetry::begin`, which the first of a host's start and this open
+    /// calls). `other`/`embedded` by default: a host with no word of its own.
+    pub process: Process,
 }
 
 impl EngineConfig {
@@ -73,6 +79,7 @@ impl EngineConfig {
             writes_a_day: crate::agents::mcp_acts::WRITES_A_DAY,
             notices: crate::foundations::host::stderr_notices(),
             stop: CancelToken::default(),
+            process: crate::telemetry::EMBEDDED,
         }
     }
 }
@@ -335,6 +342,7 @@ impl Engine {
             writes_a_day,
             notices,
             stop,
+            process,
         } = config;
         let opening = Opening {
             config: paths.config_dir().to_path_buf(),
@@ -371,6 +379,7 @@ impl Engine {
             (transport, _) => transport,
         };
         if first {
+            crate::telemetry::begin(&paths, process);
             set_the_process(
                 &paths,
                 stop.clone(),

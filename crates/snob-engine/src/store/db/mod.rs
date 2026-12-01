@@ -185,7 +185,10 @@ impl Store {
 /// can: the chain is one transaction, and `PRAGMA foreign_keys` inside one is
 /// a no-op. Left on, the first table rebuilt by create-copy-drop-rename would
 /// cascade its `DROP TABLE` and silently empty `snapshot_members`.
-fn migrate(conn: &mut Connection, migrations: &Migrations<'_>) -> Result<(), StoreError> {
+pub(in crate::store) fn migrate(
+    conn: &mut Connection,
+    migrations: &Migrations<'_>,
+) -> Result<(), StoreError> {
     let before = user_version(conn).unwrap_or(0);
 
     conn.pragma_update(None, "foreign_keys", "OFF")?;
@@ -218,7 +221,10 @@ fn migrate(conn: &mut Connection, migrations: &Migrations<'_>) -> Result<(), Sto
     Ok(())
 }
 
-fn meta_get(conn: &Connection, key: &str) -> Result<Option<String>, StoreError> {
+pub(in crate::store) fn meta_get(
+    conn: &Connection,
+    key: &str,
+) -> Result<Option<String>, StoreError> {
     Ok(conn
         .query_row(
             "SELECT value FROM meta WHERE key = ?1",
@@ -228,7 +234,11 @@ fn meta_get(conn: &Connection, key: &str) -> Result<Option<String>, StoreError> 
         .optional()?)
 }
 
-fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<(), StoreError> {
+pub(in crate::store) fn meta_set(
+    conn: &Connection,
+    key: &str,
+    value: &str,
+) -> Result<(), StoreError> {
     conn.execute(
         "INSERT INTO meta (key, value) VALUES (?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -256,13 +266,13 @@ pub(crate) fn plan(conn: &Connection, sql: &str) -> String {
 }
 
 /// What the migration runner counts up to. `0` on a database that has none.
-fn user_version(conn: &Connection) -> Result<i64, StoreError> {
+pub(in crate::store) fn user_version(conn: &Connection) -> Result<i64, StoreError> {
     Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
 }
 
 /// Settings applied on every open, by `SqliteRateBudget::open` and
 /// `Shared::open` too. `foreign_keys` is not here: [`migrate`] owns it.
-fn configure(conn: &Connection) -> Result<(), StoreError> {
+pub(in crate::store) fn configure(conn: &Connection) -> Result<(), StoreError> {
     conn.busy_timeout(Duration::from_millis(5_000))?;
 
     // `journal_mode` returns a row, so `pragma_update` would fail on it.
@@ -373,7 +383,11 @@ fn sidecar(path: &Path, suffix: &str) -> std::path::PathBuf {
 
 /// Refuses a database written by a newer build. `known` is the length of the
 /// file's own chain: `shared.db` has one of its own.
-fn reject_newer_schema(conn: &Connection, path: &Path, known: usize) -> Result<(), StoreError> {
+pub(in crate::store) fn reject_newer_schema(
+    conn: &Connection,
+    path: &Path,
+    known: usize,
+) -> Result<(), StoreError> {
     let found = user_version(conn)?;
     if found as usize > known {
         return Err(StoreError::SchemaFromNewerSnob {

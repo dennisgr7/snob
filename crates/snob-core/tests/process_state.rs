@@ -151,6 +151,16 @@ const PROCESS_STATE: &[(&str, &str, &str)] = &[
         "who this process is, for a walk's claim",
     ),
     (
+        "crates/snob-engine/src/store/telemetry.rs",
+        "MIGRATIONS",
+        "the telemetry file's migrations, built once from constants",
+    ),
+    (
+        "crates/snob-engine/src/telemetry/mod.rs",
+        "RECORDER",
+        "the process's recorder, begun by the first of a host's start and Engine::open",
+    ),
+    (
         "crates/snob-engine/src/store/fs_security.rs",
         "RESTRICTED",
         "the directories whose DACL this process already wrote",

@@ -1,0 +1,268 @@
+use super::*;
+use snob_core::EpochMs;
+use snob_core::outcome::Outcome;
+use snob_core::telemetry::{Front, OfferAfter};
+
+const COMMAND: Process = Process {
+    front: Front::Cli,
+    role: Role::Command,
+};
+
+fn sandbox() -> (tempfile::TempDir, AppPaths) {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::rooted_at(tmp.path());
+    paths.ensure_dirs().unwrap();
+    (tmp, paths)
+}
+
+fn kinds(paths: &AppPaths) -> Vec<&'static str> {
+    super::super::recorded(paths, 1_000)
+        .unwrap()
+        .iter()
+        .map(|record| record.event.kind().as_str())
+        .collect()
+}
+
+/// Whether `check` comes true within a second and a half: less than a
+/// write's wait, so what it sees was written at once.
+fn soon(check: impl Fn() -> bool) -> bool {
+    let until = Instant::now() + Duration::from_millis(1_500);
+    while Instant::now() < until {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    check()
+}
+
+fn failure() -> Event {
+    Event::Failed {
+        error: None,
+        outcome: Outcome::Error,
+        reason: None,
+    }
+}
+
+#[test]
+fn a_full_queue_drops_its_oldest_normal_events_and_counts_them() {
+    let record = |seq: u32, event: Event| Record {
+        at: EpochMs::new(0),
+        run: 1,
+        seq,
+        event,
+    };
+    let mut queue = Queue::default();
+    assert_eq!(queue.push(record(0, failure()), 3), (true, 1));
+    assert_eq!(
+        queue.push(record(1, Event::Setting { on: true }), 3),
+        (false, 2)
+    );
+    queue.push(record(2, Event::Setting { on: true }), 3);
+    queue.push(record(3, Event::Setting { on: true }), 3);
+    queue.push(record(4, Event::Setting { on: true }), 3);
+    let (records, dropped) = queue.take();
+    assert_eq!(
+        records.iter().map(|record| record.seq).collect::<Vec<_>>(),
+        [0, 3, 4],
+        "the failure is kept, the oldest normal ones go"
+    );
+    assert_eq!(dropped, 2);
+    assert_eq!(queue.take(), (Vec::new(), 0));
+}
+
+#[test]
+fn a_failure_is_written_at_once_and_offered() {
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    recorder.record(failure());
+    assert!(
+        soon(|| kinds(&paths) == ["started", "failed"]),
+        "{:?}",
+        kinds(&paths)
+    );
+    assert_eq!(
+        super::super::offer::pending(&paths),
+        Some(OfferAfter::Failure)
+    );
+}
+
+#[test]
+fn a_failure_nobody_watched_is_offered_as_such() {
+    let (_tmp, paths) = sandbox();
+    let watch = Process {
+        front: Front::Cli,
+        role: Role::WatchOnce,
+    };
+    let recorder = Recorder::start(&paths, watch, false);
+    recorder.record(failure());
+    assert!(soon(|| super::super::offer::pending(&paths).is_some()));
+    assert_eq!(
+        super::super::offer::pending(&paths),
+        Some(OfferAfter::Unattended)
+    );
+}
+
+#[test]
+fn a_normal_event_waits_for_the_write() {
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    recorder.record(Event::Setting { on: true });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !crate::store::telemetry::file(&paths).exists(),
+        "nothing is opened before the first write"
+    );
+    recorder.flush(Duration::from_secs(5));
+    assert_eq!(kinds(&paths), ["started", "setting"]);
+    assert_eq!(super::super::offer::pending(&paths), None);
+}
+
+#[test]
+fn turned_off_nothing_is_recorded_and_no_file_is_made() {
+    let (_tmp, paths) = sandbox();
+    setting::keep(
+        &paths,
+        &setting::Stored {
+            enabled: false,
+            ..setting::Stored::default()
+        },
+    )
+    .unwrap();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    assert!(!recorder.enabled());
+    recorder.record(failure());
+    recorder.flush(Duration::from_secs(5));
+    drop(recorder);
+    assert!(!paths.telemetry_dir().exists());
+
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, true);
+    recorder.record(failure());
+    recorder.flush(Duration::from_secs(5));
+    drop(recorder);
+    assert!(!paths.telemetry_dir().exists(), "off by the environment");
+}
+
+#[test]
+fn the_setting_is_read_again_at_a_write() {
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    recorder.flush(Duration::from_secs(5));
+    assert_eq!(kinds(&paths), ["started"]);
+
+    setting::keep(
+        &paths,
+        &setting::Stored {
+            enabled: false,
+            ..setting::Stored::default()
+        },
+    )
+    .unwrap();
+    recorder.record(Event::Setting { on: true });
+    recorder.flush(Duration::from_secs(5));
+    assert_eq!(kinds(&paths), ["started"], "turned off in another process");
+    assert!(!recorder.enabled());
+}
+
+#[test]
+fn a_data_directory_that_is_gone_is_not_made_again() {
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    recorder.flush(Duration::from_secs(5));
+    assert!(paths.telemetry_dir().exists());
+
+    std::fs::remove_dir_all(paths.data_dir()).unwrap();
+    recorder.record(failure());
+    recorder.flush(Duration::from_secs(5));
+    drop(recorder);
+    assert!(!paths.data_dir().exists());
+}
+
+#[test]
+fn stopped_it_records_nothing_more() {
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    recorder.flush(Duration::from_secs(5));
+    recorder.stop();
+    assert!(!recorder.enabled());
+    std::fs::remove_dir_all(paths.data_dir()).unwrap();
+    recorder.record(failure());
+    recorder.flush(Duration::from_secs(1));
+    drop(recorder);
+    assert!(!paths.data_dir().exists());
+}
+
+/// A panic leaves its record and what led to it in a file, and the next
+/// process to write moves it into the database and offers it.
+#[test]
+fn a_panic_is_written_by_the_next_process() {
+    let (_tmp, paths) = sandbox();
+    let first = Recorder::start(&paths, COMMAND, false);
+    first.record(Event::Setting { on: true });
+    first.panicked("/home/someone/snob/crates/snob-engine/src/engine.rs", 42);
+    let left: Vec<_> = std::fs::read_dir(paths.telemetry_dir())
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        left.len() == 1 && left[0].starts_with(CRASH_PREFIX),
+        "{left:?}"
+    );
+    let text = std::fs::read_to_string(paths.telemetry_dir().join(&left[0])).unwrap();
+    assert!(!text.contains("someone"), "no path is kept: {text}");
+    // Killed before its write: what it queued is lost, the file is not.
+    std::mem::forget(first);
+
+    let next = Recorder::start(&paths, COMMAND, false);
+    next.flush(Duration::from_secs(5));
+    let kinds = kinds(&paths);
+    assert!(kinds.contains(&"panicked"), "{kinds:?}");
+    assert_eq!(
+        kinds.iter().filter(|kind| **kind == "setting").count(),
+        1,
+        "what led to it came along: {kinds:?}"
+    );
+    assert_eq!(
+        super::super::offer::pending(&paths),
+        Some(OfferAfter::Crash)
+    );
+    assert!(
+        std::fs::read_dir(paths.telemetry_dir())
+            .unwrap()
+            .flatten()
+            .all(|entry| !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(CRASH_PREFIX)),
+        "the file is gone once written"
+    );
+    let panicked = super::super::recorded(&paths, 100)
+        .unwrap()
+        .into_iter()
+        .find_map(|record| match record.event {
+            Event::Panicked { file, line } => Some((file, line)),
+            _ => None,
+        });
+    assert_eq!(
+        panicked,
+        Some((SourceId::of("crates/snob-engine/src/engine.rs"), 42))
+    );
+}
+
+#[test]
+fn an_answered_offer_is_cleared_and_a_shown_one_is_not() {
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    recorder.record(failure());
+    assert!(soon(|| super::super::offer::pending(&paths).is_some()));
+    super::super::offer::answered(&paths, snob_core::telemetry::OfferAnswer::Shown);
+    assert_eq!(
+        super::super::offer::pending(&paths),
+        Some(OfferAfter::Failure)
+    );
+    super::super::offer::answered(&paths, snob_core::telemetry::OfferAnswer::Dismissed);
+    assert_eq!(super::super::offer::pending(&paths), None);
+    drop(recorder);
+}

@@ -189,6 +189,25 @@ mod tests {
         );
     }
 
+    /// Each use case is recorded under its own name, and the vocabulary has
+    /// no name of one that is not there: a new use case needs its token in
+    /// `snob_core::telemetry::Case`.
+    #[test]
+    fn every_use_case_has_its_telemetry_name() {
+        let mut named: Vec<&str> = super::entries()
+            .iter()
+            .map(|entry| {
+                let case = snob_core::telemetry::Case::parse(entry.spec.name);
+                assert!(case.is_some(), "{} has no telemetry name", entry.spec.name);
+                entry.spec.name
+            })
+            .collect();
+        named.sort_unstable();
+        let mut tokens = snob_core::telemetry::Case::TOKENS.to_vec();
+        tokens.sort_unstable();
+        assert_eq!(named, tokens, "Case names a use case that is not there");
+    }
+
     #[test]
     fn a_use_case_is_named_by_its_area_and_its_type() {
         let entry = Entry::of::<area::Probe>();

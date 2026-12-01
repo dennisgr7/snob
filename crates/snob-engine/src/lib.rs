@@ -20,6 +20,7 @@
 //! |---|---|
 //! | `store` (private) | SQLite databases and their migrations, the directories, file permissions, sessions in the keyring or a file, `accounts.toml`, `watch.toml`, the automations' files, the views' cache, disk sizes, the old layout's move |
 //! | [`platform`] | the operating system: processes and their lines (`system::exe::Work`), pipes, sockets, locks, power; files; ffmpeg; the log ([`platform::log`]); updates |
+//! | [`telemetry`] | what snob records of its own use, on this computer only: one recorder a process, and its file |
 //! | [`browser`] | the browser installed, the DevTools protocol, the headless tab and its guard, the owner process that runs them for every command |
 //! | [`foundations`] | what every part stands on, naming nothing above it: the host's front ([`foundations::host`]), exit codes and failures, a run's facts, the engine's sentences, and the values of Instagram's protocol a front may name |
 //! | [`session`] | one account in use ([`session::app::Acting`]): which account a call acts as, its budget and cooldown, the views' cache |
@@ -58,5 +59,6 @@ pub mod reels;
 pub mod sandbox;
 pub mod session;
 pub(crate) mod store;
+pub mod telemetry;
 
 pub use engine::{Account, Engine, EngineConfig, Helper, Layout, Opened, Transport};

@@ -425,6 +425,11 @@ closed! {
         Spend = "spend",
         Download = "download",
         Other = "other",
+        Walk = "walk",
+        Likers = "likers",
+        SignOut = "sign_out",
+        Accounts = "accounts",
+        Automation = "automation",
     }
 }
 

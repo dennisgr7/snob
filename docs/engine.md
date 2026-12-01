@@ -163,7 +163,7 @@ GPUI workspace of its own, links `snob-engine` and `snob-core` in process.
 |---|---|---|
 | `snob-core` | The domain: `Pk`, the models (the JSON contract), the documents every front answers (`doc/`), set arithmetic, filters (`filters.rs`), an automation (`automation.rs`), the monitor's diff and schedule (`watch/`), webhook signing and the one constant-time comparison (`watch::sign::same`), `Secret`, `Session`, the `RateBudget` trait and cooldown policy, `clock`, the vocabulary of what snob records of its own use (`telemetry/`), and pure `watch.toml` parsing and rendering (`watch::config`, feature `watch-config`, for `snob-engine` and `fuzz/`) | Do I/O: no file, database, network or directory (`clock` excepted) |
 | `snob-ig` | The Instagram web client, hidden from all three fronts: `client/` (transport, headers, reads, the one writer `write.rs`, the CDN), `web/` (the page's request shapes and the Reels section's calls), `allowlist/`, `pager.rs`, `pace.rs`, `graphql.rs`, `error.rs` (the classifier of answers), `http.rs` (the one place `reqwest` is configured), `client_hints.rs`, `page_values.rs`, `login/`, and the readers of what Instagram answers (`model/`) | Touch SQLite or the keyring, or drive a browser: it only defines the page's request shapes |
-| `snob-engine` | The door and every part below it, mapped in `src/lib.rs`: `api/`, `engine.rs`, `foundations/`, `session/`, `accounts/`, `local/`, `agents/`, `actions/`, `reels/`, `automation/`, `jobs/`, `browser/`, `platform/`, the private `store/`, `sandbox` (feature `testing`) and `fixtures` (feature `fixtures`) | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, `snob-mcp` or `snob-cli`; ask anybody anything; decide how anything looks |
+| `snob-engine` | The door and every part below it, mapped in `src/lib.rs`: `api/`, `engine.rs`, `foundations/`, `session/`, `accounts/`, `local/`, `agents/`, `actions/`, `reels/`, `automation/`, `jobs/`, `browser/`, `platform/`, `telemetry/`, the private `store/`, `sandbox` (feature `testing`) and `fixtures` (feature `fixtures`) | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, `snob-mcp` or `snob-cli`; ask anybody anything; decide how anything looks |
 | `snob-mcp` | `snob mcp`: the server over stdio and, with its feature `http`, over HTTP (`http.rs`); `tools/` by area, with `tools/cases/` for the tools on use cases; `answer.rs`, `front.rs` (`ServerEnv`, `McpFront`), `seal.rs`, `tasks.rs`, `card.rs`, `limits.rs`, `key.rs`, `config.rs`, `args.rs` | Build an Instagram client or open a database; depend on `snob-cli`, its tests included (the lines it builds are parsed in `crates/snob-cli/tests/mcp_lines.rs`) |
 | `snob-cli` | The `snob` binary and its library: `cli.rs`, `main.rs`, `commands/`, `output/`, `report.rs`, `progress.rs`, `front.rs`, `ui/`, the clap-tied half of jobs (`jobs/argv.rs`, `jobs/start.rs`, `jobs/dispatch.rs`), `snob mcp`, and the hidden workers the engine starts (`__browser-owner`, `__job start\|run`, `__update`, `watch once --automation`) | |
 | `apps/desktop` | The app, linking `snob-engine` in process (docs/app.md) | Depend on `snob-ig`, `rusqlite`, `keyring-core`, `reqwest` in builds, a terminal crate, `snob-mcp` or `snob-cli` (`layers.rs`) |
@@ -225,7 +225,8 @@ Inside the engine:
   `foundations::host`, `foundations::exit` and `foundations::facts` name nothing else in
   the engine. `platform::system` names only `foundations::host` and `store`;
   `platform::files` only `foundations::host`; `platform::ffmpeg` only `platform::system`;
-  `platform::log` only `platform::system` and `store`; `platform::update` only
+  `platform::log` only `platform::system`, `store` and `telemetry`; `telemetry` only
+  `store`, `platform::system` and `foundations::exit`; `platform::update` only
   `platform::files`, `platform::system`, `foundations::exit`, `foundations::host` and
   `store`. `foundations::sentences` names only `foundations::exit`, `foundations::facts`
   and `store`; `browser` only `platform::system`, `foundations::host`,
@@ -337,7 +338,10 @@ explicit header on the one client meant to carry it.
   1 MiB, nothing older than fourteen days; a command still writes its lines to standard
   error. Every string of a line goes through `log::scrub`, the second net under
   `Secret`, which also hides a reel's tracking values, a play's id and the CDN's query
-  keys (`log::TRACKING_NAMES`). A crash report stays there too, and is sent nowhere.
+  keys (`log::TRACKING_NAMES`). A crash report stays there too, and is sent nowhere;
+  a panic is also recorded by where it happened, never its words ("Telemetry").
+- **What snob records of its own use** (`telemetry/telemetry.db`, `store::telemetry`):
+  thirty days and at most 128 MiB, sent nowhere ("Telemetry").
 - **A reel's files for the player** (`reels::fetch::Fetcher`): whole files from the CDN
   into the scratch directory the front hands in, each written as a `.part` file removed
   on every path, a fetch dropped half-way included. Addresses older than
@@ -622,6 +626,49 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
 - **Summaries** (`telemetry::summary`) count records per kind, use case, call, command,
   tool and screen, with latencies in powers of two from 1 ms; `merge` is associative, for
   reading many exports together.
+
+### The recorder and its file
+
+- **One recorder a process** (`snob_engine::telemetry`, the static `RECORDER`): begun by
+  the first of a host's `telemetry::begin(paths, process)` and `Engine::open`, which
+  begins it with `EngineConfig::process` (`other`/`embedded` unless the host says). It
+  stamps each event with the time, a random `u64` made at its start (the run; nothing
+  links two runs, there is no install id) and its place in the run, and records
+  `Started` with snob's version and the machine (`platform::system::machine`).
+  `record` is a push under a short lock: it never blocks, never fails, and does nothing
+  when off. `finish(outcome)` records `Ended` and waits at most 500 ms for the write.
+- **What the engine records itself**: every use case `Engine::run` runs (`UseCase`: its
+  name, for whom, its outcome and reason, the class of an Instagram error, how long),
+  how a yes was settled (`Asked`), and every failure `platform::log::failed` logs
+  (`Failed`, its class, outcome and reason, never its words).
+- **Batches, one thread.** The queue holds at most 4,096 events, the oldest normal ones
+  dropped first and counted (`Dropped`); the thread `snob-telemetry` writes it in one
+  transaction every 2 s while something is queued, at 256 queued, at once on a failure,
+  and on `finish`. The file is opened at the first write and never before.
+- **Its file**, `data/telemetry/telemetry.db` (`store::telemetry`), has a migration chain
+  of its own (`store/db/sql/telemetry/`): `events` (the event's JSON, its kind and grade
+  copied out), `shapes` (an answer's structure once, however often met) and `meta`. Not
+  `shared.db`: one that does not open is removed and made again, and nothing a rule
+  reads is in it. Kept thirty days and at most 128 MiB (an event's row is about 250
+  bytes, which a test holds); past the size, the oldest tenth goes until it is under
+  nine tenths, at most once an hour.
+- **On or off.** `<config>/telemetry.json` (`{schema, enabled, noticed}`) is read again
+  at every write, so turning it off stops a running app or server within seconds; a
+  file that does not read is off. `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` turn it off
+  whatever the file says. Off, nothing is recorded and no file is made.
+  `telemetry::notice::TEXT` is the one sentence each front says once (`notice::due`,
+  `notice::shown`).
+- **The offer to export** (`telemetry::offer`): a write holding a crash, or a failure
+  worth one (`worth_offering`), keeps the offer in the file (`unattended` when nobody was
+  watching the process), for whichever front starts next; `offer::changes` tells a
+  front with a screen at once. A crash's offer is never replaced by a lesser one.
+- **A panic** leaves its record and the 64 events before it in
+  `telemetry/crash-<ms>-<pid>.json`, written at once; the next process to write moves it
+  into the file and raises the offer.
+- **Purge and sign-out.** A whole `purge` stops the recorder for good
+  (`telemetry::stop`) and lets go of the file before the data directory goes, and a
+  write never makes the data directory again. `purge --account`, `logout` and
+  forgetting an account's history leave it: no row names an account.
 
 ## Costs worth knowing
 

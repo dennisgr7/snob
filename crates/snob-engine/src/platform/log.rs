@@ -788,10 +788,12 @@ pub fn scrub(text: &str) -> Cow<'_, str> {
 }
 
 /// Logs `error` under a short code and returns the code: what a view shows
-/// under "details", so the line is found at once.
+/// under "details", so the line is found at once. Recorded too, by its
+/// class and outcome, never its words (`telemetry::failed`).
 pub fn failed(error: &anyhow::Error) -> String {
     let id = error_id();
     tracing::error!(id = %id, error = %format!("{error:#}"), "failed");
+    crate::telemetry::failed(error);
     id
 }
 

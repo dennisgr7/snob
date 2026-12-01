@@ -213,6 +213,42 @@ impl IgError {
         }
     }
 
+    /// What kind of failure it is, without what it carries: what snob
+    /// records of it (`snob_core::telemetry`). Every variant is named, so a
+    /// new one needs its class before this builds.
+    pub fn class(&self) -> snob_core::telemetry::ErrorClass {
+        use snob_core::telemetry::ErrorClass;
+        match self {
+            Self::SessionExpired => ErrorClass::SessionExpired,
+            Self::SignedOutHere => ErrorClass::SignedOutHere,
+            Self::UserAgentMismatch => ErrorClass::UserAgentMismatch,
+            Self::Challenge { .. } => ErrorClass::Challenge,
+            Self::Checkpoint { .. } => ErrorClass::Checkpoint,
+            Self::RateLimited => ErrorClass::RateLimited,
+            Self::InCooldown { .. } => ErrorClass::InCooldown,
+            Self::FeedbackRequired => ErrorClass::FeedbackRequired,
+            Self::NotFound { .. } => ErrorClass::NotFound,
+            Self::Unexpected { .. } => ErrorClass::Unexpected,
+            Self::QueryRefused { .. } => ErrorClass::QueryRefused,
+            Self::OffOrigin { .. } => ErrorClass::OffOrigin,
+            Self::TooManyRedirects => ErrorClass::TooManyRedirects,
+            Self::TooLarge { .. } => ErrorClass::TooLarge,
+            Self::Decode(_) => ErrorClass::Decode,
+            Self::Budget(_) => ErrorClass::Budget,
+            Self::Browser(_) => ErrorClass::Browser,
+            Self::Unreachable(_) => ErrorClass::Unreachable,
+            Self::MutationNotFound { .. } => ErrorClass::MutationNotFound,
+            Self::NoCsrfToken => ErrorClass::NoCsrfToken,
+            Self::NotAllowed(_) => ErrorClass::NotAllowed,
+            Self::PageNotReady(_) => ErrorClass::PageNotReady,
+            Self::NoBrowser => ErrorClass::NoBrowser,
+            Self::Canceled => ErrorClass::Canceled,
+            Self::WaitTooLong { .. } => ErrorClass::WaitTooLong,
+            Self::Network(_) => ErrorClass::Network,
+            Self::Url(_) => ErrorClass::InvalidUrl,
+        }
+    }
+
     pub fn reaction(&self) -> Reaction {
         match self {
             // A refused redirect is not a network failure (the CDN client's
@@ -521,6 +557,62 @@ fn checked_url(value: String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One error of each kind has a class of its own, and the classes no
+    /// error has are the two the engine gives itself.
+    #[test]
+    fn every_error_has_its_class() {
+        use snob_core::telemetry::ErrorClass;
+        let network = reqwest::Client::new()
+            .get("http://[::1")
+            .build()
+            .expect_err("an address that does not parse");
+        let every = [
+            IgError::SessionExpired,
+            IgError::SignedOutHere,
+            IgError::UserAgentMismatch,
+            IgError::Challenge { url: None },
+            IgError::Checkpoint { url: None },
+            IgError::RateLimited,
+            IgError::InCooldown {
+                until_ms: EpochMs::new(0),
+            },
+            IgError::FeedbackRequired,
+            IgError::NotFound { what: None },
+            IgError::Unexpected {
+                status: 500,
+                body: String::new(),
+            },
+            IgError::QueryRefused {
+                body: String::new(),
+            },
+            IgError::OffOrigin { to: String::new() },
+            IgError::TooManyRedirects,
+            IgError::TooLarge { limit: 1 },
+            IgError::Decode(String::new()),
+            IgError::Budget(String::new()),
+            IgError::Browser(String::new()),
+            IgError::Unreachable(String::new()),
+            IgError::MutationNotFound { name: "x" },
+            IgError::NoCsrfToken,
+            IgError::NotAllowed(String::new()),
+            IgError::PageNotReady(String::new()),
+            IgError::NoBrowser,
+            IgError::Canceled,
+            IgError::WaitTooLong {
+                wait: std::time::Duration::ZERO,
+                limit: std::time::Duration::ZERO,
+            },
+            IgError::Network(network),
+            IgError::Url(url::Url::parse("no address").expect_err("not an address")),
+        ];
+        let mut classes: Vec<ErrorClass> = every.iter().map(IgError::class).collect();
+        classes.extend([ErrorClass::Login, ErrorClass::Other]);
+        classes.sort_by_key(|class| class.as_str());
+        let mut all = ErrorClass::ALL.to_vec();
+        all.sort_by_key(|class| class.as_str());
+        assert_eq!(classes, all, "one class per error, and every class used");
+    }
 
     /// The one thing a caller can act on: the address that clears the check.
     /// It is held exactly once ever — nothing stores it — so dropping it means

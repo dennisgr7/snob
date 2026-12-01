@@ -100,6 +100,8 @@ closed! {
         To16 = "to_16",
         To32 = "to_32",
         Over32 = "over_32",
+        /// The system did not say.
+        Unknown = "unknown",
     }
 }
 

@@ -407,6 +407,7 @@ async fn run(cli: Cli) -> anyhow::Result<Outcome> {
             writes_a_day: snob_engine::agents::mcp_acts::WRITES_A_DAY,
             notices: snob_cli::front::notices(),
             stop,
+            process: snob_engine::telemetry::EMBEDDED,
         })
     })
     .await?;

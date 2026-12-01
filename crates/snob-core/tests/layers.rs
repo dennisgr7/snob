@@ -377,9 +377,17 @@ const ENGINE_SRC: &str = "crates/snob-engine/src/";
 
 /// What a part of the engine may name of the rest of it, for the parts held
 /// to a list. A part not listed is held to [`ENGINE_NAMED_ONLY_BY`] alone.
-const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
+const ENGINE_MAY_NAME: [(&str, &[&str]); 15] = [
     // Private storage stands on nothing else in the engine.
     ("store", &[]),
+    // What snob records of its own use: its file, the system, and how a
+    // failure is read. Never a use case, a write or the feed: what is
+    // recorded is handed to it, and the panic hook, `log::failed` and the
+    // processes with no engine record through it.
+    (
+        "telemetry",
+        &["store", "platform::system", "foundations::exit"],
+    ),
     // What the engine is handed, and what it answers with, stand on nothing.
     ("foundations::host", &[]),
     ("foundations::exit", &[]),
@@ -389,7 +397,7 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
     ("platform::system", &["foundations::host", "store"]),
     ("platform::files", &["foundations::host"]),
     ("platform::ffmpeg", &["platform::system"]),
-    ("platform::log", &["platform::system", "store"]),
+    ("platform::log", &["platform::system", "store", "telemetry"]),
     (
         "platform::update",
         &[
@@ -462,6 +470,7 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
             "foundations::sentences",
             "foundations::tls",
             "store",
+            "telemetry",
         ],
     ),
 ];

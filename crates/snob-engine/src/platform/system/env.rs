@@ -6,6 +6,21 @@ pub fn flag(name: &str) -> bool {
     is_on(std::env::var_os(name).as_deref())
 }
 
+/// Whether a switch in the environment is turned off on purpose: set to an
+/// off value (`0`, `false`, `no`). Unset or empty is not.
+pub fn switched_off(name: &str) -> bool {
+    is_off(std::env::var_os(name).as_deref())
+}
+
+fn is_off(value: Option<&std::ffi::OsStr>) -> bool {
+    value
+        .and_then(|value| value.to_str())
+        .map(str::trim)
+        .is_some_and(|text| {
+            text == "0" || text.eq_ignore_ascii_case("false") || text.eq_ignore_ascii_case("no")
+        })
+}
+
 fn is_on(value: Option<&std::ffi::OsStr>) -> bool {
     let Some(value) = value else {
         return false;
@@ -27,7 +42,20 @@ fn is_on(value: Option<&std::ffi::OsStr>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_on;
+    use super::{is_off, is_on};
+
+    /// Only an off value turns a switch off: unset and empty leave it as the
+    /// default.
+    #[test]
+    fn a_switch_is_off_only_when_it_says_so() {
+        let off = |value: Option<&str>| is_off(value.map(std::ffi::OsStr::new));
+        assert!(off(Some("0")));
+        assert!(off(Some(" false ")));
+        assert!(off(Some("NO")));
+        assert!(!off(Some("1")));
+        assert!(!off(Some("")));
+        assert!(!off(None));
+    }
 
     /// `=0`, `=false`, `=no` and an empty value leave a switch off, as unset does.
     #[test]

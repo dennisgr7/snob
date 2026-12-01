@@ -1,15 +1,18 @@
 //! [`Engine::run`] and [`Engine::ahead`]: **the one order of checks** every
 //! call of every front goes through. Who the call acts as, from files; what
 //! the use case decides ahead, from files; the yes; the action, which reaches
-//! its account only through [`Cx`]; one line logged, never the request.
+//! its account only through [`Cx`]; one line logged, never the request, and
+//! what it came to recorded (`telemetry`), never the request either.
 
 use std::sync::Arc;
 
 use super::{
-    Ahead, AskAt, Before, By, Call, Cx, Document, Engine, Failure, Question, UseCase, Viewer, Yes,
+    About, Ahead, AskAt, Before, By, Call, Cx, Document, Engine, Failure, Question, UseCase,
+    Viewer, Yes,
 };
 use crate::foundations::exit::ExitError;
 use snob_core::outcome::Outcome;
+use snob_core::telemetry::{self, YesAnswer};
 
 impl Engine {
     /// Who the call acts as and what the use case decides ahead, from files
@@ -38,23 +41,39 @@ impl Engine {
         request: U::Request,
     ) -> Result<U::Out, Failure> {
         let notices = Arc::clone(&call.front.notices);
+        let agent = call.by == By::Agent;
+        let started = std::time::Instant::now();
         let ran =
             crate::foundations::host::with_notices(notices, self.in_order::<U>(call, request))
                 .await;
+        let took = started.elapsed();
         match &ran {
-            Ok(out) => tracing::debug!(
-                target: "snob_engine::api",
-                case = U::SPEC.name,
-                outcome = out.outcome().as_str(),
-                "ran"
-            ),
-            Err(failure) => tracing::debug!(
-                target: "snob_engine::api",
-                case = U::SPEC.name,
-                outcome = failure.kind().as_str(),
-                reason = failure.reason().map(|reason| reason.as_str()),
-                "ran"
-            ),
+            Ok(out) => {
+                tracing::debug!(
+                    target: "snob_engine::api",
+                    case = U::SPEC.name,
+                    outcome = out.outcome().as_str(),
+                    "ran"
+                );
+                crate::telemetry::use_case(U::SPEC.name, agent, out.outcome(), None, None, took);
+            }
+            Err(failure) => {
+                tracing::debug!(
+                    target: "snob_engine::api",
+                    case = U::SPEC.name,
+                    outcome = failure.kind().as_str(),
+                    reason = failure.reason().map(|reason| reason.as_str()),
+                    "ran"
+                );
+                crate::telemetry::use_case(
+                    U::SPEC.name,
+                    agent,
+                    failure.kind(),
+                    failure.reason(),
+                    Some(failure.error()),
+                    took,
+                );
+            }
         }
         ran
     }
@@ -90,7 +109,8 @@ impl Engine {
 }
 
 /// Whether the call goes on with a yes (`true`), goes on to be asked inside
-/// or with none needed (`false`), or is refused.
+/// or with none needed (`false`), or is refused; how it was settled is
+/// recorded.
 async fn given(
     call: &Call,
     viewer: Option<&Viewer>,
@@ -98,14 +118,22 @@ async fn given(
     at: AskAt,
     name: &str,
 ) -> Result<bool, Failure> {
+    let said = |answer| crate::telemetry::asked(name, about(question.about), answer);
     match &call.yes {
         Some(Yes::Agent(yes)) if viewer.map(|viewer| viewer.pk) != Some(yes.bound_to) => {
+            said(YesAnswer::NotForThisCall);
             Err(not_for_this_call())
         }
-        Some(_) => Ok(true),
+        Some(_) => {
+            said(YesAnswer::Used);
+            Ok(true)
+        }
         None => match at {
             AskAt::OfAnAgent if call.by == By::Person => Ok(false),
-            AskAt::Inside if call.front.ask.can_ask() => Ok(false),
+            AskAt::Inside if call.front.ask.can_ask() => {
+                said(YesAnswer::Pending);
+                Ok(false)
+            }
             AskAt::Now if call.front.ask.can_ask() => {
                 if let Some(warning) = &question.warning {
                     call.front.progress.warn(warning);
@@ -117,10 +145,31 @@ async fn given(
                 let yes = tokio::task::spawn_blocking(move || ask.confirm(&text))
                     .await
                     .map_err(anyhow::Error::from)??;
-                if yes { Ok(true) } else { Err(declined(name)) }
+                if yes {
+                    said(YesAnswer::Given);
+                    Ok(true)
+                } else {
+                    said(YesAnswer::Declined);
+                    Err(declined(name))
+                }
             }
-            AskAt::Now | AskAt::Inside | AskAt::OfAnAgent => Err(consent_required(name)),
+            AskAt::Now | AskAt::Inside | AskAt::OfAnAgent => {
+                said(YesAnswer::NobodyToAsk);
+                Err(consent_required(name))
+            }
         },
+    }
+}
+
+/// What a yes was asked for, in what snob records.
+fn about(about: About) -> telemetry::About {
+    match about {
+        About::Walk => telemetry::About::Walk,
+        About::Likers => telemetry::About::Likers,
+        About::Write => telemetry::About::Write,
+        About::SignOut => telemetry::About::SignOut,
+        About::Accounts => telemetry::About::Accounts,
+        About::Automation => telemetry::About::Automation,
     }
 }
 

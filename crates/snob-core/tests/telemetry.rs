@@ -10,7 +10,8 @@
 //! production line there names a type that carries text, a path or an
 //! account ([`NEVER_NAMED`]); that every closed set is in `VOCABULARY`, so
 //! its snapshot pins it; and that the engine writes nothing to the telemetry
-//! file but the statements listed in [`INSERTS`].
+//! file but the statements listed in [`INSERTS`], handed nothing but what
+//! [`PARAMS`] lists.
 
 mod common;
 use common::{is_test_file, production_lines, relative, repo_root, source_files, test_modules};
@@ -65,8 +66,8 @@ const READ_TEXT_IN: [&str; 4] = ["as_str", "parse", "of", "visit_str"];
 /// The dictionary, which is words.
 const KEYS_FILE: &str = "crates/snob-core/src/telemetry/keys.rs";
 
-/// Where the engine writes the telemetry file. A path that does not exist
-/// yet is read when it does.
+/// Where the engine writes the telemetry file. Each must be there: a writer
+/// moved elsewhere would be read by nothing.
 const WRITERS: [&str; 2] = [
     "crates/snob-engine/src/telemetry/",
     "crates/snob-engine/src/store/telemetry.rs",
@@ -74,7 +75,28 @@ const WRITERS: [&str; 2] = [
 
 /// Every `INSERT` the engine may send to the telemetry file, word for word
 /// (whitespace aside): what goes in is a `Record` or a `Skeleton`.
-const INSERTS: [&str; 0] = [];
+const INSERTS: [&str; 3] = [
+    "INSERT OR IGNORE INTO events (at_ms, run, seq, kind, grade, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    "INSERT INTO shapes (id, op, shape, first_ms, last_ms, times) VALUES (?1, ?2, ?3, ?4, ?4, 1) ON CONFLICT(id) DO UPDATE SET last_ms = excluded.last_ms, times = times + 1",
+    "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+];
+
+/// Every `params![...]` the writers hand a statement, word for word
+/// (whitespace and a last comma aside): an integer, a closed set's token,
+/// a moment written as its digits, or the JSON of an `Event` or a
+/// `Skeleton`. Never a value read from anywhere else.
+const PARAMS: [&str; 10] = [
+    "params![record.at.get(), record.run as i64, record.seq, record.event.kind().as_str(), record.event.grade() as i64, serde_json::to_string(&record.event).map_err(to_sql)?]",
+    "params![id.get() as i64, op.as_str(), serde_json::to_string(skeleton).map_err(to_sql)?, at.get()]",
+    "params![SHAPES_AT_MOST]",
+    "params![before]",
+    "params![n]",
+    "params![id]",
+    "params![run, seq - i64::from(before), seq + i64::from(after)]",
+    "params![key.as_str(), at.get().to_string()]",
+    "params![key.as_str(), token]",
+    "params![key.as_str()]",
+];
 
 /// The vocabulary's files but its test modules, by name, with their
 /// sources.
@@ -305,6 +327,68 @@ fn unlisted_inserts(file: &str, source: &str) -> Vec<String> {
     found
 }
 
+/// Each `params![...]` of `source`, whitespace and a last comma collapsed.
+fn params_in(source: &str) -> Vec<String> {
+    let text: String = production_lines(source)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices("params![") {
+        let mut depth = 0usize;
+        let mut end = text.len();
+        for (offset, c) in text[at..].char_indices() {
+            match c {
+                '[' | '(' => depth += 1,
+                ']' | ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = at + offset + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        found.push(
+            text[at..end]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .replace("[ ", "[")
+                .replace(" ]", "]")
+                .replace(",]", "]"),
+        );
+    }
+    found
+}
+
+/// Each `params![...]` of `source` not in [`PARAMS`].
+fn unlisted_params(file: &str, source: &str) -> Vec<String> {
+    params_in(source)
+        .into_iter()
+        .filter(|call| !PARAMS.contains(&call.as_str()))
+        .map(|call| format!("{file}: {call}"))
+        .collect()
+}
+
+/// The writers' sources but their test modules, by name.
+fn writer_sources(root: &std::path::Path) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = source_files(root, &["rs"])
+        .into_iter()
+        .map(|file| relative(root, &file))
+        .filter(|name| WRITERS.iter().any(|writer| name.starts_with(writer)))
+        .map(|name| {
+            let source = std::fs::read_to_string(root.join(&name)).expect("a source file");
+            (name, source)
+        })
+        .collect();
+    let tests = test_modules(&found);
+    found.retain(|(name, _)| !is_test_file(name, &tests));
+    found
+}
+
 #[test]
 fn anonymous_is_said_of_the_listed_types_alone() {
     let Some(root) = repo_root() else {
@@ -402,14 +486,16 @@ fn the_engine_writes_nothing_but_records_and_skeletons() {
     let Some(root) = repo_root() else {
         return; // packaged build
     };
-    let found: Vec<String> = source_files(&root, &["rs"])
-        .into_iter()
-        .map(|file| relative(&root, &file))
-        .filter(|name| WRITERS.iter().any(|writer| name.starts_with(writer)))
-        .flat_map(|name| {
-            let source = std::fs::read_to_string(root.join(&name)).unwrap_or_default();
-            unlisted_inserts(&name, &source)
-        })
+    for writer in WRITERS {
+        assert!(
+            root.join(writer).exists(),
+            "{writer} is gone: point WRITERS at where the telemetry file is written now"
+        );
+    }
+    let sources = writer_sources(&root);
+    let found: Vec<String> = sources
+        .iter()
+        .flat_map(|(name, source)| unlisted_inserts(name, source))
         .collect();
     assert!(
         found.is_empty(),
@@ -417,6 +503,26 @@ fn the_engine_writes_nothing_but_records_and_skeletons() {
          in INSERTS once it writes nothing else)",
         found.join("\n")
     );
+    let found: Vec<String> = sources
+        .iter()
+        .flat_map(|(name, source)| unlisted_params(name, source))
+        .collect();
+    assert!(
+        found.is_empty(),
+        "{}\n(a statement into the telemetry file is handed integers, tokens, moments and \
+         the JSON of an Event or a Skeleton: list the call in PARAMS once that is all it hands)",
+        found.join("\n")
+    );
+    let used: Vec<String> = sources
+        .iter()
+        .flat_map(|(_, source)| params_in(source))
+        .collect();
+    let stale: Vec<&str> = PARAMS
+        .iter()
+        .filter(|listed| !used.iter().any(|used| used == *listed))
+        .copied()
+        .collect();
+    assert!(stale.is_empty(), "listed and used nowhere: {stale:?}");
 }
 
 // Each check fails on a made-up source that breaks it, so a check that
@@ -523,6 +629,23 @@ fn a_stray_impl_of_anonymous_is_found() {
     assert!(stray_impls(MACROS[1], macro_body).is_empty());
     assert!(!stray_impls(TELEMETRY_FILE, macro_body).is_empty());
     assert!(stray_impls(ANON, "impl Anonymous for u8 {}\n").is_empty());
+}
+
+#[test]
+fn an_unlisted_param_is_found() {
+    let planted = "\
+conn.execute(
+    \"DELETE FROM events WHERE id = ?1\",
+    params![
+        id,
+    ],
+)?;
+conn.execute(\"INSERT INTO meta (key, value) VALUES (?1, ?2)\", params![key.as_str(), name])?;
+";
+    assert_eq!(
+        unlisted_params("store/telemetry.rs", planted),
+        ["store/telemetry.rs: params![key.as_str(), name]"]
+    );
 }
 
 #[test]

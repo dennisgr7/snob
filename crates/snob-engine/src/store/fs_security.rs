@@ -270,7 +270,7 @@ pub fn try_lock_file(path: &Path) -> std::io::Result<Option<std::fs::File>> {
 /// - On Unix the mode is set **at creation**: a later chmod leaves a window.
 /// - `sync_all`, or a rename could put a file in place with its contents
 ///   still in the page cache.
-fn write_new_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_new_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
 
     let mut options = std::fs::OpenOptions::new();

@@ -98,8 +98,11 @@ fn normalize_tag(raw: &str) -> String {
     tag
 }
 
+/// The system's locale as it names itself (`es_ES.UTF-8`, `es-ES`): what the
+/// language header is made from, and the two letters of the language and
+/// region the engine records of the machine.
 #[cfg(windows)]
-fn system_locale() -> Option<String> {
+pub fn system_locale() -> Option<String> {
     use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
 
     /// `LOCALE_NAME_MAX_LENGTH`, which the binding does not export.
@@ -116,9 +119,10 @@ fn system_locale() -> Option<String> {
     String::from_utf16(&buffer[..written as usize - 1]).ok()
 }
 
-/// `LC_ALL` overrides `LANG`, as the C library resolves them.
+/// The system's locale as it names itself. `LC_ALL` overrides `LANG`, as
+/// the C library resolves them.
 #[cfg(not(windows))]
-fn system_locale() -> Option<String> {
+pub fn system_locale() -> Option<String> {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .find_map(|name| std::env::var(name).ok())

@@ -132,6 +132,7 @@ impl ServerEnv {
             writes_a_day: self.writes_a_day,
             notices: Arc::new(TracingNotices),
             stop: self.stop.clone(),
+            process: snob_engine::telemetry::EMBEDDED,
         })
     }
 

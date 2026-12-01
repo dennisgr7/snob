@@ -409,6 +409,12 @@ pub fn execute(
     }
     between();
 
+    // What this process records goes with the data directory, and is not
+    // written into it again as the process leaves.
+    if plan.only.is_none() {
+        crate::telemetry::stop();
+    }
+
     for dir in &plan.directories {
         // `remove_tree`, not `remove_dir_all`: the scratch root sits at a
         // predictable name in the shared temporary directory, and a link
