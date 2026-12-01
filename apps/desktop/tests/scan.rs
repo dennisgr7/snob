@@ -386,7 +386,7 @@ async fn another_account_s_scan_asks_its_consent_and_its_counts_open_its_sets_se
         ("profile-fans", "20 fans, open the list"),
         (
             "profile-unfollowers",
-            "7 not following them back, open the list",
+            "7 not following @user0 back, open the list",
         ),
         (
             "profile-followed-by",

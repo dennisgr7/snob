@@ -384,8 +384,8 @@ pub fn unjoined_words(why: Unjoined, look: &Look) -> String {
     })
 }
 
-/// What keeps an automation from running.
-pub fn problem_words(problem: &Problem, look: &Look) -> String {
+/// What keeps `automation` from running.
+pub fn problem_words(problem: &Problem, automation: &Automation, look: &Look) -> String {
     match problem {
         Problem::NoName => look.tr("problem-no-name"),
         Problem::NoTrigger => look.tr("problem-no-trigger"),
@@ -401,10 +401,25 @@ pub fn problem_words(problem: &Problem, look: &Look) -> String {
         Problem::RelativeDir { .. } => look.tr("problem-relative-dir"),
         Problem::NoAddress { .. } => look.tr("problem-no-address"),
         Problem::TwoWebhooks { .. } => look.tr("problem-two-webhooks"),
-        Problem::Taken { name, what, by, .. } => look.tr_with(
-            "problem-taken",
-            &[("name", name), ("what", what), ("by", by)],
-        ),
+        Problem::Taken {
+            node,
+            name,
+            what,
+            by,
+        } => {
+            // The account in use's own is the one a step names no account
+            // of, which the engine calls "you".
+            let own = automation.node(*node).is_some_and(|node| {
+                matches!(&node.step, Step::Read { account: Some(account), .. } if account.name().is_none())
+            });
+            let id = match (*what, own) {
+                ("posts", true) => "problem-taken-own-posts",
+                ("posts", false) => "problem-taken-posts",
+                (_, true) => "problem-taken-own-lists",
+                (_, false) => "problem-taken-lists",
+            };
+            look.tr_with(id, &[("name", name), ("by", &stored_name(by, look))])
+        }
         Problem::NotInWatchToml { .. } => look.tr("problem-not-in-watch-toml"),
     }
 }
@@ -1530,7 +1545,7 @@ mod tests {
             },
         };
         assert_eq!(
-            problem_words(&problem, &speaking("es")),
+            problem_words(&problem, &Automation::new("a", "A"), &speaking("es")),
             "La programaci\u{f3}n no sirve: Dos ejecuciones no pueden estar a menos de 15 minutos: la segunda no ver\u{ed}a nada que no viera la primera." // i18n-allow
         );
     }

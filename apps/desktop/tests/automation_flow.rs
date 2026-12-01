@@ -1410,7 +1410,7 @@ async fn an_automation_reading_lists_another_reads_offers_no_run_now(cx: &mut Te
             .label()
             .unwrap_or_default()
             .to_string();
-        assert!(said.contains("already read by"), "{said}");
+        assert!(said.contains("already reads your lists"), "{said}");
     });
     use snob_desktop::backend::AutomationsBackend as _;
     let refused = backend.run_automation("a2".to_string());

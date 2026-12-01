@@ -626,7 +626,7 @@ async fn another_account_s_scan_offers_six_sets_and_who_of_the_own_following_fol
         );
         assert_eq!(
             window.find(("people-set", 4usize)).label(),
-            Some("Not following them back, 3")
+            Some("Not following back, 3")
         );
         assert_eq!(
             window.find(("people-set", 5usize)).label(),

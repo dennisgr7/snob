@@ -59,7 +59,7 @@ pub fn page(
         .problems
         .as_ref()
         .and_then(|problems| problems.first())
-        .map(|problem| problem_words(problem, look));
+        .map(|problem| problem_words(problem, automation, look));
 
     let run_now = parts::small_button(
         "automation-run",

@@ -462,15 +462,19 @@ fn question(
     cx: &mut Context<AutomationsPage>,
 ) -> Vec<AnyElement> {
     let palette = look.palette;
-    let Some(leave) = page.edit.as_ref().and_then(|edit| edit.leaving.as_ref()) else {
+    let Some(edit) = page.edit.as_ref() else {
         return Vec::new();
     };
+    let Some(leave) = edit.leaving.as_ref() else {
+        return Vec::new();
+    };
+    let edit_automation = edit.state.automation();
     let wrong: Vec<AnyElement> = leave
         .problems
         .iter()
         .enumerate()
         .map(|(at, problem)| {
-            let words = problem_words(problem, look);
+            let words = problem_words(problem, edit_automation, look);
             div()
                 .id(("leave-problem", at))
                 .test_support()
@@ -632,7 +636,7 @@ fn configuration(
         (Fields::Schedule(_), _) => Vec::new(),
         (_, Some(step)) => problems_of(automation, node.id, step.clone())
             .iter()
-            .map(|problem| problem_words(problem, look))
+            .map(|problem| problem_words(problem, automation, look))
             .collect(),
         (_, None) => Vec::new(),
     };
