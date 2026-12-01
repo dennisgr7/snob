@@ -1,5 +1,5 @@
 //! Every document a front prints, answers or draws is pinned, and says when
-//! a key is left out (DESIGN, sections 2.4 and 4.3).
+//! a key is left out (docs/cli.md, "Output contract").
 //!
 //! **What it checks**, reading the repository's sources but their comments
 //! and their tests:

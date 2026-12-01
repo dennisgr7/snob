@@ -1,5 +1,5 @@
-//! Only `Engine::open` sets what a whole process shares (DESIGN, sections
-//! 1.3 and 4.5), and the engine assumes no terminal.
+//! Only `Engine::open` sets what a whole process shares (docs/engine.md,
+//! "The door"), and the engine assumes no terminal.
 //!
 //! **What it checks**, reading `snob-engine` and `snob-ig` but their
 //! comments and their tests: every `static` (a `OnceLock`, a `LazyLock`, an

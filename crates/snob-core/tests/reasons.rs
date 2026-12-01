@@ -1,5 +1,5 @@
-//! Every reason a refusal gives is a token the contract knows (DESIGN,
-//! sections 2.5 and 4.4).
+//! Every reason a refusal gives is a token the contract knows (docs/cli.md,
+//! "Output contract").
 //!
 //! **What it checks**, reading every `.rs` file of the repository but its
 //! comments: each `with_reason(..)` is given a literal, or a constant whose

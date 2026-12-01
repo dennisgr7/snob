@@ -1,20 +1,19 @@
 //! A front holds no way to send and no start-up of its own: it names the
-//! engine's door and its use cases (DESIGN, section 4.1).
+//! engine's door and its use cases (docs/engine.md, "Migration status").
 //!
 //! **What it checks**, reading the fronts' sources (`snob-cli`, `snob-mcp`,
 //! `apps/desktop`) but their comments and their tests: each file names each
 //! of [`NAMES`] at most as often as [`BOUNDS`] says, today's count, and a
-//! file or a name not there not at all. A bound is an upper bound: a package
-//! lowers the real count and moves on, and only a wave's seal lowers a bound,
-//! to the count the failure message prints. The end state is no row.
+//! file or a name not there not at all. A bound is an upper bound: a change
+//! lowers the real count, and the bound is lowered with it to the count the
+//! failure message prints. The end state is no row.
 //!
 //! **[`PERMANENT`] and [`EVERY_FRONT_MAY_NAME`] are what a front may name
 //! forever**, each with its reason, and are counted against no bound.
 //!
-//! **A way to send ([`WAYS_TO_SEND`]) has no bound at all** since wave 4's
-//! seal: a front names none outside [`PERMANENT`], and the engine re-exports
-//! none of them, nor hands out its client or the browser's protocol, outside
-//! a test build
+//! **A way to send ([`WAYS_TO_SEND`]) has no bound at all**: a front names
+//! none outside [`PERMANENT`], and the engine re-exports none of them, nor
+//! hands out its client or the browser's protocol, outside a test build
 //! (`the_engine_reexports_values_and_never_a_way_to_send`).
 
 mod common;
@@ -54,8 +53,7 @@ const NAMES: [&str; 17] = [
 ];
 
 /// A client, its pacer, a browser driven by hand, or a way to reach them:
-/// bound to none (wave 4's seal), and handed out by the engine only to a
-/// test build.
+/// bound to none, and handed out by the engine only to a test build.
 const WAYS_TO_SEND: [&str; 6] = [
     ".client()",
     "client_shared",
