@@ -156,7 +156,9 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
 ## Tests
 
 - Unit tests in `#[cfg(test)] mod tests` at the bottom of the file; integration
-  tests in `crates/<crate>/tests/`, fixtures in `tests/common/`. **A test name
+  tests in `crates/<crate>/tests/`, fixtures in `tests/common/`; the app's in
+  three binaries, its window's tests as modules of `apps/desktop/tests/app/`
+  (docs/app.md, "Its tests"). **A test name
   is a sentence stating the property**
   (`only_a_walk_against_a_test_server_skips_the_waits`).
 - **No test reaches Instagram; never walk a real account's lists without the

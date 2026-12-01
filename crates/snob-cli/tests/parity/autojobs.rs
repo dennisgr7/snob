@@ -215,7 +215,7 @@ async fn run_now_as_the_app(root: &std::path::Path, id: &str) -> Result<(), Stri
 /// same words and with the same exit, **the agent's before the person is
 /// asked**, and no run of either begins. The app's own backends are held
 /// to the same refusal in apps/desktop (`tests/engine.rs`, the scripted
-/// one in `tests/automation_flow.rs`).
+/// one in `tests/app/automation_flow.rs`).
 #[tokio::test]
 async fn an_automation_that_cannot_run_is_refused_on_every_front() {
     let tmp = tempfile::tempdir().unwrap();

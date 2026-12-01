@@ -4,11 +4,9 @@
 
 #![cfg(feature = "testing")]
 
-mod common;
-
 use std::time::{Duration, UNIX_EPOCH};
 
-use common::{App, disabled, focused, open, open_with};
+use crate::common::{App, disabled, focused, open, open_with};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,

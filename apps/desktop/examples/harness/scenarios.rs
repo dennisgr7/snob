@@ -647,7 +647,7 @@ async fn profile_and_lists(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     })?;
     // The fake Instagram's REST profile, which a build with no browser
     // reads, says nothing of stories: the ring is shown only where the
-    // profile query is (`tests/profile.rs` has it on the script). Either
+    // profile query is (`tests/app/profile.rs` has it on the script). Either
     // way the picture opens, and no story is read.
     let story = label(&seen, "profile-picture")?.ends_with("with a story");
     let seen = app.click("profile-picture").await?;

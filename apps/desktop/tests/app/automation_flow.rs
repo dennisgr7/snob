@@ -6,11 +6,9 @@
 
 #![cfg(feature = "testing")]
 
-mod common;
-
 use std::time::Duration;
 
-use common::{App, disabled, focused, open_with};
+use crate::common::{App, disabled, focused, open_with};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, Role, TestAppContext, VisualTestContext, px};
 use snob_core::Epoch;

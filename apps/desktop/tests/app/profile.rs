@@ -5,11 +5,9 @@
 
 #![cfg(feature = "testing")]
 
-mod common;
-
 use std::time::{Duration, Instant};
 
-use common::{App, disabled, focused, open};
+use crate::common::{self, App, disabled, focused, open};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, PlatformInput, Role, ScrollDelta, ScrollEvent, TestAppContext,

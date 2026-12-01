@@ -636,7 +636,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             // browser, and the engine reads a profile's posts past their
             // first page from the browser alone, so what is said while it
             // reads on, rests or has read them all is not pictured here
-            // (`tests/profile.rs` has each, on the script).
+            // (`tests/app/profile.rs` has each, on the script).
             let app = stage.app()?;
             let seen = app.look().await?;
             if scenarios::bounds(&seen, "leave-discard").is_ok() {

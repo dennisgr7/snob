@@ -5,9 +5,7 @@
 
 #![cfg(feature = "testing")]
 
-mod common;
-
-use common::{App, focused, open, open_with};
+use crate::common::{App, focused, open, open_with};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Role, TestAppContext, px, size};
 use snob_core::{Epoch, Pk};

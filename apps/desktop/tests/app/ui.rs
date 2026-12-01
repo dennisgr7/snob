@@ -5,11 +5,9 @@
 
 #![cfg(feature = "testing")]
 
-mod common;
-
 use std::time::Duration;
 
-use common::{App, disabled, open, open_with};
+use crate::common::{self, App, disabled, open, open_with};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{Role, TestAppContext, Window, px, size};
 use snob_desktop::backend::SignIn;

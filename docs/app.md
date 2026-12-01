@@ -293,6 +293,19 @@ pictures, one of the window when it failed, and the app's log.
 | `performance` (nightly) | start, memory and processor at rest, size, against this machine's `tests/baseline/<os>.json`, or `<os>.hidden.json` for a hidden window; fails on 10% worse |
 | `endurance` (nightly) | 200 sleeps and 60 changes of account in one run, which must still answer and not have grown |
 
+- **`logic` links three test binaries**, run by `cargo test` (one process a
+  binary, its tests on threads): `tests/app/` (the window in process on the
+  scripted backend, and the player, each file a module, `common/` beside
+  them), `tests/engine.rs` and `tests/engine_reads.rs`. The two on the engine
+  stay alone: each points every client at a fake Instagram of its own, only
+  `engine_reads` sends through a page, and each starts the process's log, so
+  neither shares a process. A new file of the window's goes in `tests/app/`
+  as a module (`main.rs`). One binary for the window links the app once
+  where each file linked it again: on a Raspberry Pi 5 with mold, after a
+  source of the app is touched, the tests build in 26 s instead of 64, `cargo
+  test --features testing` runs whole in 168 s instead of 201, and the
+  binaries are 1.34 GB instead of 4.27, the same 666 tests passing.
+
 - **The control channel** is the local socket of the same user under the test
   root, one JSON request a line. It reads the window's accessibility nodes
   and acts on one by its id, as a screen reader would, or moves the pointer
