@@ -460,13 +460,14 @@ fn the_description_gives_the_page_size() {
         .into_iter()
         .find(|spec| spec.name == "snob_list")
         .unwrap();
+    // Said where a page is asked for, beside next_offset.
+    let offset = list.input["properties"]["offset"]["description"]
+        .as_str()
+        .unwrap();
     assert!(
-        list.description
-            .contains(&format!("up to {}", crate::answer::PAGE)),
-        "{}",
-        list.description
+        offset.contains(&format!("up to {} accounts", crate::answer::PAGE)),
+        "{offset}"
     );
-    assert!(list.input["properties"].get("offset").is_some());
 }
 
 #[test]

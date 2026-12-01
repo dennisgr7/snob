@@ -57,6 +57,13 @@ cuts; tests hold both bounds and pin the base text.
 
 - Each tool's `title` and annotations (`tools::Spec`): only what changes nothing
   is read-only, and every write is destructive.
+- **A description says what the tool is, what decides it and what is safe**, and
+  leaves how an argument works to that argument's own description, and what lies
+  between the tools (jobs, pages, the yes) to the instructions. Tests hold the
+  descriptions to a budget in all and each, keep each one's sentences on another
+  person's words and the yes, and pin the whole of `tools/list` with everything
+  on offer, so a changed name, argument, `outputSchema` or annotation shows as a
+  changed snapshot.
 - **A tool on a use case declares the shape of its answers** (`outputSchema`):
   `snob_whoami`, `snob_status`, `snob_accounts`, `snob_account_use`, `snob_logout`,
   `snob_logout_all`, `snob_purge`, `snob_profile`, `snob_post_likers`, `snob_follow`,
