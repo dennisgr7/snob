@@ -113,6 +113,82 @@ mod tests {
         }
     }
 
+    /// The markers AGENTS.md keeps the list between.
+    const OPENS: &str = "  <!-- api::entries() -->\n";
+    const CLOSES: &str = "  <!-- end of api::entries() -->\n";
+
+    /// Every use case, as AGENTS.md lists them: by area, each area's types
+    /// in order, wrapped as the file is.
+    fn as_agents_lists_them() -> String {
+        let mut areas = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for entry in super::entries() {
+            let path = entry.path();
+            let mut segments = path.split("::").skip(1);
+            let (Some(area), Some(name)) = (segments.next(), segments.next()) else {
+                panic!("{path} is not api::<area>::<Type>");
+            };
+            areas
+                .entry(area.to_string())
+                .or_default()
+                .push(name.to_string());
+        }
+        let groups: Vec<String> = areas
+            .into_iter()
+            .map(|(area, mut names)| {
+                names.sort();
+                format!("`{area}::{{{}}}`", names.join(", "))
+            })
+            .collect();
+        let mut lines = vec![String::from("  ")];
+        for (i, group) in groups.iter().enumerate() {
+            let word = if i + 1 == groups.len() {
+                format!("{group}.")
+            } else {
+                format!("{group},")
+            };
+            let line = lines.last_mut().expect("one line at least");
+            if line.len() > 2 && line.len() + 1 + word.len() > 90 {
+                lines.push(format!("  {word}"));
+            } else {
+                if line.len() > 2 {
+                    line.push(' ');
+                }
+                line.push_str(&word);
+            }
+        }
+        lines.iter().map(|line| format!("{line}\n")).collect()
+    }
+
+    /// AGENTS.md lists the use cases there are, as `entries()` does, so the
+    /// index an agent reads first never says an action has moved when it has
+    /// not. `UPDATE_AGENTS_MD=1` writes the list in.
+    #[test]
+    fn agents_md_lists_every_use_case_there_is() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../AGENTS.md");
+        let agents = std::fs::read_to_string(&path).expect("AGENTS.md reads");
+        let start = agents
+            .find(OPENS)
+            .expect("AGENTS.md has the opening marker")
+            + OPENS.len();
+        let end = start
+            + agents[start..]
+                .find(CLOSES)
+                .expect("AGENTS.md has the closing marker");
+        let listed = as_agents_lists_them();
+        if agents[start..end] == listed {
+            return;
+        }
+        if std::env::var_os("UPDATE_AGENTS_MD").is_some() {
+            let written = format!("{}{listed}{}", &agents[..start], &agents[end..]);
+            std::fs::write(&path, written).expect("AGENTS.md is written");
+            return;
+        }
+        panic!(
+            "AGENTS.md lists other use cases than api::entries(); run this test again with \
+             UPDATE_AGENTS_MD=1, or put this between its markers:\n{listed}"
+        );
+    }
+
     #[test]
     fn a_use_case_is_named_by_its_area_and_its_type() {
         let entry = Entry::of::<area::Probe>();

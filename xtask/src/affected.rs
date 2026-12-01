@@ -21,6 +21,10 @@ use crate::step::Step;
 /// Nextest filter matching the source-reading guards that walk the repository.
 pub const GUARDS_FILTER: &str = "package(snob-core) & kind(test)";
 
+/// The one test that reads `AGENTS.md`, beside the guards: its list of use
+/// cases against `api::entries()`.
+const AGENTS_MD_TEST: &str = "package(snob-engine) & test(agents_md_lists_every_use_case_there_is)";
+
 /// snob-core's tests, the guards among them: what a change to its
 /// integration tests alone reaches.
 const CORE_FILTER: &str = "package(snob-core)";
@@ -241,6 +245,7 @@ fn filter_for(paths: &[&str], packages: &BTreeMap<String, String>) -> Option<Str
 
     let mut affected = BTreeSet::new();
     let mut tests_alone = BTreeSet::new();
+    let mut alone = Vec::new();
     for &path in paths {
         if BUILD_WIDE_FILES.contains(&path)
             || BUILD_WIDE_PREFIXES.iter().any(|p| path.starts_with(p))
@@ -253,6 +258,11 @@ fn filter_for(paths: &[&str], packages: &BTreeMap<String, String>) -> Option<Str
             && let Some(cli) = packages.get("crates/snob-cli")
         {
             affected.insert(cli.as_str());
+            continue;
+        }
+        // AGENTS.md lists the use cases, held to `api::entries()` by one test.
+        if path == "AGENTS.md" {
+            alone.push(AGENTS_MD_TEST);
             continue;
         }
         if let Some((prefix, rest)) = PACKAGE_ROOTS
@@ -277,9 +287,14 @@ fn filter_for(paths: &[&str], packages: &BTreeMap<String, String>) -> Option<Str
     }
 
     if affected.is_empty() && tests_alone.is_empty() {
-        return Some(GUARDS_FILTER.to_string());
+        let mut terms: Vec<String> = alone.iter().map(|term| format!("({term})")).collect();
+        if terms.is_empty() {
+            return Some(GUARDS_FILTER.to_string());
+        }
+        terms.push(format!("({GUARDS_FILTER})"));
+        return Some(terms.join(" | "));
     }
-    if affected.is_empty() && tests_alone.iter().eq(["snob-core"].iter()) {
+    if affected.is_empty() && alone.is_empty() && tests_alone.iter().eq(["snob-core"].iter()) {
         return Some(CORE_FILTER.to_string());
     }
 
@@ -289,6 +304,7 @@ fn filter_for(paths: &[&str], packages: &BTreeMap<String, String>) -> Option<Str
             .difference(&affected)
             .map(|p| format!("package({p})")),
     );
+    terms.extend(alone.iter().map(|term| format!("({term})")));
     terms.push(format!("({GUARDS_FILTER})"));
     Some(terms.join(" | "))
 }
@@ -450,7 +466,11 @@ mod tests {
     #[test]
     fn docs_and_non_crate_files_run_only_source_reading_guards() {
         let pkgs = sample_packages();
-        let paths = ["AGENTS.md", ".github/workflows/ci.yml", "web/index.html"];
+        let paths = [
+            "docs/engine.md",
+            ".github/workflows/ci.yml",
+            "web/index.html",
+        ];
         assert_eq!(
             reach_of(&paths, &pkgs),
             Reach {
@@ -493,12 +513,32 @@ mod tests {
                     "crates/snob-cli/src/main.rs",
                     "crates/snob-cli/README.md",
                     "crates/snob-ig/src/pace.rs",
-                    "AGENTS.md",
+                    "docs/engine.md",
                 ],
                 &pkgs,
             )
             .as_deref(),
             Some("rdeps(snob-cli) | rdeps(snob-ig) | (package(snob-core) & kind(test))")
+        );
+    }
+
+    #[test]
+    fn agents_md_reaches_the_test_that_holds_its_list_of_use_cases() {
+        let pkgs = sample_packages();
+        assert_eq!(
+            filter_for(&["AGENTS.md"], &pkgs).as_deref(),
+            Some(
+                "(package(snob-engine) & test(agents_md_lists_every_use_case_there_is)) \
+                 | (package(snob-core) & kind(test))"
+            )
+        );
+        assert_eq!(
+            filter_for(&["AGENTS.md", "crates/snob-cli/src/main.rs"], &pkgs).as_deref(),
+            Some(
+                "rdeps(snob-cli) \
+                 | (package(snob-engine) & test(agents_md_lists_every_use_case_there_is)) \
+                 | (package(snob-core) & kind(test))"
+            )
         );
     }
 

@@ -103,12 +103,18 @@ workspace of its own with its own `Cargo.lock`, links `snob-engine` and `snob-co
 - **A guard in `crates/snob-core/tests/` that fails is telling you the rule**: change
   the code, or, when the architecture legitimately changes, the guard in the same commit,
   saying so.
-- **The move to use cases is under way**: whoami, status, the account list, the
-  account in use, signing out, purge, a list, a stored list, the dry run, a scan, a
-  stored scan, captures, changes, the scans, profile, a profile's page, posts, a post, a post's likers,
-  stories, highlights, the profile picture, fetch, the downloads told as a document
-  (`-d --json`, an agent's), follow, unfollow, like, unlike, the automations and the
-  jobs run as use cases; every other action (a person's own `-d`, the views) still
-  runs on its older path (a command or a tool calling the engine's
-  modules itself) until it is moved. Write a new action as a use case and add nothing to the older path (engine,
-  "Migration status").
+- **The move to use cases is under way**: these run as use cases, as `api::entries()`
+  lists them (its test `agents_md_lists_every_use_case_there_is` holds this list to it):
+  <!-- api::entries() -->
+  `accounts::{Accounts, Purge, SignOut, Status, Storage, UseAccount, Whoami}`,
+  `automations::{AutomationStart, AutomationsList}`,
+  `content::{Likers, Post, Posts, Profile, ProfilePage}`,
+  `history::{Changes, Scans, Snapshots}`, `jobs::{JobCancel, JobList, JobShow}`,
+  `lists::{DryRun, List, Scan, StoredList, StoredScan}`,
+  `mcp::{ClientConfig, Key, Settings}`,
+  `media::{DownloadHighlights, DownloadPost, DownloadStories, Fetch, Highlights, Pfp, Stories}`,
+  `writes::{Card, Follow, Like}`.
+  <!-- end of api::entries() -->
+  Every other action (a person's own `-d`, the views) still runs on its older path (a
+  command or a tool calling the engine's modules itself) until it is moved. Write a new
+  action as a use case and add nothing to the older path (engine, "Migration status").

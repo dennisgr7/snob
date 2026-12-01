@@ -15,7 +15,7 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
 | When | Flow | What it runs |
 |---|---|---|
 | While working on a part | `cargo xtask test <part>...` | That part's tests: `guards`, `core`, `ig`, `engine`, `mcp`, `cli`, `desktop`, `browser`, `all` |
-| Before each commit | `cargo xtask affected` | The tests the files changed since the merge base can reach (a change to a crate's `tests/` alone, that crate's tests), the source-reading guards, snob-ig's doc tests when snob-ig or snob-core changed, and the app's tests when the app or what it links changed |
+| Before each commit | `cargo xtask affected` | The tests the files changed since the merge base can reach (a change to a crate's `tests/` alone, that crate's tests; to `AGENTS.md`, the test holding its list of use cases to `api::entries()`), the source-reading guards, snob-ig's doc tests when snob-ig or snob-core changed, and the app's tests when the app or what it links changed |
 | Before handing over a change a person would see | `cargo xtask verify [cli\|mcp\|browser\|app]` | The real binary against the fake Instagram |
 | While a branch is under way | `cargo xtask quick-ci [--no-desktop]` | `ci` but the two lines that build snob as it ships (nextest without `--all-features`, snob-cli's clippy without default features), which CI still runs |
 | Before a pull request | `cargo xtask ci [--no-desktop]` | Every line CI runs on this system, in CI's order |
