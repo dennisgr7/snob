@@ -163,10 +163,10 @@ fn an_answer_s_structure_is_kept_once_however_often_it_is_met() {
     let (_tmp, _paths, telemetry) = opened();
     let skeleton = Skeleton::of(r#"{"user":{"pk":"1","username":"someone"}}"#).unwrap();
     let first = telemetry
-        .shape(Op::ProfilePage, &skeleton, EpochMs::new(1_000))
+        .shape(Op::ProfilePage, &skeleton, EpochMs::new(1_000), 1)
         .unwrap();
     let again = telemetry
-        .shape(Op::ProfilePage, &skeleton, EpochMs::new(2_000))
+        .shape(Op::ProfilePage, &skeleton, EpochMs::new(2_000), 3)
         .unwrap();
     assert_eq!(first, again);
     assert_eq!(first, skeleton.id());
@@ -178,7 +178,8 @@ fn an_answer_s_structure_is_kept_once_however_often_it_is_met() {
     assert_eq!(shape.op, Some(Op::ProfilePage));
     assert_eq!(
         (shape.first, shape.last, shape.times),
-        (EpochMs::new(1_000), EpochMs::new(2_000), 2)
+        (EpochMs::new(1_000), EpochMs::new(2_000), 4),
+        "met once, then three times before one write"
     );
     let text: String = telemetry
         .conn

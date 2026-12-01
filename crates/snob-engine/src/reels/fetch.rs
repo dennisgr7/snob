@@ -190,7 +190,10 @@ impl Fetcher {
             &client.session().user_agent,
             snob_ig::client::site(),
             client.pacer().cancel_token().clone(),
-        )?;
+        )?
+        .observed_by(crate::telemetry::requests::fetching(
+            snob_core::telemetry::FetchPurpose::Reel,
+        ));
         Self::with(cdn, dir)
     }
 

@@ -641,6 +641,28 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   name, for whom, its outcome and reason, the class of an Instagram error, how long),
   how a yes was settled (`Asked`), and every failure `platform::log::failed` logs
   (`Failed`, its class, outcome and reason, never its words).
+- **Every request to Instagram** (`telemetry::requests`, the observer `snob_ig::observe`
+  defines, handed to the one place a pacer is assembled, `session::app`, and to the CDN
+  clients built by hand, `reels::fetch` and `actions::fetch`): `Request` with its call
+  (`Op`), how it left, its status, how long its answer took, its size, the page of a
+  walk, the class of a refusal, how the client reacts to it and whether it was a
+  push-back; `Undecoded` for an answer that did not read as its call's; `Cooldown` when
+  a push-back starts one, in whole hours rounded up; `Waited` for each wait the budget
+  imposed. The observer only watches: it adds no request, retry, wait or charge.
+- **The structure of an answer, never its values.** A JSON body of at most
+  `SKELETON_AT_MOST` (2 MiB; the largest answers snob reads are list pages of some
+  200 KB) is read by `Skeleton::of` on the request's task, and its `ShapeId` goes in the
+  event; the structure itself is written once into `shapes` however often it is met
+  (counted in `times`), at most `SHAPES_QUEUED_AT_MOST` (256) different ones between
+  two writes. A larger body is `too_large`, HTML is `html`, and neither has a
+  structure. **A key not in the dictionary** (`KEYS`: the keys of `snob-ig`'s readers,
+  those the fake Instagram answers with, held by
+  `every_key_the_fake_answers_is_in_the_dictionary`, and the error bodies'; appended
+  only) **is written `unknown`.**
+- **Files off the CDN are summed**, by the tab or by the CDN client: one `Fetches` a
+  write and a purpose (`reel` for the Reels viewer's files, `other` for the rest), with
+  how many, how many failed, their bytes and their time, never one event a file and
+  never an address.
 - **Batches, one thread.** The queue holds at most 4,096 events, the oldest normal ones
   dropped first and counted (`Dropped`); the thread `snob-telemetry` writes it in one
   transaction every 2 s while something is queued, at 256 queued, at once on a failure,

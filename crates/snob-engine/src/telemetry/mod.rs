@@ -12,6 +12,7 @@
 pub mod notice;
 pub mod offer;
 mod recorder;
+pub(crate) mod requests;
 pub mod setting;
 
 use std::sync::OnceLock;
@@ -27,7 +28,10 @@ use snob_ig::error::IgError;
 use crate::store::paths::AppPaths;
 use crate::store::telemetry::Telemetry;
 use recorder::Recorder;
-pub use recorder::{FINISH_WAIT, FLUSH_AT, FLUSH_EVERY, QUEUE_AT_MOST, TAIL};
+pub use recorder::{
+    FINISH_WAIT, FLUSH_AT, FLUSH_EVERY, QUEUE_AT_MOST, SHAPES_QUEUED_AT_MOST, TAIL,
+};
+pub use requests::SKELETON_AT_MOST;
 
 /// A process with no word of its own for what it is: a host that has not
 /// said, which `EngineConfig::new` takes.
@@ -119,6 +123,28 @@ pub fn recorded(paths: &AppPaths, n: u32) -> anyhow::Result<Vec<Record>> {
         .newest(n)?
         .into_iter()
         .map(|kept| kept.record)
+        .collect())
+}
+
+/// The structures of the answers kept here, the most recently met first:
+/// the call each answered, when the build knows it, the structure, and how
+/// often it was met. Nothing when nothing is kept.
+pub fn recorded_shapes(
+    paths: &AppPaths,
+) -> anyhow::Result<
+    Vec<(
+        Option<snob_core::telemetry::Op>,
+        snob_core::telemetry::Skeleton,
+        u64,
+    )>,
+> {
+    let Some(store) = Telemetry::open_existing(paths)? else {
+        return Ok(Vec::new());
+    };
+    Ok(store
+        .shapes()?
+        .into_iter()
+        .map(|kept| (kept.op, kept.skeleton, kept.times))
         .collect())
 }
 

@@ -77,7 +77,7 @@ const WRITERS: [&str; 2] = [
 /// (whitespace aside): what goes in is a `Record` or a `Skeleton`.
 const INSERTS: [&str; 3] = [
     "INSERT OR IGNORE INTO events (at_ms, run, seq, kind, grade, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-    "INSERT INTO shapes (id, op, shape, first_ms, last_ms, times) VALUES (?1, ?2, ?3, ?4, ?4, 1) ON CONFLICT(id) DO UPDATE SET last_ms = excluded.last_ms, times = times + 1",
+    "INSERT INTO shapes (id, op, shape, first_ms, last_ms, times) VALUES (?1, ?2, ?3, ?4, ?4, ?5) ON CONFLICT(id) DO UPDATE SET last_ms = excluded.last_ms, times = times + excluded.times",
     "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
 ];
 
@@ -87,7 +87,7 @@ const INSERTS: [&str; 3] = [
 /// `Skeleton`. Never a value read from anywhere else.
 const PARAMS: [&str; 10] = [
     "params![record.at.get(), record.run as i64, record.seq, record.event.kind().as_str(), record.event.grade() as i64, serde_json::to_string(&record.event).map_err(to_sql)?]",
-    "params![id.get() as i64, op.as_str(), serde_json::to_string(skeleton).map_err(to_sql)?, at.get()]",
+    "params![id.get() as i64, op.as_str(), serde_json::to_string(skeleton).map_err(to_sql)?, at.get(), times]",
     "params![SHAPES_AT_MOST]",
     "params![before]",
     "params![n]",

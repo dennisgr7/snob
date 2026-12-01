@@ -266,3 +266,46 @@ fn an_answered_offer_is_cleared_and_a_shown_one_is_not() {
     assert_eq!(super::super::offer::pending(&paths), None);
     drop(recorder);
 }
+
+/// An answer's structure is written once however often it was met, beside
+/// the events naming it, and files fetched are written as one sum a
+/// purpose.
+#[test]
+fn structures_are_written_once_and_fetches_as_one_sum() {
+    use snob_core::telemetry::{FetchPurpose, Op, Skeleton};
+
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    let skeleton = Skeleton::of(r#"{"user":{"username":"someone"}}"#).unwrap();
+    for _ in 0..3 {
+        recorder.record_shaped(
+            Event::Undecoded {
+                op: Op::HoverCard,
+                shape: Some(skeleton.id()),
+            },
+            Some((Op::HoverCard, skeleton.clone())),
+        );
+    }
+    recorder.fetched(FetchPurpose::Reel, 1_000, 40, true);
+    recorder.fetched(FetchPurpose::Reel, 500, 10, false);
+    recorder.flush(Duration::from_secs(5));
+
+    let shapes = super::super::recorded_shapes(&paths).unwrap();
+    assert_eq!(shapes, vec![(Some(Op::HoverCard), skeleton, 3)]);
+    let fetches: Vec<Event> = super::super::recorded(&paths, 100)
+        .unwrap()
+        .into_iter()
+        .map(|record| record.event)
+        .filter(|event| matches!(event, Event::Fetches { .. }))
+        .collect();
+    assert_eq!(
+        fetches,
+        vec![Event::Fetches {
+            purpose: FetchPurpose::Reel,
+            count: 2,
+            failed: 1,
+            bytes: 1_500,
+            ms: 50,
+        }]
+    );
+}

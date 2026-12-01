@@ -12,7 +12,10 @@
 //! seen in the captures fails to replay against the fake with HTTP 200 and
 //! valid JSON carrying its expected root key (`data.<root_field>`, `data` for
 //! `StoriesTray`, or `status` for REST reads); missing keys, extra keys and
-//! disjoint scalar types are reported as drift without failing the build.
+//! disjoint scalar types are reported as drift without failing the build,
+//! and so are the captures' keys missing from snob's dictionary
+//! (`snob_core::telemetry::KEYS`). The one test that runs by default holds
+//! every key the fake answers with to that dictionary.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -1026,6 +1029,81 @@ fn print_report(entry: &CapturedShape, diff: &ShapeDiff) {
     }
 }
 
+/// The keys of `shape`'s paths that are names (`named`) and not in snob's
+/// dictionary (`snob_core::telemetry::KEYS`): what an answer's structure
+/// would write as `unknown`.
+fn keys_not_in_the_dictionary(shape: &Shape) -> BTreeSet<String> {
+    shape
+        .keys()
+        .flat_map(|path| path.split('.'))
+        .map(|segment| segment.trim_end_matches("[]"))
+        .filter(|key| *key != "$" && *key != "<key>" && !key.is_empty())
+        .filter(|key| !snob_core::telemetry::Key::of(key).is_known())
+        // The like's two roots: `no_seen.rs` lets them be spelled in
+        // `allowlist/ops.rs` alone, so the dictionary leaves them out.
+        .filter(|key| {
+            *key != Operation::LikeReel.root_field() && *key != Operation::UnlikeReel.root_field()
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Every key the fake answers with is in snob's dictionary, so the
+/// structure of an answer recorded on this computer names it rather than
+/// `unknown` (docs/engine.md, "Telemetry"). A key the fake learns from a
+/// capture fails here until it is appended to `KEYS`.
+#[tokio::test]
+async fn every_key_the_fake_answers_is_in_the_dictionary() {
+    let world = build_world();
+    let server = world.serve_web().await;
+    let session =
+        Session::from_sessionid(TEST_SESSION_ID, TEST_USER_AGENT, SessionOrigin::Paste).unwrap();
+    let tab = TestTab::new(&world, &session);
+
+    let mut targets: Vec<Target> = Operation::ALL
+        .into_iter()
+        .map(Target::Graphql)
+        .chain(
+            [
+                RestKind::Followers,
+                RestKind::Following,
+                RestKind::MutualFollowers,
+                RestKind::MediaInfo,
+                RestKind::Comments,
+                RestKind::Likers,
+                RestKind::Replies,
+            ]
+            .map(Target::Rest),
+        )
+        .collect();
+    // Reads before writes, since writes navigate the tab to `/someone/`.
+    targets.sort_by_key(|target| (target.is_write(), target.key()));
+
+    let mut missing: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for target in targets {
+        let shape = replay_target(&tab, &server, target).await;
+        for key in keys_not_in_the_dictionary(&shape) {
+            missing
+                .entry(key)
+                .or_default()
+                .insert(target.display_name());
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} key(s) the fake answers with are not in snob_core::telemetry::KEYS (append them):\n{}",
+        missing.len(),
+        missing
+            .iter()
+            .map(|(key, by)| format!(
+                "  {key:?}  ({})",
+                by.iter().cloned().collect::<Vec<_>>().join(", ")
+            ))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
 #[tokio::test]
 #[ignore = "compares the fake with local captures; run by hand"]
 async fn the_fake_shapes_are_compared_with_captured_answers() {
@@ -1055,11 +1133,23 @@ async fn the_fake_shapes_are_compared_with_captured_answers() {
     entries.sort_by_key(|e| (e.target.is_write(), e.target.key()));
 
     let mut compared = 0usize;
+    let mut not_in_the_dictionary = BTreeSet::new();
     for entry in entries {
         let fake_shape = replay_target(&tab, &server, entry.target).await;
         let diff = diff_shapes(&entry.shape, &fake_shape);
         print_report(entry, &diff);
+        not_in_the_dictionary.extend(keys_not_in_the_dictionary(&entry.shape));
         compared += 1;
+    }
+    // Names only (`named`): a key that is not one is never printed.
+    if !not_in_the_dictionary.is_empty() {
+        println!(
+            "keys of the captures not in snob_core::telemetry::KEYS: {}",
+            not_in_the_dictionary
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
 
     println!(

@@ -223,5 +223,8 @@ document for the same action).
   serve_the_fake_world -- --ignored --nocapture` serves the fake Instagram for
   `SNOB_TEST_SERVE_SECS` (`serve_the_website_world` is what `web/video/record.sh`
   records); `cargo test -p snob-fake-ig --test drift -- --ignored --nocapture` compares
-  `World` answers against `SNOB_CAPTURES` (or `tools/capture/out`); `tools/parity/tui.sh`
-  diffs two builds' views in tmux.
+  `World` answers against `SNOB_CAPTURES` (or `tools/capture/out`) and prints the
+  captures' keys missing from snob's dictionary (`snob_core::telemetry::KEYS`), to be
+  appended there; the same file's `every_key_the_fake_answers_is_in_the_dictionary`
+  runs with the rest and holds the fake's own keys to it; `tools/parity/tui.sh` diffs
+  two builds' views in tmux.

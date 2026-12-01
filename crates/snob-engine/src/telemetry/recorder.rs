@@ -1,7 +1,8 @@
 //! One process's recorder: events are stamped and queued in memory by
 //! whoever records them, and one thread, `snob-telemetry`, writes them in
 //! batches into the telemetry file (`store::telemetry`), opened at the first
-//! write and never before.
+//! write and never before. An answer's structure is held once until the
+//! write, and files fetched are summed into one `Fetches` a purpose.
 //!
 //! **Recording never blocks and never fails**: a push under a short lock. A
 //! queue that is full drops its oldest normal events and says how many
@@ -10,16 +11,18 @@
 //! every write, so turning it off stops a running app or server within
 //! seconds.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
+use snob_core::EpochMs;
 use snob_core::clock::now_ms;
 use snob_core::telemetry::{
-    Event, Grade, OfferAfter, Process, Record, Role, SourceId, worth_offering,
+    Event, FetchPurpose, Grade, OfferAfter, Op, Process, Record, Role, ShapeId, Skeleton, SourceId,
+    worth_offering,
 };
 
 use super::setting;
@@ -44,6 +47,11 @@ pub const QUEUE_AT_MOST: usize = 4_096;
 /// How many of the last events a panic's record carries: what led to it.
 pub const TAIL: usize = 64;
 
+/// The most answers' structures held in memory between two writes, each
+/// once however often met: a write every 2 s meets a handful. One past it
+/// is not kept; the event naming it still is.
+pub const SHAPES_QUEUED_AT_MOST: usize = 256;
+
 /// The longest a process leaving waits for its last write: a busy file must
 /// not hold a person's prompt.
 pub const FINISH_WAIT: Duration = Duration::from_millis(500);
@@ -61,6 +69,29 @@ const CRASH_PREFIX: &str = "crash-";
 pub(super) struct Queue {
     records: VecDeque<Record>,
     dropped: u32,
+    /// The structures of the answers met since the last write, once each.
+    shapes: HashMap<ShapeId, Met>,
+    /// The files fetched since the last write, summed per purpose.
+    fetches: BTreeMap<FetchPurpose, Fetches>,
+}
+
+/// An answer's structure met since the last write: the call it answered,
+/// when it was last met, and how often.
+#[derive(Debug)]
+pub(super) struct Met {
+    op: Op,
+    skeleton: Skeleton,
+    last: EpochMs,
+    times: u32,
+}
+
+/// Files fetched for one purpose since the last write.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Fetches {
+    count: u16,
+    failed: u16,
+    bytes: u64,
+    ms: u32,
 }
 
 impl Queue {
@@ -84,6 +115,46 @@ impl Queue {
     fn take(&mut self) -> (Vec<Record>, u32) {
         let dropped = std::mem::take(&mut self.dropped);
         (self.records.drain(..).collect(), dropped)
+    }
+
+    /// Keeps `skeleton`, the structure of an answer to `op` met at `at`,
+    /// once however often it is met before the next write.
+    fn met(&mut self, op: Op, skeleton: Skeleton, at: EpochMs) {
+        let id = skeleton.id();
+        if let Some(met) = self.shapes.get_mut(&id) {
+            met.last = at;
+            met.times = met.times.saturating_add(1);
+        } else if self.shapes.len() < SHAPES_QUEUED_AT_MOST {
+            self.shapes.insert(
+                id,
+                Met {
+                    op,
+                    skeleton,
+                    last: at,
+                    times: 1,
+                },
+            );
+        }
+    }
+
+    /// Adds a file fetched for `purpose` to its sum. Whether nothing was
+    /// waiting to be written before.
+    fn fetched(&mut self, purpose: FetchPurpose, bytes: u64, ms: u32, ok: bool) -> bool {
+        let was_empty = self.records.is_empty() && self.fetches.is_empty();
+        let sum = self.fetches.entry(purpose).or_default();
+        sum.count = sum.count.saturating_add(1);
+        sum.failed = sum.failed.saturating_add(u16::from(!ok));
+        sum.bytes = sum.bytes.saturating_add(bytes);
+        sum.ms = sum.ms.saturating_add(ms);
+        was_empty
+    }
+
+    /// The structures met and the files fetched since the last write.
+    fn take_the_rest(&mut self) -> (Vec<Met>, Vec<(FetchPurpose, Fetches)>) {
+        (
+            self.shapes.drain().map(|(_, met)| met).collect(),
+            std::mem::take(&mut self.fetches).into_iter().collect(),
+        )
     }
 }
 
@@ -197,6 +268,29 @@ impl Recorder {
         if urgent || len >= FLUSH_AT {
             self.wake(Wake::Now);
         } else if was_empty {
+            self.wake(Wake::Queued);
+        }
+    }
+
+    /// [`Self::record`], keeping `shape`, the structure of the answer the
+    /// event names, to be written once beside it.
+    pub fn record_shaped(&self, event: Event, shape: Option<(Op, Skeleton)>) {
+        if !self.enabled() {
+            return;
+        }
+        if let Some((op, skeleton)) = shape {
+            lock(&self.inner.queue).met(op, skeleton, now_ms());
+        }
+        self.record(event);
+    }
+
+    /// Adds a file fetched for `purpose` to what the next write records as
+    /// one `Fetches`: never one event a file.
+    pub fn fetched(&self, purpose: FetchPurpose, bytes: u64, ms: u32, ok: bool) {
+        if !self.enabled() {
+            return;
+        }
+        if lock(&self.inner.queue).fetched(purpose, bytes, ms, ok) {
             self.wake(Wake::Queued);
         }
     }
@@ -339,7 +433,7 @@ fn write_until_stopped(inner: &Inner, woken: &mpsc::Receiver<Wake>) {
                 let _ = done.send(());
             }
             Some(Wake::Stop(done)) => {
-                drop(lock(&inner.queue).take());
+                drop(std::mem::take(&mut *lock(&inner.queue)));
                 writer.store = None;
                 let _ = done.send(());
                 return;
@@ -360,9 +454,23 @@ struct Writer {
 
 impl Writer {
     fn flush(&mut self, inner: &Inner) {
-        let (mut batch, dropped) = lock(&inner.queue).take();
+        let (mut batch, dropped, met, fetches) = {
+            let mut queue = lock(&inner.queue);
+            let (batch, dropped) = queue.take();
+            let (met, fetches) = queue.take_the_rest();
+            (batch, dropped, met, fetches)
+        };
         if dropped > 0 {
             batch.push(inner.stamp(Event::Dropped { events: dropped }));
+        }
+        for (purpose, sum) in fetches {
+            batch.push(inner.stamp(Event::Fetches {
+                purpose,
+                count: sum.count,
+                failed: sum.failed,
+                bytes: sum.bytes,
+                ms: sum.ms,
+            }));
         }
         if batch.is_empty() {
             return;
@@ -381,6 +489,11 @@ impl Writer {
             tracing::debug!(error = %e, "what was recorded could not be written");
             self.store = None;
             return;
+        }
+        for met in met {
+            if let Err(e) = store.shape(met.op, &met.skeleton, met.last, met.times) {
+                tracing::debug!(error = %e, "an answer's structure could not be written");
+            }
         }
         if let Some(after) = offer_of(&batch, inner.role) {
             raise(store, after);

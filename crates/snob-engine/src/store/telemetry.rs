@@ -216,21 +216,24 @@ impl Telemetry {
 
     /// Keeps `skeleton`, met as `op`'s answer at `at`, once however often it
     /// is met, and forgets the least recently met past [`SHAPES_AT_MOST`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "what the recorder of requests keeps")
-    )]
-    pub fn shape(&self, op: Op, skeleton: &Skeleton, at: EpochMs) -> Result<ShapeId, StoreError> {
+    pub fn shape(
+        &self,
+        op: Op,
+        skeleton: &Skeleton,
+        at: EpochMs,
+        times: u32,
+    ) -> Result<ShapeId, StoreError> {
         let id = skeleton.id();
         self.conn.execute(
             "INSERT INTO shapes (id, op, shape, first_ms, last_ms, times)
-             VALUES (?1, ?2, ?3, ?4, ?4, 1)
-             ON CONFLICT(id) DO UPDATE SET last_ms = excluded.last_ms, times = times + 1",
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET last_ms = excluded.last_ms, times = times + excluded.times",
             params![
                 id.get() as i64,
                 op.as_str(),
                 serde_json::to_string(skeleton).map_err(to_sql)?,
-                at.get()
+                at.get(),
+                times
             ],
         )?;
         self.conn.execute(
@@ -335,10 +338,6 @@ impl Telemetry {
     }
 
     /// Every answer's structure kept, the most recently met first.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "what an export reads of the answers")
-    )]
     pub fn shapes(&self) -> Result<Vec<KeptShape>, StoreError> {
         let mut statement = self.conn.prepare(
             "SELECT id, op, shape, first_ms, last_ms, times FROM shapes ORDER BY last_ms DESC, id",

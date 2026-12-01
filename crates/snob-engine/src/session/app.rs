@@ -59,7 +59,8 @@ fn pacer(
     Ok(Pacer::new(Arc::new(SqliteRateBudget::open(paths)?))
         .with_cancel(cancel)
         .waiting_at_most(max_wait)
-        .announcing(announce))
+        .announcing(announce)
+        .observed_by(crate::telemetry::requests::observer()))
 }
 
 /// `--stop-when-stdin-closes`, beside `--max-wait`: the other run-wide

@@ -54,7 +54,10 @@ pub(crate) fn client(user_agent: &str, url: &url::Url) -> Result<CdnClient> {
         user_agent,
         snob_ig::client::site(),
         crate::platform::system::interrupt::root(),
-    )?;
+    )?
+    .observed_by(crate::telemetry::requests::fetching(
+        snob_core::telemetry::FetchPurpose::Other,
+    ));
     cdn.check_downloadable(url)?;
     Ok(cdn)
 }
