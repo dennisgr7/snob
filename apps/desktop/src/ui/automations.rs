@@ -202,7 +202,7 @@ pub(crate) struct Opened {
     pub problems: Option<Vec<Problem>>,
     /// Whether "Run now" was pressed, and how it went: said until its run
     /// shows up.
-    pub started: Option<Result<(), String>>,
+    pub started: Option<Result<(), crate::backend::RunRefused>>,
     /// The run "Run now" started, until it shows up in the history.
     pub awaited: Option<Awaited>,
     /// Whether the run "Run now" started never showed up.
@@ -711,7 +711,9 @@ impl AutomationsPage {
         };
         let starting = self.backend.run_automation(id.clone());
         cx.spawn_in(window, async move |this, cx| {
-            let started = starting.await.unwrap_or_else(|_| Err(String::new()));
+            let started = starting
+                .await
+                .unwrap_or(Err(crate::backend::RunRefused::Failed));
             this.update_in(cx, |this, window, cx| {
                 let Some(open) = this.open.as_mut() else {
                     return;

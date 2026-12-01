@@ -5,7 +5,9 @@ use snob_engine::automation::automations::kept::refusal;
 use snob_engine::automation::automations::problems_among;
 
 use super::{Asked, Script, Scripted};
-use crate::backend::{Answer, Automation, AutomationsBackend, Next, Problem, Run, answered};
+use crate::backend::{
+    Answer, Automation, AutomationsBackend, Next, Problem, Run, RunRefused, answered,
+};
 
 impl Scripted {
     /// The automations kept now.
@@ -121,11 +123,11 @@ impl AutomationsBackend for Scripted {
         answered(self.state().next_run)
     }
 
-    fn run_automation(&self, id: String) -> Answer<Result<(), String>> {
+    fn run_automation(&self, id: String) -> Answer<Result<(), RunRefused>> {
         self.answer(Asked::RunAutomation(id.clone()), move |state| {
-            // Refused as the engine refuses it, in its words.
-            if let Some(why) = refusal(&id, &state.automations) {
-                return Err(why);
+            // Refused as the engine refuses it.
+            if refusal(&id, &state.automations).is_some() {
+                return Err(RunRefused::CannotRun);
             }
             let started = std::mem::take(&mut state.started_runs);
             state.runs.splice(0..0, started);

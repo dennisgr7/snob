@@ -1416,7 +1416,7 @@ async fn an_automation_reading_lists_another_reads_offers_no_run_now(cx: &mut Te
     let refused = backend.run_automation("a2".to_string());
     cx.run_until_parked();
     let refused = refused.await.unwrap().expect_err("not started");
-    assert!(refused.contains("cannot run"), "{refused}");
+    assert_eq!(refused, snob_desktop::backend::RunRefused::CannotRun);
 }
 
 /// The page of `daily`, told the moment it is an hour after [`STARTED`].

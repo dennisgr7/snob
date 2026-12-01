@@ -24,7 +24,7 @@ use super::words::{
     automation_name, found_lines, moment_words, next_run_words, outcome_words, problem_words,
     stage_name, step_detail, step_name,
 };
-use crate::backend::{Next, Run};
+use crate::backend::{Next, Run, RunRefused};
 use crate::theme::tokens::shape;
 use crate::ui::assets;
 use crate::ui::automations::{AutomationsPage, Item};
@@ -49,7 +49,7 @@ pub fn page(
     let name = automation_name(automation, look);
     let runs = open.runs.clone();
     let next = open.next;
-    let started = open.started.clone();
+    let started = open.started;
     let unseen = open.unseen;
     let scroll = open.scroll.clone();
     let now = crate::ui::now::of(cx);
@@ -112,7 +112,12 @@ pub fn page(
         Some(Ok(())) => Some(("automation-started", look.tr("automation-started"))),
         Some(Err(why)) => Some((
             "automation-not-started",
-            look.tr_with("automation-not-started", &[("why", &why)]),
+            look.tr(match why {
+                RunRefused::CannotRun => "automation-not-started-cannot-run",
+                RunRefused::NoSnob => "automation-not-started-no-snob",
+                RunRefused::TestBuild => "automation-not-started-test-build",
+                RunRefused::Failed => "automation-not-started-failed",
+            }),
         )),
         None if unseen => Some(("automation-not-seen", look.tr("automation-not-seen"))),
         None => unfinished.map(|why| {

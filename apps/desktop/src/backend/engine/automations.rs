@@ -1,11 +1,12 @@
 //! Automations, schedules, problems, history and on-demand runs on the engine.
 
 use snob_core::Pk;
+use snob_core::doc::error::Reason;
 use snob_engine::api::{self, Call, Who};
 use snob_engine::platform::log;
 
 use super::EngineBackend;
-use crate::backend::{Answer, Automation, AutomationsBackend, Next, Problem, Run};
+use crate::backend::{Answer, Automation, AutomationsBackend, Next, Problem, Run, RunRefused};
 use crate::state::prefs::Prefs;
 
 impl AutomationsBackend for EngineBackend {
@@ -78,7 +79,7 @@ impl AutomationsBackend for EngineBackend {
     /// in use here, the one every view acts as: one that cannot run, or
     /// that this app has no `snob` to start, is refused in its words and
     /// nothing is started.
-    fn run_automation(&self, id: String) -> Answer<Result<(), String>> {
+    fn run_automation(&self, id: String) -> Answer<Result<(), RunRefused>> {
         let (engine, paths) = (self.engine.clone(), self.paths.clone());
         self.runtime.run(move || async move {
             let call = Call::quiet(super::in_use(&paths).map_or(Who::Active, Who::Pk));
@@ -86,21 +87,34 @@ impl AutomationsBackend for EngineBackend {
                 id,
                 flags: Vec::new(),
             };
-            // A test build's files are a sandbox's, and the `snob` it would
-            // start knows nothing of it: **nothing is started**. What the
-            // use case refuses ahead, from files alone, it still refuses.
-            if cfg!(feature = "testing") {
-                return match engine.ahead::<api::automations::AutomationStart>(&call, &request) {
-                    Err(refused) => Err(refused.doc.message.clone()),
-                    Ok(_) => Err("a test build starts no run of an automation".to_string()),
+            let no_snob = |refused: &api::Failure| refused.reason() == Some(Reason::NoHelper);
+            // What the use case refuses ahead, from files alone, is one that
+            // cannot run as it stands, or no `snob` to run it.
+            if let Err(refused) = engine.ahead::<api::automations::AutomationStart>(&call, &request)
+            {
+                let why = if no_snob(&refused) {
+                    RunRefused::NoSnob
+                } else {
+                    RunRefused::CannotRun
                 };
+                tracing::info!(why = %refused.doc.message, "an automation was not started");
+                return Err(why);
+            }
+            // A test build's files are a sandbox's, and the `snob` it would
+            // start knows nothing of it: **nothing is started**.
+            if cfg!(feature = "testing") {
+                return Err(RunRefused::TestBuild);
             }
             engine
                 .run::<api::automations::AutomationStart>(call, request)
                 .await
                 .map(drop)
                 .map_err(|refused| {
-                    let why = refused.doc.message.clone();
+                    let why = if no_snob(&refused) {
+                        RunRefused::NoSnob
+                    } else {
+                        RunRefused::Failed
+                    };
                     log::failed(
                         &refused
                             .into_error()

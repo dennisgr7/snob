@@ -399,8 +399,8 @@ pub trait AutomationsBackend: Send + Sync + 'static {
     fn next_automation_run(&self, automation: Automation) -> Answer<Next>;
 
     /// Starts a run of the automation `id` at once, as `snob watch once
-    /// --automation <id>`: the answer is whether it started.
-    fn run_automation(&self, id: String) -> Answer<Result<(), String>>;
+    /// --automation <id>`: the answer is whether it started, or why not.
+    fn run_automation(&self, id: String) -> Answer<Result<(), RunRefused>>;
 
     /// Remembers that `pk` went past the automations' introduction, which
     /// is not shown to it again.
@@ -644,6 +644,20 @@ pub enum Short {
     Session,
     /// It was asked to stop.
     Stopped,
+}
+
+/// Why a run of an automation was not started, which the page says in
+/// its own words: **the engine's reason is never shown as it is written**.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunRefused {
+    /// It cannot run as it stands: what keeps it is said on its page.
+    CannotRun,
+    /// No `snob` is beside the app to run it.
+    NoSnob,
+    /// A test build starts none.
+    TestBuild,
+    /// Anything else, which the log says.
+    Failed,
 }
 
 /// Why no scan was started.

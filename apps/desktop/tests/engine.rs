@@ -862,7 +862,7 @@ fn an_automation_that_cannot_run_is_refused_as_the_command_line_refuses_it() {
         .blocking_recv()
         .unwrap()
         .expect_err("not started");
-    assert!(refused.contains("cannot run"), "{refused}");
+    assert_eq!(refused, snob_desktop::backend::RunRefused::CannotRun);
     assert!(
         snob_engine::automation::automations::runs(
             &sandbox.paths,
@@ -916,11 +916,15 @@ fn an_automation_another_already_reads_for_is_refused_and_none_is_started() {
             .expect_err("not started")
     };
     snob_engine::fixtures::save_automation_file(&sandbox.paths, &lists("a1")).unwrap();
-    assert!(!run("a1").contains("cannot run"), "finished alone");
+    assert_ne!(
+        run("a1"),
+        snob_desktop::backend::RunRefused::CannotRun,
+        "finished alone"
+    );
     snob_engine::fixtures::save_automation_file(&sandbox.paths, &lists("a2")).unwrap();
     for id in ["a1", "a2"] {
         let refused = run(id);
-        assert!(refused.contains("cannot run"), "{refused}");
+        assert_eq!(refused, snob_desktop::backend::RunRefused::CannotRun);
         assert!(
             snob_engine::automation::automations::runs(
                 &sandbox.paths,
