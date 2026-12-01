@@ -5,7 +5,7 @@
 //!
 //! **Checked from files before anything is read** (`Gate::clear`); a call
 //! that has not already been told yes is asked through the front it handed
-//! the engine (`App::confirm`). A yes given ahead (`-y`, the one `snob mcp`
+//! the engine (`Acting::confirm`). A yes given ahead (`-y`, the one `snob mcp`
 //! collected) passes `confirmed` and is not asked again.
 
 use std::time::Duration;
@@ -21,7 +21,7 @@ use snob_ig::model::{FriendshipStatus, WebProfileInfo};
 use crate::actions::writes::facts;
 use crate::agents::mcp_acts::{self, AheadOptions, WaitKind};
 use crate::foundations::exit::{ExitCode, ExitError};
-use crate::session::app::{App, Viewer};
+use crate::session::app::{Acting, Viewer};
 use crate::store::db::Store;
 use crate::store::paths::AccountPaths;
 use crate::store::secrets::SessionStore;
@@ -46,7 +46,7 @@ pub struct Done {
 /// browser when `no_browser` says the write has no other path, and any
 /// active cooldown.
 pub(crate) fn write_gate(
-    app: &App,
+    app: &Acting,
     verb: &str,
     no_browser: Option<&dyn Fn() -> anyhow::Error>,
 ) -> Result<()> {
@@ -68,7 +68,7 @@ pub(crate) fn write_gate(
 }
 
 /// The profile `typed` names, read: the one request before the write.
-pub async fn profile_of(app: &App, typed: &str) -> Result<WebProfileInfo> {
+pub async fn profile_of(app: &Acting, typed: &str) -> Result<WebProfileInfo> {
     let known = crate::actions::lists::target::known_pk(app, typed)?;
     Ok(app
         .client()
@@ -80,7 +80,7 @@ pub async fn profile_of(app: &App, typed: &str) -> Result<WebProfileInfo> {
 /// [`profile_of`] read it: refused for the viewer's own account, answered
 /// from the profile when it would change nothing, asked unless `confirmed`.
 pub async fn write(
-    app: &mut App,
+    app: &mut Acting,
     verb: Verb,
     profile: WebProfileInfo,
     confirmed: bool,
@@ -414,7 +414,7 @@ fn outcome(verb: Verb, status: &FriendshipStatus) -> Outcome {
 ///
 /// **Not a reason to fail the run**: the write has happened, and saying it
 /// failed would invite sending it again.
-fn remember_own_write(app: &App, profile: &WebProfileInfo, outcome: Outcome) {
+fn remember_own_write(app: &Acting, profile: &WebProfileInfo, outcome: Outcome) {
     use crate::store::db::own_writes::{self, Verb as Written};
     let verb = match outcome {
         Outcome::Followed => Written::Follow,

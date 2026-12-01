@@ -6,19 +6,19 @@ use snob_core::Pk;
 use snob_core::model::ListKind;
 use snob_core::watch::{Basis, ListDiff, Rename};
 
-use super::{App, Compared, ListReport, WatchReport, accounts, snapshots, store, target, users};
+use super::{Acting, Compared, ListReport, WatchReport, accounts, snapshots, store, target, users};
 
 /// Reads the report without touching the network, and without recording it.
 ///
-/// **It takes `&App`, and that is the guard rather than a convention.**
-pub fn from_store(app: &App, typed: Option<&str>) -> Result<WatchReport> {
+/// **It takes `&Acting`, and that is the guard rather than a convention.**
+pub fn from_store(app: &Acting, typed: Option<&str>) -> Result<WatchReport> {
     Ok(look(app, typed)?.1.report)
 }
 
 /// Reads the report and records having made it, the way a tick does.
 #[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
-pub fn record_from_store(app: &mut App, typed: Option<&str>) -> Result<WatchReport> {
+pub fn record_from_store(app: &mut Acting, typed: Option<&str>) -> Result<WatchReport> {
     let (pk, compared) = look(app, typed)?;
 
     let (_, db, _) = app.parts();
@@ -37,7 +37,7 @@ pub fn record_from_store(app: &mut App, typed: Option<&str>) -> Result<WatchRepo
 }
 
 /// The comparison both entry points make, and what committing it would write.
-fn look(app: &App, typed: Option<&str>) -> Result<(Pk, Compared)> {
+fn look(app: &Acting, typed: Option<&str>) -> Result<(Pk, Compared)> {
     let (pk, username) = resolve(app, typed)?;
 
     // From the view, so an interrupted walk cannot become a basis for
@@ -64,7 +64,7 @@ fn look(app: &App, typed: Option<&str>) -> Result<(Pk, Compared)> {
 /// runs: a rename filed while the comparison is in progress then lands on the
 /// next report's side rather than being filed as said without having been said.
 pub(super) fn compare(
-    app: &App,
+    app: &Acting,
     pk: Pk,
     usable: &[(ListKind, i64)],
     head: i64,
@@ -168,7 +168,12 @@ pub(super) fn compare(
     })
 }
 
-fn list_report(app: &App, pk: Pk, kind: ListKind, snapshot_id: i64) -> Result<Option<ListReport>> {
+fn list_report(
+    app: &Acting,
+    pk: Pk,
+    kind: ListKind,
+    snapshot_id: i64,
+) -> Result<Option<ListReport>> {
     let conn = app.db().conn();
     // `find_usable`, not `find`: an id that names a walk which stopped short
     // answers `None` here rather than handing back a capture with accounts
@@ -218,7 +223,7 @@ fn list_report(app: &App, pk: Pk, kind: ListKind, snapshot_id: i64) -> Result<Op
 }
 
 /// Which account this is about, from storage alone.
-fn resolve(app: &App, typed: Option<&str>) -> Result<(Pk, Option<String>)> {
+fn resolve(app: &Acting, typed: Option<&str>) -> Result<(Pk, Option<String>)> {
     let Some(typed) = typed else {
         let viewer = app.viewer();
         return Ok((viewer.pk, viewer.username.clone()));

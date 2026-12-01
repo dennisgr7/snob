@@ -11,7 +11,7 @@ use crate::foundations::exit::ExitCode;
 use crate::store::config::WatchConfig;
 use snob_core::watch::schedule::{self, Schedule};
 
-use crate::session::app::{App, Held};
+use crate::session::app::{Acting, Held};
 
 /// How a single check came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -247,7 +247,7 @@ pub fn without_a_session(
 
 /// The session, the accounts and the baselines.
 pub async fn with_a_session(
-    app: &App,
+    app: &Acting,
     secrets: &SecretStore,
     watched: &[super::Watched],
     report: &mut CheckReport,
@@ -339,7 +339,7 @@ pub async fn with_a_session(
 ///
 /// **The directory is not made**: `check` writes nothing.
 pub fn posts_of(
-    app: &App,
+    app: &Acting,
     watched: &super::Watched,
     pk: Option<Pk>,
     shown: Option<bool>,
@@ -439,7 +439,7 @@ fn not_asked_about(account: &super::Watched, held: Held) -> Checked {
 /// One configured account: does it resolve, may an unattended run read it, and
 /// what do its counters say.
 async fn account_of(
-    app: &App,
+    app: &Acting,
     watched: &super::Watched,
     ask: bool,
 ) -> (Checked, Option<Pk>, Option<bool>) {
@@ -632,7 +632,7 @@ fn wants_a_baseline(what: &What) -> bool {
 /// **Asked of `watch_marks`, not of the newest capture.** A run compares against
 /// what was last *reported* (docs/engine.md, "The monitor").
 fn reported_baseline(
-    app: &App,
+    app: &Acting,
     pk: Pk,
     kind: snob_core::model::ListKind,
 ) -> Result<Option<Epoch>, crate::store::db::StoreError> {
@@ -643,7 +643,7 @@ fn reported_baseline(
 }
 
 /// Whether there is anything for the first scheduled run to compare against.
-pub fn baseline_of(app: &App, pk: Pk) -> Checked {
+pub fn baseline_of(app: &Acting, pk: Pk) -> Checked {
     let mut taken_at = Vec::new();
     for kind in [
         snob_core::model::ListKind::Followers,

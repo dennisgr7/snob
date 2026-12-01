@@ -22,7 +22,7 @@ use snob_engine::actions::profile::{self as profile_read, MutualPolicy, Reads};
 use snob_engine::foundations::exit::{ExitCode, ExitError};
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 use crate::report;
 use crate::ui::accounts::{self, Browsed, Picked};
@@ -171,7 +171,7 @@ pub fn check_drawable() -> Result<()> {
 /// Drives the list until the user leaves it, or agrees to walk it as another
 /// account, with a terminal of its own.
 pub async fn browse(
-    app: &mut App,
+    app: &mut Acting,
     shelf: &Shelf<'_>,
     rewalk: &Rewalk<'_>,
     note: String,
@@ -201,7 +201,7 @@ pub async fn browse(
 /// The same list on a guard somebody else holds.
 pub(crate) async fn browse_in(
     tui: &mut Tui,
-    app: &mut App,
+    app: &mut Acting,
     shelf: &Shelf<'_>,
     scratch: &Scratch,
     receipts: &mut Vec<String>,
@@ -214,7 +214,7 @@ pub(crate) async fn browse_in(
 /// The loop, and the account the user agreed to walk the list as, if any.
 async fn run(
     tui: &mut Tui,
-    app: &mut App,
+    app: &mut Acting,
     shelf: &Shelf<'_>,
     rewalk: Option<&Rewalk<'_>>,
     scratch: &Scratch,
@@ -613,7 +613,7 @@ fn open(shelf: &Shelf<'_>, state: &mut State) -> Step {
 
 /// The profile read behind an Enter: `snob profile`'s own, with the mutual walk
 /// left for a click that this view does not have.
-pub async fn read_profile(app: &App, person: &User) -> Result<profile_read::Profile> {
+pub async fn read_profile(app: &Acting, person: &User) -> Result<profile_read::Profile> {
     profile_read::read(
         app,
         &person.username,

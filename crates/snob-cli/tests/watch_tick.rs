@@ -18,7 +18,7 @@ use snob_engine::automation::watch::{self, Consent, Skipped, TickReport, Watched
 use snob_engine::fixtures;
 use snob_engine::foundations::ig::IgClient;
 use snob_engine::foundations::pace::Pacer;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -72,7 +72,7 @@ fn a_day_passes(root: &std::path::Path) {
 /// what a report looks like on the wire is presentation, and `engine` does not
 /// decide how anything looks. A test that only called `tick` would leave the
 /// marks where they were and prove nothing about the second run.
-async fn run(app: &mut App, watched: &Watched) -> TickReport {
+async fn run(app: &mut Acting, watched: &Watched) -> TickReport {
     let tick = watch::tick(app, watched).await.unwrap();
     watch::commit(app, &tick, None).unwrap();
     tick
@@ -81,7 +81,7 @@ async fn run(app: &mut App, watched: &Watched) -> TickReport {
 /// The number the whole design rests on, and it is **one**.
 ///
 /// One request, not one per list: `web_profile_info` answers with both counters
-/// at once and `App::remember_counters` keeps them, so the second list asks
+/// at once and `Acting::remember_counters` keeps them, so the second list asks
 /// nothing — the memo `actions::lists::freshness` documents for the second half of a
 /// crossing.
 ///
@@ -386,7 +386,7 @@ async fn a_run_that_could_not_look_is_still_recorded_as_having_run() {
 
 /// Two watched accounts are two accounts.
 ///
-/// `run_accounts` shares one `App` across every `[[account]]` one viewer reads,
+/// `run_accounts` shares one `Acting` across every `[[account]]` one viewer reads,
 /// so the resolution memo on it has to be keyed on the account. Otherwise the
 /// second account reuses the first one's target: never resolved, never walked,
 /// and its report committed under the first account's marks. Every change on
@@ -550,7 +550,7 @@ async fn a_report_too_old_to_be_news_settles_without_a_comparison() {
 /// A run that is interrupted does not go on to the next list.
 ///
 /// A canceled walk comes back `Ok`, so the loop over the two lists has to look
-/// for the cancellation itself: `App::resolved_target` drops the remembered
+/// for the cancellation itself: `Acting::resolved_target` drops the remembered
 /// counters once the first walk has begun, so the second list would poll
 /// Instagram again after the user was told "Stopping and saving what has been
 /// fetched…".
@@ -770,7 +770,7 @@ async fn mount_named(server: &MockServer, kind: &str, users: &[(u64, &str)]) {
 /// in `tests/watch.rs` cannot reach this.
 ///
 /// A server per run, like the counter test above: a run that walks both lists
-/// polls the profile twice, because `App::resolved_target` drops the remembered
+/// polls the profile twice, because `Acting::resolved_target` drops the remembered
 /// counters once the first walk has begun, so one server answering in sequence
 /// cannot be lined up with the runs.
 #[tokio::test]
@@ -1330,7 +1330,7 @@ async fn a_session_with_no_stored_username_is_resolved_rather_than_waved_through
     let client = IgClient::new(session, Pacer::new(Arc::new(UnlimitedRateBudget)))
         .unwrap()
         .with_base_url(Url::parse(&server.uri()).unwrap());
-    let app = App::for_test_account(
+    let app = Acting::for_test_account(
         client,
         &paths,
         Viewer {

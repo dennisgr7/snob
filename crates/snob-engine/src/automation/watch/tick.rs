@@ -6,8 +6,8 @@ use snob_core::Pk;
 use snob_core::model::{ListKind, StopReason};
 
 use super::{
-    App, ExitCode, ListOutcome, PostsSkipped, Provenance, Skipped, TickList, TickPosts, TickReport,
-    Watched, accounts, compare, store, target,
+    Acting, ExitCode, ListOutcome, PostsSkipped, Provenance, Skipped, TickList, TickPosts,
+    TickReport, Watched, accounts, compare, store, target,
 };
 
 /// The most specific reason every list on a run was refused.
@@ -42,10 +42,10 @@ pub(super) fn refused_outcome(lists: &[TickList], posts: Option<PostsSkipped>) -
 /// Nothing is concluded from a list this run did not verify, or one that came
 /// back short. **The mark does not move for a refused list**: what was never
 /// reported stays unreported, and the next run says it.
-pub async fn tick(app: &mut App, watched: &Watched) -> Result<TickReport> {
+pub async fn tick(app: &mut Acting, watched: &Watched) -> Result<TickReport> {
     let args = watched.list_args();
     let before = app.client().pacer().spent();
-    // A tick is an action: counters a previous tick read, on this App, are
+    // A tick is an action: counters a previous tick read, on this Acting, are
     // not this tick's.
     app.client().pacer().begin_action();
 
@@ -63,7 +63,7 @@ pub async fn tick(app: &mut App, watched: &Watched) -> Result<TickReport> {
     };
     for &kind in kinds {
         // A canceled walk comes back `Ok`, so without this the loop would go on
-        // to the second list, and `App::resolved_target` drops the remembered
+        // to the second list, and `Acting::resolved_target` drops the remembered
         // counters once the first walk has begun, so it would ask Instagram
         // again after the user was told "Stopping and saving what has been
         // fetched…".

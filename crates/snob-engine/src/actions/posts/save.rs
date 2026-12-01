@@ -13,12 +13,12 @@ use super::{Post, post_document};
 pub use crate::actions::media::Videos;
 use crate::actions::media::{Bounds, Holder, Named, Saved, save_file_saying, save_named};
 use crate::platform::files;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// Saves item `index` (zero-based) of `post` into `dir` under its own name,
 /// as its progressive file: what the view hands the system viewer, which
 /// starts at once and plays anywhere (QuickTime plays no VP9).
-async fn save_item(app: &App, post: &Post, index: usize, dir: &Path) -> Result<Saved> {
+async fn save_item(app: &Acting, post: &Post, index: usize, dir: &Path) -> Result<Saved> {
     let file = post.file(index);
     save_named(
         app.client(),
@@ -49,7 +49,7 @@ fn kept_file(post: &Post, index: usize) -> Result<Named> {
 /// Saves item `index` of `post` into `dir` as the view keeps one, with the
 /// sentence to show when it was saved as the app's smaller file after all.
 async fn keep_one(
-    app: &App,
+    app: &Acting,
     post: &Post,
     index: usize,
     dir: &Path,
@@ -89,7 +89,7 @@ pub struct Kept {
 /// nothing is, since every file goes in under a name of its own
 /// (`media::save_named`).
 pub async fn save_telling(
-    app: &App,
+    app: &Acting,
     post: &Post,
     files: Vec<Named>,
     dir: &Path,
@@ -103,7 +103,7 @@ pub async fn save_telling(
 /// [`save_telling`] as its document: **kept whatever became of the files**,
 /// a file that failed making it an error that carries the document.
 pub async fn save_told(
-    app: &App,
+    app: &Acting,
     post: &Post,
     files: Vec<Named>,
     dir: &Path,
@@ -177,7 +177,7 @@ pub type Opened = Vec<Option<PathBuf>>;
 /// app's own file, and not opened: once per item, so asking twice is one
 /// download.
 pub async fn fetched_item(
-    app: &App,
+    app: &Acting,
     post: &Post,
     index: usize,
     scratch: &Path,
@@ -214,7 +214,7 @@ pub struct KeptPost {
 /// Saves item `index` of `post` into `dir`: the copy already fetched to look
 /// at, when there is one and it is what would be saved, and otherwise the CDN's.
 pub async fn keep_item(
-    app: &App,
+    app: &Acting,
     post: &Post,
     index: usize,
     opened: &Opened,
@@ -243,7 +243,7 @@ pub async fn keep_item(
 
 /// Saves every item of `post` into `dir`, one at a time, returning what was
 /// saved.
-pub async fn keep_post(app: &App, post: &Post, dir: &Path) -> KeptPost {
+pub async fn keep_post(app: &Acting, post: &Post, dir: &Path) -> KeptPost {
     let total = post.items.len();
     let (mut kept, mut failed, mut smaller) = (0usize, 0usize, 0usize);
     for index in 0..total {

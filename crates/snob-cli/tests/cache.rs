@@ -125,7 +125,7 @@ async fn with_cache_the_network_is_not_touched() {
     );
 }
 
-/// A crossing asks for two lists through one `App`, which is what `sets` and
+/// A crossing asks for two lists through one `Acting`, which is what `sets` and
 /// `scan` really do — unlike `execute` above, which builds a fresh one per call
 /// to imitate a second run of the command.
 ///

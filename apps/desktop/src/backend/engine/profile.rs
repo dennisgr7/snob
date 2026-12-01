@@ -10,7 +10,7 @@ use snob_engine::actions::posts::{After, Grid};
 use snob_engine::api::CancelToken;
 use snob_engine::platform::log;
 use snob_engine::platform::system::sync::lock;
-use snob_engine::session::app::App;
+use snob_engine::session::app::Acting;
 use snob_engine::session::cache::Drawing;
 use tokio::sync::{mpsc, watch};
 
@@ -140,7 +140,7 @@ fn profile_tab(tab: Tab) -> Option<snob_engine::foundations::ig::ProfileTab> {
 
 /// The tiles of the posts a page of `grid` read, their small pictures on
 /// disk: one already kept is not downloaded again.
-async fn tiles_of(app: &App, grid: &Grid) -> Vec<Tile> {
+async fn tiles_of(app: &Acting, grid: &Grid) -> Vec<Tile> {
     let keeper = app.cache();
     let mut tiles = Vec::with_capacity(grid.posts.len());
     for post in &grid.posts {

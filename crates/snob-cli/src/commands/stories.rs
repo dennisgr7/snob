@@ -18,7 +18,7 @@ use snob_engine::api;
 use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 use crate::cli::{Format, StoriesArgs, StoryFormat};
 use crate::commands::common;
@@ -128,17 +128,17 @@ fn none_up(stories: &Stories, args: &StoriesArgs) -> Result<ExitCode> {
 /// list switches to, fetched again as that one: an account's stories can be
 /// hidden from one viewer and not another.
 async fn browse(
-    app: Box<App>,
+    app: Box<Acting>,
     stories: Stories,
     store: &SecretStore,
     paths: &AccountPaths,
 ) -> Result<ExitCode> {
     common::switching(
         (app, stories),
-        async |(app, stories): &mut (Box<App>, Stories), note: String| {
+        async |(app, stories): &mut (Box<Acting>, Stories), note: String| {
             crate::ui::stories::browse(app, stories, paths, store, note).await
         },
-        async |(app, stories): &(Box<App>, Stories), to: Viewer| {
+        async |(app, stories): &(Box<Acting>, Stories), to: Viewer| {
             let name = stories.username.clone();
             common::switch(
                 store,
@@ -146,7 +146,7 @@ async fn browse(
                 app.viewer(),
                 &to,
                 false,
-                async |app: &mut App| {
+                async |app: &mut Acting| {
                     let known = target::known_pk(app, &name)?;
                     let stories = stories::named(app, &name, known).await?;
                     if stories.items.is_empty() {
@@ -157,7 +157,7 @@ async fn browse(
             )
             .await
         },
-        |_: &(Box<App>, Stories), _: bool| {},
+        |_: &(Box<Acting>, Stories), _: bool| {},
     )
     .await
 }

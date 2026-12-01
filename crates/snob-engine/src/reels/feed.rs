@@ -36,7 +36,7 @@ use snob_ig::web::PlayStart;
 use super::played::PlayStarted;
 use super::reel::Reel;
 use super::shown::ShownReel;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// How many loaded reels after the current one leave a page to be asked
 /// (2026-11-22: the address change that left two after it, 2 to 3 ms
@@ -107,7 +107,7 @@ impl NextPage {
 
 impl Want {
     /// Sends it from the reels tab of `app`'s browser.
-    pub async fn send(&self, app: &App) -> Result<Connection, IgError> {
+    pub async fn send(&self, app: &Acting) -> Result<Connection, IgError> {
         let client = app.client();
         match self {
             Self::Entry(_) => {
@@ -270,7 +270,7 @@ impl Feed {
     /// one is owed ([`Self::presented`]); `Ok(false)` when none is.
     pub async fn play(
         &mut self,
-        app: &App,
+        app: &Acting,
         reel: &ShownReel,
         start: PlayStart,
     ) -> Result<bool, IgError> {
@@ -283,7 +283,7 @@ impl Feed {
 
     /// Sends `want` and every want its answer leads to at once, from
     /// `app`'s reels tab.
-    pub async fn fill(&mut self, app: &App, want: Want) -> Result<(), IgError> {
+    pub async fn fill(&mut self, app: &Acting, want: Want) -> Result<(), IgError> {
         let mut want = want;
         loop {
             let answer = want.send(app).await;
@@ -583,7 +583,7 @@ pub(super) mod tests {
             .unwrap()
             .with_base_url(server.uri().parse().unwrap())
             .with_page(std::sync::Arc::new(tab));
-        let app = App::for_test_in_memory(
+        let app = Acting::for_test_in_memory(
             client,
             crate::session::app::Viewer {
                 pk: snob_core::Pk::new(ME),
@@ -866,7 +866,7 @@ pub(super) mod tests {
         pub(in crate::reels) async fn entered_on(
             world: &World,
             budget: Arc<Kept>,
-        ) -> (Feed, App, wiremock::MockServer) {
+        ) -> (Feed, Acting, wiremock::MockServer) {
             let server = world.serve_web().await;
             let session = snob_core::session::Session::from_sessionid(
                 &format!("{ME}%3Aplays%3A20"),
@@ -880,7 +880,7 @@ pub(super) mod tests {
                 .unwrap()
                 .with_base_url(server.uri().parse().unwrap())
                 .with_page(Arc::new(tab));
-            let app = App::for_test_in_memory(
+            let app = Acting::for_test_in_memory(
                 client,
                 crate::session::app::Viewer {
                     pk: snob_core::Pk::new(ME),
@@ -895,7 +895,7 @@ pub(super) mod tests {
         }
 
         /// Makes the reel at `at` current, sending the page it wants.
-        pub(in crate::reels) async fn go_to(feed: &mut Feed, app: &App, at: usize) -> ShownReel {
+        pub(in crate::reels) async fn go_to(feed: &mut Feed, app: &Acting, at: usize) -> ShownReel {
             let (shown, want) = feed.make_current(at).unwrap();
             if let Some(want) = want {
                 feed.fill(app, want).await.unwrap();

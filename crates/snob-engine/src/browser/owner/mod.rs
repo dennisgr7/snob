@@ -129,7 +129,7 @@ pub(crate) fn decided() {
 }
 
 /// [`install`] for whichever program runs the engine, from the engine's own
-/// doors (`App::open`, a login's check), so **no front has to remember it**:
+/// doors (`Acting::open`, a login's check), so **no front has to remember it**:
 /// the owner the binary [`crate::platform::system::exe::start_as`] names runs, or a browser of
 /// this process's own when none was named or `SNOB_NO_OWNER` is set. Nothing
 /// when `SNOB_NO_BROWSER` is set, nothing over what a front installed first

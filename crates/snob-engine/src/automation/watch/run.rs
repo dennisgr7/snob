@@ -20,7 +20,7 @@ use super::posts::PostsSkipped;
 use super::{RunTiming, Skipped, TickReport, Watched, group_by_viewer};
 use crate::foundations::exit::{ExitCode, ExitError, exit_code_for, from_chain};
 use crate::foundations::host::Front;
-use crate::session::app::{App, OpenConfig, Viewer};
+use crate::session::app::{Acting, OpenConfig, Viewer};
 
 /// Said when a scheduled or timer-started run holds back for a critical battery.
 pub const BATTERY_CRITICAL_HOLD: &str =
@@ -43,7 +43,7 @@ pub fn given_up_sentence(given_up: usize) -> String {
 /// What a front does with each account's tick and failure during a run,
 /// and how it turns a tick into the summary a webhook or history carries.
 pub trait RunObserver {
-    /// Called once a viewer's `App` has been opened, before its accounts run.
+    /// Called once a viewer's `Acting` has been opened, before its accounts run.
     fn viewer_opened(&mut self, _viewer: &Viewer) {}
 
     /// Builds the plain-text summary lines for `tick`, used for webhook
@@ -145,7 +145,7 @@ pub async fn run_viewers(
         &cancel,
         observer,
         |account| {
-            let opened = App::open_with(
+            let opened = Acting::open_with(
                 &secrets.session_of(account),
                 account,
                 &mut make_front,
@@ -198,7 +198,7 @@ pub fn power_is_back(paths: &AppPaths) {
     }
 }
 
-/// [`run_viewers`] with the opening handed in, so a test can open an `App`
+/// [`run_viewers`] with the opening handed in, so a test can open an `Acting`
 /// against a mock server for one viewer and none for another.
 pub async fn run_groups(
     paths: &AppPaths,
@@ -207,7 +207,7 @@ pub async fn run_groups(
     timing: RunTiming,
     cancel: &CancelToken,
     observer: &mut dyn RunObserver,
-    mut open: impl FnMut(&AccountPaths) -> Result<Option<Box<App>>>,
+    mut open: impl FnMut(&AccountPaths) -> Result<Option<Box<Acting>>>,
 ) -> RunSummary {
     let mut tally = Tally::default();
     let registry = Registry::load(paths).unwrap_or_default();
@@ -452,9 +452,9 @@ impl Tally {
     }
 }
 
-/// Every account one viewer watches, through that viewer's `App`.
+/// Every account one viewer watches, through that viewer's `Acting`.
 async fn run_accounts(
-    app: &mut App,
+    app: &mut Acting,
     watched: &[Watched],
     delivery: Option<&Delivery>,
     timing: RunTiming,
@@ -557,7 +557,7 @@ fn first_reason(so_far: ExitCode, tick: ExitCode) -> ExitCode {
 
 /// One account, inside a run that may cover several.
 async fn tick_one(
-    app: &mut App,
+    app: &mut Acting,
     watched: &Watched,
     delivery: Option<&Delivery>,
     timing: RunTiming,

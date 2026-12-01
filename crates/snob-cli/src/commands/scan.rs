@@ -14,7 +14,7 @@ use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 use crate::cli::{Format, ScanArgs};
 use crate::commands::common::{self, Destination};
@@ -163,7 +163,7 @@ fn summary(scanned: &Scan, explicit_target: bool) -> Summary<'_> {
 
 /// The scan `query` asks for, read as `app` for the browser, a list read
 /// short refused in the command line's words.
-async fn scan(app: &mut App, query: engine::ListQuery, filter: &Filter) -> Result<Scan> {
+async fn scan(app: &mut Acting, query: engine::ListQuery, filter: &Filter) -> Result<Scan> {
     scanning::read(app, &query, filter)
         .await
         .map_err(common::incomplete_in_words)
@@ -172,7 +172,7 @@ async fn scan(app: &mut App, query: engine::ListQuery, filter: &Filter) -> Resul
 /// The scan in the browser, as the account the command runs as and then as each
 /// account it is scanned again as.
 async fn browse(
-    app: Box<App>,
+    app: Box<Acting>,
     scanned: Scan,
     args: &ScanArgs,
     filter: &Filter,
@@ -181,7 +181,7 @@ async fn browse(
 ) -> Result<ExitCode> {
     common::switching(
         (app, scanned),
-        async |(app, scanned): &mut (Box<App>, Scan), note: String| {
+        async |(app, scanned): &mut (Box<Acting>, Scan), note: String| {
             let engine::cross::Scanned {
                 followers,
                 following,
@@ -208,7 +208,7 @@ async fn browse(
             };
             ui::people::browse(app, &shelf, &rewalk, note).await
         },
-        async |(app, scanned): &(Box<App>, Scan), to: Viewer| {
+        async |(app, scanned): &(Box<Acting>, Scan), to: Viewer| {
             common::rewalk(
                 store,
                 paths,
@@ -216,7 +216,7 @@ async fn browse(
                 scanned.name.as_deref(),
                 &to,
                 common::shows_progress(&args.walk),
-                async |app: &mut App, name: String| {
+                async |app: &mut Acting, name: String| {
                     let query = engine::ListQuery {
                         target: Some(name),
                         ..engine::ListQuery::from(args)
@@ -226,7 +226,7 @@ async fn browse(
             )
             .await
         },
-        |(app, scanned): &(Box<App>, Scan), several: bool| {
+        |(app, scanned): &(Box<Acting>, Scan), several: bool| {
             closing_line(scanned, several.then(|| app.viewer()));
         },
     )

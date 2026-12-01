@@ -6,7 +6,7 @@ use snob_core::Pk;
 
 use super::{Act, By, Call, Engine, Failure, Front, Sends, Spec, Viewer, WhenHeld, Yes};
 
-use crate::session::app::{App, OpenConfig};
+use crate::session::app::{Acting, OpenConfig};
 use crate::store::paths::AccountPaths;
 
 pub struct Cx {
@@ -72,10 +72,10 @@ impl Cx {
 
     /// The account opened to send: refused in a cooldown first when the spec
     /// says so, under the engine's limits (`spend.lock`), then, for a yes an
-    /// agent gave, **its act recorded before the App is handed back**, so
+    /// agent gave, **its act recorded before the Acting is handed back**, so
     /// before the first request and never for a call refused earlier. Once
     /// per call.
-    pub fn account(&mut self) -> Result<App, Failure> {
+    pub fn account(&mut self) -> Result<Acting, Failure> {
         if self.spec.sends == Sends::Nothing {
             return Err(anyhow::anyhow!(
                 "{} sends nothing, and opened its account to send",
@@ -103,7 +103,7 @@ impl Cx {
 
     /// The account opened to read what is stored: no `spend.lock` and no
     /// act. Once per call.
-    pub fn reader(&mut self) -> Result<App, Failure> {
+    pub fn reader(&mut self) -> Result<Acting, Failure> {
         let config = OpenConfig {
             spend_alone: false,
             ..self.engine.limits()
@@ -112,11 +112,11 @@ impl Cx {
     }
 
     /// Records on this call's act the account it turned out to be about.
-    pub fn resolved(&self, app: &App, pk: Pk) {
+    pub fn resolved(&self, app: &Acting, pk: Pk) {
         crate::agents::mcp_acts::resolved(app, self.act_id, pk);
     }
 
-    fn open(&mut self, held: WhenHeld, config: OpenConfig) -> Result<App, Failure> {
+    fn open(&mut self, held: WhenHeld, config: OpenConfig) -> Result<Acting, Failure> {
         if std::mem::replace(&mut self.opened, true) {
             return Err(anyhow::anyhow!("{} opened its account twice", self.spec.name).into());
         }

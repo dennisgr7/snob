@@ -18,7 +18,7 @@ use snob_engine::foundations::host::Front;
 use snob_engine::foundations::ig;
 use snob_engine::jobs;
 use snob_engine::sandbox::Sandbox;
-use snob_engine::session::app::App;
+use snob_engine::session::app::Acting;
 use snob_engine::session::cache;
 use snob_fake_ig::world::{self, World};
 use tempfile::TempDir;
@@ -83,7 +83,7 @@ fn sandbox() -> (TempDir, Sandbox) {
 
 /// Signs `pk` in with a `sessionid` of its own, told apart by `tag`, and
 /// opens a run as it.
-async fn signed_in(sandbox: &Sandbox, pk: u64, tag: &str) -> (App, String) {
+async fn signed_in(sandbox: &Sandbox, pk: u64, tag: &str) -> (Acting, String) {
     let sessionid = format!("{pk}%3A{tag}%3A20");
     login::by_paste(
         &sessionid,
@@ -97,7 +97,7 @@ async fn signed_in(sandbox: &Sandbox, pk: u64, tag: &str) -> (App, String) {
     .await
     .unwrap();
     let account = sandbox.paths.account(Pk::new(pk));
-    let app = App::open(
+    let app = Acting::open(
         &sandbox.secrets().session_of(&account),
         &account,
         Front::quiet,

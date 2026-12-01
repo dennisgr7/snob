@@ -17,7 +17,7 @@ use crate::foundations::host::{Front, Notices};
 use crate::foundations::tls::Trust;
 use crate::local::layout::Settled;
 use crate::session::account::{Registry, Unresolved};
-use crate::session::app::{App, OpenConfig};
+use crate::session::app::{Acting, OpenConfig};
 use crate::store::paths::{AccountPaths, AppPaths};
 use crate::store::secrets::SecretStore;
 
@@ -284,7 +284,7 @@ fn set_the_process(
         None => crate::platform::system::exe::start_nothing(),
     }
     crate::foundations::host::tell_notices_to(notices);
-    // Decided here for the whole process: no later `App::open` installs a
+    // Decided here for the whole process: no later `Acting::open` installs a
     // browser of its own (`owner::ensure`), and the environment is not read
     // again for whether a client may send without one.
     let _ = snob_ig::client::page::choose_plain_http(transport == Transport::PlainHttp);
@@ -574,8 +574,8 @@ impl Account {
     /// refused **before the account is opened**, so no browser starts
     /// (`gate`). A front with no cancel of its own gets a child of the
     /// engine's stop, or under the Ctrl+C handler's root that root, as
-    /// `App::open_with` gives one (`interrupt::run_stop_under`).
-    pub fn begin(&self, front: Front, held: WhenHeld) -> Result<App, Failure> {
+    /// `Acting::open_with` gives one (`interrupt::run_stop_under`).
+    pub fn begin(&self, front: Front, held: WhenHeld) -> Result<Acting, Failure> {
         self.begin_with(front, held, self.engine.limits())
     }
 
@@ -592,7 +592,7 @@ impl Account {
         mut front: Front,
         held: WhenHeld,
         config: OpenConfig,
-    ) -> Result<App, Failure> {
+    ) -> Result<Acting, Failure> {
         self.gate(held, crate::store::db::rate_budget::ignoring_cooldowns())?;
         if front.cancel.is_none() {
             front.cancel = Some(crate::platform::system::interrupt::run_stop_under(
@@ -600,13 +600,13 @@ impl Account {
             ));
         }
         let secrets = self.engine.secrets().session_of(&self.paths);
-        App::open_with(&secrets, &self.paths, move || front, config)?
+        Acting::open_with(&secrets, &self.paths, move || front, config)?
             .ok_or_else(|| crate::foundations::sentences::no_session().into())
     }
 
     /// What [`begin`](Self::begin) refuses under [`WhenHeld::Refuse`], from
     /// files: no session stored here, or one signed out of, first (exit 3,
-    /// as `App::open_with` refuses them), then a cooldown in
+    /// as `Acting::open_with` refuses them), then a cooldown in
     /// [`REFUSED_IN_A_COOLDOWN`]'s words, **unless `SNOB_IGNORE_COOLDOWN`
     /// is set** (`ignoring_cooldowns`), which the pacer's own check skips
     /// the same way.

@@ -14,7 +14,7 @@ use snob_engine::foundations::ig::{IgClient, PostMedia};
 use snob_engine::foundations::pace::Pacer;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::watch_config::{self, WatchConfig};
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 pub(in crate::commands::watch) fn user(pk: Pk, name: &str) -> User {
     User {
@@ -92,13 +92,13 @@ pub(in crate::commands::watch) fn posts_report(news: Vec<Post>) -> PostsReport {
     }
 }
 
-/// Opens an in-process test [`App`] on `paths`'s database with a dummy client.
-pub(in crate::commands::watch) fn test_app(paths: &AccountPaths, pk: Pk, name: &str) -> App {
+/// Opens an in-process test [`Acting`] on `paths`'s database with a dummy client.
+pub(in crate::commands::watch) fn test_app(paths: &AccountPaths, pk: Pk, name: &str) -> Acting {
     let session =
         Session::from_sessionid("42%3AAbCdEfGh%3A20", "Mozilla/5.0", SessionOrigin::Paste)
             .expect("valid test session");
     let client = IgClient::new(session, Pacer::unlimited()).expect("valid test client");
-    App::for_test_account(
+    Acting::for_test_account(
         client,
         paths,
         Viewer {

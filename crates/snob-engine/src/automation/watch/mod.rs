@@ -34,7 +34,7 @@ use snob_core::{Epoch, Pk};
 use self::posts::{PostsReport, PostsSkipped};
 use crate::actions::lists::{self, ListOutcome, ListQuery, Provenance, target};
 use crate::foundations::exit::ExitCode;
-use crate::session::app::{App, Viewer};
+use crate::session::app::{Acting, Viewer};
 
 use stored::compare;
 pub use stored::from_store;
@@ -404,7 +404,7 @@ pub struct TickReport {
 
 /// Records that this report has been reported.
 pub fn commit(
-    app: &mut App,
+    app: &mut Acting,
     tick: &TickReport,
     delivery: Option<store::Queued<'_>>,
 ) -> Result<Option<i64>> {

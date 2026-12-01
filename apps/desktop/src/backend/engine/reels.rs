@@ -4,7 +4,7 @@
 //! the desktop views.
 //!
 //! **Nothing here invents a request**: every feed page, play report and media
-//! fetch goes through `snob_engine::reels` on the account's `App`. Leaving
+//! fetch goes through `snob_engine::reels` on the account's `Acting`. Leaving
 //! the section, signing out or switching accounts cancels in-flight work and
 //! clears every scratch file (`Fetcher::clear`).
 

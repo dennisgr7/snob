@@ -28,7 +28,7 @@ use super::fetch;
 use super::reel::Reel;
 use crate::actions::media::{self, Named, Saved, Videos};
 use crate::platform::ffmpeg::Ffmpeg;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// What a save of a reel came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +49,7 @@ pub fn stem_of(reel: &Reel) -> String {
 /// by `ffmpeg`, its addresses read again from `from`, the current reel's
 /// address, when they are about to lapse.
 pub async fn save(
-    app: &App,
+    app: &Acting,
     reel: &Reel,
     from: &str,
     ffmpeg: Arc<Ffmpeg>,
@@ -223,7 +223,7 @@ mod tests {
         // No page and no base: anything sent would fail.
         let client =
             snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
-        let app = App::for_test_in_memory(
+        let app = Acting::for_test_in_memory(
             client,
             crate::session::app::Viewer {
                 pk: snob_core::Pk::new(42),

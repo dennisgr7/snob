@@ -8,7 +8,7 @@ use snob_core::model::{ListKind, User};
 use snob_core::sets;
 use snob_core::{Epoch, Pk};
 
-use crate::session::app::App;
+use crate::session::app::Acting;
 use crate::store::db::{Store, own_writes, snapshots};
 use crate::store::paths::AccountPaths;
 
@@ -65,9 +65,9 @@ pub(crate) fn followed_by_in_store(
 }
 
 /// Stored overlap of the viewer's following with `target_followers` using an
-/// already open [`App`].
+/// already open [`Acting`].
 pub fn followed_by(
-    app: &App,
+    app: &Acting,
     viewer: Pk,
     target_followers: &[User],
     is_own: bool,

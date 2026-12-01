@@ -13,7 +13,7 @@ use snob_core::session::{Session, SessionOrigin};
 use snob_engine::actions::highlights::{self, Fetched};
 use snob_engine::foundations::ig::IgClient;
 use snob_engine::foundations::pace::Pacer;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -24,12 +24,12 @@ const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
 const VIEWER: Pk = Pk::new(42);
 
 /// An app pointed at the mock server, signed in as [`VIEWER`].
-fn app(server: &MockServer) -> App {
+fn app(server: &MockServer) -> Acting {
     let session = Session::from_sessionid("42%3AAbCdEfGh%3A20", UA, SessionOrigin::Paste).unwrap();
     let client = IgClient::new(session, Pacer::new(Arc::new(UnlimitedRateBudget)))
         .unwrap()
         .with_base_url(server.uri().parse().unwrap());
-    App::for_test_in_memory(
+    Acting::for_test_in_memory(
         client,
         Viewer {
             pk: VIEWER,

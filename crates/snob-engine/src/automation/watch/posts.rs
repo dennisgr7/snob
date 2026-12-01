@@ -6,14 +6,14 @@
 //! 1. An entry that does not watch posts reads nothing.
 //! 2. A canceled run, or a critical battery, reads nothing.
 //! 3. In a cooldown, or under the brake on every account, nothing is sent, not
-//!    even the profile (`App::held`).
+//!    even the profile (`Acting::held`).
 //! 4. Without a browser nothing is sent: the grid is a Relay query only the tab
 //!    builds (`IgClient::profile_posts`), and the lists go on without it.
 //! 5. An account whose posts were read less than [`READ_AT_MOST_EVERY`] ago is
 //!    not read again.
 //! 6. The profile, as the app opens one with the grid: reused when the lists of
 //!    this run already opened it (`target::resolve`, through the memo
-//!    `App::resolved_target`), a step after their last request; otherwise read
+//!    `Acting::resolved_target`), a step after their last request; otherwise read
 //!    here (`profile_named`).
 //! 7. The grid: one page to lay a baseline; afterwards up to
 //!    [`posts::UNTIL_PAGES`], stopping at the first page that holds a post seen
@@ -39,7 +39,7 @@ use crate::actions::lists::target;
 use crate::actions::posts::{self, Post};
 use crate::automation::watch::Watched;
 use crate::foundations::exit::ExitCode;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// The shortest time between two reads of one account's grid: an hour.
 ///
@@ -188,7 +188,7 @@ impl PostsLook {
 /// Looks at `watched`'s posts, if it watches them, in the order the module
 /// header gives.
 pub async fn look(
-    app: &mut App,
+    app: &mut Acting,
     watched: &Watched,
     after_lists: bool,
     battery_said: bool,
@@ -249,7 +249,7 @@ pub async fn look(
 
 /// Steps 6 to 8: the profile, the grid, the comparison.
 async fn read(
-    app: &mut App,
+    app: &mut Acting,
     watched: &Watched,
     known: Option<Pk>,
     after_lists: bool,
@@ -430,7 +430,7 @@ pub fn refuse_what_cannot_be_saved(watched: &[Watched]) -> Result<()> {
 
 /// Saves the files the posts of `tick` owe, as its entry says, and writes on
 /// the tick what became of them.
-pub async fn save_new(app: &App, tick: &mut super::TickReport, watched: &Watched) -> Result<()> {
+pub async fn save_new(app: &Acting, tick: &mut super::TickReport, watched: &Watched) -> Result<()> {
     let Some(dir) = watched.posts().and_then(|entry| entry.save_to.clone()) else {
         return Ok(());
     };
@@ -554,7 +554,7 @@ mod tests {
         let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
             .unwrap()
             .with_base_url(url::Url::parse(&server.uri()).unwrap());
-        let mut app = App::for_test(
+        let mut app = Acting::for_test(
             client,
             crate::store::db::Store::in_memory().unwrap(),
             crate::session::app::Viewer {

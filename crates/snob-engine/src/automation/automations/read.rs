@@ -23,7 +23,7 @@ use snob_core::model::{ListKind, User};
 use snob_core::{Epoch, Pk, sets};
 
 use crate::actions::lists::{self, ListOutcome, ListQuery, Provenance};
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// What one action found.
 #[derive(Debug, Clone)]
@@ -105,7 +105,7 @@ fn query(target: Option<String>, yes: bool) -> ListQuery {
 /// Reads what `planned` asks for, as `app`'s viewer, for the automation
 /// `automation`. Lists and posts are the monitor's (`watch::tick`),
 /// refused here.
-pub async fn read(app: &mut App, automation: &str, planned: &Planned) -> Result<Found> {
+pub async fn read(app: &mut Acting, automation: &str, planned: &Planned) -> Result<Found> {
     let username = planned
         .account
         .name()
@@ -184,7 +184,7 @@ fn about_another() -> anyhow::Error {
 /// refused unless both were read whole: the crossing result, and when they were
 /// read when not in this run.
 async fn crossed(
-    app: &mut App,
+    app: &mut Acting,
     query: &ListQuery,
     crossing: sets::Crossing,
 ) -> Result<(Vec<User>, Option<Epoch>)> {
@@ -228,7 +228,7 @@ fn incomplete_error(kind: ListKind, outcome: &ListOutcome) -> anyhow::Error {
 
 /// The people you follow who follow `name`, as its page's "Followed by"
 /// lists them: its profile, then the mutual list a page at a time.
-async fn known_followers(app: &mut App, name: &str) -> Result<Vec<User>> {
+async fn known_followers(app: &mut Acting, name: &str) -> Result<Vec<User>> {
     if let Some(held) = app.held()? {
         return Err(crate::foundations::sentences::refuse_held(
             &held,
@@ -246,7 +246,7 @@ async fn known_followers(app: &mut App, name: &str) -> Result<Vec<User>> {
 /// The account's profile picture, at the best size the web serves, saved in
 /// `save_to` as `<name>-<digest>`: a picture already there is not new.
 async fn save_picture(
-    app: &mut App,
+    app: &mut Acting,
     name: Option<&str>,
     save_to: Option<&PathBuf>,
 ) -> Result<SavedPicture> {
@@ -302,7 +302,7 @@ async fn save_picture(
 }
 
 /// What came and went among `accounts` since the mark the last run left.
-fn changes_since(app: &App, automation: &str, node: u32, accounts: &[User]) -> Result<Changes> {
+fn changes_since(app: &Acting, automation: &str, node: u32, accounts: &[User]) -> Result<Changes> {
     let conn = app.db().conn();
     let Some(mark) = automation_marks::get(conn, automation, node)? else {
         return Ok(Changes::Baseline);
@@ -333,7 +333,7 @@ fn changes_since(app: &App, automation: &str, node: u32, accounts: &[User]) -> R
 /// Moves the mark of what `found` found to now, once its report is made:
 /// the next run compares against it. Nothing for an action with no
 /// "changes" filter.
-pub fn commit(app: &App, automation: &str, found: &Found, at: Epoch) -> Result<()> {
+pub fn commit(app: &Acting, automation: &str, found: &Found, at: Epoch) -> Result<()> {
     if found.changes.is_none() {
         return Ok(());
     }

@@ -2401,7 +2401,7 @@ mod tests {
             format!(
                 "fetch('/api/graphql', {{ method: 'POST', headers: {{ \
                  'Content-Type': 'application/x-www-form-urlencoded', 'X-FB-LSD': 'lsd', \
-                 'X-FB-Friendly-Name': {}, 'X-IG-App-ID': '111222333444555', \
+                 'X-FB-Friendly-Name': {}, 'X-IG-Acting-ID': '111222333444555', \
                  'X-ASBD-ID': '777888' }}, body: {} }});",
                 json!(name),
                 json!(form)

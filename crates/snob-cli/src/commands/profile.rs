@@ -13,7 +13,7 @@ use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 use crate::cli::{Format, ProfileArgs, ProfileFormat};
 use crate::commands::common::{self, Switched};
@@ -125,7 +125,7 @@ async fn card(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) -> Re
 /// The card, as the account the command runs as and then as each account the
 /// card switches to.
 async fn browse(
-    app: Box<App>,
+    app: Box<Acting>,
     profile: Profile,
     target: Option<String>,
     before: u32,
@@ -133,7 +133,7 @@ async fn browse(
     paths: &AccountPaths,
 ) -> Result<ExitCode> {
     struct Session {
-        app: Box<App>,
+        app: Box<Acting>,
         profile: Profile,
         /// The account shown, `None` when it is the viewer's own.
         target: Option<String>,
@@ -153,11 +153,12 @@ async fn browse(
         async |s: &Session, to: Viewer| {
             let name = s.profile.username.clone();
             let from = s.app.viewer();
-            let switched = common::switch(store, paths, from, &to, true, async |app: &mut App| {
-                let known = target::known_pk(app, &name)?;
-                read(app, &name, Reads::all(MutualPolicy::Defer), known).await
-            })
-            .await?;
+            let switched =
+                common::switch(store, paths, from, &to, true, async |app: &mut Acting| {
+                    let known = target::known_pk(app, &name)?;
+                    read(app, &name, Reads::all(MutualPolicy::Defer), known).await
+                })
+                .await?;
             Ok(match switched {
                 Switched::To((app, profile)) => {
                     app.progress().finish();

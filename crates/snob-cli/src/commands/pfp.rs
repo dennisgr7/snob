@@ -13,7 +13,7 @@ use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 use crate::cli::PfpArgs;
 use crate::commands::common::{self, Switched};
@@ -98,14 +98,14 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
 /// The viewer, as the account the command runs as and then as each account it
 /// switches to, fetched again as that one.
 async fn browse(
-    app: Box<App>,
+    app: Box<Acting>,
     picture: Picture,
     before: u32,
     store: &SecretStore,
     paths: &AccountPaths,
 ) -> Result<ExitCode> {
     struct Session {
-        app: Box<App>,
+        app: Box<Acting>,
         picture: Picture,
         before: u32,
     }
@@ -121,11 +121,12 @@ async fn browse(
         async |s: &Session, to: Viewer| {
             let name = s.picture.username.clone();
             let from = s.app.viewer();
-            let switched = common::switch(store, paths, from, &to, false, async |app: &mut App| {
-                let known = target::known_pk(app, &name)?;
-                fetch(app, &name, known).await
-            })
-            .await?;
+            let switched =
+                common::switch(store, paths, from, &to, false, async |app: &mut Acting| {
+                    let known = target::known_pk(app, &name)?;
+                    fetch(app, &name, known).await
+                })
+                .await?;
             Ok(match switched {
                 Switched::To((app, picture)) => Switched::To(Session {
                     app,
@@ -240,7 +241,7 @@ mod tests {
         let client = IgClient::new(session, Pacer::new(budget.clone()))
             .unwrap()
             .with_base_url(Url::parse(&server.uri()).unwrap());
-        let app = App::for_test_in_memory(
+        let app = Acting::for_test_in_memory(
             client,
             Viewer {
                 pk: snob_core::Pk::new(42),

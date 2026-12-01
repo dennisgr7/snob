@@ -6,7 +6,7 @@
 //! wrong moment reports the right change twice, or never.
 //!
 //! Nothing here touches the network. `snob watch diff` spends no request, and a
-//! client is built only because an `App` needs one; if any of this ever reached
+//! client is built only because an `Acting` needs one; if any of this ever reached
 //! for it, the mock server it points at has nothing mounted and would say so.
 
 use snob_core::model::{ListKind, StopReason, User};
@@ -14,7 +14,7 @@ use wiremock::MockServer;
 
 use snob_engine::automation::watch;
 use snob_engine::fixtures::{self, SnapshotSeed};
-use snob_engine::session::app::App;
+use snob_engine::session::app::Acting;
 
 mod common;
 use common::{ME, app_in_memory, user};
@@ -24,7 +24,7 @@ fn users(names: &[(u64, &str)]) -> Vec<User> {
 }
 
 /// Stores a finished walk of `kind` holding `members`, the way a real one does.
-fn walked_in(app: &mut App, kind: ListKind, members: &[User]) -> i64 {
+fn walked_in(app: &mut Acting, kind: ListKind, members: &[User]) -> i64 {
     fixtures::seed_snapshot(
         app,
         &SnapshotSeed {
@@ -41,7 +41,7 @@ fn walked_in(app: &mut App, kind: ListKind, members: &[User]) -> i64 {
 }
 
 /// A walk that stopped short, which must never become a basis for comparison.
-fn cut_short_in(app: &mut App, kind: ListKind, members: &[User]) -> i64 {
+fn cut_short_in(app: &mut Acting, kind: ListKind, members: &[User]) -> i64 {
     fixtures::seed_snapshot(
         app,
         &SnapshotSeed {
@@ -539,7 +539,7 @@ async fn one_list_reported_on_is_not_a_baseline_to_either_reader() {
 
     // Both readers, asked together: the verdict the check prints, and the offer
     // `setup` decides to make out of the same report.
-    let both = |app: &App| {
+    let both = |app: &Acting| {
         let checked = baseline_of(app, ME);
         let verdict = checked.verdict;
         let wants = CheckReport {

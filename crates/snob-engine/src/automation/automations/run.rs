@@ -27,7 +27,7 @@ use crate::automation::watch::run::{RunItem, RunObserver, drain_all, run_viewers
 use crate::automation::watch::wire::outgoing;
 use crate::foundations::exit::{ExitCode, ExitError, exit_code_for, from_chain};
 use crate::foundations::host::Front;
-use crate::session::app::{App, OpenConfig, Viewer};
+use crate::session::app::{Acting, OpenConfig, Viewer};
 
 /// What a front does with an automation's findings during a run.
 pub trait AutomationObserver: RunObserver {
@@ -422,7 +422,7 @@ async fn read_others(
             continue;
         };
         let account = paths.account(pk);
-        let opened = App::open_with(
+        let opened = Acting::open_with(
             &secrets.session_of(&account),
             &account,
             &mut *make_front,
@@ -511,7 +511,7 @@ fn refusal(e: anyhow::Error, found: Said) -> RunSummary {
 
 /// One action: read, told, delivered.
 async fn read_one(
-    app: &mut App,
+    app: &mut Acting,
     automation: &Automation,
     read: &Planned,
     delivery: Option<&Delivery>,
@@ -544,7 +544,7 @@ async fn read_one(
 /// transaction (`automations::read::commit`), and only then sends it: silence
 /// when nothing is new, unless the webhook asks for a heartbeat.
 pub async fn deliver_found(
-    app: &mut App,
+    app: &mut Acting,
     automation: &Automation,
     found: &Found,
     delivery: Option<&Delivery>,

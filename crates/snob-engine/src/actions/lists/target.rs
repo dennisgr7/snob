@@ -6,7 +6,7 @@ use snob_core::Pk;
 use snob_core::model::ListKind;
 
 use crate::actions::lists::ListQuery;
-use crate::session::app::{App, Viewer};
+use crate::session::app::{Acting, Viewer};
 
 #[derive(Debug, Clone)]
 pub struct Target {
@@ -32,11 +32,11 @@ pub fn clean(typed: &str) -> &str {
 }
 
 /// How to name the account a run is about, before anything has resolved it.
-pub fn label(app: &App, typed: Option<&str>) -> String {
+pub fn label(app: &Acting, typed: Option<&str>) -> String {
     label_for(app.viewer(), typed)
 }
 
-/// [`label`] for a caller with no `App`, such as `--dry-run`.
+/// [`label`] for a caller with no `Acting`, such as `--dry-run`.
 pub fn label_for(viewer: &Viewer, typed: Option<&str>) -> String {
     match typed {
         Some(raw) => format!("@{}", snob_core::model::printable(clean(raw))),
@@ -46,11 +46,11 @@ pub fn label_for(viewer: &Viewer, typed: Option<&str>) -> String {
 
 /// The pk last seen under the name `typed`: the session's own when it is the
 /// viewer's stored name, and otherwise from the local database.
-pub fn known_pk(app: &App, typed: &str) -> Result<Option<Pk>> {
+pub fn known_pk(app: &Acting, typed: &str) -> Result<Option<Pk>> {
     known_pk_in(app.viewer(), app.db(), typed)
 }
 
-/// [`known_pk`] for a caller with no `App`: the viewer and the database it
+/// [`known_pk`] for a caller with no `Acting`: the viewer and the database it
 /// reads, which a report opens without writing (`--dry-run`).
 pub(crate) fn known_pk_in(viewer: &Viewer, db: &Store, typed: &str) -> Result<Option<Pk>> {
     let name = clean(typed);
@@ -66,7 +66,7 @@ pub(crate) fn known_pk_in(viewer: &Viewer, db: &Store, typed: &str) -> Result<Op
 
 /// [`known_pk`] for a read of `target`, or with none of the viewer's own
 /// account, whose pk is the session's whatever name `typed` holds.
-pub fn known_pk_of(app: &App, target: Option<&str>, typed: &str) -> Result<Option<Pk>> {
+pub fn known_pk_of(app: &Acting, target: Option<&str>, typed: &str) -> Result<Option<Pk>> {
     match target {
         None => Ok(Some(app.viewer().pk)),
         Some(_) => known_pk(app, typed),
@@ -94,7 +94,7 @@ pub fn shown_to(profile: &snob_ig::model::WebProfileInfo, viewer: Pk) -> bool {
 /// A private account the viewer does not follow is refused **here**, before a
 /// single page is walked: Instagram serves those lists to followers only, so
 /// walking would buy nothing but empty pages.
-pub async fn resolve(app: &mut App, args: &ListQuery) -> Result<Target> {
+pub async fn resolve(app: &mut Acting, args: &ListQuery) -> Result<Target> {
     let Some(typed) = args.target.as_deref() else {
         let viewer = app.viewer().clone();
         let resolved = match viewer.username {
@@ -157,7 +157,7 @@ pub async fn resolve(app: &mut App, args: &ListQuery) -> Result<Target> {
 }
 
 /// Resolves from the local store alone, without touching the network.
-pub fn from_store(app: &App, typed: Option<&str>, kind: ListKind) -> Result<Target> {
+pub fn from_store(app: &Acting, typed: Option<&str>, kind: ListKind) -> Result<Target> {
     let Some(typed) = typed else {
         let viewer = app.viewer();
         return Ok(Target {

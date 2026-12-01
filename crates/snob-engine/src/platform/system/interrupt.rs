@@ -184,7 +184,7 @@ pub fn run_stop() -> CancelToken {
 /// command line, one run a process), that root, so a stop key in the
 /// interactive browser stops the process as Ctrl+C does and the owner's
 /// leave skips the cookies of the request given up (`owner::finish`). **The
-/// one rule** for `App::open_with` and `Account::begin`.
+/// one rule** for `Acting::open_with` and `Account::begin`.
 pub(crate) fn run_stop_under(stop: &CancelToken) -> CancelToken {
     match TOKEN.get() {
         Some(Root {

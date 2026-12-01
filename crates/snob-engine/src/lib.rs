@@ -22,7 +22,7 @@
 //! | [`platform`] | the operating system: processes and their lines (`system::exe::Work`), pipes, sockets, locks, power; files; ffmpeg; the log ([`platform::log`]); updates |
 //! | [`browser`] | the browser installed, the DevTools protocol, the headless tab and its guard, the owner process that runs them for every command |
 //! | [`foundations`] | what every part stands on, naming nothing above it: the host's front ([`foundations::host`]), exit codes and failures, a run's facts, the engine's sentences, and the values of Instagram's protocol a front may name |
-//! | [`session`] | one account in use ([`session::app::App`]): which account a call acts as, its budget and cooldown, the views' cache |
+//! | [`session`] | one account in use ([`session::app::Acting`]): which account a call acts as, its budget and cooldown, the views' cache |
 //! | [`accounts`] | the accounts of this computer coming and going: logins (and from another machine), whose session is stored, an account's card, `status`, sign-outs and purges |
 //! | [`local`] | what is kept on this computer apart from any call: directories, secrets, private files and locks, the disk, the old layout, `watch.toml`, storage |
 //! | [`agents`] | the MCP server's settings, its key and a client's configuration, and the acts agents asked for |

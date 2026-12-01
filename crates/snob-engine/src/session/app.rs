@@ -84,7 +84,7 @@ pub fn held_elsewhere() -> anyhow::Error {
 }
 
 /// The account's `spend.lock` when `spend_alone` is set, taken before any
-/// request: by [`App::open_with`], and by a command that builds no `App` and
+/// request: by [`Acting::open_with`], and by a command that builds no `Acting` and
 /// sends a request of its own (`whoami`).
 ///
 /// **For runs an agent started** (`snob mcp` gives `--spend-alone` to every
@@ -158,9 +158,12 @@ pub fn held_by(
     Held { until_ms, braked }
 }
 
-pub struct App {
+#[deprecated(note = "renamed `Acting`, kept for one release")]
+pub type App = Acting;
+
+pub struct Acting {
     /// Shared, for the one place that fans work out across tasks: the story
-    /// downloads. Everywhere else reads it through [`App::client`].
+    /// downloads. Everywhere else reads it through [`Acting::client`].
     client: Arc<IgClient>,
     db: Store,
     progress: Arc<dyn Progress>,
@@ -169,14 +172,14 @@ pub struct App {
     config: OpenConfig,
     consent_in_advance: ConsentInAdvance,
     viewer: Viewer,
-    /// Where the other accounts are named, for [`App::held`].
+    /// Where the other accounts are named, for [`Acting::held`].
     app_paths: Option<AppPaths>,
     consented: Option<String>,
     /// What was asked for, what it resolved to, and the action it was resolved
     /// in.
     ///
     /// **The question is part of the key, not just the answer**, because `snob
-    /// watch` walks several configured accounts through a single `App`: keyed on
+    /// watch` walks several configured accounts through a single `Acting`: keyed on
     /// the target alone, the second account would be handed the first one's
     /// target, and its changes committed under the first account's marks.
     resolved: Option<Memo>,
@@ -197,7 +200,7 @@ struct Memo {
     action: u32,
 }
 
-impl App {
+impl Acting {
     /// Opens everything for a run that acts as the account `paths` is, using
     /// default [`OpenConfig`].
     pub fn open(
@@ -423,7 +426,7 @@ impl App {
     }
 
     /// Downloads a preview picture from the CDN for a view to draw, returning a
-    /// `'static` future so a TUI gallery can hold it without borrowing `&App`.
+    /// `'static` future so a TUI gallery can hold it without borrowing `&Acting`.
     pub fn download_preview(
         &self,
         url: &str,
@@ -553,7 +556,7 @@ impl App {
     ///
     /// **The account is part of the key, not just the answer**, as in the
     /// `resolved` memo: `run_accounts` walks every account one viewer reads
-    /// through one `App`, on purpose, and a yes about @alice must not let @bob's
+    /// through one `Acting`, on purpose, and a yes about @alice must not let @bob's
     /// lists be enumerated with no question printed.
     pub fn has_consent(&self, asked: &str) -> bool {
         self.consented
@@ -583,7 +586,7 @@ impl App {
     }
 
     /// What a walk asks between two pages, if anything: see
-    /// [`App::stops_on_a_critical_battery`].
+    /// [`Acting::stops_on_a_critical_battery`].
     pub fn stop_between_pages(&self) -> Option<fn() -> bool> {
         self.stop_between_pages
     }
@@ -683,7 +686,7 @@ pub(crate) fn standing(
 
 /// The cooldown the account is in at `now`, if it is in one, out of its
 /// budget's state ([`standing`]), named as a run would name it
-/// (`App::held`).
+/// (`Acting::held`).
 pub(crate) fn held_in(
     budget: &crate::store::db::rate_budget::BudgetState,
     paths: &AccountPaths,
@@ -699,7 +702,7 @@ pub(crate) fn held_in(
 
 #[cfg(test)]
 mod tests {
-    use super::{App, Viewer};
+    use super::{Acting, Viewer};
     use snob_core::Pk;
 
     /// An account's paths with another account's session in them is refused
@@ -721,7 +724,7 @@ mod tests {
             )
             .unwrap();
 
-        let refused = App::open(&store, &other, crate::foundations::host::Front::quiet)
+        let refused = Acting::open(&store, &other, crate::foundations::host::Front::quiet)
             .err()
             .expect("another account's session is refused");
         assert!(refused.to_string().contains("account 42"), "{refused}");
@@ -750,7 +753,7 @@ mod tests {
             )
             .unwrap();
 
-        let refused = App::open(&store, &account, crate::foundations::host::Front::quiet)
+        let refused = Acting::open(&store, &account, crate::foundations::host::Front::quiet)
             .err()
             .expect("a session signed out of is refused");
         assert_eq!(
@@ -786,7 +789,7 @@ mod tests {
         // Not the process's token: another test of this binary cancels it.
         let above = CancelToken::default();
         let open = |cancel: CancelToken| {
-            App::open(&store, &account, || Front {
+            Acting::open(&store, &account, || Front {
                 cancel: Some(cancel),
                 ..Front::quiet()
             })
@@ -836,7 +839,7 @@ mod tests {
 
     /// An app over a fake that answers every request, so a test can spend
     /// requests without beginning an action.
-    async fn app_spending_on(server: &wiremock::MockServer) -> App {
+    async fn app_spending_on(server: &wiremock::MockServer) -> Acting {
         use wiremock::{Mock, ResponseTemplate, matchers::any};
         Mock::given(any())
             .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
@@ -851,7 +854,7 @@ mod tests {
         let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
             .unwrap()
             .with_base_url(url::Url::parse(&server.uri()).unwrap());
-        App::for_test(
+        Acting::for_test(
             client,
             crate::store::db::Store::in_memory().unwrap(),
             Viewer {
@@ -863,7 +866,7 @@ mod tests {
 
     /// Spends one request or more, whatever the fake answers: the requests
     /// that open a profile, or a poll, as far as the memo can tell.
-    async fn spend(app: &App) {
+    async fn spend(app: &Acting) {
         let before = app.client().pacer().spent();
         let _ = app.client().counters(Pk::new(7), Some("someone")).await;
         assert!(app.client().pacer().spent() > before, "a request was spent");
@@ -965,7 +968,7 @@ mod tests {
             max_wait: Some(Duration::from_secs(75)),
             spend_alone: true,
         };
-        let first = App::open_with(
+        let first = Acting::open_with(
             &store,
             &account,
             crate::foundations::host::Front::quiet,
@@ -980,7 +983,7 @@ mod tests {
             Some(Duration::from_secs(75))
         );
 
-        let busy = App::open_with(
+        let busy = Acting::open_with(
             &store,
             &account,
             crate::foundations::host::Front::quiet,
@@ -993,7 +996,7 @@ mod tests {
             .unwrap();
         assert_eq!(exit_err.reason(), Some("busy"));
 
-        let shared = App::open_with(
+        let shared = Acting::open_with(
             &store,
             &account,
             crate::foundations::host::Front::quiet,

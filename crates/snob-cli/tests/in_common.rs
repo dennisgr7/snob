@@ -14,13 +14,13 @@ use wiremock::MockServer;
 
 use snob_engine::actions::lists::people::{self, FollowedBy};
 use snob_engine::fixtures::{self, OwnWriteVerb, SnapshotSeed};
-use snob_engine::session::app::App;
+use snob_engine::session::app::Acting;
 
 mod common;
 use common::{ME, user};
 
 /// Stores a complete list for an account, the way a finished walk would.
-fn store_list(app: &mut App, account: Pk, kind: ListKind, members: &[User]) {
+fn store_list(app: &mut Acting, account: Pk, kind: ListKind, members: &[User]) {
     fixtures::upsert_user(app, &user(account.get(), &format!("account{account}"))).unwrap();
     fixtures::seed_snapshot(
         app,
@@ -39,7 +39,7 @@ fn store_list(app: &mut App, account: Pk, kind: ListKind, members: &[User]) {
 
 /// Stores a list and leaves it half-finished, which is what an interrupted
 /// walk produces.
-fn store_partial(app: &mut App, account: Pk, kind: ListKind, members: &[User]) {
+fn store_partial(app: &mut Acting, account: Pk, kind: ListKind, members: &[User]) {
     fixtures::upsert_user(app, &user(account.get(), &format!("account{account}"))).unwrap();
     fixtures::seed_snapshot(
         app,
@@ -56,13 +56,13 @@ fn store_partial(app: &mut App, account: Pk, kind: ListKind, members: &[User]) {
     .unwrap();
 }
 
-async fn app_over(root: &Path) -> (MockServer, App) {
+async fn app_over(root: &Path) -> (MockServer, Acting) {
     let server = MockServer::start().await;
     let app = common::app(&server, root);
     (server, app)
 }
 
-fn followed_by(app: &App, theirs: &[User]) -> FollowedBy {
+fn followed_by(app: &Acting, theirs: &[User]) -> FollowedBy {
     people::followed_by(
         app,
         ME,

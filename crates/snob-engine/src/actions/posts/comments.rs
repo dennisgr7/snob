@@ -11,7 +11,7 @@ use snob_ig::shortcode::CommentPk;
 
 use super::{Post, digits};
 use crate::actions::lists::rest_before_a_page;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// One comment, or a reply shown under one, filtered for a terminal.
 #[derive(Debug, Clone)]
@@ -125,7 +125,7 @@ impl Thread {
 /// request itself (a 4xx that is no push-back, or "not found") are a thread
 /// `found: false`, since a comment named by a person may be gone or on another
 /// post.
-pub async fn read_thread(app: &App, post: &Post, comment: CommentPk) -> Result<Thread> {
+pub async fn read_thread(app: &Acting, post: &Post, comment: CommentPk) -> Result<Thread> {
     let page = match app
         .client()
         .comment_replies(post.pk, comment, &post.page())
@@ -168,7 +168,7 @@ pub fn threads_to_read(comments: &Comments, first: usize) -> Vec<CommentPk> {
 /// replies missing ([`threads_to_read`]), put under their comments, then each
 /// of `of` not read already, which need not be among the comments read.
 pub async fn read_threads(
-    app: &App,
+    app: &Acting,
     post: &Post,
     comments: &mut Comments,
     first: usize,
@@ -206,7 +206,7 @@ pub async fn read_threads(
 
 /// The replies under the comment `line` is, put under it: what the view's
 /// `r` reads. One read.
-pub async fn replies_under(app: &App, post: &Post, line: &mut CommentLine) -> Result<bool> {
+pub async fn replies_under(app: &Acting, post: &Post, line: &mut CommentLine) -> Result<bool> {
     let Some(comment) = line.comment_pk() else {
         return Ok(false);
     };
@@ -233,7 +233,7 @@ impl Comments {
 }
 
 /// The next page of `post`'s comments, one read.
-pub async fn more_comments(app: &App, post: &Post, comments: &mut Comments) -> Result<bool> {
+pub async fn more_comments(app: &Acting, post: &Post, comments: &mut Comments) -> Result<bool> {
     let Some(after) = comments.next.clone() else {
         return Ok(false);
     };
@@ -246,7 +246,7 @@ pub async fn more_comments(app: &App, post: &Post, comments: &mut Comments) -> R
 }
 
 /// The first page of `post`'s comments, one read.
-pub async fn first_comments(app: &App, post: &Post) -> Result<Comments> {
+pub async fn first_comments(app: &Acting, post: &Post) -> Result<Comments> {
     let mut comments = Comments::default();
     comments.take(
         &app.client()
@@ -266,7 +266,7 @@ pub const MOST_COMMENT_PAGES: u32 = 20;
 /// then each next one a comment step after the page before
 /// ([`Pace::for_comments`]), as "load more" is clicked, past any rest the
 /// account's sitting owes.
-pub async fn comment_pages(app: &App, post: &Post, pages: u32) -> Result<Option<Comments>> {
+pub async fn comment_pages(app: &Acting, post: &Post, pages: u32) -> Result<Option<Comments>> {
     let comments = first_comments(app, post).await?;
     read_on(app, post, comments, pages).await
 }
@@ -274,7 +274,7 @@ pub async fn comment_pages(app: &App, post: &Post, pages: u32) -> Result<Option<
 /// [`comment_pages`] from a first page already read (`comments`, as
 /// [`super::open_link`] reads it): its next pages, up to `pages` in all.
 pub async fn read_on(
-    app: &App,
+    app: &Acting,
     post: &Post,
     mut comments: Comments,
     pages: u32,

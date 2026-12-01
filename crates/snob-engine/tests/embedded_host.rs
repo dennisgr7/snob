@@ -371,10 +371,13 @@ async fn a_canceled_call_leaves_the_next_call_alive() {
 
     // A run opened without a stop of its own is a child of the root too.
     let me = account.paths().clone();
-    let direct =
-        snob_engine::session::app::App::open(&engine.secrets().session_of(&me), &me, Front::quiet)
-            .unwrap()
-            .expect("a session is stored");
+    let direct = snob_engine::session::app::Acting::open(
+        &engine.secrets().session_of(&me),
+        &me,
+        Front::quiet,
+    )
+    .unwrap()
+    .expect("a session is stored");
     direct.cancel().cancel();
     drop(direct);
     assert!(

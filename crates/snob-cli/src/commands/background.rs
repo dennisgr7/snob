@@ -31,7 +31,7 @@ pub async fn run(
     account: &AccountPaths,
 ) -> Result<ExitCode> {
     {
-        // The App reads the session and the store and sends nothing; it is
+        // The Acting reads the session and the store and sends nothing; it is
         // dropped before the job is made, so nothing of this process's is
         // held while the walk runs.
         let mut app = super::common::open(&args.walk, &store.session_of(account), account)?;

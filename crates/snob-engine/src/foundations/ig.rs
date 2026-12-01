@@ -13,7 +13,7 @@ pub use snob_ig::model::post::Media as PostMedia;
 pub use snob_ig::model::{FriendshipStatus, WebProfileInfo};
 
 /// The client another crate's test builds by hand and wires an app around
-/// (`App::for_test_in_memory`).
+/// (`Acting::for_test_in_memory`).
 #[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub use snob_ig::client::IgClient;

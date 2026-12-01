@@ -16,7 +16,7 @@ use snob_core::session::Session;
 use snob_core::{EpochMs, Pk};
 
 use crate::foundations::exit::{ExitCode, ExitError};
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// Who confirmed an agent's act and from which client.
 #[derive(Debug, Clone, Copy)]
@@ -28,7 +28,7 @@ pub struct Confirmation<'a> {
 /// Records what an agent was told yes to through `snob mcp`, **before the run
 /// sends anything**, and refuses a write past the day's cap with nothing sent.
 pub fn record(
-    app: &mut App,
+    app: &mut Acting,
     confirmation: Option<Confirmation<'_>>,
     action: &str,
     target: Option<&str>,
@@ -58,7 +58,7 @@ pub fn record(
 
 /// Records the resolved account pk on an already-recorded agent act, so an
 /// act whose write later fails is still audited by the account it was about.
-pub fn resolved(app: &App, act_id: Option<i64>, pk: Pk) {
+pub fn resolved(app: &Acting, act_id: Option<i64>, pk: Pk) {
     if let Some(id) = act_id
         && let Err(e) = mcp_acts::resolved(app.db().conn(), id, pk)
     {
@@ -118,7 +118,7 @@ pub fn session_ahead(secrets: &SessionStore, paths: &AccountPaths) -> Result<Ses
             session.ds_user_id
         );
     }
-    // As the run refuses it at its start (`App::open`).
+    // As the run refuses it at its start (`Acting::open`).
     if crate::browser::owner::signed_out(paths, &session) {
         return Err(crate::foundations::sentences::signed_out_here());
     }

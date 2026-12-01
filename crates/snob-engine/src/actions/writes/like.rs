@@ -30,7 +30,7 @@ use crate::actions::writes::facts;
 use crate::actions::writes::follow::{Cleared, Gate, RememberedIds, viewer_ref, write_gate};
 use crate::agents::mcp_acts::WaitKind;
 use crate::foundations::exit::{ExitCode, ExitError};
-use crate::session::app::{App, Viewer};
+use crate::session::app::{Acting, Viewer};
 
 /// A like or its undo, and how one ended: the document's own words
 /// (`snob_core::doc::writes`).
@@ -91,7 +91,7 @@ pub struct ByLink {
 /// The reel `code` names, read from its own document by the reels tab (one
 /// paid read, sending nothing more), **refused unless it is a reel**
 /// ([`is_a_reel`]) with nothing more sent.
-pub async fn reel_by_link(app: &App, code: &str) -> Result<ByLink> {
+pub async fn reel_by_link(app: &Acting, code: &str) -> Result<ByLink> {
     let ReelDocument { seed, bundles } = app.client().reel_by_link(code).await?;
     let seed = seed.ok_or_else(|| {
         ExitError::new(
@@ -140,7 +140,7 @@ pub fn is_a_reel(code: &str, seed: &Seed) -> Result<()> {
 /// The like of `reel`, once `clear_ahead` let it through and
 /// [`reel_by_link`] read it: answered from its document when it would change
 /// nothing, asked unless `confirmed`.
-pub async fn write(app: &mut App, verb: Verb, reel: ByLink, confirmed: bool) -> Result<Done> {
+pub async fn write(app: &mut Acting, verb: Verb, reel: ByLink, confirmed: bool) -> Result<Done> {
     let done = |outcome, liked| Done {
         code: reel.code.clone(),
         pk: reel.reel.pk(),
@@ -417,7 +417,7 @@ impl Heart {
 /// Instagram said comes on the receiver, if anything still holds it.
 /// **Refused in a cooldown**, with nothing sent.
 pub async fn send(
-    app: &App,
+    app: &Acting,
     press: Press,
 ) -> Result<tokio::sync::oneshot::Receiver<Result<bool, IgError>>> {
     let verb = if press.liked {
@@ -676,7 +676,7 @@ mod tests {
 
         /// An app signed in as the fake's viewer, sending from a tab on
         /// `world`, paid from `budget`.
-        async fn app_on(world: &World, budget: Arc<Kept>) -> (App, wiremock::MockServer) {
+        async fn app_on(world: &World, budget: Arc<Kept>) -> (Acting, wiremock::MockServer) {
             let server = world.serve_web().await;
             let session = snob_core::session::Session::from_sessionid(
                 &format!("{ME}%3Alikes%3A20"),
@@ -690,7 +690,7 @@ mod tests {
                 .unwrap()
                 .with_base_url(server.uri().parse().unwrap())
                 .with_page(Arc::new(tab));
-            let app = App::for_test(
+            let app = Acting::for_test(
                 client,
                 crate::store::db::Store::in_memory().unwrap(),
                 crate::session::app::Viewer {
@@ -711,7 +711,7 @@ mod tests {
         /// A like by link on an opened app, already told yes: the steps
         /// `api::writes::Like` takes, with the app's own check of the
         /// session and the cooldown in place of the one from files.
-        async fn by_link(app: &mut App, verb: Verb, typed: &str) -> Result<Done> {
+        async fn by_link(app: &mut Acting, verb: Verb, typed: &str) -> Result<Done> {
             let code = super::super::reel_code(typed).map_err(not_a_reel)?;
             write_gate(app, verb.present(), Some(&|| no_browser(verb)))?;
             let reel = reel_by_link(app, &code).await?;

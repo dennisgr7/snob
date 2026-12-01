@@ -32,7 +32,7 @@ use snob_ig::shortcode::MediaPk;
 
 use super::reel::Reel;
 use crate::actions::posts::MAX_POST_BYTES;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// How long a changed decode size holds before the tracks are chosen again.
 pub const SETTLE: Duration = Duration::from_millis(500);
@@ -150,7 +150,7 @@ fn lapsing(reel: &Reel, now: EpochMs) -> bool {
 
 /// `reel` with its addresses read again from `from`, the current reel's
 /// address, when they are older than [`REFRESH_AFTER`]; as it is otherwise.
-pub async fn refreshed(app: &App, reel: &Reel, from: &str) -> Result<Reel> {
+pub async fn refreshed(app: &Acting, reel: &Reel, from: &str) -> Result<Reel> {
     if !lapsing(reel, snob_core::clock::now_ms()) {
         return Ok(reel.clone());
     }
@@ -184,7 +184,7 @@ impl Fetcher {
     /// Fetches into `dir`, the session's scratch directory, made when it is
     /// not there, from the CDN, sending `app`'s User-Agent and stopped
     /// by its cancel.
-    pub fn new(app: &App, dir: PathBuf) -> Result<Self> {
+    pub fn new(app: &Acting, dir: PathBuf) -> Result<Self> {
         let client = app.client();
         let cdn = CdnClient::new(
             &client.session().user_agent,
@@ -206,7 +206,7 @@ impl Fetcher {
 
     /// `chosen`'s files of `reel`, each fetched whole unless it is on disk
     /// already, each after the person's pace has said nothing stops it.
-    pub async fn fetch(&mut self, app: &App, reel: &Reel, chosen: &Chosen) -> Result<Files> {
+    pub async fn fetch(&mut self, app: &Acting, reel: &Reel, chosen: &Chosen) -> Result<Files> {
         let pk = reel.pk();
         let video_name = format!(
             "{pk}-video-{}x{}.mp4",
@@ -224,7 +224,13 @@ impl Fetcher {
         Ok(Files { video, audio })
     }
 
-    async fn file(&mut self, app: &App, pk: MediaPk, name: &str, track: &Track) -> Result<PathBuf> {
+    async fn file(
+        &mut self,
+        app: &Acting,
+        pk: MediaPk,
+        name: &str,
+        track: &Track,
+    ) -> Result<PathBuf> {
         let path = self.dir.join(name);
         if self.kept.iter().any(|(_, kept)| *kept == path) && path.is_file() {
             return Ok(path);
@@ -383,7 +389,7 @@ mod tests {
         }
     }
 
-    fn app(cooled: bool) -> App {
+    fn app(cooled: bool) -> Acting {
         let session = snob_core::session::Session::from_sessionid(
             "42%3Areels%3A1",
             UA,
@@ -392,7 +398,7 @@ mod tests {
         .unwrap();
         let client =
             snob_ig::client::IgClient::new(session, Pacer::new(Arc::new(Cooled(cooled)))).unwrap();
-        App::for_test_in_memory(
+        Acting::for_test_in_memory(
             client,
             crate::session::app::Viewer {
                 pk: snob_core::Pk::new(42),

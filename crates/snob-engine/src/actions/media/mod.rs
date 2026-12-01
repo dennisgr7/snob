@@ -9,7 +9,7 @@ use anyhow::Result;
 use snob_ig::error::IgError;
 
 use crate::foundations::exit::{ExitCode, ExitError};
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 #[cfg(test)]
 use crate::platform::ffmpeg::Ffmpeg;
@@ -59,7 +59,7 @@ pub(crate) const MOST_SMALL_PICTURES: usize = 4 * 1024 * 1024;
 /// **In the JSON, never on standard output as bytes**, and never an address:
 /// what is handed on is the picture, which names nobody and expires nowhere.
 pub async fn small_pictures(
-    app: &App,
+    app: &Acting,
     wanted: Vec<(usize, Option<String>)>,
 ) -> Result<Vec<serde_json::Value>> {
     let mut pictures = Vec::with_capacity(wanted.len());
@@ -309,7 +309,7 @@ mod tests {
         let client =
             snob_ig::client::IgClient::new(session.clone(), snob_ig::pace::Pacer::unlimited())
                 .unwrap();
-        let app = App::for_test_in_memory(
+        let app = Acting::for_test_in_memory(
             snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap(),
             crate::session::app::Viewer {
                 pk: snob_core::Pk::new(42),
@@ -362,7 +362,7 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let app = App::for_test_in_memory(
+        let app = Acting::for_test_in_memory(
             snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap(),
             crate::session::app::Viewer {
                 pk: snob_core::Pk::new(42),
@@ -429,7 +429,7 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let app = App::for_test_in_memory(
+        let app = Acting::for_test_in_memory(
             snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap(),
             crate::session::app::Viewer {
                 pk: snob_core::Pk::new(42),

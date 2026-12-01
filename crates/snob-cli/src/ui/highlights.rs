@@ -16,7 +16,7 @@ use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 use crate::ui::accounts::{self, Browsed, Picked};
 use crate::ui::browser::busy::Busy;
@@ -58,7 +58,7 @@ impl Folder {
 /// Drives the two lists until the user leaves them, or picks another account to
 /// see them as.
 pub async fn browse(
-    app: &App,
+    app: &Acting,
     tray: &Tray,
     start: Option<usize>,
     paths: &AppPaths,
@@ -527,7 +527,7 @@ pub(crate) fn stem_of(tray: &Tray, index: usize) -> String {
 
 /// Fetches an entry's items on first opening; the session keeps them after.
 pub(crate) async fn walk_in(
-    app: &App,
+    app: &Acting,
     tray: &Tray,
     index: usize,
     folders: &mut [Folder],
@@ -546,7 +546,7 @@ pub(crate) async fn walk_in(
 
 /// D on a folder: everything in it, into the working directory, one at a time.
 pub(crate) async fn keep_folder(
-    app: &App,
+    app: &Acting,
     tui: &mut Tui,
     tray: &Tray,
     index: usize,

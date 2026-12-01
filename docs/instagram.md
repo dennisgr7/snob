@@ -42,7 +42,7 @@ documented reason in the same place.
   `snob_ig::client::page`). `SNOB_NO_BROWSER=1` sends with `reqwest`, and
   Instagram can tell.
 - **The engine hands itself its browsers** (`browser::owner::ensure`, at
-  `App::open` and a login's check), so a program running it, the desktop app
+  `Acting::open` and a login's check), so a program running it, the desktop app
   included, has nothing to remember; **a client pointed at Instagram without
   a page refuses to send** unless `SNOB_NO_BROWSER` chose that
   (`IgError::NoBrowser`, `client/transport.rs`).

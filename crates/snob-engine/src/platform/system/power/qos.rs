@@ -41,7 +41,7 @@ impl Mode {
 
 /// This whole program, at rest or back: what the browser gets ([`Mode`]),
 /// and on Windows the priority Task Manager's efficiency mode sets with it,
-/// the one it had before given back. **On macOS nothing**: App Nap rests a
+/// the one it had before given back. **On macOS nothing**: Acting Nap rests a
 /// window nobody sees on its own.
 pub fn this_program(mode: Mode) {
     own(mode);

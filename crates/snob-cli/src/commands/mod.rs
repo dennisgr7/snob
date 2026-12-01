@@ -1,4 +1,4 @@
-//! The commands, one module each: they take an `App` and orchestrate, and
+//! The commands, one module each: they take an `Acting` and orchestrate, and
 //! the wording and exit codes of what the engine returns live here and in
 //! `report`. `snob mcp` is `snob_mcp`'s, and `snob jobs` is `crate::jobs`'.
 

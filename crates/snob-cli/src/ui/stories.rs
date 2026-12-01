@@ -22,7 +22,7 @@ use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 use crate::ui::accounts::{self, Browsed, Picked};
 use crate::ui::browser::busy::Busy;
@@ -36,7 +36,7 @@ use crate::ui::tui;
 /// Drives the list until the user leaves it, or picks another account to see it
 /// as.
 pub async fn browse(
-    app: &App,
+    app: &Acting,
     stories: &Stories,
     paths: &AppPaths,
     secrets: &SecretStore,
@@ -574,7 +574,7 @@ fn item_row(
 /// Writes the story into the scratch directory and hands it to the system
 /// viewer.
 pub(crate) async fn open(
-    app: &App,
+    app: &Acting,
     stem_base: &str,
     items: &[Story],
     index: usize,
@@ -589,7 +589,7 @@ pub(crate) async fn open(
 /// The story as a file in the scratch directory: the one already there when
 /// this session fetched it before, or fetched now and kept for the next time.
 pub(crate) async fn fetched(
-    app: &App,
+    app: &Acting,
     stem_base: &str,
     items: &[Story],
     index: usize,
@@ -621,7 +621,7 @@ pub(crate) async fn fetched(
 /// already fetched to look at reused when it is what would be saved
 /// (`media::keep_story`).
 pub(crate) async fn keep(
-    app: &App,
+    app: &Acting,
     stem_base: &str,
     items: &[Story],
     index: usize,

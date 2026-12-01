@@ -37,7 +37,7 @@ use snob_engine::foundations::tls::Trust;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::session::account::{AccountList, Registry, list_accounts, resolve_if_any};
-use snob_engine::session::app::{App, OpenConfig};
+use snob_engine::session::app::{Acting, OpenConfig};
 use snob_engine::{Engine, EngineConfig, Helper, Layout, Transport};
 use tokio::sync::{OnceCell, mpsc};
 
@@ -185,7 +185,7 @@ impl ServerEnv {
         list_accounts(&self.secrets, &self.paths, acting_account, None)
     }
 
-    /// Opens an [`App`] on `account` with the call's request wait bound, and
+    /// Opens an [`Acting`] on `account` with the call's request wait bound, and
     /// the account's spend lock when the call may reach Instagram
     /// ([`McpFront::spends_alone`]).
     pub fn open_app(
@@ -193,8 +193,8 @@ impl ServerEnv {
         account: &AccountPaths,
         front: &McpFront,
         max_wait: Duration,
-    ) -> Result<Option<App>> {
-        App::open_with(
+    ) -> Result<Option<Acting>> {
+        Acting::open_with(
             &self.secrets.session_of(account),
             account,
             || front.to_host(),
@@ -205,14 +205,14 @@ impl ServerEnv {
         )
     }
 
-    /// Resolves `acting_account` and opens an [`App`] ready for online
+    /// Resolves `acting_account` and opens an [`Acting`] ready for online
     /// requests.
     pub fn open_online(
         &self,
         acting_account: Option<&str>,
         max_wait: Duration,
         front: &McpFront,
-    ) -> Result<App> {
+    ) -> Result<Acting> {
         let account = self.resolve_account(acting_account)?;
         self.open_app(&account, front, max_wait)?
             .ok_or_else(sentences::no_session)

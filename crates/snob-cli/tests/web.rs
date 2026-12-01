@@ -17,7 +17,7 @@ use snob_engine::foundations::ig::allowlist::Operation;
 use snob_engine::foundations::ig::client::page::{Page, PageRequest};
 use snob_engine::foundations::ig::page_values::PageValues;
 use snob_engine::foundations::ig::web::{Ask, Call, Told};
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 use wiremock::MockServer;
 
 mod common;
@@ -365,9 +365,9 @@ async fn the_own_account_is_named_from_the_document_when_the_session_is_not() {
     assert_eq!(app.spent(), 0);
 }
 
-/// An `App` asking through a new tab on `world`, over the database under
+/// An `Acting` asking through a new tab on `world`, over the database under
 /// `root`: what a second run on the same machine is.
-fn app_on(server: &MockServer, world: &World, root: &std::path::Path) -> App {
+fn app_on(server: &MockServer, world: &World, root: &std::path::Path) -> Acting {
     common::app_web(
         server,
         world,
@@ -859,9 +859,9 @@ async fn watch_once_on_the_own_account_costs_one_request() {
     );
 }
 
-/// Each tick on one App asks for the counters again, even when the tick
+/// Each tick on one Acting asks for the counters again, even when the tick
 /// before walked nothing: a tick is an action, and counters read in an
-/// earlier one are not reused (`Pacer::begin_action`, `App::resolved_target`).
+/// earlier one are not reused (`Pacer::begin_action`, `Acting::resolved_target`).
 #[tokio::test]
 async fn every_tick_on_one_app_reads_the_counters_anew() {
     use snob_engine::automation::watch::{self, Watched};

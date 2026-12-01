@@ -623,7 +623,7 @@ pub(crate) fn gather(
 /// prints, what a job is started with, and what the app's scan says before
 /// its question. `browser` is whether the run would send through a page
 /// (`snob_ig::client::page::a_client_would_use_a_page`), passed in because a
-/// process that has not opened an `App` has no page factory installed.
+/// process that has not opened an `Acting` has no page factory installed.
 pub fn estimate_for(
     secrets: &SessionStore,
     paths: &AccountPaths,

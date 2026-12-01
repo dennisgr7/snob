@@ -3,7 +3,7 @@
 //! (`crate::store::db::watch::prune`, docs/instagram.md "Stored lists").
 //!
 //! **Every command takes part, at most once a day** ([`settle_daily`], from
-//! `App::open`); the monitor settles every account's database once a run,
+//! `Acting::open`); the monitor settles every account's database once a run,
 //! whatever its viewers did ([`settle_account`]).
 
 use crate::store::db::{Store, watch as store};

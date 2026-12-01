@@ -7,7 +7,7 @@ use anyhow::Result;
 use snob_core::Pk;
 
 use crate::actions::lists::target;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// The account a read is of.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +23,7 @@ impl Whose {
     /// `target` as typed, else the session's own username: one `whoami`
     /// through the page when the session does not know it, refused without
     /// a page.
-    pub async fn of(app: &App, target: Option<&str>) -> Result<Whose> {
+    pub async fn of(app: &Acting, target: Option<&str>) -> Result<Whose> {
         let typed = match target {
             Some(target) => target.to_string(),
             None => own(app).await?,
@@ -34,7 +34,7 @@ impl Whose {
 }
 
 /// The viewer's own username, as the session knows it or the page says.
-async fn own(app: &App) -> Result<String> {
+async fn own(app: &Acting) -> Result<String> {
     if let Some(name) = &app.viewer().username {
         return Ok(name.clone());
     }
@@ -53,7 +53,7 @@ mod tests {
 
     /// An app signed in as pk 42, named `me` when `named`, whose client
     /// sends to `server` without a page.
-    fn opened(server: &wiremock::MockServer, named: bool) -> App {
+    fn opened(server: &wiremock::MockServer, named: bool) -> Acting {
         let session = snob_core::session::Session::from_sessionid(
             "42%3Aabc%3A1",
             "Mozilla/5.0",
@@ -63,7 +63,7 @@ mod tests {
         let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
             .unwrap()
             .with_base_url(url::Url::parse(&server.uri()).unwrap());
-        App::for_test(
+        Acting::for_test(
             client,
             crate::store::db::Store::in_memory().unwrap(),
             Viewer {

@@ -11,7 +11,7 @@ use url::Url;
 use super::TickReport;
 use super::webhook::{self, Attempt, Given, Planned, WebhookClient};
 use super::wire::{event, outgoing, payload};
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// Where reports go, once the arguments have been checked.
 pub struct Delivery {
@@ -111,7 +111,7 @@ pub fn destination_of(url: &Url) -> String {
 /// The order is the whole of it: the report is queued and the marks retire in
 /// **one transaction**, and only then is anything sent.
 pub async fn deliver(
-    app: &mut App,
+    app: &mut Acting,
     tick: &TickReport,
     delivery: Option<&Delivery>,
     describe: impl FnOnce(&TickReport) -> String,
@@ -396,7 +396,7 @@ mod tests {
             .await;
     }
 
-    fn owe(app: &App, delivery: &Delivery, how_many: usize, at: Epoch) {
+    fn owe(app: &Acting, delivery: &Delivery, how_many: usize, at: Epoch) {
         for n in 0..how_many {
             deliveries::enqueue(
                 app.db().conn(),

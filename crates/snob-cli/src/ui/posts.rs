@@ -26,7 +26,7 @@ use snob_engine::actions::media::Kind;
 use snob_engine::actions::posts::{self, Comments, Grid, Opened, Post};
 use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AppPaths;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 use crate::commands::post::{MORE_NOT_SHOWN, comment_line};
 use crate::commands::posts::{about, headline_cell, size_of};
@@ -202,7 +202,7 @@ struct Seen {
 /// Browses `grid`, opening post `start` (zero-based) on the first frame when
 /// one was asked for.
 pub async fn browse_grid(
-    app: &App,
+    app: &Acting,
     grid: Grid,
     start: Option<usize>,
     paths: &AppPaths,
@@ -215,7 +215,7 @@ pub async fn browse_grid(
 
 /// Browses the one post a link named, inside it from the first frame.
 pub async fn browse_post(
-    app: &App,
+    app: &Acting,
     post: Post,
     comments: Result<Comments>,
     paths: &AppPaths,
@@ -244,7 +244,7 @@ pub async fn browse_post(
 pub(crate) async fn browse_grid_in(
     tui: &mut Tui,
     scratch: &Scratch,
-    app: &App,
+    app: &Acting,
     grid: Grid,
     receipts: &mut Vec<String>,
 ) -> Result<Option<ExitCode>> {
@@ -258,7 +258,7 @@ pub(crate) async fn browse_grid_in(
 }
 
 struct Session<'a> {
-    app: &'a App,
+    app: &'a Acting,
     /// `None` for a post a link named, which has no grid to walk back to.
     grid: Option<Grid>,
     /// Each post of the grid once opened, by index.
@@ -277,7 +277,7 @@ struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    fn at_a_grid(app: &'a App, grid: Grid, lent: bool) -> Self {
+    fn at_a_grid(app: &'a Acting, grid: Grid, lent: bool) -> Self {
         let details = grid.posts.iter().map(|_| None).collect();
         Self {
             app,

@@ -32,7 +32,7 @@ use snob_ig::shortcode::{self, CommentPk, MediaPk, Opens, Shortcode};
 
 use crate::actions::media::{Best, Kind, Named};
 use crate::foundations::exit::{ExitCode, ExitError};
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 mod comments;
 mod document;
@@ -606,7 +606,7 @@ fn account(named: &NamedAccount) -> AccountRef {
 /// REST read at all (2026-11-21). A page of comments here would charge some
 /// fifteen accounts of the day and a page of the sitting per post for rows
 /// nothing reads, so this keeps the one read the save needs.
-pub async fn filled(app: &App, posts: Vec<Post>) -> Result<Option<Vec<Post>>> {
+pub async fn filled(app: &Acting, posts: Vec<Post>) -> Result<Option<Vec<Post>>> {
     let client = app.client();
     let mut filled = Vec::with_capacity(posts.len());
     for post in posts {
@@ -626,7 +626,7 @@ pub async fn filled(app: &App, posts: Vec<Post>) -> Result<Option<Vec<Post>>> {
 /// its info read again, the pair the app sends, in its order (15 opens of 15
 /// over the captures of 2026-11-13, 2026-11-14 and 2026-11-21, the comments
 /// a millisecond ahead). One after the other, as every request snob sends.
-pub async fn open(app: &App, post: &Post) -> Result<(Post, Comments)> {
+pub async fn open(app: &Acting, post: &Post) -> Result<(Post, Comments)> {
     let client = app.client();
     let page = post.page();
     let mut comments = Comments::default();
@@ -648,7 +648,7 @@ pub async fn open(app: &App, post: &Post) -> Result<(Post, Comments)> {
 /// both: a post that is not there is said so, and one that is comes back
 /// with the comments' refusal beside it, for the front to say or fail on.
 /// Anything else stops before the info.
-pub async fn open_link(app: &App, link: &Shortcode) -> Result<(Post, Result<Comments>)> {
+pub async fn open_link(app: &Acting, link: &Shortcode) -> Result<(Post, Result<Comments>)> {
     let page = link.page();
     let first = match app.client().media_comments(link.pk(), None, &page).await {
         Ok(first) => Ok(first),
@@ -673,11 +673,11 @@ pub async fn open_link(app: &App, link: &Shortcode) -> Result<(Post, Result<Comm
 /// its owner's choice to hide it need. A person reaches the likers dialog
 /// from a post the app opened, which `snob post` reads as the app does
 /// ([`open_link`]).
-pub async fn fetch_link(app: &App, link: &Shortcode) -> Result<Post> {
+pub async fn fetch_link(app: &Acting, link: &Shortcode) -> Result<Post> {
     post_of_link(app, link).await
 }
 
-async fn post_of_link(app: &App, link: &Shortcode) -> Result<Post> {
+async fn post_of_link(app: &Acting, link: &Shortcode) -> Result<Post> {
     let media = app.client().media_info(link.pk(), &link.page()).await?;
     let media = media.ok_or_else(|| {
         ExitError::new(

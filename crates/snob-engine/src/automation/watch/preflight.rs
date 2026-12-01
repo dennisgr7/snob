@@ -18,7 +18,7 @@ use super::wire::{PREFLIGHT_SUMMARY, outgoing, preflight_body};
 use super::{RunTiming, Watched, group_by_viewer};
 use crate::foundations::exit::{ExitCode, from_chain};
 use crate::foundations::host::Front;
-use crate::session::app::{App, OpenConfig, Viewer};
+use crate::session::app::{Acting, OpenConfig, Viewer};
 
 /// Options for [`preflight`].
 #[derive(Debug, Clone, Default)]
@@ -82,7 +82,7 @@ pub async fn preflight(
     let mut problem = Problem::NoSession;
     let opened = match account {
         Some(account) => {
-            match App::open_with(
+            match Acting::open_with(
                 &secrets.session_of(account),
                 account,
                 &mut make_front,

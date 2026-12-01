@@ -178,7 +178,7 @@ fn read_at(
     };
     // A session this computer no longer sends as is no session to report on
     // either, and is said as what it is: every command refuses it at its
-    // start (`App::open`), with the same code.
+    // start (`Acting::open`), with the same code.
     if crate::browser::owner::signed_out(paths, &session) {
         return Ok(Status::NoSession {
             why: crate::foundations::sentences::SIGNED_OUT_HERE,
@@ -189,7 +189,7 @@ fn read_at(
     // An account that has never sent anything has no database, and its
     // budget is at rest: read over an empty one rather than making its file.
     let (store, budget) = crate::session::app::standing(account, now)?;
-    // Named as every run names the cooldown it is held by (`App::held`).
+    // Named as every run names the cooldown it is held by (`Acting::held`).
     let (held, braked) = match crate::session::app::held_in(&budget, account, now) {
         Some(held) => (Some(held.until_ms), held.braked),
         None => (None, Vec::new()),

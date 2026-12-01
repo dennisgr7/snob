@@ -21,7 +21,7 @@ use snob_engine::foundations::sentences::{self, no_session};
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::{SecretStore, SessionStore};
 use snob_engine::platform::files;
-use snob_engine::session::app::{App, Held, Viewer};
+use snob_engine::session::app::{Acting, Held, Viewer};
 
 use crate::cli::{
     AgentArgs, Attr, BrowseArgs, FilterArgs, Format, ListArgs, OutputArgs, ScanArgs, WalkArgs,
@@ -50,7 +50,7 @@ pub fn checked_format(
 }
 
 /// Opens the app for a list command, or refuses because there is no session.
-pub fn open(walk: &WalkArgs, secrets: &SessionStore, paths: &AccountPaths) -> Result<Box<App>> {
+pub fn open(walk: &WalkArgs, secrets: &SessionStore, paths: &AccountPaths) -> Result<Box<Acting>> {
     app(secrets, paths, shows_progress(walk))
 }
 
@@ -64,7 +64,7 @@ pub fn shows_progress(walk: &WalkArgs) -> bool {
 /// (`actions::lists::estimate::rewalk_requests`): finding the account by its name,
 /// and each list's walk by the counter this account last polled, or by how
 /// many its walk found.
-pub fn rewalk_cost(app: &App, pk: Pk, lists: &[(ListKind, usize)]) -> Result<u32> {
+pub fn rewalk_cost(app: &Acting, pk: Pk, lists: &[(ListKind, usize)]) -> Result<u32> {
     let counters = app.account_counters(pk)?;
     let sizes: Vec<u64> = lists
         .iter()
@@ -91,8 +91,8 @@ pub async fn rewalk<T>(
     name: Option<&str>,
     to: &Viewer,
     with_progress: bool,
-    walk: impl AsyncFnOnce(&mut App, String) -> Result<T>,
-) -> Result<Switched<(Box<App>, T)>> {
+    walk: impl AsyncFnOnce(&mut Acting, String) -> Result<T>,
+) -> Result<Switched<(Box<Acting>, T)>> {
     let Some(name) = name else {
         return Ok(Switched::Refused(format!(
             "Could not switch to {}: the name of the account walked is not known",
@@ -106,14 +106,18 @@ pub async fn rewalk<T>(
         from,
         to,
         with_progress,
-        async |app: &mut App| walk(app, name).await,
+        async |app: &mut Acting| walk(app, name).await,
     )
     .await
 }
 
 /// Opens the app, or refuses because there is no session.
-pub fn app(secrets: &SessionStore, paths: &AccountPaths, with_progress: bool) -> Result<Box<App>> {
-    let opened = App::open_with(
+pub fn app(
+    secrets: &SessionStore,
+    paths: &AccountPaths,
+    with_progress: bool,
+) -> Result<Box<Acting>> {
+    let opened = Acting::open_with(
         secrets,
         paths,
         || crate::front::front(with_progress),
@@ -238,7 +242,7 @@ pub fn reader(
     paths: &AccountPaths,
     interactive: bool,
     with_progress: bool,
-) -> Result<Box<App>> {
+) -> Result<Box<Acting>> {
     if interactive {
         crate::ui::people::check_drawable()?;
     }
@@ -263,14 +267,14 @@ pub fn refuse_json_to_stdout(output: Option<&std::path::Path>) -> Result<()> {
 
 /// The account a read names, or with no name the viewer's own, like the list
 /// commands: the engine's rule (`actions::whose::Whose::of`).
-pub async fn target_or_own(app: &App, target: Option<&str>) -> Result<String> {
+pub async fn target_or_own(app: &Acting, target: Option<&str>) -> Result<String> {
     Ok(snob_engine::actions::whose::Whose::of(app, target)
         .await?
         .typed)
 }
 
 /// Refuses a command outright while the account is in cooldown.
-pub fn refuse_during_cooldown(app: &App, doing: &str) -> Result<()> {
+pub fn refuse_during_cooldown(app: &Acting, doing: &str) -> Result<()> {
     match app.held()? {
         Some(held) => Err(in_cooldown(&held, doing)),
         None => Ok(()),
@@ -298,10 +302,10 @@ pub async fn switch<T>(
     from: &Viewer,
     to: &Viewer,
     with_progress: bool,
-    read: impl AsyncFnOnce(&mut App) -> Result<T>,
-) -> Result<Switched<(Box<App>, T)>> {
+    read: impl AsyncFnOnce(&mut Acting) -> Result<T>,
+) -> Result<Switched<(Box<Acting>, T)>> {
     let refused = |e: anyhow::Error| {
-        // `App::open` made `to` the account a failure is told as.
+        // `Acting::open` made `to` the account a failure is told as.
         crate::front::act_as(from.clone());
         Switched::Refused(format!("Could not switch to {}: {e}", to.label()))
     };
@@ -470,7 +474,7 @@ pub fn require_complete(kind: ListKind, outcome: &ListOutcome, misreading: &str)
 /// bar, and clearing it in between would make the second half start from a
 /// blank line.
 pub async fn walk_named(
-    app: &mut App,
+    app: &mut Acting,
     args: &engine::ListQuery,
     kind: ListKind,
     subject: &str,
@@ -592,7 +596,7 @@ mod tests {
             &viewer(7, "me"),
             &viewer(8, "work"),
             false,
-            async |_: &mut App| -> Result<()> { Err(sentences::refuse_declined("@me")) },
+            async |_: &mut Acting| -> Result<()> { Err(sentences::refuse_declined("@me")) },
         )
         .await;
         store.delete().unwrap();
@@ -620,7 +624,7 @@ mod tests {
             &viewer(7, "me"),
             &viewer(8, "work"),
             false,
-            async |_: &mut App| {
+            async |_: &mut Acting| {
                 read = true;
                 Ok(())
             },
@@ -654,7 +658,7 @@ mod tests {
         )
         .unwrap();
         let client = IgClient::new(session, Pacer::unlimited()).unwrap();
-        let app = App::for_test_in_memory(client, viewer(7, "me")).unwrap();
+        let app = Acting::for_test_in_memory(client, viewer(7, "me")).unwrap();
         let them = Pk::new(42);
         let lists = [(ListKind::Followers, 60), (ListKind::Following, 10)];
         // Nothing polled: 60 and 10 accounts are five pages of twelve and

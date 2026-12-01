@@ -13,17 +13,17 @@ use snob_core::model::printable;
 use snob_ig::page_values::Face;
 
 use crate::actions::media::{MAX_SMALL_PICTURE, picture_type};
-use crate::session::app::App;
+use crate::session::app::Acting;
 use crate::session::cache::Drawing;
 
 /// Right after a login: the account's own profile, read once
-/// (`App::profile_named`, the request every command makes to turn a name
+/// (`Acting::profile_named`, the request every command makes to turn a name
 /// into an id), kept in its card and in the cache with its counters, and
 /// its small and largest pictures downloaded from the CDN, so a welcome, the
 /// menu and its own page draw all of it at once. **After a login only**,
 /// never at a start or on a check of the session. **Never an error**: a
 /// login does not fail for it.
-pub async fn read_after_login(app: &App, account: &AccountPaths, username: &str) {
+pub async fn read_after_login(app: &Acting, account: &AccountPaths, username: &str) {
     let pk = app.viewer().pk;
     let info = match app.profile_named(username, Some(pk)).await {
         Ok(info) => info,
@@ -78,7 +78,7 @@ pub fn keep(account: &AccountPaths, face: Face) {
 /// of its own**. Without a browser the card is left as it is, since there it
 /// would be one, and only the picture it names is fetched. Returns whether a
 /// new picture was kept.
-pub async fn look_again(app: &App, account: &AccountPaths) -> bool {
+pub async fn look_again(app: &Acting, account: &AccountPaths) -> bool {
     let client = app.client();
     if client.has_page() {
         match client.own_face().await {
@@ -98,7 +98,7 @@ fn modified(file: &std::path::Path) -> Option<std::time::SystemTime> {
 
 /// The account's small picture on disk, fetched first when the one kept is
 /// not the one its card last named. None when there is none to show.
-pub async fn picture(app: &App, account: &AccountPaths) -> Option<PathBuf> {
+pub async fn picture(app: &Acting, account: &AccountPaths) -> Option<PathBuf> {
     let file = account.viewer_picture();
     let kept = || file.is_file().then(|| file.clone());
     let Some(mut card) = Card::load(account) else {

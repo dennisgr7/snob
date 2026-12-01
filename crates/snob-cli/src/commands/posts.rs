@@ -35,7 +35,7 @@ use snob_engine::foundations::shortcode::{MediaPk, code_of};
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
-use snob_engine::session::app::App;
+use snob_engine::session::app::Acting;
 
 use crate::cli::{
     DownloadSelection, Format, MediaActionArgs, PostsArgs, Quality, StoryFormat, VideoArgs,
@@ -214,7 +214,11 @@ fn shown<'a>(listed: &'a Listed, args: &PostsArgs) -> Result<Option<&'a Grid>> {
 /// a grid's as the grid read them, and a tab's read again by their info
 /// first ([`posts::filled`]), since a tab hands out no video's address and a
 /// carousel's items as covers alone. `None` when Ctrl+C stopped a wait.
-async fn filled_for_a_tab(app: &App, grid: &Grid, chosen: Vec<Post>) -> Result<Option<Vec<Post>>> {
+async fn filled_for_a_tab(
+    app: &Acting,
+    grid: &Grid,
+    chosen: Vec<Post>,
+) -> Result<Option<Vec<Post>>> {
     if grid.tab.is_none() {
         return Ok(Some(chosen));
     }
@@ -223,7 +227,7 @@ async fn filled_for_a_tab(app: &App, grid: &Grid, chosen: Vec<Post>) -> Result<O
 
 /// `-d` inside one post: the items by the numbers its listing printed.
 pub(crate) async fn download_items(
-    app: &App,
+    app: &Acting,
     post: &Post,
     selection: DownloadSelection,
     destination: Option<&Path>,

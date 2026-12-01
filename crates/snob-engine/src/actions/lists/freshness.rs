@@ -9,11 +9,11 @@ use snob_ig::error::IgError;
 
 use crate::actions::lists::target::Target;
 use crate::actions::lists::{ListOutcome, ListQuery, Provenance, walk};
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// Polls, compares, and either serves what is stored or walks.
 pub async fn decide_and_fetch(
-    app: &mut App,
+    app: &mut Acting,
     args: &ListQuery,
     kind: ListKind,
     target: &Target,
@@ -89,7 +89,7 @@ fn is_still_good(
 /// already holds today's counter and wants to know whether opening the list
 /// will cost anything before asking anybody about spending.
 pub fn fresh_members(
-    app: &App,
+    app: &Acting,
     account: snob_core::Pk,
     kind: ListKind,
     declared: Option<u64>,
@@ -109,7 +109,7 @@ pub fn fresh_members(
 }
 
 /// Reads the counters.
-async fn poll(app: &mut App, target: &Target, kind: ListKind) -> Result<Option<u64>> {
+async fn poll(app: &mut Acting, target: &Target, kind: ListKind) -> Result<Option<u64>> {
     let counters = match target.counters {
         Some(counters) => counters,
         None => {

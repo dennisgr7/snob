@@ -187,7 +187,7 @@ pub async fn welcome(paths: &AppPaths, secrets: &SecretStore, viewer: &Viewer, c
         notices: host::current_notices(),
         ..host::Front::quiet()
     };
-    match crate::session::app::App::open_with(
+    match crate::session::app::Acting::open_with(
         &secrets.session_of(&account),
         &account,
         front,

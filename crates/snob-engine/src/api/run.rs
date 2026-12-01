@@ -111,7 +111,7 @@ async fn given(
                 }
                 let ask = Arc::clone(&call.front.ask);
                 let text = question.text.clone();
-                // As `App::confirm` asks: never holding a worker while the
+                // As `Acting::confirm` asks: never holding a worker while the
                 // person thinks.
                 let yes = tokio::task::spawn_blocking(move || ask.confirm(&text))
                     .await

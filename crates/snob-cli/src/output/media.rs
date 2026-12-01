@@ -13,7 +13,7 @@ use snob_engine::actions::media::{
 };
 use snob_engine::foundations::exit::{ExitCode, ExitError};
 use snob_engine::platform::files;
-use snob_engine::session::app::App;
+use snob_engine::session::app::Acting;
 
 use crate::cli::{DownloadSelection, Format, VideoArgs};
 use crate::output::{self, Presentation, Rendered};
@@ -135,7 +135,7 @@ pub(crate) fn told(saved: &Told) -> Result<ExitCode> {
 /// Downloads items of one listing by the numbers it printed, each video as
 /// `videos` says.
 pub(crate) async fn download_selected(
-    app: &App,
+    app: &Acting,
     stem_base: String,
     items: &[Story],
     selection: DownloadSelection,

@@ -1,6 +1,6 @@
 //! Fixtures shared by the integration tests.
 //!
-//! The credentials, the default `ListArgs` and the `App` builder live here once,
+//! The credentials, the default `ListArgs` and the `Acting` builder live here once,
 //! so adding a flag to `ListArgs` touches this file and not every suite that is
 //! testing something else.
 //!
@@ -34,7 +34,7 @@ use snob_engine::foundations::ig::IgClient;
 use snob_engine::foundations::pace::Pacer;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 use snob_engine::session::budget;
 use url::Url;
 use wiremock::MockServer;
@@ -94,9 +94,9 @@ pub fn client(server: &MockServer) -> IgClient {
     client_with(server, Arc::new(UnlimitedRateBudget))
 }
 
-/// An `App` over [`client_with`] backed by `db_path`, viewing as [`ME`] under "me".
-pub fn app_with_at(server: &MockServer, db_path: &Path, budget: Arc<dyn RateBudget>) -> App {
-    App::for_test_at(
+/// An `Acting` over [`client_with`] backed by `db_path`, viewing as [`ME`] under "me".
+pub fn app_with_at(server: &MockServer, db_path: &Path, budget: Arc<dyn RateBudget>) -> Acting {
+    Acting::for_test_at(
         client_with(server, budget),
         db_path,
         Viewer {
@@ -107,13 +107,13 @@ pub fn app_with_at(server: &MockServer, db_path: &Path, budget: Arc<dyn RateBudg
     .unwrap()
 }
 
-/// An `App` over [`client_with`] backed by `account`'s database, viewing as [`ME`].
+/// An `Acting` over [`client_with`] backed by `account`'s database, viewing as [`ME`].
 pub fn app_account_with(
     server: &MockServer,
     account: &AccountPaths,
     budget: Arc<dyn RateBudget>,
-) -> App {
-    App::for_test_account(
+) -> Acting {
+    Acting::for_test_account(
         client_with(server, budget),
         account,
         Viewer {
@@ -125,13 +125,13 @@ pub fn app_account_with(
 }
 
 /// [`app_with_at`] on an unlimited budget over `root/test.db`: what almost every test wants.
-pub fn app(server: &MockServer, root: &Path) -> App {
+pub fn app(server: &MockServer, root: &Path) -> Acting {
     app_with_at(server, &db_path(root), Arc::new(UnlimitedRateBudget))
 }
 
-/// An `App` over an in-memory store, viewing as [`ME`] under "me".
-pub fn app_in_memory(server: &MockServer) -> App {
-    App::for_test_in_memory(
+/// An `Acting` over an in-memory store, viewing as [`ME`] under "me".
+pub fn app_in_memory(server: &MockServer) -> Acting {
+    Acting::for_test_in_memory(
         client(server),
         Viewer {
             pk: ME,
@@ -141,7 +141,7 @@ pub fn app_in_memory(server: &MockServer) -> App {
     .unwrap()
 }
 
-/// An `App` of `server`, as [`app_account_with`] builds one, that asks and sends
+/// An `Acting` of `server`, as [`app_account_with`] builds one, that asks and sends
 /// through a [`tab::TestTab`] on `world`: the browser path, with no browser.
 #[cfg(feature = "testing")]
 pub fn app_web(
@@ -150,10 +150,10 @@ pub fn app_web(
     db_path: &Path,
     budget: Arc<dyn RateBudget>,
     viewer: Viewer,
-) -> App {
+) -> Acting {
     let client = client_with(server, budget);
     let tab = tab::TestTab::new(world, client.session());
-    App::for_test_at(client.with_page(Arc::new(tab)), db_path, viewer).unwrap()
+    Acting::for_test_at(client.with_page(Arc::new(tab)), db_path, viewer).unwrap()
 }
 
 /// The path to the database a test keeps under its own temporary root.

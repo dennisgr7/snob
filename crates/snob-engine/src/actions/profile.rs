@@ -29,7 +29,7 @@ use crate::actions::highlights::{self, Highlight};
 use crate::actions::lists::target;
 use crate::actions::media::{self, Story};
 use crate::actions::stories;
-use crate::session::app::App;
+use crate::session::app::Acting;
 use crate::session::cache::Drawing;
 
 /// How many pages of the mutual list are walked before the rest is counted
@@ -231,7 +231,7 @@ impl Document for Page {
 /// The page of `read`: its pictures from the CDN into `app`'s cache, which
 /// sends nothing to Instagram. **A small picture kept is not downloaded
 /// again**; a cover is, since it can change.
-pub async fn page(app: &App, read: Read) -> Page {
+pub async fn page(app: &Acting, read: Read) -> Page {
     let keeper = app.cache();
     let profile = &read.profile;
     let picture = match &keeper {
@@ -272,7 +272,7 @@ pub async fn page(app: &App, read: Read) -> Page {
 /// cache: the one kept, else `snob pfp`'s choice from where the last profile
 /// read named it (`session::cache::largest_at`), **found after a restart
 /// too**; else its small picture. None when nothing of it is kept.
-pub async fn largest(app: &App, pk: Pk) -> Option<PathBuf> {
+pub async fn largest(app: &Acting, pk: Pk) -> Option<PathBuf> {
     let paths = app.app_paths()?;
     let viewer = app.viewer().pk;
     let key = pk.to_string();
@@ -326,8 +326,8 @@ impl Reads {
 }
 
 /// The profile named `typed`, read through `app`, which keeps what the
-/// profile answered in the account's cache (`App::profile_named`).
-pub async fn read(app: &App, typed: &str, reads: Reads, known: Option<Pk>) -> Result<Profile> {
+/// profile answered in the account's cache (`Acting::profile_named`).
+pub async fn read(app: &Acting, typed: &str, reads: Reads, known: Option<Pk>) -> Result<Profile> {
     let info = app.profile_named(target::clean(typed), known).await?;
     let profile = of(app, info, app.viewer().pk, reads).await?;
     // The tray this read asked for, or knew it had none of: kept for a view
@@ -341,7 +341,7 @@ pub async fn read(app: &App, typed: &str, reads: Reads, known: Option<Pk>) -> Re
 /// [`read`] without writing the account's cache: for a test against a mock
 /// server.
 pub async fn fetch(
-    app: &App,
+    app: &Acting,
     typed: &str,
     viewer: Pk,
     reads: Reads,
@@ -355,7 +355,7 @@ pub async fn fetch(
 }
 
 /// The rest of the page, once the profile is read.
-async fn of(app: &App, info: WebProfileInfo, viewer: Pk, reads: Reads) -> Result<Profile> {
+async fn of(app: &Acting, info: WebProfileInfo, viewer: Pk, reads: Reads) -> Result<Profile> {
     let own = info.id == viewer;
     let is_private = info.is_private.unwrap_or(false);
     let you_follow = info.followed_by_viewer.unwrap_or(false);
@@ -447,7 +447,7 @@ async fn of(app: &App, info: WebProfileInfo, viewer: Pk, reads: Reads) -> Result
 
 /// The accounts you follow that follow this one, walked a page at a time.
 pub async fn mutuals(
-    app: &App,
+    app: &Acting,
     pk: Pk,
     username: &str,
     count: u64,
@@ -621,7 +621,7 @@ pub(crate) fn sanitize(info: &WebProfileInfo) -> Sanitized {
 
 /// The picture of the account named `typed`, at the best size the web
 /// serves: the profile, then the picture.
-pub async fn picture_named(app: &App, typed: &str, known: Option<Pk>) -> Result<Picture> {
+pub async fn picture_named(app: &Acting, typed: &str, known: Option<Pk>) -> Result<Picture> {
     let profile = app
         .client()
         .profile_named(target::clean(typed), known)
@@ -630,7 +630,7 @@ pub async fn picture_named(app: &App, typed: &str, known: Option<Pk>) -> Result<
 }
 
 /// The picture of an already-read `profile`, at the best size the web serves.
-pub(crate) async fn picture_of(app: &App, profile: WebProfileInfo) -> Result<Picture> {
+pub(crate) async fn picture_of(app: &Acting, profile: WebProfileInfo) -> Result<Picture> {
     if profile.anonymous_picture == Some(true) {
         return Err(no_picture(&profile.username));
     }
@@ -664,7 +664,7 @@ pub fn no_picture(username: &str) -> anyhow::Error {
 /// The half after the name is resolved: the choice of address and the
 /// picture itself.
 pub async fn picture(
-    app: &App,
+    app: &Acting,
     pk: Pk,
     username: &str,
     fallback: Option<String>,

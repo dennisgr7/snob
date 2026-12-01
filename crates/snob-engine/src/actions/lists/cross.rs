@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::{ListOutcome, ListQuery, Provenance};
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// Both lists of a crossing and what it came to.
 #[derive(Debug)]
@@ -69,10 +69,10 @@ impl std::error::Error for Incomplete {}
 /// read at the same moment are refused as `cooldown::check_same_moment_dated`
 /// refuses them.
 pub async fn cross(
-    app: &mut App,
+    app: &mut Acting,
     query: &ListQuery,
     crossing: Crossing,
-    mut walk: impl AsyncFnMut(&mut App, &ListQuery, ListKind) -> Result<(Vec<User>, ListOutcome)>,
+    mut walk: impl AsyncFnMut(&mut Acting, &ListQuery, ListKind) -> Result<(Vec<User>, ListOutcome)>,
 ) -> Result<Crossed> {
     let (against, against_outcome) = walk(app, query, crossing.against()).await?;
     if !against_outcome.is_complete() {
@@ -386,9 +386,9 @@ pub fn counts(followers: &[User], following: &[User], allows: impl Fn(&User) -> 
 /// incomplete list is found out before the second walk is spent; **either
 /// read short is [`Incomplete`]**, since every crossing reads both.
 pub async fn scan(
-    app: &mut App,
+    app: &mut Acting,
     query: &ListQuery,
-    mut walk: impl AsyncFnMut(&mut App, &ListQuery, ListKind) -> Result<(Vec<User>, ListOutcome)>,
+    mut walk: impl AsyncFnMut(&mut Acting, &ListQuery, ListKind) -> Result<(Vec<User>, ListOutcome)>,
 ) -> Result<Scanned> {
     let whole = |kind: ListKind, outcome: ListOutcome| -> Result<ListOutcome> {
         if outcome.is_complete() {
@@ -423,7 +423,7 @@ pub async fn scan(
 /// `cooldown::check_same_moment_dated` refuses them, **but a pair a scan or
 /// a crossing recorded** ([`record`]): served from storage, it is crossed
 /// as the stored scan it is, whatever its captures' own times.
-fn one_moment(app: &App, a: &ListOutcome, b: &ListOutcome) -> Result<()> {
+fn one_moment(app: &Acting, a: &ListOutcome, b: &ListOutcome) -> Result<()> {
     let checked = super::cooldown::check_same_moment_dated(a, b, || {
         app.held().ok().flatten().map(|held| held.until_ms)
     });
@@ -455,7 +455,7 @@ fn moment(followers: &ListOutcome, following: &ListOutcome) -> Epoch {
 /// served because their counters had not moved. Such a pair is a scan
 /// whatever its captures' own times, which can be far apart; any other is
 /// a pair by those times or none.
-fn record(app: &App, followers: &ListOutcome, following: &ListOutcome, at: Epoch) -> Result<()> {
+fn record(app: &Acting, followers: &ListOutcome, following: &ListOutcome, at: Epoch) -> Result<()> {
     let both_now = followers.provenance.describes_now() && following.provenance.describes_now();
     if !both_now
         || !followers.is_complete()

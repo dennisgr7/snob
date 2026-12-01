@@ -46,7 +46,7 @@ use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::log;
 use snob_engine::session::account;
-use snob_engine::session::app::{App, OpenConfig};
+use snob_engine::session::app::{Acting, OpenConfig};
 use snob_engine::{EngineConfig, Helper, Layout, Transport};
 
 use super::{Account, Unread};
@@ -346,7 +346,7 @@ fn opened_as(
     viewer: Pk,
     stop: Option<CancelToken>,
     progress: Option<Arc<dyn host::Progress>>,
-) -> Result<(Pk, App), Unread> {
+) -> Result<(Pk, Acting), Unread> {
     let viewer = acting_as(paths, viewer).ok_or(Unread::NoSession)?;
     open_as(paths, secrets, viewer, stop, progress)
 }
@@ -358,7 +358,7 @@ fn open_as(
     viewer: Pk,
     stop: Option<CancelToken>,
     progress: Option<Arc<dyn host::Progress>>,
-) -> Result<(Pk, App), Unread> {
+) -> Result<(Pk, Acting), Unread> {
     let engine = engine_of(paths).ok_or_else(|| {
         Unread::Failed(log::failed(&anyhow::anyhow!(
             "no engine was opened for this data directory"

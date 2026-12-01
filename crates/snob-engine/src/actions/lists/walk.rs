@@ -10,7 +10,7 @@ use snob_ig::pager::{ListRequest, ListWalker, OverBudget, WalkError};
 
 use crate::actions::lists::target::Target;
 use crate::actions::lists::{ListOutcome, ListQuery, Provenance};
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// About how many accounts one request brings back: the most a page is asked
 /// for, which the web app gets eight to twelve of.
@@ -49,7 +49,7 @@ pub fn requests_to_walk(accounts: u64, browser: bool) -> u64 {
 
 /// Walks the list, resuming an interrupted one when there is a usable one.
 pub async fn fetch(
-    app: &mut App,
+    app: &mut Acting,
     args: &ListQuery,
     kind: ListKind,
     target: &Target,
@@ -211,7 +211,7 @@ pub async fn fetch(
 ///
 /// **It pauses unless `--same-day` said otherwise, and it asks nothing.**
 fn choose_over_budget(
-    app: &App,
+    app: &Acting,
     args: &ListQuery,
     declared: Option<u64>,
     already_stored: usize,
@@ -253,7 +253,7 @@ fn past_the_day(
 }
 
 /// What a walk that stopped on an error is reported as.
-fn walk_failed(app: &App, error: WalkError, target: &Target, kind: ListKind) -> anyhow::Error {
+fn walk_failed(app: &Acting, error: WalkError, target: &Target, kind: ListKind) -> anyhow::Error {
     match error {
         // Reachable only when the cooldown lands between the check in
         // `actions::lists::list` and the walk: set by another process, or by a 429 on
@@ -299,7 +299,7 @@ struct Opened {
 /// Continues an interrupted walk when one is still usable, and starts a fresh
 /// snapshot otherwise.
 fn open_snapshot(
-    app: &App,
+    app: &Acting,
     args: &ListQuery,
     kind: ListKind,
     target: &Target,

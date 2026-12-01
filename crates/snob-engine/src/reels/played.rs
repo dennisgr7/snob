@@ -22,7 +22,7 @@ use snob_ig::graphql::Report;
 use snob_ig::web::{PlayId, PlayStart};
 
 use super::shown::ShownReel;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// A play start of a reel the viewer made current, owed its report.
 /// Neither `Clone` nor built outside the feed: sending takes it, so a play
@@ -68,14 +68,14 @@ impl PlayStarted {
     }
 
     /// Sends its report from the reels tab of `app`'s browser.
-    pub async fn send(self, app: &App) -> Result<(), IgError> {
+    pub async fn send(self, app: &Acting) -> Result<(), IgError> {
         played(app, self).await
     }
 }
 
 /// Reports `play` from the reels tab of `app`'s browser: the one way a
 /// report leaves the engine.
-pub async fn played(app: &App, play: PlayStarted) -> Result<(), IgError> {
+pub async fn played(app: &Acting, play: PlayStarted) -> Result<(), IgError> {
     app.client()
         .report(
             Report::Play,

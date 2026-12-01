@@ -97,7 +97,7 @@ pub(super) fn known_account(db: &crate::store::db::Store, pk: Pk, name: &str, is
 /// An app and a webhook pointed at the same mock server.
 pub(super) fn app_posting_to(
     server: &wiremock::MockServer,
-) -> (crate::session::app::App, Delivery) {
+) -> (crate::session::app::Acting, Delivery) {
     let db = crate::store::db::Store::in_memory().unwrap();
     known_account(&db, Pk::new(42), "me", true);
     (app_on(db, server), delivery_to(server))
@@ -107,7 +107,7 @@ pub(super) fn app_posting_to(
 pub(super) fn app_on(
     db: crate::store::db::Store,
     server: &wiremock::MockServer,
-) -> crate::session::app::App {
+) -> crate::session::app::Acting {
     let session = snob_core::session::Session::from_sessionid(
         SID,
         UA,
@@ -118,7 +118,7 @@ pub(super) fn app_on(
         .unwrap()
         .with_base_url(Url::parse(&server.uri()).unwrap());
 
-    crate::session::app::App::for_test(
+    crate::session::app::Acting::for_test(
         client,
         db,
         crate::session::app::Viewer {

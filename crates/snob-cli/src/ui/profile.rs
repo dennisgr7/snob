@@ -26,7 +26,7 @@ use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::pager;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 use crate::commands::common;
 use crate::commands::profile::{Profile, Visibility, badges};
@@ -279,13 +279,13 @@ impl Media {
 /// Whether the picture costs a request beyond the CDN's: only where the
 /// profile named no full-size picture and there is no page to have named it,
 /// which is when `snob_engine::profile::picture` asks the by-id endpoint.
-fn picture_is_a_request(app: &App, profile: &Profile) -> bool {
+fn picture_is_a_request(app: &Acting, profile: &Profile) -> bool {
     profile.pfp_full_size.is_none() && !app.has_page()
 }
 
 /// What a click on the card's Posts count reads: the first page of the
 /// account's grid, without re-reading the profile we already hold.
-pub async fn card_posts(app: &App, profile: &Profile) -> Result<Fetched> {
+pub async fn card_posts(app: &Acting, profile: &Profile) -> Result<Fetched> {
     let own = app.viewer().pk == profile.pk;
     if profile.is_private && !own && !profile.relation.is_some_and(|relation| relation.you_follow) {
         return Ok(Fetched::Hidden {
@@ -309,7 +309,7 @@ enum After {
 /// Drives the card until the user leaves it, or picks another account to
 /// see it as. `note` is said on the first frame.
 pub async fn browse(
-    app: &mut App,
+    app: &mut Acting,
     profile: &Profile,
     typed: Option<&str>,
     paths: &AppPaths,
@@ -1107,7 +1107,7 @@ fn entry_title(entry: &Highlight) -> String {
 }
 
 /// The `y` was the consent, for the engine and for the next question alike.
-fn consent_was_given(app: &mut App, typed: Option<&str>, own: bool) {
+fn consent_was_given(app: &mut Acting, typed: Option<&str>, own: bool) {
     if !own && let Some(name) = typed {
         app.record_consent(engine::target::clean(name));
     }
@@ -1138,7 +1138,7 @@ fn subject_of(profile: &Profile) -> String {
 /// Enter on followers or following: the stored list when it still answers,
 /// the inline question when it would cost a walk.
 async fn list_open(
-    app: &mut App,
+    app: &mut Acting,
     tui: &mut Tui,
     receipts: &mut Vec<String>,
     scratch: &Scratch,
@@ -1177,7 +1177,7 @@ async fn list_open(
 
 /// The walk a `y` pays for, and the list it opens.
 async fn walk_and_open(
-    app: &mut App,
+    app: &mut Acting,
     tui: &mut Tui,
     receipts: &mut Vec<String>,
     scratch: &Scratch,
@@ -1225,7 +1225,7 @@ async fn walk_and_open(
 /// The scan a `y` pays for: both lists, crossed, as the tray `snob scan -i`
 /// shows.
 async fn scan_and_open(
-    app: &mut App,
+    app: &mut Acting,
     tui: &mut Tui,
     receipts: &mut Vec<String>,
     scratch: &Scratch,
@@ -1281,7 +1281,7 @@ async fn scan_and_open(
 /// Enter on the followed-by number: the mutual walk on the first click, the
 /// kept list after.
 async fn followed_by_open(
-    app: &mut App,
+    app: &mut Acting,
     tui: &mut Tui,
     receipts: &mut Vec<String>,
     scratch: &Scratch,
@@ -1339,7 +1339,7 @@ async fn followed_by_open(
 /// A failure while suspended: back on the card with the reason in the note —
 /// unless the user interrupted, which ends the session with the terminal
 /// already restored.
-fn stay_or_leave(app: &App, tui: &mut Tui, error: anyhow::Error) -> Result<After> {
+fn stay_or_leave(app: &Acting, tui: &mut Tui, error: anyhow::Error) -> Result<After> {
     if app.cancel().is_canceled() {
         return Ok(After::Leave(ExitCode::Interrupted));
     }
@@ -1348,7 +1348,7 @@ fn stay_or_leave(app: &App, tui: &mut Tui, error: anyhow::Error) -> Result<After
 }
 
 /// Enter on the picture row: fetched once, then the story browser's open.
-async fn pfp_open(app: &App, profile: &Profile, media: &mut Media, scratch: &Scratch) -> String {
+async fn pfp_open(app: &Acting, profile: &Profile, media: &mut Media, scratch: &Scratch) -> String {
     if let Err(e) = ensure_pfp(app, profile, media).await {
         return could_not_fetch_the_picture(&e);
     }
@@ -1364,7 +1364,7 @@ async fn pfp_open(app: &App, profile: &Profile, media: &mut Media, scratch: &Scr
 
 /// D on the picture row: the very file `snob pfp` writes, where the user is.
 async fn pfp_keep(
-    app: &App,
+    app: &Acting,
     profile: &Profile,
     media: &mut Media,
     receipts: &mut Vec<String>,
@@ -1378,7 +1378,7 @@ async fn pfp_keep(
     tui::saved_note(crate::ui::pfp::keep(picture), receipts)
 }
 
-async fn ensure_pfp(app: &App, profile: &Profile, media: &mut Media) -> Result<()> {
+async fn ensure_pfp(app: &Acting, profile: &Profile, media: &mut Media) -> Result<()> {
     if media.pfp.is_none() {
         if profile.pfp_anonymous {
             return Err(profile::no_picture(&profile.username));
@@ -1405,7 +1405,7 @@ async fn ensure_pfp(app: &App, profile: &Profile, media: &mut Media) -> Result<(
 async fn story_open(
     busy: Busy,
     tui: &mut Tui,
-    app: &App,
+    app: &Acting,
     profile: &Profile,
     media: &mut Media,
     index: usize,
@@ -1432,7 +1432,7 @@ async fn story_open(
 async fn story_keep(
     busy: Busy,
     tui: &mut Tui,
-    app: &App,
+    app: &Acting,
     profile: &Profile,
     media: &mut Media,
     index: usize,
@@ -1461,7 +1461,7 @@ async fn story_keep(
 async fn story_fetched(
     busy: Busy,
     tui: &mut Tui,
-    app: &App,
+    app: &Acting,
     profile: &Profile,
     media: &mut Media,
     index: usize,
@@ -1694,7 +1694,7 @@ fn peek_hint(focus: Option<CardRow>, several: bool, cut: bool) -> String {
 /// directories on one path is the second deleting the first's files.
 pub(crate) async fn peek(
     tui: &mut Tui,
-    app: &App,
+    app: &Acting,
     profile: &Profile,
     scratch: &Scratch,
     receipts: &mut Vec<String>,

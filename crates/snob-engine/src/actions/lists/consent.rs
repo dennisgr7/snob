@@ -95,7 +95,7 @@ pub fn question(asked: Option<ListAsk>, whose: Option<&str>, same_day: bool) -> 
 /// stored list with its date (`cooldown::serve`) and asks nothing, even
 /// where this says a yes is needed. So a front that asks ahead of a call,
 /// or refuses one for want of a yes, first looks for a cooldown: the use
-/// case opened under `WhenHeld::Serve` (`App::held`), or from files
+/// case opened under `WhenHeld::Serve` (`Acting::held`), or from files
 /// `session::app::held_in` over `standing`, with
 /// `cooldown::refused_if_held` saying whether it serves or refuses.
 pub fn needed(viewer: &Viewer, query: &ListQuery) -> Option<String> {
@@ -103,7 +103,7 @@ pub fn needed(viewer: &Viewer, query: &ListQuery) -> Option<String> {
 }
 
 /// [`needed`] within a run that has already been told yes about the
-/// account `consented` (`App::has_consent`): a crossing asks once for its
+/// account `consented` (`Acting::has_consent`): a crossing asks once for its
 /// two lists. A cooldown is the caller's to check, as for [`needed`].
 pub fn needed_given(viewer: &Viewer, consented: Option<&str>, query: &ListQuery) -> Option<String> {
     // `--offline` reads what this machine already holds: nothing to agree to.
@@ -142,7 +142,7 @@ pub(super) fn asked(
 mod tests {
     use super::*;
     use crate::foundations::exit::{self, ExitCode};
-    use crate::session::app::App;
+    use crate::session::app::Acting;
     use snob_core::Pk;
     use snob_core::model::ListKind;
 
@@ -155,7 +155,7 @@ mod tests {
 
     /// An app as `viewer`, with nobody to ask and a client that reaches
     /// `server`, where nothing is mounted: a request would fail the row.
-    fn app(server: &wiremock::MockServer) -> App {
+    fn app(server: &wiremock::MockServer) -> Acting {
         let session = snob_core::session::Session::from_sessionid(
             "42%3Aabc%3A1",
             "Mozilla/5.0",
@@ -165,7 +165,7 @@ mod tests {
         let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
             .unwrap()
             .with_base_url(url::Url::parse(&server.uri()).unwrap());
-        App::for_test(
+        Acting::for_test(
             client,
             crate::store::db::Store::in_memory().unwrap(),
             viewer(),

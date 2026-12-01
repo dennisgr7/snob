@@ -23,7 +23,7 @@ use snob_core::model::{ListKind, StopReason, User};
 use snob_core::{Epoch, Pk};
 
 use crate::foundations::exit::ExitCode;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 pub use crate::foundations::facts::Provenance;
 pub use snob_ig::pager::Limited;
@@ -272,7 +272,7 @@ impl ListOutcome {
 
 /// When the cooldown `outcome` was served in lifts, read from `app`'s
 /// budget: only a list served in one has such a moment.
-pub fn served_in(app: &App, outcome: &ListOutcome) -> Option<Epoch> {
+pub fn served_in(app: &Acting, outcome: &ListOutcome) -> Option<Epoch> {
     match outcome.provenance {
         Provenance::Cooldown => app
             .held()
@@ -285,7 +285,7 @@ pub fn served_in(app: &App, outcome: &ListOutcome) -> Option<Epoch> {
 
 /// Tells the front where the list of `kind` came from
 /// ([`crate::foundations::host::Progress::served`]), once `outcome` is final.
-pub fn tell_served(app: &App, kind: ListKind, outcome: &ListOutcome) {
+pub fn tell_served(app: &Acting, kind: ListKind, outcome: &ListOutcome) {
     app.progress().served(&crate::foundations::host::Served {
         list: kind,
         from: outcome.provenance.as_str(),
@@ -308,7 +308,7 @@ pub fn tell_served(app: &App, kind: ListKind, outcome: &ListOutcome) {
 /// one bar. A read that draws no walk, such as a stored list an agent
 /// reads, tells `served` alone: [`list`], then [`tell_served`].
 pub async fn list_and_tell(
-    app: &mut App,
+    app: &mut Acting,
     query: &ListQuery,
     kind: ListKind,
     check: impl FnOnce(&ListOutcome) -> Result<()>,
@@ -385,10 +385,15 @@ impl snob_core::doc::schema::Described for Read {
 /// ([`list_and_tell`]), then narrowed by `filter`. A crossing whose first
 /// list was not read whole fails as [`cross::Incomplete`], which a front
 /// words.
-pub async fn read(app: &mut App, ask: ListAsk, query: &ListQuery, filter: &Filter) -> Result<Read> {
+pub async fn read(
+    app: &mut Acting,
+    ask: ListAsk,
+    query: &ListQuery,
+    filter: &Filter,
+) -> Result<Read> {
     let subject = target::label(app, query.target.as_deref());
     app.progress().begin(&subject);
-    let walk = async |app: &mut App, query: &ListQuery, kind: ListKind| {
+    let walk = async |app: &mut Acting, query: &ListQuery, kind: ListKind| {
         list_and_tell(app, query, kind, |_| Ok(())).await
     };
     let read = match ask.crossing() {
@@ -442,7 +447,7 @@ pub async fn read(app: &mut App, ask: ListAsk, query: &ListQuery, filter: &Filte
 
 /// Gets one list, deciding along the way whether anything needs fetching.
 pub async fn list(
-    app: &mut App,
+    app: &mut Acting,
     args: &ListQuery,
     kind: ListKind,
 ) -> Result<(Vec<User>, ListOutcome)> {
@@ -454,7 +459,7 @@ pub async fn list(
 }
 
 async fn decide(
-    app: &mut App,
+    app: &mut Acting,
     args: &ListQuery,
     kind: ListKind,
 ) -> Result<(Vec<User>, ListOutcome)> {
@@ -530,7 +535,7 @@ async fn decide(
 /// set from the same writes made after the page that read it**
 /// (`own_writes::stand`), unsaid: no row comes or goes.
 pub(super) fn serve_stored(
-    app: &App,
+    app: &Acting,
     snapshot: &snapshots::Snapshot,
     provenance: Provenance,
 ) -> Result<(Vec<User>, ListOutcome)> {
@@ -578,10 +583,10 @@ pub(crate) fn stored_members(
 /// on a run the user never authorized.
 ///
 /// **The third argument is for tests only**; `decide` passes
-/// `App::can_ask`.
+/// `Acting::can_ask`.
 #[doc(hidden)]
 pub async fn ask_consent_with(
-    app: &mut App,
+    app: &mut Acting,
     args: &ListQuery,
     someone_is_there: bool,
 ) -> Result<()> {
@@ -619,14 +624,14 @@ pub async fn ask_consent_with(
 /// Pays a rest the account's sitting owes before the next page of `of`, and
 /// says so ([`crate::foundations::host::info`]): a page read with no bar of its own would
 /// otherwise stand still for minutes. `true` when the wait was stopped.
-pub(crate) async fn rest_before_a_page(app: &App, of: &str) -> Result<bool> {
+pub(crate) async fn rest_before_a_page(app: &Acting, of: &str) -> Result<bool> {
     rest_before_a_page_telling(app, of, |_| {}).await
 }
 
 /// [`rest_before_a_page`], telling `tell` how long the rest is before it
 /// begins, as a view that shows the wait must know.
 pub(crate) async fn rest_before_a_page_telling(
-    app: &App,
+    app: &Acting,
     of: &str,
     tell: impl FnOnce(std::time::Duration),
 ) -> Result<bool> {
@@ -944,9 +949,9 @@ mod tests {
         pub(super) fn open(
             &self,
             progress: std::sync::Arc<dyn crate::foundations::host::Progress>,
-        ) -> App {
+        ) -> Acting {
             use crate::foundations::host::Front;
-            App::open(&self.sessions, &self.account, move || Front {
+            Acting::open(&self.sessions, &self.account, move || Front {
                 progress,
                 ..Front::quiet()
             })

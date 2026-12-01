@@ -9,11 +9,11 @@ use snob_core::model::{ListKind, User};
 
 use crate::actions::lists::{ListOutcome, ListQuery, Provenance, target};
 use crate::foundations::sentences::{self, Blocked};
-use crate::session::app::{App, Held};
+use crate::session::app::{Acting, Held};
 
 /// Serves what is stored, or explains why nothing can be.
 pub fn serve(
-    app: &App,
+    app: &Acting,
     args: &ListQuery,
     kind: ListKind,
     held: &Held,

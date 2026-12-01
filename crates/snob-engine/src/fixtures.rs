@@ -1,6 +1,6 @@
 //! Hidden test and harness fixtures for integration tests outside `snob-engine`.
 //!
-//! All helpers operate on `&App`, `&AccountPaths`, `&AppPaths`, or a custom
+//! All helpers operate on `&Acting`, `&AccountPaths`, `&AppPaths`, or a custom
 //! database `&Path` using pure domain types, keeping `Store` and
 //! `rusqlite::Connection` private inside `snob-engine`.
 
@@ -12,7 +12,7 @@ use snob_core::budget::Sitting;
 use snob_core::model::{ListKind, StopReason, User};
 use snob_core::{Epoch, EpochMs, Pk};
 
-use crate::session::app::App;
+use crate::session::app::Acting;
 use crate::store::automations as automation_files;
 use crate::store::db::{
     Store, accounts, automation_marks, deliveries, mcp_acts, own_writes, rate_budget, shared,
@@ -57,7 +57,7 @@ fn seed_snapshot_in(store: &mut Store, seed: &SnapshotSeed<'_>) -> Result<i64> {
 }
 
 /// Ensures a placeholder user row exists in `app`'s database.
-pub fn ensure_user(app: &App, pk: Pk) -> Result<()> {
+pub fn ensure_user(app: &Acting, pk: Pk) -> Result<()> {
     users::ensure(app.db().conn(), pk)?;
     Ok(())
 }
@@ -70,7 +70,7 @@ pub fn ensure_user_at(db_path: &Path, pk: Pk) -> Result<()> {
 }
 
 /// Inserts or updates a user in `app`'s database, returning the previous username on rename.
-pub fn upsert_user(app: &App, user: &User) -> Result<Option<String>> {
+pub fn upsert_user(app: &Acting, user: &User) -> Result<Option<String>> {
     Ok(users::upsert(app.db().conn(), user)?)
 }
 
@@ -81,7 +81,7 @@ pub fn upsert_user_at(db_path: &Path, user: &User) -> Result<Option<String>> {
 }
 
 /// Inserts or updates an account row in `app`'s database.
-pub fn upsert_account(app: &App, pk: Pk, is_self: bool) -> Result<()> {
+pub fn upsert_account(app: &Acting, pk: Pk, is_self: bool) -> Result<()> {
     accounts::upsert(app.db().conn(), pk, is_self)?;
     Ok(())
 }
@@ -94,7 +94,7 @@ pub fn upsert_account_at(db_path: &Path, pk: Pk, is_self: bool) -> Result<()> {
 }
 
 /// Seeds a snapshot with one page of members in `app`'s database.
-pub fn seed_snapshot(app: &mut App, seed: &SnapshotSeed<'_>) -> Result<i64> {
+pub fn seed_snapshot(app: &mut Acting, seed: &SnapshotSeed<'_>) -> Result<i64> {
     seed_snapshot_in(app.db_mut(), seed)
 }
 
@@ -106,7 +106,7 @@ pub fn seed_snapshot_at(db_path: &Path, seed: &SnapshotSeed<'_>) -> Result<i64> 
 
 /// Returns the newest complete capture of `account`'s `kind` in `app`'s database.
 pub fn latest_complete_snapshot(
-    app: &App,
+    app: &Acting,
     account: Pk,
     kind: ListKind,
 ) -> Result<Option<Snapshot>> {
@@ -160,7 +160,7 @@ pub fn set_snapshot_pages_read_at(db_path: &Path, read_at: Epoch) -> Result<()> 
 }
 
 /// Records an own follow/unfollow write in `app`'s database.
-pub fn record_own_write(app: &App, target: Pk, verb: OwnWriteVerb, at: Epoch) -> Result<()> {
+pub fn record_own_write(app: &Acting, target: Pk, verb: OwnWriteVerb, at: Epoch) -> Result<()> {
     own_writes::record(app.db().conn(), target, verb, at)?;
     Ok(())
 }
@@ -231,7 +231,7 @@ pub fn rate_budget_rows_at(db_path: &Path) -> Result<Vec<(String, i64)>> {
 }
 
 /// Reads a monitor list mark from `app`'s database.
-pub fn watch_mark(app: &App, account_pk: Pk, kind: ListKind) -> Result<Option<WatchMark>> {
+pub fn watch_mark(app: &Acting, account_pk: Pk, kind: ListKind) -> Result<Option<WatchMark>> {
     Ok(watch::mark(app.db().conn(), account_pk, kind)?)
 }
 
@@ -242,7 +242,7 @@ pub fn watch_mark_at(db_path: &Path, account_pk: Pk, kind: ListKind) -> Result<O
 }
 
 /// Reads all monitor list marks from `app`'s database.
-pub fn all_watch_marks(app: &App) -> Result<Vec<WatchAccountMark>> {
+pub fn all_watch_marks(app: &Acting) -> Result<Vec<WatchAccountMark>> {
     Ok(watch::all_marks(app.db().conn())?)
 }
 
@@ -259,7 +259,7 @@ pub fn watch_last_runs_at(db_path: &Path) -> Result<Vec<WatchRun>> {
 }
 
 /// Reads the monitor rename cursor for `account_pk` from `app`'s database.
-pub fn watch_rename_cursor(app: &App, account_pk: Pk) -> Result<i64> {
+pub fn watch_rename_cursor(app: &Acting, account_pk: Pk) -> Result<i64> {
     Ok(watch::rename_cursor(app.db().conn(), account_pk)?)
 }
 
@@ -330,7 +330,7 @@ pub fn commit_watch_posts_report_at(
 
 /// Sets an automation node's "changes" mark in `app`'s database.
 pub fn set_automation_mark(
-    app: &App,
+    app: &Acting,
     automation: &str,
     node: u32,
     taken_at: Epoch,
@@ -348,7 +348,7 @@ pub fn save_automation_file(paths: &AppPaths, automation: &Automation) -> Result
 
 /// Enqueues a webhook delivery in `app`'s database.
 pub fn enqueue_delivery(
-    app: &App,
+    app: &Acting,
     run_id: &str,
     account_pk: Pk,
     body: &str,
@@ -367,7 +367,7 @@ pub fn enqueue_delivery(
 
 /// Returns webhook deliveries due at `now` for `destination` from `app`'s database.
 pub fn due_deliveries(
-    app: &App,
+    app: &Acting,
     now: Epoch,
     limit: usize,
     destination: &str,
@@ -377,7 +377,7 @@ pub fn due_deliveries(
 
 /// Records a failed webhook delivery attempt in `app`'s database.
 pub fn delivery_failed(
-    app: &App,
+    app: &Acting,
     id: i64,
     status: Option<u16>,
     error: &str,
@@ -395,18 +395,18 @@ pub fn delivery_failed(
 }
 
 /// Marks a webhook delivery as delivered in `app`'s database.
-pub fn delivery_delivered(app: &App, id: i64, status: u16, at: Epoch) -> Result<()> {
+pub fn delivery_delivered(app: &Acting, id: i64, status: u16, at: Epoch) -> Result<()> {
     deliveries::delivered(app.db().conn(), id, status, at)?;
     Ok(())
 }
 
 /// Returns the state string of webhook delivery `id` from `app`'s database.
-pub fn delivery_state(app: &App, id: i64) -> Result<Option<String>> {
+pub fn delivery_state(app: &Acting, id: i64) -> Result<Option<String>> {
     Ok(deliveries::state(app.db().conn(), id)?)
 }
 
 /// Returns the count of pending webhook deliveries in `app`'s database.
-pub fn pending_deliveries(app: &App) -> Result<usize> {
+pub fn pending_deliveries(app: &Acting) -> Result<usize> {
     Ok(deliveries::pending(app.db().conn())?)
 }
 
@@ -546,7 +546,7 @@ pub fn snapshot_members_at(db_path: &Path, snapshot_id: i64) -> Result<Vec<User>
 
 /// Returns the newest limited capture of `account_pk`'s `kind` in `app`'s database.
 pub fn newest_limited_snapshot(
-    app: &App,
+    app: &Acting,
     account_pk: Pk,
     kind: ListKind,
 ) -> Result<Option<LimitedCapture>> {
@@ -558,6 +558,6 @@ pub fn newest_limited_snapshot(
 }
 
 /// Returns whether `account_pk`'s `kind` has a resumable partial capture in `app`'s database.
-pub fn is_resumable_snapshot(app: &App, account_pk: Pk, kind: ListKind) -> Result<bool> {
+pub fn is_resumable_snapshot(app: &Acting, account_pk: Pk, kind: ListKind) -> Result<bool> {
     Ok(snapshots::is_resumable(app.db().conn(), account_pk, kind)?)
 }

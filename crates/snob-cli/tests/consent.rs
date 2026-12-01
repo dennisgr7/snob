@@ -234,8 +234,8 @@ async fn a_cached_answer_about_somebody_else_needs_no_terminal() {
 
 /// A yes about one account does not cover the next one.
 ///
-/// `run_accounts` walks every account one viewer reads through one `App`, deliberately
-/// — they share a session and a request budget — so the consent the `App`
+/// `run_accounts` walks every account one viewer reads through one `Acting`, deliberately
+/// — they share a session and a request budget — so the consent the `Acting`
 /// records is keyed by account, as its `resolved` memo is keyed by question.
 ///
 /// An attended `snob watch once` over a hand-edited file naming two

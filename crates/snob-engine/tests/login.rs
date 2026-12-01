@@ -536,7 +536,7 @@ async fn a_look_again_from_the_tab_keeps_a_new_picture_and_asks_instagram_nothin
         } else {
             client
         };
-        app::App::for_test_in_memory(
+        app::Acting::for_test_in_memory(
             client,
             app::Viewer {
                 pk: Pk::new(world::ME),
@@ -603,7 +603,7 @@ async fn the_picture_is_fetched_once_and_goes_with_the_session() {
             .unwrap(),
         )
         .unwrap();
-        app::App::for_test_in_memory(
+        app::Acting::for_test_in_memory(
             client,
             app::Viewer {
                 pk: Pk::new(world::ME),

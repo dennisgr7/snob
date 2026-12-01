@@ -15,7 +15,7 @@ use crate::actions::lists::{self, ListOutcome, ListQuery, Provenance, cross, peo
 use crate::foundations::exit::ExitError;
 use crate::foundations::facts::Held;
 use crate::foundations::sentences::{self, Blocked};
-use crate::session::app::{App, Viewer};
+use crate::session::app::{Acting, Viewer};
 
 /// A scan: the two lists, and what every format says of them.
 #[derive(Debug)]
@@ -140,13 +140,13 @@ pub fn named(typed: Option<&str>, viewer: &Viewer) -> String {
 /// says, each told to the front as it is decided, or with `query.cache` the
 /// stored scan ([`kept`]); then counted under `filter`. A list read short
 /// fails as [`cross::Incomplete`], which a front words.
-pub async fn read(app: &mut App, query: &ListQuery, filter: &Filter) -> Result<Scan> {
+pub async fn read(app: &mut Acting, query: &ListQuery, filter: &Filter) -> Result<Scan> {
     read_through(app, query, filter, None).await
 }
 
 /// [`read`], the stored scan read through the engine's `crossings`.
 pub async fn read_through(
-    app: &mut App,
+    app: &mut Acting,
     query: &ListQuery,
     filter: &Filter,
     crossings: Option<&cross::Crossings>,
@@ -210,7 +210,7 @@ pub async fn read_through(
 /// served for it, **which their outcomes say before the front is told**,
 /// and a refusal says when it lifts.
 fn kept(
-    app: &mut App,
+    app: &mut Acting,
     typed: Option<&str>,
     crossings: Option<&cross::Crossings>,
 ) -> Result<Arc<cross::Scanned>> {

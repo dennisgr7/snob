@@ -14,7 +14,7 @@ use snob_ig::shortcode::MediaPk;
 
 use super::{MOST_PAGES, Post};
 use crate::actions::lists::{rest_before_a_page, rest_before_a_page_telling};
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// A profile's grid as far as it was read.
 #[derive(Debug, Clone)]
@@ -119,7 +119,7 @@ impl After {
 /// **`after` keeps a navigation to the tab once sent**, whether or not its
 /// page came, so reading on from it again does not send another.
 pub async fn page_after(
-    app: &App,
+    app: &Acting,
     after: &mut After,
     resting: impl FnOnce(Duration),
 ) -> Result<(Grid, Option<After>)> {
@@ -162,7 +162,7 @@ pub enum Fetched {
 /// The profile `typed` names and the first `pages` pages of its grid, more if
 /// `at_least` posts take more, up to [`MOST_PAGES`].
 pub async fn fetch_grid(
-    app: &App,
+    app: &Acting,
     typed: &str,
     viewer: snob_core::Pk,
     known: Option<snob_core::Pk>,
@@ -219,7 +219,7 @@ enum Opened {
 }
 
 async fn opened(
-    app: &App,
+    app: &Acting,
     typed: &str,
     viewer: snob_core::Pk,
     known: Option<snob_core::Pk>,
@@ -243,7 +243,7 @@ fn not_shown(username: String) -> (Fetched, GridRead) {
 /// asked for once the pages read hold one of `until` ([`reached`]), so a reader
 /// that comes back each day pays for the new posts and not for the grid.
 pub async fn read_grid(
-    app: &App,
+    app: &Acting,
     typed: &str,
     viewer: snob_core::Pk,
     known: Option<snob_core::Pk>,
@@ -273,7 +273,7 @@ pub async fn read_grid(
 /// than `pages` were read and none of `until` has come ([`reached`]); at most
 /// [`MOST_PAGES`].
 pub async fn read_pages(
-    app: &App,
+    app: &Acting,
     username: &str,
     pages: u32,
     at_least: usize,
@@ -295,7 +295,7 @@ pub async fn read_pages(
 /// posts over more than a page in the capture of 2026-11-14.
 #[expect(clippy::too_many_arguments, reason = "read_grid's, and the tab")]
 pub async fn read_tab(
-    app: &App,
+    app: &Acting,
     typed: &str,
     viewer: snob_core::Pk,
     known: Option<snob_core::Pk>,
@@ -323,7 +323,7 @@ pub async fn read_tab(
 /// shown, with no resolve of its own. Kept in the account's cache for a view
 /// to show at once next time (`cache::Keeper::grid`).
 pub async fn first_page(
-    app: &App,
+    app: &Acting,
     username: &str,
     pk: snob_core::Pk,
     tab: Option<ProfileTab>,
@@ -346,7 +346,7 @@ pub async fn first_page(
 /// than `at_least` posts are held, or while fewer than `pages` were read and
 /// none of `until` has come ([`reached`]); at most [`MOST_PAGES`].
 async fn read_on(
-    app: &App,
+    app: &Acting,
     grid: &mut Grid,
     pages: u32,
     at_least: usize,
@@ -413,7 +413,7 @@ impl Grid {
 
 /// The grid's next page, a step after the page before as the pages of an
 /// action are. `false` when the grid had ended, or Ctrl+C stopped the wait.
-pub async fn more(app: &App, grid: &mut Grid) -> Result<bool> {
+pub async fn more(app: &Acting, grid: &mut Grid) -> Result<bool> {
     let client = app.client();
     let Some(after) = grid.next.clone() else {
         return Ok(false);

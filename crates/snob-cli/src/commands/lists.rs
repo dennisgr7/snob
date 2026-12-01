@@ -12,7 +12,7 @@ use snob_engine::api::{self, Call, Document as _};
 use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 use crate::cli::ListArgs;
 use crate::commands::{common, dry_run};
@@ -137,7 +137,7 @@ async fn view(
 
 /// Reads what `query` asks for as `app`, and narrows it.
 async fn read(
-    app: &mut App,
+    app: &mut Acting,
     query: &engine::ListQuery,
     ask: ListAsk,
     filter: &Filter,
@@ -167,7 +167,7 @@ fn walked(shown: &Shown) -> Vec<(ListKind, usize)> {
     reason = "what one view needs of its command, each named"
 )]
 async fn browse(
-    app: Box<App>,
+    app: Box<Acting>,
     shown: Shown,
     args: &ListArgs,
     ask: ListAsk,
@@ -178,7 +178,7 @@ async fn browse(
 ) -> Result<ExitCode> {
     common::switching(
         (app, shown),
-        async |(app, shown): &mut (Box<App>, Shown), note: String| {
+        async |(app, shown): &mut (Box<Acting>, Shown), note: String| {
             let what = format!("{} of {}", ask.as_str(), shown.read.subject);
             let shelf =
                 ui::people::Shelf::flat(what.clone(), &shown.read.accounts, app.viewer().clone());
@@ -202,7 +202,7 @@ async fn browse(
                 },
             )
         },
-        async |(app, shown): &(Box<App>, Shown), to: Viewer| {
+        async |(app, shown): &(Box<Acting>, Shown), to: Viewer| {
             common::rewalk(
                 store,
                 paths,
@@ -210,13 +210,13 @@ async fn browse(
                 shown.read.name.as_deref(),
                 &to,
                 common::shows_progress(&args.walk),
-                async |app: &mut App, name: String| {
+                async |app: &mut Acting, name: String| {
                     read(app, &again_as(args, name), ask, filter, args.limit).await
                 },
             )
             .await
         },
-        |(app, shown): &(Box<App>, Shown), several: bool| {
+        |(app, shown): &(Box<Acting>, Shown), several: bool| {
             summary(shown, several.then(|| app.viewer()));
         },
     )
@@ -303,7 +303,7 @@ mod tests {
 
     /// An app acting as `pk`, `name`, with a database of its own, asking the
     /// fake Instagram at `server`.
-    fn app_as(server: &MockServer, pk: u64, name: &str) -> Box<App> {
+    fn app_as(server: &MockServer, pk: u64, name: &str) -> Box<Acting> {
         let session = snob_core::session::Session::from_sessionid(
             &format!("{pk}%3AAbCdEfGh%3A20"),
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
@@ -318,7 +318,7 @@ mod tests {
         .unwrap()
         .with_base_url(url::Url::parse(&server.uri()).unwrap());
         Box::new(
-            App::for_test_in_memory(
+            Acting::for_test_in_memory(
                 client,
                 Viewer {
                     pk: Pk::new(pk),
@@ -400,7 +400,7 @@ mod tests {
         let mut as_work = Some(app_as(&server, 43, "work"));
         let code = common::switching(
             (me, shown),
-            async |(app, shown): &mut (Box<App>, Shown), _note: String| {
+            async |(app, shown): &mut (Box<Acting>, Shown), _note: String| {
                 drawn.push((
                     app.viewer().label(),
                     shown.read.subject.clone(),
@@ -409,7 +409,7 @@ mod tests {
                 ));
                 Ok(script.next().expect("drawn once too often"))
             },
-            async |(_, shown): &(Box<App>, Shown), to: Viewer| {
+            async |(_, shown): &(Box<Acting>, Shown), to: Viewer| {
                 assert_eq!(to, work);
                 let mut app = as_work.take().expect("switched once too often");
                 let name = shown.read.name.clone().unwrap();
@@ -417,7 +417,7 @@ mod tests {
                 let shown = read(&mut app, &again, ListAsk::Followers, &filter, None).await?;
                 Ok(Switched::To((app, shown)))
             },
-            |_: &(Box<App>, Shown), _| {},
+            |_: &(Box<Acting>, Shown), _| {},
         )
         .await
         .unwrap();

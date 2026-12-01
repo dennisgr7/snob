@@ -5,7 +5,7 @@
 //! **The cache adds no request, and takes none away but one**: a post's
 //! thumbnail already kept, which never changes, is not downloaded again
 //! ([`Keeper::fetch_thumb`]). It is filled where an answer already arrives: a
-//! profile read ([`crate::session::app::App::profile_named`], and its highlights'
+//! profile read ([`crate::session::app::Acting::profile_named`], and its highlights'
 //! tray in [`crate::actions::profile::read`]), the first page of a grid or a tab
 //! ([`crate::actions::posts::first_page`]), a counter poll (`actions::lists::freshness`), a
 //! picture a view downloads from the CDN for itself
@@ -37,7 +37,7 @@ use crate::actions::lists::target::clean;
 use crate::actions::media::{MAX_LARGE_PICTURE, MAX_SMALL_PICTURE, picture_type};
 use crate::actions::posts::{Grid, Post, PostKind};
 use crate::actions::profile::Visibility;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// What `viewer` was last shown of account `pk`, at once: none when nothing is
 /// kept. For the viewer's own account, what its card says fills what the
@@ -306,7 +306,7 @@ impl Keeper {
 
     /// The small picture of `pk` at `address`, downloaded for a view that
     /// shows it ([`Self::picture`]): the file kept, when there is one.
-    pub async fn fetch_picture(&self, app: &App, pk: Pk, address: &str) -> Option<PathBuf> {
+    pub async fn fetch_picture(&self, app: &Acting, pk: Pk, address: &str) -> Option<PathBuf> {
         let bytes = downloaded(app.client(), address, MAX_SMALL_PICTURE).await?;
         self.picture(pk, &bytes);
         cache::picture(&self.account, pk)
@@ -317,7 +317,7 @@ impl Keeper {
     /// the one at `address`; none for the default avatar.
     pub async fn small_picture(
         &self,
-        app: &App,
+        app: &Acting,
         pk: Pk,
         address: Option<&str>,
         anonymous: bool,
@@ -342,7 +342,7 @@ impl Keeper {
     /// is one.
     pub async fn fetch_drawing(
         &self,
-        app: &App,
+        app: &Acting,
         drawing: Drawing,
         key: &str,
         address: &str,
@@ -358,7 +358,7 @@ impl Keeper {
     /// The thumbnail of the post `code` at `address`: **the one kept, with
     /// nothing downloaded, when there is one**, since a post's picture never
     /// changes; else downloaded and kept as [`Self::fetch_drawing`] does.
-    pub async fn fetch_thumb(&self, app: &App, code: &str, address: &str) -> Option<PathBuf> {
+    pub async fn fetch_thumb(&self, app: &Acting, code: &str, address: &str) -> Option<PathBuf> {
         if let Some(kept) = cache::drawing(&self.account, Drawing::Thumb, code) {
             return Some(kept);
         }
@@ -461,7 +461,7 @@ pub async fn fetch_avatars_batch(
         return;
     }
     let account = paths.account(viewer);
-    let Ok(Some(app)) = crate::session::app::App::open(
+    let Ok(Some(app)) = crate::session::app::Acting::open(
         &secrets.session_of(&account),
         &account,
         crate::foundations::host::Front::quiet,

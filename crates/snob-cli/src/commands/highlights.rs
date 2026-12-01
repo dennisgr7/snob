@@ -24,7 +24,7 @@ use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
-use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::app::{Acting, Viewer};
 
 use crate::cli::{DownloadSelection, Format, HighlightsArgs, StoryFormat};
 use crate::commands::common::{self, Switched};
@@ -162,14 +162,14 @@ pub async fn run(
 /// view switches to, fetched again as that one: a private account keeps its
 /// highlights from those who do not follow it.
 async fn browse(
-    app: Box<App>,
+    app: Box<Acting>,
     tray: Tray,
     start: Option<usize>,
     store: &SecretStore,
     paths: &AccountPaths,
 ) -> Result<ExitCode> {
     struct Session {
-        app: Box<App>,
+        app: Box<Acting>,
         tray: Tray,
         start: Option<usize>,
     }
@@ -182,21 +182,22 @@ async fn browse(
         async |s: &Session, to: Viewer| {
             let name = s.tray.username.clone();
             let from = s.app.viewer();
-            let switched = common::switch(store, paths, from, &to, false, async |app: &mut App| {
-                let known = target::known_pk(app, &name)?;
-                match highlights::tray(app, &name, app.viewer().pk, known).await? {
-                    Fetched::Tray(tray) if !tray.entries.is_empty() => Ok(tray),
-                    Fetched::Tray(tray) => {
-                        Err(anyhow!("@{} has no highlights", printable(&tray.username)))
+            let switched =
+                common::switch(store, paths, from, &to, false, async |app: &mut Acting| {
+                    let known = target::known_pk(app, &name)?;
+                    match highlights::tray(app, &name, app.viewer().pk, known).await? {
+                        Fetched::Tray(tray) if !tray.entries.is_empty() => Ok(tray),
+                        Fetched::Tray(tray) => {
+                            Err(anyhow!("@{} has no highlights", printable(&tray.username)))
+                        }
+                        Fetched::Hidden { username } => Err(anyhow!(
+                            "@{} is private and {} does not follow it",
+                            printable(&username),
+                            to.label()
+                        )),
                     }
-                    Fetched::Hidden { username } => Err(anyhow!(
-                        "@{} is private and {} does not follow it",
-                        printable(&username),
-                        to.label()
-                    )),
-                }
-            })
-            .await?;
+                })
+                .await?;
             Ok(match switched {
                 Switched::To((app, tray)) => Switched::To(Session {
                     app,
@@ -276,7 +277,7 @@ fn nothing_inside(
 
 /// The commands that act on the tray listing: download whole entries by
 /// their numbers, or print it.
-async fn at_the_tray(app: &App, tray: &Tray, args: &HighlightsArgs) -> Result<ExitCode> {
+async fn at_the_tray(app: &Acting, tray: &Tray, args: &HighlightsArgs) -> Result<ExitCode> {
     if let Some(selection) = args.action.selection() {
         return download_entries(app, tray, selection, args.action.output.as_deref()).await;
     }
@@ -287,7 +288,7 @@ async fn at_the_tray(app: &App, tray: &Tray, args: &HighlightsArgs) -> Result<Ex
 /// The commands that act inside one entry, named by its tray number, which
 /// `run` has checked against the tray.
 async fn inside_one(
-    app: &App,
+    app: &Acting,
     tray: &Tray,
     number: usize,
     args: &HighlightsArgs,
@@ -339,7 +340,7 @@ fn whole_highlights_to_stdout() -> anyhow::Error {
 /// Downloads whole highlights by their numbers in the tray
 /// (`highlights::save_highlights`), into one directory.
 async fn download_entries(
-    app: &App,
+    app: &Acting,
     tray: &Tray,
     selection: DownloadSelection,
     destination: Option<&Path>,

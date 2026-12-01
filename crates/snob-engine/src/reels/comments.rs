@@ -31,7 +31,7 @@ use snob_ig::shortcode::{CommentPk, MediaPk};
 
 use super::feed::stops;
 use super::reel::Reel;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// How many comments held after the last one the panel shows leave the
 /// next page to be asked. No recording measured how near its end the web
@@ -116,7 +116,7 @@ impl Want {
 
     /// Sends it from the reels tab of `app`'s browser: the popover's
     /// count then the first page, a next page, or a thread.
-    pub async fn send(&self, app: &App) -> Result<Answer, IgError> {
+    pub async fn send(&self, app: &Acting) -> Result<Answer, IgError> {
         let client = app.client();
         match &self.read {
             Read::Open => {
@@ -291,7 +291,7 @@ impl Comments {
     }
 
     /// Sends `want` from `app`'s reels tab and takes in its answer.
-    pub async fn fill(&mut self, app: &App, want: Want) -> Result<(), IgError> {
+    pub async fn fill(&mut self, app: &Acting, want: Want) -> Result<(), IgError> {
         let answer = want.send(app).await;
         self.answered(&want, answer)
     }

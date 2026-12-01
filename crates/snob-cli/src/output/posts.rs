@@ -10,7 +10,7 @@ use snob_engine::actions::media::{
 use snob_engine::actions::posts::{Opened, Post, fetched_item};
 use snob_engine::foundations::exit::ExitCode;
 use snob_engine::platform::files;
-use snob_engine::session::app::App;
+use snob_engine::session::app::Acting;
 
 use crate::ui;
 
@@ -18,7 +18,7 @@ use crate::ui;
 /// or none named, and they go into a directory (`-o`, or the working one)
 /// under their own names, three at a time, past the ones that fail.
 pub(crate) async fn download(
-    app: &App,
+    app: &Acting,
     files: Vec<Named>,
     destination: Option<&Path>,
 ) -> Result<ExitCode> {
@@ -55,7 +55,7 @@ pub(crate) async fn download(
 
 /// Hands item `index` of `post` to the system viewer, from `scratch`.
 pub async fn open_item(
-    app: &App,
+    app: &Acting,
     post: &Post,
     index: usize,
     scratch: &Path,

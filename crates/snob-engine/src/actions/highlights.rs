@@ -21,7 +21,7 @@ use crate::actions::lists::target;
 use crate::actions::media::{self, Holder, Story, story_from};
 use crate::foundations::exit::{ExitCode, ExitError};
 use crate::foundations::host;
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// One highlight as the tray lists it: the cover the profile shows, not yet
 /// its items.
@@ -125,7 +125,7 @@ impl Document for Listed {
 /// refused when the tray has some and not that one, before anything more is
 /// asked for. `None` when `stop` was raised between two reads.
 pub async fn read(
-    app: &App,
+    app: &Acting,
     typed: &str,
     viewer: Pk,
     known: Option<Pk>,
@@ -164,7 +164,7 @@ pub async fn read(
 
 /// `listed` with a small picture beside each thing it lists: a highlight's
 /// cover, an item's thumbnail.
-pub async fn pictured(app: &App, listed: Listed) -> Result<Listed> {
+pub async fn pictured(app: &Acting, listed: Listed) -> Result<Listed> {
     let numbered = |addresses: Vec<Option<String>>| {
         addresses
             .into_iter()
@@ -352,7 +352,7 @@ pub fn titled(entry: &Highlight) -> String {
 /// next one is read, anything else ends the run and the highlights not tried
 /// are said, never asked for.
 pub async fn save_highlights(
-    app: &App,
+    app: &Acting,
     tray: &Tray,
     numbers: &[usize],
     destination: Option<&Path>,
@@ -421,7 +421,7 @@ pub async fn save_highlights(
 }
 
 /// The tray of the account `typed` names: its profile, then its tray.
-pub async fn tray(app: &App, typed: &str, viewer: Pk, known: Option<Pk>) -> Result<Fetched> {
+pub async fn tray(app: &Acting, typed: &str, viewer: Pk, known: Option<Pk>) -> Result<Fetched> {
     let info = app
         .client()
         .profile_named(target::clean(typed), known)
@@ -445,7 +445,7 @@ pub async fn tray(app: &App, typed: &str, viewer: Pk, known: Option<Pk>) -> Resu
 ///
 /// **A profile that says it has none is not asked**: zero is an answer it
 /// already gave, and the tray would spend a request on an empty list.
-pub(crate) async fn entries(app: &App, info: &WebProfileInfo) -> Result<Vec<Highlight>> {
+pub(crate) async fn entries(app: &Acting, info: &WebProfileInfo) -> Result<Vec<Highlight>> {
     if info.highlight_reel_count == Some(0) {
         return Ok(Vec::new());
     }
@@ -467,7 +467,7 @@ pub(crate) async fn entries(app: &App, info: &WebProfileInfo) -> Result<Vec<High
 }
 
 /// The items of `entry`, one of `tray`'s; none when it no longer exists.
-pub async fn items(app: &App, tray: &Tray, entry: &Highlight) -> Result<Vec<Story>> {
+pub async fn items(app: &Acting, tray: &Tray, entry: &Highlight) -> Result<Vec<Story>> {
     let ids: Vec<String> = tray.entries.iter().map(|e| e.id.clone()).collect();
     let Some(reel) = app
         .client()

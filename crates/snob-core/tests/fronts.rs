@@ -40,8 +40,8 @@ const NAMES: [&str; 17] = [
     ".pacer()",
     "Pacer",
     "cdp::",
-    "App::open",
-    "App::open_with",
+    "Acting::open",
+    "Acting::open_with",
     "owner::install",
     "owner::attended",
     "owner::finish",
@@ -133,7 +133,7 @@ const EVERY_FRONT_MAY_NAME: [(&str, &str); 3] = [
 const BOUNDS: &[(&str, &str, usize)] = &[
     (
         "crates/snob-cli/src/commands/common.rs",
-        "App::open_with",
+        "Acting::open_with",
         1,
     ),
     ("crates/snob-cli/src/commands/highlights.rs", "json!(", 1),
@@ -167,7 +167,7 @@ const BOUNDS: &[(&str, &str, usize)] = &[
         2,
     ),
     ("crates/snob-cli/src/ui/tui.rs", "owner::attended", 1),
-    ("crates/snob-mcp/src/front.rs", "App::open_with", 1),
+    ("crates/snob-mcp/src/front.rs", "Acting::open_with", 1),
     ("crates/snob-mcp/src/tools/accounts.rs", "json!(", 7),
     ("crates/snob-mcp/src/tools/content.rs", "json!(", 17),
     ("crates/snob-mcp/src/tools/jobs.rs", "json!(", 4),
@@ -240,7 +240,7 @@ const SENDING_MODULES: [&str; 4] = [
 ];
 
 /// What hands out the client or the browser's protocol, which only the
-/// engine and a test build may reach: `App`'s accessors and `browser::cdp`.
+/// engine and a test build may reach: `Acting`'s accessors and `browser::cdp`.
 const HANDED_OUT: [&str; 4] = ["fn client(", "fn client_shared(", "fn pacer(", "mod cdp"];
 
 #[test]
@@ -352,7 +352,7 @@ pub use snob_ig::client::page::a_client_would_use_a_page;
 pub use snob_ig::pace::*;
 pub use snob_ig::client;
 pub(crate) use snob_ig::pace::Pacer;
-impl App {
+impl Acting {
     pub fn client(&self) -> &IgClient {
         &self.client
     }
@@ -465,8 +465,8 @@ fn table(counts: &BTreeMap<(String, &'static str), usize>) -> String {
         .join("\n")
 }
 
-/// How often `line` names `name`, as a whole name: `App::open` is not
-/// `App::open_with`, and `IgClient` is not `MyIgClient`.
+/// How often `line` names `name`, as a whole name: `Acting::open` is not
+/// `Acting::open_with`, and `IgClient` is not `MyIgClient`.
 fn occurrences(line: &str, name: &str) -> usize {
     let ident = |c: char| c.is_alphanumeric() || c == '_';
     let starts = name.starts_with(ident);
@@ -483,10 +483,10 @@ fn occurrences(line: &str, name: &str) -> usize {
 #[test]
 fn a_way_to_send_past_its_bound_is_caught() {
     let planted = "\
-use snob_engine::session::app::App;
-// App::open_with in a comment is no call.
+use snob_engine::session::app::Acting;
+// Acting::open_with in a comment is no call.
 fn walk() {
-    let app = App::open_with(front, paths, config)?;
+    let app = Acting::open_with(front, paths, config)?;
     let client = app.client();
     let pace = snob_ig::pace::Pacer::new();
     snob_engine::browser::owner::install(&paths, start);
@@ -495,14 +495,14 @@ fn walk() {
 #[cfg(test)]
 mod tests {
     fn helper() {
-        let app = App::open(front)?;
+        let app = Acting::open(front)?;
     }
 }
 ";
     let held = counted("crates/snob-cli/src/commands/list.rs", planted);
-    assert_eq!(held.get("App::open_with"), Some(&1));
+    assert_eq!(held.get("Acting::open_with"), Some(&1));
     assert_eq!(
-        held.get("App::open"),
+        held.get("Acting::open"),
         None,
         "a test's open and a longer name are not it"
     );
@@ -519,7 +519,11 @@ mod tests {
         );
     }
     let bounds = [
-        ("crates/snob-cli/src/commands/list.rs", "App::open_with", 1),
+        (
+            "crates/snob-cli/src/commands/list.rs",
+            "Acting::open_with",
+            1,
+        ),
         ("crates/snob-cli/src/commands/list.rs", ".client()", 0),
     ];
     let over = over_bounds(&counts, &bounds);
@@ -528,7 +532,7 @@ mod tests {
             .any(|line| line.contains("`.client()` 1, bound 0"))
     );
     assert!(
-        !over.iter().any(|line| line.contains("App::open_with")),
+        !over.iter().any(|line| line.contains("Acting::open_with")),
         "{over:?}"
     );
     assert!(
@@ -584,9 +588,9 @@ impl<T> Thing<T>
 where
     T: Clone,
 {
-    fn f() { App::open(x); }
+    fn f() { Acting::open(x); }
 }
-fn g() { App::open(y); }
+fn g() { Acting::open(y); }
 ";
     let lines = production_lines(spread);
     assert_eq!(lines.len(), 1, "{lines:?}");

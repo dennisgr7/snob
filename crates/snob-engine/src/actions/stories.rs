@@ -13,10 +13,10 @@ use snob_core::doc::media as doc;
 
 use crate::actions::lists::target;
 use crate::actions::media::{Holder, Stories, Story, story_from};
-use crate::session::app::App;
+use crate::session::app::Acting;
 
 /// The stories of the account `typed` names: its profile, then its reel.
-pub async fn named(app: &App, typed: &str, known: Option<Pk>) -> Result<Stories> {
+pub async fn named(app: &Acting, typed: &str, known: Option<Pk>) -> Result<Stories> {
     let profile = app
         .client()
         .profile_named(target::clean(typed), known)
@@ -29,7 +29,7 @@ pub async fn named(app: &App, typed: &str, known: Option<Pk>) -> Result<Stories>
 
 /// The stories `pk` has up, an account already resolved; none when its reel
 /// answers nothing.
-pub(crate) async fn of(app: &App, pk: Pk, username: &str) -> Result<Vec<Story>> {
+pub(crate) async fn of(app: &Acting, pk: Pk, username: &str) -> Result<Vec<Story>> {
     let reel = app.client().stories(pk, username).await?;
     Ok(reel
         .map(|reel| reel.items.iter().map(story_from).collect())
