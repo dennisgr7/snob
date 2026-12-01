@@ -74,8 +74,14 @@ impl UseCase for List {
 /// Refuses `read` when it is of another account than the one the front
 /// took its name for.
 pub(super) fn same_account(read: &Read, is: Option<Pk>) -> Result<(), Failure> {
+    is_the_account(read.base.outcome.account_pk, is)
+}
+
+/// Refuses an answer about `found` when the front took its name for
+/// another account (`is`).
+pub(super) fn is_the_account(found: Pk, is: Option<Pk>) -> Result<(), Failure> {
     match is {
-        Some(pk) if read.base.outcome.account_pk != pk => Err(ExitError::new(
+        Some(pk) if found != pk => Err(ExitError::new(
             ExitCode::Error,
             "the name now answers to another account; its list is not shown as this one's",
         )

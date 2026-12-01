@@ -470,7 +470,7 @@ async fn cli_mcp_and_desktop_list_the_same_scans() {
     let doc = engine
         .run::<snob_engine::api::history::Scans>(
             Call::quiet(Who::Active),
-            snob_engine::api::history::scans::Request {},
+            snob_engine::api::history::scans::Request::default(),
         )
         .await
         .unwrap();

@@ -1,13 +1,13 @@
 //! Lists, scan jobs, stored scan crossings and scan rows on the engine.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use snob_core::doc::lists::ListAsk;
 use snob_core::{Epoch, Pk};
-use snob_engine::actions::lists::cross::{self, Kept};
+use snob_engine::actions::lists::cross;
 use snob_engine::actions::lists::people::FollowedBy;
+use snob_engine::actions::lists::scan::Scan as StoredScan;
 use snob_engine::api::{self, By, Call, WhenHeld, Who, Yes};
 use snob_engine::platform::log;
 use snob_engine::platform::system::sync::lock;
@@ -339,53 +339,64 @@ fn progress_of(look: &snob_engine::automation::jobs::scan::Look, now: Epoch) -> 
     }
 }
 
-/// A stored pair of one moment, crossed: the scan, and who of the viewer's
-/// following follow the account when that is shown.
-struct Crossed {
-    scanned: cross::Scanned,
-    followed_by: Option<Vec<snob_core::model::User>>,
-    mutuals: Mutuals,
-}
-
-/// The viewer and the account a stored scan is of.
-type ScanOf = (Pk, Pk);
-
-/// The ids of a pair's captures, followers first.
-type PairIds = (i64, i64);
-
-/// The pairs last crossed, by the viewer and the account, with their
-/// captures' ids.
-#[derive(Default)]
-pub(super) struct Scans {
-    held: HashMap<ScanOf, (PairIds, Arc<Crossed>)>,
-}
-
-/// How many crossed pairs are held at most: the results of a few accounts
-/// gone between.
-const MOST_SCANS: usize = 4;
-
-impl Scans {
-    fn get(&self, whose: (Pk, Pk), ids: (i64, i64)) -> Option<Arc<Crossed>> {
-        self.held
-            .get(&whose)
-            .filter(|(held, _)| *held == ids)
-            .map(|(_, crossed)| Arc::clone(crossed))
-    }
-
-    fn keep(&mut self, whose: (Pk, Pk), ids: (i64, i64), crossed: Arc<Crossed>) {
-        if self.held.len() >= MOST_SCANS && !self.held.contains_key(&whose) {
-            self.held.clear();
-        }
-        self.held.insert(whose, (ids, crossed));
-    }
-}
-
-fn mutuals_of(found: Option<FollowedBy>) -> (Mutuals, Option<Vec<snob_core::model::User>>) {
+/// Who of the viewer's following follow a scan's account, as the page
+/// says it.
+fn mutuals_of(found: &FollowedBy) -> Mutuals {
     match found {
-        Some(FollowedBy::Own) => (Mutuals::Own, None),
-        Some(FollowedBy::NothingStored) | None => (Mutuals::Nothing, None),
-        Some(FollowedBy::Stale { .. }) => (Mutuals::Stale, None),
-        Some(FollowedBy::Current(found)) => (Mutuals::Shown, Some(found.people)),
+        FollowedBy::Own => Mutuals::Own,
+        FollowedBy::NothingStored => Mutuals::Nothing,
+        FollowedBy::Stale { .. } => Mutuals::Stale,
+        FollowedBy::Current(_) => Mutuals::Shown,
+    }
+}
+
+/// The stored scan of `owner` as `viewer`, crossed by the engine through the
+/// pairs it last crossed (`api::lists::StoredScan`): its own by no name,
+/// another's by `name`, refused when that name is now another account's
+/// (`is`). **From storage alone**, served in a pause too.
+async fn stored_scan(
+    engine: &snob_engine::Engine,
+    viewer: Pk,
+    owner: Pk,
+    name: Option<String>,
+) -> Option<StoredScan> {
+    let target = if owner == viewer { None } else { Some(name?) };
+    let request = api::lists::stored_scan::Request {
+        target,
+        filter: Default::default(),
+        max_age: snob_engine::actions::lists::DEFAULT_MAX_AGE,
+        is: Some(owner),
+    };
+    match engine
+        .run::<api::lists::StoredScan>(Call::quiet(Who::Pk(viewer)), request)
+        .await
+    {
+        Ok(scan) => Some(scan),
+        // Two lists of different moments, or none stored whole: no crossing.
+        Err(failure) => {
+            tracing::debug!(error = %failure, "no stored scan was crossed");
+            None
+        }
+    }
+}
+
+/// The stored scans as `viewer` (`api::history::Scans`): `of` alone, or
+/// every account's. Nothing sent, nothing written.
+async fn stored_scans(
+    engine: &snob_engine::Engine,
+    viewer: Pk,
+    of: Option<Pk>,
+) -> Vec<snob_engine::actions::history::StoredScan> {
+    let request = api::history::scans::Request { of };
+    match engine
+        .run::<api::history::Scans>(Call::quiet(Who::Pk(viewer)), request)
+        .await
+    {
+        Ok(found) => found.scans,
+        Err(failure) => {
+            tracing::debug!(error = %failure, "the stored scans were not read");
+            Vec::new()
+        }
     }
 }
 
@@ -420,11 +431,6 @@ fn tally_of(tally: &cross::Tally) -> Tally {
         unfollowers: count(c.unfollowers),
         followed_by: tally.followed_by.map(count),
     }
-}
-
-/// When the newer list of a scan was read.
-fn newer(a: Epoch, b: Option<Epoch>) -> Epoch {
-    b.map_or(a, |b| a.max(b))
 }
 
 /// A stored scan as Home lists it: its counts with no subfilter, who of the
@@ -722,96 +728,75 @@ impl ScansBackend for Engine {
     }
 
     fn scan_kept(&self, owner: Named, viewer: Pk) -> Answer<Option<Scan>> {
-        let (paths, held) = (self.paths.clone(), Arc::clone(&self.scans));
+        let paths = self.paths.clone();
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
-            let account = paths.account(viewer);
-            let found = match cross::scan_kept_and_latest(&account, viewer, owner.pk) {
-                Ok(found) => found?,
-                Err(e) => {
-                    tracing::debug!(error = %e, "a stored scan was not read");
-                    return None;
-                }
-            };
-            let own = owner.pk == viewer;
+            let engine = engine_of(&paths)?;
             let at = |when: Epoch| fixed.unwrap_or(when);
-            let unfinished =
-                unfinished_of(found.unfinished).map(|(side, when, why)| (side, at(when), why));
-            let scan = match found.kept {
-                Kept::Pair(scanned) => {
-                    let ids = (
-                        scanned.followers_outcome.snapshot_id,
-                        scanned.following_outcome.snapshot_id,
-                    );
-                    // The moment the pair describes, which a scan that
-                    // found both lists unchanged makes later than either.
-                    let taken_at = scanned.at;
-                    let (mutuals, followed_by) = mutuals_of(found.followed_by);
-                    let crossed = Arc::new(Crossed {
-                        scanned,
-                        followed_by,
-                        mutuals,
-                    });
-                    let tallies = crossed
+            // Home's row of it says what is stored: a pair, two lists apart,
+            // or one list alone.
+            let row = stored_scans(&engine, viewer, Some(owner.pk))
+                .await
+                .into_iter()
+                .next()?;
+            let unfinished = unfinished_of(row.unfinished.into_iter().next())
+                .map(|(side, when, why)| (side, at(when), why));
+            let alone = if owner.pk == viewer {
+                Mutuals::Own
+            } else {
+                Mutuals::Nothing
+            };
+            let scan = match (row.followers, row.following) {
+                _ if row.one_moment => {
+                    let name = owner.username.clone().or(row.username);
+                    let scan = stored_scan(&engine, viewer, owner.pk, name).await?;
+                    let tallies = scan
                         .scanned
-                        .tallies(crossed.followed_by.as_deref())
+                        .tallies(scan.followed_by.as_deref())
                         .iter()
                         .map(|(narrow, tally)| (*narrow, tally_of(tally)))
                         .collect();
-                    let scan = Scan {
-                        taken_at: at(taken_at),
+                    Scan {
+                        // The moment the pair describes, which a scan that
+                        // found both lists unchanged makes later than either.
+                        taken_at: at(scan.scanned.at),
                         read: (
-                            count(crossed.scanned.followers.len()),
-                            count(crossed.scanned.following.len()),
+                            count(scan.scanned.followers.len()),
+                            count(scan.scanned.following.len()),
                         ),
                         tallies,
                         crossable: Crossable::Yes,
-                        followed_by: crossed.mutuals,
-                        unfinished,
-                    };
-                    lock(&held).keep((viewer, owner.pk), ids, crossed);
-                    scan
-                }
-                Kept::Apart {
-                    followers,
-                    following,
-                } => {
-                    let taken_at = newer(
-                        followers.taken_at.unwrap_or(followers.started_at),
-                        following.taken_at,
-                    );
-                    Scan {
-                        taken_at: at(taken_at),
-                        read: (followers.member_count, following.member_count),
-                        tallies: Vec::new(),
-                        crossable: Crossable::Apart,
-                        followed_by: if own { Mutuals::Own } else { Mutuals::Nothing },
+                        followed_by: mutuals_of(&scan.in_common),
                         unfinished,
                     }
                 }
-                Kept::Missing(kind) => {
-                    use snob_core::model::ListKind;
-                    let other = match kind {
-                        ListKind::Followers => ListKind::Following,
-                        ListKind::Following => ListKind::Followers,
-                    };
-                    // Neither list read whole: no scan to show.
-                    let read = found.other_latest?;
-                    let taken_at = read.taken_at.unwrap_or(read.started_at);
-                    let counts = match other {
-                        ListKind::Followers => (read.member_count, 0),
-                        ListKind::Following => (0, read.member_count),
-                    };
-                    Scan {
-                        taken_at: at(taken_at),
-                        read: counts,
-                        tallies: Vec::new(),
-                        crossable: Crossable::Missing(side_of(kind)),
-                        followed_by: if own { Mutuals::Own } else { Mutuals::Nothing },
-                        unfinished,
-                    }
-                }
+                (Some(followers), Some(following)) => Scan {
+                    taken_at: at(followers.taken_at.max(following.taken_at)),
+                    read: (followers.count, following.count),
+                    tallies: Vec::new(),
+                    crossable: Crossable::Apart,
+                    followed_by: alone,
+                    unfinished,
+                },
+                (Some(followers), None) => Scan {
+                    taken_at: at(followers.taken_at),
+                    read: (followers.count, 0),
+                    tallies: Vec::new(),
+                    crossable: Crossable::Missing(Side::Following),
+                    followed_by: alone,
+                    unfinished,
+                },
+                (None, Some(following)) => Scan {
+                    taken_at: at(following.taken_at),
+                    read: (0, following.count),
+                    tallies: Vec::new(),
+                    crossable: Crossable::Missing(Side::Followers),
+                    followed_by: alone,
+                    unfinished,
+                },
+                // Neither list read whole: no scan to show.
+                (None, None) => return None,
             };
             Some(scan)
         })
@@ -824,35 +809,16 @@ impl ScansBackend for Engine {
         narrow: Option<Narrow>,
         viewer: Pk,
     ) -> Answer<Option<Listed>> {
-        let (paths, held) = (self.paths.clone(), Arc::clone(&self.scans));
+        let paths = self.paths.clone();
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
-            let account = paths.account(viewer);
-            let ids = cross::newest_pair(&account, owner.pk).ok().flatten()?;
-            let whose = (viewer, owner.pk);
-            let held_now = lock(&held).get(whose, ids);
-            let crossed = match held_now {
-                Some(crossed) => crossed,
-                None => {
-                    let (scanned, found_mutuals) = cross::crossed_scan(&account, viewer, owner.pk)
-                        .ok()
-                        .flatten()?;
-                    let (mutuals, followed_by) = mutuals_of(Some(found_mutuals));
-                    let crossed = Arc::new(Crossed {
-                        scanned,
-                        followed_by,
-                        mutuals,
-                    });
-                    lock(&held).keep(whose, ids, Arc::clone(&crossed));
-                    crossed
-                }
-            };
+            let engine = engine_of(&paths)?;
+            // The pair the engine holds, read again only once a new one is
+            // stored, and always the pair it says it is.
+            let scan = stored_scan(&engine, viewer, owner.pk, owner.username.clone()).await?;
             let filter = narrow.map(Narrow::filter).unwrap_or_default();
-            let users = crossed
-                .scanned
-                .set(set, crossed.followed_by.as_deref(), &filter);
-            let taken_at = crossed.scanned.at;
+            let users = scan.scanned.set(set, scan.followed_by.as_deref(), &filter);
             let people = users
                 .iter()
                 .map(|user| {
@@ -865,7 +831,7 @@ impl ScansBackend for Engine {
             Some(Listed {
                 people,
                 whole: true,
-                taken_at: fixed.unwrap_or(taken_at),
+                taken_at: fixed.unwrap_or(scan.scanned.at),
                 limited: None,
             })
         })
@@ -882,16 +848,14 @@ impl ScansBackend for Engine {
             let Some(viewer) = acting_as(&paths, viewer) else {
                 return Vec::new();
             };
-            match snob_engine::actions::history::scans(&paths.account(viewer), viewer) {
-                Ok(stored) => stored
-                    .into_iter()
-                    .map(|scan| scan_row(&paths, viewer, scan, fixed))
-                    .collect(),
-                Err(e) => {
-                    tracing::debug!(error = %e, "the stored scans were not read");
-                    Vec::new()
-                }
-            }
+            let Some(engine) = engine_of(&paths) else {
+                return Vec::new();
+            };
+            stored_scans(&engine, viewer, None)
+                .await
+                .into_iter()
+                .map(|scan| scan_row(&paths, viewer, scan, fixed))
+                .collect()
         })
     }
 

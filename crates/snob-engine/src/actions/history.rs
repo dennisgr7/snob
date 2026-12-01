@@ -467,10 +467,21 @@ impl StoredScan {
 /// when neither of its lists was ever read whole. **Sends nothing and
 /// writes nothing.**
 pub fn scan_of(account: &AccountPaths, viewer: Pk, target: Pk) -> Result<Option<StoredScan>> {
+    scan_held(account, viewer, target, None)
+}
+
+/// [`scan_of`], its pair read through `crossings` (`cross::kept_in`), as a
+/// view about to show that one scan reads it.
+pub fn scan_held(
+    account: &AccountPaths,
+    viewer: Pk,
+    target: Pk,
+    crossings: Option<&cross::Crossings>,
+) -> Result<Option<StoredScan>> {
     let Some(store) = Store::read_existing(account)? else {
         return Ok(None);
     };
-    stored_scan(&store, viewer, target)
+    stored_scan(&store, viewer, target, crossings)
 }
 
 /// Every account of this database with a whole capture of either list, as
@@ -482,13 +493,18 @@ pub fn scans(account: &AccountPaths, viewer: Pk) -> Result<Vec<StoredScan>> {
     };
     let mut found = Vec::new();
     for pk in snapshots::accounts_with_whole(store.conn())? {
-        found.extend(stored_scan(&store, viewer, pk)?);
+        found.extend(stored_scan(&store, viewer, pk, None)?);
     }
     found.sort_by_key(|scan| (!scan.own, std::cmp::Reverse(scan.at())));
     Ok(found)
 }
 
-fn stored_scan(store: &Store, viewer: Pk, target: Pk) -> Result<Option<StoredScan>> {
+fn stored_scan(
+    store: &Store,
+    viewer: Pk,
+    target: Pk,
+    crossings: Option<&cross::Crossings>,
+) -> Result<Option<StoredScan>> {
     let conn = store.conn();
     let username = crate::store::db::users::name(conn, target)?.map(|name| printable(&name));
     let whole = |snapshot: &Snapshot| Read {
@@ -497,7 +513,7 @@ fn stored_scan(store: &Store, viewer: Pk, target: Pk) -> Result<Option<StoredSca
         count: snapshot.member_count,
     };
     let (followers, following, counts, changes, crossed_at) =
-        match cross::kept_in(store, viewer, target)? {
+        match cross::kept_in(store, viewer, target, crossings)? {
             Kept::Pair(scanned) => {
                 let read = |outcome: &crate::actions::lists::ListOutcome,
                             people: &[snob_core::model::User]| Read {

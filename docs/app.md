@@ -28,7 +28,7 @@ opens on a rail of sections (home, search, reels, automations), and the band
 holds a way back over every step taken (`state::flow`'s trail, at most
 `MOST_STEPS_BACK`; also Alt+Left and the pointer's back button), out of
 the editor and an automation's page first. Home lists the scans stored
-(`history::scans`, as `snob scans`), the account in use's own first with
+(`api::history::Scans`, as `snob scans`), the account in use's own first with
 its counts and what moved since the scan before, then other accounts'
 newest first, each row opening its profile, a scan going said on its row
 with how far it is and a Stop, and with none how to make the first; search
@@ -99,7 +99,9 @@ its own following; `state::people::row_mark`), the usernames of the rows chosen 
 can move out to a window of its own. Once the two lists of an account are
 stored whole of one moment, a scan whoever made it (`actions::lists::cross::kept`),
 its profile's counters open the scan's **results** instead, read from what
-is stored with nothing sent (`Backend::scan_set`): the list screen on that
+is stored with nothing sent (`api::lists::StoredScan`, through the pairs
+the engine last crossed, `cross::Crossings`, so a set chosen after another
+reads no list again until a newer pair is stored): the list screen on that
 set, whose **Filters** button opens at the list's right the sets with the
 engine's counts, one chosen, and beneath it as a branch its subfilters
 (all, verified, not verified, public, private, no profile picture), one at a

@@ -21,7 +21,8 @@ pub async fn run(args: ScansArgs) -> Result<ExitCode> {
     output::check_destination(format, destination)?;
 
     let found =
-        crate::case::run::<api::history::Scans>(api::history::scans::Request {}, None).await?;
+        crate::case::run::<api::history::Scans>(api::history::scans::Request::default(), None)
+            .await?;
     let scans = &found.scans;
     let rendered = match format {
         Format::Json => {

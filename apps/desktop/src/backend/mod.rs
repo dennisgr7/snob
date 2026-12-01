@@ -338,7 +338,8 @@ pub trait ScansBackend: Send + Sync + 'static {
     fn stop_scan(&self, scan: Scanning) -> Answer<bool>;
 
     /// The scan of `owner` stored, as `viewer`, the account in use: **the newest pair
-    /// of whole captures of one moment** (`engine::cross::kept`), its counts
+    /// of whole captures of one moment** (`api::lists::StoredScan`, beside
+    /// its row of `api::history::Scans`), its counts
     /// under each subfilter, who of the account in use's following follow
     /// it, and why a later scan did not finish. Nothing sent. None when
     /// neither list was ever read whole, or when `viewer` is no longer the
@@ -346,7 +347,8 @@ pub trait ScansBackend: Send + Sync + 'static {
     fn scan_kept(&self, owner: Named, viewer: Pk) -> Answer<Option<Scan>>;
 
     /// The rows of `set` of `owner`'s stored scan under `narrow`, crossed and
-    /// filtered by the engine (`Scanned::set`), as `viewer`. Nothing sent.
+    /// filtered by the engine (`Scanned::set`) out of the pair it last
+    /// crossed (`cross::Crossings`), as `viewer`. Nothing sent.
     /// None without a pair of one moment, or when `viewer` is no longer the
     /// one in use.
     fn scan_set(
@@ -362,7 +364,7 @@ pub trait ScansBackend: Send + Sync + 'static {
     fn has_snob(&self) -> bool;
 
     /// Every account whose lists are stored, as a scan, as `viewer`, the
-    /// account in use: **its own first**, then the newest (`history::scans`),
+    /// account in use: **its own first**, then the newest (`api::history::Scans`),
     /// with the same counts its profile shows. Nothing sent, and nothing
     /// answered when `viewer` is no longer the one in use.
     fn scans(&self, viewer: Pk) -> Answer<Vec<ScanRow>>;

@@ -12,7 +12,7 @@
 //! pair** ([`record`]), so a scan that found both unchanged since they were
 //! read apart is stored as the scan it showed. Its sets and their counts under each narrowing
 //! ([`Scanned::set`], [`Scanned::tallies`]) are crossed here, never by a
-//! front.
+//! front, and the pairs last crossed are held here ([`Crossings`]).
 
 use crate::store::db::Store;
 use crate::store::db::own_writes::Applied;
@@ -23,6 +23,9 @@ use snob_core::filters::{Filter, Narrow};
 use snob_core::model::{ListKind, User};
 use snob_core::sets::{Crossing, ScanSet};
 use snob_core::{Epoch, Pk};
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use super::{ListOutcome, ListQuery, Provenance};
 use crate::runtime::app::App;
@@ -99,7 +102,7 @@ pub async fn cross(
 }
 
 /// Both lists of one account, read whole, as `scan` reads them.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Scanned {
     pub followers: Vec<User>,
     pub following: Vec<User>,
@@ -133,6 +136,14 @@ pub struct Counts {
 }
 
 impl Scanned {
+    /// The ids of its two captures, followers first.
+    pub fn ids(&self) -> (i64, i64) {
+        (
+            self.followers_outcome.snapshot_id,
+            self.following_outcome.snapshot_id,
+        )
+    }
+
     /// The five counts of the accounts `allows` keeps ([`counts`]).
     pub fn counts(&self, allows: impl Fn(&User) -> bool) -> Counts {
         counts(&self.followers, &self.following, allows)
@@ -236,8 +247,8 @@ pub fn set(
 #[derive(Debug)]
 pub enum Kept {
     /// The newest pair of whole captures of one moment, served as a stored
-    /// list is.
-    Pair(Scanned),
+    /// list is; shared with [`Crossings`] when it holds it.
+    Pair(Arc<Scanned>),
     /// Both lists are stored whole, but no two of one moment.
     Apart {
         followers: Snapshot,
@@ -255,31 +266,48 @@ pub enum Kept {
 /// on every list). **Sends nothing and writes nothing** (`Store::read_existing`).
 pub fn kept(account: &AccountPaths, viewer: Pk, target: Pk) -> Result<Kept> {
     match Store::read_existing(account)? {
-        Some(store) => kept_in(&store, viewer, target),
+        Some(store) => kept_in(&store, viewer, target, None),
         None => Ok(Kept::Missing(ListKind::Followers)),
     }
 }
 
-/// [`kept`] in a database already open, as a run that opened one reads it.
-pub(crate) fn kept_in(store: &Store, viewer: Pk, target: Pk) -> Result<Kept> {
+/// [`kept`] in a database already open, as a run that opened one reads it,
+/// through `crossings` when it is given: **a pair it holds by the ids of the
+/// pair found now is served from it**, and a pair read is held by the ids of
+/// the captures it was read from, so a pair stored between two reads is
+/// never held under the ids of the one before.
+pub(crate) fn kept_in(
+    store: &Store,
+    viewer: Pk,
+    target: Pk,
+    crossings: Option<&Crossings>,
+) -> Result<Kept> {
     let conn = store.conn();
     if let Some(pair) = snapshots::pairs(conn, target, super::cooldown::same_moment)?
         .into_iter()
         .next()
     {
+        let ids = (pair.followers.id, pair.following.id);
+        if let Some(held) = crossings.and_then(|held| held.get((viewer, target), ids)) {
+            return Ok(Kept::Pair(held));
+        }
         let (followers, followers_outcome, mut own_writes) =
             super::stored_members(store, viewer, &pair.followers, Provenance::CacheFlag)?;
         let (following, following_outcome, more) =
             super::stored_members(store, viewer, &pair.following, Provenance::CacheFlag)?;
         own_writes.extend(more);
-        return Ok(Kept::Pair(Scanned {
+        let scanned = Arc::new(Scanned {
             followers,
             following,
             followers_outcome,
             following_outcome,
             own_writes,
             at: pair.at,
-        }));
+        });
+        if let Some(crossings) = crossings {
+            crossings.keep((viewer, target), Arc::clone(&scanned));
+        }
+        return Ok(Kept::Pair(scanned));
     }
     let newest = |kind| snapshots::latest_complete(conn, target, kind);
     Ok(
@@ -294,116 +322,35 @@ pub(crate) fn kept_in(store: &Store, viewer: Pk, target: Pk) -> Result<Kept> {
     )
 }
 
-/// Stored scan of `target` using an already open [`App`] without opening a
-/// second store handle.
-pub fn kept_for_app(app: &App, viewer: Pk, target: Pk) -> Result<Kept> {
-    kept_in(app.db(), viewer, target)
+/// The stored pairs last crossed in this engine, by the viewer and the
+/// account, each with the ids of its two captures ([`Scanned::ids`]): **a
+/// view that shows one set of a scan after another reads its lists again
+/// only once a new pair is stored**. Kept by the engine (`Engine::kept`),
+/// never by a front.
+#[derive(Debug, Default)]
+pub struct Crossings {
+    held: Mutex<HashMap<(Pk, Pk), Arc<Scanned>>>,
 }
 
-/// Snapshot ids `(followers_id, following_id)` of the newest stored pair of
-/// `owner`'s lists from one moment (`cooldown::same_moment`).
-pub fn newest_pair(account: &AccountPaths, owner: Pk) -> Result<Option<(i64, i64)>> {
-    let Some(store) = Store::read_existing(account)? else {
-        return Ok(None);
-    };
-    let pairs = snapshots::pairs(store.conn(), owner, super::cooldown::same_moment)?;
-    Ok(pairs
-        .first()
-        .map(|pair| (pair.followers.id, pair.following.id)))
-}
+/// How many crossed pairs are held at most: the scans of a few accounts gone
+/// between, each two lists of up to `pager::HARD_PAGE_CAP` pages.
+const MOST_CROSSINGS: usize = 4;
 
-/// Snapshot view returned by [`scan_kept_and_latest`] without exposing any
-/// database connection.
-#[derive(Debug)]
-pub struct KeptScanAndLatest {
-    pub kept: Kept,
-    pub followed_by: Option<super::people::FollowedBy>,
-    pub other_latest: Option<Snapshot>,
-    pub unfinished: Option<crate::actions::history::Listed>,
-}
+impl Crossings {
+    fn get(&self, whose: (Pk, Pk), ids: (i64, i64)) -> Option<Arc<Scanned>> {
+        crate::platform::system::sync::lock(&self.held)
+            .get(&whose)
+            .filter(|held| held.ids() == ids)
+            .map(Arc::clone)
+    }
 
-/// Reads the kept scan state of `owner` in `account`, plus mutual-follower
-/// overlap (for pairs), the available single-side capture (when one side is
-/// missing), and the newest short capture taken afterward. Sends nothing and
-/// writes nothing.
-pub fn scan_kept_and_latest(
-    account: &AccountPaths,
-    viewer: Pk,
-    owner: Pk,
-) -> Result<Option<KeptScanAndLatest>> {
-    let Some(store) = Store::read_existing(account)? else {
-        return Ok(None);
-    };
-    let kept = kept_in(&store, viewer, owner)?;
-    let now = snob_core::clock::now();
-    let (followed_by, other_latest, unfinished) = match &kept {
-        Kept::Pair(scanned) => {
-            let mutuals = super::people::followed_by_in_store(
-                &store,
-                viewer,
-                &scanned.followers,
-                owner == viewer,
-                super::DEFAULT_MAX_AGE,
-                now,
-            )?;
-            let short = crate::actions::history::unfinished_after(&store, owner, scanned.at)?;
-            (Some(mutuals), None, short)
+    fn keep(&self, whose: (Pk, Pk), scanned: Arc<Scanned>) {
+        let mut held = crate::platform::system::sync::lock(&self.held);
+        if held.len() >= MOST_CROSSINGS && !held.contains_key(&whose) {
+            held.clear();
         }
-        Kept::Apart {
-            followers,
-            following,
-        } => {
-            let a = followers.taken_at.unwrap_or(followers.started_at);
-            let taken_at = following.taken_at.map_or(a, |b| a.max(b));
-            let short = crate::actions::history::unfinished_after(&store, owner, taken_at)?;
-            (None, None, short)
-        }
-        Kept::Missing(missing_kind) => {
-            let other = match missing_kind {
-                ListKind::Followers => ListKind::Following,
-                ListKind::Following => ListKind::Followers,
-            };
-            let read = snapshots::latest_complete(store.conn(), owner, other)?;
-            let short = match &read {
-                Some(snap) => {
-                    let taken_at = snap.taken_at.unwrap_or(snap.started_at);
-                    crate::actions::history::unfinished_after(&store, owner, taken_at)?
-                }
-                None => None,
-            };
-            (None, read, short)
-        }
-    };
-    Ok(Some(KeptScanAndLatest {
-        kept,
-        followed_by,
-        other_latest,
-        unfinished,
-    }))
-}
-
-/// Loads the newest stored crossed pair of `owner` together with who of
-/// `viewer`'s following follow `owner`.
-pub fn crossed_scan(
-    account: &AccountPaths,
-    viewer: Pk,
-    owner: Pk,
-) -> Result<Option<(Scanned, super::people::FollowedBy)>> {
-    let Some(store) = Store::read_existing(account)? else {
-        return Ok(None);
-    };
-    let Kept::Pair(scanned) = kept_in(&store, viewer, owner)? else {
-        return Ok(None);
-    };
-    let mutuals = super::people::followed_by_in_store(
-        &store,
-        viewer,
-        &scanned.followers,
-        owner == viewer,
-        super::DEFAULT_MAX_AGE,
-        snob_core::clock::now(),
-    )?;
-    Ok(Some((scanned, mutuals)))
+        held.insert(whose, scanned);
+    }
 }
 
 /// The five counts of the accounts `allows` keeps, crossed by pk first and
@@ -690,7 +637,7 @@ mod tests {
         id
     }
 
-    fn pair_of(account: &AccountPaths) -> Scanned {
+    fn pair_of(account: &AccountPaths) -> Arc<Scanned> {
         match kept(account, ME, ME).unwrap() {
             Kept::Pair(scan) => scan,
             other => panic!("{other:?}"),
@@ -772,6 +719,34 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The pair held is served again while it is the newest; a pair stored
+    /// since is read and held by its own captures' ids, never by the ids of
+    /// the pair before it.
+    #[test]
+    fn a_pair_crossed_is_held_until_a_newer_one_is_stored() {
+        let (_tmp, account) = account();
+        whole(&account, ListKind::Followers, &[1, 2], 4_000, 100);
+        whole(&account, ListKind::Following, &[2], 3_900, 100);
+        let crossings = Crossings::default();
+        let store = Store::read_existing(&account).unwrap().unwrap();
+        let pair = || match kept_in(&store, ME, ME, Some(&crossings)).unwrap() {
+            Kept::Pair(scan) => scan,
+            other => panic!("{other:?}"),
+        };
+        let first = pair();
+        assert!(Arc::ptr_eq(&first, &pair()), "served from what is held");
+
+        let followers = whole(&account, ListKind::Followers, &[1, 2, 3], 1_000, 100);
+        let following = whole(&account, ListKind::Following, &[2, 3], 900, 100);
+        let newer = pair();
+        assert!(!Arc::ptr_eq(&first, &newer), "read again");
+        assert_eq!(newer.ids(), (followers, following));
+        assert_eq!(pks(&newer.followers), [1, 2, 3]);
+        let held = crossings.get((ME, ME), (followers, following)).unwrap();
+        assert!(Arc::ptr_eq(&held, &newer));
+        assert!(crossings.get((ME, ME), first.ids()).is_none());
     }
 
     #[test]

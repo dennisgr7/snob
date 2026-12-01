@@ -27,6 +27,7 @@ pub(super) fn found(target: Option<String>, filter: Filter) -> Found {
             target,
             filter,
             max_age: DEFAULT_MAX_AGE,
+            is: None,
         },
         Shape::Bounded(Bound::Scan),
     )

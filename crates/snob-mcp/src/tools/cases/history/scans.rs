@@ -23,7 +23,7 @@ pub fn parse(
 fn planned(args: &Map<String, Value>) -> Result<Found, String> {
     no_more(args, &["offset"])?;
     Ok(case::new::<api::history::Scans>(
-        api::history::scans::Request {},
+        api::history::scans::Request::default(),
         Shape::Paged {
             rows: None,
             offset: offset(args)?,

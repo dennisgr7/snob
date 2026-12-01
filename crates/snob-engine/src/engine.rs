@@ -2,9 +2,11 @@
 //! that sets the process-wide state** (trust, the helper binary, where requests
 //! leave from, the layout, attended, where notices go, the root stop).
 
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use snob_core::Pk;
 use snob_ig::pace::CancelToken;
@@ -202,6 +204,9 @@ struct Inner {
     limits: OpenConfig,
     writes_a_day: u32,
     stop: CancelToken,
+    /// What the use cases keep between this engine's calls, one value of
+    /// each type ([`Engine::kept`]).
+    kept: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
 
 /// What an open is held to by the first one in the same process: the
@@ -392,6 +397,7 @@ impl Engine {
                 limits,
                 writes_a_day,
                 stop,
+                kept: Mutex::default(),
             })),
             settled,
         })
@@ -414,6 +420,25 @@ impl Engine {
 
     pub fn paths(&self) -> &AppPaths {
         &self.0.paths
+    }
+
+    /// The one `T` this engine keeps between its calls, made on first use:
+    /// a stored scan's pairs last crossed (`cross::Crossings`). The door
+    /// holds what the use cases keep without naming it.
+    pub(crate) fn kept<T: Any + Default + Send + Sync>(&self) -> Arc<T> {
+        let mut kept = crate::platform::system::sync::lock(&self.0.kept);
+        if let Some(held) = kept
+            .get(&TypeId::of::<T>())
+            .and_then(|held| Arc::clone(held).downcast::<T>().ok())
+        {
+            return held;
+        }
+        let made = Arc::new(T::default());
+        kept.insert(
+            TypeId::of::<T>(),
+            Arc::clone(&made) as Arc<dyn Any + Send + Sync>,
+        );
+        made
     }
 
     pub fn secrets(&self) -> &SecretStore {
@@ -694,6 +719,7 @@ mod tests {
             limits: OpenConfig::default(),
             writes_a_day: crate::runtime::mcp_acts::WRITES_A_DAY,
             stop: CancelToken::default(),
+            kept: Mutex::default(),
         }));
         (engine, me)
     }

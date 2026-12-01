@@ -28,7 +28,7 @@ use crate::runtime::exit::ExitCode;
 pub use crate::runtime::facts::Provenance;
 pub use snob_ig::pager::Limited;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ListOutcome {
     /// How this list was obtained, and therefore what is known about whether it
     /// is still true.

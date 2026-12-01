@@ -98,6 +98,7 @@ pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Re
             target: args.target.clone(),
             filter,
             max_age: args.walk.max_age,
+            is: None,
         };
         engine.run::<api::lists::StoredScan>(call, request).await
     } else {
@@ -185,7 +186,7 @@ async fn browse(
                 followers,
                 following,
                 ..
-            } = &scanned.scanned;
+            } = &*scanned.scanned;
             let sets = ui::people::scan_sets(followers, following, filter);
             let shelf = ui::people::Shelf::tray(
                 format!("scan of @{}", scanned.target),

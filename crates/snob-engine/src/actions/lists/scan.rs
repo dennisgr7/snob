@@ -2,6 +2,8 @@
 //! moment, walked or as stored, crossed and counted under a filter, with
 //! the accounts the viewer follows among its followers.
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::doc::scan as doc;
@@ -22,7 +24,8 @@ pub struct Scan {
     pub target: String,
     /// The account's name, for another account to scan it with.
     pub name: Option<String>,
-    pub scanned: cross::Scanned,
+    /// Shared with the engine's [`cross::Crossings`] when stored.
+    pub scanned: Arc<cross::Scanned>,
     /// Whether a filter cut the counts.
     pub filtered: bool,
     /// The five counts, under the filter.
@@ -138,10 +141,20 @@ pub fn named(typed: Option<&str>, viewer: &Viewer) -> String {
 /// stored scan ([`kept`]); then counted under `filter`. A list read short
 /// fails as [`cross::Incomplete`], which a front words.
 pub async fn read(app: &mut App, query: &ListQuery, filter: &Filter) -> Result<Scan> {
+    read_through(app, query, filter, None).await
+}
+
+/// [`read`], the stored scan read through the engine's `crossings`.
+pub async fn read_through(
+    app: &mut App,
+    query: &ListQuery,
+    filter: &Filter,
+    crossings: Option<&cross::Crossings>,
+) -> Result<Scan> {
     let typed = query.target.as_deref();
     let target = named(typed, app.viewer());
     let scanned = if query.cache {
-        kept(app, typed)?
+        kept(app, typed, crossings)?
     } else {
         let subject = target::label(app, typed);
         app.progress().begin(&subject);
@@ -150,7 +163,7 @@ pub async fn read(app: &mut App, query: &ListQuery, filter: &Filter) -> Result<S
         })
         .await;
         app.progress().finish();
-        scanned?
+        Arc::new(scanned?)
     };
     let name = match typed {
         Some(typed) => Some(target::clean(typed).to_string()),
@@ -196,7 +209,11 @@ pub async fn read(app: &mut App, query: &ListQuery, filter: &Filter) -> Result<S
 /// walk served from storage refuses them. In a cooldown both lists are
 /// served for it, **which their outcomes say before the front is told**,
 /// and a refusal says when it lifts.
-fn kept(app: &mut App, typed: Option<&str>) -> Result<cross::Scanned> {
+fn kept(
+    app: &mut App,
+    typed: Option<&str>,
+    crossings: Option<&cross::Crossings>,
+) -> Result<Arc<cross::Scanned>> {
     let found = target::from_store(app, typed, ListKind::Followers)?;
     let held = app.held()?;
     let viewer = app.viewer().pk;
@@ -205,7 +222,7 @@ fn kept(app: &mut App, typed: Option<&str>) -> Result<cross::Scanned> {
     } else {
         Provenance::CacheFlag
     };
-    let mut scanned = match cross::kept_for_app(app, viewer, found.pk)? {
+    let mut scanned = match cross::kept_in(app.db(), viewer, found.pk, crossings)? {
         cross::Kept::Pair(scanned) => scanned,
         cross::Kept::Apart {
             followers,
@@ -235,12 +252,17 @@ fn kept(app: &mut App, typed: Option<&str>) -> Result<cross::Scanned> {
             &scanned.own_writes,
         ));
     }
+    if held.is_some() {
+        // A copy: the pair the engine holds stays as it is stored.
+        let scanned = Arc::make_mut(&mut scanned);
+        scanned.followers_outcome.provenance = Provenance::Cooldown;
+        scanned.following_outcome.provenance = Provenance::Cooldown;
+    }
     for (kind, outcome) in [
-        (ListKind::Followers, &mut scanned.followers_outcome),
-        (ListKind::Following, &mut scanned.following_outcome),
+        (ListKind::Followers, &scanned.followers_outcome),
+        (ListKind::Following, &scanned.following_outcome),
     ] {
         if let Some(held) = &held {
-            outcome.provenance = Provenance::Cooldown;
             app.warn(&sentences::serving_stored_in_cooldown(
                 held,
                 kind,
@@ -279,14 +301,14 @@ pub fn populated() -> Scan {
     Scan {
         target: "someone".into(),
         name: Some("someone".into()),
-        scanned: cross::Scanned {
+        scanned: Arc::new(cross::Scanned {
             followers: Vec::new(),
             following: Vec::new(),
             followers_outcome: outcome(Provenance::CounterVerified, 1_773_583_200, 1),
             following_outcome: outcome(Provenance::Walked, 1_773_583_260, 5),
             own_writes: Vec::new(),
             at: Epoch::new(1_773_583_260),
-        },
+        }),
         filtered: true,
         counts: cross::Counts {
             followers: 120,

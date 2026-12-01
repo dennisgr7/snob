@@ -24,10 +24,11 @@
 //! **A scan is `snob scan` as a job** (`jobs::scan`), started through the
 //! `snob` beside the app after the app's question, its cost the dry run's
 //! (`estimate::estimate_for`) and its progress read from the job's files.
-//! What it stored is the engine's pair of one moment (`cross::kept_in`), its
-//! sets and counts crossed and filtered there (`Scanned::set`, `tallies`,
-//! `people::followed_by`), none of it sending anything; Home's scans are
-//! `history::scans`, the same pairs with the same counts.
+//! What it stored is the engine's pair of one moment, read through the pairs
+//! the engine last crossed (`api::lists::StoredScan`), its sets and counts
+//! crossed and filtered there (`Scanned::set`, `tallies`), none of it sending
+//! anything; Home's scans are `api::history::Scans`, the same pairs with the
+//! same counts.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -78,9 +79,6 @@ pub struct EngineBackend {
     addresses: Arc<Mutex<HashMap<Pk, profile::Largest>>>,
     /// Where the tabs handed to the views read on.
     cursors: Arc<Mutex<profile::Cursors>>,
-    /// The stored scans last crossed, so choosing another set of one reads
-    /// its lists again only once a new pair is stored.
-    scans: Arc<Mutex<scans::Scans>>,
     /// The Reels section's backend: feed, scratch files, play reports, opener.
     reels: Arc<reels::EngineReels>,
     /// How many browsers are listed, whichever machine a test's pictures
@@ -120,7 +118,6 @@ impl EngineBackend {
             about,
             addresses: Arc::default(),
             cursors: Arc::default(),
-            scans: Arc::default(),
             reels,
             #[cfg(feature = "testing")]
             listed: None,

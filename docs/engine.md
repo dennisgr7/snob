@@ -251,7 +251,10 @@ Inside `snob-cli` and `snob-engine`:
   nothing of delivery. **But a stored scan, `actions::lists::cross::kept`**: the
   newest pair of whole captures of one moment, served as `serve_stored` serves
   a list, sending nothing (`scan --offline`); its sets and their counts under
-  each narrowing are `cross::set` and `Scanned::tallies`, never a front's.
+  each narrowing are `cross::set` and `Scanned::tallies`, never a front's,
+  and the pairs last crossed are kept by the engine (`cross::Crossings`, in
+  `Engine::kept`), held by the ids of the captures they were read from, so
+  the app's page of a scan reads its lists once for every set it shows.
 - **The engine is handed what it needs from the front**, never reaches for it:
   who watches a walk and who answers the consent question
   (`runtime::host::Front`), where a notice goes (`runtime::host::with_notices`
