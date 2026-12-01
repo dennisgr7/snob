@@ -10,11 +10,11 @@ use snob_engine::actions::lists::people::FollowedBy;
 use snob_engine::actions::lists::scan::Scan as StoredScan;
 use snob_engine::api::CancelToken;
 use snob_engine::api::{self, By, Call, WhenHeld, Who, Yes};
+use snob_engine::foundations::host;
+use snob_engine::local::paths::{AccountPaths, AppPaths, JobId};
 use snob_engine::platform::log;
 use snob_engine::platform::system::sync::lock;
-use snob_engine::runtime::account;
-use snob_engine::runtime::host;
-use snob_engine::runtime::paths::{AccountPaths, AppPaths, JobId};
+use snob_engine::session::account;
 use tokio::sync::watch;
 
 use super::{Engine, acting_as, engine_of, found_as, paused, said_as};
@@ -78,13 +78,13 @@ impl Showing {
 }
 
 impl host::Progress for Showing {
-    fn event(&self, event: &snob_engine::runtime::pager::Event) {
+    fn event(&self, event: &snob_engine::foundations::pager::Event) {
         match event {
-            snob_engine::runtime::pager::Event::Started { estimated, .. } => {
+            snob_engine::foundations::pager::Event::Started { estimated, .. } => {
                 let expected = *estimated;
                 self.walked.send_modify(|walked| walked.expected = expected);
             }
-            snob_engine::runtime::pager::Event::Page { .. } => self.show(),
+            snob_engine::foundations::pager::Event::Page { .. } => self.show(),
             _ => {}
         }
     }
@@ -130,7 +130,7 @@ fn listed(
             .map(|user| {
                 person(
                     user,
-                    snob_engine::runtime::cache::picture(paths, viewer, user.pk),
+                    snob_engine::session::cache::picture(paths, viewer, user.pk),
                 )
             })
             .collect(),
@@ -246,10 +246,10 @@ fn ends_with_the_app(account: &AccountPaths, id: &JobId) -> bool {
 fn not_started(
     paths: &AppPaths,
     viewer: Pk,
-    refused: &snob_engine::runtime::exit::ExitError,
+    refused: &snob_engine::foundations::exit::ExitError,
 ) -> NotStarted {
+    use snob_engine::foundations::exit::{ExitCode, code};
     use snob_engine::jobs::scan;
-    use snob_engine::runtime::exit::{ExitCode, code};
     tracing::info!(
         code = refused.code.as_str(),
         reason = refused.reason().unwrap_or(""),
@@ -286,7 +286,7 @@ fn end_of(look: &snob_engine::jobs::scan::Look, reading: Option<Side>) -> Option
         End::Whole => ScanEnd::Whole,
         End::Stopped => ScanEnd::Stopped,
         End::Apart => ScanEnd::Apart,
-        End::Failed(exit) => ScanEnd::Failed(i32::from(snob_engine::runtime::exit::code(exit))),
+        End::Failed(exit) => ScanEnd::Failed(i32::from(snob_engine::foundations::exit::code(exit))),
         End::Short { list, why } => ScanEnd::Short {
             side: side_of(list),
             why: short_of(why),
@@ -822,7 +822,7 @@ impl ScansBackend for Engine {
                 .map(|user| {
                     person(
                         user,
-                        snob_engine::runtime::cache::picture(&paths, viewer, user.pk),
+                        snob_engine::session::cache::picture(&paths, viewer, user.pk),
                     )
                 })
                 .collect();

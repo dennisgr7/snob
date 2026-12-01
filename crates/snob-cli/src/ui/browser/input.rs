@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use snob_engine::api::CancelToken;
-use snob_engine::runtime::exit::{ExitCode, ExitError};
+use snob_engine::foundations::exit::{ExitCode, ExitError};
 
 /// How long the browser waits before waking up to look at the terminal size.
 pub const TICK: Duration = Duration::from_millis(150);

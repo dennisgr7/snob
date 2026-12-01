@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Subcommand;
 use snob_engine::actions::import::{self, Analysis};
-use snob_engine::runtime::exit::ExitCode;
+use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::Format;
 use crate::output::{self, Rendered};

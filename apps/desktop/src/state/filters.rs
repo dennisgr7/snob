@@ -304,7 +304,7 @@ mod tests {
     fn whether_the_panel_is_open_is_remembered_and_the_subfilter_is_not() {
         use crate::state::prefs::Prefs;
         let root = tempfile::tempdir().unwrap();
-        let paths = snob_engine::runtime::paths::AppPaths::rooted_at(root.path());
+        let paths = snob_engine::local::paths::AppPaths::rooted_at(root.path());
         paths.ensure_dirs().unwrap();
         let mut panel = Panel::new(ScanSet::Fans, Prefs::load(&paths).filters_open);
         assert!(!panel.open, "closed the first time");

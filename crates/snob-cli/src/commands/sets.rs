@@ -6,10 +6,10 @@ use anyhow::Result;
 use snob_core::doc::lists::ListAsk;
 use snob_core::sets::Crossing;
 use snob_engine::actions::lists::ListOutcome;
-use snob_engine::runtime::app::Viewer;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::Viewer;
 
 use crate::cli::ListArgs;
 use crate::commands::lists::{self, Shown};
@@ -186,7 +186,7 @@ mod tests {
     use snob_core::Epoch;
     use snob_core::model::StopReason;
     use snob_engine::actions::lists::Provenance;
-    use snob_engine::runtime::sentences;
+    use snob_engine::foundations::sentences;
 
     fn outcome(reason: StopReason) -> ListOutcome {
         ListOutcome::for_test(Provenance::Walked, reason)

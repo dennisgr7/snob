@@ -11,7 +11,7 @@ use snob_ig::shortcode::CommentPk;
 
 use super::{Post, digits};
 use crate::actions::lists::rest_before_a_page;
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// One comment, or a reply shown under one, filtered for a terminal.
 #[derive(Debug, Clone)]

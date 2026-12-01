@@ -136,7 +136,7 @@ pub fn prompt_line(prompt: &str) -> Result<String> {
 /// A yes or no question, asked without holding an async worker while the person
 /// thinks about it.
 pub async fn confirm_off_thread(
-    progress: &std::sync::Arc<dyn snob_engine::runtime::host::Progress>,
+    progress: &std::sync::Arc<dyn snob_engine::foundations::host::Progress>,
     question: String,
     default: bool,
 ) -> Result<bool> {
@@ -166,7 +166,7 @@ pub enum LoginMethod {
     Paste,
     Browser,
     /// The browser on this machine, shown in one on another through an SSH
-    /// tunnel (`snob_engine::runtime::relay`).
+    /// tunnel (`snob_engine::accounts::relay`).
     Remote,
 }
 

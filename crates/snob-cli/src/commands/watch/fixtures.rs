@@ -10,11 +10,11 @@ use snob_engine::actions::posts::Post;
 use snob_engine::automation::watch::posts::PostsReport;
 use snob_engine::automation::watch::{ListReport, WatchReport};
 use snob_engine::fixtures;
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::ig::{IgClient, PostMedia};
-use snob_engine::runtime::pace::Pacer;
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::watch_config::{self, WatchConfig};
+use snob_engine::foundations::ig::{IgClient, PostMedia};
+use snob_engine::foundations::pace::Pacer;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::watch_config::{self, WatchConfig};
+use snob_engine::session::app::{App, Viewer};
 
 pub(in crate::commands::watch) fn user(pk: Pk, name: &str) -> User {
     User {

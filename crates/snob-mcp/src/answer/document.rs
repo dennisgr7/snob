@@ -14,7 +14,7 @@ use snob_core::doc::Document;
 use snob_core::doc::error::Reason;
 use snob_core::doc::schema::Described;
 use snob_engine::api::Carry;
-use snob_engine::runtime::exit::ExitError;
+use snob_engine::foundations::exit::ExitError;
 
 use super::Answer;
 use crate::exit::ExitCode;

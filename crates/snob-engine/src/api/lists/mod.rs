@@ -79,10 +79,10 @@ pub(super) fn ahead<D>(
 
     let viewer = before
         .viewer()
-        .ok_or_else(crate::runtime::sentences::no_session)?;
+        .ok_or_else(crate::foundations::sentences::no_session)?;
     let engine = before.engine();
     let account = engine.paths().account(viewer.pk);
-    crate::runtime::mcp_acts::session_ahead(&engine.secrets().session_of(&account), &account)?;
+    crate::agents::mcp_acts::session_ahead(&engine.secrets().session_of(&account), &account)?;
     let agent = before.by() == By::Agent;
     Ok(
         match consent::ahead(&account, viewer, kinds, &walk.query(), asked, agent)? {
@@ -95,7 +95,7 @@ pub(super) fn ahead<D>(
                 question: Question {
                     text: question,
                     warning: another.then(|| {
-                        crate::runtime::sentences::READING_SOMEBODY_ELSES_LIST.to_string()
+                        crate::foundations::sentences::READING_SOMEBODY_ELSES_LIST.to_string()
                     }),
                     about: About::Walk,
                 },

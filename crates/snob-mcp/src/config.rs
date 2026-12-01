@@ -1,6 +1,6 @@
 //! `snob mcp config <client>`'s arguments, as the engine's request
 //! (`api::mcp::ClientConfig`, which renders the snippet in
-//! `runtime::mcp_server::clients`), and how its answer is printed: the
+//! `agents::mcp_server::clients`), and how its answer is printed: the
 //! warnings, the snippet on standard output, then where it goes and the
 //! advice on standard error.
 
@@ -8,14 +8,14 @@ use std::ffi::{OsStr, OsString};
 use std::time::Duration;
 
 use snob_core::doc::mcp::McpClientConfig;
+use snob_engine::agents::mcp_server::clients::{self, ServerFlags};
 use snob_engine::api::mcp::client_config::Request;
-use snob_engine::runtime::mcp_server::clients::{self, ServerFlags};
 use url::Url;
 
 use crate::args::{McpClient, McpConfigArgs};
 use crate::ui;
 
-pub use snob_engine::runtime::mcp_server::clients::{TOKEN, remote_url};
+pub use snob_engine::agents::mcp_server::clients::{TOKEN, remote_url};
 
 /// Why `args` asks for a remote configuration this client cannot hold safely,
 /// if it does. Checked by `snob-cli` before dispatch (exit 2).

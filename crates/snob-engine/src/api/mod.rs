@@ -21,13 +21,13 @@ pub mod writes;
 
 use snob_core::Pk;
 
-pub use crate::engine::{Engine, WhenHeld, Who};
-pub use crate::runtime::exit::Failure;
-pub use crate::runtime::facts::Viewer;
-pub use crate::runtime::host::{Ask, Front, Notices, Progress, stderr_notices};
 /// What [`Before::check`] read: the session, and the budget's state.
-pub use crate::runtime::mcp_acts::Ahead as Checked;
-pub use crate::runtime::mcp_acts::{Via, WaitKind};
+pub use crate::agents::mcp_acts::Ahead as Checked;
+pub use crate::agents::mcp_acts::{Via, WaitKind};
+pub use crate::engine::{Engine, WhenHeld, Who};
+pub use crate::foundations::exit::Failure;
+pub use crate::foundations::facts::Viewer;
+pub use crate::foundations::host::{Ask, Front, Notices, Progress, stderr_notices};
 pub use cx::Cx;
 pub use entries::{Entry, entries};
 pub use snob_core::doc::{Carry, Document};
@@ -149,7 +149,7 @@ impl Call {
         Self {
             who,
             front: Front {
-                notices: crate::runtime::host::current_notices(),
+                notices: crate::foundations::host::current_notices(),
                 ..Front::quiet()
             },
             yes: None,
@@ -265,16 +265,16 @@ impl Before<'_> {
     pub fn check(&self, wait: WaitKind, cap: Option<u32>, doing: &str) -> Result<Checked, Failure> {
         let viewer = self
             .viewer
-            .ok_or_else(crate::runtime::sentences::no_session)?;
+            .ok_or_else(crate::foundations::sentences::no_session)?;
         let paths = self.engine.paths().account(viewer.pk);
         let secrets = self.engine.secrets().session_of(&paths);
-        let options = crate::runtime::mcp_acts::AheadOptions {
+        let options = crate::agents::mcp_acts::AheadOptions {
             cooldown_doing: doing,
             write_cap: cap.map(Some),
             wait,
             max_wait: self.engine.limits().max_wait,
         };
-        Ok(crate::runtime::mcp_acts::check_ahead(
+        Ok(crate::agents::mcp_acts::check_ahead(
             &secrets,
             &paths,
             snob_core::clock::now_ms(),

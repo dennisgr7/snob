@@ -21,7 +21,7 @@ use gpui_kit::{
     SharedString, Stateful, Toggled, Window, deferred, div, px, relative,
 };
 use snob_core::Pk;
-use snob_engine::runtime::storage::Kind;
+use snob_engine::local::storage::Kind;
 
 use super::home;
 use crate::backend::{AccountStorage, ChatYes, McpChange, McpClient, McpSettings, Storage};

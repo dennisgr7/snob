@@ -10,7 +10,7 @@ use snob_ig::pager::{ListRequest, ListWalker, OverBudget, WalkError};
 
 use crate::actions::lists::target::Target;
 use crate::actions::lists::{ListOutcome, ListQuery, Provenance};
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// About how many accounts one request brings back: the most a page is asked
 /// for, which the web app gets eight to twelve of.
@@ -58,7 +58,7 @@ pub async fn fetch(
     // Asked before the capture is opened, which clears the partial ones.
     let limited_before = snapshots::newest_limited(app.db().conn(), target.pk, kind)?;
     if let Some(shown) = &limited_before {
-        app.warn(&crate::runtime::sentences::limited_before(
+        app.warn(&crate::foundations::sentences::limited_before(
             kind,
             shown.shown,
             shown.declared,
@@ -116,7 +116,7 @@ pub async fn fetch(
     let stopping = || {
         let stop = stop_between_pages.is_some_and(|stop| stop());
         if stop {
-            progress.warn(crate::runtime::sentences::BATTERY_CRITICAL_STOP);
+            progress.warn(crate::foundations::sentences::BATTERY_CRITICAL_STOP);
         }
         stop
     };
@@ -175,8 +175,8 @@ pub async fn fetch(
     // What Instagram said, said out loud: the walker keeps the error next to
     // the stop reason, and a checkpoint carries the address that clears it.
     let stopped_by = summary.error.map(|error| {
-        app.warn(&crate::runtime::sentences::what_instagram_said(&error));
-        crate::runtime::exit::from_ig_error(&error)
+        app.warn(&crate::foundations::sentences::what_instagram_said(&error));
+        crate::foundations::exit::from_ig_error(&error)
     });
 
     // A follow, an unfollow or a request made through snob while the walk
@@ -228,8 +228,8 @@ fn choose_over_budget(
     }
     let left = u64::from(app.client().pacer().accounts_left()?);
     if let Some(needed) = past_the_day(declared, already_stored, left, limited_before) {
-        app.warn(&crate::runtime::sentences::over_the_day(needed, left));
-        app.warn(crate::runtime::sentences::PAUSING_BY_DEFAULT);
+        app.warn(&crate::foundations::sentences::over_the_day(needed, left));
+        app.warn(crate::foundations::sentences::PAUSING_BY_DEFAULT);
     }
     Ok(OverBudget::Pause)
 }
@@ -263,16 +263,16 @@ fn walk_failed(app: &App, error: WalkError, target: &Target, kind: ListKind) -> 
                 .held()
                 .ok()
                 .flatten()
-                .unwrap_or(crate::runtime::app::Held {
+                .unwrap_or(crate::session::app::Held {
                     until_ms,
                     braked: Vec::new(),
                 });
-            crate::runtime::sentences::refuse_cooldown_mid_walk(&held)
+            crate::foundations::sentences::refuse_cooldown_mid_walk(&held)
         }
         // A crossing walks two lists in the same run, so "the walk failed" would
         // not say which one stopped.
         error => {
-            let who = crate::runtime::sentences::target_label(target.username.as_deref());
+            let who = crate::foundations::sentences::target_label(target.username.as_deref());
             anyhow::Error::new(error).context(format!("could not read {who}'s {kind} list"))
         }
     }
@@ -325,7 +325,7 @@ fn open_snapshot(
     // Beginning beside it would pay again for every page it has stored, and
     // store two captures of one moment.
     if snapshots::walked_elsewhere(conn, target.pk, kind)? {
-        return Err(crate::runtime::sentences::walked_elsewhere(
+        return Err(crate::foundations::sentences::walked_elsewhere(
             target.username.as_deref(),
             kind,
         ));

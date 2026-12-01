@@ -5,10 +5,10 @@
 //! (`once::is_due`, the evaluator the scheduled mode sleeps on).
 
 use anyhow::Result;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::watch_config;
 use snob_engine::platform::system::exe;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::watch_config;
 
 use crate::cli::{UnitKind, WatchUnitArgs};
 use crate::ui;

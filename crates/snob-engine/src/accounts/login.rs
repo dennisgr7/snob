@@ -22,13 +22,13 @@ use snob_ig::error::IgError;
 use snob_ig::login::{self, BrowserCookies, LoginError, ValidationOutcome};
 use snob_ig::pace::CancelToken;
 
+use crate::accounts::relay::Relay;
 use crate::browser::Browser;
 use crate::browser::headless::ProfileMark;
 use crate::browser::headless::profile::{self, ProfileSwap};
 use crate::browser::{cdp, owner};
-use crate::runtime::app::{Held, OpenConfig, Viewer};
-use crate::runtime::host::{self, Notices, Progress, Wait};
-use crate::runtime::relay::Relay;
+use crate::foundations::host::{self, Notices, Progress, Wait};
+use crate::session::app::{Held, OpenConfig, Viewer};
 
 /// Where a session came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,16 +187,16 @@ pub async fn welcome(paths: &AppPaths, secrets: &SecretStore, viewer: &Viewer, c
         notices: host::current_notices(),
         ..host::Front::quiet()
     };
-    match crate::runtime::app::App::open_with(
+    match crate::session::app::App::open_with(
         &secrets.session_of(&account),
         &account,
         front,
         config,
     ) {
         Ok(Some(app)) => {
-            crate::runtime::viewer::look_again(&app, &account).await;
+            crate::accounts::viewer::look_again(&app, &account).await;
             if let Some(name) = viewer.username.as_deref().filter(|name| !name.is_empty()) {
-                crate::runtime::viewer::read_after_login(&app, &account, name).await;
+                crate::accounts::viewer::read_after_login(&app, &account, name).await;
             }
         }
         Ok(None) => {}
@@ -470,7 +470,7 @@ pub const LOGIN_TIMEOUT: std::time::Duration = cdp::LOGIN_TIMEOUT;
 
 /// [`in_a_window`], for a login watched from another machine: `browser` runs
 /// here without a window on `profile`, and its tab is relayed through a
-/// tunnel to a page in the person's own browser (`runtime::relay`) until the
+/// tunnel to a page in the person's own browser (`accounts::relay`) until the
 /// session is in it. `relayed` is handed the relay once the login page is
 /// on, for the front to say how to reach it. As in a windowed login, a
 /// profile still signed in is taken as it is, and `requested_user_agent`
@@ -711,7 +711,7 @@ pub async fn finish_with(
 
     // Checking a session is a request like any other, charged to the budget
     // of the account that signed in: repeated logins spend.
-    let pacer = crate::runtime::app::pacer_saying_a_line(
+    let pacer = crate::session::app::pacer_saying_a_line(
         &account,
         cancel.clone(),
         config.max_wait,
@@ -735,7 +735,7 @@ pub async fn finish_with(
                 Ok(Some(())) => {
                     // Beside the session it came with, and gone with it.
                     if let Some(face) = face {
-                        crate::runtime::viewer::keep(&account, face);
+                        crate::accounts::viewer::keep(&account, face);
                     }
                     Ok(outcome)
                 }
@@ -802,13 +802,13 @@ pub async fn finish_with(
         // Asked again, as the check's pacer is spent: what held it may be the
         // brake on every account rather than a cooldown of its own.
         ValidationOutcome::Skipped { until_ms } => Check::Skipped(
-            crate::runtime::app::pacer_saying_a_line(
+            crate::session::app::pacer_saying_a_line(
                 &account,
                 cancel.clone(),
                 config.max_wait,
                 Arc::clone(&notices),
             )
-            .and_then(|pacer| crate::runtime::app::held(&pacer, Some(paths)))
+            .and_then(|pacer| crate::session::app::held(&pacer, Some(paths)))
             .ok()
             .flatten()
             .unwrap_or(Held {

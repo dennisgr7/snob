@@ -12,7 +12,7 @@ use snob_core::budget::Sitting;
 use snob_core::model::{ListKind, StopReason, User};
 use snob_core::{Epoch, EpochMs, Pk};
 
-use crate::runtime::app::App;
+use crate::session::app::App;
 use crate::store::automations as automation_files;
 use crate::store::db::{
     Store, accounts, automation_marks, deliveries, mcp_acts, own_writes, rate_budget, shared,

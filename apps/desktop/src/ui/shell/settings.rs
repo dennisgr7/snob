@@ -18,7 +18,7 @@ use gpui_kit::{
     Bounds, Context, Entity, FocusHandle, Pixels, Subscription, WeakEntity, Window, point, px,
 };
 use snob_core::Pk;
-use snob_engine::runtime::storage::Kind;
+use snob_engine::local::storage::Kind;
 
 use super::Shell;
 use crate::backend::{Backend, Cleared, Forgotten, McpChange, McpClient, McpSettings, Storage};

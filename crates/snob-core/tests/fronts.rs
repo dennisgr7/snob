@@ -31,7 +31,7 @@ const FRONTS: [&str; 3] = [
 ];
 
 /// A way to send, a pace of its own, a browser by hand, an account opened
-/// past the door, and the engine's start-up. `runtime::pace` holds the pace's
+/// past the door, and the engine's start-up. `foundations::pace` holds the pace's
 /// numbers alone since the seal, so naming it is no longer counted.
 const NAMES: [&str; 17] = [
     ".client()",
@@ -374,7 +374,7 @@ pub mod cdp;
 #[cfg(not(feature = \"fixtures\"))]
 pub(crate) mod cdp;
 ";
-    let found = ways_to_send_handed_out("crates/snob-engine/src/runtime/ig.rs", planted);
+    let found = ways_to_send_handed_out("crates/snob-engine/src/foundations/ig.rs", planted);
     let lines: Vec<usize> = found
         .iter()
         .map(|f| f.split(':').nth(1).unwrap().parse().unwrap())
@@ -483,7 +483,7 @@ fn occurrences(line: &str, name: &str) -> usize {
 #[test]
 fn a_way_to_send_past_its_bound_is_caught() {
     let planted = "\
-use snob_engine::runtime::app::App;
+use snob_engine::session::app::App;
 // App::open_with in a comment is no call.
 fn walk() {
     let app = App::open_with(front, paths, config)?;

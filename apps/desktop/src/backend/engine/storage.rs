@@ -8,8 +8,8 @@ use std::sync::Arc;
 use snob_core::{Epoch, Pk};
 use snob_engine::api::accounts::storage::Request;
 use snob_engine::api::{self, Call, Who};
+use snob_engine::local::storage::Outcome;
 use snob_engine::platform::log;
-use snob_engine::runtime::storage::Outcome;
 use tokio::sync::watch;
 
 use super::EngineBackend;
@@ -29,8 +29,8 @@ use crate::state::prefs::{Appearance, Placement, Prefs};
 /// empty, the accounts signed in, and one left behind by a sign-out.
 #[cfg(feature = "testing")]
 fn fixed(accounts: &[Account]) -> Storage {
-    use snob_engine::runtime::disk::{Size, Volume};
-    use snob_engine::runtime::storage::Kind;
+    use snob_engine::local::disk::{Size, Volume};
+    use snob_engine::local::storage::Kind;
     let size = |bytes: u64, files: u64| Size { bytes, files };
     const GIB: u64 = 1024 * 1024 * 1024;
     let left = AccountStorage {

@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::Result;
 use snob_core::doc::mcp::{ChatYes, KeyHeld, McpSettings};
 use snob_engine::api;
-use snob_engine::runtime::exit::ExitCode;
+use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::{McpArgs, McpCommand};
 

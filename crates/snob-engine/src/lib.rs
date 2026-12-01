@@ -3,7 +3,7 @@
 //!
 //! **One engine for every front**: the command line, the MCP server and the
 //! desktop app all stand on this crate. **It asks nobody anything and draws
-//! nothing itself**: whoever runs it hands it a front ([`runtime::host`]), the
+//! nothing itself**: whoever runs it hands it a front ([`foundations::host`]), the
 //! command line its bars and prompts, an app its own views.
 //!
 //! **The door is [`Engine`] and [`api`]**: a host opens the engine once
@@ -21,7 +21,11 @@
 //! | `store` (private) | SQLite databases and their migrations, the directories, file permissions, sessions in the keyring or a file, `accounts.toml`, `watch.toml`, the automations' files, the views' cache, disk sizes, the old layout's move |
 //! | [`platform`] | the operating system: processes and their lines (`system::exe::Work`), pipes, sockets, locks, power; files; ffmpeg; the log ([`platform::log`]); updates |
 //! | [`browser`] | the browser installed, the DevTools protocol, the headless tab and its guard, the owner process that runs them for every command |
-//! | [`runtime`] | an account in use ([`runtime::app::App`]), the host's front ([`runtime::host`]), accounts, sessions, logins and sign-outs, the views' cache, storage, status, purge, the MCP server's settings and key, exit codes, sentences, and the value facades a front names |
+//! | [`foundations`] | what every part stands on, naming nothing above it: the host's front ([`foundations::host`]), exit codes and failures, a run's facts, the engine's sentences, and the values of Instagram's protocol a front may name |
+//! | [`session`] | one account in use ([`session::app::App`]): which account a call acts as, its budget and cooldown, the views' cache |
+//! | [`accounts`] | the accounts of this computer coming and going: logins (and from another machine), whose session is stored, an account's card, `status`, sign-outs and purges |
+//! | [`local`] | what is kept on this computer apart from any call: directories, secrets, private files and locks, the disk, the old layout, `watch.toml`, storage |
+//! | [`agents`] | the MCP server's settings, its key and a client's configuration, and the acts agents asked for |
 //! | [`actions`] | what is asked of Instagram or read back from history: lists and their crossings, profiles, posts, stories, highlights, downloads, fetches, history, imports, and the three writes |
 //! | [`reels`] | the app's Reels section, alone: the feed, play reports, a reel's files, comments and saves |
 //! | [`automation`] | the monitor (`watch`) and the automations |
@@ -35,7 +39,9 @@
 //! is its module path, so a moved module gets a row in
 //! `platform::log::MOVED_IN_THE_ENGINE`.
 
+pub mod accounts;
 pub mod actions;
+pub mod agents;
 pub mod api;
 pub mod automation;
 pub mod browser;
@@ -43,12 +49,14 @@ mod engine;
 #[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub mod fixtures;
+pub mod foundations;
 pub mod jobs;
+pub mod local;
 pub mod platform;
 pub mod reels;
-pub mod runtime;
 #[cfg(feature = "testing")]
 pub mod sandbox;
+pub mod session;
 pub(crate) mod store;
 
 pub use engine::{Account, Engine, EngineConfig, Helper, Layout, Opened, Transport};

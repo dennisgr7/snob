@@ -364,7 +364,7 @@ pub struct Kept {
 /// while its history or its cache is still here, so it can be seen and
 /// deleted; a directory with nothing of either left is not.
 pub fn kept(paths: &AppPaths) -> Kept {
-    let here = crate::runtime::account::signed_in_accounts(paths);
+    let here = crate::session::account::signed_in_accounts(paths);
     let usage = measure(paths);
     let registry = crate::store::registry::Registry::load(paths).ok();
     let named = |pk: Pk| {

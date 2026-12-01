@@ -324,8 +324,8 @@ pub enum Found {
 /// `canceled`), or a lost job's claim on a list it walks (`walked_elsewhere`,
 /// saying until when).
 pub fn vet(jobs: &[Seen], walk: &Walk, now: i64) -> anyhow::Result<Found> {
-    use crate::runtime::exit::{ExitCode, ExitError};
-    use crate::runtime::sentences;
+    use crate::foundations::exit::{ExitCode, ExitError};
+    use crate::foundations::sentences;
 
     if let Some(running) = jobs.iter().find(|seen| !seen.status.is_over()) {
         if running.stop_asked {
@@ -604,7 +604,7 @@ impl Stopping {
                 };
             }
             Err(e) => {
-                crate::runtime::host::warn(&format!(
+                crate::foundations::host::warn(&format!(
                     "could not hold the jobs of {}: {e}; asking them to stop without it",
                     account.dir().display()
                 ));
@@ -647,7 +647,7 @@ impl Stopping {
 fn ask_every_job_to_stop(account: &AccountPaths) -> Vec<JobId> {
     let now = snob_core::clock::now_ms().get();
     let every = ids(account).unwrap_or_else(|e| {
-        crate::runtime::host::warn(&format!(
+        crate::foundations::host::warn(&format!(
             "could not read the jobs of {}: {e}; going on without stopping them",
             account.dir().display()
         ));
@@ -662,7 +662,7 @@ fn ask_every_job_to_stop(account: &AccountPaths) -> Vec<JobId> {
                 // What it is doing is unknown, so it is asked all the
                 // same; a `stop` in a job that is over changes nothing.
                 let sent = private_marker(&file(&account.job_dir(&id), "stop"));
-                crate::runtime::host::warn(&format!(
+                crate::foundations::host::warn(&format!(
                     "could not read job {}: {e}; {}, and going on",
                     id.as_str(),
                     match sent {
@@ -678,7 +678,7 @@ fn ask_every_job_to_stop(account: &AccountPaths) -> Vec<JobId> {
         }
         match ask_to_stop(&seen) {
             Ok(()) => asked.push(seen.id),
-            Err(e) => crate::runtime::host::warn(&format!(
+            Err(e) => crate::foundations::host::warn(&format!(
                 "could not ask job {} to stop: {e}; going on",
                 seen.id.as_str()
             )),
@@ -1022,8 +1022,8 @@ mod tests {
         match vetted {
             Ok(_) => None,
             Err(e) => e
-                .downcast_ref::<crate::runtime::exit::ExitError>()
-                .and_then(crate::runtime::exit::ExitError::reason),
+                .downcast_ref::<crate::foundations::exit::ExitError>()
+                .and_then(crate::foundations::exit::ExitError::reason),
         }
     }
 

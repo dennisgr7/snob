@@ -1,5 +1,5 @@
 //! `mcp_client_config`: what to add to a client's configuration so it starts
-//! `snob mcp`, or reaches one already serving (`runtime::mcp_server::clients`).
+//! `snob mcp`, or reaches one already serving (`agents::mcp_server::clients`).
 //! Printed or copied, **never written**: the snippet names this computer's
 //! `snob` and the server's flags, and for a remote server holds no key.
 
@@ -8,10 +8,10 @@ use std::time::Duration;
 use serde::Serialize;
 use snob_core::doc::mcp::{McpClient, McpClientConfig};
 
+use crate::agents::mcp_server::clients::{self, ServerFlags};
+use crate::agents::mcp_server::{MAX_WAIT, longest_call};
 use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
-use crate::runtime::exit::{ExitCode, ExitError};
-use crate::runtime::mcp_server::clients::{self, ServerFlags};
-use crate::runtime::mcp_server::{MAX_WAIT, longest_call};
+use crate::foundations::exit::{ExitCode, ExitError};
 
 pub struct ClientConfig;
 

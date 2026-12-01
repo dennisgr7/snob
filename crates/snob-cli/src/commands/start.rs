@@ -6,10 +6,10 @@
 
 use anyhow::Result;
 use snob_engine::actions::history;
-use snob_engine::runtime::account::{self, Registry};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::sentences;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::session::account::{self, Registry};
 
 /// What is said when the command is missing on a terminal.
 pub fn run(paths: &AppPaths, flag: Option<&str>, env: Option<&str>) -> Result<ExitCode> {

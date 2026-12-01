@@ -13,8 +13,8 @@ pub struct Scratch(PathBuf);
 impl Scratch {
     /// Sweeps abandoned scratch directories under `paths` and creates a fresh
     /// one for this browsing session.
-    pub fn open(paths: &snob_engine::runtime::paths::AppPaths) -> Result<Self> {
-        snob_engine::runtime::fs_security::sweep_old_scratch(
+    pub fn open(paths: &snob_engine::local::paths::AppPaths) -> Result<Self> {
+        snob_engine::local::fs_security::sweep_old_scratch(
             &paths.stories_root(),
             snob_engine::platform::files::ABANDONED_AFTER,
         );
@@ -24,7 +24,7 @@ impl Scratch {
     pub fn new(dir: PathBuf) -> Result<Self> {
         // Fresh, not adopted: the name carries the process id, which anybody on
         // the machine can guess ahead of time.
-        snob_engine::runtime::fs_security::create_fresh_scratch_dir(&dir)
+        snob_engine::local::fs_security::create_fresh_scratch_dir(&dir)
             .with_context(|| format!("could not create {}", dir.display()))?;
         Ok(Self(dir))
     }

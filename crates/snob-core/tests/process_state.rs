@@ -126,12 +126,12 @@ const PROCESS_STATE: &[(&str, &str, &str)] = &[
         "where this process sits, read once",
     ),
     (
-        "crates/snob-engine/src/runtime/host.rs",
+        "crates/snob-engine/src/foundations/host.rs",
         "TASK_NOTICES",
         "a task-local: the notices of one call, never the process's",
     ),
     (
-        "crates/snob-engine/src/runtime/host.rs",
+        "crates/snob-engine/src/foundations/host.rs",
         "FALLBACK_NOTICES",
         "where notices go outside any call; set at start-up; Engine::open's alone from wave 1 (DESIGN 1.3)",
     ),
@@ -228,7 +228,7 @@ const TERMINAL_PARTS: [&str; 4] = [
 /// Today's counts: a file of the engine, a name of [`TERMINAL`], and the
 /// most of it the file may hold.
 const TERMINAL_BOUNDS: &[(&str, &str, usize)] =
-    &[("crates/snob-engine/src/runtime/host.rs", "eprintln!", 2)];
+    &[("crates/snob-engine/src/foundations/host.rs", "eprintln!", 2)];
 
 #[test]
 fn no_new_process_state() {
@@ -447,7 +447,7 @@ pub fn tell(text: &str) {
     std::process::exit(1);
 }
 ";
-    let held = terminal_names("crates/snob-engine/src/runtime/status.rs", planted);
+    let held = terminal_names("crates/snob-engine/src/accounts/status.rs", planted);
     for name in TERMINAL {
         assert_eq!(held.get(name), Some(&1), "{name}");
     }
@@ -462,11 +462,14 @@ pub fn tell(text: &str) {
     let mut counts = BTreeMap::new();
     for (name, count) in held {
         counts.insert(
-            ("crates/snob-engine/src/runtime/status.rs".to_string(), name),
+            (
+                "crates/snob-engine/src/accounts/status.rs".to_string(),
+                name,
+            ),
             count,
         );
     }
-    let bounds = [("crates/snob-engine/src/runtime/status.rs", "eprintln!", 1)];
+    let bounds = [("crates/snob-engine/src/accounts/status.rs", "eprintln!", 1)];
     let over = over_bounds(&counts, &bounds);
     assert_eq!(over.len(), TERMINAL.len() - 1, "{over:?}");
 }

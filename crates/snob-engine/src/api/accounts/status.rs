@@ -2,12 +2,12 @@
 //! **It answers in a cooldown instead of refusing** (`WhenHeld::Answer`),
 //! the cooldown being part of what it says; with no session it answers too,
 //! saying so. It opens no account: everything it says is read from files
-//! (`runtime::status::report`).
+//! (`accounts::status::report`).
 
 use serde::Serialize;
 
+use crate::accounts::status::{self, Sections};
 use crate::api::{By, Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
-use crate::runtime::status::{self, Sections};
 use snob_core::doc::status::Report;
 
 pub struct Status;
@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(signed_in.to_json()["session"]["pk"], ME.get());
         assert_eq!(signed_in.to_json()["viewer"]["username"], "me");
 
-        crate::runtime::budget::start_cooldown_for_test(
+        crate::session::budget::start_cooldown_for_test(
             &me,
             "429",
             std::time::Duration::from_secs(3600),

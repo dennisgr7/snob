@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use snob_core::Epoch;
-use snob_engine::runtime::fs_security;
-use snob_engine::runtime::paths::AppPaths;
+use snob_engine::local::fs_security;
+use snob_engine::local::paths::AppPaths;
 
 use super::flow::Method;
 

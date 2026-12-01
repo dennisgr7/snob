@@ -10,7 +10,7 @@
 
 use anyhow::Result;
 use snob_engine::api::{Call, Document, Failure, Yes};
-use snob_engine::runtime::exit::ExitCode;
+use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::FollowArgs;
 use crate::ui;
@@ -56,7 +56,7 @@ pub async fn run(args: FollowArgs, verb: Verb) -> Result<ExitCode> {
 /// how to answer in advance here.
 pub(crate) fn in_advance(failure: Failure, past: &str) -> anyhow::Error {
     if failure.reason() == Some(snob_core::doc::error::Reason::ConsentRequired) {
-        return snob_engine::runtime::sentences::refuse_unattended(
+        return snob_engine::foundations::sentences::refuse_unattended(
             format!("nothing was {past}: it needs confirmation"),
             "Pass -y to confirm in advance.".to_string(),
         );

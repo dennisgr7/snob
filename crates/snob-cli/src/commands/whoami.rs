@@ -7,7 +7,7 @@ use anyhow::Result;
 use snob_core::doc::whoami::{Checked, NotChecked, Whoami};
 use snob_engine::api;
 use snob_engine::api::Document;
-use snob_engine::runtime::exit::ExitCode;
+use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::WhoamiArgs;
 use crate::report;

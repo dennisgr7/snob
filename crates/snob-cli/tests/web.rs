@@ -13,11 +13,11 @@ use std::sync::Arc;
 use snob_core::Pk;
 use snob_core::session::{Session, SessionOrigin};
 use snob_engine::fixtures;
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::ig::allowlist::Operation;
-use snob_engine::runtime::ig::client::page::{Page, PageRequest};
-use snob_engine::runtime::ig::page_values::PageValues;
-use snob_engine::runtime::ig::web::{Ask, Call, Told};
+use snob_engine::foundations::ig::allowlist::Operation;
+use snob_engine::foundations::ig::client::page::{Page, PageRequest};
+use snob_engine::foundations::ig::page_values::PageValues;
+use snob_engine::foundations::ig::web::{Ask, Call, Told};
+use snob_engine::session::app::{App, Viewer};
 use wiremock::MockServer;
 
 mod common;
@@ -131,7 +131,7 @@ async fn the_audit_flags_a_retired_read_and_a_call_the_allowlist_refuses() {
     let server = world.serve_web().await;
     let tab = TestTab::new(&world, &session());
     let get = |path: &str| PageRequest {
-        method: snob_engine::runtime::ig::client::page::Method::Get,
+        method: snob_engine::foundations::ig::client::page::Method::Get,
         url: format!("{}{path}", server.uri()),
         headers: Vec::new(),
         referrer: format!("{}/", server.uri()),
@@ -232,7 +232,7 @@ async fn a_later_list_page_carries_the_claim_the_apps_claim_call_was_handed() {
         .friendships_page(
             Pk::new(ig::SOMEONE),
             "someone",
-            snob_engine::runtime::ig::client::Direction::Followers,
+            snob_engine::foundations::ig::client::Direction::Followers,
             12,
             None,
         )
@@ -244,7 +244,7 @@ async fn a_later_list_page_carries_the_claim_the_apps_claim_call_was_handed() {
         .friendships_page(
             Pk::new(ig::SOMEONE),
             "someone",
-            snob_engine::runtime::ig::client::Direction::Followers,
+            snob_engine::foundations::ig::client::Direction::Followers,
             12,
             Some(&cursor),
         )
@@ -259,13 +259,13 @@ fn client_as(
     server: &MockServer,
     world: &World,
     stored: Option<&str>,
-) -> snob_engine::runtime::ig::IgClient {
+) -> snob_engine::foundations::ig::IgClient {
     let mut session = session();
     session.username = stored.map(str::to_string);
     let tab = Arc::new(TestTab::new(world, &session));
-    snob_engine::runtime::ig::IgClient::new(
+    snob_engine::foundations::ig::IgClient::new(
         session,
-        snob_engine::runtime::ig::pace::Pacer::unlimited(),
+        snob_engine::foundations::ig::pace::Pacer::unlimited(),
     )
     .unwrap()
     .with_base_url(url::Url::parse(&server.uri()).unwrap())
@@ -312,12 +312,12 @@ async fn a_logged_out_document_is_an_expired_session() {
     assert!(
         matches!(
             error,
-            snob_engine::runtime::ig::error::IgError::SessionExpired
+            snob_engine::foundations::ig::error::IgError::SessionExpired
         ),
         "{error:?}"
     );
-    let code = snob_engine::runtime::exit::from_ig_error(&error);
-    assert_eq!(snob_engine::runtime::exit::code(code), 3);
+    let code = snob_engine::foundations::exit::from_ig_error(&error);
+    assert_eq!(snob_engine::foundations::exit::code(code), 3);
     assert_eq!(common::requests(&server).await, 0, "nothing was sent");
 }
 
@@ -334,7 +334,7 @@ async fn a_logged_out_document_looks_up_no_name() {
     assert!(
         matches!(
             error,
-            snob_engine::runtime::ig::error::IgError::SessionExpired
+            snob_engine::foundations::ig::error::IgError::SessionExpired
         ),
         "{error:?}"
     );
@@ -923,7 +923,7 @@ async fn a_page_not_ready_ends_the_tick_and_the_next_one_tries_again() {
     let mut app = app_of(&world);
     let error = watch::tick(&mut app, &watched).await.unwrap_err();
     assert_eq!(
-        snob_engine::runtime::exit::code(snob_engine::runtime::exit::exit_code_for(&error)),
+        snob_engine::foundations::exit::code(snob_engine::foundations::exit::exit_code_for(&error)),
         1,
         "{error:#}"
     );
@@ -950,7 +950,7 @@ async fn a_logged_out_document_ends_the_tick_with_exit_3() {
     let mut app = app_on(&server, &world, tmp.path());
     let error = watch::tick(&mut app, &Watched::own()).await.unwrap_err();
     assert_eq!(
-        snob_engine::runtime::exit::code(snob_engine::runtime::exit::exit_code_for(&error)),
+        snob_engine::foundations::exit::code(snob_engine::foundations::exit::exit_code_for(&error)),
         3,
         "{error:#}"
     );
@@ -1116,7 +1116,7 @@ async fn a_list_served_with_repeats_is_truncated_and_exits_1() {
     .unwrap();
     assert_eq!(outcome.reason, StopReason::Truncated);
     assert_eq!(
-        snob_engine::runtime::exit::code(outcome.exit_code_for_a_printed_result()),
+        snob_engine::foundations::exit::code(outcome.exit_code_for_a_printed_result()),
         1
     );
 }
@@ -1700,7 +1700,7 @@ async fn pfp_without_a_full_size_address_takes_the_smaller_picture() {
 /// The `doc_id`s a run knows: none, so each write goes under its seed.
 struct Seeds;
 
-impl snob_engine::runtime::ig::graphql::DocIds for Seeds {
+impl snob_engine::foundations::ig::graphql::DocIds for Seeds {
     fn get(&self, _: &str) -> Option<String> {
         None
     }
@@ -1776,8 +1776,8 @@ async fn a_follow_and_an_unfollow_go_out_in_the_apps_form() {
 /// not built and nothing is sent; with the profile loaded again, it goes.
 #[tokio::test]
 async fn a_write_is_built_only_on_the_profile_it_is_made_from() {
-    use snob_engine::runtime::ig::client::page::PageError;
-    use snob_engine::runtime::ig::graphql::{self, Mutation};
+    use snob_engine::foundations::ig::client::page::PageError;
+    use snob_engine::foundations::ig::graphql::{self, Mutation};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -1833,7 +1833,7 @@ async fn a_write_from_a_logged_out_document_is_not_asked() {
     assert!(
         matches!(
             error,
-            snob_engine::runtime::ig::error::IgError::SessionExpired
+            snob_engine::foundations::ig::error::IgError::SessionExpired
         ),
         "{error:?}"
     );
@@ -1993,7 +1993,7 @@ async fn a_grid_is_the_posts_query_and_then_its_next_page() {
 #[tokio::test]
 async fn a_grid_read_stops_at_the_page_that_holds_a_known_post() {
     use snob_engine::actions::posts::{Fetched, read_grid};
-    use snob_engine::runtime::shortcode::MediaPk;
+    use snob_engine::foundations::shortcode::MediaPk;
 
     let world = World::new();
     // Thirty posts, of which the owner pinned an old one, the twentieth.
@@ -2202,7 +2202,7 @@ async fn a_post_opens_with_its_comments_and_info_from_its_own_page() {
     );
 
     let reel = ig::post_pk(ig::SOMEONE, 1);
-    let link = snob_engine::runtime::shortcode::Shortcode::parse(&format!(
+    let link = snob_engine::foundations::shortcode::Shortcode::parse(&format!(
         "https://www.instagram.com/reel/{}/?utm_source=ig_web_copy_link",
         ig::code_of(reel)
     ))
@@ -2255,7 +2255,7 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
         .with_priority(1)
         .mount(&server)
         .await;
-    let link = snob_engine::runtime::shortcode::Shortcode::parse(&format!(
+    let link = snob_engine::foundations::shortcode::Shortcode::parse(&format!(
         "https://www.instagram.com/p/{}/",
         ig::code_of(shown)
     ))
@@ -2274,7 +2274,7 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
 
     // A pk the fake holds no post for: its comments and its info both refuse.
     let gone = ig::post_pk(ig::SOMEONE, 0) + 900_000;
-    let link = snob_engine::runtime::shortcode::Shortcode::parse(&format!(
+    let link = snob_engine::foundations::shortcode::Shortcode::parse(&format!(
         "https://www.instagram.com/p/{}/",
         ig::code_of(gone)
     ))
@@ -2296,7 +2296,7 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
         .with_priority(1)
         .mount(&server)
         .await;
-    let link = snob_engine::runtime::shortcode::Shortcode::parse(&format!(
+    let link = snob_engine::foundations::shortcode::Shortcode::parse(&format!(
         "https://www.instagram.com/reel/{}/",
         ig::code_of(reel)
     ))
@@ -2304,8 +2304,8 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
     let since = common::requests(&server).await;
     let error = open_link(&app, &link).await.unwrap_err();
     assert_eq!(
-        snob_engine::runtime::exit::exit_code_for(&error),
-        snob_engine::runtime::exit::ExitCode::RateLimited,
+        snob_engine::foundations::exit::exit_code_for(&error),
+        snob_engine::foundations::exit::ExitCode::RateLimited,
         "{error:#}"
     );
     assert_eq!(
@@ -2323,7 +2323,7 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
 #[tokio::test]
 async fn a_tab_is_asked_by_pk_from_the_profile() {
     use snob_engine::actions::posts::{Fetched, read_tab};
-    use snob_engine::runtime::ig::ProfileTab;
+    use snob_engine::foundations::ig::ProfileTab;
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| p.tab_posts = 18);
@@ -2417,8 +2417,8 @@ async fn a_tab_is_asked_by_pk_from_the_profile() {
 #[tokio::test]
 async fn a_tabs_next_page_comes_from_the_cursor_the_page_before_handed_out() {
     use snob_engine::actions::posts::{first_page, page_after};
-    use snob_engine::runtime::budget;
-    use snob_engine::runtime::ig::ProfileTab;
+    use snob_engine::foundations::ig::ProfileTab;
+    use snob_engine::session::budget;
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| p.tab_posts = 18);
@@ -2497,7 +2497,7 @@ async fn a_tabs_next_page_comes_from_the_cursor_the_page_before_handed_out() {
 #[tokio::test]
 async fn a_tab_opened_for_a_page_that_failed_is_not_opened_again() {
     use snob_engine::actions::posts::{first_page, page_after};
-    use snob_engine::runtime::ig::ProfileTab;
+    use snob_engine::foundations::ig::ProfileTab;
     use wiremock::matchers::{body_string_contains, method, path};
 
     let world = World::new();
@@ -2571,7 +2571,7 @@ async fn a_grids_next_page_comes_from_the_cursor_its_first_page_handed_out() {
 #[tokio::test]
 async fn an_account_with_no_posts_can_still_have_reels() {
     use snob_engine::actions::posts::{Fetched, PostKind, read_grid, read_tab};
-    use snob_engine::runtime::ig::ProfileTab;
+    use snob_engine::foundations::ig::ProfileTab;
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| {
@@ -2641,7 +2641,7 @@ async fn an_account_with_no_posts_can_still_have_reels() {
 #[tokio::test]
 async fn a_private_account_not_followed_is_asked_for_no_tab() {
     use snob_engine::actions::posts::{Fetched, read_tab};
-    use snob_engine::runtime::ig::ProfileTab;
+    use snob_engine::foundations::ig::ProfileTab;
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -2675,7 +2675,7 @@ async fn a_private_account_not_followed_is_asked_for_no_tab() {
 #[tokio::test]
 async fn a_tabs_post_is_read_whole_by_its_info_before_it_is_saved() {
     use snob_engine::actions::posts::{Fetched, filled, read_tab};
-    use snob_engine::runtime::ig::ProfileTab;
+    use snob_engine::foundations::ig::ProfileTab;
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| p.tab_posts = 2);
@@ -2729,7 +2729,7 @@ async fn a_tabs_post_is_read_whole_by_its_info_before_it_is_saved() {
 #[tokio::test]
 async fn a_feed_video_of_the_reels_tab_keeps_its_views_apart_from_plays() {
     use snob_engine::actions::posts::{Fetched, filled, read_tab};
-    use snob_engine::runtime::ig::ProfileTab;
+    use snob_engine::foundations::ig::ProfileTab;
 
     let world = World::new();
     world.person(ig::SOMEONE, |p| p.tab_posts = 13);
@@ -2766,7 +2766,7 @@ async fn a_feed_video_of_the_reels_tab_keeps_its_views_apart_from_plays() {
 #[tokio::test]
 async fn replies_are_read_under_their_comment_from_the_posts_page() {
     use snob_engine::actions::posts::{Fetched, fetch_grid, open, read_threads};
-    use snob_engine::runtime::shortcode::CommentPk;
+    use snob_engine::foundations::shortcode::CommentPk;
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -2848,7 +2848,7 @@ async fn a_posts_likers_are_the_dialogs_query_from_its_page_and_nothing_follows(
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
     let media = ig::post_pk(ig::SOMEONE, 0);
-    let link = snob_engine::runtime::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
+    let link = snob_engine::foundations::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
     let since = common::requests(&server).await;
     let post = snob_engine::actions::posts::fetch_link(&app, &link)
         .await
@@ -2894,7 +2894,7 @@ async fn a_likers_query_not_served_falls_back_to_the_rest_likers_once() {
     let tmp = tempfile::tempdir().unwrap();
     let app = app_on(&server, &world, tmp.path());
     let media = ig::post_pk(ig::SOMEONE, 0);
-    let link = snob_engine::runtime::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
+    let link = snob_engine::foundations::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
     let post = snob_engine::actions::posts::fetch_link(&app, &link)
         .await
         .unwrap();
@@ -3149,7 +3149,10 @@ async fn a_private_account_not_followed_is_said_hidden_and_its_grid_is_not_asked
         .await
         .unwrap();
     assert_eq!(tick.posts_skipped(), Some(PostsSkipped::Hidden));
-    assert_eq!(tick.outcome(), snob_engine::runtime::exit::ExitCode::Error);
+    assert_eq!(
+        tick.outcome(),
+        snob_engine::foundations::exit::ExitCode::Error
+    );
     assert!(
         !queries_since(&server, 0)
             .await
@@ -3197,7 +3200,7 @@ async fn posts_are_not_read_in_a_cooldown() {
     assert_eq!(tick.posts_skipped(), Some(PostsSkipped::Cooldown));
     assert_eq!(
         tick.outcome(),
-        snob_engine::runtime::exit::ExitCode::RateLimited
+        snob_engine::foundations::exit::ExitCode::RateLimited
     );
     assert!(sent_since(&server, since).await.is_empty());
 }
@@ -3218,7 +3221,7 @@ async fn posts_read_less_than_an_hour_ago_are_not_read_again() {
     let tick = tick_and_commit(&server, &world, tmp.path(), &watched).await;
     assert_eq!(tick.posts_skipped(), Some(PostsSkipped::ReadRecently));
     assert_eq!(tick.requests, 0);
-    assert_eq!(tick.outcome(), snob_engine::runtime::exit::ExitCode::Ok);
+    assert_eq!(tick.outcome(), snob_engine::foundations::exit::ExitCode::Ok);
     assert!(sent_since(&server, since).await.is_empty());
 }
 
@@ -3285,7 +3288,7 @@ async fn a_push_back_on_the_grid_still_reports_what_the_lists_found() {
         "{:?}",
         tick.lists
     );
-    assert_eq!(tick.outcome(), snob_engine::runtime::exit::ExitCode::Ok);
+    assert_eq!(tick.outcome(), snob_engine::foundations::exit::ExitCode::Ok);
     let posts_asked = queries_since(&server, 0)
         .await
         .iter()
@@ -3333,7 +3336,7 @@ fn saving_to(name: &str, dir: &std::path::Path) -> snob_engine::automation::watc
         false,
         Some(PostsWatch {
             save_to: Some(dir.to_path_buf()),
-            quality: Some(snob_engine::runtime::watch_config::VideoQuality::Compat),
+            quality: Some(snob_engine::local::watch_config::VideoQuality::Compat),
         }),
     )
 }
@@ -3643,7 +3646,7 @@ async fn a_capped_list_of_sixty_declared_is_truncated_and_never_stored_whole() {
         })
     );
     assert_eq!(
-        snob_engine::runtime::exit::code(outcome.exit_code_for_a_printed_result()),
+        snob_engine::foundations::exit::code(outcome.exit_code_for_a_printed_result()),
         1
     );
     let pages = server

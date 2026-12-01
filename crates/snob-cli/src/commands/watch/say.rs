@@ -9,7 +9,7 @@ use snob_engine::automation::automations::read::{Changes, Found};
 use snob_engine::automation::watch::check::Problem;
 use snob_engine::automation::watch::posts::{PostsReport, PostsSkipped, SavedPost};
 use snob_engine::automation::watch::{RunTiming, Skipped, TickReport, WatchReport};
-use snob_engine::runtime::sentences;
+use snob_engine::foundations::sentences;
 
 use crate::report;
 use snob_core::watch::posts::Basis as PostsBasis;
@@ -595,7 +595,7 @@ mod tests {
     use snob_core::watch::{Basis, ListDiff, Rename};
     use snob_core::{EpochMs, Pk};
     use snob_engine::automation::watch::{ListReport, TickPosts};
-    use snob_engine::runtime::app::Held;
+    use snob_engine::session::app::Held;
 
     /// Every reason a check can give says something.
     ///

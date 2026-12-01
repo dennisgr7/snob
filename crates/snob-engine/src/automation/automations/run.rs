@@ -25,9 +25,9 @@ use crate::automation::watch::delivery::{Delivery, delivery_of, run_id, send_one
 use crate::automation::watch::posts::refuse_what_cannot_be_saved;
 use crate::automation::watch::run::{RunItem, RunObserver, drain_all, run_viewers};
 use crate::automation::watch::wire::outgoing;
-use crate::runtime::app::{App, OpenConfig, Viewer};
-use crate::runtime::exit::{ExitCode, ExitError, exit_code_for, from_chain};
-use crate::runtime::host::Front;
+use crate::foundations::exit::{ExitCode, ExitError, exit_code_for, from_chain};
+use crate::foundations::host::Front;
+use crate::session::app::{App, OpenConfig, Viewer};
 
 /// What a front does with an automation's findings during a run.
 pub trait AutomationObserver: RunObserver {
@@ -417,7 +417,7 @@ async fn read_others(
             break;
         }
         let Some(pk) = viewer else {
-            let e = crate::runtime::sentences::no_session();
+            let e = crate::foundations::sentences::no_session();
             fold(&mut summary, failed(e), observer);
             continue;
         };
@@ -610,7 +610,7 @@ pub async fn run_due(
 ) -> Vec<RunSummary> {
     let kept = all(paths);
     for unreadable in &kept.unreadable {
-        crate::runtime::host::warn(unreadable);
+        crate::foundations::host::warn(unreadable);
     }
     let mut ran = Vec::new();
     for automation in kept
@@ -627,7 +627,7 @@ pub async fn run_due(
                 continue;
             }
         };
-        crate::runtime::host::info(&format!(
+        crate::foundations::host::info(&format!(
             "Running \"{}\", which is due.",
             printable(&automation.name)
         ));

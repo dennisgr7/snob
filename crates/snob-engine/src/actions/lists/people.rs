@@ -8,7 +8,7 @@ use snob_core::model::{ListKind, User};
 use snob_core::sets;
 use snob_core::{Epoch, Pk};
 
-use crate::runtime::app::App;
+use crate::session::app::App;
 use crate::store::db::{Store, own_writes, snapshots};
 use crate::store::paths::AccountPaths;
 

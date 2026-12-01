@@ -20,7 +20,7 @@ use snob_core::{Epoch, EpochMs, Pk};
 
 use super::{Status, show};
 use crate::actions::lists::ListQuery;
-use crate::runtime::exit::{ExitCode, ExitError};
+use crate::foundations::exit::{ExitCode, ExitError};
 
 /// How long a start is given to answer before it is asked to stop.
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
@@ -221,7 +221,7 @@ fn refusal(told: &str) -> Option<ExitError> {
     let code = error["exit"]
         .as_i64()
         .and_then(|number| i32::try_from(number).ok())
-        .and_then(crate::runtime::exit::outcome_of)
+        .and_then(crate::foundations::exit::outcome_of)
         .unwrap_or(ExitCode::Error);
     let message = error["message"]
         .as_str()
@@ -452,7 +452,7 @@ impl Ended {
         let exit = finished["exit_number"]
             .as_i64()
             .and_then(|number| i32::try_from(number).ok())
-            .and_then(crate::runtime::exit::outcome_of)
+            .and_then(crate::foundations::exit::outcome_of)
             .unwrap_or(ExitCode::Error);
         Self {
             exit,
@@ -587,11 +587,11 @@ impl Ended {
             (Some("walked_elsewhere"), _) => short(Why::Elsewhere {
                 until: self.retry_at,
             }),
-            (Some(crate::runtime::sentences::LIMITED_REASON), _) => short(Why::Limited),
+            (Some(crate::foundations::sentences::LIMITED_REASON), _) => short(Why::Limited),
             (
                 Some(
-                    crate::runtime::sentences::STORED_MOMENTS
-                    | crate::runtime::sentences::DIFFERENT_MOMENTS,
+                    crate::foundations::sentences::STORED_MOMENTS
+                    | crate::foundations::sentences::DIFFERENT_MOMENTS,
                 ),
                 _,
             ) => End::Apart,

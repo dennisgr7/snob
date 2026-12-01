@@ -14,8 +14,8 @@ use snob_core::Pk;
 use snob_core::doc::ViewerRef;
 use snob_core::doc::purge::Purged;
 
-use crate::runtime::app::Viewer;
-use crate::runtime::logout::{self, Browsers, Stopped};
+use crate::accounts::logout::{self, Browsers, Stopped};
+use crate::session::app::Viewer;
 
 /// What a purge would remove, worked out before anything is deleted.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -142,7 +142,7 @@ pub fn survey(store: &SecretStore, app_paths: &AppPaths) -> Plan {
             .filter(|dir| {
                 let safe = is_safe_to_remove(dir);
                 if !safe {
-                    crate::runtime::host::warn(&format!(
+                    crate::foundations::host::warn(&format!(
                         "not removing {}: it is not where this tool's data belongs",
                         dir.display()
                     ));
@@ -330,12 +330,12 @@ pub async fn carry_out(
             } else {
                 "a stored directory"
             };
-            crate::runtime::host::warn(&format!(
+            crate::foundations::host::warn(&format!(
                 "could not remove {what}: {}",
                 failure.why_without_paths
             ));
         } else {
-            crate::runtime::host::warn(&format!(
+            crate::foundations::host::warn(&format!(
                 "could not remove {}: {}",
                 failure.what, failure.why
             ));

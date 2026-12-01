@@ -7,11 +7,11 @@ use crate::store::db::watch as watch_store;
 use crate::store::secrets::SecretStore;
 use snob_core::{Epoch, Pk};
 
-use crate::runtime::exit::ExitCode;
+use crate::foundations::exit::ExitCode;
 use crate::store::config::WatchConfig;
 use snob_core::watch::schedule::{self, Schedule};
 
-use crate::runtime::app::{App, Held};
+use crate::session::app::{App, Held};
 
 /// How a single check came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -298,7 +298,7 @@ pub async fn with_a_session(
             },
             verdict: Verdict::Failed,
             problem: Some(Problem::Foreign(
-                crate::runtime::sentences::what_instagram_said(&e),
+                crate::foundations::sentences::what_instagram_said(&e),
             )),
         },
     };
@@ -495,7 +495,7 @@ async fn account_of(
                             what,
                             verdict: Verdict::Failed,
                             problem: Some(Problem::Foreign(
-                                crate::runtime::sentences::what_instagram_said(&e),
+                                crate::foundations::sentences::what_instagram_said(&e),
                             )),
                         },
                         None,
@@ -558,7 +558,7 @@ async fn account_of(
                 what,
                 verdict: Verdict::Failed,
                 problem: Some(Problem::Foreign(
-                    crate::runtime::sentences::what_instagram_said(&e),
+                    crate::foundations::sentences::what_instagram_said(&e),
                 )),
             },
             None,

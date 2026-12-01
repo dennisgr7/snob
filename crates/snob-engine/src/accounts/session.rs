@@ -12,12 +12,12 @@ use snob_ig::client::IgClient;
 pub use snob_core::doc::whoami::Checked;
 
 use crate::browser::owner;
+use crate::foundations::exit::{self, ExitCode};
+use crate::foundations::facts::Viewer;
+use crate::foundations::host::Front;
+use crate::foundations::sentences;
 use crate::platform::system::interrupt;
-use crate::runtime::app::{self, OpenConfig};
-use crate::runtime::exit::{self, ExitCode};
-use crate::runtime::facts::Viewer;
-use crate::runtime::host::Front;
-use crate::runtime::sentences;
+use crate::session::app::{self, OpenConfig};
 use crate::store::paths::AccountPaths;
 use crate::store::secrets::SecretStore;
 

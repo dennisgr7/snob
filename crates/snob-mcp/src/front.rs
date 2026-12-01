@@ -2,9 +2,9 @@
 //!
 //! Every inline tool runs on `snob-engine` on the server's one runtime
 //! ([`on_the_engine`]), raced in the originating request task so:
-//! - progress updates from `snob_engine::runtime::host::Progress` flow through
+//! - progress updates from `snob_engine::foundations::host::Progress` flow through
 //!   an unbounded channel to `peer.notify_progress(...)` in the request task;
-//! - notices from `snob_engine::runtime::host::Notices` are scoped via
+//! - notices from `snob_engine::foundations::host::Notices` are scoped via
 //!   `host::with_notices(...)` per task and never leak between concurrent calls;
 //! - cancellation links both the per-call `context.ct` and the server's
 //!   `closing` token into a single `CancelToken` handed to the engine;
@@ -30,14 +30,14 @@ use snob_core::Epoch;
 use snob_core::model::{ListKind, StopReason};
 use snob_engine::api::CancelToken;
 use snob_engine::browser::owner;
-use snob_engine::runtime::account::{AccountList, Registry, list_accounts, resolve_if_any};
-use snob_engine::runtime::app::{App, OpenConfig};
-use snob_engine::runtime::host::{self, Front, NobodyToAsk, Notices, Progress, Served, Wait};
-use snob_engine::runtime::pager::{Event, Limited};
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::sentences;
-use snob_engine::runtime::tls::Trust;
+use snob_engine::foundations::host::{self, Front, NobodyToAsk, Notices, Progress, Served, Wait};
+use snob_engine::foundations::pager::{Event, Limited};
+use snob_engine::foundations::sentences;
+use snob_engine::foundations::tls::Trust;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::account::{AccountList, Registry, list_accounts, resolve_if_any};
+use snob_engine::session::app::{App, OpenConfig};
 use snob_engine::{Engine, EngineConfig, Helper, Layout, Transport};
 use tokio::sync::{OnceCell, mpsc};
 
@@ -83,7 +83,7 @@ impl ServerEnv {
             helper: config.helper,
             transport: config.transport,
             max_wait: crate::MAX_WAIT,
-            writes_a_day: snob_engine::runtime::mcp_acts::WRITES_A_DAY,
+            writes_a_day: snob_engine::agents::mcp_acts::WRITES_A_DAY,
             stop: CancelToken::default(),
             engine: OnceCell::new(),
         }

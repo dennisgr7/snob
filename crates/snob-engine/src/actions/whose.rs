@@ -7,7 +7,7 @@ use anyhow::Result;
 use snob_core::Pk;
 
 use crate::actions::lists::target;
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// The account a read is of.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +49,7 @@ async fn own(app: &App) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::app::Viewer;
+    use crate::session::app::Viewer;
 
     /// An app signed in as pk 42, named `me` when `named`, whose client
     /// sends to `server` without a page.

@@ -15,7 +15,7 @@ pub(super) fn refused_outcome(lists: &[TickList], posts: Option<PostsSkipped>) -
     let of_posts = match posts {
         Some(PostsSkipped::Cooldown) => Some(ExitCode::RateLimited),
         Some(PostsSkipped::Incomplete(reason, said)) => {
-            Some(said.unwrap_or_else(|| crate::runtime::exit::from_stop_reason(reason)))
+            Some(said.unwrap_or_else(|| crate::foundations::exit::from_stop_reason(reason)))
         }
         _ => None,
     };
@@ -26,9 +26,9 @@ pub(super) fn refused_outcome(lists: &[TickList], posts: Option<PostsSkipped>) -
             // What Instagram said beats what the store had to record
             // (`ListOutcome::stopped_by`).
             Some(Skipped::Incomplete(reason, said)) => {
-                Some(said.unwrap_or_else(|| crate::runtime::exit::from_stop_reason(reason)))
+                Some(said.unwrap_or_else(|| crate::foundations::exit::from_stop_reason(reason)))
             }
-            Some(Skipped::Limited(_)) => Some(crate::runtime::exit::from_stop_reason(
+            Some(Skipped::Limited(_)) => Some(crate::foundations::exit::from_stop_reason(
                 StopReason::Truncated,
             )),
             _ => None,
@@ -75,7 +75,7 @@ pub async fn tick(app: &mut App, watched: &Watched) -> Result<TickReport> {
         if app.cancel().is_canceled() || power_stop {
             // Said once: a walk the battery stopped has already said so.
             if power_stop && !a_list_was_canceled(&lists) {
-                app.warn(crate::runtime::sentences::BATTERY_CRITICAL_SKIP);
+                app.warn(crate::foundations::sentences::BATTERY_CRITICAL_SKIP);
             }
             lists.push(TickList {
                 kind,
@@ -87,7 +87,7 @@ pub async fn tick(app: &mut App, watched: &Watched) -> Result<TickReport> {
         // A cooldown stops *this list*; everything else stops the run.
         let outcome = match crate::actions::lists::list(app, &args, kind).await {
             Ok((_, outcome)) => outcome,
-            Err(e) if crate::runtime::exit::from_chain(&e) == Some(ExitCode::RateLimited) => {
+            Err(e) if crate::foundations::exit::from_chain(&e) == Some(ExitCode::RateLimited) => {
                 lists.push(TickList {
                     kind,
                     skipped: Some(Skipped::Incomplete(
@@ -128,7 +128,7 @@ pub async fn tick(app: &mut App, watched: &Watched) -> Result<TickReport> {
             // the same tick on a walked account, and the `--json` stream does
             // not say `"error"` about a state that lifts on its own.
             accounts::find_pk_by_username(app.db().conn(), name)?.ok_or_else(|| {
-                crate::runtime::sentences::refuse_nothing_looked_at(
+                crate::foundations::sentences::refuse_nothing_looked_at(
                     name,
                     refused_outcome(&lists, posts_skipped),
                 )

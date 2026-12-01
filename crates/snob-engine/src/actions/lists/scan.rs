@@ -12,10 +12,10 @@ use snob_core::model::{ListKind, User, printable};
 use snob_core::sets::ScanSet;
 
 use crate::actions::lists::{self, ListOutcome, ListQuery, Provenance, cross, people, target};
-use crate::runtime::app::{App, Viewer};
-use crate::runtime::exit::ExitError;
-use crate::runtime::facts::Held;
-use crate::runtime::sentences::{self, Blocked};
+use crate::foundations::exit::ExitError;
+use crate::foundations::facts::Held;
+use crate::foundations::sentences::{self, Blocked};
+use crate::session::app::{App, Viewer};
 
 /// A scan: the two lists, and what every format says of them.
 #[derive(Debug)]

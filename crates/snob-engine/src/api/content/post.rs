@@ -29,7 +29,7 @@ impl Request {
     /// nothing else of a pasted link**, not where it was shared from nor
     /// its share token. A reel stays a reel, as the page it opens on.
     pub fn of(
-        link: &crate::runtime::shortcode::Shortcode,
+        link: &crate::foundations::shortcode::Shortcode,
         query: PostQuery,
         pictures: bool,
     ) -> Self {

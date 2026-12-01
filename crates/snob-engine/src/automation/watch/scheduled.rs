@@ -16,7 +16,7 @@ use snob_ig::pace::CancelToken;
 use super::RunTiming;
 use super::run::{BATTERY_CRITICAL_HOLD, account_databases, power_is_back, waits_for_power};
 use super::schedule::{names_no_schedule, schedule_from};
-use crate::runtime::exit::{ExitCode, ExitError};
+use crate::foundations::exit::{ExitCode, ExitError};
 
 /// The two nap ceilings [`nap_for`] chooses between.
 pub const NAP_NEAR_SECS: i64 = 60;
@@ -141,7 +141,7 @@ where
         if now >= wake_at {
             if waits_for_power(paths, now) {
                 if !waiting_for_power {
-                    crate::runtime::host::warn(BATTERY_CRITICAL_HOLD);
+                    crate::foundations::host::warn(BATTERY_CRITICAL_HOLD);
                     waiting_for_power = true;
                 }
                 if cancel
@@ -149,7 +149,7 @@ where
                     .await
                 {
                     power_is_back(paths);
-                    crate::runtime::host::info("Stopped.");
+                    crate::foundations::host::info("Stopped.");
                     return Ok(ExitCode::Interrupted);
                 }
                 continue;
@@ -158,7 +158,7 @@ where
                 power_is_back(paths);
             }
             if missed > 0 {
-                crate::runtime::host::warn(&missed_warning(missed));
+                crate::foundations::host::warn(&missed_warning(missed));
             }
             last_run = Some(now);
             waiting_for = None;
@@ -175,7 +175,7 @@ where
 
         let nap = nap_for(wake_at - now);
         if cancel.sleep_or_cancel(Duration::from_secs(nap)).await {
-            crate::runtime::host::info("Stopped.");
+            crate::foundations::host::info("Stopped.");
             return Ok(ExitCode::Interrupted);
         }
     }
@@ -194,7 +194,7 @@ where
             .sleep_or_cancel(Duration::from_secs(NAP_NEAR_SECS.unsigned_abs()))
             .await
         {
-            crate::runtime::host::info("Stopped.");
+            crate::foundations::host::info("Stopped.");
             return Ok(ExitCode::Interrupted);
         }
     }

@@ -116,7 +116,7 @@ pub fn save(paths: &AppPaths, secrets: &SecretStore, automation: &Automation) ->
         .is_ok_and(|stored| stored.found().is_some());
     let registry = Registry::load(paths).unwrap_or_default();
     let text = config::template(&config, signed, |pk| {
-        crate::runtime::account::username(&registry, pk).map(str::to_string)
+        crate::session::account::username(&registry, pk).map(str::to_string)
     });
     config::write(paths, &text)?;
     Ok(())

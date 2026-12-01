@@ -9,10 +9,10 @@ use snob_core::model::ListKind;
 use snob_engine::actions::lists::estimate::{Estimate, Fate};
 use snob_engine::actions::lists::target;
 use snob_engine::api::{self, Document as _};
-use snob_engine::runtime::budget::DAILY_EMISSION_MS;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::pager::HARD_PAGE_CAP;
-use snob_engine::runtime::sentences;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::pager::HARD_PAGE_CAP;
+use snob_engine::foundations::sentences;
+use snob_engine::session::budget::DAILY_EMISSION_MS;
 
 use crate::cli::{Format, OutputArgs, WalkArgs};
 use crate::commands::common;

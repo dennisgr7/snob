@@ -67,8 +67,10 @@ const OURS: [&str; 6] = [
 
 /// Where a module of the engine was, and where its lines are since the
 /// engine's were grouped into `platform`, `store`, `browser`, `runtime`,
-/// `actions` and `automation`. The longer name first where one begins another;
-/// `::engine` last among its own prefix, which held both lists and the monitor.
+/// `actions` and `automation`, and since `runtime` was split into
+/// `foundations`, `session`, `accounts`, `local` and `agents` and `jobs` left
+/// `automation`. The longer name first where one begins another; `::engine`
+/// and `::runtime` last among their own prefix.
 ///
 /// **More, never less**: the monitor's own module holds what was
 /// `engine::watch`, and a target selects its children, so a spec for the old
@@ -91,21 +93,21 @@ const MOVED_IN_THE_ENGINE: &[(&str, &[&str])] = &[
     ("::ffmpeg", &["::platform::ffmpeg"]),
     ("::log", &["::platform::log"]),
     ("::update", &["::platform::update"]),
-    ("::account", &["::runtime::account"]),
-    ("::app", &["::runtime::app"]),
-    ("::cache", &["::runtime::cache"]),
-    ("::exit", &["::runtime::exit"]),
-    ("::facts", &["::runtime::facts"]),
-    ("::host", &["::runtime::host"]),
-    ("::login", &["::runtime::login"]),
-    ("::relay", &["::runtime::relay"]),
-    ("::logout", &["::runtime::logout"]),
-    ("::viewer", &["::runtime::viewer"]),
-    ("::storage", &["::runtime::storage"]),
-    ("::status", &["::runtime::status"]),
-    ("::purge", &["::runtime::purge"]),
-    ("::mcp_acts", &["::runtime::mcp_acts"]),
-    ("::sentences", &["::runtime::sentences"]),
+    ("::account", &["::session::account"]),
+    ("::app", &["::session::app"]),
+    ("::cache", &["::session::cache"]),
+    ("::exit", &["::foundations::exit"]),
+    ("::facts", &["::foundations::facts"]),
+    ("::host", &["::foundations::host"]),
+    ("::login", &["::accounts::login"]),
+    ("::relay", &["::accounts::relay"]),
+    ("::logout", &["::accounts::logout"]),
+    ("::viewer", &["::accounts::viewer"]),
+    ("::storage", &["::local::storage"]),
+    ("::status", &["::accounts::status"]),
+    ("::purge", &["::accounts::purge"]),
+    ("::mcp_acts", &["::agents::mcp_acts"]),
+    ("::sentences", &["::foundations::sentences"]),
     ("::engine::watch_posts", &["::automation::watch::posts"]),
     (
         "::engine::watch",
@@ -126,6 +128,45 @@ const MOVED_IN_THE_ENGINE: &[(&str, &[&str])] = &[
     ("::watch", &["::automation::watch"]),
     ("::automations", &["::automation::automations"]),
     ("::automation::jobs", &["::jobs"]),
+    ("::runtime::login", &["::accounts::login"]),
+    ("::runtime::logout", &["::accounts::logout"]),
+    ("::runtime::purge", &["::accounts::purge"]),
+    ("::runtime::relay", &["::accounts::relay"]),
+    ("::runtime::session", &["::accounts::session"]),
+    ("::runtime::status", &["::accounts::status"]),
+    ("::runtime::viewer", &["::accounts::viewer"]),
+    ("::runtime::mcp_acts", &["::agents::mcp_acts"]),
+    ("::runtime::mcp_server", &["::agents::mcp_server"]),
+    ("::runtime::exit", &["::foundations::exit"]),
+    ("::runtime::facts", &["::foundations::facts"]),
+    ("::runtime::host", &["::foundations::host"]),
+    ("::runtime::ig", &["::foundations::ig"]),
+    ("::runtime::pace", &["::foundations::pace"]),
+    ("::runtime::pager", &["::foundations::pager"]),
+    ("::runtime::sentences", &["::foundations::sentences"]),
+    ("::runtime::shortcode", &["::foundations::shortcode"]),
+    ("::runtime::tls", &["::foundations::tls"]),
+    ("::runtime::disk", &["::local::disk"]),
+    ("::runtime::fs_security", &["::local::fs_security"]),
+    ("::runtime::layout", &["::local::layout"]),
+    ("::runtime::paths", &["::local::paths"]),
+    ("::runtime::secrets", &["::local::secrets"]),
+    ("::runtime::storage", &["::local::storage"]),
+    ("::runtime::watch_config", &["::local::watch_config"]),
+    ("::runtime::account", &["::session::account"]),
+    ("::runtime::app", &["::session::app"]),
+    ("::runtime::budget", &["::session::budget"]),
+    ("::runtime::cache", &["::session::cache"]),
+    (
+        "::runtime",
+        &[
+            "::foundations",
+            "::session",
+            "::accounts",
+            "::local",
+            "::agents",
+        ],
+    ),
     // `snob_cli`'s, which the engine performs now.
     ("::commands::follow", &["::actions::writes::follow"]),
 ];
@@ -1014,7 +1055,7 @@ mod tests {
              snob_store::config=debug,warn",
         );
         assert!(grouped.would_enable("snob_engine::platform::system::interrupt", &Level::INFO));
-        assert!(grouped.would_enable("snob_engine::runtime::login", &Level::DEBUG));
+        assert!(grouped.would_enable("snob_engine::accounts::login", &Level::DEBUG));
         assert!(grouped.would_enable("snob_engine::automation::watch::tick", &Level::TRACE));
         assert!(grouped.would_enable("snob_engine::actions::posts::grid", &Level::DEBUG));
         assert!(grouped.would_enable("snob_engine::store::db::rate_budget", &Level::DEBUG));
@@ -1041,7 +1082,8 @@ mod tests {
     }
 
     /// A spec written before the engine's modules were moved to the homes
-    /// they have now (jobs out of `automation`) still selects what it did.
+    /// they have now (jobs out of `automation`, `runtime` split in five) still
+    /// selects what it did.
     #[test]
     fn a_spec_that_names_a_module_by_where_it_was_before_it_moved_still_selects_it() {
         let chosen = |spec: &str| filter(false, Some(spec), false).0;
@@ -1050,6 +1092,30 @@ mod tests {
         assert!(!jobs.would_enable("snob_engine::automation::watch", &Level::DEBUG));
         let cli = chosen("snob_cli::jobs=debug,warn");
         assert!(cli.would_enable("snob_engine::jobs::scan", &Level::DEBUG));
+
+        // runtime, split into five.
+        let split = chosen(
+            "snob_engine::runtime::login=debug,snob_engine::runtime::session=trace,\
+             snob_engine::runtime::storage=info,warn",
+        );
+        assert!(split.would_enable("snob_engine::accounts::login", &Level::DEBUG));
+        assert!(split.would_enable("snob_engine::accounts::session", &Level::TRACE));
+        assert!(!split.would_enable("snob_engine::session::app", &Level::DEBUG));
+        assert!(split.would_enable("snob_engine::local::storage", &Level::INFO));
+        let whole = chosen("snob_engine::runtime=debug,warn");
+        for target in [
+            "snob_engine::foundations::host",
+            "snob_engine::session::app",
+            "snob_engine::accounts::relay::http",
+            "snob_engine::local::layout",
+            "snob_engine::agents::mcp_server",
+        ] {
+            assert!(whole.would_enable(target, &Level::DEBUG), "{target}");
+        }
+        assert!(!whole.would_enable("snob_engine::jobs::scan", &Level::DEBUG));
+        let older = chosen("snob_engine::login=debug,snob_cli::app=debug,warn");
+        assert!(older.would_enable("snob_engine::accounts::login", &Level::DEBUG));
+        assert!(older.would_enable("snob_engine::session::app", &Level::DEBUG));
     }
 
     #[test]

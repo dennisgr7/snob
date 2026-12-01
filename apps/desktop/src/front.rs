@@ -1,6 +1,6 @@
 //! What the app hands the engine: the binary it starts for its own processes.
 //! **The engine asks nobody and draws nothing itself**; a run's progress and
-//! its consent question are handed in per run (`snob_engine::runtime::host::Front`),
+//! its consent question are handed in per run (`snob_engine::foundations::host::Front`),
 //! which no view does yet.
 
 use std::ffi::OsString;

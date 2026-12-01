@@ -8,8 +8,8 @@
 
 use std::time::Duration;
 
+use snob_engine::local::paths::AppPaths;
 use snob_engine::platform::system::local_socket::{self, Endpoint, Listener};
-use snob_engine::runtime::paths::AppPaths;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// Where the first instance listens.

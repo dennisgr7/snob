@@ -36,7 +36,7 @@ use snob_ig::web::PlayStart;
 use super::played::PlayStarted;
 use super::reel::Reel;
 use super::shown::ShownReel;
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// How many loaded reels after the current one leave a page to be asked
 /// (2026-11-22: the address change that left two after it, 2 to 3 ms
@@ -585,7 +585,7 @@ pub(super) mod tests {
             .with_page(std::sync::Arc::new(tab));
         let app = App::for_test_in_memory(
             client,
-            crate::runtime::app::Viewer {
+            crate::session::app::Viewer {
                 pk: snob_core::Pk::new(ME),
                 username: None,
             },
@@ -882,7 +882,7 @@ pub(super) mod tests {
                 .with_page(Arc::new(tab));
             let app = App::for_test_in_memory(
                 client,
-                crate::runtime::app::Viewer {
+                crate::session::app::Viewer {
                     pk: snob_core::Pk::new(ME),
                     username: None,
                 },

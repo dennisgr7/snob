@@ -6,9 +6,9 @@ use anyhow::Result;
 use snob_core::doc::purge::Purged;
 use snob_engine::Engine;
 use snob_engine::api::{self, Call, Failure, Who, Yes};
+use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::sentences;
 use snob_engine::platform::system;
-use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::sentences;
 
 use crate::cli::PurgeArgs;
 use crate::ui;

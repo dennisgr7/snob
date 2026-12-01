@@ -5,18 +5,18 @@ use snob_core::doc::whoami::NotChecked;
 use snob_core::secret::Secret;
 use snob_core::watch::RunOutcome;
 use snob_core::{Epoch, Pk};
+use snob_engine::accounts::login::{self, Agent, ByBrowser, Failure, Opened};
+use snob_engine::accounts::logout::Leaving;
 use snob_engine::api::CancelToken;
 use snob_engine::api::{self, Call, Document as _, WhenHeld, Who};
 use snob_engine::browser;
+use snob_engine::foundations::host;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::log;
 use snob_engine::platform::system::sync::lock;
-use snob_engine::runtime::account;
-use snob_engine::runtime::app::{OpenConfig, Viewer};
-use snob_engine::runtime::host;
-use snob_engine::runtime::login::{self, Agent, ByBrowser, Failure, Opened};
-use snob_engine::runtime::logout::Leaving;
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::session::account;
+use snob_engine::session::app::{OpenConfig, Viewer};
 
 use super::{EngineBackend, paused, signed_in};
 use crate::backend::reels::Reels as _;
@@ -29,7 +29,7 @@ fn account_of(paths: &AppPaths, pk: Pk, username: Option<String>, active: bool) 
     let account = paths.account(pk);
     // The card, and what the cache kept of the account's own page where the
     // card says nothing: a bio the tab's document left out, say.
-    let shown = snob_engine::runtime::cache::shown(paths, pk, pk).unwrap_or_default();
+    let shown = snob_engine::session::cache::shown(paths, pk, pk).unwrap_or_default();
     let said = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
     let picture = account.viewer_picture();
     let kept_at = std::fs::metadata(&picture)
@@ -404,7 +404,7 @@ impl AuthBackend for EngineBackend {
                         .and_then(|acting| acting.begin(front, WhenHeld::Refuse))
                     {
                         Ok(app) => {
-                            snob_engine::runtime::viewer::look_again(&app, &account).await;
+                            snob_engine::accounts::viewer::look_again(&app, &account).await;
                         }
                         Err(e) => {
                             tracing::debug!(error = %e.error(), "the account was not looked at again");

@@ -22,10 +22,10 @@ use snob_core::filters::Filter;
 use snob_core::model::{ListKind, StopReason, User};
 use snob_core::{Epoch, Pk};
 
-use crate::runtime::app::App;
-use crate::runtime::exit::ExitCode;
+use crate::foundations::exit::ExitCode;
+use crate::session::app::App;
 
-pub use crate::runtime::facts::Provenance;
+pub use crate::foundations::facts::Provenance;
 pub use snob_ig::pager::Limited;
 
 #[derive(Debug, Clone)]
@@ -102,18 +102,18 @@ impl ListOutcome {
     /// The code a command should exit with when it has to refuse this result.
     pub fn exit_code(&self) -> ExitCode {
         self.stopped_by
-            .unwrap_or_else(|| crate::runtime::exit::from_stop_reason(self.reason))
+            .unwrap_or_else(|| crate::foundations::exit::from_stop_reason(self.reason))
     }
 
     /// The refusal of a result that needed this list whole, saying
     /// `message`: its exit code, and the reason a front keys on when
     /// Instagram said it shows only part of the list
-    /// ([`crate::runtime::sentences::LIMITED_REASON`]). **The one place that rule is
+    /// ([`crate::foundations::sentences::LIMITED_REASON`]). **The one place that rule is
     /// decided**; the wording is the front's.
-    pub fn refusal(&self, message: impl Into<String>) -> crate::runtime::exit::ExitError {
-        let refused = crate::runtime::exit::ExitError::new(self.exit_code(), message);
+    pub fn refusal(&self, message: impl Into<String>) -> crate::foundations::exit::ExitError {
+        let refused = crate::foundations::exit::ExitError::new(self.exit_code(), message);
         match self.limited {
-            Some(_) => refused.with_reason(crate::runtime::sentences::LIMITED_REASON),
+            Some(_) => refused.with_reason(crate::foundations::sentences::LIMITED_REASON),
             None => refused,
         }
     }
@@ -148,7 +148,7 @@ impl ListOutcome {
     }
 
     /// Whether this is the list of the account the run acts as.
-    pub fn is_own(&self, viewer: &crate::runtime::app::Viewer) -> bool {
+    pub fn is_own(&self, viewer: &crate::session::app::Viewer) -> bool {
         self.account_pk == viewer.pk
     }
 }
@@ -284,9 +284,9 @@ pub fn served_in(app: &App, outcome: &ListOutcome) -> Option<Epoch> {
 }
 
 /// Tells the front where the list of `kind` came from
-/// ([`crate::runtime::host::Progress::served`]), once `outcome` is final.
+/// ([`crate::foundations::host::Progress::served`]), once `outcome` is final.
 pub fn tell_served(app: &App, kind: ListKind, outcome: &ListOutcome) {
-    app.progress().served(&crate::runtime::host::Served {
+    app.progress().served(&crate::foundations::host::Served {
         list: kind,
         from: outcome.provenance.as_str(),
         taken_at: outcome.taken_at,
@@ -507,7 +507,7 @@ async fn decide(
 
     if args.cache {
         let Some(snapshot) = stored else {
-            return Err(crate::runtime::sentences::refuse_nothing_stored(
+            return Err(crate::foundations::sentences::refuse_nothing_stored(
                 kind,
                 args.target.as_deref(),
             ));
@@ -537,7 +537,7 @@ pub(super) fn serve_stored(
     let (members, outcome, applied) =
         stored_members(app.db(), app.viewer().pk, snapshot, provenance)?;
     if !applied.is_empty() {
-        app.warn(&crate::runtime::sentences::own_writes_applied(
+        app.warn(&crate::foundations::sentences::own_writes_applied(
             outcome.taken_at,
             &applied,
         ));
@@ -599,25 +599,25 @@ pub async fn ask_consent_with(
     // answers with its default the moment nobody can answer, which would blame
     // the user for a "no" nobody gave.
     if !someone_is_there {
-        return Err(crate::runtime::sentences::refuse_unconsented(
+        return Err(crate::foundations::sentences::refuse_unconsented(
             &shown,
             app.consent_in_advance(),
         ));
     }
 
-    app.warn(crate::runtime::sentences::READING_SOMEBODY_ELSES_LIST);
+    app.warn(crate::foundations::sentences::READING_SOMEBODY_ELSES_LIST);
     if !app
-        .confirm(crate::runtime::sentences::ask_to_continue(&shown))
+        .confirm(crate::foundations::sentences::ask_to_continue(&shown))
         .await?
     {
-        return Err(crate::runtime::sentences::refuse_declined(&shown));
+        return Err(crate::foundations::sentences::refuse_declined(&shown));
     }
     app.record_consent(name);
     Ok(())
 }
 
 /// Pays a rest the account's sitting owes before the next page of `of`, and
-/// says so ([`crate::runtime::host::info`]): a page read with no bar of its own would
+/// says so ([`crate::foundations::host::info`]): a page read with no bar of its own would
 /// otherwise stand still for minutes. `true` when the wait was stopped.
 pub(crate) async fn rest_before_a_page(app: &App, of: &str) -> Result<bool> {
     rest_before_a_page_telling(app, of, |_| {}).await
@@ -634,9 +634,9 @@ pub(crate) async fn rest_before_a_page_telling(
         .client()
         .rest_before_a_page(&snob_ig::pace::Pace::default(), |left| {
             tell(left);
-            crate::runtime::host::info(&format!(
+            crate::foundations::host::info(&format!(
                 "Resting {} between sittings before the next page of {of}.",
-                crate::runtime::sentences::rest_left(left)
+                crate::foundations::sentences::rest_left(left)
             ));
         })
         .await?)
@@ -823,7 +823,7 @@ mod tests {
     /// built it from what the engine told them.
     #[test]
     fn the_served_document_is_the_line_each_front_told() {
-        let todays = |served: &crate::runtime::host::Served<'_>| {
+        let todays = |served: &crate::foundations::host::Served<'_>| {
             let mut said = serde_json::json!({
                 "list": served.list.as_str(),
                 "from": served.from,
@@ -861,7 +861,7 @@ mod tests {
                 Some(Epoch::new(1_773_590_400)),
             ),
         ] {
-            let told = crate::runtime::host::Served {
+            let told = crate::foundations::host::Served {
                 list: kind,
                 from: outcome.provenance.as_str(),
                 taken_at: outcome.taken_at,
@@ -877,7 +877,7 @@ mod tests {
         }
     }
 
-    /// What a [`crate::runtime::host::Progress`] was told, in order.
+    /// What a [`crate::foundations::host::Progress`] was told, in order.
     #[derive(Default)]
     struct Heard(std::sync::Mutex<Vec<String>>);
 
@@ -890,17 +890,17 @@ mod tests {
         }
     }
 
-    impl crate::runtime::host::Progress for Heard {
+    impl crate::foundations::host::Progress for Heard {
         fn event(&self, _: &snob_ig::pager::Event) {}
         fn warn(&self, _: &str) {}
-        fn waiting(&self, _: crate::runtime::host::Wait, _: std::time::Duration) {}
+        fn waiting(&self, _: crate::foundations::host::Wait, _: std::time::Duration) {}
         fn begin(&self, subject: &str) {
             self.said(format!("begin {subject}"));
         }
         fn walking(&self, list: ListKind) {
             self.said(format!("walking {}", list.as_str()));
         }
-        fn served(&self, served: &crate::runtime::host::Served<'_>) {
+        fn served(&self, served: &crate::foundations::host::Served<'_>) {
             self.said(format!("served {} {}", served.list.as_str(), served.from));
         }
         fn finish(&self) {
@@ -943,9 +943,9 @@ mod tests {
         /// The account opened as a run opens it, telling `progress`.
         pub(super) fn open(
             &self,
-            progress: std::sync::Arc<dyn crate::runtime::host::Progress>,
+            progress: std::sync::Arc<dyn crate::foundations::host::Progress>,
         ) -> App {
-            use crate::runtime::host::Front;
+            use crate::foundations::host::Front;
             App::open(&self.sessions, &self.account, move || Front {
                 progress,
                 ..Front::quiet()

@@ -787,9 +787,9 @@ impl Headless {
                 continue;
             }
             if !told {
-                crate::runtime::host::info(&format!(
+                crate::foundations::host::info(&format!(
                     "Another snob is using {}'s browser; waiting for it to finish (Ctrl+C to stop)",
-                    crate::runtime::sentences::label(
+                    crate::foundations::sentences::label(
                         session.ds_user_id,
                         session.username.as_deref()
                     )

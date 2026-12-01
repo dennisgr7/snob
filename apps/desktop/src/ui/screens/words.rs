@@ -977,7 +977,7 @@ fn said_lines(said: &Said, now: Epoch, look: &Look) -> Option<Vec<String>> {
             }
         }
         Said::Failed { code, reason } => match reason.as_deref() {
-            Some(snob_engine::runtime::sentences::LIMITED_REASON) => {
+            Some(snob_engine::foundations::sentences::LIMITED_REASON) => {
                 lines.push(look.tr("run-said-failed-limited"));
             }
             _ => {

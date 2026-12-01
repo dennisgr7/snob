@@ -22,9 +22,9 @@ use serde::{Deserialize, Serialize};
 use snob_core::doc::mcp::{ChatYes, KeyHeld, KeyState, McpSettings};
 use url::Url;
 
-use crate::runtime::mcp_acts::{MOST_WRITES_A_DAY, WRITES_A_DAY};
-use crate::runtime::paths::AppPaths;
-use crate::runtime::secrets::SecretStore;
+use crate::agents::mcp_acts::{MOST_WRITES_A_DAY, WRITES_A_DAY};
+use crate::local::paths::AppPaths;
+use crate::local::secrets::SecretStore;
 
 /// The one path `snob mcp --listen` serves, and the one a configuration for a
 /// remote server points at.
@@ -369,14 +369,14 @@ pub fn public_url(text: &str) -> Result<Url, String> {
 pub fn longest_call(max_wait: Duration) -> Duration {
     let job = Duration::from_secs(MOST_WAIT_SECONDS) + crate::jobs::SUPERVISOR_WITHIN;
     let asked = ANSWER_WITHIN + max_wait.max(job);
-    let rest = Duration::from_millis(crate::runtime::pace::SITTING_PAUSE_MS.1);
+    let rest = Duration::from_millis(crate::foundations::pace::SITTING_PAUSE_MS.1);
     let profile = max_wait + rest;
     let steps = u64::from(crate::actions::posts::MOST_COMMENT_PAGES - 1)
         + u64::try_from(crate::actions::posts::MOST_THREADS).unwrap_or(u64::MAX);
     let post = max_wait
         + rest
         + Duration::from_millis(
-            crate::runtime::pace::COMMENT_STEP_MS
+            crate::foundations::pace::COMMENT_STEP_MS
                 .1
                 .saturating_mul(steps),
         );

@@ -17,7 +17,7 @@ use snob_core::{Epoch, Pk};
 use super::read::{Changes, Found};
 use crate::automation::watch::posts::PostsSkipped;
 use crate::automation::watch::{ListReport, Skipped, TickReport};
-use crate::runtime::exit;
+use crate::foundations::exit;
 
 /// How many usernames each list of a finding keeps.
 pub const NAMED: usize = 20;
@@ -273,7 +273,7 @@ mod tests {
     use snob_core::watch::ListDiff;
 
     use crate::automation::automations::read::SavedPicture;
-    use crate::runtime::exit::{ExitCode, ExitError};
+    use crate::foundations::exit::{ExitCode, ExitError};
 
     fn users(from: u64, many: u64) -> Vec<User> {
         (from..from + many)
@@ -577,7 +577,7 @@ mod tests {
             }
         );
         let limited: anyhow::Error = ExitError::new(ExitCode::Error, "part of it")
-            .with_reason(crate::runtime::sentences::LIMITED_REASON)
+            .with_reason(crate::foundations::sentences::LIMITED_REASON)
             .into();
         let said = failed(&limited.context("crossing"));
         assert_eq!(

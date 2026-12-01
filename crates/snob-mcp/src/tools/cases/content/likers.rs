@@ -5,7 +5,7 @@
 
 use serde_json::{Map, Value};
 use snob_engine::api;
-use snob_engine::runtime::shortcode::Shortcode;
+use snob_engine::foundations::shortcode::Shortcode;
 
 use crate::answer::document::{self, Shape};
 use crate::tools::case;

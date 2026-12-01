@@ -29,8 +29,8 @@ use crate::actions::highlights::{self, Highlight};
 use crate::actions::lists::target;
 use crate::actions::media::{self, Story};
 use crate::actions::stories;
-use crate::runtime::app::App;
-use crate::runtime::cache::Drawing;
+use crate::session::app::App;
+use crate::session::cache::Drawing;
 
 /// How many pages of the mutual list are walked before the rest is counted
 /// rather than named.
@@ -270,17 +270,17 @@ pub async fn page(app: &App, read: Read) -> Page {
 
 /// `pk`'s largest picture as the app's page offers it, kept in `app`'s
 /// cache: the one kept, else `snob pfp`'s choice from where the last profile
-/// read named it (`runtime::cache::largest_at`), **found after a restart
+/// read named it (`session::cache::largest_at`), **found after a restart
 /// too**; else its small picture. None when nothing of it is kept.
 pub async fn largest(app: &App, pk: Pk) -> Option<PathBuf> {
     let paths = app.app_paths()?;
     let viewer = app.viewer().pk;
     let key = pk.to_string();
-    if let Some(kept) = crate::runtime::cache::drawing(paths, viewer, Drawing::Largest, &key) {
+    if let Some(kept) = crate::session::cache::drawing(paths, viewer, Drawing::Largest, &key) {
         return Some(kept);
     }
-    let small = || crate::runtime::cache::picture(paths, viewer, pk);
-    let Some((username, at)) = crate::runtime::cache::largest_at(paths, viewer, pk) else {
+    let small = || crate::session::cache::picture(paths, viewer, pk);
+    let Some((username, at)) = crate::session::cache::largest_at(paths, viewer, pk) else {
         return small();
     };
     let kept = match (
@@ -590,7 +590,7 @@ pub enum Source {
     Smaller { why: Option<String> },
 }
 
-/// Printable text fields of [`WebProfileInfo`], shared with `crate::runtime::cache`.
+/// Printable text fields of [`WebProfileInfo`], shared with `crate::session::cache`.
 pub(crate) struct Sanitized {
     pub(crate) username: String,
     pub(crate) full_name: Option<String>,

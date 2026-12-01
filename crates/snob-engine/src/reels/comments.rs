@@ -31,7 +31,7 @@ use snob_ig::shortcode::{CommentPk, MediaPk};
 
 use super::feed::stops;
 use super::reel::Reel;
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// How many comments held after the last one the panel shows leave the
 /// next page to be asked. No recording measured how near its end the web

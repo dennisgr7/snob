@@ -4,8 +4,8 @@
 //! the server's own path (`lib.rs`, `Run::Show` and `Run::Cancel`).
 
 use serde_json::{Map, Value, json};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::JobId;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::JobId;
 
 use super::{
     CANCEL_WAIT_SECONDS, Offer, Page, Plan, Run, Spec, Spends, echoed, job_id_property, no_more,

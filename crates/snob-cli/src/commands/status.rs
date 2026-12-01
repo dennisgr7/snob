@@ -8,11 +8,11 @@ use anyhow::Result;
 use snob_core::doc::status::{Act, Answers, Bucket, Found, Report};
 use snob_core::model::printable;
 use snob_core::{Epoch, EpochMs};
+use snob_engine::agents::mcp_acts::Via;
 use snob_engine::api;
 use snob_engine::api::Document;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::mcp_acts::Via;
-use snob_engine::runtime::sentences;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::sentences;
 
 use crate::cli::StatusArgs;
 use crate::report;

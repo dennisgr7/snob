@@ -38,8 +38,8 @@ use snob_ig::shortcode::MediaPk;
 use crate::actions::lists::target;
 use crate::actions::posts::{self, Post};
 use crate::automation::watch::Watched;
-use crate::runtime::app::App;
-use crate::runtime::exit::ExitCode;
+use crate::foundations::exit::ExitCode;
+use crate::session::app::App;
 
 /// The shortest time between two reads of one account's grid: an hour.
 ///
@@ -202,7 +202,7 @@ pub async fn look(
         !app.cancel().is_canceled() && app.stop_between_pages().is_some_and(|stop| stop());
     if app.cancel().is_canceled() || power_stop {
         if power_stop && !battery_said {
-            app.warn(crate::runtime::sentences::BATTERY_CRITICAL_SKIP);
+            app.warn(crate::foundations::sentences::BATTERY_CRITICAL_SKIP);
         }
         return Ok(Some(PostsLook::skipped(
             None,
@@ -237,7 +237,7 @@ pub async fn look(
         // A push-back ends the posts of this run, as it ends a list: the
         // transport has written the cooldown, and what the lists concluded is
         // still reported. Anything else is the run's.
-        Err(e) if crate::runtime::exit::exit_code_for(&e) == ExitCode::RateLimited => {
+        Err(e) if crate::foundations::exit::exit_code_for(&e) == ExitCode::RateLimited => {
             Ok(Some(PostsLook::skipped(
                 known,
                 PostsSkipped::Incomplete(StopReason::RateLimit, Some(ExitCode::RateLimited)),
@@ -497,13 +497,13 @@ pub async fn save_new(app: &App, tick: &mut super::TickReport, watched: &Watched
                 }
             }
             // Ctrl+C: the tick ends, and nothing of it is committed.
-            Err(e) if crate::runtime::exit::exit_code_for(&e) == ExitCode::Interrupted => {
+            Err(e) if crate::foundations::exit::exit_code_for(&e) == ExitCode::Interrupted => {
                 return Err(e);
             }
             // A push-back, or the cooldown it started: no further file is
             // asked for, and the report still goes out.
             Err(e) if crate::actions::media::stopped_the_run(&e) => {
-                crate::runtime::host::warn(&format!(
+                crate::foundations::host::warn(&format!(
                     "saving the new posts stopped: {e:#}. What was not saved is owed to a later \
                      run."
                 ));
@@ -513,7 +513,7 @@ pub async fn save_new(app: &App, tick: &mut super::TickReport, watched: &Watched
             // post is owed, and so is every post after it, which would meet
             // the same directory.
             Err(e) => {
-                crate::runtime::host::warn(&format!(
+                crate::foundations::host::warn(&format!(
                     "the new posts could not be saved to {}: {e:#}",
                     snob_core::model::printable(&dir.to_string_lossy())
                 ));
@@ -557,7 +557,7 @@ mod tests {
         let mut app = App::for_test(
             client,
             crate::store::db::Store::in_memory().unwrap(),
-            crate::runtime::app::Viewer {
+            crate::session::app::Viewer {
                 pk: Pk::new(42),
                 username: Some("me".into()),
             },

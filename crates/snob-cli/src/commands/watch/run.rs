@@ -12,9 +12,9 @@ use snob_engine::automation::watch::delivery::Delivery;
 use snob_engine::automation::watch::posts::PostsSkipped;
 use snob_engine::automation::watch::run::{RunObserver, RunSummary};
 use snob_engine::automation::watch::{RunTiming, Skipped, TickReport, Watched};
-use snob_engine::runtime::app::Viewer;
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::Viewer;
 
 use crate::report;
 use crate::ui;

@@ -6,7 +6,7 @@ use snob_core::Pk;
 use snob_core::model::ListKind;
 
 use crate::actions::lists::ListQuery;
-use crate::runtime::app::{App, Viewer};
+use crate::session::app::{App, Viewer};
 
 #[derive(Debug, Clone)]
 pub struct Target {
@@ -132,7 +132,7 @@ pub async fn resolve(app: &mut App, args: &ListQuery) -> Result<Target> {
     // Only certainty blocks.
     if !is_self && profile.is_private == Some(true) && profile.followed_by_viewer == Some(false) {
         // Which of the two refusals it is, and nothing about how either reads.
-        return Err(crate::runtime::sentences::refuse_private(
+        return Err(crate::foundations::sentences::refuse_private(
             &profile.username,
             profile.requested_by_viewer == Some(true),
         ));
@@ -142,7 +142,7 @@ pub async fn resolve(app: &mut App, args: &ListQuery) -> Result<Target> {
     // client falls back to search to get an id at all.
     if !profile.counters_are_knowable() {
         app.progress()
-            .warn(&crate::runtime::sentences::counters_unknowable(
+            .warn(&crate::foundations::sentences::counters_unknowable(
                 &profile.username,
             ));
     }
@@ -170,7 +170,7 @@ pub fn from_store(app: &App, typed: Option<&str>, kind: ListKind) -> Result<Targ
 
     let typed = clean(typed);
     let Some(pk) = accounts::find_pk_by_username(app.db().conn(), typed)? else {
-        return Err(crate::runtime::sentences::refuse_nothing_stored(
+        return Err(crate::foundations::sentences::refuse_nothing_stored(
             kind,
             Some(typed),
         ));

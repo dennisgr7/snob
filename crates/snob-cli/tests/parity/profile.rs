@@ -84,8 +84,8 @@ async fn in_a_cooldown_a_profile_read_sends_nothing_on_every_front() {
     let instagram = fake_instagram(3, 2).await;
     with_a_stranger(&instagram).await;
     log_in(tmp.path(), &instagram);
-    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()).account(PK);
-    snob_engine::runtime::budget::start_cooldown_for_test(
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    snob_engine::session::budget::start_cooldown_for_test(
         &paths,
         "429",
         std::time::Duration::from_secs(3600),

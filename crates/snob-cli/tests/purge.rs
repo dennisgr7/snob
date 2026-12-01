@@ -15,11 +15,11 @@ use snob_cli::cli::{ConsentArgs, PurgeArgs};
 use snob_cli::commands::purge;
 use snob_core::session::{Session, SessionOrigin};
 use snob_engine::fixtures;
-use snob_engine::runtime::account;
-use snob_engine::runtime::budget;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::secrets::{Kind, SecretStore};
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::{Kind, SecretStore};
+use snob_engine::session::account;
+use snob_engine::session::budget;
 use snob_engine::{Engine, EngineConfig, Layout, Transport};
 
 mod common;
@@ -179,7 +179,7 @@ fn purge_removes_every_accounts_session() {
         .unwrap();
     account::register_for_test(&paths, ME, "me", false).unwrap();
 
-    let plan = snob_engine::runtime::purge::survey(&store, &paths);
+    let plan = snob_engine::accounts::purge::survey(&store, &paths);
     assert!(plan.session);
     assert!(plan.accounts.contains(&ME) && plan.accounts.contains(&other.pk()));
 
@@ -212,7 +212,7 @@ fn a_dry_run_deletes_nothing() {
 fn purging_a_machine_with_nothing_on_it_succeeds() {
     let (_tmp, paths, store, _keyring) = setup("nothing");
 
-    let plan = snob_engine::runtime::purge::survey(&store, &paths);
+    let plan = snob_engine::accounts::purge::survey(&store, &paths);
     assert!(plan.is_empty());
 
     purge_everything(&paths, store, purge_now()).unwrap();
@@ -225,7 +225,7 @@ fn the_plan_names_the_session_and_every_directory_that_exists() {
     let (_tmp, paths, store, _keyring) = setup("plan");
     populate(&paths, &store);
 
-    let plan = snob_engine::runtime::purge::survey(&store, &paths);
+    let plan = snob_engine::accounts::purge::survey(&store, &paths);
 
     assert!(plan.session);
     assert!(plan.directories.contains(&paths.data_dir().to_path_buf()));
@@ -244,7 +244,7 @@ fn a_corrupt_session_is_still_something_to_remove() {
     mine(&paths).ensure_dirs().unwrap();
     std::fs::write(mine(&paths).session_file(), b"this is not json").unwrap();
 
-    assert!(snob_engine::runtime::purge::survey(&store, &paths).session);
+    assert!(snob_engine::accounts::purge::survey(&store, &paths).session);
 
     purge_everything(&paths, store, purge_now()).unwrap();
     assert!(!mine(&paths).session_file().exists());
@@ -272,14 +272,14 @@ fn a_session_that_will_not_go_is_reported_and_the_exit_is_not_zero() {
     std::fs::create_dir(&holding).unwrap();
 
     assert!(
-        snob_engine::runtime::purge::survey(&store, &paths).session,
+        snob_engine::accounts::purge::survey(&store, &paths).session,
         "a session that cannot be read is still one to remove"
     );
 
     let error = purge_everything(&paths, store, purge_now())
         .expect_err("a credential that survived is not a success");
     assert_eq!(
-        snob_engine::runtime::exit::from_chain(&error),
+        snob_engine::foundations::exit::from_chain(&error),
         Some(ExitCode::Error)
     );
 
@@ -312,7 +312,7 @@ fn an_unattended_run_without_yes_is_refused_rather_than_assumed_no() {
     // The code the README's table and `--help` both promise for a confirmation
     // that was not given, which a script branches on to re-run with `--yes`.
     assert_eq!(
-        snob_engine::runtime::exit::from_chain(&error),
+        snob_engine::foundations::exit::from_chain(&error),
         Some(ExitCode::Interrupted)
     );
     assert!(
@@ -372,7 +372,7 @@ fn purge_removes_the_monitors_secrets_with_no_session_stored() {
         return;
     }
 
-    let plan = snob_engine::runtime::purge::survey(&store, &paths);
+    let plan = snob_engine::accounts::purge::survey(&store, &paths);
     assert!(!plan.session, "this is the case with no session at all");
     assert!(
         !plan.is_empty(),

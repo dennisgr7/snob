@@ -11,7 +11,7 @@ use url::Url;
 use super::TickReport;
 use super::webhook::{self, Attempt, Given, Planned, WebhookClient};
 use super::wire::{event, outgoing, payload};
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// Where reports go, once the arguments have been checked.
 pub struct Delivery {
@@ -50,7 +50,7 @@ pub fn delivery_from(
     )?;
 
     for warning in &warnings {
-        crate::runtime::host::warn(warning);
+        crate::foundations::host::warn(warning);
     }
     built(planned)
 }
@@ -75,7 +75,7 @@ pub fn delivery_of(webhook: Option<&snob_core::automation::Webhook>) -> Result<O
         Stored::Nothing,
     )?;
     for warning in &warnings {
-        crate::runtime::host::warn(warning);
+        crate::foundations::host::warn(warning);
     }
     built(planned)
 }
@@ -203,7 +203,7 @@ pub async fn send_one(
     let settled = match recorded {
         Ok(settled) => settled,
         Err(e) => {
-            crate::runtime::host::warn(&format!(
+            crate::foundations::host::warn(&format!(
                 "could not record what happened to the report: {e}"
             ));
             None
@@ -212,12 +212,12 @@ pub async fn send_one(
 
     match (&outcome, settled) {
         (Attempt::Delivered { .. }, _) => {}
-        (_, Some(deliveries::Outcome::Retrying(at))) => crate::runtime::host::warn(&format!(
+        (_, Some(deliveries::Outcome::Retrying(at))) => crate::foundations::host::warn(&format!(
             "the report could not be delivered ({}); it is queued, and {}",
             outcome.error(),
             describe_when(at, now)
         )),
-        (_, Some(deliveries::Outcome::GaveUp(reason))) => crate::runtime::host::warn(&format!(
+        (_, Some(deliveries::Outcome::GaveUp(reason))) => crate::foundations::host::warn(&format!(
             "the report could not be delivered ({}). {} It will not be tried again, and what it \
              said is not reported a second time: the next run compares against what this one \
              already counted.",
@@ -228,7 +228,7 @@ pub async fn send_one(
                 deliveries::GaveUp::TooOld => "It is too old to be news now.",
             }
         )),
-        (_, None) => crate::runtime::host::warn(&format!(
+        (_, None) => crate::foundations::host::warn(&format!(
             "the report could not be delivered ({})",
             outcome.error()
         )),
@@ -240,7 +240,7 @@ fn describe_when(at: Epoch, now: Epoch) -> String {
     if at > now {
         format!(
             "the first run after {} tries it again",
-            crate::runtime::sentences::stored_on(at)
+            crate::foundations::sentences::stored_on(at)
         )
     } else {
         "the next run tries it again".to_string()
@@ -281,7 +281,9 @@ pub(crate) async fn drain(
     let owed = match owing(db.conn(), now, DRAIN_LIMIT, &delivery.destination) {
         Ok(owed) => owed,
         Err(e) => {
-            crate::runtime::host::warn(&format!("could not read the queue of owed reports: {e}"));
+            crate::foundations::host::warn(&format!(
+                "could not read the queue of owed reports: {e}"
+            ));
             return 0;
         }
     };

@@ -81,8 +81,8 @@ async fn a_cli_and_an_mcp_whoami_agree_signed_in_in_a_cooldown_and_signed_out_he
     let stored = whoami_agrees(tmp.path(), &instagram, &mut client, true).await;
     assert_eq!(stored["not_checked"], "offline", "{stored}");
 
-    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()).account(PK);
-    snob_engine::runtime::budget::start_cooldown_for_test(
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    snob_engine::session::budget::start_cooldown_for_test(
         &paths,
         "429",
         std::time::Duration::from_secs(3600),

@@ -610,7 +610,7 @@ and one comparison of the REST and Relay tokens' hashes.
     with a read of recent searches (`PolarisSearchNullStateQuery`) and a
     click on a result sends the register-in-recent-searches write, both
     history calls snob must not send, so a suggestion stays
-    `runtime::cache::known_named`'s;
+    `session::cache::known_named`'s;
 - **the Reels section and a reel's like** (built on the 2026-11-21 and
   2026-11-22 recordings; awaiting a second recording):
   - a thread of replies' next page in the reels surface is not built

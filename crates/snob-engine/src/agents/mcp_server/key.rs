@@ -14,8 +14,8 @@ use snob_core::doc::mcp::KeyHeld;
 use snob_core::secret::Secret;
 use zeroize::Zeroize as _;
 
-use crate::runtime::exit::{ExitCode, ExitError};
-use crate::runtime::secrets::{Kind, SecretStore, Stored};
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::local::secrets::{Kind, SecretStore, Stored};
 
 /// The variable a server reads its key from instead of the keyring.
 pub const ENV: &str = "SNOB_MCP_KEY";
@@ -296,7 +296,7 @@ mod tests {
         assert!(said.contains(ENV), "{said}");
         assert!(!said.contains(&key), "the value was repeated: {said}");
         assert_eq!(
-            crate::runtime::exit::exit_code_for(&refused),
+            crate::foundations::exit::exit_code_for(&refused),
             ExitCode::Error
         );
     }

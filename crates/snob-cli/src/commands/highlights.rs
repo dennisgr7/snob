@@ -19,12 +19,12 @@ use snob_engine::actions::highlights::{self, Fetched, Listed, Tray};
 use snob_engine::actions::lists::target;
 use snob_engine::actions::media::{self, Story};
 use snob_engine::api;
+use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::sentences;
+use snob_engine::session::app::{App, Viewer};
 
 use crate::cli::{DownloadSelection, Format, HighlightsArgs, StoryFormat};
 use crate::commands::common::{self, Switched};

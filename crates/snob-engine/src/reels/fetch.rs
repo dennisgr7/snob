@@ -32,7 +32,7 @@ use snob_ig::shortcode::MediaPk;
 
 use super::reel::Reel;
 use crate::actions::posts::MAX_POST_BYTES;
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// How long a changed decode size holds before the tracks are chosen again.
 pub const SETTLE: Duration = Duration::from_millis(500);
@@ -394,7 +394,7 @@ mod tests {
             snob_ig::client::IgClient::new(session, Pacer::new(Arc::new(Cooled(cooled)))).unwrap();
         App::for_test_in_memory(
             client,
-            crate::runtime::app::Viewer {
+            crate::session::app::Viewer {
                 pk: snob_core::Pk::new(42),
                 username: None,
             },

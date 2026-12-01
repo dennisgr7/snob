@@ -10,11 +10,11 @@ use snob_engine::automation::watch::posts::refuse_what_cannot_be_saved;
 use snob_engine::automation::watch::run::{power_is_back, settle_all, waits_for_power};
 use snob_engine::automation::watch::scheduled::{DueCheck, due_for as engine_due_for};
 use snob_engine::automation::watch::watched::watched_from;
-use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::sentences;
-use snob_engine::runtime::watch_config::{self, WatchConfig};
+use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::local::watch_config::{self, WatchConfig};
 
 use crate::cli::WatchOnceArgs;
 use crate::report;
@@ -267,7 +267,7 @@ mod tests {
     use super::*;
     use crate::commands::watch::fixtures::{owed_long_ago, test_app};
     use snob_engine::fixtures;
-    use snob_engine::runtime::watch_config::{AccountConfig, ConsentConfig};
+    use snob_engine::local::watch_config::{AccountConfig, ConsentConfig};
 
     #[tokio::test]
     async fn a_webhook_the_run_refuses_still_lets_the_queue_settle() {

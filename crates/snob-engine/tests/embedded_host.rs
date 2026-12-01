@@ -17,10 +17,10 @@ use snob_core::Pk;
 use snob_core::doc::error::Reason;
 use snob_core::session::{Session, SessionOrigin};
 use snob_engine::api::{CancelToken, Failure, Front, Notices, WhenHeld, Who};
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::system::{exe, interrupt};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::{Engine, EngineConfig, Layout, Opened, Transport};
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
@@ -88,7 +88,7 @@ fn signed_in(engine: &Engine, pk: u64) -> AccountPaths {
         .expect("a session");
     me.admit_session(session.created_at).unwrap();
     engine.secrets().session_of(&me).save(&session).unwrap();
-    snob_engine::runtime::account::register_for_test(engine.paths(), Pk::new(pk), "me", true)
+    snob_engine::session::account::register_for_test(engine.paths(), Pk::new(pk), "me", true)
         .unwrap();
     me
 }
@@ -121,7 +121,7 @@ async fn an_engine_opens_and_closes_without_a_terminal_or_a_handler() {
         "the host's stop is the process's root"
     );
 
-    snob_engine::runtime::host::info("said outside any call");
+    snob_engine::foundations::host::info("said outside any call");
     assert_eq!(notices.said(), ["said outside any call"]);
     engine.close().await;
     assert!(engine.stop().is_canceled());
@@ -131,7 +131,7 @@ async fn an_engine_opens_and_closes_without_a_terminal_or_a_handler() {
 async fn a_held_account_starts_no_browser() {
     let (_tmp, engine, _stop, _) = opened().await;
     let me = signed_in(&engine, 42);
-    snob_engine::runtime::budget::start_cooldown_for_test(
+    snob_engine::session::budget::start_cooldown_for_test(
         &me,
         "throttled",
         std::time::Duration::from_secs(7_200),
@@ -256,7 +256,7 @@ async fn a_second_open_with_another_config_is_refused() {
     }
     // Neither later open set anything for the process: the first open's
     // notices and root stop stand.
-    snob_engine::runtime::host::info("still the first one's");
+    snob_engine::foundations::host::info("still the first one's");
     assert!(handle.said().is_empty() && elsewhere.said().is_empty());
     assert!(
         notices
@@ -288,8 +288,10 @@ fn served() -> &'static (snob_fake_ig::world::World, wiremock::MockServer) {
             });
         });
         let (world, server) = heard.recv().expect("the fake Instagram started");
-        snob_engine::runtime::ig::point_every_client_at(server.uri().parse().expect("an address"))
-            .expect("pointed once");
+        snob_engine::foundations::ig::point_every_client_at(
+            server.uri().parse().expect("an address"),
+        )
+        .expect("pointed once");
         (world, server)
     })
 }
@@ -298,8 +300,8 @@ fn served() -> &'static (snob_fake_ig::world::World, wiremock::MockServer) {
 /// in through a pasted session, and spending alone, as an agent's host does.
 #[cfg(feature = "testing")]
 async fn on_the_fake() -> (tempfile::TempDir, Engine) {
-    use snob_engine::runtime::app::OpenConfig;
-    use snob_engine::runtime::login::{self, Agent};
+    use snob_engine::accounts::login::{self, Agent};
+    use snob_engine::session::app::OpenConfig;
     let root = tempfile::tempdir().unwrap();
     served();
     let sandbox = snob_engine::sandbox::Sandbox::under(root.path(), None, false).unwrap();
@@ -370,7 +372,7 @@ async fn a_canceled_call_leaves_the_next_call_alive() {
     // A run opened without a stop of its own is a child of the root too.
     let me = account.paths().clone();
     let direct =
-        snob_engine::runtime::app::App::open(&engine.secrets().session_of(&me), &me, Front::quiet)
+        snob_engine::session::app::App::open(&engine.secrets().session_of(&me), &me, Front::quiet)
             .unwrap()
             .expect("a session is stored");
     direct.cancel().cancel();

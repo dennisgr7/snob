@@ -9,11 +9,11 @@ use ratatui::layout::Constraint;
 use ratatui::widgets::{Cell, Row, TableState};
 use snob_core::model::printable;
 use snob_engine::actions::profile::Picture;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
-use snob_engine::runtime::app::Viewer;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::session::app::Viewer;
 
 use crate::ui::accounts::{self, Browsed, Picked};
 use crate::ui::browser::input::{self, Action, next};

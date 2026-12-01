@@ -9,7 +9,7 @@ use crate::api::{
     About, Ahead, AskAt, Before, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends, Spec,
     UseCase, WhenHeld, Who,
 };
-use crate::runtime::account;
+use crate::session::account;
 use snob_core::doc::accounts::Used;
 
 pub struct UseAccount;
@@ -48,7 +48,7 @@ impl UseCase for UseAccount {
     fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<Used>, Failure> {
         before
             .viewer()
-            .ok_or_else(crate::runtime::sentences::no_session)?;
+            .ok_or_else(crate::foundations::sentences::no_session)?;
         Ok(Ahead::Ask {
             question: Question {
                 text: format!(
@@ -70,7 +70,7 @@ impl UseCase for UseAccount {
             let pk = cx
                 .viewer()
                 .map(|viewer| viewer.pk)
-                .ok_or_else(crate::runtime::sentences::no_session)?;
+                .ok_or_else(crate::foundations::sentences::no_session)?;
             let engine = cx.engine();
             let used = account::made_active(pk, engine.secrets(), engine.paths())?;
             Ok(used.document())
@@ -90,7 +90,7 @@ mod tests {
     use super::*;
     use crate::api::{By, Call, Engine};
     use crate::engine::{EngineConfig, Transport};
-    use crate::runtime::exit::ExitCode;
+    use crate::foundations::exit::ExitCode;
     use crate::store::paths::AppPaths;
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;

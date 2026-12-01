@@ -227,8 +227,8 @@ async fn a_dry_run_of_each_kind_is_one_estimate_on_both_fronts() {
     dry_runs(&mut client, Some("someone")).await;
 
     let paths =
-        snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()).account(crate::client::PK);
-    snob_engine::runtime::budget::start_cooldown_for_test(
+        snob_engine::local::paths::AppPaths::rooted_at(tmp.path()).account(crate::client::PK);
+    snob_engine::session::budget::start_cooldown_for_test(
         &paths,
         "429",
         std::time::Duration::from_secs(3600),

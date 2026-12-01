@@ -28,7 +28,7 @@ use super::fetch;
 use super::reel::Reel;
 use crate::actions::media::{self, Named, Saved, Videos};
 use crate::platform::ffmpeg::Ffmpeg;
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// What a save of a reel came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,7 +225,7 @@ mod tests {
             snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
         let app = App::for_test_in_memory(
             client,
-            crate::runtime::app::Viewer {
+            crate::session::app::Viewer {
                 pk: snob_core::Pk::new(42),
                 username: None,
             },

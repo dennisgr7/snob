@@ -9,10 +9,10 @@ use snob_core::filters::Filter;
 use snob_core::model::ListKind;
 use snob_engine::actions::lists::{self as engine, ListOutcome, Read};
 use snob_engine::api::{self, Call, Document as _};
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::{App, Viewer};
 
 use crate::cli::ListArgs;
 use crate::commands::{common, dry_run};
@@ -280,7 +280,7 @@ fn summary_line(
     if outcome.is_stored() {
         line.push_str(&format!(
             " - list stored on {}",
-            snob_engine::runtime::sentences::stored_on(outcome.taken_at)
+            snob_engine::foundations::sentences::stored_on(outcome.taken_at)
         ));
         line.push_str(&report::spent(outcome.requests));
     } else {
@@ -311,9 +311,9 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let client = snob_engine::runtime::ig::IgClient::new(
+        let client = snob_engine::foundations::ig::IgClient::new(
             session,
-            snob_engine::runtime::pace::Pacer::unlimited(),
+            snob_engine::foundations::pace::Pacer::unlimited(),
         )
         .unwrap()
         .with_base_url(url::Url::parse(&server.uri()).unwrap());

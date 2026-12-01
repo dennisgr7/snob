@@ -13,11 +13,11 @@ use snob_ig::client::IgClient;
 use snob_ig::pace::{CancelToken, Pacer};
 
 use crate::actions::lists::target;
+use crate::foundations::host::{Front, Notices, Progress, Wait};
+use crate::foundations::sentences::label;
 use crate::platform::system::interrupt;
-use crate::runtime::host::{Front, Notices, Progress, Wait};
-use crate::runtime::sentences::label;
 
-pub use crate::runtime::facts::{ConsentInAdvance, Held, Viewer};
+pub use crate::foundations::facts::{ConsentInAdvance, Held, Viewer};
 
 impl Viewer {
     /// The name, filtered for anything that is going to draw it.
@@ -73,8 +73,8 @@ pub use crate::platform::system::interrupt::stop_when_parent_exits;
 /// The refusal of a run given `--spend-alone` while another holds the
 /// account: exit 1, with `busy` as the reason a program reads.
 pub fn held_elsewhere() -> anyhow::Error {
-    crate::runtime::exit::ExitError::new(
-        crate::runtime::exit::ExitCode::Error,
+    crate::foundations::exit::ExitError::new(
+        crate::foundations::exit::ExitCode::Error,
         "another snob started by an agent is using this account on Instagram, and only one \
          may at a time; nothing was sent",
     )
@@ -164,7 +164,7 @@ pub struct App {
     client: Arc<IgClient>,
     db: Store,
     progress: Arc<dyn Progress>,
-    ask: Arc<dyn crate::runtime::host::Ask>,
+    ask: Arc<dyn crate::foundations::host::Ask>,
     notices: Arc<dyn Notices>,
     config: OpenConfig,
     consent_in_advance: ConsentInAdvance,
@@ -236,7 +236,7 @@ impl App {
             );
         }
         if crate::browser::owner::signed_out(paths, &session) {
-            return Err(crate::runtime::sentences::signed_out_here());
+            return Err(crate::foundations::sentences::signed_out_here());
         }
 
         // Before anything that could send a request: a run refused here has
@@ -428,7 +428,7 @@ impl App {
         &self,
         url: &str,
     ) -> impl std::future::Future<Output = Option<Vec<u8>>> + Send + 'static {
-        crate::runtime::cache::download_preview(Arc::clone(&self.client), url.to_string())
+        crate::session::cache::download_preview(Arc::clone(&self.client), url.to_string())
     }
 
     /// Resolves the signed-in account's username from Instagram.
@@ -454,10 +454,10 @@ impl App {
     }
 
     /// What keeps the answers of this run's account in its cache
-    /// (`crate::runtime::cache`): none for an app wired by hand.
-    pub fn cache(&self) -> Option<crate::runtime::cache::Keeper> {
+    /// (`crate::session::cache`): none for an app wired by hand.
+    pub fn cache(&self) -> Option<crate::session::cache::Keeper> {
         let paths = self.app_paths.as_ref()?;
-        Some(crate::runtime::cache::Keeper::new(
+        Some(crate::session::cache::Keeper::new(
             paths.account(self.viewer.pk),
             self.client.session(),
         ))
@@ -688,9 +688,9 @@ pub(crate) fn held_in(
     budget: &crate::store::db::rate_budget::BudgetState,
     paths: &AccountPaths,
     now: snob_core::EpochMs,
-) -> Option<crate::runtime::app::Held> {
+) -> Option<crate::session::app::Held> {
     let until = budget.held_until(now)?;
-    Some(crate::runtime::app::held_by(
+    Some(crate::session::app::held_by(
         until,
         budget.brake.as_ref(),
         Some(&**paths),
@@ -721,7 +721,7 @@ mod tests {
             )
             .unwrap();
 
-        let refused = App::open(&store, &other, crate::runtime::host::Front::quiet)
+        let refused = App::open(&store, &other, crate::foundations::host::Front::quiet)
             .err()
             .expect("another account's session is refused");
         assert!(refused.to_string().contains("account 42"), "{refused}");
@@ -750,12 +750,12 @@ mod tests {
             )
             .unwrap();
 
-        let refused = App::open(&store, &account, crate::runtime::host::Front::quiet)
+        let refused = App::open(&store, &account, crate::foundations::host::Front::quiet)
             .err()
             .expect("a session signed out of is refused");
         assert_eq!(
-            crate::runtime::exit::from_chain(&refused),
-            Some(crate::runtime::exit::ExitCode::NoSession)
+            crate::foundations::exit::from_chain(&refused),
+            Some(crate::foundations::exit::ExitCode::NoSession)
         );
         assert!(
             refused.to_string().contains("signed out on this computer"),
@@ -769,7 +769,7 @@ mod tests {
     /// (`Front::cancel`): stopping one run leaves the next one running.
     #[tokio::test]
     async fn a_run_handed_its_own_token_is_stopped_alone() {
-        use crate::runtime::host::Front;
+        use crate::foundations::host::Front;
         use snob_core::session::{Session, SessionOrigin};
         use snob_ig::pace::CancelToken;
         let tmp = tempfile::tempdir().unwrap();
@@ -968,7 +968,7 @@ mod tests {
         let first = App::open_with(
             &store,
             &account,
-            crate::runtime::host::Front::quiet,
+            crate::foundations::host::Front::quiet,
             config.clone(),
         )
         .unwrap()
@@ -980,18 +980,23 @@ mod tests {
             Some(Duration::from_secs(75))
         );
 
-        let busy = App::open_with(&store, &account, crate::runtime::host::Front::quiet, config)
-            .err()
-            .expect("second spend-alone run is refused while the first holds the lock");
+        let busy = App::open_with(
+            &store,
+            &account,
+            crate::foundations::host::Front::quiet,
+            config,
+        )
+        .err()
+        .expect("second spend-alone run is refused while the first holds the lock");
         let exit_err = busy
-            .downcast_ref::<crate::runtime::exit::ExitError>()
+            .downcast_ref::<crate::foundations::exit::ExitError>()
             .unwrap();
         assert_eq!(exit_err.reason(), Some("busy"));
 
         let shared = App::open_with(
             &store,
             &account,
-            crate::runtime::host::Front::quiet,
+            crate::foundations::host::Front::quiet,
             OpenConfig {
                 max_wait: Some(Duration::from_secs(10)),
                 spend_alone: false,

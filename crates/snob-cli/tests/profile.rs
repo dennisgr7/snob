@@ -15,7 +15,7 @@ use common::{HOUR, ME as VIEWER, account_at, app_account_with, client, start_coo
 use snob_cli::commands::profile::{MutualPolicy, Reads, Visibility, fetch};
 use snob_core::Pk;
 use snob_core::budget::UnlimitedRateBudget;
-use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::session::app::{App, Viewer};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

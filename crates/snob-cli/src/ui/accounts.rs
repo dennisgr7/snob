@@ -8,11 +8,11 @@ use ratatui::layout::Constraint;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Cell, Row, TableState};
 use snob_core::Pk;
-use snob_engine::runtime::account::{Registry, RegistryError};
-use snob_engine::runtime::app::Viewer;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::account::{Registry, RegistryError};
+use snob_engine::session::app::Viewer;
 
 use crate::ui::browser::input::{self, Action, Raw, action_of};
 use crate::ui::tui::{self, Tui};
@@ -254,7 +254,7 @@ pub async fn pick(
                     },
                     Ok(_) => "No account was added".to_string(),
                     Err(e)
-                        if snob_engine::runtime::exit::from_chain(&e)
+                        if snob_engine::foundations::exit::from_chain(&e)
                             == Some(ExitCode::Interrupted) =>
                     {
                         "No account was added".to_string()
@@ -270,7 +270,7 @@ pub async fn pick(
 
 /// Makes `pk` the active account, under the registry's lock.
 fn make_active(paths: &AppPaths, pk: Pk) -> Result<Option<Registry>, RegistryError> {
-    snob_engine::runtime::account::set_active(paths, pk)
+    snob_engine::session::account::set_active(paths, pk)
 }
 
 /// What a row says beside the account's name.
@@ -346,7 +346,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use snob_core::Epoch;
-    use snob_engine::runtime::account::Registered;
+    use snob_engine::session::account::Registered;
 
     use super::*;
 
@@ -481,8 +481,8 @@ mod tests {
     fn making_an_account_active_writes_the_registry_and_nothing_else() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(tmp.path());
-        snob_engine::runtime::account::register_for_test(&paths, Pk::new(7), "me", true).unwrap();
-        snob_engine::runtime::account::register_for_test(&paths, Pk::new(8), "work", false)
+        snob_engine::session::account::register_for_test(&paths, Pk::new(7), "me", true).unwrap();
+        snob_engine::session::account::register_for_test(&paths, Pk::new(8), "work", false)
             .unwrap();
 
         let written = make_active(&paths, Pk::new(8)).unwrap().unwrap();

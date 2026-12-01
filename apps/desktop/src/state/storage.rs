@@ -3,8 +3,8 @@
 //! engine (`snob_engine::storage`); nothing here reads a file.
 
 use snob_core::Pk;
-use snob_engine::runtime::disk::{Size, Volume};
-use snob_engine::runtime::storage::Kind;
+use snob_engine::local::disk::{Size, Volume};
+use snob_engine::local::storage::Kind;
 
 use super::settings::Row;
 

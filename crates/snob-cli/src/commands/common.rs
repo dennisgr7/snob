@@ -15,13 +15,13 @@ use snob_core::filters::{Attribute, Filter, parse_username_list};
 use snob_core::model::{ListKind, User};
 use snob_engine::actions::lists::{self as engine, ListOutcome};
 use snob_engine::api::{self, AgentYes, Failure, Yes};
+use snob_engine::foundations::exit::{self, ExitCode, ExitError};
+use snob_engine::foundations::pager::OverBudget;
+use snob_engine::foundations::sentences::{self, no_session};
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::{SecretStore, SessionStore};
 use snob_engine::platform::files;
-use snob_engine::runtime::app::{App, Held, Viewer};
-use snob_engine::runtime::exit::{self, ExitCode, ExitError};
-use snob_engine::runtime::pager::OverBudget;
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::secrets::{SecretStore, SessionStore};
-use snob_engine::runtime::sentences::{self, no_session};
+use snob_engine::session::app::{App, Held, Viewer};
 
 use crate::cli::{
     AgentArgs, Attr, BrowseArgs, FilterArgs, Format, ListArgs, OutputArgs, ScanArgs, WalkArgs,
@@ -172,7 +172,7 @@ pub(crate) fn yes(walk: &WalkArgs, agent: &AgentArgs, pk: Pk) -> Option<Yes> {
 /// accounts would be taken for; every other failure as the engine gave it.
 pub(crate) fn in_a_walks_words(failure: Failure, target: Option<&str>) -> anyhow::Error {
     use snob_core::doc::error::Reason;
-    use snob_engine::runtime::app::ConsentInAdvance;
+    use snob_engine::session::app::ConsentInAdvance;
     match (failure.reason(), target) {
         (Some(Reason::ConsentRequired), Some(typed)) => sentences::refuse_unconsented(
             &format!(
@@ -643,8 +643,8 @@ mod tests {
     /// account.
     #[test]
     fn the_cost_of_walking_again_reads_the_known_counter_first() {
-        use snob_engine::runtime::ig::IgClient;
-        use snob_engine::runtime::pace::Pacer;
+        use snob_engine::foundations::ig::IgClient;
+        use snob_engine::foundations::pace::Pacer;
 
         let session = snob_core::session::Session::from_sessionid(
             "7%3AAbCdEfGh%3A20",

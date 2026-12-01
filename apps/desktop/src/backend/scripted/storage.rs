@@ -46,13 +46,13 @@ impl Script<'_> {
     /// history too.
     pub fn storage(
         &mut self,
-        kinds: &[(snob_engine::runtime::storage::Kind, u64)],
+        kinds: &[(snob_engine::local::storage::Kind, u64)],
         each: u64,
     ) -> &mut Self {
-        let size = |bytes: u64| snob_engine::runtime::disk::Size { bytes, files: 1 };
+        let size = |bytes: u64| snob_engine::local::disk::Size { bytes, files: 1 };
         let kept: u64 = kinds.iter().map(|(_, bytes)| bytes).sum();
         self.0.storage = Storage {
-            disk: Some(snob_engine::runtime::disk::Volume {
+            disk: Some(snob_engine::local::disk::Volume {
                 total: kept * 1000,
                 free: kept * 500,
             }),
@@ -78,7 +78,7 @@ impl Script<'_> {
 
     /// An account no longer signed in whose files are still here.
     pub fn left_behind(&mut self, pk: u64, username: &str, each: u64) -> &mut Self {
-        let size = |bytes: u64| snob_engine::runtime::disk::Size { bytes, files: 1 };
+        let size = |bytes: u64| snob_engine::local::disk::Size { bytes, files: 1 };
         self.0.storage.accounts.push(AccountStorage {
             pk: pk.into(),
             username: Some(username.to_string()),
@@ -103,7 +103,7 @@ impl StorageBackend for Scripted {
 
     fn clear_cache(&self, only: Option<Pk>) -> Answer<Cleared> {
         self.answer(Asked::ClearCache(only), move |state| {
-            let mut freed = snob_engine::runtime::disk::Size::default();
+            let mut freed = snob_engine::local::disk::Size::default();
             for account in &mut state.storage.accounts {
                 if only.is_none_or(|pk| pk == account.pk) {
                     freed += std::mem::take(&mut account.cache);
@@ -140,9 +140,9 @@ impl StorageBackend for Scripted {
             for (kind, size) in &mut state.storage.kinds {
                 if matches!(
                     kind,
-                    snob_engine::runtime::storage::Kind::Databases
-                        | snob_engine::runtime::storage::Kind::Jobs
-                        | snob_engine::runtime::storage::Kind::Cache
+                    snob_engine::local::storage::Kind::Databases
+                        | snob_engine::local::storage::Kind::Jobs
+                        | snob_engine::local::storage::Kind::Cache
                 ) {
                     size.bytes = size.bytes.saturating_sub(forgotten.freed.bytes);
                 }

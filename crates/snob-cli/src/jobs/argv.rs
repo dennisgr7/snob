@@ -415,7 +415,7 @@ mod tests {
     fn crossing(lists: serde_json::Value) -> snob_engine::jobs::Seen {
         let now = snob_core::clock::now_ms().get();
         snob_engine::jobs::Seen {
-            id: snob_engine::runtime::paths::JobId::parse("j01M661CR224ZNFPRANE9AWWZDM").unwrap(),
+            id: snob_engine::local::paths::JobId::parse("j01M661CR224ZNFPRANE9AWWZDM").unwrap(),
             dir: std::path::PathBuf::from("nowhere"),
             job: Some(snob_engine::jobs::Job {
                 schema: snob_engine::jobs::SCHEMA,

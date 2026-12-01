@@ -29,13 +29,13 @@ use snob_engine::actions::posts::{
     self, Fetched, Grid, GridRead, Listed, Post, Videos, files_of, post_json, read_grid, read_tab,
 };
 use snob_engine::api::{self, Document as _};
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::sentences;
+use snob_engine::foundations::shortcode::{MediaPk, code_of};
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
-use snob_engine::runtime::app::App;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::sentences;
-use snob_engine::runtime::shortcode::{MediaPk, code_of};
+use snob_engine::session::app::App;
 
 use crate::cli::{
     DownloadSelection, Format, MediaActionArgs, PostsArgs, Quality, StoryFormat, VideoArgs,
@@ -566,7 +566,7 @@ fn grid_json(listed: &Listed, format: Format) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use snob_engine::runtime::ig::PostMedia as Media;
+    use snob_engine::foundations::ig::PostMedia as Media;
 
     use super::*;
 

@@ -9,7 +9,7 @@ use snob_engine::api;
 use crate::answer::document::{self, Shape};
 use crate::tools::cases::{Found, Listed};
 use crate::tools::{Offer, Unplannable, case, no_more};
-use snob_engine::runtime::shortcode::Shortcode;
+use snob_engine::foundations::shortcode::Shortcode;
 
 use crate::tools::content::MOST_ITEMS;
 

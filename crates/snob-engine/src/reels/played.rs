@@ -22,7 +22,7 @@ use snob_ig::graphql::Report;
 use snob_ig::web::{PlayId, PlayStart};
 
 use super::shown::ShownReel;
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// A play start of a reel the viewer made current, owed its report.
 /// Neither `Clone` nor built outside the feed: sending takes it, so a play

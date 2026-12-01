@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use anyhow::Result;
 use snob_engine::actions::fetch::{self, To};
 use snob_engine::api::{self, Document as _};
+use snob_engine::foundations::exit::ExitCode;
 use snob_engine::platform::files;
-use snob_engine::runtime::exit::ExitCode;
 
 use crate::cli::FetchArgs;
 use crate::output;

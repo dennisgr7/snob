@@ -18,9 +18,9 @@
 //!   client that takes MCP Tasks gets a task for it (`tasks.rs`).
 
 // What the server reads of the engine, by the names it has always used.
+use snob_engine::foundations::{exit, sentences};
 use snob_engine::jobs;
 use snob_engine::platform::system::random;
-use snob_engine::runtime::{exit, sentences};
 
 pub(crate) mod answer;
 pub mod args;
@@ -70,7 +70,7 @@ const HEARTBEAT: Duration = Duration::from_secs(15);
 
 /// How long the person has to answer a question, and how long a ticket
 /// handed out with a question stays good for the answer.
-const ANSWER_WITHIN: Duration = snob_engine::runtime::mcp_server::ANSWER_WITHIN;
+const ANSWER_WITHIN: Duration = snob_engine::agents::mcp_server::ANSWER_WITHIN;
 
 /// How long a client may cache `tools/list` (`ttlMs` on protocol revision
 /// 2026-07-28): one hour. The tool list depends only on the flags the server
@@ -112,10 +112,10 @@ fn discovered(versions: Vec<ProtocolVersion>, info: ServerConfig) -> DiscoverRes
         .with_cache_scope(CacheScope::Private)
 }
 
-pub use snob_engine::runtime::mcp_server::{HTTP_PATH, JOB_MAX_WAIT, MAX_WAIT, longest_call};
+pub use snob_engine::agents::mcp_server::{HTTP_PATH, JOB_MAX_WAIT, MAX_WAIT, longest_call};
 
 /// What every MCP key starts with (`key::PREFIX`).
-pub const KEY_PREFIX: &str = snob_engine::runtime::mcp_server::key::PREFIX;
+pub const KEY_PREFIX: &str = snob_engine::agents::mcp_server::key::PREFIX;
 
 /// How long the children of a call may wait for the request budget
 /// (`--max-wait`): the server's own `--max-wait` for both when it was given
@@ -302,7 +302,7 @@ impl Server {
         let waits = Waits::given(settings.max_wait);
         let writes_a_day = settings
             .writes_a_day
-            .unwrap_or(snob_engine::runtime::mcp_acts::WRITES_A_DAY);
+            .unwrap_or(snob_engine::agents::mcp_acts::WRITES_A_DAY);
         let env = Arc::new(front::ServerEnv::new(config).serving(
             waits.call,
             writes_a_day,
@@ -794,7 +794,7 @@ impl ServerHandler for Server {
                         Duration::from_secs(wait_seconds),
                     ) => res,
                     () = self.stopped(&context) => {
-                        Err(snob_engine::runtime::ig::IgError::Canceled.into())
+                        Err(snob_engine::foundations::ig::IgError::Canceled.into())
                     }
                 };
                 match res {
@@ -832,7 +832,7 @@ impl ServerHandler for Server {
                         Duration::from_secs(tools::CANCEL_WAIT_SECONDS),
                     ) => res,
                     () = self.stopped(&context) => {
-                        Err(snob_engine::runtime::ig::IgError::Canceled.into())
+                        Err(snob_engine::foundations::ig::IgError::Canceled.into())
                     }
                 };
                 match res {

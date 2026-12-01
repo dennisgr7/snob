@@ -17,8 +17,8 @@ use snob_core::model::printable;
 use snob_core::{Epoch, EpochMs};
 
 use super::{Seen, Status, file};
-use crate::runtime::exit::{ExitCode, ExitError};
-use crate::runtime::sentences;
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::sentences;
 
 /// How much of the end of `err.log` is read for the newest progress line.
 const TAIL: u64 = 8 * 1024;
@@ -439,7 +439,7 @@ pub fn finished(seen: &Seen) -> Option<Value> {
     }
     let exit_number = seen.state.as_ref().and_then(|s| s.exit_number);
     let exit = match exit_number {
-        Some(number) => crate::runtime::exit::outcome_of(number).unwrap_or(ExitCode::Error),
+        Some(number) => crate::foundations::exit::outcome_of(number).unwrap_or(ExitCode::Error),
         None => ExitCode::Error,
     };
     // Past its keeping it is gone, whether or not a sweep has come by yet

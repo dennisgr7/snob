@@ -22,11 +22,11 @@ use snob_engine::actions::lists::{self as engine};
 use snob_engine::actions::media::{self, Story};
 use snob_engine::actions::posts::Fetched;
 use snob_engine::actions::profile::{self, Picture};
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::pager;
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::pager;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::{App, Viewer};
 
 use crate::commands::common;
 use crate::commands::profile::{Profile, Visibility, badges};

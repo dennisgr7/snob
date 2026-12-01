@@ -33,8 +33,8 @@ use snob_core::{Epoch, Pk};
 
 use self::posts::{PostsReport, PostsSkipped};
 use crate::actions::lists::{self, ListOutcome, ListQuery, Provenance, target};
-use crate::runtime::app::{App, Viewer};
-use crate::runtime::exit::ExitCode;
+use crate::foundations::exit::ExitCode;
+use crate::session::app::{App, Viewer};
 
 use stored::compare;
 pub use stored::from_store;
@@ -642,7 +642,7 @@ mod tests {
         }];
         assert_eq!(
             refused_outcome(&lists, None),
-            crate::runtime::exit::from_stop_reason(StopReason::Truncated)
+            crate::foundations::exit::from_stop_reason(StopReason::Truncated)
         );
         assert_eq!(refused_outcome(&lists, None), ExitCode::Error);
     }
@@ -672,7 +672,7 @@ mod tests {
         assert!(!tick.looked());
         assert_eq!(
             tick.outcome(),
-            crate::runtime::exit::from_stop_reason(StopReason::RateLimit)
+            crate::foundations::exit::from_stop_reason(StopReason::RateLimit)
         );
     }
 
@@ -736,7 +736,7 @@ mod tests {
         );
         assert_eq!(
             short(None).outcome(),
-            crate::runtime::exit::from_stop_reason(StopReason::SessionInvalid),
+            crate::foundations::exit::from_stop_reason(StopReason::SessionInvalid),
             "with nothing said, the reason is the whole answer"
         );
     }

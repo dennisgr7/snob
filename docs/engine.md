@@ -28,7 +28,7 @@ engine.close().await;
   (`EngineConfig::stop`), every call's cancel is a child of it, and a host leaving in
   order calls `Engine::close` first.
 - **The engine asks nobody and draws nothing**: each call carries its `Front`
-  (`runtime::host`: `Progress`, `Ask`, `Notices`), the host's own.
+  (`foundations::host`: `Progress`, `Ask`, `Notices`), the host's own.
 
 ## A use case
 
@@ -62,7 +62,7 @@ its account for an agent), then `run`; one line is logged, never the request.
    snapshot.
 2. Its use case in `crates/snob-engine/src/api/<area>/<action>.rs`, listed in
    `api::entries()`; the rules it needs live in the module that owns them (`actions/`,
-   `runtime/`, `automation/`), never in the use case and never in a front.
+   `session/`, `accounts/`, `local/`, `agents/`, `automation/`, `jobs/`), never in the use case and never in a front.
 3. On each front it is offered by: a command (`crates/snob-cli/src/commands/`, which
    builds the request, runs `case::run` and prints the document), a tool
    (`crates/snob-mcp/src/tools/cases/`, answered through the single exit
@@ -75,7 +75,7 @@ its account for an agent), then `run`; one line is logged, never the request.
 Every action has its file in `api/` and in `snob-mcp`'s `tools/cases/`, and
 `api::entries()` lists them all. **A file whose `entry()` answers `None` is a placeholder**:
 its action still runs on the path it had before the door existed (a command or a tool
-calling `actions::`, `runtime::`, `automation::` or `jobs::` itself), which works and is tested.
+calling `actions::`, `session::`, `accounts::`, `automation::` or `jobs::` itself), which works and is tested.
 
 Use cases today: `accounts::Whoami`, `accounts::Status`, `accounts::Accounts`,
 `accounts::UseAccount`, `accounts::SignOut` (logout, of one account or of every one),
@@ -102,14 +102,14 @@ Left to move, in the order they depend on each other:
    whole highlights through `actions::highlights::save_highlights`, which keeps
    the pace between them and stops at the first refusal), a post looked into from
    a grid, and the app's tabs, largest picture and login (whose readiness,
-   check and welcome are the engine's, `runtime::login`).
+   check and welcome are the engine's, `accounts::login`).
 2. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the
    engine's insides no longer public.
 
 **No front holds a way to send**: the engine's functions take an `App`, never a client,
 `App::client`, `App::client_shared` and `browser::cdp` are the engine's own (a login
-watched from another machine is `runtime::login::remotely`), and `runtime::ig` and
-`runtime::pace` re-export values alone; the client, the pacer and the browser's protocol
+watched from another machine is `accounts::login::remotely`), and `foundations::ig` and
+`foundations::pace` re-export values alone; the client, the pacer and the browser's protocol
 reach another crate only in a test build (`fronts.rs`, `the_engine_reexports_values_and_never_a_way_to_send`).
 
 `fronts.rs` counts what is left, per file and name; a count only goes down.
@@ -159,7 +159,7 @@ Moved from the old AGENTS.md:
     changes an automation (`watch setup`, the app's editor): it lists them and
     starts a run.
   - The app alone suggests names as one is typed (`ProfileBackend::known_accounts`,
-    on `snob_engine::runtime::cache::known_named`, read from the account's
+    on `snob_engine::session::cache::known_named`, read from the account's
     database, nothing sent): the command line and MCP take a name as written.
   - The app alone copies a username, a profile's link or ID, a reel's link
     (`https://www.instagram.com/reel/<code>/`, built locally by
@@ -232,7 +232,7 @@ manifests).
 |---|---|---|
 | `snob-core` | The domain: `Pk`, the models (the JSON contract), set arithmetic, filters (`filters.rs`), an automation (`automation.rs`), the monitor's diff and schedule (`watch/`), webhook signing and the one constant-time comparison (`watch::sign::same`), `Secret`, `Session`, the `RateBudget` trait and cooldown policy, `clock`, and pure `watch.toml` parsing/rendering (`watch::config` under optional feature `watch-config`, `dep:toml`, for `snob-engine` and `fuzz/`). | Do I/O: no file, database, network or directory (`clock` excepted). |
 | `snob-ig` | The Instagram web client (hidden from all three fronts): `client/` (the Reels section's reads, `reels.rs`), `web/` (`mod.rs`, `ask.rs`, `comments.rs`, `play.rs`, `reels.rs`, `relay.rs`, `vars.rs`), `allowlist/` (`mod.rs`, `ops.rs`, `validate.rs`), `pager.rs`, `pace.rs`, `graphql.rs`, `error.rs` (classifying answers), `http.rs` (the only place `reqwest` is configured), `client_hints.rs`, `page_values.rs`, `shortcode.rs`, `awake.rs`, `login/`, and the readers of what Instagram answers (`model/`: a clips connection, the reel it served and the like's seed, `clips.rs`; a Comet answer, `comet.rs`; a reel's comments as the reels surface reads them, `comments.rs`). | Touch SQLite or the keyring, or drive a browser (it only defines the page's request shapes). |
-| `snob-engine` | The sole public door for all three fronts (`crates/snob-engine/src/lib.rs`), organized into six blocks plus the isolated Reels section, test sandbox, and hidden test fixtures: **`platform/`** (`system/`: `pipe.rs`, `child.rs`, `detach.rs`, `interrupt.rs`, `parent.rs`, `local_socket.rs`, `power/`, `exe.rs`, `seat.rs`, `env.rs`, `random.rs`, `sync.rs`; `files.rs`; `ffmpeg/` join and reel playback `play.rs`; `log.rs` filter and file logger; `update/`); private **`store/`** (absorbed from former `snob-store`: SQLite `db/` and migrations in `db/sql/`, `paths.rs`, `fs_security.rs`, `secrets.rs`, `registry.rs` `accounts.toml`, `config.rs` `watch.toml`, `automations.rs`, `layout.rs`, `cache.rs`, `disk.rs`, `viewer.rs`, `windows_user.rs`); **`browser/`** (`installed.rs`, `cdp/`, `headless/`, `owner/`); **`runtime/`** (`app.rs` `App` with injected `OpenConfig` and no mutable engine process globals; `host.rs` `Front` with `Progress`, `Ask`, and task-local `Notices` via `with_notices`; `account.rs`, `login.rs` with `failure_of`, `logout.rs`, `viewer.rs`, `cache.rs`, `storage.rs`, `status.rs`, `purge.rs`, `mcp_acts.rs`, `relay/`, `exit.rs`, `sentences.rs`, `facts.rs` with `Viewer`, `Held`, `ConsentInAdvance`, `Provenance`, plus safe value/config/path/secret/TLS/pacing facades); **`actions/`** (`lists/` with consent, cooldown, freshness, walks, estimates `estimate::estimate_for`, retention, crossings and scan `cross.rs` `kept`, `Scanned::tallies`, `people::followed_by`; `profile.rs`; `posts/` `grid.rs`, `comments.rs`, `likers.rs`, `save.rs`, `document.rs`; `stories.rs`; `highlights.rs`; `media/` `story.rs`, `save.rs`; `fetch.rs`; `history.rs` `scans`, `scan_of`, `unfinished_after`; `import.rs` with `dyi-zip`; `writes/` `follow.rs`, `like.rs`); **`reels/`** (the desktop app's isolated Reels feed `feed.rs`, `reel.rs`, `shown.rs`, `fetch.rs`, `played.rs`, `comments.rs`, `save.rs`); **`automation/`** (`watch/` runner, delivery, status, tick, stored, posts, check, preflight, schedule, webhook, wire; `automations/`); **`jobs/`** (a walk that outlives its call, with clap-free `line.rs` and `scan.rs`'s `End`); **`sandbox`** (`testing` feature); and `#[doc(hidden)] pub mod fixtures`. | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, or on `snob-mcp`/`snob-cli`; ask anybody anything itself; decide how anything looks. |
+| `snob-engine` | The sole public door for all three fronts (`crates/snob-engine/src/lib.rs`), organized into the blocks below plus the isolated Reels section, test sandbox, and hidden test fixtures: **`platform/`** (`system/`: `pipe.rs`, `child.rs`, `detach.rs`, `interrupt.rs`, `parent.rs`, `local_socket.rs`, `power/`, `exe.rs`, `seat.rs`, `env.rs`, `random.rs`, `sync.rs`; `files.rs`; `ffmpeg/` join and reel playback `play.rs`; `log.rs` filter and file logger; `update/`); private **`store/`** (absorbed from former `snob-store`: SQLite `db/` and migrations in `db/sql/`, `paths.rs`, `fs_security.rs`, `secrets.rs`, `registry.rs` `accounts.toml`, `config.rs` `watch.toml`, `automations.rs`, `layout.rs`, `cache.rs`, `disk.rs`, `viewer.rs`, `windows_user.rs`); **`browser/`** (`installed.rs`, `cdp/`, `headless/`, `owner/`); **`foundations/`** (`host.rs` `Front` with `Progress`, `Ask`, and task-local `Notices` via `with_notices`; `exit.rs`; `facts.rs` with `Viewer`, `Held`, `ConsentInAdvance`, `Provenance`; `sentences.rs`; the protocol's values a front may name, `ig.rs`, `pace.rs`, `pager.rs`, `shortcode.rs`, `tls.rs`); **`session/`** (`app.rs` `App` with injected `OpenConfig` and no mutable engine process globals; `account.rs`; `budget.rs`; `cache.rs`); **`accounts/`** (`login.rs` with `failure_of`, `relay/`, `session.rs`, `viewer.rs`, `status.rs`, `logout.rs`, `purge.rs`); **`local/`** (`paths.rs`, `secrets.rs`, `fs_security.rs`, `disk.rs`, `layout.rs`, `watch_config.rs`, `storage.rs`); **`agents/`** (`mcp_server/`, `mcp_acts.rs`); **`actions/`** (`lists/` with consent, cooldown, freshness, walks, estimates `estimate::estimate_for`, retention, crossings and scan `cross.rs` `kept`, `Scanned::tallies`, `people::followed_by`; `profile.rs`; `posts/` `grid.rs`, `comments.rs`, `likers.rs`, `save.rs`, `document.rs`; `stories.rs`; `highlights.rs`; `media/` `story.rs`, `save.rs`; `fetch.rs`; `history.rs` `scans`, `scan_of`, `unfinished_after`; `import.rs` with `dyi-zip`; `writes/` `follow.rs`, `like.rs`); **`reels/`** (the desktop app's isolated Reels feed `feed.rs`, `reel.rs`, `shown.rs`, `fetch.rs`, `played.rs`, `comments.rs`, `save.rs`); **`automation/`** (`watch/` runner, delivery, status, tick, stored, posts, check, preflight, schedule, webhook, wire; `automations/`); **`jobs/`** (a walk that outlives its call, with clap-free `line.rs` and `scan.rs`'s `End`); **`sandbox`** (`testing` feature); and `#[doc(hidden)] pub mod fixtures`. | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, or on `snob-mcp`/`snob-cli`; ask anybody anything itself; decide how anything looks. |
 | `snob-mcp` | `snob mcp`: the server over stdio and, with its `http` feature, over HTTP (`http.rs`); domain-split `tools/` (`accounts.rs`, `automations.rs`, `content.rs`, `jobs.rs`, `lists.rs`, `writes.rs`), typed `answer.rs`, `front.rs` (`ServerEnv`, `McpFront`), `key.rs`, `config.rs`, `args.rs`. Calls `snob-engine` **in-process** via `front.rs` for all inline tools and pre-flight checks, starting child processes only through the engine's helper: long background walk jobs (`snob __job start`), an automation's run (`api::automations::AutomationStart`) and the engine-managed `browser-owner`. | Build an Instagram client or open a database directly; depend on `snob-cli`, its tests included (the lines it builds are parsed in `crates/snob-cli/tests/mcp_lines.rs`). |
 | `snob-cli` | The `snob` binary and its library: thin CLI/TUI/exporters (`cli.rs`, `main.rs`, `commands/` including `follow.rs` and `like.rs`, `output/`, `report.rs`, `progress.rs`, `front.rs`, `ui/`, and the clap-tied half of jobs `jobs/argv.rs`, `jobs/start.rs`, `jobs/dispatch.rs`), `snob mcp`, and internal detached workers (`__browser-owner`, `__job start|run`, `__update`, `watch once --automation`). Inline-only hidden MCP flags (`--check-ahead`) were removed. Names what it uses of the engine and of the server by their own crates (`snob_engine::`, `snob_mcp::`). | |
 | `apps/desktop` | Independent GPUI workspace linking `snob-engine` in-process: `Backend` split into 6 domain sub-traits (`AuthBackend`, `ProfileBackend`, `ScansBackend`, `AutomationsBackend`, `StorageBackend`, `ReelsBackend`) with parallel `engine/` and `scripted/` modules; `Shell` decomposed into GPUI `Entity<T>` section views (`ReelsPage`, `ScanTracker`, `SettingsPage`, `AutomationsPage`, `ProfilePage`, `PeopleList`). | Depend on `snob-store`, `snob-ig`, `rusqlite`, `keyring-core`, `reqwest` in builds, terminal crates, `snob-mcp`, or `snob-cli` (`layers.rs`). |
@@ -246,7 +246,7 @@ Inside `snob-cli` and `snob-engine`:
   The exceptions say so in their header: `status`, `--dry-run`, `fetch`,
   `update`, `whoami`, `snapshots`, `changes`, `scans`.
 - **`actions::lists` returns data and where it came from, never how it looks**;
-  the sentences it returns are `runtime::sentences`, plain text, and the
+  the sentences it returns are `foundations::sentences`, plain text, and the
   commands' wording and printing live in `commands` and `report.rs`. Every list
   comes out of `actions::lists::list`, its checks in a fixed order (cooldown,
   `--offline`, consent, cooldown again, counter poll, freshness, walk); it knows
@@ -259,7 +259,7 @@ Inside `snob-cli` and `snob-engine`:
   the app's page of a scan reads its lists once for every set it shows.
 - **The engine is handed what it needs from the front**, never reaches for it:
   who watches a walk and who answers the consent question
-  (`runtime::host::Front`), where a notice goes (`runtime::host::with_notices`
+  (`foundations::host::Front`), where a notice goes (`foundations::host::with_notices`
   per task, and `tell_notices_to` as fallback), what to undo before a forced
   exit (`platform::system::interrupt::before_a_forced_exit`), and the binary to
   start for its own processes (`platform::system::exe::start_as`, this binary
@@ -280,16 +280,32 @@ Inside `snob-cli` and `snob-engine`:
   the updater's fetch and apply), one builder that `snob-cli`'s
   `worker_lines.rs` holds to commands `snob` takes. A test build logs each process it starts, which the
   harness's privacy suite holds to the sandbox.
+- **What was `runtime` is five parts, each answering one question** (the
+  `//!` of each says it):
+  - `foundations`: does every other part stand on it, naming nothing above
+    it but the store? What the host hands in (`host`), a failure (`exit`), a
+    run's facts, the engine's sentences, and the values of Instagram's
+    protocol a front may name (`ig`, `pace`, `pager`, `shortcode`, `tls`).
+  - `session`: does it live as long as a call acting as one account? The
+    `App`, which account that is, its budget and cooldown, the views' cache.
+  - `accounts`: does it change or report which accounts are signed in, as a
+    sequence of its own? Logins (`relay` from another machine), whose session
+    is stored, an account's card, `status`, sign-outs and purges.
+  - `local`: is it the safe face of what is kept on this computer, read with
+    no account in use and nothing sent? Directories, secrets, private files
+    and locks, the disk, the old layout, `watch.toml`, storage.
+  - `agents`: is it about AI agents alone? The MCP server's settings, key and
+    client configurations, and the acts agents asked for.
 - **The engine's parts stand on each other one way**, held by
   `crates/snob-core/tests/layers.rs`, which reads its sources: `store`,
-  `runtime::host`, `runtime::exit` and `runtime::facts` name nothing else in the
-  engine; `platform::system` names only `runtime::host` and `store`;
-  `platform::files` only `runtime::host`; `platform::ffmpeg` only
+  `foundations::host`, `foundations::exit` and `foundations::facts` name nothing else in the
+  engine; `platform::system` names only `foundations::host` and `store`;
+  `platform::files` only `foundations::host`; `platform::ffmpeg` only
   `platform::system`; `platform::log` only `platform::system` and `store`;
   `platform::update` only `platform::files`, `platform::system`,
-  `runtime::exit`, `runtime::host` and `store`; `runtime::sentences` only
-  `runtime::exit`, `runtime::facts` and `store`; `browser` only
-  `platform::system`, `runtime::host`, `runtime::sentences` and `store`;
+  `foundations::exit`, `foundations::host` and `store`; `foundations::sentences` only
+  `foundations::exit`, `foundations::facts` and `store`; `browser` only
+  `platform::system`, `foundations::host`, `foundations::sentences` and `store`;
   `actions::lists` nothing of `automation::watch`, `automation::automations`,
   `actions::posts`, `actions::media` or `actions::profile`; `actions::media` no
   post; `automation::watch` is named by `automation::automations` alone, and
@@ -305,8 +321,8 @@ Inside `snob-cli` and `snob-engine`:
   the reels tab through `actions::writes::like` alone.
   A name that points up fails there: move what is shared down, as
   `platform::system::sync::lock`, `platform::system::env::flag`,
-  `runtime::sentences::label`, `actions::lists::retention`,
-  `actions::media::Bounds` and `runtime::facts` were. **A log line's target is
+  `foundations::sentences::label`, `actions::lists::retention`,
+  `actions::media::Bounds` and `foundations::facts` were. **A log line's target is
   its module**: moving one changes what a saved `SNOB_LOG` selects, so it gets
   a row in `platform::log::MOVED_IN_THE_ENGINE`.
 - `commands/watch/say.rs` is prose (rewording is free);
@@ -327,7 +343,7 @@ Inside `snob-cli` and `snob-engine`:
   only through `expose()` (keep it greppable), `==` in constant time. Never log
   or print a token. The headers that carry one (`Cookie`, `X-CSRFToken`,
   `X-FB-LSD`, a webhook's stored `Authorization`) are marked sensitive.
-- **The MCP key** (`runtime::mcp_server::key`; `snob mcp key` in `snob-mcp`'s
+- **The MCP key** (`agents::mcp_server::key`; `snob mcp key` in `snob-mcp`'s
   `key.rs`): `snob_mcp_` and 43 base64url characters, nothing else accepted.
   Keyring only, whatever `--no-keyring` says; where there is none,
   `SNOB_MCP_KEY` in the server's environment, which wins wherever it is set.
@@ -374,7 +390,7 @@ compile; the session is an explicit header on the one client meant to carry it.
 - `login --remote`'s relay page gets JPEG frames and posts input, behind a
   one-visit token and a key in the URL fragment; the protocol never crosses the
   tunnel. It listens on a `0600` Unix socket, on a loopback port only where
-  `ssh -L` cannot forward one (`runtime::relay::can_be_forwarded`).
+  `ssh -L` cannot forward one (`accounts::relay::can_be_forwarded`).
 - Rotated cookies are written back from the browser when a command leaves it
   (`browser/headless/write_back.rs`); a login is authoritative.
 
@@ -421,18 +437,18 @@ compile; the session is an explicit header on the one client meant to carry it.
   its name, bio and the address of its small picture, kept from what a
   login's check was answered (`login::validate_seeing`), and read again
   from the browser's tab after the app's login and its day's check of the
-  session, which sends nothing (`snob_engine::runtime::viewer::look_again`). **Asked
+  session, which sends nothing (`snob_engine::accounts::viewer::look_again`). **Asked
   for once only: right after the app's login**, the account's own profile
-  (`snob_engine::runtime::viewer::read_after_login`, one request, both
-  through `runtime::login::welcome`), which fills the
+  (`snob_engine::accounts::viewer::read_after_login`, one request, both
+  through `accounts::login::welcome`), which fills the
   card and the cache with its counters and downloads its small and largest
   pictures, so the welcome, the menu and its own page draw at once. The
   picture (the cache's `pictures/<pk>.jpg`) is one download from the CDN
-  when its address changes (`snob_engine::runtime::viewer::picture`). The app draws
+  when its address changes (`snob_engine::accounts::viewer::picture`). The app draws
   the kept one at once, and a new one comes in once read. Both go on a
   sign-out.
 - **The views' cache** (`accounts/<pk>/cache/`, `store::cache`,
-  `runtime::cache`): what the account was last shown of each account,
+  `session::cache`): what the account was last shown of each account,
   by pk (`profiles/<pk>.json`: names, bio, counts, how the two stand, and
   where its largest picture is, `cache::Addresses`, never handed to an
   agent), its
@@ -464,15 +480,15 @@ compile; the session is an explicit header on the one client meant to carry it.
   signed out, and the directory is never made where the account's is
   not. One sweep: 30 days unrenewed, then the oldest past 32 MiB
   (`cache::KEPT_FOR`, `AT_MOST`). It goes whole on a sign-out and a `purge`.
-- **What is kept, measured** (`snob_engine::runtime::storage::measure`): by kind
+- **What is kept, measured** (`snob_engine::local::storage::measure`): by kind
   (databases, cache, browser profiles, jobs, logs, update, scratch, other)
   and per account, **from metadata only**, no database opened.
   `storage::clear_cache` removes the cache and nothing else: never a
   session, a stored list or capture, `watch.toml`, `accounts.toml`, a job or
   its result, a log, a browser profile (each holds a session) or a
   downloaded update. The disk it is all on is asked its size and free room
-  (`runtime::disk::volume`).
-- **Forgetting an account's history** (`snob_engine::runtime::storage::forget_history`)
+  (`local::disk::volume`).
+- **Forgetting an account's history** (`snob_engine::local::storage::forget_history`)
   deletes from its database what it walked and what the monitor made of it
   (`snapshot_members`, `snapshot_pages`, `scan_pairs`, `snapshots`,
   `watch_marks`, `watch_runs`, `watch_deliveries`, `watch_renames`,
@@ -502,7 +518,7 @@ compile; the session is an explicit header on the one client meant to carry it.
 ### Signing in
 
 **Where the session goes is settled before anything is asked or captured**
-(`runtime::login::ready_store`, which every front calls first): the keyring,
+(`accounts::login::ready_store`, which every front calls first): the keyring,
 or a private file where none answers (`Ready::fell_back`, which a front
 says), and a data directory that takes a file. A browser login and a paste
 check the directory again before a window opens or the session is sent, so
@@ -511,7 +527,7 @@ nobody finishes a two-factor login with nowhere to keep it.
 ### Signing out
 
 `logout`, `purge` and an agent's `snob_logout`, one sequence
-(`runtime::logout::stop_jobs` and `sign_out_everywhere`). **Which accounts leave is
+(`accounts::logout::stop_jobs` and `sign_out_everywhere`). **Which accounts leave is
 decided from files before anything is asked** (`Leaving::who`): a name is that account,
 and only the one the call acts as, or a refusal (`not_this_account`,
 `no_such_account`); it never becomes every account. Only a call as `Who::Active`
@@ -532,7 +548,7 @@ resolved account, to which the yes is bound (docs/mcp.md, "Accounts and hints").
 
 - **A sign-out holds through any later login**, which admits its own session
   only (`AccountPaths::admit_session`). A stored session signed out of is
-  refused by every command at its start (`runtime::sentences::SIGNED_OUT_HERE`).
+  refused by every command at its start (`foundations::sentences::SIGNED_OUT_HERE`).
 - **An account directory never exists without its `signed-in` list**: a new one
   is built as `accounts/<pk>.making-<pid>-<n>` with the empty list inside and
   renamed into place (`paths::make_signed_out`), so it starts with nobody

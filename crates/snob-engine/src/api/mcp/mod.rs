@@ -1,6 +1,6 @@
 //! The MCP server's settings, a client's configuration and the key, for a
 //! person: **no agent is offered any of them**, since they say what an agent
-//! may do and hold paths on this computer (`runtime::mcp_server`).
+//! may do and hold paths on this computer (`agents::mcp_server`).
 
 pub mod client_config;
 pub mod key;

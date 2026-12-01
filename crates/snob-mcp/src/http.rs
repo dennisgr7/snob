@@ -124,7 +124,7 @@ pub struct Listen {
     pub data_dir: std::path::PathBuf,
 }
 
-pub use snob_engine::runtime::mcp_server::{ListenAt, listen_at, loopback, public_url};
+pub use snob_engine::agents::mcp_server::{ListenAt, listen_at, loopback, public_url};
 
 /// The `Host` values and browser origins taken: loopback's names, the
 /// address the server is bound to (any of 127/8 may be, and a client told
@@ -303,7 +303,7 @@ impl Bound {
                 // Made here when nothing has made it yet (the server opens
                 // no store), and private either way: the directory being
                 // `0700` is what keeps everybody else from the socket.
-                snob_engine::runtime::fs_security::create_private_dir(&listen.data_dir)?;
+                snob_engine::local::fs_security::create_private_dir(&listen.data_dir)?;
                 let path = socket::path(&listen.data_dir)?;
                 Ok(Self::Socket(socket::hold(&path)?))
             }

@@ -9,7 +9,7 @@
 use anyhow::Result;
 use snob_engine::actions::history::{Read, StoredScan};
 use snob_engine::api::{self, Document as _};
-use snob_engine::runtime::exit::ExitCode;
+use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::{Format, ScansArgs};
 use crate::output::grid::{Grid, Value};

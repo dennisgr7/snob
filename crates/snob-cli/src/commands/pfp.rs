@@ -9,11 +9,11 @@ use snob_core::model::printable;
 use snob_engine::actions::lists::target;
 pub use snob_engine::actions::profile::{Picture, Source, picture_named as fetch};
 use snob_engine::api;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::session::app::{App, Viewer};
 
 use crate::cli::PfpArgs;
 use crate::commands::common::{self, Switched};
@@ -197,8 +197,8 @@ fn announce(source: &Source) {
 mod tests {
     use snob_core::budget::{RateBudget, RateBudgetError};
     use snob_core::session::{Session, SessionOrigin};
-    use snob_engine::runtime::ig::IgClient;
-    use snob_engine::runtime::pace::Pacer;
+    use snob_engine::foundations::ig::IgClient;
+    use snob_engine::foundations::pace::Pacer;
     use url::Url;
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};

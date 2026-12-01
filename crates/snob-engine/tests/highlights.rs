@@ -11,9 +11,9 @@ use snob_core::Pk;
 use snob_core::budget::UnlimitedRateBudget;
 use snob_core::session::{Session, SessionOrigin};
 use snob_engine::actions::highlights::{self, Fetched};
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::ig::IgClient;
-use snob_engine::runtime::pace::Pacer;
+use snob_engine::foundations::ig::IgClient;
+use snob_engine::foundations::pace::Pacer;
+use snob_engine::session::app::{App, Viewer};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

@@ -206,7 +206,7 @@ struct State {
     /// How many of the next reads of a scan's job fail.
     scan_reads_failing: u32,
     /// The MCP server's settings as kept.
-    mcp: snob_engine::runtime::mcp_server::Stored,
+    mcp: snob_engine::agents::mcp_server::Stored,
     /// Whether there is an MCP key.
     mcp_key: bool,
 }
@@ -310,7 +310,7 @@ impl Scripted {
             stopped_scans: Vec::new(),
             scan_rows: None,
             scan_reads_failing: 0,
-            mcp: snob_engine::runtime::mcp_server::Stored::default(),
+            mcp: snob_engine::agents::mcp_server::Stored::default(),
             mcp_key: false,
         })))
     }
@@ -421,7 +421,7 @@ pub struct Script<'a>(&'a mut State);
 #[cfg(test)]
 mod tests {
     use snob_core::secret::Secret;
-    use snob_engine::runtime::login::Failure;
+    use snob_engine::accounts::login::Failure;
     use tokio::sync::watch;
 
     use super::*;

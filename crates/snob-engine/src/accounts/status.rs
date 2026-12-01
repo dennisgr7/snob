@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use crate::runtime::app::Viewer;
+use crate::session::app::Viewer;
 use crate::store::db::answers::{self, AnswersDay};
 use crate::store::db::rate_budget::{BucketState, BudgetState};
 use crate::store::db::{accounts, mcp_acts, snapshots, users, watch as watch_store};
@@ -181,16 +181,16 @@ fn read_at(
     // start (`App::open`), with the same code.
     if crate::browser::owner::signed_out(paths, &session) {
         return Ok(Status::NoSession {
-            why: crate::runtime::sentences::SIGNED_OUT_HERE,
+            why: crate::foundations::sentences::SIGNED_OUT_HERE,
             update,
         });
     }
 
     // An account that has never sent anything has no database, and its
     // budget is at rest: read over an empty one rather than making its file.
-    let (store, budget) = crate::runtime::app::standing(account, now)?;
+    let (store, budget) = crate::session::app::standing(account, now)?;
     // Named as every run names the cooldown it is held by (`App::held`).
-    let (held, braked) = match crate::runtime::app::held_in(&budget, account, now) {
+    let (held, braked) = match crate::session::app::held_in(&budget, account, now) {
         Some(held) => (Some(held.until_ms), held.braked),
         None => (None, Vec::new()),
     };
@@ -306,7 +306,7 @@ pub fn report(
 /// The document of what was read, as `viewer`.
 fn reported(snapshot: &Snapshot, viewer: Option<&Viewer>) -> doc::Report {
     let held = snapshot.held.map(|until_ms| {
-        crate::runtime::sentences::held_until(&crate::runtime::app::Held {
+        crate::foundations::sentences::held_until(&crate::session::app::Held {
             until_ms,
             braked: snapshot.braked.clone(),
         })
@@ -632,7 +632,7 @@ mod tests {
         .unwrap();
         match status {
             Status::NoSession { why, update } => {
-                assert_eq!(why, crate::runtime::sentences::SIGNED_OUT_HERE);
+                assert_eq!(why, crate::foundations::sentences::SIGNED_OUT_HERE);
                 assert!(update.is_none());
             }
             Status::Ready(_) => panic!("expected NoSession for signed out session"),
@@ -748,7 +748,7 @@ mod tests {
                 .unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let account = AppPaths::rooted_at(tmp.path()).account(Pk::new(42));
-        let budget = crate::runtime::budget::state_of(&account, now).unwrap();
+        let budget = crate::session::budget::state_of(&account, now).unwrap();
         Snapshot {
             sections,
             session,

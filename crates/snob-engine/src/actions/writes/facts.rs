@@ -13,7 +13,7 @@ use snob_core::doc::confirm::{
 use snob_core::model::{ListKind, printable};
 use snob_core::{Epoch, EpochMs, Pk};
 
-use crate::runtime::app::Viewer;
+use crate::session::app::Viewer;
 use crate::store::cache::{self, Drawing};
 use crate::store::db::{Store, mcp_acts, own_writes, snapshots, users};
 use crate::store::paths::AccountPaths;
@@ -263,7 +263,7 @@ pub fn stored_said(account: &CardAccount) -> Vec<String> {
     if let Some(Stored { holds, as_of }) = account.you_follow {
         said.push(format!(
             "As stored here on {}, you {} it.",
-            crate::runtime::sentences::stored_on(as_of),
+            crate::foundations::sentences::stored_on(as_of),
             if holds { "follow" } else { "do not follow" }
         ));
     }

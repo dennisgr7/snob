@@ -10,8 +10,8 @@ use crate::store::secrets::SecretStore;
 use snob_core::model::printable;
 use snob_core::{Epoch, Pk};
 
-use crate::runtime::app::Viewer;
-use crate::runtime::exit::{ExitCode, ExitError};
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::session::app::Viewer;
 use snob_core::doc::ViewerRef;
 use snob_core::doc::accounts::{AccountRow as AccountRowDoc, Accounts, Kept, Used};
 
@@ -53,7 +53,7 @@ impl Unresolved {
     /// in what was asked.
     pub fn into_error(self) -> anyhow::Error {
         match self {
-            Self::NoAccount => crate::runtime::sentences::no_session(),
+            Self::NoAccount => crate::foundations::sentences::no_session(),
             Self::Unknown(name) => ExitError::new(
                 ExitCode::Error,
                 format!("no account {} is signed in here", shown(&name)),
@@ -449,7 +449,7 @@ pub fn signed_in_accounts(paths: &AppPaths) -> Vec<SignedInAccount> {
             let username = (!account.username.is_empty())
                 .then(|| printable(&account.username))
                 .filter(|name| !name.is_empty());
-            let shown = crate::runtime::cache::shown(paths, pk, pk).unwrap_or_default();
+            let shown = crate::session::cache::shown(paths, pk, pk).unwrap_or_default();
             let picture_path = paths.account(pk).viewer_picture();
             let picture_kept_at = std::fs::metadata(&picture_path)
                 .and_then(|file| file.modified())
@@ -614,7 +614,7 @@ mod tests {
         );
         assert_eq!(resolve_if_any(None, None, &empty).unwrap(), None);
 
-        let code = |e: Unresolved| crate::runtime::exit::from_chain(&e.into_error());
+        let code = |e: Unresolved| crate::foundations::exit::from_chain(&e.into_error());
         assert_eq!(code(Unresolved::NoAccount), Some(ExitCode::NoSession));
         assert_eq!(code(Unresolved::Unknown("x".into())), Some(ExitCode::Error));
         assert_eq!(

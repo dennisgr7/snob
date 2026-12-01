@@ -31,8 +31,8 @@ use snob_ig::pace::{PAGES_PER_SITTING, Pace};
 use snob_ig::shortcode::{self, CommentPk, MediaPk, Opens, Shortcode};
 
 use crate::actions::media::{Best, Kind, Named};
-use crate::runtime::app::App;
-use crate::runtime::exit::{ExitCode, ExitError};
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::session::app::App;
 
 mod comments;
 mod document;
@@ -408,7 +408,7 @@ impl Post {
         if self.taken_at == Epoch::default() {
             "-".to_string()
         } else {
-            crate::runtime::sentences::dated(self.taken_at)
+            crate::foundations::sentences::dated(self.taken_at)
         }
     }
 
@@ -1258,7 +1258,7 @@ mod tests {
              nothing was sent"
         );
         assert_eq!(
-            crate::runtime::exit::exit_code_for(&refused),
+            crate::foundations::exit::exit_code_for(&refused),
             ExitCode::Error
         );
         assert!(query(usize::MAX, &[1]).checked().is_err());

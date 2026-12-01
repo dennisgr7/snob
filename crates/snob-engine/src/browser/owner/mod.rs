@@ -215,7 +215,7 @@ pub fn sign_out_for(paths: &AppPaths, leaving: &[Pk], omit_paths: bool) {
             } else {
                 e.to_string()
             };
-            crate::runtime::host::warn(&format!(
+            crate::foundations::host::warn(&format!(
                 "could not mark account {pk} as signed out ({detail}); a command still running \
                  as it may go on sending until it ends"
             ));

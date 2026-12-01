@@ -27,7 +27,7 @@ const CHECKED_ELSEWHERE: [(&str, &str, &[&str], &str); 2] = [
         "known_reason hands back only a token Reason::parse reads",
     ),
     (
-        "crates/snob-engine/src/runtime/sentences.rs",
+        "crates/snob-engine/src/foundations/sentences.rs",
         "reason",
         &["STORED_MOMENTS", "DIFFERENT_MOMENTS"],
         "two lists of different moments are refused with one of two constants",
@@ -188,7 +188,7 @@ fn a_reason_not_known_is_caught() {
             .into()
     }
     fn by_constant(refused: ExitError) -> ExitError {
-        refused.with_reason(crate::runtime::sentences::LIMITED_REASON)
+        refused.with_reason(crate::foundations::sentences::LIMITED_REASON)
     }
     fn by_value(refused: ExitError, reason: &'static str) -> ExitError {
         refused.with_reason(reason)
@@ -200,12 +200,12 @@ fn a_reason_not_known_is_caught() {
         [
             "\"busy\"",
             "\"buisy\"",
-            "crate::runtime::sentences::LIMITED_REASON",
+            "crate::foundations::sentences::LIMITED_REASON",
             "reason"
         ]
     );
     let constants = constants(&[(
-        "crates/snob-engine/src/runtime/sentences.rs".to_string(),
+        "crates/snob-engine/src/foundations/sentences.rs".to_string(),
         "pub const LIMITED_REASON: &str = \"list_limited\";\npub const WRONG: &str = \"lmited\";\n"
             .to_string(),
     )]);
@@ -215,7 +215,7 @@ fn a_reason_not_known_is_caught() {
     assert!(
         refused(
             file,
-            "crate::runtime::sentences::LIMITED_REASON",
+            "crate::foundations::sentences::LIMITED_REASON",
             &constants
         )
         .is_none()

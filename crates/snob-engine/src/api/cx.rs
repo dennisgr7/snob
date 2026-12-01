@@ -6,7 +6,7 @@ use snob_core::Pk;
 
 use super::{Act, By, Call, Engine, Failure, Front, Sends, Spec, Viewer, WhenHeld, Yes};
 
-use crate::runtime::app::{App, OpenConfig};
+use crate::session::app::{App, OpenConfig};
 use crate::store::paths::AccountPaths;
 
 pub struct Cx {
@@ -86,11 +86,11 @@ impl Cx {
         let config = self.engine.limits();
         let mut app = self.open(self.spec.held, config)?;
         if let (true, Some(Yes::Agent(yes))) = (self.given, &self.call.yes) {
-            let confirmation = crate::runtime::mcp_acts::Confirmation {
+            let confirmation = crate::agents::mcp_acts::Confirmation {
                 via: yes.via,
                 client: yes.client.as_deref(),
             };
-            self.act_id = crate::runtime::mcp_acts::record(
+            self.act_id = crate::agents::mcp_acts::record(
                 &mut app,
                 Some(confirmation),
                 self.act.action,
@@ -113,7 +113,7 @@ impl Cx {
 
     /// Records on this call's act the account it turned out to be about.
     pub fn resolved(&self, app: &App, pk: Pk) {
-        crate::runtime::mcp_acts::resolved(app, self.act_id, pk);
+        crate::agents::mcp_acts::resolved(app, self.act_id, pk);
     }
 
     fn open(&mut self, held: WhenHeld, config: OpenConfig) -> Result<App, Failure> {
@@ -123,7 +123,7 @@ impl Cx {
         let viewer = self
             .viewer
             .clone()
-            .ok_or_else(crate::runtime::sentences::no_session)?;
+            .ok_or_else(crate::foundations::sentences::no_session)?;
         self.engine
             .account_of(viewer)
             .begin_with(self.call.front.clone(), held, config)

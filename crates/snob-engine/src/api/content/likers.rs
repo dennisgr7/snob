@@ -51,7 +51,7 @@ impl UseCase for Likers {
         let link = likers::link(&request.link)?;
         let viewer = before
             .viewer()
-            .ok_or_else(crate::runtime::sentences::no_session)?;
+            .ok_or_else(crate::foundations::sentences::no_session)?;
         let left = match before.by() {
             By::Agent => before
                 .check(WaitKind::None, None, "nothing can be sent")?
@@ -106,7 +106,7 @@ mod tests {
     use super::*;
     use crate::api::{AgentYes, Ask, Call, Engine, Front, Via, Who, Yes};
     use crate::engine::{EngineConfig, Transport};
-    use crate::runtime::exit::ExitCode;
+    use crate::foundations::exit::ExitCode;
     use crate::store::paths::{AccountPaths, AppPaths};
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;
@@ -356,7 +356,7 @@ mod tests {
             );
         }
 
-        crate::runtime::budget::start_cooldown_for_test(
+        crate::session::budget::start_cooldown_for_test(
             &sandbox.me,
             "throttled",
             std::time::Duration::from_secs(7_200),

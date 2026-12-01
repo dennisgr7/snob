@@ -29,8 +29,8 @@ use snob_desktop::state::flow::Named;
 use snob_desktop::state::profile::{Side, Tab};
 use snob_engine::api::CancelToken;
 use snob_engine::browser;
+use snob_engine::foundations::ig::Page;
 use snob_engine::platform::log;
-use snob_engine::runtime::ig::Page;
 use snob_engine::sandbox::Sandbox;
 use snob_fake_ig::tab::TestTab;
 use snob_fake_ig::world::{self, World};
@@ -92,15 +92,16 @@ fn fake() -> &'static Fake {
             });
         });
         let (world, address, asking) = heard.recv().expect("the fake Instagram started");
-        snob_engine::runtime::ig::point_every_client_at(address.parse().expect("an address"))
+        snob_engine::foundations::ig::point_every_client_at(address.parse().expect("an address"))
             .expect("pointed once");
-        snob_engine::runtime::ig::use_the_page_off_instagram();
+        snob_engine::foundations::ig::use_the_page_off_instagram();
         let tabs_of = world.clone();
-        let factory: snob_engine::runtime::ig::PageFactory = Arc::new(move |session: &Session| {
-            Arc::new(TestTab::new(&tabs_of, session)) as Arc<dyn Page>
-        });
+        let factory: snob_engine::foundations::ig::PageFactory =
+            Arc::new(move |session: &Session| {
+                Arc::new(TestTab::new(&tabs_of, session)) as Arc<dyn Page>
+            });
         assert!(
-            snob_engine::runtime::ig::send_every_request_from(factory).is_ok(),
+            snob_engine::foundations::ig::send_every_request_from(factory).is_ok(),
             "the first page set"
         );
         Fake { world, asking }
@@ -136,7 +137,7 @@ fn logged() -> &'static (TempDir, log::Detail, Arc<log::Files>) {
         use tracing_subscriber::util::SubscriberInitExt as _;
 
         let root = tempfile::tempdir().unwrap();
-        let paths = snob_engine::runtime::paths::AppPaths::rooted_at(root.path());
+        let paths = snob_engine::local::paths::AppPaths::rooted_at(root.path());
         let started = log::start(&paths, None).unwrap();
         let files = started.layer.files();
         tracing_subscriber::registry().with(started.layer).init();
@@ -1053,7 +1054,7 @@ fn followed_by_comes_from_the_own_following_stored_and_sends_nothing() {
 fn a_scan_going(
     sandbox: &Sandbox,
     lines: &[serde_json::Value],
-) -> (snob_engine::runtime::paths::JobId, std::fs::File) {
+) -> (snob_engine::local::paths::JobId, std::fs::File) {
     a_job_going(sandbox, &["scan", "--format", "json"], lines)
 }
 
@@ -1062,13 +1063,13 @@ fn a_job_going(
     sandbox: &Sandbox,
     argv: &[&str],
     lines: &[serde_json::Value],
-) -> (snob_engine::runtime::paths::JobId, std::fs::File) {
+) -> (snob_engine::local::paths::JobId, std::fs::File) {
     use snob_engine::jobs;
     let account = sandbox.paths.account(Pk::new(world::ME));
     let now = snob_core::clock::now_ms().get();
     let id = jobs::id::new(u64::try_from(now).unwrap()).unwrap();
     let dir = account.job_dir(&id);
-    snob_engine::runtime::fs_security::create_private_dir(&dir).unwrap();
+    snob_engine::local::fs_security::create_private_dir(&dir).unwrap();
     let job = jobs::Job {
         schema: jobs::SCHEMA,
         id: id.to_string(),
@@ -1089,7 +1090,7 @@ fn a_job_going(
         .map(|line| format!("{}\n", serde_json::json!({ "progress": line })))
         .collect();
     std::fs::write(jobs::file(&dir, "err.log"), log).unwrap();
-    let lock = snob_engine::runtime::fs_security::try_lock_file(&jobs::file(&dir, "lock"))
+    let lock = snob_engine::local::fs_security::try_lock_file(&jobs::file(&dir, "lock"))
         .unwrap()
         .expect("the lock taken");
     (id, lock)
@@ -1575,7 +1576,7 @@ fn a_call_as_an_account_the_pointer_moved_from_is_refused_with_nothing_sent() {
         &engine,
         &format!("{}%3Apointer-movedAbCdEfGh%3A20", world::SOMEONE),
     );
-    snob_engine::runtime::account::set_active(&sandbox.paths, Pk::new(world::SOMEONE)).unwrap();
+    snob_engine::session::account::set_active(&sandbox.paths, Pk::new(world::SOMEONE)).unwrap();
     let (before, likes) = (requests(), fake().world.likes().len());
 
     assert_eq!(read(&engine).map(|_| ()), Err(Unread::NoSession));
@@ -1638,7 +1639,7 @@ fn a_call_as_an_account_the_pointer_moved_from_is_refused_with_nothing_sent() {
     assert_eq!(fake().world.likes().len(), likes, "no like went");
 
     // The account in use again: what was stored is shown again.
-    snob_engine::runtime::account::set_active(&sandbox.paths, viewer).unwrap();
+    snob_engine::session::account::set_active(&sandbox.paths, viewer).unwrap();
     assert!(kept_scan(&engine, &owner).is_some());
 }
 
@@ -1651,7 +1652,7 @@ fn concurrent_prepare_calls_share_one_fetcher_and_keep_active_files() {
     };
     let engine = engine.still_reels();
     let reels = engine.reels();
-    let scratch_dir = snob_engine::runtime::paths::AppPaths::rooted_at(root.path())
+    let scratch_dir = snob_engine::local::paths::AppPaths::rooted_at(root.path())
         .stories_root()
         .join(format!("reels-{}", std::process::id()));
 

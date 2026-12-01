@@ -6,7 +6,7 @@ use snob_core::model::{User, printable};
 
 use super::read::{Changes, Found};
 use crate::automation::watch::wire::{SENT_SCHEMA, account_json};
-use crate::runtime::app::Viewer;
+use crate::session::app::Viewer;
 
 /// How many accounts a report of an action names at most, the rest counted.
 const FOUND_MOST: usize = 1_000;

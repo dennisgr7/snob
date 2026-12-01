@@ -5,8 +5,8 @@
 
 use serde_json::{Map, Value};
 use snob_engine::api;
-use snob_engine::runtime::ig::ProfileTab;
-use snob_engine::runtime::shortcode::{MediaPk, Shortcode};
+use snob_engine::foundations::ig::ProfileTab;
+use snob_engine::foundations::shortcode::{MediaPk, Shortcode};
 
 use crate::answer::document::Shape;
 use crate::tools::cases::{Found, Listed};

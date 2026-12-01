@@ -17,12 +17,12 @@ use snob_core::model::printable;
 use snob_engine::actions::media::{
     self, Kind, Stories, Story, Videos, bytes_of, default_name, extension_of, left_of, posted_of,
 };
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::sentences;
+use snob_engine::session::app::{App, Viewer};
 
 use crate::ui::accounts::{self, Browsed, Picked};
 use crate::ui::browser::busy::Busy;
@@ -790,7 +790,7 @@ mod tests {
         assert_eq!(
             without[2],
             Constraint::Length(sentences::dated(taken).len().max(5) as u16),
-            "a kept story's date is measured as `snob_engine::runtime::sentences::dated` writes it"
+            "a kept story's date is measured as `snob_engine::foundations::sentences::dated` writes it"
         );
     }
 

@@ -10,10 +10,10 @@ use snob_engine::automation::watch::status::{
 };
 use snob_engine::automation::watch::watched::watched_from;
 use snob_engine::automation::watch::webhook;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::sentences;
-use snob_engine::runtime::watch_config::WatchConfig;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::watch_config::WatchConfig;
 
 use crate::cli::WatchStatusArgs;
 use crate::report;
@@ -303,7 +303,7 @@ mod tests {
     use snob_engine::automation::watch::status::{health, recorded};
     use snob_engine::automation::watch::{TickReport, WatchReport};
     use snob_engine::fixtures::{self, WatchRun};
-    use snob_engine::runtime::app::Viewer;
+    use snob_engine::session::app::Viewer;
     use std::time::Duration;
 
     const NOW: Epoch = Epoch::new(1_700_000_000);

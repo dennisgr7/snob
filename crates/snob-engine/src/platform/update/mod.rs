@@ -86,7 +86,7 @@ pub fn enabled(sandboxed: bool) -> bool {
 /// for everything [`enabled`] leaves to the automatic update (`CI`,
 /// `SNOB_NO_UPDATE_CHECK`) but not for a build snob cannot replace.
 pub fn may_update_by_hand(sandboxed: bool) -> anyhow::Result<()> {
-    use crate::runtime::exit::{ExitCode, ExitError};
+    use crate::foundations::exit::{ExitCode, ExitError};
     let refused = |why: &str| -> anyhow::Result<()> {
         Err(ExitError::new(ExitCode::Error, why.to_string()).into())
     };
@@ -401,7 +401,7 @@ fn tell(files: &Files) {
         return;
     }
     for line in &said {
-        crate::runtime::host::info(line);
+        crate::foundations::host::info(line);
     }
     let _ = state::change(files, |s| {
         if applied_told && let Some(applied) = &mut s.applied {

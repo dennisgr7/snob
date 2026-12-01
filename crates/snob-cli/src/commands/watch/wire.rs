@@ -1,7 +1,7 @@
 //! CLI JSON adapters and contract snapshot test for `watch::wire`.
 
 use snob_engine::automation::watch::check::CheckReport;
-use snob_engine::runtime::app::Viewer;
+use snob_engine::session::app::Viewer;
 
 pub(super) use snob_engine::automation::watch::wire::{
     deliver_json, failed_tick_json, json_line, status_json, stored_json, tick_json,

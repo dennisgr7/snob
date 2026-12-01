@@ -33,8 +33,8 @@ pub fn choose(prompt: &str, labels: &[&str]) -> Result<Option<usize>> {
             Step::Interrupt => {
                 tui.terminal.clear()?;
                 drop(tui);
-                return Err(snob_engine::runtime::exit::ExitError::new(
-                    snob_engine::runtime::exit::ExitCode::Interrupted,
+                return Err(snob_engine::foundations::exit::ExitError::new(
+                    snob_engine::foundations::exit::ExitCode::Interrupted,
                     "canceled",
                 )
                 .into());

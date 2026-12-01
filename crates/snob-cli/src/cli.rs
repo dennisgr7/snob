@@ -1116,7 +1116,7 @@ pub struct StatusArgs {
     pub output: StatusOutputArgs,
 }
 
-pub use snob_engine::runtime::status::Sections as StatusSections;
+pub use snob_engine::accounts::status::Sections as StatusSections;
 
 impl StatusArgs {
     /// The sections named, or every one when none was.
@@ -1802,15 +1802,15 @@ pub struct WebhookArgs {
     /// slack, discord, ntfy or text want it posted. The address in watch.toml
     /// takes its "format" from there.
     #[arg(long, value_name = "FORMAT", value_parser = webhook_format)]
-    pub webhook_format: Option<snob_engine::runtime::watch_config::WebhookFormat>,
+    pub webhook_format: Option<snob_engine::local::watch_config::WebhookFormat>,
 }
 
 /// One of the five words `format` under `[webhook]` takes, read as the file
 /// reads it so the two cannot disagree.
-fn webhook_format(text: &str) -> Result<snob_engine::runtime::watch_config::WebhookFormat, String> {
+fn webhook_format(text: &str) -> Result<snob_engine::local::watch_config::WebhookFormat, String> {
     #[derive(serde::Deserialize)]
     struct One {
-        format: snob_engine::runtime::watch_config::WebhookFormat,
+        format: snob_engine::local::watch_config::WebhookFormat,
     }
     serde_json::from_value::<One>(serde_json::json!({ "format": text }))
         .map(|one| one.format)
@@ -2461,7 +2461,7 @@ pub struct PostsArgs {
         value_parser = post_link,
         conflicts_with = "interactive"
     )]
-    pub until: Vec<snob_engine::runtime::shortcode::Shortcode>,
+    pub until: Vec<snob_engine::foundations::shortcode::Shortcode>,
 
     /// Which of the profile's tabs to read: its grid of posts, its reels,
     /// the posts it is tagged in, or what it reposted. A tagged post or a
@@ -2494,8 +2494,8 @@ pub enum PostsTab {
 
 impl PostsTab {
     /// The tab the client reads, `None` for the grid itself.
-    pub fn read(self) -> Option<snob_engine::runtime::ig::ProfileTab> {
-        use snob_engine::runtime::ig::ProfileTab;
+    pub fn read(self) -> Option<snob_engine::foundations::ig::ProfileTab> {
+        use snob_engine::foundations::ig::ProfileTab;
         match self {
             Self::Posts => None,
             Self::Reels => Some(ProfileTab::Reels),
@@ -2519,18 +2519,18 @@ impl PostsTab {
 /// clap (exit 2) when it is neither, before anything is asked of Instagram.
 /// **The value is not repeated in the refusal**: a link can carry the share
 /// token of whoever sent it.
-fn post_link(value: &str) -> Result<snob_engine::runtime::shortcode::Shortcode, String> {
-    snob_engine::runtime::shortcode::Shortcode::parse(value)
+fn post_link(value: &str) -> Result<snob_engine::foundations::shortcode::Shortcode, String> {
+    snob_engine::foundations::shortcode::Shortcode::parse(value)
         .map_err(|e| format!("{e}: give a post's or a reel's link, or the code in one"))
 }
 
 /// A comment named by its id, refused by clap (exit 2) when it is not one
 /// to twenty digits, before anything is asked of Instagram.
-fn comment_pk(value: &str) -> Result<snob_engine::runtime::shortcode::CommentPk, String> {
-    snob_engine::runtime::shortcode::CommentPk::parse(value).ok_or_else(|| {
+fn comment_pk(value: &str) -> Result<snob_engine::foundations::shortcode::CommentPk, String> {
+    snob_engine::foundations::shortcode::CommentPk::parse(value).ok_or_else(|| {
         format!(
             "a comment's id is its digits, one to {}: the pk of a comment in the JSON",
-            snob_engine::runtime::shortcode::MOST_COMMENT_PK_DIGITS
+            snob_engine::foundations::shortcode::MOST_COMMENT_PK_DIGITS
         )
     })
 }
@@ -2575,7 +2575,7 @@ pub struct PostArgs {
         value_parser = comment_pk,
         conflicts_with_all = ["interactive", "download"]
     )]
-    pub replies_of: Vec<snob_engine::runtime::shortcode::CommentPk>,
+    pub replies_of: Vec<snob_engine::foundations::shortcode::CommentPk>,
 
     #[command(flatten)]
     pub tell: SaveTellingArgs,
@@ -2629,7 +2629,7 @@ pub enum Quality {
     Compat,
 }
 
-impl From<Quality> for snob_engine::runtime::watch_config::VideoQuality {
+impl From<Quality> for snob_engine::local::watch_config::VideoQuality {
     fn from(quality: Quality) -> Self {
         match quality {
             Quality::Best => Self::Best,
@@ -2672,7 +2672,7 @@ fn reel(typed: &str) -> Result<String, String> {
 }
 
 /// What a run of a command an agent was told yes to through `snob mcp`
-/// records about that yes (`snob_engine::runtime::mcp_acts`), so that the person
+/// records about that yes (`snob_engine::agents::mcp_acts`), so that the person
 /// can see in `snob status` what was done in their name, and an agent's
 /// writes stay a few a day.
 ///
@@ -2693,7 +2693,7 @@ pub struct AgentArgs {
     pub confirmed_for: Option<String>,
 }
 
-pub use snob_engine::runtime::mcp_acts::Via as ConfirmedVia;
+pub use snob_engine::agents::mcp_acts::Via as ConfirmedVia;
 
 fn confirmed_via(word: &str) -> Result<ConfirmedVia, String> {
     ConfirmedVia::parse(word).ok_or_else(|| {

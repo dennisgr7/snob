@@ -1,5 +1,5 @@
 //! `purge`: everything snob keeps, or one account's, removed, in a
-//! sign-out's sequence (`runtime::purge::carry_out`). **What goes is
+//! sign-out's sequence (`accounts::purge::carry_out`). **What goes is
 //! surveyed from files before anything is asked**: nothing stored is the
 //! answer at once, and so is a dry run; otherwise the call needs a yes
 //! before anything is removed. What goes is surveyed again once the yes is
@@ -9,14 +9,14 @@
 use serde::Serialize;
 use snob_core::doc::purge::Purged;
 
+use crate::accounts::purge;
 use crate::api::{
     About, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends, Spec,
     UseCase, Viewer, WhenHeld,
 };
 use crate::engine::Engine;
-use crate::runtime::account::{Registry, Unresolved};
-use crate::runtime::exit::ExitError;
-use crate::runtime::purge;
+use crate::foundations::exit::ExitError;
+use crate::session::account::{Registry, Unresolved};
 
 pub struct Purge;
 
@@ -41,10 +41,10 @@ fn whose(
         return Ok(None);
     };
     let registry = Registry::load(engine.paths()).map_err(anyhow::Error::from)?;
-    let named = crate::runtime::account::named(name, &registry).map_err(Unresolved::into_error)?;
+    let named = crate::session::account::named(name, &registry).map_err(Unresolved::into_error)?;
     if acting.map(|viewer| viewer.pk) != Some(named.pk) {
         return Err(ExitError::new(
-            crate::runtime::exit::ExitCode::Error,
+            crate::foundations::exit::ExitCode::Error,
             "this acts as another account than the one it was asked to purge, so nothing was \
              deleted",
         )

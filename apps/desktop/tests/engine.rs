@@ -20,10 +20,10 @@ use snob_desktop::backend::{
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::{Found, Update};
 use snob_desktop::state::prefs::Prefs;
+use snob_engine::accounts::login::Failure;
 use snob_engine::browser;
+use snob_engine::local::storage::Kind;
 use snob_engine::platform::log;
-use snob_engine::runtime::login::Failure;
-use snob_engine::runtime::storage::Kind;
 use snob_engine::sandbox::Sandbox;
 use snob_fake_ig::world::{self, World};
 use tempfile::TempDir;
@@ -48,7 +48,7 @@ fn world() -> &'static World {
             });
         });
         let (world, address) = heard.recv().expect("the fake Instagram started");
-        snob_engine::runtime::ig::point_every_client_at(address.parse().expect("an address"))
+        snob_engine::foundations::ig::point_every_client_at(address.parse().expect("an address"))
             .expect("pointed once");
         world
     })
@@ -63,7 +63,7 @@ fn logged() -> &'static (TempDir, log::Detail, Arc<log::Files>) {
         use tracing_subscriber::util::SubscriberInitExt as _;
 
         let root = tempfile::tempdir().unwrap();
-        let paths = snob_engine::runtime::paths::AppPaths::rooted_at(root.path());
+        let paths = snob_engine::local::paths::AppPaths::rooted_at(root.path());
         let started = log::start(&paths, None).unwrap();
         let files = started.layer.files();
         tracing_subscriber::registry().with(started.layer).init();
@@ -185,11 +185,11 @@ fn an_app_started_on_an_old_layout_finds_its_account() {
     secrets.session_of(&me).save(&session).unwrap();
     std::fs::rename(me.session_file(), paths.data_dir().join("session.json")).unwrap();
     std::fs::remove_dir_all(me.dir()).unwrap();
-    assert!(snob_engine::runtime::layout::pending(paths));
+    assert!(snob_engine::local::layout::pending(paths));
 
     let engine = opened_on(&sandbox);
 
-    assert!(!snob_engine::runtime::layout::pending(paths));
+    assert!(!snob_engine::local::layout::pending(paths));
     let loaded = engine.load().blocking_recv().unwrap();
     assert!(
         matches!(&loaded.found, Found::SignedIn(named) if named.pk == Pk::new(world::ME)),
@@ -206,7 +206,7 @@ fn engine_notices_reach_the_log() {
     let Some((_root, _sandbox, _engine)) = backend() else {
         return;
     };
-    snob_engine::runtime::host::warn("a warning told in a test, Qx7");
+    snob_engine::foundations::host::warn("a warning told in a test, Qx7");
 
     let (_, _, files) = logged();
     assert!(
@@ -326,7 +326,7 @@ fn a_call_as_an_account_signed_out_elsewhere_is_refused_not_made_as_another() {
     let gone = signed_in(&engine, &session_id(world::SOMEONE, "gone")).named;
     snob_engine::browser::owner::sign_out(&sandbox.paths, &[gone.pk]);
     let active = || {
-        snob_engine::runtime::account::load_registry(&sandbox.paths)
+        snob_engine::session::account::load_registry(&sandbox.paths)
             .unwrap()
             .active
     };
@@ -406,7 +406,7 @@ fn a_sign_in_whose_check_read_no_name_is_named_as_the_list_of_accounts_names_it(
         .expect("signed out");
 
     let account = sandbox.paths.account(Pk::new(world::ME));
-    snob_engine::runtime::budget::start_cooldown_for_test(
+    snob_engine::session::budget::start_cooldown_for_test(
         &account,
         "rate_limit",
         std::time::Duration::from_secs(3600),
@@ -870,7 +870,7 @@ fn a_scan_is_priced_as_the_command_line_prices_the_same_walk() {
         .1
         .seconds
     };
-    let page = snob_engine::runtime::ig::a_client_would_use_a_page();
+    let page = snob_engine::foundations::ig::a_client_would_use_a_page();
     assert_ne!(priced(page), priced(!page), "the page shows in the time");
     assert_eq!(cost.seconds, priced(page));
 }

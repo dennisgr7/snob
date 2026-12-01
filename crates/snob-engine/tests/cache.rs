@@ -8,18 +8,18 @@ use std::sync::OnceLock;
 
 use snob_core::Pk;
 use snob_core::model::ListKind;
+use snob_engine::accounts::login::{self, Agent};
+use snob_engine::accounts::logout::{self, Who};
+use snob_engine::accounts::viewer;
 use snob_engine::actions::lists::{self, ListQuery};
 use snob_engine::actions::profile::{self, MutualPolicy, Reads};
 use snob_engine::api::CancelToken;
+use snob_engine::foundations::host::Front;
+use snob_engine::foundations::ig;
 use snob_engine::jobs;
-use snob_engine::runtime::app::App;
-use snob_engine::runtime::cache;
-use snob_engine::runtime::host::Front;
-use snob_engine::runtime::ig;
-use snob_engine::runtime::login::{self, Agent};
-use snob_engine::runtime::logout::{self, Who};
-use snob_engine::runtime::viewer;
 use snob_engine::sandbox::Sandbox;
+use snob_engine::session::app::App;
+use snob_engine::session::cache;
 use snob_fake_ig::world::{self, World};
 use tempfile::TempDir;
 
@@ -92,7 +92,7 @@ async fn signed_in(sandbox: &Sandbox, pk: u64, tag: &str) -> (App, String) {
         sandbox.secrets(),
         &sandbox.paths,
         &CancelToken::default(),
-        snob_engine::runtime::app::OpenConfig::default(),
+        snob_engine::session::app::OpenConfig::default(),
     )
     .await
     .unwrap();

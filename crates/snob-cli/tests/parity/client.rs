@@ -530,7 +530,7 @@ impl Jobs<'_> {
 
     /// Every job of every account of the sandbox's, by its directory.
     fn dirs(&self) -> Vec<std::path::PathBuf> {
-        let app = snob_engine::runtime::paths::AppPaths::rooted_at(self.root);
+        let app = snob_engine::local::paths::AppPaths::rooted_at(self.root);
         app.account_dirs()
             .into_iter()
             .flat_map(|pk| {
@@ -552,7 +552,7 @@ impl Drop for Jobs<'_> {
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while self.dirs().iter().any(|dir| {
-            snob_engine::runtime::fs_security::lock_is_held(&dir.join("lock"))
+            snob_engine::local::fs_security::lock_is_held(&dir.join("lock"))
                 .ok()
                 .flatten()
                 .unwrap_or(false)

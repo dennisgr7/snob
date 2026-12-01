@@ -6,9 +6,9 @@
 use serde::Serialize;
 use snob_core::doc::mcp::McpKey;
 
+use crate::agents::mcp_server::key;
 use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
-use crate::runtime::exit::{ExitCode, ExitError};
-use crate::runtime::mcp_server::key;
+use crate::foundations::exit::{ExitCode, ExitError};
 
 pub struct Key;
 

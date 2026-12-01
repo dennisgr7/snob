@@ -14,7 +14,7 @@ use crate::api::{
     About, Act, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends,
     Spec, UseCase, Viewer, WhenHeld,
 };
-use crate::runtime::exit::{ExitCode, ExitError};
+use crate::foundations::exit::{ExitCode, ExitError};
 
 pub struct Follow;
 
@@ -51,7 +51,7 @@ impl UseCase for Follow {
         refuse_unless_a_username(&request.target)?;
         let viewer = before
             .viewer()
-            .ok_or_else(crate::runtime::sentences::no_session)?;
+            .ok_or_else(crate::foundations::sentences::no_session)?;
         let (cleared, stored, budget) = cleared(before, viewer, |gate| {
             let cleared = follow::clear_ahead(gate, request.verb)?;
             let stored = facts::account(gate.paths, &cleared.store, viewer.pk, &request.target)?;
@@ -133,7 +133,7 @@ pub(super) fn cleared<T>(
         // built now would take it: a test build pointed off the site sends
         // without one unless told to go through it.
         from_a_browser: engine.sends_from_a_browser()
-            && crate::runtime::ig::a_client_would_use_a_page(),
+            && crate::foundations::ig::a_client_would_use_a_page(),
         max_wait: engine.limits().max_wait,
     };
     Ok(check(&gate)?)
@@ -166,7 +166,7 @@ mod tests {
     use super::*;
     use crate::api::{AgentYes, Call, Engine, Via, Who, Yes};
     use crate::engine::{EngineConfig, Transport};
-    use crate::runtime::exit::ExitCode;
+    use crate::foundations::exit::ExitCode;
     use crate::store::paths::{AccountPaths, AppPaths};
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;
@@ -189,7 +189,7 @@ mod tests {
     /// An engine that sends nothing, signed in as `ME`, whose session has a
     /// CSRF token when `writes`.
     async fn sandbox(name: &str, writes: bool) -> Sandbox {
-        sandbox_with_cap(name, writes, crate::runtime::mcp_acts::WRITES_A_DAY).await
+        sandbox_with_cap(name, writes, crate::agents::mcp_acts::WRITES_A_DAY).await
     }
 
     async fn sandbox_with_cap(name: &str, writes: bool, writes_a_day: u32) -> Sandbox {
@@ -386,7 +386,7 @@ mod tests {
         assert!(acts(&sandbox.me).is_empty());
 
         // A cooldown.
-        crate::runtime::budget::start_cooldown_for_test(
+        crate::session::budget::start_cooldown_for_test(
             &sandbox.me,
             "throttled",
             std::time::Duration::from_secs(7_200),

@@ -9,9 +9,9 @@ use std::time::Duration;
 use snob_core::model::ListKind;
 use snob_engine::Engine;
 use snob_engine::api::{By, Who};
-use snob_engine::runtime::app::{OpenConfig, Viewer};
-use snob_engine::runtime::host::{self, Front, Wait};
-use snob_engine::runtime::pager::Event;
+use snob_engine::foundations::host::{self, Front, Wait};
+use snob_engine::foundations::pager::Event;
+use snob_engine::session::app::{OpenConfig, Viewer};
 
 use crate::progress::Progress;
 

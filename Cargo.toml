@@ -299,7 +299,7 @@ zeroize = "1"
 # against the live Windows Search index returned files out of the browser
 # profile -- where a second copy of the session sits during a login.
 # `paths::create_private_dir` carries both. The second feature also asks a
-# disk its size and free room (`GetDiskFreeSpaceExW`, `snob_engine::runtime::disk`).
+# disk its size and free room (`GetDiskFreeSpaceExW`, `snob_engine::local::disk`).
 #
 # `Win32_System_Threading`, `Win32_System_Pipes`, `Win32_System_JobObjects` and
 # `Win32_Security` are the Windows half of launching the browser on a pipe:

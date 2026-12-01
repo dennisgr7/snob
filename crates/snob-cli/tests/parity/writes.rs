@@ -81,7 +81,7 @@ async fn writable(root: &std::path::Path) -> MockServer {
         &["--csrftoken", "SANDBOXTOKEN"],
     );
     assert_eq!(exit_token(&out), "ok", "{}", stderr(&out));
-    let account = snob_engine::runtime::paths::AppPaths::rooted_at(root).account(PK);
+    let account = snob_engine::local::paths::AppPaths::rooted_at(root).account(PK);
     for (name, id) in [
         ("usePolarisFollowMutation", "26508036048874888"),
         ("usePolarisUnfollowMutation", "27789106940691111"),

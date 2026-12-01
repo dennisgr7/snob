@@ -151,7 +151,7 @@ pub fn record(
 }
 
 /// Whether one more write at `now` would be past `cap`, **writing nothing**.
-/// Asked ahead of the person's yes (`runtime::mcp_acts::check_ahead`); [`record`]
+/// Asked ahead of the person's yes (`agents::mcp_acts::check_ahead`); [`record`]
 /// decides again inside its transaction.
 pub fn over_the_cap(
     conn: &Connection,

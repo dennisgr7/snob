@@ -13,7 +13,7 @@ use super::{Post, post_document};
 pub use crate::actions::media::Videos;
 use crate::actions::media::{Bounds, Holder, Named, Saved, save_file_saying, save_named};
 use crate::platform::files;
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// Saves item `index` (zero-based) of `post` into `dir` under its own name,
 /// as its progressive file: what the view hands the system viewer, which

@@ -141,8 +141,8 @@ async fn a_cli_and_an_mcp_status_agree_in_every_state() {
     let signed_in = status_agrees(tmp.path(), &instagram, &mut client).await;
     assert_eq!(signed_in["session"]["pk"], PK.get(), "{signed_in}");
 
-    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path()).account(PK);
-    snob_engine::runtime::budget::start_cooldown_for_test(
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    snob_engine::session::budget::start_cooldown_for_test(
         &paths,
         "429",
         std::time::Duration::from_secs(3600),

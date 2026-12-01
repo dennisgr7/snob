@@ -89,7 +89,7 @@ cuts; tests hold both bounds and pin the base text.
 
 ## The settings
 
-**The server's settings are the engine's** (`runtime::mcp_server`): what every `snob mcp`
+**The server's settings are the engine's** (`agents::mcp_server`): what every `snob mcp`
 started on this computer takes, kept in `mcp.json` in the configuration directory,
 shown and changed by `snob mcp settings` and by the app's MCP settings through the use
 case `api::mcp::Settings`, each value checked as its flag checks it. No front keeps a
@@ -113,7 +113,7 @@ copy, and no agent is offered them.
 ## `snob mcp config <client>`
 
 `claude-code`, `claude-desktop`, `codex`, `cursor`, `vscode`, `agy`
-(`runtime::mcp_server::clients`, the use case `api::mcp::ClientConfig`, which the app's
+(`agents::mcp_server::clients`, the use case `api::mcp::ClientConfig`, which the app's
 MCP settings copy from too), printed, never written. VS Code's is Copilot's own format
 (`mcpServers`, `type`, `"tools": ["*"]`, in a workspace's `.mcp.json` or
 `~/.copilot/mcp-config.json`), not `.vscode/mcp.json`. Codex's carries
@@ -137,7 +137,7 @@ prints a client's snippet and never writes it.
 - **Reads, writes, pre-flight checks, automation listing/starting, job
   status/canceling, and stored lookups run in-process against `snob-engine`**
   via `front.rs` (`ServerEnv`, `McpFront` with task-local notices via
-  `runtime::host::with_notices`), under the same rules, pacing, and
+  `foundations::host::with_notices`), under the same rules, pacing, and
   `spend.lock` (`OpenConfig`) as the terminal (`tools/`, `answer.rs`).
 - **Child processes are spawned only for long background walks and
   engine-managed workers**: `snob_list` and `snob_scan` when walking spawn
@@ -239,7 +239,7 @@ front" says why). The list depends on the server's flags alone.
   none.
 - **What can be refused for nothing is refused before asking**
   (`Server::refused_ahead`), **in-process**, via `tools::refused_ahead`
-  (which delegates to `runtime::mcp_acts::check_ahead` and list/content
+  (which delegates to `agents::mcp_acts::check_ahead` and list/content
   pre-flight checks), sending nothing.
 - **Every act on a yes is recorded** in `mcp_acts` before its first request.
   Agents' writes (follows, unfollows, likes and their undoing) past

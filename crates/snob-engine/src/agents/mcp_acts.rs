@@ -15,8 +15,8 @@ use anyhow::Result;
 use snob_core::session::Session;
 use snob_core::{EpochMs, Pk};
 
-use crate::runtime::app::App;
-use crate::runtime::exit::{ExitCode, ExitError};
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::session::app::App;
 
 /// Who confirmed an agent's act and from which client.
 #[derive(Debug, Clone, Copy)]
@@ -98,7 +98,7 @@ pub fn write_cap_reached(writes: u32, free_at: EpochMs) -> anyhow::Error {
     .with_hint(format!(
         "the next is allowed {}; the person can still follow, unfollow and like in their \
          own terminal, or start the server with a higher --max-writes-per-day",
-        crate::runtime::sentences::stored_on(free_at.to_epoch_not_before())
+        crate::foundations::sentences::stored_on(free_at.to_epoch_not_before())
     ))
     .into()
 }
@@ -108,7 +108,7 @@ pub fn write_cap_reached(writes: u32, free_at: EpochMs) -> anyhow::Error {
 /// Sends nothing and writes nothing.
 pub fn session_ahead(secrets: &SessionStore, paths: &AccountPaths) -> Result<Session> {
     let Some(session) = secrets.load()? else {
-        return Err(crate::runtime::sentences::no_session());
+        return Err(crate::foundations::sentences::no_session());
     };
     if session.ds_user_id != paths.pk() {
         anyhow::bail!(
@@ -120,7 +120,7 @@ pub fn session_ahead(secrets: &SessionStore, paths: &AccountPaths) -> Result<Ses
     }
     // As the run refuses it at its start (`App::open`).
     if crate::browser::owner::signed_out(paths, &session) {
-        return Err(crate::runtime::sentences::signed_out_here());
+        return Err(crate::foundations::sentences::signed_out_here());
     }
     Ok(session)
 }
@@ -156,7 +156,7 @@ pub fn alone_ahead(secrets: &SessionStore, paths: &AccountPaths, now: EpochMs) -
         .into());
     }
     if lock_is_held(&paths.spend_lock())?.unwrap_or(false) {
-        return Err(crate::runtime::app::held_elsewhere());
+        return Err(crate::session::app::held_elsewhere());
     }
     Ok(session)
 }
@@ -206,9 +206,9 @@ pub fn check_ahead(
 ) -> Result<Ahead> {
     let session = alone_ahead(secrets, paths, now)?;
     after_session(&session)?;
-    let (store, budget) = crate::runtime::app::standing(paths, now)?;
-    if let Some(held) = crate::runtime::app::held_in(&budget, paths, now) {
-        return Err(crate::runtime::sentences::refuse_held(
+    let (store, budget) = crate::session::app::standing(paths, now)?;
+    if let Some(held) = crate::session::app::held_in(&budget, paths, now) {
+        return Err(crate::foundations::sentences::refuse_held(
             &held,
             options.cooldown_doing,
         ));
@@ -261,7 +261,7 @@ mod tests {
         let (_tmp, _app, account, secrets) = setup("session");
         let err = session_ahead(&secrets, &account).unwrap_err();
         assert_eq!(
-            crate::runtime::exit::from_chain(&err),
+            crate::foundations::exit::from_chain(&err),
             Some(ExitCode::NoSession)
         );
 
@@ -276,7 +276,7 @@ mod tests {
         secrets.save(&right).unwrap();
         let err = session_ahead(&secrets, &account).unwrap_err();
         assert_eq!(
-            crate::runtime::exit::from_chain(&err),
+            crate::foundations::exit::from_chain(&err),
             Some(ExitCode::NoSession)
         );
         assert!(err.to_string().contains("signed out"), "{err}");

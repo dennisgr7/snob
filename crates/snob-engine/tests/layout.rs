@@ -8,11 +8,11 @@ use std::path::Path;
 
 use snob_core::session::{Session, SessionOrigin};
 use snob_core::{Epoch, Pk};
-use snob_engine::runtime::account::Registry;
-use snob_engine::runtime::layout::{self, LayoutError, Settled, testing};
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::watch_config::{self as config, WatchConfig};
+use snob_engine::local::layout::{self, LayoutError, Settled, testing};
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::local::watch_config::{self as config, WatchConfig};
+use snob_engine::session::account::Registry;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 const SID: &str = "71234567890%3AAbCdEfGhIjKl%3A20";

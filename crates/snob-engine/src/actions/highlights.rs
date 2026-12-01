@@ -19,9 +19,9 @@ use snob_ig::model::WebProfileInfo;
 
 use crate::actions::lists::target;
 use crate::actions::media::{self, Holder, Story, story_from};
-use crate::runtime::app::App;
-use crate::runtime::exit::{ExitCode, ExitError};
-use crate::runtime::host;
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::host;
+use crate::session::app::App;
 
 /// One highlight as the tray lists it: the cover the profile shows, not yet
 /// its items.
@@ -405,7 +405,7 @@ pub async fn save_highlights(
         // **Past a failure, not past a refusal**, whether the highlight's
         // read or one of its files met it.
         if media::is_a_refusal(&e) {
-            stopped_by = Some(crate::runtime::exit::exit_code_for(&e));
+            stopped_by = Some(crate::foundations::exit::exit_code_for(&e));
             not_tried = &numbers[at + 1..];
             break;
         }

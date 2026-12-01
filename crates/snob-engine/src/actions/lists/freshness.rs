@@ -9,7 +9,7 @@ use snob_ig::error::IgError;
 
 use crate::actions::lists::target::Target;
 use crate::actions::lists::{ListOutcome, ListQuery, Provenance, walk};
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// Polls, compares, and either serves what is stored or walks.
 pub async fn decide_and_fetch(
@@ -37,11 +37,13 @@ pub async fn decide_and_fetch(
             if let Some(snapshot) = &stored
                 && !args.refresh
             {
-                app.warn(&crate::runtime::sentences::poll_failed_serving_stored(&e));
+                app.warn(&crate::foundations::sentences::poll_failed_serving_stored(
+                    &e,
+                ));
                 // Served, but with nothing said about whether it is still true.
                 return super::serve_stored(app, snapshot, Provenance::PollFailed);
             }
-            app.warn(&crate::runtime::sentences::poll_failed(&e));
+            app.warn(&crate::foundations::sentences::poll_failed(&e));
             None
         }
     };

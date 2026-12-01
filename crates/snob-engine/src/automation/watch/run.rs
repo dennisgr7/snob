@@ -18,9 +18,9 @@ use snob_ig::pace::CancelToken;
 use super::delivery::{Delivery, deliver, drain};
 use super::posts::PostsSkipped;
 use super::{RunTiming, Skipped, TickReport, Watched, group_by_viewer};
-use crate::runtime::app::{App, OpenConfig, Viewer};
-use crate::runtime::exit::{ExitCode, ExitError, exit_code_for, from_chain};
-use crate::runtime::host::Front;
+use crate::foundations::exit::{ExitCode, ExitError, exit_code_for, from_chain};
+use crate::foundations::host::Front;
+use crate::session::app::{App, OpenConfig, Viewer};
 
 /// Said when a scheduled or timer-started run holds back for a critical battery.
 pub const BATTERY_CRITICAL_HOLD: &str =
@@ -223,7 +223,7 @@ pub async fn run_groups(
         };
         let reader = viewer.map(|pk| Viewer {
             pk,
-            username: crate::runtime::account::username(&registry, pk).map(str::to_string),
+            username: crate::session::account::username(&registry, pk).map(str::to_string),
         });
         let as_whom = reader.as_ref().map(Viewer::label);
         let why = match opened {
@@ -283,7 +283,7 @@ pub async fn drain_all(
         match Store::open_existing(&account) {
             Ok(Some(db)) => tried += drain(&db, cancel, delivery, at_once).await,
             Ok(None) => {}
-            Err(e) => crate::runtime::host::warn(&format!(
+            Err(e) => crate::foundations::host::warn(&format!(
                 "could not read what account {} owes: {e}",
                 account.pk()
             )),
@@ -316,7 +316,7 @@ pub fn settle_all(paths: &AppPaths) -> usize {
         .map(|account| crate::actions::lists::retention::settle_account(account, now))
         .sum();
     if given_up > 0 {
-        crate::runtime::host::warn(&given_up_sentence(given_up));
+        crate::foundations::host::warn(&given_up_sentence(given_up));
     }
     given_up
 }
@@ -332,7 +332,7 @@ fn no_session_for(
     let hint = match viewer {
         Some(pk) => format!(
             "run \"snob login --account {}\"",
-            crate::runtime::account::username(registry, pk)
+            crate::session::account::username(registry, pk)
                 .map_or_else(|| pk.to_string(), printable)
         ),
         None => "run \"snob login\"".to_string(),
@@ -359,7 +359,7 @@ fn skipped_because(as_whom: Option<&str>, why: &str, entries: &[Watched]) -> Exi
         .collect();
     let verb = if names.len() > 1 { "are" } else { "is" };
     let named =
-        crate::runtime::sentences::and_list(&names).unwrap_or_else(|| "nothing".to_string());
+        crate::foundations::sentences::and_list(&names).unwrap_or_else(|| "nothing".to_string());
     let message = match as_whom {
         Some(viewer) => format!("{viewer}: {why}, so {named} {verb} skipped this run"),
         None => format!("{why}, so {named} {verb} skipped this run"),

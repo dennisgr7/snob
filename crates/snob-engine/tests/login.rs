@@ -10,18 +10,18 @@
 use std::sync::OnceLock;
 
 use snob_core::Pk;
+use snob_engine::accounts::login::{self, Agent, ByBrowser, Check, Failure, Method, Opened};
+use snob_engine::accounts::logout::{self, Who};
+use snob_engine::accounts::viewer::{self, Card};
 use snob_engine::api::CancelToken;
 use snob_engine::browser::{self, cdp};
+use snob_engine::foundations::host;
+use snob_engine::foundations::ig::{BrowserCookies, IgClient};
 use snob_engine::jobs;
 use snob_engine::platform::system;
-use snob_engine::runtime::account::Registry;
-use snob_engine::runtime::app;
-use snob_engine::runtime::host;
-use snob_engine::runtime::ig::{BrowserCookies, IgClient};
-use snob_engine::runtime::login::{self, Agent, ByBrowser, Check, Failure, Method, Opened};
-use snob_engine::runtime::logout::{self, Who};
-use snob_engine::runtime::viewer::{self, Card};
 use snob_engine::sandbox::Sandbox;
+use snob_engine::session::account::Registry;
+use snob_engine::session::app;
 use snob_fake_ig::world::{self, World};
 use tempfile::TempDir;
 
@@ -52,8 +52,10 @@ fn served() -> &'static (World, wiremock::MockServer) {
             });
         });
         let (world, server) = heard.recv().expect("the fake Instagram started");
-        snob_engine::runtime::ig::point_every_client_at(server.uri().parse().expect("an address"))
-            .expect("pointed once");
+        snob_engine::foundations::ig::point_every_client_at(
+            server.uri().parse().expect("an address"),
+        )
+        .expect("pointed once");
         (world, server)
     })
 }
@@ -99,7 +101,7 @@ async fn paste(sandbox: &Sandbox, sessionid: &str) -> anyhow::Result<login::Stor
         sandbox.secrets(),
         &sandbox.paths,
         &CancelToken::default(),
-        snob_engine::runtime::app::OpenConfig::default(),
+        snob_engine::session::app::OpenConfig::default(),
     )
     .await
 }
@@ -253,7 +255,7 @@ async fn the_profile_a_browser_login_happened_in_becomes_the_accounts() {
         sandbox.secrets(),
         &sandbox.paths,
         &CancelToken::default(),
-        snob_engine::runtime::app::OpenConfig::default(),
+        snob_engine::session::app::OpenConfig::default(),
         async |opened: Opened<'_>| {
             assert!(
                 opened.profile.is_dir(),
@@ -294,7 +296,7 @@ async fn a_browser_login_canceled_stores_nothing_and_removes_its_profile() {
         sandbox.secrets(),
         &sandbox.paths,
         &cancel,
-        snob_engine::runtime::app::OpenConfig::default(),
+        snob_engine::session::app::OpenConfig::default(),
         async |opened: Opened<'_>| {
             opened_at = Some(opened.profile.to_path_buf());
             cancel.cancel();
@@ -325,7 +327,7 @@ async fn a_window_closed_before_a_login_is_an_error_a_program_can_tell() {
         sandbox.secrets(),
         &sandbox.paths,
         &CancelToken::default(),
-        snob_engine::runtime::app::OpenConfig::default(),
+        snob_engine::session::app::OpenConfig::default(),
         async |opened: Opened<'_>| {
             opened_at = Some(opened.profile.to_path_buf());
             Err(cdp::WindowClosed.into())
@@ -379,7 +381,7 @@ async fn a_login_into_a_read_only_directory_is_refused_before_any_capture() {
             sandbox.secrets(),
             &sandbox.paths,
             &CancelToken::default(),
-            snob_engine::runtime::app::OpenConfig::default(),
+            snob_engine::session::app::OpenConfig::default(),
             async |_: Opened<'_>| {
                 captured = true;
                 Err(anyhow::anyhow!("the browser opened"))

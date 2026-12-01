@@ -27,7 +27,7 @@ use crate::store::paths::{AccountPaths, JobId};
 use anyhow::Result;
 
 use super::{GRACE, HEARTBEAT, Job, SCHEMA, State, Status, file, read, show, write};
-use crate::runtime::exit::ExitCode;
+use crate::foundations::exit::ExitCode;
 
 /// How often it asks whether it should stop, and whether the walk ended.
 const POLL: Duration = Duration::from_secs(1);

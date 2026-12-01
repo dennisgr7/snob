@@ -72,8 +72,8 @@ mod tests {
     use super::*;
     use crate::api::{By, Call, Engine, Who};
     use crate::engine::{EngineConfig, Transport};
-    use crate::runtime::app::OpenConfig;
-    use crate::runtime::exit::ExitCode;
+    use crate::foundations::exit::ExitCode;
+    use crate::session::app::OpenConfig;
     use crate::store::paths::{AccountPaths, AppPaths};
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;
@@ -153,7 +153,7 @@ mod tests {
     #[tokio::test]
     async fn in_a_cooldown_stories_refuses_before_opening_the_account() {
         let sandbox = sandbox("cooldown", true).await;
-        crate::runtime::budget::start_cooldown_for_test(
+        crate::session::budget::start_cooldown_for_test(
             &sandbox.me,
             "throttled",
             std::time::Duration::from_secs(7_200),

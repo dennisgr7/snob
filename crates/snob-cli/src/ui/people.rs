@@ -19,10 +19,10 @@ use snob_core::filters::Filter;
 use snob_core::model::User;
 use snob_core::sets::ScanSet;
 use snob_engine::actions::profile::{self as profile_read, MutualPolicy, Reads};
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::{App, Viewer};
 
 use crate::report;
 use crate::ui::accounts::{self, Browsed, Picked};

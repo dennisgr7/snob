@@ -8,7 +8,7 @@ use snob_core::doc::lists::ListAsk;
 use snob_core::model::ListKind;
 
 use crate::actions::lists::{ListQuery, cooldown, target};
-use crate::runtime::app::Viewer;
+use crate::session::app::Viewer;
 use crate::store::paths::AccountPaths;
 
 /// What a walk needs before anything is sent ([`ahead`]).
@@ -45,8 +45,8 @@ pub fn ahead(
 ) -> Result<Ahead> {
     let now = snob_core::clock::now_ms();
     if !crate::store::db::rate_budget::ignoring_cooldowns() {
-        let (_, budget) = crate::runtime::app::standing(account, now)?;
-        if crate::runtime::app::held_in(&budget, account, now).is_some() {
+        let (_, budget) = crate::session::app::standing(account, now)?;
+        if crate::session::app::held_in(&budget, account, now).is_some() {
             cooldown::refused_if_held(account, kinds, query, now)?;
             return Ok(Ahead::Go);
         }
@@ -96,7 +96,7 @@ pub fn question(asked: Option<ListAsk>, whose: Option<&str>, same_day: bool) -> 
 /// where this says a yes is needed. So a front that asks ahead of a call,
 /// or refuses one for want of a yes, first looks for a cooldown: the use
 /// case opened under `WhenHeld::Serve` (`App::held`), or from files
-/// `runtime::app::held_in` over `standing`, with
+/// `session::app::held_in` over `standing`, with
 /// `cooldown::refused_if_held` saying whether it serves or refuses.
 pub fn needed(viewer: &Viewer, query: &ListQuery) -> Option<String> {
     needed_given(viewer, None, query)
@@ -141,8 +141,8 @@ pub(super) fn asked(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::app::App;
-    use crate::runtime::exit::{self, ExitCode};
+    use crate::foundations::exit::{self, ExitCode};
+    use crate::session::app::App;
     use snob_core::Pk;
     use snob_core::model::ListKind;
 
@@ -283,7 +283,7 @@ mod tests {
         let ghost = Pk::new(7);
         let members = [User::named(Pk::new(8), "someone")];
         {
-            let mut app = sandbox.open(crate::runtime::host::Front::quiet().progress);
+            let mut app = sandbox.open(crate::foundations::host::Front::quiet().progress);
             crate::fixtures::seed_snapshot(
                 &mut app,
                 &crate::fixtures::SnapshotSeed {
@@ -299,7 +299,7 @@ mod tests {
             .unwrap();
             crate::fixtures::upsert_user(&app, &User::named(ghost, "ghost")).unwrap();
         }
-        crate::runtime::budget::start_cooldown_for_test(
+        crate::session::budget::start_cooldown_for_test(
             &sandbox.account,
             "rate_limit",
             std::time::Duration::from_secs(3600),
@@ -310,8 +310,8 @@ mod tests {
         assert_eq!(needed(&viewer(), &query).as_deref(), Some("@ghost"));
 
         let now = snob_core::clock::now_ms();
-        let (_, budget) = crate::runtime::app::standing(&sandbox.account, now).unwrap();
-        assert!(crate::runtime::app::held_in(&budget, &sandbox.account, now).is_some());
+        let (_, budget) = crate::session::app::standing(&sandbox.account, now).unwrap();
+        assert!(crate::session::app::held_in(&budget, &sandbox.account, now).is_some());
         super::super::cooldown::refused_if_held(
             &sandbox.account,
             &[ListKind::Followers],
@@ -320,7 +320,7 @@ mod tests {
         )
         .expect("the stored list is served");
 
-        let mut app = sandbox.open(crate::runtime::host::Front::quiet().progress);
+        let mut app = sandbox.open(crate::foundations::host::Front::quiet().progress);
         assert!(!app.can_ask(), "nobody is there to say yes");
         let (users, outcome) = super::super::list(&mut app, &query, ListKind::Followers)
             .await
@@ -398,7 +398,7 @@ mod tests {
              account's lists can take many requests."
         );
 
-        crate::runtime::budget::start_cooldown_for_test(
+        crate::session::budget::start_cooldown_for_test(
             &sandbox.account,
             "rate_limit",
             std::time::Duration::from_secs(3600),
@@ -407,8 +407,8 @@ mod tests {
         for query in [&own, &theirs, &past] {
             let refused = decided(query, true).expect_err("nothing is stored to serve");
             assert_eq!(
-                crate::runtime::exit::exit_code_for(&refused),
-                crate::runtime::exit::ExitCode::RateLimited
+                crate::foundations::exit::exit_code_for(&refused),
+                crate::foundations::exit::ExitCode::RateLimited
             );
         }
     }

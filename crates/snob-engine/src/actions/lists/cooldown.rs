@@ -8,8 +8,8 @@ use snob_core::Pk;
 use snob_core::model::{ListKind, User};
 
 use crate::actions::lists::{ListOutcome, ListQuery, Provenance, target};
-use crate::runtime::app::{App, Held};
-use crate::runtime::sentences::{self, Blocked};
+use crate::foundations::sentences::{self, Blocked};
+use crate::session::app::{App, Held};
 
 /// Serves what is stored, or explains why nothing can be.
 pub fn serve(
@@ -69,8 +69,8 @@ pub fn refused_if_held(
     args: &ListQuery,
     now: snob_core::EpochMs,
 ) -> Result<()> {
-    let (store, budget) = crate::runtime::app::standing(account, now)?;
-    let Some(held) = crate::runtime::app::held_in(&budget, account, now) else {
+    let (store, budget) = crate::session::app::standing(account, now)?;
+    let Some(held) = crate::session::app::held_in(&budget, account, now) else {
         return Ok(());
     };
     for &kind in kinds {
@@ -114,7 +114,7 @@ pub fn check_same_moment_dated(
         if a.provenance != Provenance::Cooldown && b.provenance != Provenance::Cooldown {
             return error;
         }
-        match error.downcast::<crate::runtime::exit::ExitError>() {
+        match error.downcast::<crate::foundations::exit::ExitError>() {
             Ok(refused) => match held() {
                 Some(until) => refused.with_cooldown_until(until).into(),
                 None => refused.into(),
@@ -148,7 +148,7 @@ fn gap(a: (snob_core::Epoch, snob_core::Epoch), b: (snob_core::Epoch, snob_core:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::exit::ExitCode;
+    use crate::foundations::exit::ExitCode;
     use snob_core::Epoch;
 
     fn gap_between(a: &ListOutcome, b: &ListOutcome) -> i64 {
@@ -318,7 +318,7 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(
-            crate::runtime::exit::from_chain(&throttled),
+            crate::foundations::exit::from_chain(&throttled),
             Some(ExitCode::RateLimited)
         );
 
@@ -328,7 +328,7 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(
-            crate::runtime::exit::from_chain(&asked_for),
+            crate::foundations::exit::from_chain(&asked_for),
             Some(ExitCode::Error)
         );
     }
@@ -347,11 +347,11 @@ mod tests {
         )
         .unwrap_err();
         let refused = throttled
-            .downcast_ref::<crate::runtime::exit::ExitError>()
+            .downcast_ref::<crate::foundations::exit::ExitError>()
             .unwrap();
         assert_eq!(refused.cooldown_until(), Some(until));
         assert_eq!(
-            crate::runtime::exit::from_chain(&throttled),
+            crate::foundations::exit::from_chain(&throttled),
             Some(ExitCode::RateLimited)
         );
 
@@ -362,7 +362,7 @@ mod tests {
         )
         .unwrap_err();
         let refused = asked_for
-            .downcast_ref::<crate::runtime::exit::ExitError>()
+            .downcast_ref::<crate::foundations::exit::ExitError>()
             .unwrap();
         assert_eq!(refused.cooldown_until(), None);
     }

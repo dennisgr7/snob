@@ -1,5 +1,5 @@
 //! `logout`: an account, or every one, signed out of this computer, in
-//! docs/engine.md's order (`runtime::logout::leave`). **Which accounts leave
+//! docs/engine.md's order (`accounts::logout::leave`). **Which accounts leave
 //! is decided from files before anything is asked** (`Leaving::who`): a name
 //! is that account or a refusal, never every one, and only the account the
 //! call acts as. A person goes on without a yes; an agent needs one.
@@ -7,11 +7,11 @@
 use serde::Serialize;
 use snob_core::doc::sign_out::SignedOut;
 
+use crate::accounts::logout::{self, Leaving};
 use crate::api::{
     About, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Question, Run, Sends, Spec,
     UseCase, WhenHeld,
 };
-use crate::runtime::logout::{self, Leaving};
 
 pub struct SignOut;
 

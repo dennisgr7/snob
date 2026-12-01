@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::{
     Ahead, AskAt, Before, By, Call, Cx, Document, Engine, Failure, Question, UseCase, Viewer, Yes,
 };
-use crate::runtime::exit::{ExitCode, ExitError};
+use crate::foundations::exit::{ExitCode, ExitError};
 
 impl Engine {
     /// Who the call acts as and what the use case decides ahead, from files
@@ -38,7 +38,8 @@ impl Engine {
     ) -> Result<U::Out, Failure> {
         let notices = Arc::clone(&call.front.notices);
         let ran =
-            crate::runtime::host::with_notices(notices, self.in_order::<U>(call, request)).await;
+            crate::foundations::host::with_notices(notices, self.in_order::<U>(call, request))
+                .await;
         match &ran {
             Ok(out) => tracing::debug!(
                 target: "snob_engine::api",
@@ -133,7 +134,7 @@ fn not_for_this_call() -> Failure {
 }
 
 fn consent_required(name: &str) -> Failure {
-    crate::runtime::sentences::refuse_unattended(
+    crate::foundations::sentences::refuse_unattended(
         format!("{name} needs a yes"),
         "Give the yes with the call.".to_string(),
     )
@@ -159,8 +160,8 @@ mod tests {
 
     use super::super::*;
     use crate::engine::{EngineConfig, Transport};
-    use crate::runtime::app::OpenConfig;
-    use crate::runtime::exit::ExitCode;
+    use crate::foundations::exit::ExitCode;
+    use crate::session::app::OpenConfig;
     use crate::store::paths::{AccountPaths, AppPaths};
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;
@@ -414,7 +415,7 @@ mod tests {
         #[tokio::test]
         async fn a_cooldown_is_refused_before_the_account_is_opened() {
             let sandbox = sandbox("held", true).await;
-            crate::runtime::budget::start_cooldown_for_test(
+            crate::session::budget::start_cooldown_for_test(
                 &sandbox.me,
                 "throttled",
                 std::time::Duration::from_secs(7_200),

@@ -18,7 +18,7 @@ use crate::store::paths::AccountPaths;
 fn account(cx: &Cx) -> Result<AccountPaths, Failure> {
     Ok(cx
         .account_paths()
-        .ok_or_else(crate::runtime::sentences::no_session)?)
+        .ok_or_else(crate::foundations::sentences::no_session)?)
 }
 
 /// A request's list as its token, `followers` or `following`.

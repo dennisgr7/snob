@@ -166,7 +166,7 @@ async fn every_mcp_tool_keeps_media_addresses_and_local_paths_out_of_its_answers
     };
 
     // Seed an update.json with a local path in its error message and by_hand.
-    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(tmp.path());
     std::fs::create_dir_all(paths.data_dir()).unwrap();
     let bad_path = tmp.path().join("staged-snob.deb");
     std::fs::write(

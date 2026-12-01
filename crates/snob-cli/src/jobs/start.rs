@@ -21,12 +21,12 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{Value, json};
+use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::sentences;
 use snob_engine::jobs::{self, Detached, Found, Job, SCHEMA, SUPERVISOR_WITHIN, Status, show};
+use snob_engine::local::paths::{AccountPaths, JobId};
+use snob_engine::local::secrets::{SecretStore, SessionStore};
 use snob_engine::platform::system;
-use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::paths::{AccountPaths, JobId};
-use snob_engine::runtime::secrets::{SecretStore, SessionStore};
-use snob_engine::runtime::sentences;
 
 use super::argv;
 use crate::cli::{Cli, JobStartArgs};
@@ -84,7 +84,7 @@ pub async fn start(
             .ok_or_else(|| refused("--arguments is not a JSON object".into()))?,
     };
     let secrets = store.session_of(account);
-    snob_engine::runtime::mcp_acts::session_ahead(&secrets, account)?;
+    snob_engine::agents::mcp_acts::session_ahead(&secrets, account)?;
     if args.check {
         let account = account.clone();
         let found = tokio::task::spawn_blocking(move || {
@@ -106,7 +106,7 @@ pub async fn start(
         account,
         &crate::commands::common::query(&checked.typed, &checked.walk),
         checked.kinds,
-        snob_engine::runtime::ig::a_client_would_use_a_page(),
+        snob_engine::foundations::ig::a_client_would_use_a_page(),
     )
     .ok()
     .map(|(_, estimate)| {
@@ -135,7 +135,7 @@ pub async fn start(
         started_by: args
             .started_by
             .as_deref()
-            .and_then(|by| snob_engine::runtime::app::client_label(by, "")),
+            .and_then(|by| snob_engine::session::app::client_label(by, "")),
         max_wait_seconds: cli.max_wait.map(|wait| wait.as_secs()),
     };
     let supervisor = argv::supervisor(cli, account.pk())?;
@@ -230,7 +230,7 @@ fn make(
 
     let id = jobs::id::new(u64::try_from(now).unwrap_or(0))?;
     let dir = account.job_dir(&id);
-    snob_engine::runtime::fs_security::create_private_dir(&dir)?;
+    snob_engine::local::fs_security::create_private_dir(&dir)?;
     // The lock the supervisor holds, there before it is: a job whose lock
     // file is missing reads as nobody running it.
     jobs::private_marker(&jobs::file(&dir, "lock"))?;

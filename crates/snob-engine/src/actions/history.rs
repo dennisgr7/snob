@@ -23,7 +23,7 @@ use snob_core::watch::{ListDiff, Rename};
 use snob_core::{Epoch, Pk};
 
 use crate::actions::lists::cross::{self, Counts, Kept};
-use crate::runtime::exit::{ExitCode, ExitError};
+use crate::foundations::exit::{ExitCode, ExitError};
 
 use crate::store::db::snapshots::Pair;
 pub use crate::store::db::snapshots::{Listed, Snapshot};
@@ -663,7 +663,7 @@ pub fn rewrite_latest_snapshot_for_test(
 
 /// How the account a stored report is about is named: `@name` as it was
 /// asked by, or `viewer`'s label.
-pub fn whose(stored: &Stored, viewer: Option<&crate::runtime::app::Viewer>) -> String {
+pub fn whose(stored: &Stored, viewer: Option<&crate::session::app::Viewer>) -> String {
     match &stored.named {
         Some(name) => format!("@{}", printable(name)),
         None => viewer.map_or_else(|| "your account".into(), |viewer| viewer.label()),
@@ -797,7 +797,7 @@ impl Scans {
     /// nameless one.
     pub fn named_by(
         mut scans: Vec<StoredScan>,
-        viewer: Option<&crate::runtime::app::Viewer>,
+        viewer: Option<&crate::session::app::Viewer>,
     ) -> Self {
         if let Some(name) = viewer.and_then(|viewer| viewer.safe_username()) {
             for scan in &mut scans {
@@ -1067,7 +1067,7 @@ mod tests {
         let mut scans = populated_scans();
         scans[0].username = None;
         scans[1].username = None;
-        let viewer = crate::runtime::app::Viewer {
+        let viewer = crate::session::app::Viewer {
             pk: scans[0].pk,
             username: Some("me".into()),
         };

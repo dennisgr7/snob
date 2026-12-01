@@ -25,9 +25,9 @@ use snob_core::model::post::{Liker, Likers};
 use snob_ig::model::post::LikersPage;
 
 use super::Post;
-use crate::runtime::app::App;
-use crate::runtime::exit::{ExitCode, ExitError};
-use crate::runtime::shortcode::Shortcode;
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::shortcode::Shortcode;
+use crate::session::app::App;
 use crate::store::paths::AccountPaths;
 use crate::store::secrets::SessionStore;
 
@@ -65,13 +65,15 @@ pub fn link(typed: &str) -> Result<Shortcode> {
 /// `mcp_acts::check_ahead` instead, which also refuses an account something
 /// else is using.
 pub fn left_ahead(secrets: &SessionStore, paths: &AccountPaths, held_doing: &str) -> Result<u64> {
-    crate::runtime::mcp_acts::session_ahead(secrets, paths)?;
+    crate::agents::mcp_acts::session_ahead(secrets, paths)?;
     let now = snob_core::clock::now_ms();
-    let (_, budget) = crate::runtime::app::standing(paths, now)?;
+    let (_, budget) = crate::session::app::standing(paths, now)?;
     if !crate::store::db::rate_budget::ignoring_cooldowns()
-        && let Some(held) = crate::runtime::app::held_in(&budget, paths, now)
+        && let Some(held) = crate::session::app::held_in(&budget, paths, now)
     {
-        return Err(crate::runtime::sentences::refuse_held(&held, held_doing));
+        return Err(crate::foundations::sentences::refuse_held(
+            &held, held_doing,
+        ));
     }
     Ok(budget.accounts_left())
 }

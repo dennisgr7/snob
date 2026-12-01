@@ -15,10 +15,10 @@ use snob_engine::actions::lists::target;
 use snob_engine::actions::media::{self, Stories, left_of, posted_of};
 use snob_engine::actions::stories;
 use snob_engine::api;
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::{App, Viewer};
 
 use crate::cli::{Format, StoriesArgs, StoryFormat};
 use crate::commands::common;
@@ -214,7 +214,7 @@ mod tests {
     use super::*;
     use snob_core::Epoch;
     use snob_engine::actions::media::{Kind, Story};
-    use snob_engine::runtime::sentences;
+    use snob_engine::foundations::sentences;
 
     fn plain() -> Presentation {
         Presentation {

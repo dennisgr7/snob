@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use indicatif::style::ProgressTracker;
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressState, ProgressStyle};
 use snob_core::model::StopReason;
-use snob_engine::runtime::pager::{Event, WaitKind};
+use snob_engine::foundations::pager::{Event, WaitKind};
 
 /// The moment the wait being drawn right now ends, if one is under way.
 type Deadline = Arc<Mutex<Option<Instant>>>;
@@ -508,7 +508,7 @@ impl Progress {
     /// "taken_at", "cooldown_until", "reason"}}`, with `own_changes` when
     /// some were applied and `limited: true` when Instagram said it shows
     /// only part of the list.
-    pub fn served(&self, served: &snob_engine::runtime::host::Served<'_>) {
+    pub fn served(&self, served: &snob_engine::foundations::host::Served<'_>) {
         let mut said = serde_json::json!({
             "list": served.list.as_str(),
             "from": served.from,
@@ -734,14 +734,14 @@ mod tests {
             kind: WaitKind::Sitting,
             duration: Duration::from_secs(600),
         });
-        p.served(&snob_engine::runtime::host::Served {
+        p.served(&snob_engine::foundations::host::Served {
             list: snob_core::model::ListKind::Following,
             from: "walked",
             taken_at: snob_core::Epoch::new(1_800_000_000),
             cooldown_until: None,
             reason: StopReason::Truncated,
             own_changes: 0,
-            limited: Some(snob_engine::runtime::pager::Limited {
+            limited: Some(snob_engine::foundations::pager::Limited {
                 shown: 36,
                 declared: Some(380),
             }),

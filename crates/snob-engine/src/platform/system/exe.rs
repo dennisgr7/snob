@@ -198,7 +198,7 @@ pub fn to_print(consequence: &str) -> std::io::Result<PathBuf> {
         path_var.as_deref(),
     );
     if names_a_version(&exe) {
-        crate::runtime::host::warn(&format!(
+        crate::foundations::host::warn(&format!(
             "{} is in a directory named after this version of snob, so {consequence}",
             exe.display()
         ));

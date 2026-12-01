@@ -8,15 +8,15 @@ use snob_core::{duration, watch::schedule};
 use snob_engine::actions::lists::{target, walk};
 use snob_engine::automation::watch::check::{CheckReport, Verdict, What};
 use snob_engine::automation::watch::webhook::{self, Webhook};
-use snob_engine::runtime::account::{self, Registry};
-use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::ig::a_client_would_use_a_page;
-use snob_engine::runtime::pace::{ACCOUNTS_PER_PAGE, PAGES_PER_SITTING};
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::secrets::{Kind, SecretStore};
-use snob_engine::runtime::watch_config::{
+use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::ig::a_client_would_use_a_page;
+use snob_engine::foundations::pace::{ACCOUNTS_PER_PAGE, PAGES_PER_SITTING};
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::{Kind, SecretStore};
+use snob_engine::local::watch_config::{
     self, AccountConfig, ConsentConfig, PostsConfig, WatchConfig, WebhookConfig,
 };
+use snob_engine::session::account::{self, Registry};
 
 use crate::cli::WatchSetupArgs;
 use crate::ui;
@@ -853,8 +853,8 @@ fn consent_question(name: &str, webhook: Option<&str>) -> String {
 
 /// The format an address's host is known to take: Slack's and Discord's
 /// incoming webhooks refuse snob's JSON, and ntfy.sh shows it as braces.
-fn format_for(url: &str) -> snob_engine::runtime::watch_config::WebhookFormat {
-    use snob_engine::runtime::watch_config::WebhookFormat;
+fn format_for(url: &str) -> snob_engine::local::watch_config::WebhookFormat {
+    use snob_engine::local::watch_config::WebhookFormat;
     let Ok(url) = url::Url::parse(url) else {
         return WebhookFormat::Json;
     };

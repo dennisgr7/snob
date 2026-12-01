@@ -3,9 +3,9 @@
 //! it, in docs/engine.md's "Signing out" order.
 
 use anyhow::Result;
+use snob_engine::accounts::logout::Leaving;
 use snob_engine::api::{self, Call, Failure, Who};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::logout::Leaving;
+use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::LogoutArgs;
 use crate::ui;
@@ -15,7 +15,7 @@ use crate::ui;
 /// or with `--all` every account.
 pub async fn run(args: LogoutArgs) -> Result<ExitCode> {
     // The profile always goes, whatever the flag says: it holds the live
-    // session (`snob_engine::runtime::logout`).
+    // session (`snob_engine::accounts::logout`).
     let _ = args.purge_profile;
     let (who, leaving) = if args.all {
         (Who::Nobody, Leaving::All)

@@ -20,7 +20,7 @@ alone (`release.yml`'s job `desktop`,
 
 Platform code compiles only on that OS's CI job. The engine's is under
 `platform/system/`, but for what a browser alone needs (`browser/`) and the
-relay (`runtime/relay/`):
+relay (`accounts/relay/`):
 
 | File | Windows (`windows-sys`) | Unix (`libc`) |
 |---|---|---|
@@ -31,7 +31,7 @@ relay (`runtime/relay/`):
 | `browser/owner/end_of_session.rs` | hidden window hearing the session end | |
 | `platform/system/parent.rs` | ToolHelp, `OpenProcess`, `WaitForSingleObject` | `pidfd` (Linux), `kqueue` (macOS), `getppid` |
 | `browser/headless/`, `browser/cdp/` | | `kill(pid, 0)`, `gethostname`, refusing root |
-| `runtime/relay/`, `snob-mcp`'s `http/socket.rs` | | `peer_cred` against `geteuid` |
+| `accounts/relay/`, `snob-mcp`'s `http/socket.rs` | | `peer_cred` against `geteuid` |
 | `platform/system/power/` | power requests, EcoQoS | logind inhibitor, `SCHED_BATCH` (Linux); `caffeinate` (macOS) |
 | `store/paths.rs`, `store/fs_security.rs` | the data directory's DACL | scratch root opened with `O_NOFOLLOW`, `0700` |
 | `store/disk.rs` | `GetDiskFreeSpaceExW` | `statvfs` |

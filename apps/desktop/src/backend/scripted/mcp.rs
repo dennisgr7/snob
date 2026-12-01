@@ -3,7 +3,7 @@
 
 use snob_core::doc::mcp::{KeyHeld, KeyState, McpClient, McpClientConfig, McpSettings};
 use snob_core::secret::Secret;
-use snob_engine::runtime::mcp_server;
+use snob_engine::agents::mcp_server;
 
 use super::{Asked, Script, Scripted, State};
 use crate::backend::{Answer, McpBackend, McpChange, NotKept};

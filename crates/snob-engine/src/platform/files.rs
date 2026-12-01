@@ -126,7 +126,7 @@ pub fn write_bytes(bytes: &[u8], destination: Option<&Path>) -> Result<()> {
         Some(path) => {
             std::fs::write(path, bytes)
                 .with_context(|| format!("could not write {}", path.display()))?;
-            crate::runtime::host::info(&format!("Written to {}", path.display()));
+            crate::foundations::host::info(&format!("Written to {}", path.display()));
             Ok(())
         }
         None => write_stdout(bytes),

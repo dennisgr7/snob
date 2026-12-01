@@ -10,8 +10,8 @@ use snob_engine::actions::posts::{After, Grid};
 use snob_engine::api::CancelToken;
 use snob_engine::platform::log;
 use snob_engine::platform::system::sync::lock;
-use snob_engine::runtime::app::App;
-use snob_engine::runtime::cache::Drawing;
+use snob_engine::session::app::App;
+use snob_engine::session::cache::Drawing;
 use tokio::sync::{mpsc, watch};
 
 use super::{Engine, acting_as, in_use, opened_as, unread};
@@ -106,9 +106,9 @@ impl<T> Cursors<T> {
 }
 
 /// What a tab's post is, for its tile, as the cache keeps it
-/// (`snob_engine::runtime::cache::kept_post`) whether it was read now or before.
-fn tile_of(post: snob_engine::runtime::cache::KeptPost, thumb: Option<PathBuf>) -> Tile {
-    use snob_engine::runtime::cache::KeptKind;
+/// (`snob_engine::session::cache::kept_post`) whether it was read now or before.
+fn tile_of(post: snob_engine::session::cache::KeptPost, thumb: Option<PathBuf>) -> Tile {
+    use snob_engine::session::cache::KeptKind;
     Tile {
         code: post.code,
         kind: match post.kind {
@@ -129,8 +129,8 @@ fn tile_of(post: snob_engine::runtime::cache::KeptPost, thumb: Option<PathBuf>) 
 }
 
 /// The tab of a profile's page `tab` is read as.
-fn profile_tab(tab: Tab) -> Option<snob_engine::runtime::ig::ProfileTab> {
-    use snob_engine::runtime::ig::ProfileTab;
+fn profile_tab(tab: Tab) -> Option<snob_engine::foundations::ig::ProfileTab> {
+    use snob_engine::foundations::ig::ProfileTab;
     match tab {
         Tab::Posts => None,
         Tab::Reposts => Some(ProfileTab::Reposts),
@@ -149,7 +149,7 @@ async fn tiles_of(app: &App, grid: &Grid) -> Vec<Tile> {
             (Some(keeper), Some(address)) => keeper.fetch_thumb(app, &post.code, address).await,
             _ => None,
         };
-        tiles.push(tile_of(snob_engine::runtime::cache::kept_post(post), thumb));
+        tiles.push(tile_of(snob_engine::session::cache::kept_post(post), thumb));
     }
     tiles
 }
@@ -168,7 +168,7 @@ impl ProfileBackend for Engine {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
-            let shown = snob_engine::runtime::cache::shown(&paths, viewer, who.pk)?;
+            let shown = snob_engine::session::cache::shown(&paths, viewer, who.pk)?;
             Some(Profile {
                 named: Named {
                     pk: who.pk,
@@ -184,13 +184,13 @@ impl ProfileBackend for Engine {
                 following: shown.following,
                 posts: shown.posts,
                 story_up: false,
-                picture: snob_engine::runtime::cache::picture(&paths, viewer, who.pk),
-                highlights: snob_engine::runtime::cache::tray(&paths, viewer, who.pk)
+                picture: snob_engine::session::cache::picture(&paths, viewer, who.pk),
+                highlights: snob_engine::session::cache::tray(&paths, viewer, who.pk)
                     .map(|tray| {
                         tray.highlights
                             .into_iter()
                             .map(|highlight| Highlight {
-                                cover: snob_engine::runtime::cache::drawing(
+                                cover: snob_engine::session::cache::drawing(
                                     &paths,
                                     viewer,
                                     Drawing::Cover,
@@ -302,12 +302,12 @@ impl ProfileBackend for Engine {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
-            let grid = snob_engine::runtime::cache::grid(&paths, viewer, who.pk, profile_tab(tab))?;
+            let grid = snob_engine::session::cache::grid(&paths, viewer, who.pk, profile_tab(tab))?;
             let tiles = grid
                 .posts
                 .into_iter()
                 .map(|post| {
-                    let thumb = snob_engine::runtime::cache::drawing(
+                    let thumb = snob_engine::session::cache::drawing(
                         &paths,
                         viewer,
                         Drawing::Thumb,
@@ -390,7 +390,7 @@ impl ProfileBackend for Engine {
             let Some(viewer) = in_use(&paths) else {
                 return Vec::new();
             };
-            let known = match snob_engine::runtime::cache::known_named(
+            let known = match snob_engine::session::cache::known_named(
                 &paths,
                 viewer,
                 &typed,
@@ -438,7 +438,7 @@ impl ProfileBackend for Engine {
             let Some(viewer) = acting_as(&paths, viewer) else {
                 return;
             };
-            snob_engine::runtime::cache::fetch_avatars_batch(
+            snob_engine::session::cache::fetch_avatars_batch(
                 &paths,
                 &secrets,
                 viewer,
@@ -455,7 +455,7 @@ impl ProfileBackend for Engine {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
-            if let Some(kept) = snob_engine::runtime::cache::drawing(
+            if let Some(kept) = snob_engine::session::cache::drawing(
                 &paths,
                 viewer,
                 Drawing::Largest,
@@ -463,10 +463,10 @@ impl ProfileBackend for Engine {
             ) {
                 return Some(kept);
             }
-            let small = || snob_engine::runtime::cache::picture(&paths, viewer, who.pk);
+            let small = || snob_engine::session::cache::picture(&paths, viewer, who.pk);
             // Where the last profile read named it, kept with what the page
             // showed: none, and the small picture is all there is.
-            if snob_engine::runtime::cache::largest_at(&paths, viewer, who.pk).is_none() {
+            if snob_engine::session::cache::largest_at(&paths, viewer, who.pk).is_none() {
                 return small();
             }
             let Ok((_, app)) = opened_as(&paths, &secrets, viewer, None, None) else {
@@ -481,7 +481,7 @@ impl ProfileBackend for Engine {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
-            std::fs::read(snob_engine::runtime::cache::largest(
+            std::fs::read(snob_engine::session::cache::largest(
                 &paths, viewer, who.pk,
             )?)
             .ok()
@@ -493,7 +493,7 @@ impl ProfileBackend for Engine {
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
             let stem = who.username.as_deref().unwrap_or("picture");
-            match snob_engine::runtime::cache::save_cached_picture(
+            match snob_engine::session::cache::save_cached_picture(
                 &paths, viewer, who.pk, stem, &folder,
             ) {
                 Ok(saved) => saved,

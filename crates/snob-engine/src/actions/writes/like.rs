@@ -28,9 +28,9 @@ use snob_core::doc::writes::{Liked, Reel};
 
 use crate::actions::writes::facts;
 use crate::actions::writes::follow::{Cleared, Gate, RememberedIds, viewer_ref, write_gate};
-use crate::runtime::app::{App, Viewer};
-use crate::runtime::exit::{ExitCode, ExitError};
-use crate::runtime::mcp_acts::WaitKind;
+use crate::agents::mcp_acts::WaitKind;
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::session::app::{App, Viewer};
 
 /// A like or its undo, and how one ended: the document's own words
 /// (`snob_core::doc::writes`).
@@ -693,7 +693,7 @@ mod tests {
             let app = App::for_test(
                 client,
                 crate::store::db::Store::in_memory().unwrap(),
-                crate::runtime::app::Viewer {
+                crate::session::app::Viewer {
                     pk: Pk::new(ME),
                     username: Some("me".into()),
                 },

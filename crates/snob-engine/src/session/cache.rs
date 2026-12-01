@@ -5,7 +5,7 @@
 //! **The cache adds no request, and takes none away but one**: a post's
 //! thumbnail already kept, which never changes, is not downloaded again
 //! ([`Keeper::fetch_thumb`]). It is filled where an answer already arrives: a
-//! profile read ([`crate::runtime::app::App::profile_named`], and its highlights'
+//! profile read ([`crate::session::app::App::profile_named`], and its highlights'
 //! tray in [`crate::actions::profile::read`]), the first page of a grid or a tab
 //! ([`crate::actions::posts::first_page`]), a counter poll (`actions::lists::freshness`), a
 //! picture a view downloads from the CDN for itself
@@ -37,7 +37,7 @@ use crate::actions::lists::target::clean;
 use crate::actions::media::{MAX_LARGE_PICTURE, MAX_SMALL_PICTURE, picture_type};
 use crate::actions::posts::{Grid, Post, PostKind};
 use crate::actions::profile::Visibility;
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// What `viewer` was last shown of account `pk`, at once: none when nothing is
 /// kept. For the viewer's own account, what its card says fills what the
@@ -461,10 +461,10 @@ pub async fn fetch_avatars_batch(
         return;
     }
     let account = paths.account(viewer);
-    let Ok(Some(app)) = crate::runtime::app::App::open(
+    let Ok(Some(app)) = crate::session::app::App::open(
         &secrets.session_of(&account),
         &account,
-        crate::runtime::host::Front::quiet,
+        crate::foundations::host::Front::quiet,
     ) else {
         return;
     };

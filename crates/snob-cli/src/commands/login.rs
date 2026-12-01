@@ -6,15 +6,15 @@
 //! that there was nowhere to put the result.
 
 use anyhow::{Result, bail};
+use snob_engine::accounts::login::{self, Agent, ByBrowser, Check, Method, Opened, Stored};
+use snob_engine::accounts::relay::Relay;
 use snob_engine::browser;
+use snob_engine::foundations::exit::{self, ExitCode, ExitError};
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::system::{interrupt, seat};
-use snob_engine::runtime::app::Viewer;
-use snob_engine::runtime::exit::{self, ExitCode, ExitError};
-use snob_engine::runtime::login::{self, Agent, ByBrowser, Check, Method, Opened, Stored};
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::relay::Relay;
-use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::sentences;
+use snob_engine::session::app::Viewer;
 
 use crate::cli::LoginArgs;
 use crate::progress::Progress;

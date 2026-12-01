@@ -9,7 +9,7 @@
 
 use anyhow::Result;
 use snob_engine::api::{Call, Document, Yes};
-use snob_engine::runtime::exit::ExitCode;
+use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::LikeArgs;
 use crate::ui;

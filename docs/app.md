@@ -124,9 +124,10 @@ its version is the release's ("Release and packaging"). GPUI comes through
   Instagram client and opens no database of its own: `backend/engine/`
   (`auth.rs`, `automations.rs`, `mcp.rs`, `profile.rs`, `reels.rs`,
   `scans.rs`, `storage.rs`) calls what a command calls (`snob_engine::{actions::{fetch,
-  history, lists, media, posts, profile, writes}, automation::{automations,
-  jobs}, browser, platform::{ffmpeg, files, log, system}, reels,
-  runtime::{account, app, cache, exit, login, logout, storage, viewer}}`);
+  history, lists, media, posts, profile, writes}, automation::automations,
+  jobs, browser, platform::{ffmpeg, files, log, system}, reels,
+  session::{account, app, cache}, foundations::exit, accounts::{login, logout,
+  viewer}, local::storage}`);
   **a scan is a job of the `snob` beside the app** (`jobs::scan`),
   its cost the dry run's (`actions::lists::estimate::estimate_for`) and what
   it stored the engine's pair, crossed and filtered there
@@ -178,7 +179,7 @@ its version is the release's ("Release and packaging"). GPUI comes through
 - **A theme or a language chosen holds whatever the system says**; the
   contrast is always the system's (`ui/look.rs`). **What is kept is measured
   from the files' sizes** and clearing it removes the cache alone
-  (`snob_engine::runtime::storage`), never a session, a list or a log.
+  (`snob_engine::local::storage`), never a session, a list or a log.
 - **A view never calls an operating system** (`system/`): it reads `Settings`
   and takes `Event`s from one trait, which GPUI and Windows answer
   (`native.rs`, `windows.rs`) and a test speaks for (`simulated.rs`). One

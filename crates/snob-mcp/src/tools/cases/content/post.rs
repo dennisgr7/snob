@@ -6,7 +6,7 @@
 use serde_json::{Map, Value};
 use snob_engine::actions::posts::{self, PostQuery};
 use snob_engine::api;
-use snob_engine::runtime::shortcode::{self, CommentPk, Shortcode};
+use snob_engine::foundations::shortcode::{self, CommentPk, Shortcode};
 
 use crate::answer::document::{Bound, Shape};
 use crate::tools::cases::{Found, Listed};

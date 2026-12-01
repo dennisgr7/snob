@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::{ListOutcome, ListQuery, Provenance};
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// Both lists of a crossing and what it came to.
 #[derive(Debug)]

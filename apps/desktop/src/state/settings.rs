@@ -6,7 +6,7 @@
 //! commands (`commands::matches`), with accents folded away.
 
 use snob_core::Pk;
-use snob_engine::runtime::storage::Kind;
+use snob_engine::local::storage::Kind;
 
 /// A section of the settings, with its heading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

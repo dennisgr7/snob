@@ -30,12 +30,12 @@ use snob_core::budget::{RateBudget, UnlimitedRateBudget};
 use snob_core::model::User;
 use snob_core::session::{Session, SessionOrigin};
 use snob_engine::fixtures;
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::budget;
-use snob_engine::runtime::ig::IgClient;
-use snob_engine::runtime::pace::Pacer;
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::foundations::ig::IgClient;
+use snob_engine::foundations::pace::Pacer;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::{App, Viewer};
+use snob_engine::session::budget;
 use url::Url;
 use wiremock::MockServer;
 

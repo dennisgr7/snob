@@ -5,8 +5,8 @@ use jiff::tz::TimeZone;
 use snob_core::model::{ListKind, printable};
 use snob_core::{Epoch, EpochMs, Pk};
 
-use crate::runtime::exit::{ExitCode, ExitError};
-use crate::runtime::facts::{ConsentInAdvance, Held, Provenance};
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::facts::{ConsentInAdvance, Held, Provenance};
 
 /// What a session stored here that this computer no longer sends as is
 /// (`owner::signed_out`): its account was signed out of here, by a `logout`
@@ -693,7 +693,7 @@ mod tests {
             "{text}"
         );
         assert_eq!(
-            crate::runtime::exit::from_chain(&error),
+            crate::foundations::exit::from_chain(&error),
             Some(ExitCode::RateLimited)
         );
 

@@ -5,8 +5,8 @@
 //! active one.
 
 use serde_json::{Map, Value};
+use snob_engine::accounts::logout::Leaving;
 use snob_engine::api;
-use snob_engine::runtime::logout::Leaving;
 
 use crate::answer::document::{self, Shape};
 use crate::tools::cases::{Found, Listed};

@@ -14,7 +14,7 @@ use wiremock::MockServer;
 
 use snob_engine::actions::lists::people::{self, FollowedBy};
 use snob_engine::fixtures::{self, OwnWriteVerb, SnapshotSeed};
-use snob_engine::runtime::app::App;
+use snob_engine::session::app::App;
 
 mod common;
 use common::{ME, user};

@@ -713,9 +713,9 @@ fn the_time_a_walk_takes_is_said_as_the_pace_gives_it() {
         list.description
             .contains("rest of 5 to 15 minutes every 40 pages")
     );
-    assert_eq!(snob_engine::runtime::pace::PAGES_PER_SITTING, 40);
+    assert_eq!(snob_engine::foundations::pace::PAGES_PER_SITTING, 40);
     assert_eq!(
-        snob_engine::runtime::pace::SITTING_PAUSE_MS,
+        snob_engine::foundations::pace::SITTING_PAUSE_MS,
         (5 * 60_000, 15 * 60_000)
     );
 }

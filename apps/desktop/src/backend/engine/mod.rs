@@ -39,14 +39,14 @@ use snob_core::doc::error::{ErrorDoc, Reason};
 use snob_core::{Epoch, Pk};
 use snob_engine::api::CancelToken;
 use snob_engine::api::{Failure, WhenHeld, Who};
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::host;
+use snob_engine::local::layout::Settled;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::log;
-use snob_engine::runtime::account;
-use snob_engine::runtime::app::{App, OpenConfig};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::host;
-use snob_engine::runtime::layout::Settled;
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::session::account;
+use snob_engine::session::app::{App, OpenConfig};
 use snob_engine::{EngineConfig, Helper, Layout, Transport};
 
 use super::{Account, Unread};
@@ -224,7 +224,7 @@ pub fn open(
     };
     let opened = match runtime.block_on(snob_engine::Engine::open(config(Layout::Settle))) {
         Ok(opened) => Ok(opened),
-        Err(e) if snob_engine::runtime::layout::pending(&paths) => {
+        Err(e) if snob_engine::local::layout::pending(&paths) => {
             log::failed(&e.context("the old layout was not moved"));
             runtime.block_on(snob_engine::Engine::open(config(Layout::LeaveAsIs)))
         }
@@ -306,7 +306,7 @@ fn signed_in(paths: &AppPaths) -> Vec<Account> {
 /// Until when the account `pk` may send nothing, from its budget: read, and
 /// nothing written.
 fn paused(paths: &AppPaths, pk: Pk) -> Option<Epoch> {
-    snob_engine::runtime::budget::paused_until(paths, pk)
+    snob_engine::session::budget::paused_until(paths, pk)
 }
 
 /// The account the views act as: the one in use, **only while it is signed
@@ -423,8 +423,8 @@ mod tests {
     use std::time::Duration;
 
     use snob_core::EpochMs;
-    use snob_engine::runtime::exit::ExitError;
-    use snob_engine::runtime::ig::IgError;
+    use snob_engine::foundations::exit::ExitError;
+    use snob_engine::foundations::ig::IgError;
 
     use super::*;
 
@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn a_push_back_just_answered_is_a_pause_until_the_budget_lifts_it() {
         let (_root, paths) = paths();
-        snob_engine::runtime::budget::start_cooldown_for_test(
+        snob_engine::session::budget::start_cooldown_for_test(
             &paths.account(ME),
             "rate_limit",
             Duration::from_secs(3600),

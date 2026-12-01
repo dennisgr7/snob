@@ -16,13 +16,13 @@ use std::io::IsTerminal;
 
 use anyhow::Result;
 use snob_core::secret::Secret;
-use snob_engine::runtime::secrets::{Kind, SecretStore, Stored};
+use snob_engine::local::secrets::{Kind, SecretStore, Stored};
 
 use crate::args::{McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs};
 use crate::exit::{ExitCode, ExitError};
 use crate::ui;
 
-pub use snob_engine::runtime::mcp_server::key::{
+pub use snob_engine::agents::mcp_server::key::{
     ENV, InStore, Key, Malformed, PREFIX, Source, from_env, from_store, load, no_keyring,
 };
 

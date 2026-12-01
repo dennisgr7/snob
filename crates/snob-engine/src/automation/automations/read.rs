@@ -23,7 +23,7 @@ use snob_core::model::{ListKind, User};
 use snob_core::{Epoch, Pk, sets};
 
 use crate::actions::lists::{self, ListOutcome, ListQuery, Provenance};
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// What one action found.
 #[derive(Debug, Clone)]
@@ -215,7 +215,7 @@ async fn crossed(
 /// from it would be reported as what it is not.
 fn incomplete_error(kind: ListKind, outcome: &ListOutcome) -> anyhow::Error {
     let why = match outcome.limited {
-        Some(_) => crate::runtime::sentences::LIMITED_BY_INSTAGRAM,
+        Some(_) => crate::foundations::sentences::LIMITED_BY_INSTAGRAM,
         None => outcome.reason.as_str(),
     };
     outcome
@@ -230,7 +230,7 @@ fn incomplete_error(kind: ListKind, outcome: &ListOutcome) -> anyhow::Error {
 /// lists them: its profile, then the mutual list a page at a time.
 async fn known_followers(app: &mut App, name: &str) -> Result<Vec<User>> {
     if let Some(held) = app.held()? {
-        return Err(crate::runtime::sentences::refuse_held(
+        return Err(crate::foundations::sentences::refuse_held(
             &held,
             "nothing can be sent",
         ));
@@ -251,7 +251,7 @@ async fn save_picture(
     save_to: Option<&PathBuf>,
 ) -> Result<SavedPicture> {
     if let Some(held) = app.held()? {
-        return Err(crate::runtime::sentences::refuse_held(
+        return Err(crate::foundations::sentences::refuse_held(
             &held,
             "nothing can be sent",
         ));

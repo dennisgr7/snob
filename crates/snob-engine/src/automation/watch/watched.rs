@@ -141,10 +141,10 @@ fn posts_of(account: &AccountConfig) -> Option<PostsWatch> {
 pub fn watching_label(watched: &[Watched]) -> String {
     let names: Vec<String> = watched
         .iter()
-        .map(|w| crate::runtime::sentences::target_label(w.name()))
+        .map(|w| crate::foundations::sentences::target_label(w.name()))
         .collect();
 
-    crate::runtime::sentences::and_list(&names).unwrap_or_else(|| "nothing".to_string())
+    crate::foundations::sentences::and_list(&names).unwrap_or_else(|| "nothing".to_string())
 }
 
 #[cfg(test)]

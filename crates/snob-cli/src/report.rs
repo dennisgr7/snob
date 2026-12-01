@@ -2,11 +2,11 @@
 //! sentences the engine returns are its own (`sentences`), named here too.
 
 use snob_core::model::{ListKind, StopReason, User, printable};
-use snob_engine::runtime::app::Viewer;
-use snob_engine::runtime::exit::{ExitCode, ExitError, Failure};
-use snob_engine::runtime::ig::IgError;
-use snob_engine::runtime::pager::{Limited, Warning};
-use snob_engine::runtime::sentences::{advice_for, and_list, cooldown_ends_at, stored_on};
+use snob_engine::foundations::exit::{ExitCode, ExitError, Failure};
+use snob_engine::foundations::ig::IgError;
+use snob_engine::foundations::pager::{Limited, Warning};
+use snob_engine::foundations::sentences::{advice_for, and_list, cooldown_ends_at, stored_on};
+use snob_engine::session::app::Viewer;
 
 use crate::front::acting_as;
 use crate::ui::theme::Role;
@@ -67,7 +67,7 @@ fn hint_label() -> console::StyledObject<&'static str> {
 /// The block `print_error` writes, built rather than printed, so a test can
 /// assert on every branch of it, the filter included, from inside the process.
 fn rendered(error: &anyhow::Error) -> String {
-    let code = snob_engine::runtime::exit::from_chain(error);
+    let code = snob_engine::foundations::exit::from_chain(error);
     if code == Some(ExitCode::Interrupted) {
         // No label, so nothing to indent under — but the filter is not the
         // label's business.
@@ -320,7 +320,7 @@ pub const LIMITED_ADVICE: &str = "Instagram said it shows only part of this list
 /// said it ([`snob_engine::actions::lists::ListOutcome::limited`]).
 pub fn why_short(outcome: &snob_engine::actions::lists::ListOutcome) -> Option<&'static str> {
     match outcome.limited {
-        Some(_) => Some(snob_engine::runtime::sentences::LIMITED_BY_INSTAGRAM),
+        Some(_) => Some(snob_engine::foundations::sentences::LIMITED_BY_INSTAGRAM),
         None => why_incomplete(outcome.reason),
     }
 }
@@ -461,11 +461,11 @@ mod tests {
     use snob_core::Pk;
     use snob_core::{Epoch, EpochMs};
     use snob_engine::actions::lists::{ListOutcome, Provenance};
-    use snob_engine::runtime::app::Held;
-    use snob_engine::runtime::sentences::{
+    use snob_engine::foundations::sentences::{
         Blocked, refuse_cooldown_mid_walk, refuse_different_moments, refuse_in_cooldown,
         refuse_nothing_stored, what_instagram_said,
     };
+    use snob_engine::session::app::Held;
 
     /// What `watch once <name> --webhook` says before its question names the
     /// account and where its changes go, the secret path of a Slack webhook
@@ -530,7 +530,7 @@ mod tests {
     #[test]
     fn a_refusal_by_the_write_cap_says_when_it_frees_in_its_json() {
         let free_at = EpochMs::new(1_700_000_000_500);
-        let refused = snob_engine::runtime::mcp_acts::write_cap_reached(10, free_at);
+        let refused = snob_engine::agents::mcp_acts::write_cap_reached(10, free_at);
         let json = error_json_for(&refused, None);
         assert_eq!(
             json["error"]["retry_at"],
@@ -784,7 +784,7 @@ mod tests {
         assert!(hint_of(&error).unwrap().contains("starts over"));
 
         assert_eq!(
-            snob_engine::runtime::exit::from_chain(&error),
+            snob_engine::foundations::exit::from_chain(&error),
             Some(ExitCode::RateLimited)
         );
     }
@@ -801,7 +801,7 @@ mod tests {
             // the reason — which is `ListOutcome::exit_code`'s fallback.
             let error = refuse_incomplete(ListKind::Following, &stopped(reason, None), "whatever");
             assert_eq!(
-                snob_engine::runtime::exit::from_chain(&error),
+                snob_engine::foundations::exit::from_chain(&error),
                 Some(expected),
                 "{reason:?}"
             );
@@ -819,7 +819,7 @@ mod tests {
             "whatever",
         );
         assert_eq!(
-            snob_engine::runtime::exit::from_chain(&error),
+            snob_engine::foundations::exit::from_chain(&error),
             Some(ExitCode::Challenge)
         );
     }
@@ -875,7 +875,7 @@ mod tests {
         );
         assert!(hint_of(&throttled).unwrap().contains("cooldown lifts"));
         assert_eq!(
-            snob_engine::runtime::exit::from_chain(&throttled),
+            snob_engine::foundations::exit::from_chain(&throttled),
             Some(ExitCode::RateLimited)
         );
 
@@ -889,7 +889,7 @@ mod tests {
         assert!(hint.contains("--offline"), "{hint}");
         assert!(!hint.contains("cooldown"), "{hint}");
         assert_eq!(
-            snob_engine::runtime::exit::from_chain(&asked_for),
+            snob_engine::foundations::exit::from_chain(&asked_for),
             Some(ExitCode::Error)
         );
         // A reason of its own, so an agent, whose server passed the flag, is
@@ -919,7 +919,7 @@ mod tests {
         assert!(!hint.contains("--offline"), "{hint}");
         assert!(!hint.contains("cooldown"), "{hint}");
         assert_eq!(
-            snob_engine::runtime::exit::from_chain(&nobody_could_check),
+            snob_engine::foundations::exit::from_chain(&nobody_could_check),
             Some(ExitCode::Error)
         );
 
@@ -945,7 +945,7 @@ mod tests {
             assert!(text.contains(expected), "{text}");
             assert!(text.contains("in cooldown until"), "{text}");
             assert_eq!(
-                snob_engine::runtime::exit::from_chain(&error),
+                snob_engine::foundations::exit::from_chain(&error),
                 Some(ExitCode::RateLimited)
             );
         }

@@ -16,9 +16,9 @@ use super::watched::watched_from;
 use super::webhook::{Given, shown};
 use super::wire::{PREFLIGHT_SUMMARY, outgoing, preflight_body};
 use super::{RunTiming, Watched, group_by_viewer};
-use crate::runtime::app::{App, OpenConfig, Viewer};
-use crate::runtime::exit::{ExitCode, from_chain};
-use crate::runtime::host::Front;
+use crate::foundations::exit::{ExitCode, from_chain};
+use crate::foundations::host::Front;
+use crate::session::app::{App, OpenConfig, Viewer};
 
 /// Options for [`preflight`].
 #[derive(Debug, Clone, Default)]
@@ -154,9 +154,9 @@ fn say_who_else_reads(paths: &AppPaths, others: &[Watched]) {
     let registry = Registry::load(paths).unwrap_or_default();
     for (viewer, entries) in group_by_viewer(others) {
         let Some(pk) = viewer else { continue };
-        let name = crate::runtime::account::username(&registry, pk);
+        let name = crate::session::account::username(&registry, pk);
         let named = name.map_or_else(|| pk.to_string(), printable);
-        crate::runtime::host::info(&format!(
+        crate::foundations::host::info(&format!(
             "{} entr{} read as {}; run with --account {named} to check {}.",
             entries.len(),
             if entries.len() == 1 {
@@ -164,7 +164,7 @@ fn say_who_else_reads(paths: &AppPaths, others: &[Watched]) {
             } else {
                 "ies are"
             },
-            crate::runtime::sentences::label(pk, name),
+            crate::foundations::sentences::label(pk, name),
             if entries.len() == 1 { "it" } else { "them" },
         ));
     }

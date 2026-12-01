@@ -301,8 +301,8 @@ fn a_desktop_scan_is_handed_back_to_an_mcp_scan_of_the_same_account() {
     ] {
         let refused = jobs::vet(&desktop, &mcp(other.clone()), 2).unwrap_err();
         let reason = refused
-            .downcast_ref::<snob_engine::runtime::exit::ExitError>()
-            .and_then(snob_engine::runtime::exit::ExitError::reason);
+            .downcast_ref::<snob_engine::foundations::exit::ExitError>()
+            .and_then(snob_engine::foundations::exit::ExitError::reason);
         assert_eq!(reason, Some("too_many_jobs"), "{other}");
     }
 }

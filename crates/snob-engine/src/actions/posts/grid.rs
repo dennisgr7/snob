@@ -14,7 +14,7 @@ use snob_ig::shortcode::MediaPk;
 
 use super::{MOST_PAGES, Post};
 use crate::actions::lists::{rest_before_a_page, rest_before_a_page_telling};
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// A profile's grid as far as it was read.
 #[derive(Debug, Clone)]

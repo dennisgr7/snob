@@ -9,8 +9,8 @@ use anyhow::Result;
 use snob_core::model::{ListKind, User};
 use snob_engine::actions::history::{Compared, Missing, Pick};
 use snob_engine::api::{self, Document as _};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::sentences;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::sentences;
 
 use crate::cli::{ChangesArgs, Format};
 use crate::output::grid::{Grid, Value};

@@ -4,10 +4,10 @@ use anyhow::Result;
 use snob_core::model::printable;
 use snob_engine::automation::watch::check::{CheckReport, Verdict, What};
 use snob_engine::automation::watch::preflight::{self, PreflightOptions};
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::sentences;
-use snob_engine::runtime::watch_config::WatchConfig;
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::local::watch_config::WatchConfig;
 
 use crate::cli::WatchCheckArgs;
 

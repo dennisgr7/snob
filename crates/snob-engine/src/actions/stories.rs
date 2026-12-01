@@ -13,7 +13,7 @@ use snob_core::doc::media as doc;
 
 use crate::actions::lists::target;
 use crate::actions::media::{Holder, Stories, Story, story_from};
-use crate::runtime::app::App;
+use crate::session::app::App;
 
 /// The stories of the account `typed` names: its profile, then its reel.
 pub async fn named(app: &App, typed: &str, known: Option<Pk>) -> Result<Stories> {

@@ -19,7 +19,7 @@ use snob_ig::pace::{ACCOUNTS_PER_PAGE, DWELL_MS, PAGES_PER_SITTING, SITTING_PAUS
 use snob_ig::pager::HARD_PAGE_CAP;
 
 use crate::actions::lists::{ListQuery, target, walk};
-use crate::runtime::app::Viewer;
+use crate::session::app::Viewer;
 
 /// One list as stored, the inputs of its estimate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -632,7 +632,7 @@ pub fn estimate_for(
     browser: bool,
 ) -> Result<(Viewer, Estimate)> {
     let Some(session) = secrets.load()? else {
-        return Err(crate::runtime::sentences::no_session());
+        return Err(crate::foundations::sentences::no_session());
     };
     if session.ds_user_id != paths.pk() {
         anyhow::bail!(
@@ -649,7 +649,7 @@ pub fn estimate_for(
     // An account that has never sent anything has no database, and its
     // budget is at rest: read over an empty one rather than making its file.
     let now = snob_core::clock::now_ms();
-    let (store, budget) = crate::runtime::app::standing(paths, now)?;
+    let (store, budget) = crate::session::app::standing(paths, now)?;
     let standing = Standing {
         viewer: &viewer,
         store: &store,
@@ -725,10 +725,10 @@ impl snob_core::doc::Document for Priced {
     const NAME: &'static str = "estimate";
     /// In a cooldown the dry run still answers, and says a run now would
     /// be refused.
-    fn outcome(&self) -> crate::runtime::exit::ExitCode {
+    fn outcome(&self) -> crate::foundations::exit::ExitCode {
         match self.estimate.held {
-            Some(_) => crate::runtime::exit::ExitCode::RateLimited,
-            None => crate::runtime::exit::ExitCode::Ok,
+            Some(_) => crate::foundations::exit::ExitCode::RateLimited,
+            None => crate::foundations::exit::ExitCode::Ok,
         }
     }
     fn to_json(&self) -> serde_json::Value {
@@ -813,7 +813,7 @@ mod tests {
         assert_eq!(document(&priced.estimate, &priced.viewer), doc::populated());
         assert_eq!(
             priced.outcome(),
-            crate::runtime::exit::ExitCode::RateLimited
+            crate::foundations::exit::ExitCode::RateLimited
         );
         assert_eq!(samples().len(), 1);
         insta::assert_snapshot!(serde_json::to_string_pretty(&priced.to_json()).unwrap());
@@ -1096,8 +1096,8 @@ mod tests {
         let store = secrets.session_of(&account);
         let refused = estimate_for(&store, &account, &query, &kinds, true).unwrap_err();
         assert_eq!(
-            crate::runtime::exit::from_chain(&refused),
-            Some(crate::runtime::exit::ExitCode::NoSession)
+            crate::foundations::exit::from_chain(&refused),
+            Some(crate::foundations::exit::ExitCode::NoSession)
         );
 
         let session =

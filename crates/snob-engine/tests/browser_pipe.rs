@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use snob_engine::api::CancelToken;
 use snob_engine::browser::{self, cdp};
-use snob_engine::runtime::paths::AppPaths;
+use snob_engine::local::paths::AppPaths;
 
 #[cfg(windows)]
 #[path = "browser_pipe/desktop.rs"]
@@ -172,7 +172,7 @@ fn a_login_page_of_our_own() -> &'static str {
                 );
             }
         });
-        snob_engine::runtime::ig::point_every_client_at(base.parse().expect("an address"))
+        snob_engine::foundations::ig::point_every_client_at(base.parse().expect("an address"))
             .expect("pointed once");
         base
     })

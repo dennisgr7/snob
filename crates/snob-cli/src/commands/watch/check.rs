@@ -2,9 +2,9 @@
 //! here to read the answer.
 
 use anyhow::Result;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::SecretStore;
 
 use crate::cli::WatchCheckArgs;
 

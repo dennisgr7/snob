@@ -6,7 +6,7 @@ use snob_core::model::printable;
 use snob_ig::model::{PictureVersion, ReelItem, dash, largest};
 
 use super::save::{Best, Named};
-use crate::runtime::sentences;
+use crate::foundations::sentences;
 
 /// Ceiling on one downloaded story.
 ///

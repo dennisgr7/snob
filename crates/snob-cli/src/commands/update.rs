@@ -1,15 +1,15 @@
 //! `snob update`: the latest release, now, the way snob was installed.
 
 use anyhow::Result;
+use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AppPaths;
 use snob_engine::platform::update::how::{self, Applies, Method};
 use snob_engine::platform::update::state::{self, Auto, Files};
 use snob_engine::platform::update::version::Version;
 use snob_engine::platform::update::{
     self, apply, check, note_applied, note_failure, origin, put_in_place, stage, this_exe,
 };
-use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::sentences;
 
 use crate::cli::{AutoUpdate, UpdateArgs};
 

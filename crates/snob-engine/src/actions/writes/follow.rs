@@ -19,9 +19,9 @@ use snob_ig::graphql::DocIds;
 use snob_ig::model::{FriendshipStatus, WebProfileInfo};
 
 use crate::actions::writes::facts;
-use crate::runtime::app::{App, Viewer};
-use crate::runtime::exit::{ExitCode, ExitError};
-use crate::runtime::mcp_acts::{self, AheadOptions, WaitKind};
+use crate::agents::mcp_acts::{self, AheadOptions, WaitKind};
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::session::app::{App, Viewer};
 use crate::store::db::Store;
 use crate::store::paths::AccountPaths;
 use crate::store::secrets::SessionStore;
@@ -59,7 +59,10 @@ pub(crate) fn write_gate(
         return Err(err());
     }
     if let Some(held) = app.held()? {
-        return Err(crate::runtime::sentences::refuse_held(&held, NOTHING_SENT));
+        return Err(crate::foundations::sentences::refuse_held(
+            &held,
+            NOTHING_SENT,
+        ));
     }
     Ok(())
 }
@@ -211,12 +214,15 @@ impl Gate<'_> {
             Asker::Person => {
                 let session = mcp_acts::session_ahead(self.secrets, self.paths)?;
                 can_write(&session)?;
-                let (store, budget) = crate::runtime::app::standing(self.paths, now)?;
+                let (store, budget) = crate::session::app::standing(self.paths, now)?;
                 // As an account opened to send skips it (`Account::begin`).
                 if !crate::store::db::rate_budget::ignoring_cooldowns()
-                    && let Some(held) = crate::runtime::app::held_in(&budget, self.paths, now)
+                    && let Some(held) = crate::session::app::held_in(&budget, self.paths, now)
                 {
-                    return Err(crate::runtime::sentences::refuse_held(&held, NOTHING_SENT));
+                    return Err(crate::foundations::sentences::refuse_held(
+                        &held,
+                        NOTHING_SENT,
+                    ));
                 }
                 Ok(Cleared { store })
             }
@@ -327,7 +333,7 @@ pub(crate) fn answered_as_stored(
             "nothing was asked or sent: the following list read at {} (as_stored) already has \
              this account. If that has changed since, a walk of the following list reads it \
              again.",
-            crate::runtime::sentences::stored_on(taken_at)
+            crate::foundations::sentences::stored_on(taken_at)
         )),
     }))
 }

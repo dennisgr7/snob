@@ -1,13 +1,13 @@
 //! What snob keeps on this computer, measured, and the two kinds of it a
 //! person may remove from the app: the cache, which the views fetch again,
-//! and an account's history (`runtime::storage`). **Measuring opens no
+//! and an account's history (`local::storage`). **Measuring opens no
 //! database**, and none of it sends anything. Offered by the app alone.
 
 use serde::Serialize;
 use snob_core::Pk;
 
 use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
-use crate::runtime::storage::{self, Outcome};
+use crate::local::storage::{self, Outcome};
 
 pub struct Storage;
 

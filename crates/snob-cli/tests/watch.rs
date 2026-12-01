@@ -14,7 +14,7 @@ use wiremock::MockServer;
 
 use snob_engine::automation::watch;
 use snob_engine::fixtures::{self, SnapshotSeed};
-use snob_engine::runtime::app::App;
+use snob_engine::session::app::App;
 
 mod common;
 use common::{ME, app_in_memory, user};

@@ -28,10 +28,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use snob_engine::api::CancelToken;
 use snob_engine::browser::{self, cdp};
 use snob_engine::fixtures;
-use snob_engine::runtime::budget;
-use snob_engine::runtime::fs_security::{remove_tree_patiently, rename_patiently};
-use snob_engine::runtime::ig::allowlist::Operation;
-use snob_engine::runtime::paths::AppPaths;
+use snob_engine::foundations::ig::allowlist::Operation;
+use snob_engine::local::fs_security::{remove_tree_patiently, rename_patiently};
+use snob_engine::local::paths::AppPaths;
+use snob_engine::session::budget;
 use wiremock::matchers::{method, path as url_path, path_regex};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -1068,7 +1068,7 @@ async fn a_server_stores_what_the_browser_rotated_while_it_runs() {
     logged_in(tmp.path(), &instagram, SESSIONID, "");
     let paths = AppPaths::rooted_at(tmp.path());
     let stored = || {
-        snob_engine::runtime::secrets::SecretStore::new(paths.clone(), true)
+        snob_engine::local::secrets::SecretStore::new(paths.clone(), true)
             .with_service("snob-ig-test-headless-rotated-while-it-runs")
             .session_of(&paths.account(snob_core::Pk::new(42)))
             .load()

@@ -5,7 +5,7 @@
 use serde::Serialize;
 
 use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
-use crate::runtime::account;
+use crate::session::account;
 use snob_core::doc::accounts::Accounts as Listed;
 
 pub struct Accounts;
@@ -62,7 +62,7 @@ mod tests {
     use super::*;
     use crate::api::{Call, Engine};
     use crate::engine::{EngineConfig, Transport};
-    use crate::runtime::exit::ExitCode;
+    use crate::foundations::exit::ExitCode;
     use crate::store::paths::AppPaths;
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;

@@ -54,7 +54,7 @@ impl UseCase for DryRun {
         Box::pin(async move {
             let account = cx
                 .account_paths()
-                .ok_or_else(crate::runtime::sentences::no_session)?;
+                .ok_or_else(crate::foundations::sentences::no_session)?;
             let engine = cx.engine();
             let (viewer, estimate) = estimate::estimate_for(
                 &engine.secrets().session_of(&account),
@@ -62,7 +62,7 @@ impl UseCase for DryRun {
                 &request.walk.query(),
                 request.walks.kinds(),
                 // As the walk it prices decides it: a client built now.
-                crate::runtime::ig::a_client_would_use_a_page(),
+                crate::foundations::ig::a_client_would_use_a_page(),
             )?;
             Ok(Priced { viewer, estimate })
         })

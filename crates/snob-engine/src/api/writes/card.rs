@@ -61,7 +61,7 @@ impl UseCase for Card {
         };
         let viewer = before
             .viewer()
-            .ok_or_else(crate::runtime::sentences::no_session)?;
+            .ok_or_else(crate::foundations::sentences::no_session)?;
         let writes_a_day = (before.by() == By::Agent).then(|| before.engine().writes_a_day());
         let paths = before.engine().paths().account(viewer.pk);
         let card = facts::card(

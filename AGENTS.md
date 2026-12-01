@@ -79,7 +79,7 @@ workspace of its own with its own `Cargo.lock`, links `snob-engine` and `snob-co
 |---|---|---|
 | `crates/snob-core` | The domain, with no I/O: `Pk`, the models, the documents every front answers (`doc/`), set arithmetic, filters, the monitor's diff and schedule, `Secret` | engine |
 | `crates/snob-ig` | The Instagram web client: the allowlist, the pager, the pace, the classifier of answers, the one place `reqwest` is configured. Hidden from the fronts | instagram |
-| `crates/snob-engine` | **The engine.** `engine.rs` (the door: `Engine::open`), `api/` (every action as a `UseCase`), `actions/`, `runtime/`, `automation/`, `browser/`, `reels/`, `platform/`, and the private `store/` | engine |
+| `crates/snob-engine` | **The engine.** `engine.rs` (the door: `Engine::open`), `api/` (every action as a `UseCase`), `foundations/`, `session/`, `accounts/`, `local/`, `agents/`, `actions/`, `automation/`, `jobs/`, `browser/`, `reels/`, `platform/`, and the private `store/` | engine |
 | `crates/snob-mcp` | `snob mcp`: the server over stdio and HTTP, its tools, the yes, its limits | mcp |
 | `crates/snob-cli` | The `snob` binary: commands, output, terminal views, and the hidden workers the engine starts | cli |
 | `apps/desktop` | The app: views, state, and a backend on the engine | app |

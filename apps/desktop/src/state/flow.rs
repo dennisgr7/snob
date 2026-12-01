@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use snob_engine::runtime::login::Failure;
+use snob_engine::accounts::login::Failure;
 
 use snob_core::sets::ScanSet;
 

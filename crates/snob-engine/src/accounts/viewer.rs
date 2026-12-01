@@ -13,8 +13,8 @@ use snob_core::model::printable;
 use snob_ig::page_values::Face;
 
 use crate::actions::media::{MAX_SMALL_PICTURE, picture_type};
-use crate::runtime::app::App;
-use crate::runtime::cache::Drawing;
+use crate::session::app::App;
+use crate::session::cache::Drawing;
 
 /// Right after a login: the account's own profile, read once
 /// (`App::profile_named`, the request every command makes to turn a name

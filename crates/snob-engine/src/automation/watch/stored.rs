@@ -226,7 +226,7 @@ fn resolve(app: &App, typed: Option<&str>) -> Result<(Pk, Option<String>)> {
 
     let name = target::clean(typed);
     let Some(pk) = accounts::find_pk_by_username(app.db().conn(), name)? else {
-        return Err(crate::runtime::sentences::refuse_never_walked(name));
+        return Err(crate::foundations::sentences::refuse_never_walked(name));
     };
 
     Ok((pk, users::name(app.db().conn(), pk)?))

@@ -10,11 +10,11 @@ use snob_core::model::{ListKind, User};
 use snob_engine::actions::lists::scan::{self as scanning, Scan};
 use snob_engine::actions::lists::{self as engine, ListOutcome, people};
 use snob_engine::api::{self, Call};
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::sentences;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::{App, Viewer};
 
 use crate::cli::{Format, ScanArgs};
 use crate::commands::common::{self, Destination};

@@ -37,7 +37,7 @@ pub use content::{
 pub use jobs::job_held_as;
 /// How a client is named, from its one home: a job records its client the
 /// same way, and jobs build without this crate.
-pub(crate) use snob_engine::runtime::app::client_label;
+pub(crate) use snob_engine::session::app::client_label;
 
 /// How long a call that starts a walk waits for it to end, when the call
 /// does not say: long enough that a list whose counter has not moved, or a
@@ -48,7 +48,7 @@ pub const WAIT_SECONDS: u64 = 20;
 /// The longest a call may wait for a job: with the supervisor's start
 /// (`jobs::start::SUPERVISOR_WITHIN`) on top, a call still answers inside the
 /// minute some clients cut a call at, and the walk goes on as a job past it.
-pub const MOST_WAIT_SECONDS: u64 = snob_engine::runtime::mcp_server::MOST_WAIT_SECONDS;
+pub const MOST_WAIT_SECONDS: u64 = snob_engine::agents::mcp_server::MOST_WAIT_SECONDS;
 
 /// How long `snob_job_cancel` waits for the walk to have stopped before it
 /// answers.

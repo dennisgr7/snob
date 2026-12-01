@@ -9,12 +9,12 @@ use std::path::Path;
 use anyhow::Result;
 use snob_engine::actions::posts::{self, CommentLine, Comments, Page, PostQuery, Thread};
 use snob_engine::api::{self, Document as _};
+use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::sentences;
+use snob_engine::foundations::shortcode::Shortcode;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
-use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::sentences;
-use snob_engine::runtime::shortcode::Shortcode;
 
 use crate::cli::{Format, PostArgs, StoryFormat};
 use crate::commands::common;
@@ -213,7 +213,7 @@ pub fn comment_line(comment: &CommentLine) -> String {
 #[cfg(test)]
 mod tests {
     use snob_core::Epoch;
-    use snob_engine::runtime::shortcode::CommentPk;
+    use snob_engine::foundations::shortcode::CommentPk;
 
     use super::*;
 

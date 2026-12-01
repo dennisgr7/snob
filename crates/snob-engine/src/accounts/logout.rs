@@ -20,10 +20,10 @@ use snob_core::doc::sign_out::SignedOut;
 use snob_core::model::printable;
 
 use crate::browser::owner;
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::facts::Viewer;
 use crate::jobs::Stopping;
-use crate::runtime::account::Unresolved;
-use crate::runtime::exit::{ExitCode, ExitError};
-use crate::runtime::facts::Viewer;
+use crate::session::account::Unresolved;
 
 /// Which accounts a sign-out is for, as a front asks for them.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -110,7 +110,7 @@ impl Who {
     /// nobody's, never every account found on disk.
     pub fn named(paths: &AppPaths, name: &str) -> anyhow::Result<Self> {
         let registry = Registry::load(paths)?;
-        match crate::runtime::account::named(name, &registry) {
+        match crate::session::account::named(name, &registry) {
             Ok(viewer) => Ok(Self::one(paths, viewer.pk)),
             Err(Unresolved::Unknown(_) | Unresolved::NoAccount) => Err(nobody_named(name)),
             Err(other) => Err(other.into_error()),
@@ -180,7 +180,7 @@ impl Stopped {
 pub async fn stop_jobs(accounts: Vec<AccountPaths>) -> anyhow::Result<Stopped> {
     let (held, settled) = crate::jobs::stop_every_job(accounts).await?;
     if !settled {
-        crate::runtime::host::warn("a job did not stop in time; what it holds may not all go");
+        crate::foundations::host::warn("a job did not stop in time; what it holds may not all go");
     }
     Ok(Stopped {
         jobs: held.iter().map(|jobs| jobs.ids.len()).sum(),
@@ -361,11 +361,11 @@ pub async fn leave(
 
     for profile in too_close {
         if omit_paths {
-            crate::runtime::host::warn(
+            crate::foundations::host::warn(
                 "a browser profile is too close to the root to remove; delete it by hand",
             );
         } else {
-            crate::runtime::host::warn(&format!(
+            crate::foundations::host::warn(&format!(
                 "{} is too close to the root to remove; delete it by hand",
                 profile.display()
             ));
@@ -376,11 +376,11 @@ pub async fn leave(
         && let Some((profile, io)) = &profile_failure
     {
         if omit_paths {
-            crate::runtime::host::warn(&format!(
+            crate::foundations::host::warn(&format!(
                 "a browser profile could not be removed either: {io}"
             ));
         } else {
-            crate::runtime::host::warn(&format!(
+            crate::foundations::host::warn(&format!(
                 "{} could not be removed either: {io}",
                 profile.display()
             ));

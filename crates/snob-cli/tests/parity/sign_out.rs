@@ -47,7 +47,7 @@ fn said_alike(by_hand: &Path, out: &std::process::Output, by_agent: &Path, answe
     );
     assert_eq!(told["jobs_stopped"], 0, "{answer}");
     for root in [by_hand, by_agent] {
-        let account = snob_engine::runtime::paths::AppPaths::rooted_at(root).account(PK);
+        let account = snob_engine::local::paths::AppPaths::rooted_at(root).account(PK);
         assert!(!account.session_file().exists(), "{}", root.display());
     }
 }
@@ -110,7 +110,7 @@ async fn a_purge_ends_alike_on_both_fronts() {
         assert_eq!(told["removed"], json!(!again), "{answer}");
         assert!(told.get("removes").is_none(), "no path: {answer}");
         for root in [by_hand.path(), by_agent.path()] {
-            let account = snob_engine::runtime::paths::AppPaths::rooted_at(root).account(PK);
+            let account = snob_engine::local::paths::AppPaths::rooted_at(root).account(PK);
             assert!(!account.session_file().exists(), "{}", root.display());
         }
     }

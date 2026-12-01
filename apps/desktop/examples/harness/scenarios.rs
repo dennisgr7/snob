@@ -494,7 +494,7 @@ async fn monthly_schedule_saved(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     })
     .await?;
     // Kept at once, as every change is.
-    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(&stage.root);
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(&stage.root);
     let since = std::time::Instant::now();
     loop {
         let kept = snob_engine::automation::automations::find(&paths, "00000a01")
@@ -1883,8 +1883,8 @@ pub fn seed_automations(root: &Path) -> anyhow::Result<()> {
     use snob_core::Epoch;
     use snob_core::automation::{Account, Automation, Read, Step, Webhook};
     use snob_core::watch::schedule::Spec;
-    use snob_engine::runtime::paths::AppPaths;
-    use snob_engine::runtime::secrets::SecretStore;
+    use snob_engine::local::paths::AppPaths;
+    use snob_engine::local::secrets::SecretStore;
 
     let paths = AppPaths::rooted_at(root);
     let every = |text: &str| Spec {
@@ -2002,7 +2002,7 @@ pub fn stood_as_the_browser_reads(
 ) -> anyhow::Result<()> {
     use snob_core::Pk;
 
-    let account = snob_engine::runtime::paths::AppPaths::rooted_at(root).account(Pk::new(viewer));
+    let account = snob_engine::local::paths::AppPaths::rooted_at(root).account(Pk::new(viewer));
     let seen = world.account(viewer);
     snob_engine::actions::history::rewrite_latest_snapshot_for_test(
         &account,
@@ -2484,7 +2484,7 @@ async fn reels_privacy_and_scratch(stage: &mut Stage<'_>) -> anyhow::Result<()> 
 }
 
 async fn reels_like_comments_and_share(stage: &mut Stage<'_>) -> anyhow::Result<()> {
-    use snob_engine::runtime::shortcode::{MediaPk, code_of};
+    use snob_engine::foundations::shortcode::{MediaPk, code_of};
     use snob_fake_ig::clips::reel_pk;
 
     let start = Start {

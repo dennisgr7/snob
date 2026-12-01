@@ -21,7 +21,7 @@ use super::Watched;
 use super::check::Verdict;
 use super::schedule::{names_no_schedule, schedule_from};
 use super::watched::watched_from;
-use crate::runtime::app::Viewer;
+use crate::session::app::Viewer;
 
 /// What a machine with no `watch.toml` is told.
 pub const NOTHING_CONFIGURED: &str =
@@ -169,7 +169,7 @@ pub fn recorded(
     for account in super::run::account_databases(paths) {
         let viewer = Viewer {
             pk: account.pk(),
-            username: crate::runtime::account::username(&registry, account.pk())
+            username: crate::session::account::username(&registry, account.pk())
                 .map(str::to_string),
         };
         // Gone since it was listed: `purge` removed it meanwhile.
@@ -204,7 +204,7 @@ impl Recorded {
                 return Ok(label.clone());
             }
             let name = crate::store::db::users::name(conn, pk)?;
-            let label = crate::runtime::sentences::label(pk, name.as_deref());
+            let label = crate::foundations::sentences::label(pk, name.as_deref());
             labels.insert(pk, label.clone());
             Ok(label)
         };
@@ -283,7 +283,7 @@ pub fn limited_notes(health: &mut Health, limited: &[LimitedOf]) {
         health.notes.push(format!(
             "{who}: Instagram showed only part of its {kind} list when it was last read, on {} \
              ({} accounts{of}), so that list is never compared or reported on",
-            crate::runtime::sentences::stored_on(capture.taken_at),
+            crate::foundations::sentences::stored_on(capture.taken_at),
             capture.shown,
         ));
     }
@@ -431,7 +431,7 @@ pub fn health(
         at_least(Verdict::Warned);
         notes.push(format!(
             "the run that is due is waiting for power: the battery has been critical since {}",
-            crate::runtime::sentences::stored_on(wait.since)
+            crate::foundations::sentences::stored_on(wait.since)
         ));
     } else if let Some(gap) = gap
         && let Some(newest) = runs.iter().map(|r| r.run.started_at).max()
@@ -449,13 +449,13 @@ pub fn health(
             at_least(Verdict::Failed);
             notes.push(format!(
                 "it has not run since {}, which is {missed} scheduled runs ago",
-                crate::runtime::sentences::stored_on(newest)
+                crate::foundations::sentences::stored_on(newest)
             ));
         } else if missed >= 1 {
             at_least(Verdict::Warned);
             notes.push(format!(
                 "it has not run since {}, and one was due by now",
-                crate::runtime::sentences::stored_on(newest)
+                crate::foundations::sentences::stored_on(newest)
             ));
         }
     }
@@ -618,7 +618,7 @@ pub fn next_run(paths: &AppPaths, config: &WatchConfig, now: Epoch) -> Option<Ne
 mod tests {
     use super::*;
     use crate::automation::watch::test_fixtures::{known_account, watch_toml};
-    use crate::runtime::exit::ExitCode;
+    use crate::foundations::exit::ExitCode;
     use snob_core::Pk;
     use snob_core::watch::RecordedOutcome;
     use std::time::Duration;

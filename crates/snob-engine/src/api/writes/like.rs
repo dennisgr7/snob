@@ -61,7 +61,7 @@ impl UseCase for Like {
         let code = request.code()?;
         let viewer = before
             .viewer()
-            .ok_or_else(crate::runtime::sentences::no_session)?;
+            .ok_or_else(crate::foundations::sentences::no_session)?;
         let budget = super::follow::cleared(before, viewer, |gate| {
             let cleared = like::clear_ahead(gate, request.verb)?;
             super::follow::facts_budget(gate, &cleared)

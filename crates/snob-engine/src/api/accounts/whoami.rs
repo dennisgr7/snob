@@ -1,13 +1,13 @@
 //! `whoami`: whose session is stored here and whether Instagram still takes it.
 //! **It answers for no session, a session signed out here and in a cooldown
 //! instead of refusing** (`WhenHeld::Answer`), so it never opens the account
-//! through `Cx::account`: its one request is `runtime::session::check`'s.
+//! through `Cx::account`: its one request is `accounts::session::check`'s.
 
 use serde::Serialize;
 
+use crate::accounts::session::{self, Checked, Look};
 use crate::api::{Cx, Entry, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::platform::system::interrupt;
-use crate::runtime::session::{self, Checked, Look};
 
 pub struct Whoami;
 
@@ -133,7 +133,7 @@ mod tests {
         assert_eq!(stored.outcome(), RunOutcome::Ok);
         assert_eq!(stored.doc.viewer.as_ref().map(|viewer| viewer.pk), Some(ME));
 
-        crate::runtime::budget::start_cooldown_for_test(
+        crate::session::budget::start_cooldown_for_test(
             &me,
             "429",
             std::time::Duration::from_secs(3600),

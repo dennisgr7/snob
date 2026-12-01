@@ -457,8 +457,8 @@ async fn cli_mcp_and_desktop_list_the_same_scans() {
 
     // What the desktop app's `ScansBackend::scans` reads (`history::scans`),
     // and the engine use case (`api::history::Scans`) that underpins CLI/MCP.
-    let paths = snob_engine::runtime::paths::AppPaths::rooted_at(tmp.path());
-    let secrets = snob_engine::runtime::secrets::SecretStore::new(paths.clone(), true)
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(tmp.path());
+    let secrets = snob_engine::local::secrets::SecretStore::new(paths.clone(), true)
         .with_service(&format!("snob-ig-test-parity-scans-{}", std::process::id()));
     let engine = snob_engine::Engine::open(snob_engine::EngineConfig {
         transport: snob_engine::Transport::Nothing,

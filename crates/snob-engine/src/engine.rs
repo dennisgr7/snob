@@ -11,13 +11,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use snob_core::Pk;
 use snob_ig::pace::CancelToken;
 
-use crate::runtime::account::{Registry, Unresolved};
-use crate::runtime::app::{App, OpenConfig};
-use crate::runtime::exit::{ExitCode, ExitError, Failure};
-use crate::runtime::facts::{Held, Viewer};
-use crate::runtime::host::{Front, Notices};
-use crate::runtime::layout::Settled;
-use crate::runtime::tls::Trust;
+use crate::foundations::exit::{ExitCode, ExitError, Failure};
+use crate::foundations::facts::{Held, Viewer};
+use crate::foundations::host::{Front, Notices};
+use crate::foundations::tls::Trust;
+use crate::local::layout::Settled;
+use crate::session::account::{Registry, Unresolved};
+use crate::session::app::{App, OpenConfig};
 use crate::store::paths::{AccountPaths, AppPaths};
 use crate::store::secrets::SecretStore;
 
@@ -69,8 +69,8 @@ impl EngineConfig {
             layout: Layout::Settle,
             attended: false,
             limits: OpenConfig::default(),
-            writes_a_day: crate::runtime::mcp_acts::WRITES_A_DAY,
-            notices: crate::runtime::host::stderr_notices(),
+            writes_a_day: crate::agents::mcp_acts::WRITES_A_DAY,
+            notices: crate::foundations::host::stderr_notices(),
             stop: CancelToken::default(),
         }
     }
@@ -283,7 +283,7 @@ fn set_the_process(
         }
         None => crate::platform::system::exe::start_nothing(),
     }
-    crate::runtime::host::tell_notices_to(notices);
+    crate::foundations::host::tell_notices_to(notices);
     // Decided here for the whole process: no later `App::open` installs a
     // browser of its own (`owner::ensure`), and the environment is not read
     // again for whether a client may send without one.
@@ -350,7 +350,7 @@ impl Engine {
             None => {
                 // Before anything is recorded or set, and before any client
                 // exists: a run cannot change what it trusts halfway through.
-                if let Err(already) = crate::runtime::tls::use_trust(trust.clone())
+                if let Err(already) = crate::foundations::tls::use_trust(trust.clone())
                     && already != trust
                 {
                     anyhow::bail!("the trust store was already decided for this run");
@@ -382,9 +382,9 @@ impl Engine {
         // Before anything reads the layout, with no browser of an older
         // layout's owner still writing into it.
         let settled = match layout {
-            Layout::Settle if crate::runtime::layout::pending(&paths) => {
+            Layout::Settle if crate::local::layout::pending(&paths) => {
                 crate::browser::owner::quit(&paths).await;
-                Some(crate::runtime::layout::settle(&paths, &secrets)?)
+                Some(crate::local::layout::settle(&paths, &secrets)?)
             }
             Layout::Settle | Layout::LeaveAsIs => None,
         };
@@ -500,14 +500,14 @@ impl Engine {
         let found = match who {
             // Before the list is read: it may be gone or damaged.
             Who::Nobody => return Ok(None),
-            Who::Active => crate::runtime::account::resolve(None, None, &registry()?),
+            Who::Active => crate::session::account::resolve(None, None, &registry()?),
             Who::ActiveIfChosen => {
-                match crate::runtime::account::resolve(None, None, &registry()?) {
+                match crate::session::account::resolve(None, None, &registry()?) {
                     Err(Unresolved::NoneChosen) => Err(Unresolved::NoAccount),
                     found => found,
                 }
             }
-            Who::Named(name) => crate::runtime::account::named(name, &registry()?),
+            Who::Named(name) => crate::session::account::named(name, &registry()?),
             Who::Pk(pk) => {
                 let registry = registry()?;
                 if registry.accounts.is_empty() {
@@ -532,7 +532,7 @@ impl Engine {
     pub fn account(&self, who: &Who) -> Result<Account, Failure> {
         let viewer = self
             .resolve(who)?
-            .ok_or_else(crate::runtime::sentences::no_session)?;
+            .ok_or_else(crate::foundations::sentences::no_session)?;
         Ok(self.account_of(viewer))
     }
 
@@ -565,8 +565,8 @@ impl Account {
     /// From files: until when this account may send nothing.
     pub fn held(&self) -> Result<Option<Held>, Failure> {
         let now = snob_core::clock::now_ms();
-        let (_, budget) = crate::runtime::app::standing(&self.paths, now)?;
-        Ok(crate::runtime::app::held_in(&budget, &self.paths, now))
+        let (_, budget) = crate::session::app::standing(&self.paths, now)?;
+        Ok(crate::session::app::held_in(&budget, &self.paths, now))
     }
 
     /// The account opened for a run, on the engine's secrets and limits.
@@ -601,7 +601,7 @@ impl Account {
         }
         let secrets = self.engine.secrets().session_of(&self.paths);
         App::open_with(&secrets, &self.paths, move || front, config)?
-            .ok_or_else(|| crate::runtime::sentences::no_session().into())
+            .ok_or_else(|| crate::foundations::sentences::no_session().into())
     }
 
     /// What [`begin`](Self::begin) refuses under [`WhenHeld::Refuse`], from
@@ -615,13 +615,13 @@ impl Account {
             return Ok(());
         }
         let secrets = self.engine.secrets().session_of(&self.paths);
-        crate::runtime::mcp_acts::session_ahead(&secrets, &self.paths)?;
+        crate::agents::mcp_acts::session_ahead(&secrets, &self.paths)?;
         if ignoring_cooldowns {
             return Ok(());
         }
         match self.held()? {
             Some(held) => {
-                Err(crate::runtime::sentences::refuse_held(&held, REFUSED_IN_A_COOLDOWN).into())
+                Err(crate::foundations::sentences::refuse_held(&held, REFUSED_IN_A_COOLDOWN).into())
             }
             None => Ok(()),
         }
@@ -648,7 +648,7 @@ mod tests {
             std::process::id()
         ));
         // The single-account layout: its database and its session file.
-        crate::runtime::layout::testing::write_marker(&paths.data_dir().join("snob.db"), "old");
+        crate::local::layout::testing::write_marker(&paths.data_dir().join("snob.db"), "old");
         let me = paths.account(Pk::new(42));
         let session =
             Session::from_sessionid("42%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
@@ -658,7 +658,7 @@ mod tests {
         let _ = std::fs::remove_file(me.dir().join(".session.json.tmp.lock"));
         let _ = std::fs::remove_dir(me.dir());
         assert!(
-            crate::runtime::layout::pending(&paths),
+            crate::local::layout::pending(&paths),
             "an old layout is laid"
         );
 
@@ -670,10 +670,10 @@ mod tests {
         .unwrap();
 
         assert!(settled.is_some(), "the open said it settled one");
-        assert!(!crate::runtime::layout::pending(&paths));
+        assert!(!crate::local::layout::pending(&paths));
         assert!(!paths.data_dir().join("snob.db").exists());
         assert_eq!(
-            crate::runtime::layout::testing::read_marker(&me.db_file()).as_deref(),
+            crate::local::layout::testing::read_marker(&me.db_file()).as_deref(),
             Some("old"),
             "the database moved under its account"
         );
@@ -717,7 +717,7 @@ mod tests {
             helper: None,
             transport: Transport::Nothing,
             limits: OpenConfig::default(),
-            writes_a_day: crate::runtime::mcp_acts::WRITES_A_DAY,
+            writes_a_day: crate::agents::mcp_acts::WRITES_A_DAY,
             stop: CancelToken::default(),
             kept: Mutex::default(),
         }));
@@ -733,10 +733,10 @@ mod tests {
 
     #[test]
     fn a_cooldown_is_refused_ahead_unless_the_escape_hatch_is_set() {
-        use crate::runtime::exit::ExitCode;
+        use crate::foundations::exit::ExitCode;
         let tmp = tempfile::tempdir().unwrap();
         let (engine, me_paths) = engine_with_one_account(tmp.path(), "hatch", true);
-        crate::runtime::budget::start_cooldown_for_test(
+        crate::session::budget::start_cooldown_for_test(
             &me_paths,
             "throttled",
             std::time::Duration::from_secs(7_200),
@@ -762,10 +762,10 @@ mod tests {
 
     #[test]
     fn no_session_is_said_before_a_cooldown() {
-        use crate::runtime::exit::ExitCode;
+        use crate::foundations::exit::ExitCode;
         let tmp = tempfile::tempdir().unwrap();
         let (engine, me_paths) = engine_with_one_account(tmp.path(), "no-session", false);
-        crate::runtime::budget::start_cooldown_for_test(
+        crate::session::budget::start_cooldown_for_test(
             &me_paths,
             "throttled",
             std::time::Duration::from_secs(7_200),
@@ -794,8 +794,8 @@ mod tests {
         paths.ensure_dirs().unwrap();
         let secrets = SecretStore::new(paths.clone(), true)
             .with_service(&format!("snob-ig-test-engine-as-is-{}", std::process::id()));
-        crate::runtime::layout::testing::write_marker(&paths.data_dir().join("snob.db"), "old");
-        assert!(crate::runtime::layout::pending(&paths));
+        crate::local::layout::testing::write_marker(&paths.data_dir().join("snob.db"), "old");
+        assert!(crate::local::layout::pending(&paths));
 
         let Opened { settled, .. } = Engine::open(EngineConfig {
             transport: Transport::Nothing,
@@ -806,6 +806,6 @@ mod tests {
         .unwrap();
 
         assert!(settled.is_none());
-        assert!(crate::runtime::layout::pending(&paths));
+        assert!(crate::local::layout::pending(&paths));
     }
 }

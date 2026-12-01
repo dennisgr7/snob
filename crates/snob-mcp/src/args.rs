@@ -3,7 +3,7 @@
 
 use clap::{Args, Subcommand, ValueEnum};
 use snob_core::doc::mcp::ChatYes;
-use snob_engine::runtime::mcp_server::Change;
+use snob_engine::agents::mcp_server::Change;
 
 /// `snob mcp`: serve, or print what a client needs to start it.
 #[derive(Args, Debug)]
@@ -65,7 +65,7 @@ pub struct McpArgs {
         requires = "allow_writes",
         value_name = "N",
         value_parser = clap::value_parser!(u32)
-            .range(1..=i64::from(snob_engine::runtime::mcp_acts::MOST_WRITES_A_DAY))
+            .range(1..=i64::from(snob_engine::agents::mcp_acts::MOST_WRITES_A_DAY))
     )]
     pub max_writes_per_day: Option<u32>,
 
@@ -94,7 +94,7 @@ pub struct McpArgs {
 /// (`mcp_server::downloads_dir`): a directory that is there, as its absolute
 /// path, refused by clap (exit 2) otherwise.
 fn downloads_dir(value: &str) -> Result<String, String> {
-    snob_engine::runtime::mcp_server::downloads_dir(value)
+    snob_engine::agents::mcp_server::downloads_dir(value)
 }
 
 /// What `snob mcp` takes a yes in the chat for (`Server::consent`).
@@ -274,7 +274,7 @@ pub struct McpConfigArgs {
         requires = "allow_writes",
         value_name = "N",
         value_parser = clap::value_parser!(u32)
-            .range(1..=i64::from(snob_engine::runtime::mcp_acts::MOST_WRITES_A_DAY))
+            .range(1..=i64::from(snob_engine::agents::mcp_acts::MOST_WRITES_A_DAY))
     )]
     pub max_writes_per_day: Option<u32>,
 }
@@ -300,7 +300,7 @@ pub enum McpClient {
 
 /// How the server obtained a yes, as the child is told it
 /// (`--confirmed-via`).
-pub use snob_engine::runtime::mcp_acts::Via as ConfirmedVia;
+pub use snob_engine::agents::mcp_acts::Via as ConfirmedVia;
 
 /// A value, or `none`/`default` for none kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -398,7 +398,7 @@ fn writes_or_default(value: &str) -> Result<OrNone<u32>, String> {
     let writes: u32 = value
         .parse()
         .map_err(|_| "a number of writes, or \"default\"".to_string())?;
-    snob_engine::runtime::mcp_server::writes_a_day(writes).map(|writes| OrNone(Some(writes)))
+    snob_engine::agents::mcp_server::writes_a_day(writes).map(|writes| OrNone(Some(writes)))
 }
 
 fn dir_or_none(value: &str) -> Result<OrNone<String>, String> {
@@ -412,12 +412,12 @@ fn listen_or_none(value: &str) -> Result<OrNone<String>, String> {
     if value == "none" {
         return Ok(OrNone(None));
     }
-    snob_engine::runtime::mcp_server::listen_at(value).map(|at| OrNone(Some(at.to_string())))
+    snob_engine::agents::mcp_server::listen_at(value).map(|at| OrNone(Some(at.to_string())))
 }
 
 fn url_or_none(value: &str) -> Result<OrNone<String>, String> {
     if value == "none" {
         return Ok(OrNone(None));
     }
-    snob_engine::runtime::mcp_server::public_url(value).map(|url| OrNone(Some(url.to_string())))
+    snob_engine::agents::mcp_server::public_url(value).map(|url| OrNone(Some(url.to_string())))
 }

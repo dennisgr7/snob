@@ -2,10 +2,10 @@
 
 use anyhow::Result;
 use snob_engine::automation::watch;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SecretStore;
-use snob_engine::runtime::sentences;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
 
 use crate::cli::WatchDiffArgs;
 use crate::commands::common;

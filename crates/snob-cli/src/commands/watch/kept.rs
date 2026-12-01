@@ -6,9 +6,9 @@ use anyhow::Result;
 use snob_core::doc::Document;
 use snob_core::doc::automations::{Listed, When};
 use snob_engine::api::{self, Call, Failure, UseCase, Who};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::{AccountPaths, AppPaths};
-use snob_engine::runtime::sentences;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
 
 use crate::cli::{Cli, WatchAutomationsArgs, WatchStartArgs};
 use crate::ui;

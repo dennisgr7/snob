@@ -6,9 +6,9 @@
 use anyhow::Result;
 use snob_core::doc::accounts::{AccountRow, Kept};
 use snob_engine::api;
-use snob_engine::runtime::app::Viewer;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::sentences;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::foundations::sentences;
+use snob_engine::session::app::Viewer;
 
 use crate::cli::{AccountCommand, AccountListArgs, AccountUseArgs};
 use crate::ui;

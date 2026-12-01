@@ -18,7 +18,7 @@ pub mod document;
 
 use serde_json::{Value, json};
 use snob_core::doc::error::{ErrorDoc, Reason};
-use snob_engine::runtime::exit::Failure;
+use snob_engine::foundations::exit::Failure;
 
 use super::child::Finished;
 use super::front::ServedRecord;
@@ -133,8 +133,8 @@ fn agent_hint(reason: &str) -> Option<&'static str> {
 }
 
 /// The finer code of a list Instagram said it shows only part of
-/// (`snob_engine::runtime::pager::Limited`), printed or refused.
-const LIMITED: &str = snob_engine::runtime::sentences::LIMITED_REASON;
+/// (`snob_engine::foundations::pager::Limited`), printed or refused.
+const LIMITED: &str = snob_engine::foundations::sentences::LIMITED_REASON;
 
 const LIMITED_HINT: &str = "Instagram said it shows only part of this list: what was read is \
      not the whole list, and reading it again is likely to read the same part, so do not call \
@@ -1439,7 +1439,7 @@ pub fn cleaned(value: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snob_engine::runtime::exit::ExitError;
+    use snob_engine::foundations::exit::ExitError;
 
     fn list_kind(offset: usize, limit: Option<usize>) -> WalkKind {
         WalkKind::List {
@@ -1841,7 +1841,7 @@ mod tests {
     /// agent's.
     #[test]
     fn an_error_and_its_failure_are_told_alike() {
-        use snob_engine::runtime::ig::IgError;
+        use snob_engine::foundations::ig::IgError;
 
         let errors = || -> [anyhow::Error; 3] {
             [
@@ -2185,7 +2185,7 @@ mod tests {
     /// does.
     #[test]
     fn a_failure_in_the_call_keeps_what_was_served_before_it() {
-        use snob_engine::runtime::host::{Progress as _, Served};
+        use snob_engine::foundations::host::{Progress as _, Served};
         let (front, _rx) =
             crate::front::McpFront::new(snob_engine::api::CancelToken::default(), false);
         front.progress.served(&Served {
@@ -2195,7 +2195,7 @@ mod tests {
             cooldown_until: None,
             reason: snob_core::model::StopReason::Truncated,
             own_changes: 0,
-            limited: Some(snob_engine::runtime::pager::Limited {
+            limited: Some(snob_engine::foundations::pager::Limited {
                 shown: 49,
                 declared: Some(60),
             }),
@@ -2210,7 +2210,7 @@ mod tests {
         let error = &told.body["error"];
         assert_eq!(
             error["code"],
-            snob_engine::runtime::sentences::LIMITED_REASON,
+            snob_engine::foundations::sentences::LIMITED_REASON,
             "{error}"
         );
         assert_eq!(error["complete"], false, "{error}");

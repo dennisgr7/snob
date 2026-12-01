@@ -11,9 +11,9 @@ use anyhow::Result;
 use snob_core::model::post::Likers;
 use snob_engine::actions::posts;
 use snob_engine::api::{AgentYes, Call, Failure, Yes};
-use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::sentences;
+use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AccountPaths;
 
 use crate::cli::{Format, LikersArgs};
 use crate::commands::common;
@@ -176,7 +176,7 @@ mod tests {
     /// exit and the reason are the engine's.
     #[test]
     fn a_read_nobody_confirmed_is_said_in_this_commands_words() {
-        use snob_engine::runtime::exit;
+        use snob_engine::foundations::exit;
         let link = "https://www.instagram.com/p/DYflVZABgAL/";
         let unattended = in_our_words(
             Failure::of(sentences::refuse_unattended(

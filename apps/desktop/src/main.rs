@@ -25,9 +25,9 @@ use snob_desktop::system::{Event, Settings, System};
 use snob_desktop::ui::assets::Assets;
 use snob_desktop::{backend, front, ui};
 use snob_engine::Engine;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::log;
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::secrets::SecretStore;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 

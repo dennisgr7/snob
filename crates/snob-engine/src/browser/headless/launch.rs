@@ -399,7 +399,7 @@ async fn running_build(cdp: &Cdp, browser: &Browser) -> Result<(String, String)>
 }
 
 /// A browser without a window, for a login watched from another machine
-/// (`crate::runtime::relay`), on the tab it opened.
+/// (`crate::accounts::relay`), on the tab it opened.
 pub struct RemoteLogin {
     pub cdp: Cdp,
     /// The DevTools session of its tab.

@@ -32,9 +32,9 @@ mod tests {
     use snob_engine::api::{
         About, Ahead, AskAt, Before, By, Cx, Fronts, Question, Run, Sends, Spec, WhenHeld, Who,
     };
-    use snob_engine::runtime::exit::{ExitCode, exit_code_for};
-    use snob_engine::runtime::paths::AppPaths;
-    use snob_engine::runtime::secrets::SecretStore;
+    use snob_engine::foundations::exit::{ExitCode, exit_code_for};
+    use snob_engine::local::paths::AppPaths;
+    use snob_engine::local::secrets::SecretStore;
     use snob_engine::{Engine, EngineConfig, Layout, Transport};
 
     /// Settles ahead with who it was called as and by, or, asked to, needs a

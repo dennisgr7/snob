@@ -19,7 +19,7 @@ use crate::engine::Engine;
 use crate::jobs::show as record;
 use crate::jobs::{Seen, sweep_if_free};
 use crate::platform::system::interrupt;
-use crate::runtime::account::Registry;
+use crate::session::account::Registry;
 use crate::store::paths::AccountPaths;
 use crate::store::paths::JobId;
 use snob_core::Pk;
@@ -50,7 +50,7 @@ pub fn owner(engine: &Engine, id: &str) -> Result<Option<Pk>, Failure> {
 fn account(cx: &Cx) -> Result<AccountPaths, Failure> {
     Ok(cx
         .account_paths()
-        .ok_or_else(crate::runtime::sentences::no_session)?)
+        .ok_or_else(crate::foundations::sentences::no_session)?)
 }
 
 /// What is past its keeping swept from `account` when nobody holds it:

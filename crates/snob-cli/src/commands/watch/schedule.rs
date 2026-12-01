@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use snob_core::watch::schedule::{Schedule, Spec};
-use snob_engine::runtime::watch_config::WatchConfig;
+use snob_engine::local::watch_config::WatchConfig;
 
 use crate::cli::WatchRunArgs;
 use crate::report;

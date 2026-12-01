@@ -381,13 +381,13 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
     // Private storage stands on nothing else in the engine.
     ("store", &[]),
     // What the engine is handed, and what it answers with, stand on nothing.
-    ("runtime::host", &[]),
-    ("runtime::exit", &[]),
+    ("foundations::host", &[]),
+    ("foundations::exit", &[]),
     // What a run knows of itself and of a list, as data.
-    ("runtime::facts", &[]),
+    ("foundations::facts", &[]),
     // Operating system plumbing, files, ffmpeg, logging, and updates.
-    ("platform::system", &["runtime::host", "store"]),
-    ("platform::files", &["runtime::host"]),
+    ("platform::system", &["foundations::host", "store"]),
+    ("platform::files", &["foundations::host"]),
     ("platform::ffmpeg", &["platform::system"]),
     ("platform::log", &["platform::system", "store"]),
     (
@@ -395,8 +395,8 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
         &[
             "platform::files",
             "platform::system",
-            "runtime::exit",
-            "runtime::host",
+            "foundations::exit",
+            "foundations::host",
             "store",
         ],
     ),
@@ -404,16 +404,16 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
     // the run itself, a list, a post, the monitor, the browser or an
     // automation.
     (
-        "runtime::sentences",
-        &["runtime::exit", "runtime::facts", "store"],
+        "foundations::sentences",
+        &["foundations::exit", "foundations::facts", "store"],
     ),
     // The browser: the system, storage and what it says.
     (
         "browser",
         &[
             "platform::system",
-            "runtime::host",
-            "runtime::sentences",
+            "foundations::host",
+            "foundations::sentences",
             "store",
         ],
     ),
@@ -423,11 +423,11 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
         &[
             "actions::history",
             "platform::system",
-            "runtime::app",
-            "runtime::exit",
-            "runtime::facts",
-            "runtime::host",
-            "runtime::sentences",
+            "session::app",
+            "foundations::exit",
+            "foundations::facts",
+            "foundations::host",
+            "foundations::sentences",
             "store",
         ],
     ),
@@ -437,10 +437,10 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
         &[
             "platform::ffmpeg",
             "platform::files",
-            "runtime::app",
-            "runtime::exit",
-            "runtime::host",
-            "runtime::sentences",
+            "session::app",
+            "foundations::exit",
+            "foundations::host",
+            "foundations::sentences",
             "store",
         ],
     ),
@@ -451,16 +451,16 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
         &[
             "browser",
             "platform::system",
-            "runtime::account",
-            "runtime::app",
-            "runtime::budget",
-            "runtime::exit",
-            "runtime::facts",
-            "runtime::host",
-            "runtime::layout",
-            "runtime::mcp_acts",
-            "runtime::sentences",
-            "runtime::tls",
+            "session::account",
+            "session::app",
+            "session::budget",
+            "foundations::exit",
+            "foundations::facts",
+            "foundations::host",
+            "local::layout",
+            "agents::mcp_acts",
+            "foundations::sentences",
+            "foundations::tls",
             "store",
         ],
     ),
@@ -475,7 +475,7 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 14] = [
 const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 8] = [
     // Everything a front calls: nothing in the engine stands on it.
     ("api", &[]),
-    // The door: no runtime or action reaches back up to it.
+    // The door: no part of the engine below it reaches back up to it.
     ("engine", &["api"]),
     ("automation::watch", &["automation::automations"]),
     ("automation::automations", &["api"]),
@@ -502,10 +502,12 @@ fn canonical_part(segments: &[&str]) -> Option<String> {
     }
     Some(match first {
         "store" | "browser" | "reels" | "sandbox" => first.to_string(),
-        "platform" | "runtime" | "automation" => match segments.get(1) {
-            Some(second) => format!("{first}::{second}"),
-            None => first.to_string(),
-        },
+        "platform" | "automation" | "foundations" | "session" | "accounts" | "local" | "agents" => {
+            match segments.get(1) {
+                Some(second) => format!("{first}::{second}"),
+                None => first.to_string(),
+            }
+        }
         "actions" => match (segments.get(1), segments.get(2)) {
             (Some(&"writes"), Some(third)) => format!("actions::writes::{third}"),
             (Some(second), _) => format!("actions::{second}"),
@@ -879,7 +881,7 @@ fn the_feed_is_kept_out_of_the_engine_but_the_section_and_its_browser() {
     for kept in [
         "crates/snob-engine/src/actions/posts/mod.rs",
         "crates/snob-engine/src/actions/lists/walk.rs",
-        "crates/snob-engine/src/runtime/app.rs",
+        "crates/snob-engine/src/session/app.rs",
         "crates/snob-engine/src/automation/watch/tick.rs",
         "crates/snob-engine/src/automation/automations/read.rs",
         "crates/snob-cli/src/commands/post.rs",
@@ -1038,15 +1040,15 @@ fn a_part_of_the_engine_that_names_up_is_caught() {
     assert_eq!(engine_part("crates/snob-cli/src/main.rs"), None);
 
     let source = "\
-//! Says `crate::runtime::app` in a comment.
-use crate::{runtime::host, platform::system::pipe};
+//! Says `crate::session::app` in a comment.
+use crate::{foundations::host, platform::system::pipe};
 use crate::platform::{
     // crate::automation::watch
     files::{keep, Kept},
     ffmpeg,
 };
 use crate::actions::writes::{self, like::Heart};
-fn f() { crate::platform::system::env::flag(\"X\"); snob_crate::runtime::app::x(); }
+fn f() { crate::platform::system::env::flag(\"X\"); snob_crate::session::app::x(); }
     // crate::automation::watch
 mod tests {
     use crate::automation::automations;
@@ -1055,7 +1057,7 @@ mod tests {
     assert_eq!(
         parts_named(source),
         [
-            "runtime::host",
+            "foundations::host",
             "platform::system",
             "platform::files",
             "platform::ffmpeg",
@@ -1073,8 +1075,11 @@ mod tests {
     };
     assert!(
         engine_broken(&[
-            of("platform::system", &["runtime::host", "platform::system"]),
-            of("browser", &["platform::system", "runtime::sentences"]),
+            of(
+                "platform::system",
+                &["foundations::host", "platform::system"]
+            ),
+            of("browser", &["platform::system", "foundations::sentences"]),
             of(
                 "automation::automations",
                 &["automation::watch", "actions::lists"]
@@ -1086,16 +1091,16 @@ mod tests {
     );
     assert_eq!(
         engine_broken(&[
-            of("platform::system", &["runtime::app"]),
+            of("platform::system", &["session::app"]),
             of("actions::lists", &["automation::watch"]),
             of("actions::media", &["actions::posts"]),
-            of("runtime::sentences", &["actions::posts"]),
-            of("browser", &["runtime::sentences"]),
-            of("runtime::exit", &["runtime::app"]),
-            of("runtime::app", &["automation::watch"]),
+            of("foundations::sentences", &["actions::posts"]),
+            of("browser", &["foundations::sentences"]),
+            of("foundations::exit", &["session::app"]),
+            of("session::app", &["automation::watch"]),
             of("automation::watch", &["automation::automations"]),
             of("automation::automations", &["actions::writes::follow"]),
-            of("store", &["runtime::host"]),
+            of("store", &["foundations::host"]),
         ]),
         [
             "actions::lists names crate::automation::watch, which is not its to name",
@@ -1104,11 +1109,11 @@ mod tests {
             "automation::automations names crate::actions::writes::follow, which is not its to name",
             "automation::watch names crate::automation::automations, which is not its to name",
             "browser reaches crate::actions::posts through what it names, which it stands under",
-            "platform::system names crate::runtime::app, which it stands under",
-            "runtime::app names crate::automation::watch, which is not its to name",
-            "runtime::exit names crate::runtime::app, which it stands under",
-            "runtime::sentences names crate::actions::posts, which it stands under",
-            "store names crate::runtime::host, which it stands under",
+            "foundations::exit names crate::session::app, which it stands under",
+            "foundations::sentences names crate::actions::posts, which it stands under",
+            "platform::system names crate::session::app, which it stands under",
+            "session::app names crate::automation::watch, which is not its to name",
+            "store names crate::foundations::host, which it stands under",
         ]
     );
 }
@@ -1142,17 +1147,17 @@ fn a_part_that_names_the_door_or_a_write_is_caught() {
                     "actions::writes::like",
                     "actions::writes::gate",
                     "automation::automations",
-                    "runtime::app",
+                    "session::app",
                 ]
             ),
-            of("engine", &["runtime::app", "browser", "store"]),
+            of("engine", &["session::app", "browser", "store"]),
             of("actions::writes::like", &["actions::writes::gate"]),
         ])
         .is_empty()
     );
     assert_eq!(
         engine_broken(&[
-            of("runtime::app", &["api", "engine"]),
+            of("session::app", &["api", "engine"]),
             of("actions::profile", &["actions::writes::gate"]),
             of("automation::watch", &["actions::writes::like"]),
             of("engine", &["actions::lists"]),
@@ -1161,8 +1166,8 @@ fn a_part_that_names_the_door_or_a_write_is_caught() {
             "actions::profile names crate::actions::writes::gate, which is not its to name",
             "automation::watch names crate::actions::writes::like, which is not its to name",
             "engine names crate::actions::lists, which it stands under",
-            "runtime::app names crate::api, which is not its to name",
-            "runtime::app names crate::engine, which is not its to name",
+            "session::app names crate::api, which is not its to name",
+            "session::app names crate::engine, which is not its to name",
         ]
     );
 }

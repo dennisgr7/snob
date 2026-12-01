@@ -14,12 +14,12 @@ use rmcp::ServiceExt as _;
 use serde_json::{Map, Value, json};
 use snob_core::Pk;
 use snob_core::session::{Session, SessionOrigin};
+use snob_engine::accounts::status::{self, Sections};
 use snob_engine::api::{
     About as Asked, Ahead, AskAt, Before, Cx, Document, Failure, Fronts, Question, Run, Sends,
     Spec, UseCase, WhenHeld,
 };
-use snob_engine::runtime::paths::AppPaths;
-use snob_engine::runtime::status::{self, Sections};
+use snob_engine::local::paths::AppPaths;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};
 
 use crate::answer::document::{self, Addresses, Shape, Told};
@@ -109,7 +109,7 @@ impl UseCase for Probe {
         Box::pin(async move {
             RUNS.fetch_add(1, Ordering::SeqCst);
             let app = cx.account()?;
-            snob_engine::runtime::host::warn(&format!("could not keep {CDN}, kept the rest"));
+            snob_engine::foundations::host::warn(&format!("could not keep {CDN}, kept the rest"));
             let pk = app.viewer().pk;
             let mut told = probed(Some(pk), cx.given());
             let rows = request.get("rows").and_then(Value::as_u64).unwrap_or(0);
@@ -296,7 +296,7 @@ impl Sandbox {
     }
 
     fn switch_to(&self, pk: Pk) {
-        snob_engine::runtime::account::set_active(&self.paths, pk)
+        snob_engine::session::account::set_active(&self.paths, pk)
             .unwrap()
             .expect("signed in here");
     }

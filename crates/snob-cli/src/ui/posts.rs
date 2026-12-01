@@ -24,9 +24,9 @@ use ratatui::widgets::{Block, BorderType, Borders, Cell, Padding, Paragraph, Row
 use snob_core::model::printable;
 use snob_engine::actions::media::Kind;
 use snob_engine::actions::posts::{self, Comments, Grid, Opened, Post};
-use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AppPaths;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::session::app::{App, Viewer};
 
 use crate::commands::post::{MORE_NOT_SHOWN, comment_line};
 use crate::commands::posts::{about, headline_cell, size_of};
@@ -1438,7 +1438,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use snob_core::Epoch;
     use snob_engine::actions::posts::CommentLine;
-    use snob_engine::runtime::ig::PostMedia as Media;
+    use snob_engine::foundations::ig::PostMedia as Media;
 
     use super::*;
 

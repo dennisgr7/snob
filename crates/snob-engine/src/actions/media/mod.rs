@@ -8,8 +8,8 @@
 use anyhow::Result;
 use snob_ig::error::IgError;
 
-use crate::runtime::app::App;
-use crate::runtime::exit::{ExitCode, ExitError};
+use crate::foundations::exit::{ExitCode, ExitError};
+use crate::session::app::App;
 
 #[cfg(test)]
 use crate::platform::ffmpeg::Ffmpeg;
@@ -311,7 +311,7 @@ mod tests {
                 .unwrap();
         let app = App::for_test_in_memory(
             snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap(),
-            crate::runtime::app::Viewer {
+            crate::session::app::Viewer {
                 pk: snob_core::Pk::new(42),
                 username: None,
             },
@@ -364,7 +364,7 @@ mod tests {
         .unwrap();
         let app = App::for_test_in_memory(
             snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap(),
-            crate::runtime::app::Viewer {
+            crate::session::app::Viewer {
                 pk: snob_core::Pk::new(42),
                 username: None,
             },
@@ -431,7 +431,7 @@ mod tests {
         .unwrap();
         let app = App::for_test_in_memory(
             snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap(),
-            crate::runtime::app::Viewer {
+            crate::session::app::Viewer {
                 pk: snob_core::Pk::new(42),
                 username: None,
             },
@@ -560,7 +560,7 @@ mod tests {
         let canceled: anyhow::Error = IgError::Canceled.into();
         assert!(was_canceled(&canceled));
         assert_eq!(
-            crate::runtime::exit::exit_code_for(&canceled),
+            crate::foundations::exit::exit_code_for(&canceled),
             ExitCode::Interrupted
         );
     }

@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use snob_engine::actions::lists as engine;
-use snob_engine::runtime::exit::ExitCode;
-use snob_engine::runtime::paths::AccountPaths;
-use snob_engine::runtime::secrets::SecretStore;
+use snob_engine::foundations::exit::ExitCode;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
 
 use crate::cli::{Cli, JobStartArgs, ListArgs};
 use crate::ui;
