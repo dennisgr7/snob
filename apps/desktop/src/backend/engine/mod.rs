@@ -7,13 +7,15 @@
 //! the registry's; what this module adds is which of them to call and how to
 //! say what came back to a screen.
 //!
-//! **A profile page is what `snob profile` reads, less the stories**:
-//! `snob_engine::profile::read`, which keeps the profile and its highlights
-//! in the cache a page is drawn from at once next time, and a tab's first
+//! **A profile page is what `snob profile` reads, less the stories**
+//! (`api::content::ProfilePage`), which keeps the profile, its highlights and
+//! the pictures it draws in the cache a page is drawn from at once next
+//! time, and a tab's first
 //! page once the tab is shown (`posts::first_page`, kept the same way). A
 //! post's thumbnail already kept is not downloaded again. Its lists are
 //! `engine::list`, the yes for another account's given in the app before it is
-//! called. Its largest picture is `snob pfp`'s (`profile::picture`). Pictures
+//! called. Its largest picture is `snob pfp`'s, from where the last profile
+//! read named it, kept in the cache (`profile::largest`). Pictures
 //! come from the CDN into the account's cache (`cache::Keeper`), never from
 //! Instagram's API. A tab reads on a page at a time from the cursor the engine
 //! handed out (`posts::page_after`), which stays here: a view holds only its
@@ -30,7 +32,6 @@
 //! anything; Home's scans are `api::history::Scans`, the same pairs with the
 //! same counts.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -74,9 +75,6 @@ pub struct EngineBackend {
     files: Arc<log::Files>,
     /// What the system is, for a diagnostic report.
     about: String,
-    /// Where each account's largest picture is, as its profile last named
-    /// it: what the viewer fetches, with no request of its own.
-    addresses: Arc<Mutex<HashMap<Pk, profile::Largest>>>,
     /// Where the tabs handed to the views read on.
     cursors: Arc<Mutex<profile::Cursors>>,
     /// The Reels section's backend: feed, scratch files, play reports, opener.
@@ -116,7 +114,6 @@ impl EngineBackend {
             detail: log.0,
             files: log.1,
             about,
-            addresses: Arc::default(),
             cursors: Arc::default(),
             reels,
             #[cfg(feature = "testing")]

@@ -1,6 +1,7 @@
 //! An account the way its page shows it (`snob profile`, the app's profile
 //! page, a list's card), and its picture at the best size the web serves
-//! (`snob pfp`): one read for every front.
+//! (`snob pfp`): one read for every front. The app's page also draws its
+//! pictures, kept in the account's cache as files ([`page`], [`largest`]).
 //!
 //! **What it costs**: one request for the profile, which is the one every
 //! command makes to turn a name into an id; one for the highlights and one for
@@ -13,6 +14,8 @@
 //! **It asks no consent** (docs/instagram.md, "Consent"): the one list it walks is the
 //! viewer's own following. **Reading a highlight's tray or a reel tells nobody
 //! you looked**: `crates/snob-core/tests/no_seen.rs` holds it.
+
+use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
 use serde::Serialize;
@@ -27,6 +30,7 @@ use crate::actions::lists::target;
 use crate::actions::media::{self, Story};
 use crate::actions::stories;
 use crate::runtime::app::App;
+use crate::runtime::cache::Drawing;
 
 /// How many pages of the mutual list are walked before the rest is counted
 /// rather than named.
@@ -201,6 +205,97 @@ impl Document for Read {
     fn to_json(&self) -> serde_json::Value {
         self.profile.to_json()
     }
+}
+
+/// A profile as the app's page draws it (`api::content::ProfilePage`): the
+/// read, and its small picture and its highlights' covers **as files kept in
+/// the account's cache**. Its document is the profile's: no path is in it.
+#[derive(Debug)]
+pub struct Page {
+    pub read: Read,
+    /// The small picture: the one kept, else downloaded; none for the
+    /// default avatar.
+    pub picture: Option<PathBuf>,
+    /// Each highlight's cover by the highlight's id, in the tray's order:
+    /// downloaded each time, since a cover can change.
+    pub covers: Vec<(String, Option<PathBuf>)>,
+}
+
+impl Document for Page {
+    const NAME: &'static str = "profile";
+    fn to_json(&self) -> serde_json::Value {
+        self.read.to_json()
+    }
+}
+
+/// The page of `read`: its pictures from the CDN into `app`'s cache, which
+/// sends nothing to Instagram. **A small picture kept is not downloaded
+/// again**; a cover is, since it can change.
+pub async fn page(app: &App, read: Read) -> Page {
+    let keeper = app.cache();
+    let profile = &read.profile;
+    let picture = match &keeper {
+        Some(keeper) => {
+            keeper
+                .small_picture(
+                    app,
+                    profile.pk,
+                    profile.pfp_small.as_deref(),
+                    profile.pfp_anonymous,
+                )
+                .await
+        }
+        None => None,
+    };
+    let mut covers = Vec::new();
+    if let Visibility::Shown(tray) = &profile.highlights {
+        for highlight in tray {
+            let cover = match (&keeper, highlight.cover.as_deref()) {
+                (Some(keeper), Some(address)) => {
+                    keeper
+                        .fetch_drawing(app, Drawing::Cover, &highlight.id, address)
+                        .await
+                }
+                _ => None,
+            };
+            covers.push((highlight.id.clone(), cover));
+        }
+    }
+    Page {
+        read,
+        picture,
+        covers,
+    }
+}
+
+/// `pk`'s largest picture as the app's page offers it, kept in `app`'s
+/// cache: the one kept, else `snob pfp`'s choice from where the last profile
+/// read named it (`runtime::cache::largest_at`), **found after a restart
+/// too**; else its small picture. None when nothing of it is kept.
+pub async fn largest(app: &App, pk: Pk) -> Option<PathBuf> {
+    let paths = app.app_paths()?;
+    let viewer = app.viewer().pk;
+    let key = pk.to_string();
+    if let Some(kept) = crate::runtime::cache::drawing(paths, viewer, Drawing::Largest, &key) {
+        return Some(kept);
+    }
+    let small = || crate::runtime::cache::picture(paths, viewer, pk);
+    let Some((username, at)) = crate::runtime::cache::largest_at(paths, viewer, pk) else {
+        return small();
+    };
+    let kept = match (
+        picture(app, pk, &username, at.fallback, at.full_size).await,
+        app.cache(),
+    ) {
+        (Ok(picture), Some(keeper)) => keeper.drawing(Drawing::Largest, &key, &picture.bytes),
+        (Ok(_), None) => None,
+        // Not the error's own words: they can hold the address.
+        (Err(_), _) => {
+            tracing::debug!("the largest picture was not fetched");
+            None
+        }
+    };
+    kept.or_else(small)
 }
 
 /// Whether a read walks the mutual list or leaves it for a later click.
@@ -705,9 +800,18 @@ pub fn samples() -> Vec<doc::Sample> {
         requests: 4,
     };
     let pictured: Pictured = populated_picture();
+    let page = Page {
+        read: Read {
+            profile: populated(),
+            requests: 4,
+        },
+        picture: Some(PathBuf::from("/home/me/cache/pictures/7.jpg")),
+        covers: Vec::new(),
+    };
     vec![
         (Profile::NAME, populated().to_json()),
         ("profile_read", read.to_json()),
+        ("profile_page", page.to_json()),
         ("picture", pictured.to_json()),
     ]
 }
@@ -797,6 +901,21 @@ mod tests {
             requests: 9,
         };
         assert_eq!(read.to_json(), read.profile.to_json());
-        assert_eq!(samples().len(), 3);
+        assert_eq!(samples().len(), 4);
+    }
+
+    /// A page's document is its profile's: the files it keeps are not in it.
+    #[test]
+    fn a_page_prints_its_profile_and_no_path() {
+        let page = Page {
+            read: Read {
+                profile: populated(),
+                requests: 2,
+            },
+            picture: Some(PathBuf::from("/home/me/cache/pictures/7.jpg")),
+            covers: vec![("highlight:1".into(), Some(PathBuf::from("/home/me/c.jpg")))],
+        };
+        assert_eq!(page.to_json(), page.read.profile.to_json());
+        assert!(!page.to_json().to_string().contains("/home/me"));
     }
 }

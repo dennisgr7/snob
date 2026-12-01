@@ -22,14 +22,6 @@ use crate::backend::{
 use crate::state::flow::Named;
 use crate::state::profile::Tab;
 
-/// Where an account's largest picture is (`snob_engine::profile::picture`).
-#[derive(Clone)]
-pub(super) struct Largest {
-    username: String,
-    fallback: Option<String>,
-    full_size: Option<String>,
-}
-
 /// How many cursors are held for the views at most: a tab of each profile
 /// page the way back can still show, and more. Past it the oldest goes, and
 /// its tab reads no further.
@@ -219,72 +211,40 @@ impl ProfileBackend for Engine {
     }
 
     fn profile(&self, who: Named, viewer: Pk) -> Answer<Result<Profile, Unread>> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let paths = self.paths.clone();
         let engine = self.engine().clone();
-        let addresses = Arc::clone(&self.addresses);
         self.runtime.run(move || async move {
-            use snob_engine::actions::profile::{MutualPolicy, Visibility};
+            use snob_engine::actions::profile::Visibility;
             use snob_engine::api::{self, Call, Who};
             let viewer = acting_as(&paths, viewer).ok_or(Unread::NoSession)?;
             let username = who.username.clone().ok_or(Unread::Nobody)?;
             // `snob profile`'s own read, less the stories, of the account
-            // whose pk the page already holds.
-            let request = api::content::profile::Request {
-                target: Some(username),
-                mutual: MutualPolicy::Defer,
-                stories: false,
+            // whose pk the page already holds, with the pictures it draws
+            // kept in the account's cache.
+            let request = api::content::profile_page::Request {
+                target: username,
                 known: Some(who.pk),
             };
-            let read = engine
-                .run::<api::content::Profile>(Call::quiet(Who::Pk(viewer)), request)
+            let page = engine
+                .run::<api::content::ProfilePage>(Call::quiet(Who::Pk(viewer)), request)
                 .await
-                .map_err(|failure| unread(&paths, viewer, failure.error()))?
-                .profile;
-            // The pictures the page draws come from the CDN through the
-            // account's tab, as every picture of a view does.
-            let (_, app) = opened_as(&paths, &secrets, viewer, None, None)?;
-            // The default avatar is no picture to fetch large, as `snob pfp`
-            // says of it.
-            if !read.pfp_anonymous {
-                lock(&addresses).insert(
-                    read.pk,
-                    Largest {
-                        username: read.username.clone(),
-                        fallback: read.pfp_url.clone(),
-                        full_size: read.pfp_full_size.clone(),
-                    },
-                );
-            }
-            let keeper = app.cache();
-            let picture = match snob_engine::runtime::cache::picture(&paths, viewer, read.pk) {
-                Some(kept) => Some(kept),
-                None if read.pfp_anonymous => None,
-                None => match (&keeper, read.pfp_small.as_deref()) {
-                    (Some(keeper), Some(address)) => {
-                        keeper.fetch_picture(&app, read.pk, address).await
-                    }
-                    _ => None,
-                },
-            };
+                .map_err(|failure| unread(&paths, viewer, failure.error()))?;
+            let read = page.read.profile;
             let visible = matches!(read.highlights, Visibility::Shown(_));
-            let mut highlights = Vec::new();
-            if let Visibility::Shown(tray) = read.highlights {
-                for highlight in tray {
-                    let cover = match (&keeper, highlight.cover.as_deref()) {
-                        (Some(keeper), Some(address)) => {
-                            keeper
-                                .fetch_drawing(&app, Drawing::Cover, &highlight.id, address)
-                                .await
-                        }
-                        _ => None,
-                    };
-                    highlights.push(Highlight {
+            let mut covers = page.covers.into_iter();
+            let highlights = match read.highlights {
+                Visibility::Shown(tray) => tray
+                    .into_iter()
+                    .map(|highlight| Highlight {
+                        cover: covers
+                            .find(|(id, _)| *id == highlight.id)
+                            .and_then(|(_, cover)| cover),
                         id: highlight.id,
                         title: highlight.title,
-                        cover,
-                    });
-                }
-            }
+                    })
+                    .collect(),
+                Visibility::Hidden => Vec::new(),
+            };
             Ok(Profile {
                 named: Named {
                     pk: read.pk,
@@ -300,7 +260,7 @@ impl ProfileBackend for Engine {
                 following: read.following,
                 posts: read.posts,
                 story_up: read.story_up,
-                picture,
+                picture: page.picture,
                 highlights,
                 visible: Some(visible),
                 you_follow: read.relation.map(|relation| relation.you_follow),
@@ -493,41 +453,27 @@ impl ProfileBackend for Engine {
 
     fn full_picture(&self, who: Named, viewer: Pk) -> Answer<Option<PathBuf>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
-        let largest = lock(&self.addresses).get(&who.pk).cloned();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
-            let key = who.pk.to_string();
-            if let Some(kept) =
-                snob_engine::runtime::cache::drawing(&paths, viewer, Drawing::Largest, &key)
-            {
+            if let Some(kept) = snob_engine::runtime::cache::drawing(
+                &paths,
+                viewer,
+                Drawing::Largest,
+                &who.pk.to_string(),
+            ) {
                 return Some(kept);
             }
             let small = || snob_engine::runtime::cache::picture(&paths, viewer, who.pk);
-            let Some(largest) = largest else {
+            // Where the last profile read named it, kept with what the page
+            // showed: none, and the small picture is all there is.
+            if snob_engine::runtime::cache::largest_at(&paths, viewer, who.pk).is_none() {
+                return small();
+            }
+            let Ok((_, app)) = opened_as(&paths, &secrets, viewer, None, None) else {
                 return small();
             };
-            let (_, app) = opened_as(&paths, &secrets, viewer, None, None).ok()?;
             // `snob pfp`'s own choice of picture.
-            let picture = snob_engine::actions::profile::picture(
-                &app,
-                who.pk,
-                &largest.username,
-                largest.fallback,
-                largest.full_size,
-            )
-            .await;
-            let kept = match (picture, app.cache()) {
-                (Ok(picture), Some(keeper)) => {
-                    keeper.drawing(Drawing::Largest, &key, &picture.bytes)
-                }
-                (Ok(_), None) => None,
-                // Not the error's own words: they can hold the address.
-                (Err(_), _) => {
-                    tracing::debug!("the largest picture was not fetched");
-                    None
-                }
-            };
-            kept.or_else(small)
+            snob_engine::actions::profile::largest(&app, who.pk).await
         })
     }
 

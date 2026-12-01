@@ -447,6 +447,12 @@ impl App {
             .map(|a| (a.follower_count, a.following_count)))
     }
 
+    /// The directories this run's account is under: none for an app wired by
+    /// hand.
+    pub(crate) fn app_paths(&self) -> Option<&AppPaths> {
+        self.app_paths.as_ref()
+    }
+
     /// What keeps the answers of this run's account in its cache
     /// (`crate::runtime::cache`): none for an app wired by hand.
     pub fn cache(&self) -> Option<crate::runtime::cache::Keeper> {

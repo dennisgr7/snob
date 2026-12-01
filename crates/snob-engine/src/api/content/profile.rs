@@ -9,7 +9,7 @@ use snob_core::Pk;
 
 use crate::actions::profile::{self, MutualPolicy, Read, Reads};
 use crate::actions::whose::Whose;
-use crate::api::{Cx, Entry, Failure, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct Profile;
 
@@ -33,7 +33,14 @@ impl UseCase for Profile {
         name: "profile",
         sends: Sends::Reads,
         held: WhenHeld::Refuse,
-        fronts: Fronts::ALL,
+        fronts: Fronts {
+            cli: Offer::Yes,
+            mcp: Offer::Yes,
+            app: Offer::No(
+                "the app reads a profile as its page draws it, its pictures kept as files: \
+                 ProfilePage",
+            ),
+        },
     };
     type Request = Request;
     type Out = Read;

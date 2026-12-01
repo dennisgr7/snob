@@ -271,7 +271,9 @@ pub trait ProfileBackend: Send + Sync + 'static {
     ) -> Answer<()>;
 
     /// `who`'s picture at the largest size its profile names, on disk:
-    /// fetched from the CDN once, for the viewer. None when there is none.
+    /// fetched from the CDN once, for the viewer, from where the last read
+    /// of its profile named it, an app started since included. None when
+    /// there is none.
     fn full_picture(&self, who: Named, viewer: Pk) -> Answer<Option<PathBuf>>;
 
     /// The bytes of the largest picture of `who` on disk, for the clipboard.

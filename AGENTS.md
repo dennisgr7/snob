@@ -105,7 +105,7 @@ workspace of its own with its own `Cargo.lock`, links `snob-engine` and `snob-co
   saying so.
 - **The move to use cases is under way**: whoami, status, the account list, the
   account in use, signing out, purge, a list, a stored list, the dry run, a scan, a
-  stored scan, captures, changes, the scans, profile, posts, a post, a post's likers,
+  stored scan, captures, changes, the scans, profile, a profile's page, posts, a post, a post's likers,
   stories, highlights, the profile picture, fetch, the downloads told as a document
   (`-d --json`, an agent's), follow, unfollow, like, unlike, the automations and the
   jobs run as use cases; every other action (a person's own `-d`, the views) still

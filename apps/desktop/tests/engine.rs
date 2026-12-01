@@ -763,6 +763,44 @@ fn a_profile_page_reads_through_the_engine_and_keeps_its_pictures_in_the_cache()
     assert_eq!(kept.followers, profile.followers);
 }
 
+/// Where a profile's largest picture is, as its page read named it, is kept
+/// in the account's cache: **an app started again finds the picture its page
+/// offers**, rather than only its small one.
+#[test]
+fn a_largest_picture_is_found_after_a_restart() {
+    use snob_desktop::state::flow::Named;
+
+    let Some((_root, sandbox, engine)) = backend() else {
+        return;
+    };
+    signed_in(&engine, &session_id(world::ME, "restart"));
+    let someone = Named {
+        pk: Pk::new(world::SOMEONE),
+        username: Some("someone".to_string()),
+    };
+    let profile = engine
+        .profile(someone.clone(), Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .expect("the profile is read");
+    let small = profile.picture.expect("its small picture");
+    drop(engine);
+
+    let again = opened_on(&sandbox);
+    let largest = again
+        .full_picture(someone, Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .expect("its largest picture");
+    let cache = sandbox.paths.account(Pk::new(world::ME)).cache_dir();
+    assert!(
+        largest.starts_with(cache.join("full")),
+        "the largest, not the small one at {}: {}",
+        small.display(),
+        largest.display()
+    );
+}
+
 /// What a scan would cost is priced as the walk will send it, from a page or
 /// not, as the command line's dry run and the MCP server price it
 /// (`a_client_would_use_a_page`): never from the environment alone.

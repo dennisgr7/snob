@@ -82,7 +82,8 @@ Use cases today: `accounts::Whoami`, `accounts::Status`, `accounts::Accounts`,
 `accounts::Purge`, `accounts::Storage` (the app's storage page alone),
 `lists::List` (a list or a crossing, walked), `lists::StoredList`, `lists::DryRun` (of
 a list and of a scan), `lists::Scan`, `lists::StoredScan`, `history::Snapshots`,
-`history::Changes`, `history::Scans`, `content::Profile`, `content::Posts` (a grid's
+`history::Changes`, `history::Scans`, `content::Profile`, `content::ProfilePage` (a
+profile as the app's page draws it, its pictures kept as files), `content::Posts` (a grid's
 or a tab's listing), `content::Post` (a post printed with its comments),
 `content::Likers`, `media::Stories`, `media::Highlights` (the tray, or what one
 highlight holds), `media::Pfp`, `media::Fetch`, `media::{DownloadPost,
@@ -100,7 +101,7 @@ Left to move, in the order they depend on each other:
 1. A person's own `-d` (files named by the listing's numbers, `-o FILE`, `-o -`,
    whole highlights through `actions::highlights::save_highlights`, which keeps
    the pace between them and stops at the first refusal), a post looked into from
-   a grid, and the page of a profile as the app reads it.
+   a grid, and the app's tabs, largest picture and login.
 2. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the
    engine's insides no longer public.
 
@@ -430,7 +431,9 @@ compile; the session is an explicit header on the one client meant to carry it.
   sign-out.
 - **The views' cache** (`accounts/<pk>/cache/`, `store::cache`,
   `runtime::cache`): what the account was last shown of each account,
-  by pk (`profiles/<pk>.json`: names, bio, counts, how the two stand), its
+  by pk (`profiles/<pk>.json`: names, bio, counts, how the two stand, and
+  where its largest picture is, `cache::Addresses`, never handed to an
+  agent), its
   highlights (`trays/<pk>.json`) and the first page of each of its tabs
   (`grids/<pk>-<tab>.json`), the small pictures it was shown
   (`pictures/<pk>.jpg`), and the other pictures a view drew
@@ -439,8 +442,10 @@ compile; the session is an explicit header on the one client meant to carry it.
   usual requests run. **It adds no request, and spares none but a
   picture already kept**, which is not downloaded again: a post's
   thumbnail, which never changes (`Keeper::fetch_thumb`), and the small
-  and the largest picture the app draws of an account (the app's
-  `ProfileBackend::profile`, `pictures` and `full_picture`), so a changed one is
+  and the largest picture the app draws of an account
+  (`api::content::ProfilePage`, the app's `pictures`, and
+  `actions::profile::largest`, which finds the largest from where the last
+  profile read named it, after a restart too), so a changed one is
   shown once the kept one is swept; a highlight's cover is downloaded
   again, as it can change. Without a browser (`SNOB_NO_BROWSER`) a kept
   largest picture also spares the by-id request that names its address.

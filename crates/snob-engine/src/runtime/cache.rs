@@ -20,7 +20,9 @@
 use std::path::PathBuf;
 
 use crate::store::cache::{self, Shown, Tab};
-pub use crate::store::cache::{Drawing, KeptGrid, KeptHighlight, KeptKind, KeptPost, KeptTray};
+pub use crate::store::cache::{
+    Addresses, Drawing, KeptGrid, KeptHighlight, KeptKind, KeptPost, KeptTray,
+};
 use crate::store::db::{Store, users};
 use crate::store::paths::{AccountPaths, AppPaths};
 use crate::store::viewer::Card;
@@ -160,6 +162,17 @@ pub fn kept_post(post: &Post) -> KeptPost {
     }
 }
 
+/// Where `pk`'s largest picture is, as the last profile read `viewer` was
+/// shown named it, with its name: none for the default avatar, or when no
+/// read named it. **Read from the cache, sending nothing**, so a page opened
+/// before a restart offers its picture after it.
+pub fn largest_at(paths: &AppPaths, viewer: Pk, pk: Pk) -> Option<(String, Addresses)> {
+    let shown = cache::load(&paths.account(viewer), pk)?;
+    let largest = shown.largest?;
+    let username = shown.username?;
+    (largest.fallback.is_some() || largest.full_size.is_some()).then_some((username, largest))
+}
+
 /// The largest picture of `pk` kept for `viewer`, else its small one.
 pub fn largest(paths: &AppPaths, viewer: Pk, pk: Pk) -> Option<PathBuf> {
     drawing(paths, viewer, Drawing::Largest, &pk.to_string()).or_else(|| picture(paths, viewer, pk))
@@ -190,11 +203,26 @@ impl Keeper {
         !self.account.refuses_session(self.made)
     }
 
-    /// Keeps what a profile read answered.
+    /// Keeps what a profile read answered, where its largest picture is
+    /// included ([`largest_at`]).
     pub fn profile(&self, info: &WebProfileInfo) {
         let own = info.id == self.account.pk();
         let text = crate::actions::profile::sanitize(info);
         let counted = info.counters_are_knowable();
+        let largest = if info.anonymous_picture == Some(true) {
+            Some(Addresses::default())
+        } else {
+            let fallback = info
+                .profile_pic_url_hd
+                .clone()
+                .or_else(|| info.profile_pic_url.clone());
+            let full_size = crate::actions::profile::full_size_of(info);
+            // An answer that names no picture says nothing of where it is.
+            (fallback.is_some() || full_size.is_some()).then_some(Addresses {
+                fallback,
+                full_size,
+            })
+        };
         self.merge(
             info.id,
             Shown {
@@ -212,6 +240,7 @@ impl Keeper {
                 you_follow: info.followed_by_viewer.filter(|_| !own),
                 follows_you: info.follows_viewer.filter(|_| !own),
                 seen_at: None,
+                largest,
             },
         );
     }
@@ -281,6 +310,31 @@ impl Keeper {
         let bytes = downloaded(app.client(), address, MAX_SMALL_PICTURE).await?;
         self.picture(pk, &bytes);
         cache::picture(&self.account, pk)
+    }
+
+    /// The small picture of `pk` a page draws: **the one kept, with nothing
+    /// downloaded** (for the viewer's own account, its card's first), else
+    /// the one at `address`; none for the default avatar.
+    pub async fn small_picture(
+        &self,
+        app: &App,
+        pk: Pk,
+        address: Option<&str>,
+        anonymous: bool,
+    ) -> Option<PathBuf> {
+        if pk == self.account.pk() {
+            let own = self.account.viewer_picture();
+            if own.is_file() {
+                return Some(own);
+            }
+        }
+        if let Some(kept) = cache::picture(&self.account, pk) {
+            return Some(kept);
+        }
+        match address {
+            Some(address) if !anonymous => self.fetch_picture(app, pk, address).await,
+            _ => None,
+        }
     }
 
     /// The drawing named `key` at `address`, downloaded for a view that

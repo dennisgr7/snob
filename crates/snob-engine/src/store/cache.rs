@@ -105,6 +105,34 @@ pub struct Shown {
     /// When an answer last said any of this.
     #[serde(default)]
     pub seen_at: Option<Epoch>,
+    /// Where its largest picture is, as the last profile read named it.
+    #[serde(default)]
+    pub largest: Option<Addresses>,
+}
+
+/// Where an account's largest picture is, as a profile read named it: what
+/// `actions::profile::picture` takes, so the picture a page offers is found
+/// after a restart with no request of its own. **Both none for the default
+/// avatar**, which is no picture to fetch. Addresses of the CDN, kept with
+/// what else the account was shown and never handed to an agent.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Addresses {
+    /// The picture at the size the page serves.
+    #[serde(default)]
+    pub fallback: Option<String>,
+    /// The full-size picture, when the read carried it.
+    #[serde(default)]
+    pub full_size: Option<String>,
+}
+
+/// Says whether each address is known, never the address.
+impl std::fmt::Debug for Addresses {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Addresses")
+            .field("fallback", &self.fallback.is_some())
+            .field("full_size", &self.full_size.is_some())
+            .finish()
+    }
 }
 
 impl Shown {
@@ -126,6 +154,7 @@ impl Shown {
             you_follow: newer.you_follow.or(self.you_follow),
             follows_you: newer.follows_you.or(self.follows_you),
             seen_at: newer.seen_at.or(self.seen_at),
+            largest: newer.largest.or(self.largest),
         }
     }
 }
@@ -542,6 +571,34 @@ mod tests {
         assert_eq!(kept.followers, Some(26));
         assert_eq!(kept.following, Some(11));
         assert_eq!(kept.full_name.as_deref(), Some("Invented Name"));
+    }
+
+    /// A newer read names where the largest picture is now, the default
+    /// avatar's none included; an answer that names none leaves it.
+    #[test]
+    fn where_the_largest_picture_is_stays_until_a_read_names_it_again() {
+        let at = |fallback: &str| Addresses {
+            fallback: Some(fallback.into()),
+            full_size: None,
+        };
+        let kept = Shown {
+            largest: Some(at("https://cdn.example/a.jpg")),
+            ..shown()
+        };
+        let counted = kept.clone().updated_by(Shown {
+            followers: Some(26),
+            ..Shown::default()
+        });
+        assert_eq!(counted.largest, Some(at("https://cdn.example/a.jpg")));
+        let removed = counted.updated_by(Shown {
+            largest: Some(Addresses::default()),
+            ..Shown::default()
+        });
+        assert_eq!(removed.largest, Some(Addresses::default()));
+        assert_eq!(
+            format!("{:?}", at("https://cdn.example/a.jpg")),
+            "Addresses { fallback: true, full_size: false }"
+        );
     }
 
     #[test]
