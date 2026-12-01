@@ -15,6 +15,7 @@ pub mod doc;
 pub mod duration;
 pub mod filters;
 pub mod model;
+pub mod outcome;
 pub mod secret;
 pub mod session;
 pub mod sets;

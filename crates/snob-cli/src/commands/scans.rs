@@ -7,15 +7,15 @@
 //! What moved is between two scans, never a scan and a list read alone.
 
 use anyhow::Result;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::history::{Read, StoredScan};
 use snob_engine::api::{self, Document as _};
-use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::{Format, ScansArgs};
 use crate::output::grid::{Grid, Value};
 use crate::output::{self, Presentation, Rendered};
 
-pub async fn run(args: ScansArgs) -> Result<ExitCode> {
+pub async fn run(args: ScansArgs) -> Result<Outcome> {
     let destination = args.output.path.as_deref();
     let format = output::effective_format(args.output.format, destination);
     output::check_destination(format, destination)?;
@@ -38,7 +38,7 @@ pub async fn run(args: ScansArgs) -> Result<ExitCode> {
         1 => "1 account's lists are stored here.".to_string(),
         n => format!("{n} accounts' lists are stored here."),
     });
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// One row per account, as a table, csv, markdown or a workbook shows it.

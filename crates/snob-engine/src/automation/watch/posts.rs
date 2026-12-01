@@ -38,8 +38,8 @@ use snob_ig::shortcode::MediaPk;
 use crate::actions::lists::target;
 use crate::actions::posts::{self, Post};
 use crate::automation::watch::Watched;
-use crate::foundations::exit::ExitCode;
 use crate::session::app::Acting;
+use snob_core::outcome::Outcome;
 
 /// The shortest time between two reads of one account's grid: an hour.
 ///
@@ -103,7 +103,7 @@ pub enum PostsSkipped {
     ReadRecently,
     /// The read stopped short: canceled, a critical battery, or a push-back,
     /// with what Instagram said when it said something.
-    Incomplete(StopReason, Option<ExitCode>),
+    Incomplete(StopReason, Option<Outcome>),
     /// A private account the viewer does not follow.
     Hidden,
     /// No browser to read the grid from (`SNOB_NO_BROWSER`).
@@ -237,10 +237,10 @@ pub async fn look(
         // A push-back ends the posts of this run, as it ends a list: the
         // transport has written the cooldown, and what the lists concluded is
         // still reported. Anything else is the run's.
-        Err(e) if crate::foundations::exit::exit_code_for(&e) == ExitCode::RateLimited => {
+        Err(e) if crate::foundations::exit::exit_code_for(&e) == Outcome::RateLimited => {
             Ok(Some(PostsLook::skipped(
                 known,
-                PostsSkipped::Incomplete(StopReason::RateLimit, Some(ExitCode::RateLimited)),
+                PostsSkipped::Incomplete(StopReason::RateLimit, Some(Outcome::RateLimited)),
             )))
         }
         Err(e) => Err(e),
@@ -497,7 +497,7 @@ pub async fn save_new(app: &Acting, tick: &mut super::TickReport, watched: &Watc
                 }
             }
             // Ctrl+C: the tick ends, and nothing of it is committed.
-            Err(e) if crate::foundations::exit::exit_code_for(&e) == ExitCode::Interrupted => {
+            Err(e) if crate::foundations::exit::exit_code_for(&e) == Outcome::Interrupted => {
                 return Err(e);
             }
             // A push-back, or the cooldown it started: no further file is

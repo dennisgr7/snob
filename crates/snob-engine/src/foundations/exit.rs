@@ -7,64 +7,66 @@ use snob_core::doc::error::{ErrorDoc, Reason};
 use snob_core::model::StopReason;
 use snob_ig::error::IgError;
 
-/// How a run ended, under the name the process exits with.
-pub use snob_core::watch::RunOutcome as ExitCode;
+#[deprecated(note = "renamed `snob_core::outcome::Outcome`, kept for one release")]
+pub type ExitCode = snob_core::outcome::Outcome;
+
+use snob_core::outcome::Outcome;
 
 /// The number the process exits with for `outcome`.
-pub fn code(outcome: ExitCode) -> u8 {
+pub fn code(outcome: Outcome) -> u8 {
     snob_core::doc::error::exit_number(outcome)
 }
 
 /// The outcome a process exit number stands for, read back from a child or a
 /// job; `None` for one no run of this program exits with (a signal, clap's 2,
 /// or a newer build's).
-pub fn outcome_of(number: i32) -> Option<ExitCode> {
-    ExitCode::ALL
+pub fn outcome_of(number: i32) -> Option<Outcome> {
+    Outcome::ALL
         .into_iter()
         .find(|outcome| i32::from(code(*outcome)) == number)
 }
 
 /// The code for what Instagram said, when a walk stopped because it said
 /// something.
-pub fn from_ig_error(e: &IgError) -> ExitCode {
+pub fn from_ig_error(e: &IgError) -> Outcome {
     match e {
         IgError::SessionExpired | IgError::SignedOutHere | IgError::UserAgentMismatch => {
-            ExitCode::NoSession
+            Outcome::NoSession
         }
-        IgError::Challenge { .. } | IgError::Checkpoint { .. } => ExitCode::Challenge,
+        IgError::Challenge { .. } | IgError::Checkpoint { .. } => Outcome::Challenge,
         // `InCooldown` is the backstop in `Pacer::clear` answering, and it
         // exits the same way the explicit gates in front of it do.
         IgError::RateLimited | IgError::FeedbackRequired | IgError::InCooldown { .. } => {
-            ExitCode::RateLimited
+            Outcome::RateLimited
         }
         // Ctrl+C during the budget's owed wait comes back through the
         // client rather than through the token, so it arrives here as an
         // error — and it is still the user stopping, which `from_stop_reason`
         // answers with 130 for the very same event.
-        IgError::Canceled => ExitCode::Interrupted,
+        IgError::Canceled => Outcome::Interrupted,
         // The same stop at a limit the caller set rather than a key, so the
         // same code `from_stop_reason` gives the walk it ends (`Canceled`).
-        IgError::WaitTooLong { .. } => ExitCode::Interrupted,
-        _ => ExitCode::Error,
+        IgError::WaitTooLong { .. } => Outcome::Interrupted,
+        _ => Outcome::Error,
     }
 }
 
 /// The code for a result that had to be refused because a walk stopped early
 /// for this reason.
-pub fn from_stop_reason(reason: StopReason) -> ExitCode {
+pub fn from_stop_reason(reason: StopReason) -> Outcome {
     match reason {
-        StopReason::Canceled => ExitCode::Interrupted,
-        StopReason::RateLimit => ExitCode::RateLimited,
-        StopReason::SessionInvalid => ExitCode::NoSession,
+        StopReason::Canceled => Outcome::Interrupted,
+        StopReason::RateLimit => Outcome::RateLimited,
+        StopReason::SessionInvalid => Outcome::NoSession,
         StopReason::Completed
         | StopReason::PageLimit
         | StopReason::Truncated
-        | StopReason::Network => ExitCode::Error,
+        | StopReason::Network => Outcome::Error,
     }
 }
 
 /// Digs the code out of an error chain.
-pub fn from_chain(error: &anyhow::Error) -> Option<ExitCode> {
+pub fn from_chain(error: &anyhow::Error) -> Option<Outcome> {
     error
         .chain()
         .find_map(|cause| cause.downcast_ref::<ExitError>())
@@ -72,7 +74,7 @@ pub fn from_chain(error: &anyhow::Error) -> Option<ExitCode> {
 }
 
 /// The exit code for a failed run, from whatever in the chain knows it.
-pub fn exit_code_for(error: &anyhow::Error) -> ExitCode {
+pub fn exit_code_for(error: &anyhow::Error) -> Outcome {
     if let Some(code) = from_chain(error) {
         return code;
     }
@@ -89,13 +91,13 @@ pub fn exit_code_for(error: &anyhow::Error) -> ExitCode {
                 })
                 .map(from_ig_error)
         })
-        .unwrap_or(ExitCode::Error)
+        .unwrap_or(Outcome::Error)
 }
 
 /// An error that already knows its exit code.
 #[derive(Debug)]
 pub struct ExitError {
-    pub code: ExitCode,
+    pub code: Outcome,
     message: String,
     /// What to do about it, kept apart from what happened, so the printer can
     /// put it on its own `hint:` line rather than under `error:`, where it
@@ -114,7 +116,7 @@ pub struct ExitError {
 }
 
 impl ExitError {
-    pub fn new(code: ExitCode, message: impl Into<String>) -> Self {
+    pub fn new(code: Outcome, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -270,10 +272,10 @@ impl Failure {
 
     /// A run stopped by whoever runs it, with nothing more sent.
     pub fn interrupted() -> Self {
-        Self::of(ExitError::new(ExitCode::Interrupted, "stopped; nothing more was sent").into())
+        Self::of(ExitError::new(Outcome::Interrupted, "stopped; nothing more was sent").into())
     }
 
-    pub fn kind(&self) -> ExitCode {
+    pub fn kind(&self) -> Outcome {
         self.doc.code
     }
 
@@ -329,7 +331,7 @@ fn filtered(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snob_core::watch::{RecordedOutcome, RunOutcome};
+    use snob_core::outcome::{Outcome, RecordedOutcome};
 
     /// The token a code writes is the token that reads back as it, and the
     /// run log records it as itself.
@@ -341,10 +343,10 @@ mod tests {
     /// cannot tell a challenge from a plain failure.
     #[test]
     fn every_exit_code_reads_back_from_the_token_it_writes() {
-        assert_eq!(ExitCode::ALL.len(), 6, "a code was added or dropped");
-        for code in ExitCode::ALL {
+        assert_eq!(Outcome::ALL.len(), 6, "a code was added or dropped");
+        for code in Outcome::ALL {
             assert_eq!(
-                RunOutcome::from_token(code.as_str()),
+                Outcome::from_token(code.as_str()),
                 Some(code),
                 "{code:?} writes {:?} and does not read back from it",
                 code.as_str()
@@ -356,17 +358,17 @@ mod tests {
             );
         }
 
-        let mut outcomes: Vec<&str> = ExitCode::ALL.iter().map(|c| c.as_str()).collect();
+        let mut outcomes: Vec<&str> = Outcome::ALL.iter().map(|c| c.as_str()).collect();
         outcomes.sort_unstable();
         outcomes.dedup();
         assert_eq!(
             outcomes.len(),
-            ExitCode::ALL.len(),
+            Outcome::ALL.len(),
             "two codes share one outcome"
         );
 
         assert_eq!(
-            RunOutcome::from_token("rate-limited"),
+            Outcome::from_token("rate-limited"),
             None,
             "a spelling this build does not write is not an outcome it knows"
         );
@@ -377,12 +379,12 @@ mod tests {
     #[test]
     fn every_code_has_a_stable_token() {
         let codes = [
-            (ExitCode::Ok, "ok"),
-            (ExitCode::Error, "error"),
-            (ExitCode::NoSession, "no_session"),
-            (ExitCode::Challenge, "challenge"),
-            (ExitCode::RateLimited, "rate_limited"),
-            (ExitCode::Interrupted, "interrupted"),
+            (Outcome::Ok, "ok"),
+            (Outcome::Error, "error"),
+            (Outcome::NoSession, "no_session"),
+            (Outcome::Challenge, "challenge"),
+            (Outcome::RateLimited, "rate_limited"),
+            (Outcome::Interrupted, "interrupted"),
         ];
         let mut seen = std::collections::HashSet::new();
         for (code, token) in codes {
@@ -395,25 +397,22 @@ mod tests {
     /// match gives them, so nothing else can pin them.
     #[test]
     fn every_outcome_exits_with_its_documented_number() {
-        let numbers: Vec<u8> = ExitCode::ALL.into_iter().map(code).collect();
+        let numbers: Vec<u8> = Outcome::ALL.into_iter().map(code).collect();
         assert_eq!(numbers, [0, 1, 3, 4, 5, 130]);
     }
 
     #[test]
     fn a_refused_result_keeps_the_documented_codes() {
-        assert_eq!(
-            from_stop_reason(StopReason::Canceled),
-            ExitCode::Interrupted
-        );
+        assert_eq!(from_stop_reason(StopReason::Canceled), Outcome::Interrupted);
         assert_eq!(
             from_stop_reason(StopReason::RateLimit),
-            ExitCode::RateLimited
+            Outcome::RateLimited
         );
         assert_eq!(
             from_stop_reason(StopReason::SessionInvalid),
-            ExitCode::NoSession
+            Outcome::NoSession
         );
-        assert_eq!(from_stop_reason(StopReason::PageLimit), ExitCode::Error);
+        assert_eq!(from_stop_reason(StopReason::PageLimit), Outcome::Error);
     }
 
     /// The two roads to the same event have to arrive at the same code.
@@ -425,39 +424,36 @@ mod tests {
     /// happened to be sleeping at the time.
     #[test]
     fn a_cancellation_is_the_users_code_whichever_path_it_arrives_by() {
-        assert_eq!(from_ig_error(&IgError::Canceled), ExitCode::Interrupted);
-        assert_eq!(
-            from_stop_reason(StopReason::Canceled),
-            ExitCode::Interrupted
-        );
+        assert_eq!(from_ig_error(&IgError::Canceled), Outcome::Interrupted);
+        assert_eq!(from_stop_reason(StopReason::Canceled), Outcome::Interrupted);
     }
 
     /// The rest of the mapping, so a later arm cannot be added over one of
     /// these by accident.
     #[test]
     fn what_instagram_said_decides_the_code() {
-        assert_eq!(from_ig_error(&IgError::SessionExpired), ExitCode::NoSession);
-        assert_eq!(from_ig_error(&IgError::SignedOutHere), ExitCode::NoSession);
+        assert_eq!(from_ig_error(&IgError::SessionExpired), Outcome::NoSession);
+        assert_eq!(from_ig_error(&IgError::SignedOutHere), Outcome::NoSession);
         assert_eq!(
             from_ig_error(&IgError::Checkpoint { url: None }),
-            ExitCode::Challenge
+            Outcome::Challenge
         );
-        assert_eq!(from_ig_error(&IgError::RateLimited), ExitCode::RateLimited);
+        assert_eq!(from_ig_error(&IgError::RateLimited), Outcome::RateLimited);
         assert_eq!(
             from_ig_error(&IgError::Decode("not json".into())),
-            ExitCode::Error
+            Outcome::Error
         );
     }
 
     #[test]
     fn the_code_survives_an_anyhow_chain() {
         let error: anyhow::Error =
-            ExitError::new(ExitCode::RateLimited, "refused for the test").into();
-        assert_eq!(from_chain(&error), Some(ExitCode::RateLimited));
+            ExitError::new(Outcome::RateLimited, "refused for the test").into();
+        assert_eq!(from_chain(&error), Some(Outcome::RateLimited));
 
         // Wrapped in context, which is what really happens on the way up.
         let wrapped = error.context("while doing something else");
-        assert_eq!(from_chain(&wrapped), Some(ExitCode::RateLimited));
+        assert_eq!(from_chain(&wrapped), Some(Outcome::RateLimited));
     }
 
     /// An error that never carried one has none to give, and `main` falls back
@@ -469,13 +465,13 @@ mod tests {
 
     #[test]
     fn a_failure_reads_its_code_reason_and_hint_from_the_chain() {
-        let error: anyhow::Error = ExitError::new(ExitCode::Error, "held\x1b[2K")
+        let error: anyhow::Error = ExitError::new(Outcome::Error, "held\x1b[2K")
             .with_reason("busy")
             .with_hint("wait")
             .with_retry_at(EpochMs::new(1_500))
             .into();
         let failure = Failure::of(error.context("while opening"));
-        assert_eq!(failure.kind(), ExitCode::Error);
+        assert_eq!(failure.kind(), Outcome::Error);
         assert_eq!(failure.reason(), Some(Reason::Busy));
         assert_eq!(failure.doc.message, "while opening");
         assert_eq!(failure.doc.causes, ["held[2K"]);
@@ -511,7 +507,7 @@ mod tests {
             }
             .into(),
         );
-        assert_eq!(waited.kind(), ExitCode::Interrupted);
+        assert_eq!(waited.kind(), Outcome::Interrupted);
         assert_eq!(waited.reason(), Some(Reason::BudgetWait));
 
         let missing = Failure::of(
@@ -528,11 +524,11 @@ mod tests {
             }
             .into(),
         );
-        assert_eq!(held.kind(), ExitCode::RateLimited);
+        assert_eq!(held.kind(), Outcome::RateLimited);
         assert_eq!(held.doc.cooldown_until, Some(snob_core::Epoch::new(4)));
 
         let plain = Failure::of(anyhow::anyhow!("plain"));
-        assert_eq!((plain.kind(), plain.reason()), (ExitCode::Error, None));
+        assert_eq!((plain.kind(), plain.reason()), (Outcome::Error, None));
         assert_eq!(plain.into_error().to_string(), "plain");
     }
 }

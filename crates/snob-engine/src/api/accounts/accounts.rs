@@ -62,10 +62,10 @@ mod tests {
     use super::*;
     use crate::api::{Call, Engine};
     use crate::engine::{EngineConfig, Transport};
-    use crate::foundations::exit::ExitCode;
     use crate::store::paths::AppPaths;
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;
+    use snob_core::outcome::Outcome;
 
     const A: Pk = Pk::new(11);
     const B: Pk = Pk::new(22);
@@ -119,7 +119,7 @@ mod tests {
         let named = list(&engine, Who::Named("bob".into())).await.unwrap();
         assert_eq!(named.viewer.map(|viewer| viewer.pk), Some(B));
         let refused = list(&engine, Who::Named("carol".into())).await.unwrap_err();
-        assert_eq!(refused.kind(), ExitCode::Error);
+        assert_eq!(refused.kind(), Outcome::Error);
 
         Registry::update(&paths, |registry| registry.active = Some(A)).unwrap();
         let chosen = list(&engine, Who::Active).await.unwrap();

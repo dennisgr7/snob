@@ -725,10 +725,10 @@ impl snob_core::doc::Document for Priced {
     const NAME: &'static str = "estimate";
     /// In a cooldown the dry run still answers, and says a run now would
     /// be refused.
-    fn outcome(&self) -> crate::foundations::exit::ExitCode {
+    fn outcome(&self) -> snob_core::outcome::Outcome {
         match self.estimate.held {
-            Some(_) => crate::foundations::exit::ExitCode::RateLimited,
-            None => crate::foundations::exit::ExitCode::Ok,
+            Some(_) => snob_core::outcome::Outcome::RateLimited,
+            None => snob_core::outcome::Outcome::Ok,
         }
     }
     fn to_json(&self) -> serde_json::Value {
@@ -811,10 +811,7 @@ mod tests {
         use snob_core::doc::Document as _;
         let priced = populated();
         assert_eq!(document(&priced.estimate, &priced.viewer), doc::populated());
-        assert_eq!(
-            priced.outcome(),
-            crate::foundations::exit::ExitCode::RateLimited
-        );
+        assert_eq!(priced.outcome(), snob_core::outcome::Outcome::RateLimited);
         assert_eq!(samples().len(), 1);
         insta::assert_snapshot!(serde_json::to_string_pretty(&priced.to_json()).unwrap());
     }
@@ -1097,7 +1094,7 @@ mod tests {
         let refused = estimate_for(&store, &account, &query, &kinds, true).unwrap_err();
         assert_eq!(
             crate::foundations::exit::from_chain(&refused),
-            Some(crate::foundations::exit::ExitCode::NoSession)
+            Some(snob_core::outcome::Outcome::NoSession)
         );
 
         let session =

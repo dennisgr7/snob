@@ -7,8 +7,8 @@ use crate::store::db::watch as watch_store;
 use crate::store::secrets::SecretStore;
 use snob_core::{Epoch, Pk};
 
-use crate::foundations::exit::ExitCode;
 use crate::store::config::WatchConfig;
+use snob_core::outcome::Outcome;
 use snob_core::watch::schedule::{self, Schedule};
 
 use crate::session::app::{Acting, Held};
@@ -34,10 +34,10 @@ impl Verdict {
     }
 
     /// What a command exits with after reaching this verdict.
-    pub fn exit_code(self) -> ExitCode {
+    pub fn exit_code(self) -> Outcome {
         match self {
-            Self::Failed => ExitCode::Error,
-            Self::Ok | Self::Warned => ExitCode::Ok,
+            Self::Failed => Outcome::Error,
+            Self::Ok | Self::Warned => Outcome::Ok,
         }
     }
 }
@@ -709,12 +709,12 @@ mod tests {
     /// One verdict, one code, whichever command asked and in whichever format.
     #[test]
     fn a_verdict_decides_one_exit_code() {
-        assert_eq!(Verdict::Failed.exit_code(), ExitCode::Error);
+        assert_eq!(Verdict::Failed.exit_code(), Outcome::Error);
 
         // A monitor with no baseline yet will work; it just has nothing to say
         // on its first run, and one sitting out a cooldown is working too.
-        assert_eq!(Verdict::Warned.exit_code(), ExitCode::Ok);
-        assert_eq!(Verdict::Ok.exit_code(), ExitCode::Ok);
+        assert_eq!(Verdict::Warned.exit_code(), Outcome::Ok);
+        assert_eq!(Verdict::Ok.exit_code(), Outcome::Ok);
     }
 
     /// The moments a schedule names, worked out through the evaluator that

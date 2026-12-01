@@ -19,9 +19,10 @@ use snob_ig::model::WebProfileInfo;
 
 use crate::actions::lists::target;
 use crate::actions::media::{self, Holder, Story, story_from};
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::foundations::host;
 use crate::session::app::Acting;
+use snob_core::outcome::Outcome;
 
 /// One highlight as the tray lists it: the cover the profile shows, not yet
 /// its items.
@@ -356,16 +357,16 @@ pub async fn save_highlights(
     tray: &Tray,
     numbers: &[usize],
     destination: Option<&Path>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let mut failed: Vec<String> = Vec::new();
     let mut not_tried: &[usize] = &[];
     let mut stopped_by = None;
     for (at, &number) in numbers.iter().enumerate() {
         if app.cancel().is_canceled() {
-            return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
+            return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
         }
         if at > 0 && app.step_between().await {
-            return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
+            return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
         }
         let (_, entry) = tray.entry(number)?;
         let saved = match items(app, tray, entry).await {
@@ -411,10 +412,10 @@ pub async fn save_highlights(
         }
     }
     if failed.is_empty() {
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     }
     Err(ExitError::new(
-        stopped_by.unwrap_or(ExitCode::Error),
+        stopped_by.unwrap_or(Outcome::Error),
         media::not_saved(&failed, not_tried, numbers.len()),
     )
     .into())

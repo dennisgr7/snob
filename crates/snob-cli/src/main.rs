@@ -8,7 +8,7 @@ use snob_cli::cli::{Cli, Command};
 use snob_cli::commands;
 use snob_cli::commands::sets::SetOp;
 use snob_core::model::ListKind;
-use snob_engine::foundations::exit::ExitCode;
+use snob_core::outcome::Outcome;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::session::account::Registry;
@@ -256,7 +256,7 @@ fn wiring(cli: &Cli) -> anyhow::Result<(AppPaths, bool, Option<String>)> {
     Ok((AppPaths::discover()?, cli.no_keyring, None))
 }
 
-async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
+async fn run(cli: Cli) -> anyhow::Result<Outcome> {
     // First, so a typo in a root's path is an error before anything is done.
     let trust = trust_from(&cli)?;
     let (paths, no_keyring, keyring_namespace) = wiring(&cli)?;
@@ -278,11 +278,11 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match &cli.command {
         Command::Updater(snob_cli::cli::UpdaterCommand::Fetch) => {
             boxed(|| snob_engine::platform::update::fetch(&paths)).await?;
-            return Ok(ExitCode::Ok);
+            return Ok(Outcome::Ok);
         }
         Command::Updater(snob_cli::cli::UpdaterCommand::Apply(apply)) => {
             snob_engine::platform::update::apply_detached(&paths, &apply.exe)?;
-            return Ok(ExitCode::Ok);
+            return Ok(Outcome::Ok);
         }
         _ => {}
     }
@@ -354,7 +354,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             snob_engine::browser::owner::Linger::for_people()
         };
         boxed(|| snob_engine::browser::owner::serve(&paths, linger)).await?;
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     }
     let store = SecretStore::new(paths.clone(), no_keyring);
     let store = match &keyring_namespace {
@@ -479,7 +479,7 @@ fn somebody_waits(cli: &Cli) -> bool {
 }
 
 /// Runs the command, as the account it resolves to when it acts as one.
-async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Result<ExitCode> {
+async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Result<Outcome> {
     // Read here rather than by clap: `purge` is narrowed to one account only
     // by a flag somebody typed, never by the environment.
     let env = std::env::var("SNOB_ACCOUNT").ok();
@@ -676,7 +676,7 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
         | Command::Job(_)
         | Command::Jobs(_)
         | Command::Update(_)
-        | Command::Updater(_) => Ok(ExitCode::Ok),
+        | Command::Updater(_) => Ok(Outcome::Ok),
         // The server and its key are answered in `run`.
         #[cfg(feature = "mcp")]
         Command::Mcp(ref args) => {
@@ -714,7 +714,7 @@ async fn serve_mcp(
     paths: AppPaths,
     store: SecretStore,
     trust: snob_engine::foundations::tls::Trust,
-) -> anyhow::Result<ExitCode> {
+) -> anyhow::Result<Outcome> {
     use snob_engine::agents::mcp_server;
     // The account the server is held to, by a flag or by the environment its
     // children inherit; a server for any account is held to none, so the two
@@ -723,7 +723,7 @@ async fn serve_mcp(
     let pinned = snob_engine::session::account::given(cli.account.as_deref(), env.as_deref());
     if args.any_account && pinned.is_some() {
         return Err(snob_engine::foundations::exit::ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "--any-account lets a call say which account it acts as, and \
              SNOB_ACCOUNT holds this server to one",
         )
@@ -778,7 +778,7 @@ async fn serve_mcp(
                 Some(kept) => snob_mcp::http::listen_at(kept).map_err(anyhow::Error::msg)?,
                 None => {
                     return Err(snob_engine::foundations::exit::ExitError::new(
-                        ExitCode::Error,
+                        Outcome::Error,
                         "--listen was given no address, and none is kept",
                     )
                     .with_hint(

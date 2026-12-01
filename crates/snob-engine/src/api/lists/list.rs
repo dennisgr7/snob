@@ -16,7 +16,8 @@ use crate::actions::lists::{self, Read};
 use crate::api::{
     Act, Ahead, Before, Cx, Entry, Failure, Fronts, Run, Sends, Spec, UseCase, WhenHeld,
 };
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
+use snob_core::outcome::Outcome;
 
 pub struct List;
 
@@ -82,7 +83,7 @@ pub(super) fn same_account(read: &Read, is: Option<Pk>) -> Result<(), Failure> {
 pub(super) fn is_the_account(found: Pk, is: Option<Pk>) -> Result<(), Failure> {
     match is {
         Some(pk) if found != pk => Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "the name now answers to another account; its list is not shown as this one's",
         )
         .with_reason("account_moved")

@@ -324,13 +324,14 @@ pub enum Found {
 /// `canceled`), or a lost job's claim on a list it walks (`walked_elsewhere`,
 /// saying until when).
 pub fn vet(jobs: &[Seen], walk: &Walk, now: i64) -> anyhow::Result<Found> {
-    use crate::foundations::exit::{ExitCode, ExitError};
+    use crate::foundations::exit::ExitError;
     use crate::foundations::sentences;
+    use snob_core::outcome::Outcome;
 
     if let Some(running) = jobs.iter().find(|seen| !seen.status.is_over()) {
         if running.stop_asked {
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!(
                     "{} ({}) was asked to stop and is stopping, and one job runs at a time; \
                      nothing was started",
@@ -352,7 +353,7 @@ pub fn vet(jobs: &[Seen], walk: &Walk, now: i64) -> anyhow::Result<Found> {
             return Ok(Found::Reuse(running.id.clone()));
         }
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             format!(
                 "a job is already running for this account ({}, {}), and one runs at a time; \
                  nothing was started",
@@ -375,7 +376,7 @@ pub fn vet(jobs: &[Seen], walk: &Walk, now: i64) -> anyhow::Result<Found> {
     }) {
         let frees = snob_core::EpochMs::new(frees_at).to_epoch_not_before();
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             format!(
                 "{} stopped without letting go of {}, which another walk may not read until \
                  {}; nothing was started",

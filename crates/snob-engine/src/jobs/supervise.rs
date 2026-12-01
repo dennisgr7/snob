@@ -27,7 +27,7 @@ use crate::store::paths::{AccountPaths, JobId};
 use anyhow::Result;
 
 use super::{GRACE, HEARTBEAT, Job, SCHEMA, State, Status, file, read, show, write};
-use crate::foundations::exit::ExitCode;
+use snob_core::outcome::Outcome;
 
 /// How often it asks whether it should stop, and whether the walk ended.
 const POLL: Duration = Duration::from_secs(1);
@@ -50,7 +50,7 @@ pub async fn run(
     id: &str,
     globals: &[std::ffi::OsString],
     max_wait: Option<Duration>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let Some(id) = JobId::parse(id) else {
         return Err(show::no_such_job(id));
     };
@@ -60,11 +60,11 @@ pub async fn run(
     }
     let Some(_lock) = take_lock(&file(&dir, "lock")).await? else {
         tracing::warn!(job = %id, "another supervisor holds this job");
-        return Ok(ExitCode::Error);
+        return Ok(Outcome::Error);
     };
     let before = read::<State>(&dir, "state.json");
     if before.as_ref().is_some_and(|state| state.status.is_over()) {
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     }
 
     let now = now();
@@ -112,7 +112,7 @@ pub async fn run(
         // (`Seen::walked`).
         state.child_pid = before.as_ref().and_then(|s| s.child_pid);
         write(&dir, "state.json", &state)?;
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     }
     if file(&dir, "stop").exists() {
         state.cancel = true;
@@ -211,7 +211,7 @@ fn end(
     status: Status,
     exit_number: Option<i32>,
     failure: Option<&str>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let now = now();
     state.status = status;
     state.updated_at = now;
@@ -219,7 +219,7 @@ fn end(
     state.exit_number = exit_number;
     state.failure = failure.map(String::from);
     write(dir, "state.json", &state)?;
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 fn now() -> i64 {

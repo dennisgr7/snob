@@ -34,7 +34,7 @@ pub fn choose(prompt: &str, labels: &[&str]) -> Result<Option<usize>> {
                 tui.terminal.clear()?;
                 drop(tui);
                 return Err(snob_engine::foundations::exit::ExitError::new(
-                    snob_engine::foundations::exit::ExitCode::Interrupted,
+                    snob_core::outcome::Outcome::Interrupted,
                     "canceled",
                 )
                 .into());

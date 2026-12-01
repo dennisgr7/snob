@@ -16,7 +16,8 @@ use snob_core::{Epoch, Pk};
 
 use super::run::{named, no_such};
 use super::{Next, all, next_run, problems, problems_among, run_now, runs, said};
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
+use snob_core::outcome::Outcome;
 
 /// How many of each automation's newest runs are listed.
 pub const NEWEST_RUNS: usize = 5;
@@ -107,7 +108,7 @@ fn unplaced(paths: &AppPaths, sentence: &str) -> String {
 pub fn ready(paths: &AppPaths, id: &str) -> Result<Automation> {
     let automation = named(paths, id)?;
     if let Some(problem) = problems(paths, &automation).first() {
-        return Err(ExitError::new(ExitCode::Error, cannot_run(&automation, problem)).into());
+        return Err(ExitError::new(Outcome::Error, cannot_run(&automation, problem)).into());
     }
     Ok(automation)
 }

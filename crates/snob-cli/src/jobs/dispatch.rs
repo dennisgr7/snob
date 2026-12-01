@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use snob_core::doc::Document;
+use snob_core::outcome::Outcome;
 use snob_engine::api::{self, Call, Failure, UseCase};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::jobs::supervise;
 use snob_engine::local::paths;
@@ -23,7 +23,7 @@ pub async fn dispatch(
     cli: &crate::cli::Cli,
     store: &SecretStore,
     app: &paths::AppPaths,
-) -> anyhow::Result<ExitCode> {
+) -> anyhow::Result<Outcome> {
     use crate::cli::{Command, JobCommand, JobsArgs, JobsCommand};
 
     let env = std::env::var("SNOB_ACCOUNT").ok();
@@ -76,7 +76,7 @@ async fn ran<U: UseCase>(request: U::Request) -> Result<U::Out> {
 }
 
 /// `show <id>`: the job, and its result once it has one.
-pub async fn show(id: &str, wait: Duration, json: bool) -> Result<ExitCode> {
+pub async fn show(id: &str, wait: Duration, json: bool) -> Result<Outcome> {
     let shown = ran::<api::jobs::JobShow>(api::jobs::show::Request {
         id: id.to_string(),
         wait,
@@ -90,11 +90,11 @@ pub async fn show(id: &str, wait: Duration, json: bool) -> Result<ExitCode> {
             crate::ui::say!("  {ended}");
         }
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// `list`: the jobs not yet finished, or every one kept with `all`.
-pub async fn list(all: bool, json: bool) -> Result<ExitCode> {
+pub async fn list(all: bool, json: bool) -> Result<Outcome> {
     let listed = ran::<api::jobs::JobList>(api::jobs::list::Request { all }).await?;
     if json {
         crate::ui::say!("{}", serde_json::to_string(&listed.to_json())?);
@@ -112,12 +112,12 @@ pub async fn list(all: bool, json: bool) -> Result<ExitCode> {
             crate::ui::say!("{line}");
         }
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// `cancel <id>`: asks the job to stop, as Ctrl+C stops a walk, keeping what
 /// it read, and waits at most `wait` for it to have.
-pub async fn cancel(id: &str, wait: Duration, json: bool) -> Result<ExitCode> {
+pub async fn cancel(id: &str, wait: Duration, json: bool) -> Result<Outcome> {
     let shown = ran::<api::jobs::JobCancel>(api::jobs::cancel::Request {
         id: id.to_string(),
         wait,
@@ -134,5 +134,5 @@ pub async fn cancel(id: &str, wait: Duration, json: bool) -> Result<ExitCode> {
         }
         crate::ui::say!("{}", shown.line);
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }

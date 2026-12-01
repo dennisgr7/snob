@@ -16,7 +16,8 @@ use snob_ig::pace::CancelToken;
 use super::RunTiming;
 use super::run::{BATTERY_CRITICAL_HOLD, account_databases, power_is_back, waits_for_power};
 use super::schedule::{names_no_schedule, schedule_from};
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
+use snob_core::outcome::Outcome;
 
 /// The two nap ceilings [`nap_for`] chooses between.
 pub const NAP_NEAR_SECS: i64 = 60;
@@ -75,7 +76,7 @@ pub async fn run_loop<F, Fut, D, DFut>(
     cancel: &CancelToken,
     mut run_tick: F,
     mut run_due: D,
-) -> Result<ExitCode>
+) -> Result<Outcome>
 where
     F: FnMut(RunTiming) -> Fut,
     Fut: Future<Output = ()>,
@@ -150,7 +151,7 @@ where
                 {
                     power_is_back(paths);
                     crate::foundations::host::info("Stopped.");
-                    return Ok(ExitCode::Interrupted);
+                    return Ok(Outcome::Interrupted);
                 }
                 continue;
             }
@@ -176,14 +177,14 @@ where
         let nap = nap_for(wake_at - now);
         if cancel.sleep_or_cancel(Duration::from_secs(nap)).await {
             crate::foundations::host::info("Stopped.");
-            return Ok(ExitCode::Interrupted);
+            return Ok(Outcome::Interrupted);
         }
     }
 }
 
 /// Runs `run_due` every [`NAP_NEAR_SECS`] until `cancel` stops it (when
 /// `watch.toml` names no schedule and only automations run on schedules).
-pub async fn run_idle_loop<D, DFut>(cancel: &CancelToken, mut run_due: D) -> Result<ExitCode>
+pub async fn run_idle_loop<D, DFut>(cancel: &CancelToken, mut run_due: D) -> Result<Outcome>
 where
     D: FnMut() -> DFut,
     DFut: Future<Output = ()>,
@@ -195,7 +196,7 @@ where
             .await
         {
             crate::foundations::host::info("Stopped.");
-            return Ok(ExitCode::Interrupted);
+            return Ok(Outcome::Interrupted);
         }
     }
 }
@@ -204,7 +205,7 @@ where
 pub fn refuse_unattended(name: &str) -> anyhow::Error {
     let shown = printable(name);
     ExitError::new(
-        ExitCode::Interrupted,
+        Outcome::Interrupted,
         format!(
             "reading @{shown}'s lists needs confirmation, and a scheduled run has nobody to \
              ask.\nRun \"snob watch setup\" to answer it once, or \"snob watch once {shown}\" \

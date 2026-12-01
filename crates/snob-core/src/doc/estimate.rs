@@ -8,7 +8,7 @@ use super::schema::{self, Described, array, boolean, integer, nullable, object, 
 use super::{Document, ViewerRef, json};
 use crate::Epoch;
 use crate::model::ListKind;
-use crate::watch::RunOutcome;
+use crate::outcome::Outcome;
 
 /// What would happen to one list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,10 +146,10 @@ impl Document for Estimate {
     const NAME: &'static str = "estimate";
     /// In a cooldown the dry run still answers, and says a run now would be
     /// refused.
-    fn outcome(&self) -> RunOutcome {
+    fn outcome(&self) -> Outcome {
         match self.cost.cooldown_until {
-            Some(_) => RunOutcome::RateLimited,
-            None => RunOutcome::Ok,
+            Some(_) => Outcome::RateLimited,
+            None => Outcome::Ok,
         }
     }
     fn to_json(&self) -> serde_json::Value {
@@ -402,7 +402,7 @@ mod tests {
     #[test]
     fn a_dry_run_in_a_cooldown_says_a_run_now_is_refused() {
         let held = populated();
-        assert_eq!(held.outcome(), RunOutcome::RateLimited);
+        assert_eq!(held.outcome(), Outcome::RateLimited);
         let free = Estimate {
             cost: Cost {
                 cooldown_until: None,
@@ -411,6 +411,6 @@ mod tests {
             },
             ..held
         };
-        assert_eq!(free.outcome(), RunOutcome::Ok);
+        assert_eq!(free.outcome(), Outcome::Ok);
     }
 }

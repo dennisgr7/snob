@@ -586,8 +586,8 @@ mod tests {
     use snob_core::Pk;
     use snob_core::doc::schema::Described;
     use snob_core::doc::{Document, json};
+    use snob_core::outcome::Outcome;
     use snob_core::session::{Session, SessionOrigin};
-    use snob_core::watch::RunOutcome;
 
     #[test]
     fn slowing_only_keeps_floors_above_the_shortest_step() {
@@ -726,7 +726,7 @@ mod tests {
             ..Sections::none()
         };
         let report = report(&secrets, &paths, Some(&account), Some(&me), some, true).unwrap();
-        assert_eq!(report.outcome(), RunOutcome::NoSession);
+        assert_eq!(report.outcome(), Outcome::NoSession);
         let json = report.to_json();
         assert_eq!(json["budget"], serde_json::Value::Null);
         assert_eq!(json["error"]["code"], "no_session");
@@ -870,7 +870,7 @@ mod tests {
         use crate::store::db::rate_budget::CooldownRecord;
         use crate::store::paths::JobId;
         use snob_core::budget::{Brake, Via};
-        use snob_core::watch::RecordedOutcome;
+        use snob_core::outcome::RecordedOutcome;
 
         let now = EpochMs::new(1_773_576_000_000);
         let mut session =
@@ -945,7 +945,7 @@ mod tests {
                 started_at: Epoch::new(1_773_572_000),
                 finished_at: Some(Epoch::new(1_773_572_020)),
                 requests: 4,
-                outcome: Some(RecordedOutcome::Known(RunOutcome::Ok)),
+                outcome: Some(RecordedOutcome::Known(Outcome::Ok)),
                 changes: 2,
                 posts_skipped: None,
                 due_at: Some(Epoch::new(1_773_571_900)),
@@ -1026,7 +1026,7 @@ mod tests {
             username: Some("me".into()),
         };
         let told = reported(&snapshot, Some(&me));
-        assert_eq!(told.outcome(), RunOutcome::RateLimited);
+        assert_eq!(told.outcome(), Outcome::RateLimited);
         assert_eq!(
             told.doc.viewer.as_ref().map(|viewer| viewer.pk),
             Some(me.pk)

@@ -2,7 +2,8 @@
 //! sentences the engine returns are its own (`sentences`), named here too.
 
 use snob_core::model::{ListKind, StopReason, User, printable};
-use snob_engine::foundations::exit::{ExitCode, ExitError, Failure};
+use snob_core::outcome::Outcome;
+use snob_engine::foundations::exit::{ExitError, Failure};
 use snob_engine::foundations::ig::IgError;
 use snob_engine::foundations::pager::{Limited, Warning};
 use snob_engine::foundations::sentences::{advice_for, and_list, cooldown_ends_at, stored_on};
@@ -68,7 +69,7 @@ fn hint_label() -> console::StyledObject<&'static str> {
 /// assert on every branch of it, the filter included, from inside the process.
 fn rendered(error: &anyhow::Error) -> String {
     let code = snob_engine::foundations::exit::from_chain(error);
-    if code == Some(ExitCode::Interrupted) {
+    if code == Some(Outcome::Interrupted) {
         // No label, so nothing to indent under — but the filter is not the
         // label's business.
         return format!("{}\n", filtered(&error.to_string(), "\n"));
@@ -655,7 +656,7 @@ mod tests {
     fn a_stopped_run_is_filtered_even_though_it_carries_no_label() {
         let hostile = "gh\u{1b}[2K\u{1b}[A";
         let error: anyhow::Error = ExitError::new(
-            ExitCode::Interrupted,
+            Outcome::Interrupted,
             format!(
                 "reading @{hostile}'s lists needs confirmation, and a scheduled run has \
                  nobody to ask.\nRun \"snob watch setup\" to answer it once."
@@ -705,7 +706,7 @@ mod tests {
 
     /// A walk that stopped for `reason`, and what Instagram said about it when
     /// that is more specific than the reason.
-    fn stopped(reason: StopReason, stopped_by: Option<ExitCode>) -> ListOutcome {
+    fn stopped(reason: StopReason, stopped_by: Option<Outcome>) -> ListOutcome {
         ListOutcome {
             stopped_by,
             ..ListOutcome::for_test(Provenance::Walked, reason)
@@ -732,7 +733,7 @@ mod tests {
         assert_eq!(error["url"], "https://www.instagram.com/challenge/");
         assert_eq!(error["causes"].as_array().map(Vec::len), Some(1));
 
-        let advised: anyhow::Error = ExitError::new(ExitCode::NoSession, "no session")
+        let advised: anyhow::Error = ExitError::new(Outcome::NoSession, "no session")
             .with_hint("run \"snob login\"")
             .into();
         let json = error_json_for(&advised, None);
@@ -742,7 +743,7 @@ mod tests {
         assert!(json["error"]["reason"].is_null());
 
         // A finer token than the exit's, beside it, never in its place.
-        let busy: anyhow::Error = ExitError::new(ExitCode::Error, "held elsewhere")
+        let busy: anyhow::Error = ExitError::new(Outcome::Error, "held elsewhere")
             .with_reason("busy")
             .into();
         let json = error_json_for(&busy, None);
@@ -785,17 +786,17 @@ mod tests {
 
         assert_eq!(
             snob_engine::foundations::exit::from_chain(&error),
-            Some(ExitCode::RateLimited)
+            Some(Outcome::RateLimited)
         );
     }
 
     #[test]
     fn a_refusal_carries_the_code_of_whatever_stopped_the_walk() {
         for (reason, expected) in [
-            (StopReason::Canceled, ExitCode::Interrupted),
-            (StopReason::RateLimit, ExitCode::RateLimited),
-            (StopReason::SessionInvalid, ExitCode::NoSession),
-            (StopReason::Truncated, ExitCode::Error),
+            (StopReason::Canceled, Outcome::Interrupted),
+            (StopReason::RateLimit, Outcome::RateLimited),
+            (StopReason::SessionInvalid, Outcome::NoSession),
+            (StopReason::Truncated, Outcome::Error),
         ] {
             // Nothing more specific than the stop reason, so the code comes off
             // the reason — which is `ListOutcome::exit_code`'s fallback.
@@ -815,12 +816,12 @@ mod tests {
     fn a_challenge_keeps_its_own_code_under_a_session_invalid_stop() {
         let error = refuse_incomplete(
             ListKind::Followers,
-            &stopped(StopReason::SessionInvalid, Some(ExitCode::Challenge)),
+            &stopped(StopReason::SessionInvalid, Some(Outcome::Challenge)),
             "whatever",
         );
         assert_eq!(
             snob_engine::foundations::exit::from_chain(&error),
-            Some(ExitCode::Challenge)
+            Some(Outcome::Challenge)
         );
     }
 
@@ -876,7 +877,7 @@ mod tests {
         assert!(hint_of(&throttled).unwrap().contains("cooldown lifts"));
         assert_eq!(
             snob_engine::foundations::exit::from_chain(&throttled),
-            Some(ExitCode::RateLimited)
+            Some(Outcome::RateLimited)
         );
 
         let asked_for = refuse_different_moments(
@@ -890,7 +891,7 @@ mod tests {
         assert!(!hint.contains("cooldown"), "{hint}");
         assert_eq!(
             snob_engine::foundations::exit::from_chain(&asked_for),
-            Some(ExitCode::Error)
+            Some(Outcome::Error)
         );
         // A reason of its own, so an agent, whose server passed the flag, is
         // told something it can do instead.
@@ -920,7 +921,7 @@ mod tests {
         assert!(!hint.contains("cooldown"), "{hint}");
         assert_eq!(
             snob_engine::foundations::exit::from_chain(&nobody_could_check),
-            Some(ExitCode::Error)
+            Some(Outcome::Error)
         );
 
         // All three say the same thing about what happened; only the advice
@@ -946,7 +947,7 @@ mod tests {
             assert!(text.contains("in cooldown until"), "{text}");
             assert_eq!(
                 snob_engine::foundations::exit::from_chain(&error),
-                Some(ExitCode::RateLimited)
+                Some(Outcome::RateLimited)
             );
         }
     }
@@ -1166,7 +1167,7 @@ third",
         // source, so nothing of Instagram's is ever underneath one — but the
         // order is written down rather than left to that.
         let from_the_command: anyhow::Error =
-            ExitError::new(ExitCode::NoSession, "no session is stored")
+            ExitError::new(Outcome::NoSession, "no session is stored")
                 .with_hint("run \"snob login\"")
                 .into();
         let out = rendered(&from_the_command);
@@ -1245,7 +1246,7 @@ third",
             username: Some("me".into()),
         };
         let exit_err = ExitError::new(
-            ExitCode::RateLimited,
+            Outcome::RateLimited,
             "the walk stopped because the account is in cooldown",
         )
         .with_hint("try again after the cooldown lifts")

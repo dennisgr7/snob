@@ -13,9 +13,10 @@ use anyhow::{Context, Result};
 use snob_core::Pk;
 use snob_core::filters::{Attribute, Filter, parse_username_list};
 use snob_core::model::{ListKind, User};
+use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::{self as engine, ListOutcome};
 use snob_engine::api::{self, AgentYes, Failure, Yes};
-use snob_engine::foundations::exit::{self, ExitCode, ExitError};
+use snob_engine::foundations::exit::{self, ExitError};
 use snob_engine::foundations::pager::OverBudget;
 use snob_engine::foundations::sentences::{self, no_session};
 use snob_engine::local::paths::{AccountPaths, AppPaths};
@@ -256,7 +257,7 @@ pub fn reader(
 pub fn refuse_json_to_stdout(output: Option<&std::path::Path>) -> Result<()> {
     if output.is_some_and(files::is_stdout) {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "--json prints what was saved on standard output, so the files cannot go there \
              too: give -o a directory",
         )
@@ -324,7 +325,7 @@ pub async fn switch<T>(
             if app.cancel().is_canceled()
                 || matches!(
                     exit::exit_code_for(&e),
-                    ExitCode::RateLimited | ExitCode::Challenge
+                    Outcome::RateLimited | Outcome::Challenge
                 ) =>
         {
             Err(e)
@@ -340,7 +341,7 @@ pub async fn switching<S>(
     mut browse: impl AsyncFnMut(&mut S, String) -> Result<Browsed>,
     mut switch: impl AsyncFnMut(&S, Viewer) -> Result<Switched<S>>,
     mut leave: impl FnMut(&S, bool),
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let mut note = String::new();
     let mut switched = false;
     loop {
@@ -506,7 +507,7 @@ mod tests {
     async fn a_switch_draws_the_view_again_as_the_account_picked() {
         let mut script = vec![
             Browsed::SwitchTo(viewer(8, "work")),
-            Browsed::Done(ExitCode::Ok),
+            Browsed::Done(Outcome::Ok),
         ]
         .into_iter();
         let mut drawn = Vec::new();
@@ -522,7 +523,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(code, ExitCode::Ok);
+        assert_eq!(code, Outcome::Ok);
         assert_eq!(drawn, [(7, String::new()), (8, String::new())]);
         assert_eq!(left, [(7, true), (8, true)]);
     }
@@ -533,7 +534,7 @@ mod tests {
     async fn a_refused_switch_goes_back_to_the_account_it_was() {
         let mut script = vec![
             Browsed::SwitchTo(viewer(8, "work")),
-            Browsed::Done(ExitCode::Interrupted),
+            Browsed::Done(Outcome::Interrupted),
         ]
         .into_iter();
         let mut drawn = Vec::new();
@@ -549,7 +550,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(code, ExitCode::Interrupted);
+        assert_eq!(code, Outcome::Interrupted);
         assert_eq!(drawn, [(7, String::new()), (7, "no session".to_string())]);
         assert_eq!(left, [(7, false)]);
     }
@@ -563,7 +564,7 @@ mod tests {
             7u64,
             async |_: &mut u64, _: String| Ok(Browsed::SwitchTo(viewer(8, "work"))),
             async |_: &u64, _: Viewer| -> Result<Switched<u64>> {
-                Err(ExitError::new(ExitCode::RateLimited, "pushed back").into())
+                Err(ExitError::new(Outcome::RateLimited, "pushed back").into())
             },
             |session: &u64, several| left.push((*session, several)),
         )

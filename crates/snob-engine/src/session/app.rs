@@ -74,7 +74,7 @@ pub use crate::platform::system::interrupt::stop_when_parent_exits;
 /// account: exit 1, with `busy` as the reason a program reads.
 pub fn held_elsewhere() -> anyhow::Error {
     crate::foundations::exit::ExitError::new(
-        crate::foundations::exit::ExitCode::Error,
+        snob_core::outcome::Outcome::Error,
         "another snob started by an agent is using this account on Instagram, and only one \
          may at a time; nothing was sent",
     )
@@ -758,7 +758,7 @@ mod tests {
             .expect("a session signed out of is refused");
         assert_eq!(
             crate::foundations::exit::from_chain(&refused),
-            Some(crate::foundations::exit::ExitCode::NoSession)
+            Some(snob_core::outcome::Outcome::NoSession)
         );
         assert!(
             refused.to_string().contains("signed out on this computer"),

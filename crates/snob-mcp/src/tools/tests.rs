@@ -725,7 +725,7 @@ fn the_time_a_walk_takes_is_said_as_the_pace_gives_it() {
 #[test]
 fn a_list_without_a_session_is_no_answer() {
     let list = call("snob_list", json!({"list": "followers"})).unwrap();
-    assert!(!list.answers.contains(&ExitCode::NoSession));
+    assert!(!list.answers.contains(&Outcome::NoSession));
 }
 
 /// A finished job's list is held under the job and the account the call

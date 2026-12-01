@@ -8,7 +8,7 @@ use ratatui::layout::Constraint;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Cell, Row, TableState};
 use snob_core::Pk;
-use snob_engine::foundations::exit::ExitCode;
+use snob_core::outcome::Outcome;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::session::account::{Registry, RegistryError};
@@ -52,7 +52,7 @@ pub enum Step {
     /// A browser login for another account.
     Add,
     Redraw,
-    Leave(ExitCode),
+    Leave(Outcome),
 }
 
 /// The picker's state: the rows, the selection and the note under them.
@@ -123,8 +123,8 @@ impl Picker {
             Action::Open => return self.open(),
             Action::Back | Action::Accounts => return Step::Close,
             Action::Redraw => return Step::Redraw,
-            Action::Quit => return Step::Leave(ExitCode::Ok),
-            Action::Interrupt => return Step::Leave(ExitCode::Interrupted),
+            Action::Quit => return Step::Leave(Outcome::Ok),
+            Action::Interrupt => return Step::Leave(Outcome::Interrupted),
             // The picker is itself a box over a view, with its own keys on
             // its bottom edge: it takes neither a second box nor the page
             // of an account, which is the view's to open.
@@ -158,13 +158,13 @@ pub enum Picked {
     /// The view as this account, for this session only.
     Switch(Viewer),
     /// The view is over.
-    Leave(ExitCode),
+    Leave(Outcome),
 }
 
 /// How a view that can change accounts ended.
 #[derive(Debug)]
 pub enum Browsed {
-    Done(ExitCode),
+    Done(Outcome),
     /// The user picked this account: the command shows the same thing again,
     /// read as it.
     SwitchTo(Viewer),
@@ -172,7 +172,7 @@ pub enum Browsed {
 
 impl Browsed {
     /// The code the view's loop ended with, unless it ended to switch.
-    pub fn of(code: ExitCode, switch_to: Option<Viewer>) -> Self {
+    pub fn of(code: Outcome, switch_to: Option<Viewer>) -> Self {
         match switch_to {
             Some(viewer) => Self::SwitchTo(viewer),
             None => Self::Done(code),
@@ -237,10 +237,10 @@ pub async fn pick(
                 let added = crate::commands::login::add_by_browser(secrets.clone(), paths).await;
                 tui.resume()?;
                 if snob_engine::platform::system::interrupt::interrupted() {
-                    return Ok(Picked::Leave(ExitCode::Interrupted));
+                    return Ok(Picked::Leave(Outcome::Interrupted));
                 }
                 picker.note = match added {
-                    Ok(ExitCode::Ok) => match Registry::load(paths) {
+                    Ok(Outcome::Ok) => match Registry::load(paths) {
                         // A login leaves the account it signed in as active.
                         Ok(registry) => {
                             let added = registry.active;
@@ -255,7 +255,7 @@ pub async fn pick(
                     Ok(_) => "No account was added".to_string(),
                     Err(e)
                         if snob_engine::foundations::exit::from_chain(&e)
-                            == Some(ExitCode::Interrupted) =>
+                            == Some(Outcome::Interrupted) =>
                     {
                         "No account was added".to_string()
                     }
@@ -469,11 +469,11 @@ mod tests {
         assert_eq!(press(&mut picker, KeyCode::Char('a')), Step::Close);
         assert_eq!(
             press(&mut picker, KeyCode::Char('q')),
-            Step::Leave(ExitCode::Ok)
+            Step::Leave(Outcome::Ok)
         );
         assert_eq!(
             picker.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
-            Step::Leave(ExitCode::Interrupted)
+            Step::Leave(Outcome::Interrupted)
         );
     }
 
@@ -532,12 +532,12 @@ mod tests {
             username: Some("work".to_string()),
         };
         assert!(matches!(
-            Browsed::of(ExitCode::Ok, Some(work)),
+            Browsed::of(Outcome::Ok, Some(work)),
             Browsed::SwitchTo(to) if to.pk == Pk::new(8)
         ));
         assert!(matches!(
-            Browsed::of(ExitCode::Interrupted, None),
-            Browsed::Done(ExitCode::Interrupted)
+            Browsed::of(Outcome::Interrupted, None),
+            Browsed::Done(Outcome::Interrupted)
         ));
     }
 }

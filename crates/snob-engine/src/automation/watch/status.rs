@@ -13,7 +13,8 @@ use crate::store::paths::AppPaths;
 use crate::store::registry::Registry;
 use anyhow::Result;
 use snob_core::model::ListKind;
-use snob_core::watch::{RunOutcome, schedule};
+use snob_core::outcome::Outcome;
+use snob_core::watch::schedule;
 use snob_core::{Epoch, Pk};
 
 use super::RunTiming;
@@ -496,7 +497,7 @@ pub fn health(
                 snob_core::duration::format(std::time::Duration::from_secs(late.unsigned_abs()))
             ));
         }
-        let Some(code) = run.outcome.as_ref().filter(|c| **c != RunOutcome::Ok) else {
+        let Some(code) = run.outcome.as_ref().filter(|c| **c != Outcome::Ok) else {
             continue;
         };
         if !watched {
@@ -511,7 +512,7 @@ pub fn health(
         // shipped".
         match code.known() {
             // A cooldown lifts by itself and an interrupt was the user.
-            Some(RunOutcome::RateLimited | RunOutcome::Interrupted) => {
+            Some(Outcome::RateLimited | Outcome::Interrupted) => {
                 at_least(Verdict::Warned);
                 notes.push(format!("{who}'s last run ended in {code}"));
             }
@@ -618,9 +619,9 @@ pub fn next_run(paths: &AppPaths, config: &WatchConfig, now: Epoch) -> Option<Ne
 mod tests {
     use super::*;
     use crate::automation::watch::test_fixtures::{known_account, watch_toml};
-    use crate::foundations::exit::ExitCode;
     use snob_core::Pk;
-    use snob_core::watch::RecordedOutcome;
+    use snob_core::outcome::Outcome;
+    use snob_core::outcome::RecordedOutcome;
     use std::time::Duration;
 
     /// A name written with an at sign still names the account it watches.
@@ -678,7 +679,7 @@ target = "self"
 
     const NOW: Epoch = Epoch::new(1_700_000_000);
 
-    fn ran(outcome: ExitCode) -> watch_store::Run {
+    fn ran(outcome: Outcome) -> watch_store::Run {
         watch_store::Run {
             account_pk: Pk::new(42),
             started_at: NOW - Duration::from_secs(60),
@@ -720,7 +721,7 @@ url = \"https://n8n.internal/hook\"
 ",
         );
 
-        let ok = ran(ExitCode::Ok);
+        let ok = ran(Outcome::Ok);
         assert_eq!(
             health(
                 Some(&configured),
@@ -735,7 +736,7 @@ url = \"https://n8n.internal/hook\"
             "configured, ran just now, nothing owed"
         );
 
-        for lifts in [ExitCode::RateLimited, ExitCode::Interrupted] {
+        for lifts in [Outcome::RateLimited, Outcome::Interrupted] {
             let run = ran(lifts);
             assert_eq!(
                 health(
@@ -752,7 +753,7 @@ url = \"https://n8n.internal/hook\"
             );
         }
 
-        let dead = ran(ExitCode::NoSession);
+        let dead = ran(Outcome::NoSession);
         assert_eq!(
             health(
                 Some(&configured),
@@ -837,7 +838,7 @@ url = \"n8n.local/hook\"
             "an unusable address with an empty run log: {:?}",
             found.notes
         );
-        assert_eq!(found.verdict.exit_code(), ExitCode::Error);
+        assert_eq!(found.verdict.exit_code(), Outcome::Error);
 
         let in_the_url = watch_toml(
             "schema = 1
@@ -896,11 +897,11 @@ url = \"https://example.com/hook\"
             .verdict
         };
 
-        for code in ExitCode::ALL {
+        for code in Outcome::ALL {
             let run = ran(code);
             let expected = match code {
-                ExitCode::Ok => Verdict::Ok,
-                ExitCode::RateLimited | ExitCode::Interrupted => Verdict::Warned,
+                Outcome::Ok => Verdict::Ok,
+                Outcome::RateLimited | Outcome::Interrupted => Verdict::Warned,
                 _ => Verdict::Failed,
             };
             assert_eq!(
@@ -911,12 +912,12 @@ url = \"https://example.com/hook\"
             );
         }
 
-        let cooled = ran(ExitCode::RateLimited);
+        let cooled = ran(Outcome::RateLimited);
         assert_eq!(verdict_of(&cooled), Verdict::Warned);
 
         let unknown = watch_store::Run {
             outcome: Some(RecordedOutcome::Unknown("rate-limited".into())),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
         assert_eq!(
             verdict_of(&unknown),
@@ -929,7 +930,7 @@ url = \"https://example.com/hook\"
     /// nowhere to send, and one for an address it *has* moved away from is.
     #[test]
     fn a_report_addressed_elsewhere_is_not_owed_to_this_run() {
-        let ok = ran(ExitCode::Ok);
+        let ok = ran(Outcome::Ok);
         let two_elsewhere = deliveries::Owed {
             waiting: 0,
             elsewhere: 2,
@@ -952,7 +953,7 @@ url = \"https://example.com/hook\"
             None,
         );
         assert_eq!(fine.verdict, Verdict::Warned, "{:?}", fine.notes);
-        assert_eq!(fine.verdict.exit_code(), ExitCode::Ok);
+        assert_eq!(fine.verdict.exit_code(), Outcome::Ok);
         assert!(
             fine.notes.iter().any(|n| n.contains("--webhook")),
             "and it has to say what would send them: {:?}",
@@ -969,7 +970,7 @@ url = \"https://example.com/hook\"
             "schema = 1\nat = [\"25:00\"]\n",
         ] {
             let configured = watch_toml(refused);
-            let ok = ran(ExitCode::Ok);
+            let ok = ran(Outcome::Ok);
             let health = health(
                 Some(&configured),
                 &[of(&ok)],
@@ -987,7 +988,7 @@ url = \"https://example.com/hook\"
         }
 
         let good = watch_toml("schema = 1\nevery = \"6h\"\n");
-        let ok = ran(ExitCode::Ok);
+        let ok = ran(Outcome::Ok);
         assert_eq!(
             health(
                 Some(&good),
@@ -1041,7 +1042,7 @@ url = \"https://example.com/hook\"
     #[test]
     fn one_list_never_being_read_is_not_a_healthy_monitor() {
         let configured = watch_toml("schema = 1\nevery = \"6h\"\n");
-        let ok = ran(ExitCode::Ok);
+        let ok = ran(Outcome::Ok);
 
         let half = HalfRead {
             who: "@me".to_string(),
@@ -1089,7 +1090,7 @@ url = \"https://example.com/hook\"
     fn a_monitor_that_stopped_is_not_healthy() {
         let configured = watch_toml("schema = 1\nevery = \"6h\"\n");
 
-        let recent = ran(ExitCode::Ok);
+        let recent = ran(Outcome::Ok);
         assert_eq!(
             health(
                 Some(&configured),
@@ -1105,7 +1106,7 @@ url = \"https://example.com/hook\"
 
         let late = watch_store::Run {
             started_at: NOW - Duration::from_secs(7 * 3_600),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
         let one = health(
             Some(&configured),
@@ -1119,7 +1120,7 @@ url = \"https://example.com/hook\"
 
         let gone = watch_store::Run {
             started_at: NOW - Duration::from_secs(21 * 86_400),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
         let stopped = health(
             Some(&configured),
@@ -1145,7 +1146,7 @@ url = \"https://example.com/hook\"
         let configured = watch_toml("schema = 1\nevery = \"6h\"\n");
         let gone = watch_store::Run {
             started_at: NOW - Duration::from_secs(2 * 86_400),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
         let waiting = health(
             Some(&configured),
@@ -1186,7 +1187,7 @@ every = \"6h\"
         );
         let gone = watch_store::Run {
             started_at: NOW - Duration::from_secs(2 * 86_400),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
         let left_behind = health(
             Some(&configured),
@@ -1227,7 +1228,7 @@ every = \"6h\"
     fn how_late_is_late_depends_on_the_schedule() {
         let two_days_ago = watch_store::Run {
             started_at: NOW - Duration::from_secs(2 * 86_400),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
 
         let weekly = watch_toml("schema = 1\non = [\"mon\"]\nat = [\"09:00\"]\n");
@@ -1299,7 +1300,7 @@ every = \"6h\"
     #[test]
     fn a_run_for_an_account_nobody_watches_any_more_does_not_fail_the_verdict() {
         let configured = watch_toml("schema = 1\nevery = \"6h\"\n");
-        let failed = ran(ExitCode::NoSession);
+        let failed = ran(Outcome::NoSession);
 
         let orphan = RunOf {
             run: failed,
@@ -1335,7 +1336,7 @@ every = \"6h\"
                 db.conn(),
                 &watch_store::Run {
                     account_pk: Pk::new(pk),
-                    ..ran(ExitCode::Ok)
+                    ..ran(Outcome::Ok)
                 },
             )
             .unwrap();
@@ -1386,7 +1387,7 @@ every = \"6h\"
         let configured = watch_toml("schema = 1\nevery = \"6h\"\njitter = \"15m\"\n");
         let just_late = watch_store::Run {
             started_at: NOW - Duration::from_secs(6 * 3_600 + 25 * 60),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
         let found = health(
             Some(&configured),
@@ -1400,7 +1401,7 @@ every = \"6h\"
 
         let late = watch_store::Run {
             started_at: NOW - Duration::from_secs(6 * 3_600 + 31 * 60),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
         let found = health(
             Some(&configured),
@@ -1419,7 +1420,7 @@ every = \"6h\"
         let late = watch_store::Run {
             due_at: Some(NOW - Duration::from_secs(3 * 3_600)),
             began_at: Some(NOW - Duration::from_secs(60)),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
         let found = health(
             Some(&configured),
@@ -1442,7 +1443,7 @@ every = \"6h\"
         let on_time = watch_store::Run {
             due_at: Some(NOW - Duration::from_secs(120)),
             began_at: Some(NOW - Duration::from_secs(60)),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
         let found = health(
             Some(&configured),
@@ -1460,7 +1461,7 @@ every = \"6h\"
         let bare = watch_toml("schema = 2\n");
         let found = health(
             Some(&bare),
-            &[of(&ran(ExitCode::Ok))],
+            &[of(&ran(Outcome::Ok))],
             &[],
             Default::default(),
             NOW,
@@ -1479,7 +1480,7 @@ every = \"6h\"
         let configured = watch_toml("schema = 1\nevery = \"6h\"\n");
         let hidden = watch_store::Run {
             posts_skipped: Some("hidden".into()),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
         let found = health(
             Some(&configured),
@@ -1501,7 +1502,7 @@ every = \"6h\"
 
         let recent = watch_store::Run {
             posts_skipped: Some("not_verified".into()),
-            ..ran(ExitCode::Ok)
+            ..ran(Outcome::Ok)
         };
         let found = health(
             Some(&configured),

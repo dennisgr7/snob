@@ -6,10 +6,10 @@
 
 use anyhow::{Result, anyhow};
 use snob_core::model::ListKind;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::estimate::{Estimate, Fate};
 use snob_engine::actions::lists::target;
 use snob_engine::api::{self, Document as _};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::pager::HARD_PAGE_CAP;
 use snob_engine::foundations::sentences;
 use snob_engine::session::budget::DAILY_EMISSION_MS;
@@ -26,7 +26,7 @@ pub async fn run(
     target: &Option<String>,
     output: &OutputArgs,
     walks: api::lists::dry_run::Walks,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     // Before anything is read: an estimate is said, or it is an object.
     let destination = output.path.as_deref();
     let format = output::effective_format(output.format, destination);

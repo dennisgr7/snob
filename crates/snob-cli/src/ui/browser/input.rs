@@ -25,8 +25,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use snob_core::outcome::Outcome;
 use snob_engine::api::CancelToken;
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::exit::ExitError;
 
 /// How long the browser waits before waking up to look at the terminal size.
 pub const TICK: Duration = Duration::from_millis(150);
@@ -155,7 +156,7 @@ pub fn bound(raw: Raw) -> Option<Action> {
 /// The error a view leaves with when the keyboard cannot be read.
 pub fn unreadable(e: std::io::Error) -> anyhow::Error {
     ExitError::new(
-        ExitCode::Error,
+        Outcome::Error,
         format!("the keyboard could not be read: {e}"),
     )
     .into()
@@ -204,11 +205,11 @@ pub enum Stopped {
 
 impl Stopped {
     /// The way out of the browser loop, when this asks for one.
-    pub fn leave(self) -> Option<ExitCode> {
+    pub fn leave(self) -> Option<Outcome> {
         match self {
             Stopped::No => None,
-            Stopped::Quit => Some(ExitCode::Ok),
-            Stopped::Interrupt => Some(ExitCode::Interrupted),
+            Stopped::Quit => Some(Outcome::Ok),
+            Stopped::Interrupt => Some(Outcome::Interrupted),
         }
     }
 }
@@ -438,7 +439,7 @@ mod tests {
     fn an_unreadable_keyboard_is_an_error_exit() {
         let error = unreadable(std::io::Error::other("x"));
         let exit = error.downcast_ref::<ExitError>().expect("an ExitError");
-        assert_eq!(exit.code, ExitCode::Error);
+        assert_eq!(exit.code, Outcome::Error);
         assert_eq!(error.to_string(), "the keyboard could not be read: x");
     }
 

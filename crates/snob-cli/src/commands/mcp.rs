@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use snob_core::doc::mcp::{ChatYes, KeyHeld, McpSettings};
+use snob_core::outcome::Outcome;
 use snob_engine::api;
-use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::{McpArgs, McpCommand};
 
@@ -18,7 +18,7 @@ pub async fn run(
     args: &McpArgs,
     globals: Vec<OsString>,
     max_wait: Option<Duration>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     match &args.command {
         Some(McpCommand::Config(config)) => {
             let told = crate::case::run::<api::mcp::ClientConfig>(
@@ -52,7 +52,7 @@ pub async fn run(
         // Answered before the engine opens.
         _ => {}
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The settings, a line each.

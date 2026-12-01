@@ -14,11 +14,12 @@ use snob_ig::error::{IgError, Reaction};
 use snob_ig::model::dash::Track;
 
 use super::{Kind, MAX_STORY_BYTES, Story};
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::foundations::host;
 use crate::platform::ffmpeg::{self, Ffmpeg};
 use crate::platform::files::{self, ABANDONED_AFTER};
 use crate::session::app::Acting;
+use snob_core::outcome::Outcome;
 
 /// What [`save_story`] found: the file it wrote, or the one already there.
 pub enum Saved {
@@ -245,7 +246,7 @@ pub async fn download_many(
     numbers: Vec<usize>,
     destination: Option<&Path>,
     videos: &Videos,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let files = story_files(&stem_base, &items, &numbers, videos);
     download_named(app, files, destination, "stories").await
 }
@@ -328,7 +329,7 @@ impl Videos {
             (_, Some(ffmpeg)) => Ok(Self::Best(ffmpeg)),
             (None, None) => Ok(Self::Compat { say_how: true }),
             (Some(VideoQuality::Best), None) => Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 "--quality best joins a video's tracks with ffmpeg, and none was found",
             )
             .with_hint(format!(
@@ -610,7 +611,7 @@ pub async fn download_named(
     files: Vec<Named>,
     destination: Option<&Path>,
     noun: &str,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     use tokio::sync::Semaphore;
     use tokio::task::JoinSet;
 
@@ -666,7 +667,7 @@ pub async fn download_named(
                 // already answered `Canceled` or is about to; aborting only
                 // stops their reports from arriving after "stopped".
                 tasks.abort_all();
-                return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
+                return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
             }
             // A push-back, or the cooldown it started: the run ends, with no
             // further file asked for.
@@ -679,7 +680,7 @@ pub async fn download_named(
     }
 
     if failed.is_empty() {
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     }
     failed.sort_by_key(|(number, _)| *number);
     let lines: Vec<String> = failed
@@ -687,7 +688,7 @@ pub async fn download_named(
         .map(|(number, why)| format!("{number}: {why}"))
         .collect();
     Err(ExitError::new(
-        ExitCode::Error,
+        Outcome::Error,
         format!(
             "{} of {} {noun} could not be downloaded:\n{}",
             failed.len(),
@@ -882,7 +883,7 @@ pub(crate) async fn keep_listed(
     } in files
     {
         if app.cancel().is_canceled() {
-            return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
+            return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
         }
         if let Some(why) = bounds.passed(fetched, started) {
             left.push(LeftFile {
@@ -926,7 +927,7 @@ pub(crate) async fn keep_listed(
                 });
             }
             Err(e) if was_canceled(&e) => {
-                return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
+                return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
             }
             // A push-back, or the cooldown it started: the run ends, with no
             // further file asked for.

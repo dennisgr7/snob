@@ -15,8 +15,9 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use snob_cli::cli::ListArgs;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::{self as engine, ListOutcome, Provenance};
-use snob_engine::foundations::exit::{self, ExitCode};
+use snob_engine::foundations::exit;
 
 mod common;
 use common::{HOUR, account_at, app_account_with, args, budget_at, requests, start_cooldown};
@@ -101,7 +102,7 @@ impl RateBudget for LateCooldown {
 }
 
 fn assert_rate_limited(error: &anyhow::Error) {
-    assert_eq!(exit::from_chain(error), Some(ExitCode::RateLimited));
+    assert_eq!(exit::from_chain(error), Some(Outcome::RateLimited));
 }
 
 #[tokio::test]
@@ -433,7 +434,7 @@ async fn a_challenge_on_the_counter_poll_is_reported_as_one() {
                 .unwrap_err();
             assert_eq!(
                 exit::exit_code_for(&error),
-                ExitCode::Challenge,
+                Outcome::Challenge,
                 "{check}, stored: {stored}: {error:#}"
             );
             assert!(
@@ -489,7 +490,7 @@ async fn an_expired_session_on_the_counter_poll_is_reported_as_one() {
                 .unwrap_err();
             assert_eq!(
                 exit::exit_code_for(&error),
-                ExitCode::NoSession,
+                Outcome::NoSession,
                 "{status}, stored: {stored}: {error:#}"
             );
             assert_eq!(

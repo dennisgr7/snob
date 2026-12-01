@@ -19,8 +19,8 @@ use snob_engine::fixtures::{self, SnapshotSeed};
 use wiremock::MockServer;
 
 use snob_cli::cli::ListArgs;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::{self as engine, ListQuery};
-use snob_engine::foundations::exit::ExitCode;
 
 mod common;
 use common::args_for;
@@ -80,7 +80,7 @@ async fn with_nobody_to_ask_a_named_account_is_refused_before_anything_is_spent(
     let error = result.expect_err("an unanswerable question is not a yes");
     assert_eq!(
         snob_engine::foundations::exit::from_chain(&error),
-        Some(ExitCode::Interrupted)
+        Some(Outcome::Interrupted)
     );
     assert!(
         error.to_string().contains("-y"),
@@ -104,7 +104,7 @@ async fn the_monitor_is_pointed_at_the_answer_it_can_actually_take() {
     let message = error.to_string();
     assert_eq!(
         snob_engine::foundations::exit::from_chain(&error),
-        Some(ExitCode::Interrupted)
+        Some(Outcome::Interrupted)
     );
     assert!(
         message.contains("snob watch setup"),
@@ -263,7 +263,7 @@ async fn an_answer_about_one_account_does_not_cover_another() {
         .expect_err("an answer about alice says nothing about bob");
     assert_eq!(
         snob_engine::foundations::exit::from_chain(&error),
-        Some(ExitCode::Interrupted)
+        Some(Outcome::Interrupted)
     );
 
     // And the at sign is not a different account.

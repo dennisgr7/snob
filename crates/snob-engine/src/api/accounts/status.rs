@@ -76,8 +76,8 @@ pub(crate) fn entry() -> Option<Entry> {
 #[cfg(test)]
 mod tests {
     use snob_core::doc::Document;
+    use snob_core::outcome::Outcome;
     use snob_core::session::{Session, SessionOrigin};
-    use snob_core::watch::RunOutcome;
     use snob_core::{Epoch, Pk};
 
     use super::*;
@@ -122,7 +122,7 @@ mod tests {
         let (_tmp, engine, me, secrets) = sandbox("states").await;
 
         let nobody = status(&engine, Request::default()).await;
-        assert_eq!(nobody.outcome(), RunOutcome::NoSession);
+        assert_eq!(nobody.outcome(), Outcome::NoSession);
         assert_eq!(nobody.doc.viewer, None);
         assert!(nobody.doc.update.is_some(), "the updater is asked for");
 
@@ -136,7 +136,7 @@ mod tests {
         })
         .unwrap();
         let signed_in = status(&engine, Request::default()).await;
-        assert_eq!(signed_in.outcome(), RunOutcome::Ok);
+        assert_eq!(signed_in.outcome(), Outcome::Ok);
         assert_eq!(signed_in.to_json()["session"]["pk"], ME.get());
         assert_eq!(signed_in.to_json()["viewer"]["username"], "me");
 
@@ -154,7 +154,7 @@ mod tests {
             update: false,
         };
         let held = status(&engine, budget_only).await;
-        assert_eq!(held.outcome(), RunOutcome::RateLimited);
+        assert_eq!(held.outcome(), Outcome::RateLimited);
         let keys: Vec<String> = held
             .to_json()
             .as_object()
@@ -167,7 +167,7 @@ mod tests {
 
         me.sign_out().unwrap();
         let signed_out = status(&engine, Request::default()).await;
-        assert_eq!(signed_out.outcome(), RunOutcome::NoSession);
+        assert_eq!(signed_out.outcome(), Outcome::NoSession);
         assert_eq!(signed_out.to_json()["session"], serde_json::Value::Null);
         assert_eq!(signed_out.doc.viewer.map(|viewer| viewer.pk), Some(ME));
         secrets.session_of(&me).delete().unwrap();

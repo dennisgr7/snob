@@ -16,9 +16,10 @@ use super::watched::watched_from;
 use super::webhook::{Given, shown};
 use super::wire::{PREFLIGHT_SUMMARY, outgoing, preflight_body};
 use super::{RunTiming, Watched, group_by_viewer};
-use crate::foundations::exit::{ExitCode, from_chain};
+use crate::foundations::exit::from_chain;
 use crate::foundations::host::Front;
 use crate::session::app::{Acting, OpenConfig, Viewer};
+use snob_core::outcome::Outcome;
 
 /// Options for [`preflight`].
 #[derive(Debug, Clone, Default)]
@@ -88,7 +89,7 @@ pub async fn preflight(
                 &mut make_front,
                 open_config,
             ) {
-                Err(e) if from_chain(&e) == Some(ExitCode::NoSession) => {
+                Err(e) if from_chain(&e) == Some(Outcome::NoSession) => {
                     problem = Problem::SignedOutHere;
                     None
                 }

@@ -413,7 +413,7 @@ async fn cache_with_an_unknown_target_fails_without_the_network() {
     );
     assert_eq!(
         snob_engine::foundations::exit::from_chain(&error),
-        Some(snob_engine::foundations::exit::ExitCode::Error),
+        Some(snob_core::outcome::Outcome::Error),
         "and it carries the code and the advice its four siblings carry"
     );
     assert_eq!(requests(&server).await, 0);

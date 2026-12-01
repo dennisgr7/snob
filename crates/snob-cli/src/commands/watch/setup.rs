@@ -2,13 +2,14 @@
 
 use anyhow::{Context, Result, bail};
 use snob_core::model::printable;
+use snob_core::outcome::Outcome;
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
 use snob_core::{duration, watch::schedule};
 use snob_engine::actions::lists::{target, walk};
 use snob_engine::automation::watch::check::{CheckReport, Verdict, What};
 use snob_engine::automation::watch::webhook::{self, Webhook};
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::ig::a_client_would_use_a_page;
 use snob_engine::foundations::pace::{ACCOUNTS_PER_PAGE, PAGES_PER_SITTING};
 use snob_engine::local::paths::{AccountPaths, AppPaths};
@@ -31,13 +32,13 @@ pub async fn setup(
     secrets: SecretStore,
     paths: &AppPaths,
     account: Option<&AccountPaths>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     // Every question here needs an answer, and the failure mode of asking with
     // nobody there is a service configured by whatever the defaults happened to
     // be. Said once, up front.
     if !ui::can_show_a_menu() {
         return Err(ExitError::new(
-            ExitCode::Interrupted,
+            Outcome::Interrupted,
             "\"snob watch setup\" asks questions and there is no terminal to ask at.\n\
              Write the file by hand, or run this where you can answer."
                 .to_string(),
@@ -56,7 +57,7 @@ pub async fn setup(
             .for_each(|l| eprintln!("  {l}"));
         if !ui::confirm("Replace it?", false)? {
             return Err(
-                ExitError::new(ExitCode::Interrupted, "nothing was changed".to_string()).into(),
+                ExitError::new(Outcome::Interrupted, "nothing was changed".to_string()).into(),
             );
         }
     }
@@ -101,7 +102,7 @@ pub async fn setup(
     if args.dry_run {
         crate::ui::say!("{text}");
         ui::info("Nothing was written.");
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     }
 
     // The file first, then the secrets: `watch_config::write` can fail on a read-only
@@ -123,7 +124,7 @@ pub async fn setup(
     offer_the_baseline(&report, &secrets, paths, account).await?;
 
     ui::info("Start it with \"snob watch\", or print a timer for it with \"snob watch unit\".");
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The configuration this run would replace, if it would replace one.
@@ -372,7 +373,7 @@ fn ask_schedule() -> Result<WatchConfig> {
             "A cron expression I already have",
         ],
     )?
-    .ok_or_else(|| ExitError::new(ExitCode::Interrupted, "nothing was changed".to_string()))?;
+    .ok_or_else(|| ExitError::new(Outcome::Interrupted, "nothing was changed".to_string()))?;
 
     let mut config = WatchConfig::default();
 

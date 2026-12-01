@@ -61,8 +61,8 @@ use snob_engine::api::CancelToken;
 use snob_engine::api::{AgentYes, Ahead, By, Call, Who, Yes};
 
 use crate::args::{ConfirmInChat, ConfirmedVia};
-use crate::exit::ExitCode;
 use child::Launch;
+use snob_core::outcome::Outcome;
 use tools::{About, Run};
 
 /// How often a running call tells the client it is alive.
@@ -193,7 +193,7 @@ pub async fn serve(
     config: snob_engine::EngineConfig,
     launch: Launch,
     settings: Settings,
-) -> anyhow::Result<ExitCode> {
+) -> anyhow::Result<Outcome> {
     let in_chat = settings.in_chat.unwrap_or(ConfirmInChat::All);
     // Nothing stops this server but its client: the token is never
     // canceled, and each call is stopped by its own.
@@ -206,7 +206,7 @@ pub async fn serve(
         .settled(child::GRACE + Duration::from_secs(5))
         .await;
     env.shutdown().await;
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// How many calls are running a child or engine work, so the server can wait
@@ -2232,7 +2232,7 @@ mod tests {
         assert!(accepts(&declared["snob_like"], &answers[6].1).is_err());
 
         let failed = handed(answer::from_error(
-            &crate::exit::ExitError::new(ExitCode::NoSession, "no session").into(),
+            &crate::exit::ExitError::new(Outcome::NoSession, "no session").into(),
             &[],
             None,
         ));

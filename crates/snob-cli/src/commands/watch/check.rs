@@ -2,7 +2,7 @@
 //! here to read the answer.
 
 use anyhow::Result;
-use snob_engine::foundations::exit::ExitCode;
+use snob_core::outcome::Outcome;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
 
@@ -19,7 +19,7 @@ pub(super) async fn check(
     secrets: SecretStore,
     paths: &AppPaths,
     account: Option<&AccountPaths>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let report = preflight(&args, &secrets, paths, account).await?;
 
     if args.output.json {

@@ -6,10 +6,11 @@
 //! that there was nowhere to put the result.
 
 use anyhow::{Result, bail};
+use snob_core::outcome::Outcome;
 use snob_engine::accounts::login::{self, Agent, ByBrowser, Check, Method, Opened, Stored};
 use snob_engine::accounts::relay::Relay;
 use snob_engine::browser;
-use snob_engine::foundations::exit::{self, ExitCode, ExitError};
+use snob_engine::foundations::exit::{self, ExitError};
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -28,7 +29,7 @@ pub async fn run(
     paths: &AppPaths,
     renewing: Option<Viewer>,
     named: bool,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     // Before anything is asked for: if the session cannot be stored anywhere,
     // better to find out now than after two-factor authentication.
     let ready = login::ready_store(store, paths)?;
@@ -46,7 +47,7 @@ pub async fn run(
 
     let Some(method) = choose_method(&args)? else {
         ui::info("Login canceled.");
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     };
 
     match method {
@@ -61,7 +62,7 @@ pub async fn run(
                     Some(renew) => renew.then_some(account),
                     None => {
                         ui::info("Login canceled.");
-                        return Ok(ExitCode::Interrupted);
+                        return Ok(Outcome::Interrupted);
                     }
                 },
                 other => other,
@@ -81,7 +82,7 @@ pub async fn run(
 /// Adds an account through a browser login, as `snob login --add --browser`
 /// does, for the interactive views' account picker, which has no command line
 /// to take the flags from.
-pub async fn add_by_browser(store: SecretStore, paths: &AppPaths) -> Result<ExitCode> {
+pub async fn add_by_browser(store: SecretStore, paths: &AppPaths) -> Result<Outcome> {
     let remote = seat::Seat::here().prefers_remote();
     let args = LoginArgs {
         paste: false,
@@ -178,9 +179,9 @@ fn choose_browser(
         // `get`, which is total, rather than trusting the index to be in range.
         Ok(Some(i)) => Ok(installed.get(i).cloned()),
         Ok(None) => {
-            Err(ExitError::new(ExitCode::Interrupted, "no browser was chosen".to_string()).into())
+            Err(ExitError::new(Outcome::Interrupted, "no browser was chosen".to_string()).into())
         }
-        Err(e) if exit::from_chain(&e) == Some(ExitCode::Interrupted) => Err(e),
+        Err(e) if exit::from_chain(&e) == Some(Outcome::Interrupted) => Err(e),
         // The menu failing to draw: the preferred one still beats refusing to
         // continue.
         Err(_) => Ok(installed.first().cloned()),
@@ -194,7 +195,7 @@ async fn by_browser(
     paths: &AppPaths,
     renewing: Option<Viewer>,
     method: LoginMethod,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let remote = method == LoginMethod::Remote;
     let seat = seat::Seat::here();
     if !remote && seat.window == seat::Window::Elsewhere {
@@ -271,7 +272,7 @@ async fn by_browser(
         Some(stored) => Ok(say(&stored)),
         None => {
             ui::info("Login canceled.");
-            Ok(ExitCode::Interrupted)
+            Ok(Outcome::Interrupted)
         }
     }
 }
@@ -303,7 +304,7 @@ fn remote_instructions(relay: &Relay, ssh: Option<&seat::Ssh>) -> String {
     )
 }
 
-async fn by_paste(args: LoginArgs, store: SecretStore, paths: &AppPaths) -> Result<ExitCode> {
+async fn by_paste(args: LoginArgs, store: SecretStore, paths: &AppPaths) -> Result<Outcome> {
     // The User-Agent is settled first because it is the half that can still ask
     // questions.
     let chosen = match args.user_agent {
@@ -334,7 +335,7 @@ async fn by_paste(args: LoginArgs, store: SecretStore, paths: &AppPaths) -> Resu
 }
 
 /// Says how a login ended.
-fn say(stored: &Stored) -> ExitCode {
+fn say(stored: &Stored) -> Outcome {
     let now = stored.viewer.label();
     match &stored.check {
         Check::Confirmed => {
@@ -383,7 +384,7 @@ fn say(stored: &Stored) -> ExitCode {
     // whole-account summary is the answer to the question they came with.
     ui::info("Try \"snob scan\" for the whole picture, or \"snob unfollowers\".");
 
-    ExitCode::Ok
+    Outcome::Ok
 }
 
 /// Gets the User-Agent without sending the user to the browser console.

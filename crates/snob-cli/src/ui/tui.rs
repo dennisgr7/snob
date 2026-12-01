@@ -267,11 +267,12 @@ impl Drop for Tui {
 /// each refusal carrying the view's own hint about the flags that work without
 /// one.
 pub fn claim_fullscreen(hint: &str) -> anyhow::Result<Tui> {
-    use snob_engine::foundations::exit::{ExitCode, ExitError};
+    use snob_core::outcome::Outcome;
+    use snob_engine::foundations::exit::ExitError;
 
     if !console::Term::stderr().is_term() {
         return Err(
-            ExitError::new(ExitCode::Error, "--interactive needs a terminal to draw on")
+            ExitError::new(Outcome::Error, "--interactive needs a terminal to draw on")
                 .with_hint(hint)
                 .into(),
         );
@@ -280,7 +281,7 @@ pub fn claim_fullscreen(hint: &str) -> anyhow::Result<Tui> {
     // cursor -- in one guard, so an early return cannot leave any of it on.
     Ok(Tui::fullscreen().map_err(|e| {
         ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             format!("the terminal would not go into raw mode: {e}"),
         )
         .with_hint(hint)

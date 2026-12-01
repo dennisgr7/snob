@@ -29,7 +29,7 @@ use anyhow::Result;
 use serde_json::{Map, Value, json};
 
 use crate::args::ConfirmedVia;
-use crate::exit::ExitCode;
+use snob_core::outcome::Outcome;
 
 pub use content::{
     MOST_GRID_PAGES, MOST_ITEMS, MOST_TRAY_ITEMS, MOST_UNTIL, SAVE_AT_MOST, SAVE_WITHIN,
@@ -134,7 +134,7 @@ pub struct Plan {
     /// The question the person has to answer yes to first, if any.
     pub ask: Option<Question>,
     /// The exit codes that are an answer rather than a failure.
-    pub answers: &'static [ExitCode],
+    pub answers: &'static [Outcome],
     /// What the command may send to Instagram, which decides the permits the
     /// call takes (`limits.rs`).
     pub spends: Spends,

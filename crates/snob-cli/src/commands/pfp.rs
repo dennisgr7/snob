@@ -6,10 +6,10 @@
 
 use anyhow::Result;
 use snob_core::model::printable;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::target;
 pub use snob_engine::actions::profile::{Picture, Source, picture_named as fetch};
 use snob_engine::api;
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
@@ -21,7 +21,7 @@ use crate::output::{self, Rendered};
 use crate::report;
 use crate::ui;
 
-pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
     let browses = args.browses(crate::ui::a_human_would_watch_the_listing_scroll_by());
     // `-o -` on a terminal is refused before the profile is read and the
     // picture fetched, not after.
@@ -41,7 +41,7 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
         let known = target::known_pk(&app, &args.target)?;
         let picture = fetch(&app, &args.target, known).await?;
         if app.cancel().is_canceled() {
-            return Ok(ExitCode::Interrupted);
+            return Ok(Outcome::Interrupted);
         }
         return browse(app, picture, before, &store, paths).await;
     }
@@ -59,7 +59,7 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
     announce(&pictured.picture.source);
     if args.json {
         crate::case::print_json(&pictured)?;
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     }
     let picture = pictured.picture;
 
@@ -92,7 +92,7 @@ pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Res
         }
         None => output::write_rendered(&rendered, None)?,
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The viewer, as the account the command runs as and then as each account it
@@ -103,7 +103,7 @@ async fn browse(
     before: u32,
     store: &SecretStore,
     paths: &AccountPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     struct Session {
         app: Box<Acting>,
         picture: Picture,

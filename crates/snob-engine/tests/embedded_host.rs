@@ -15,9 +15,9 @@ use std::sync::{Arc, Mutex};
 
 use snob_core::Pk;
 use snob_core::doc::error::Reason;
+use snob_core::outcome::Outcome;
 use snob_core::session::{Session, SessionOrigin};
 use snob_engine::api::{CancelToken, Failure, Front, Notices, WhenHeld, Who};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::system::{exe, interrupt};
@@ -143,7 +143,7 @@ async fn a_held_account_starts_no_browser() {
         .begin(Front::quiet(), WhenHeld::Refuse)
         .err()
         .expect("a cooldown is refused before the account is opened");
-    assert_eq!(refused.kind(), ExitCode::RateLimited, "{refused}");
+    assert_eq!(refused.kind(), Outcome::RateLimited, "{refused}");
     assert!(account.held().unwrap().is_some());
 
     // Opened anyway, to serve what is stored: still no browser of its own.
@@ -169,7 +169,7 @@ async fn with_no_helper_a_job_is_refused_and_nothing_is_started() {
         .helper_needed("a scan")
         .expect_err("no helper, no start");
     assert_eq!(refused.reason(), Some(Reason::NoHelper));
-    assert_eq!(refused.kind(), ExitCode::Error);
+    assert_eq!(refused.kind(), Outcome::Error);
 
     // The running binary is never started in a helper's place: without the
     // open, `program` would be this test binary.

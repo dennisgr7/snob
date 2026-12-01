@@ -63,8 +63,8 @@ pub(crate) fn entry() -> Option<Entry> {
 mod tests {
     use snob_core::doc::Document;
     use snob_core::doc::whoami::NotChecked;
+    use snob_core::outcome::Outcome;
     use snob_core::session::{Session, SessionOrigin};
-    use snob_core::watch::RunOutcome;
     use snob_core::{Epoch, Pk};
 
     use super::*;
@@ -130,7 +130,7 @@ mod tests {
         assert_eq!(stored.doc.storage, "file");
         assert_eq!(stored.doc.not_checked, Some(NotChecked::Offline));
         assert_eq!(stored.doc.alive, None);
-        assert_eq!(stored.outcome(), RunOutcome::Ok);
+        assert_eq!(stored.outcome(), Outcome::Ok);
         assert_eq!(stored.doc.viewer.as_ref().map(|viewer| viewer.pk), Some(ME));
 
         crate::session::budget::start_cooldown_for_test(
@@ -147,7 +147,7 @@ mod tests {
                 .as_deref()
                 .is_some_and(|said| said.contains("cooldown"))
         );
-        assert_eq!(held.outcome(), RunOutcome::Ok);
+        assert_eq!(held.outcome(), Outcome::Ok);
         // Asked not to look, it never read the cooldown: offline is why.
         let offline = whoami(&engine, true).await;
         assert_eq!(offline.doc.not_checked, Some(NotChecked::Offline));
@@ -162,14 +162,14 @@ mod tests {
         let gone = whoami(&engine, false).await;
         assert_eq!(gone.doc.not_checked, Some(NotChecked::SignedOut));
         assert_eq!(gone.doc.alive, Some(false));
-        assert_eq!(gone.outcome(), RunOutcome::NoSession);
+        assert_eq!(gone.outcome(), Outcome::NoSession);
         assert_eq!(gone.to_json()["error"]["url"], serde_json::Value::Null);
 
         secrets.session_of(&me).delete().unwrap();
         let none = whoami(&engine, false).await;
         assert_eq!(none.doc.pk, None);
         assert_eq!(none.doc.not_checked, Some(NotChecked::NoSession));
-        assert_eq!(none.outcome(), RunOutcome::NoSession);
+        assert_eq!(none.outcome(), Outcome::NoSession);
         assert_eq!(none.doc.viewer.map(|viewer| viewer.pk), Some(ME));
     }
 }

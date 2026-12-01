@@ -148,8 +148,8 @@ fn gap(a: (snob_core::Epoch, snob_core::Epoch), b: (snob_core::Epoch, snob_core:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundations::exit::ExitCode;
     use snob_core::Epoch;
+    use snob_core::outcome::Outcome;
 
     fn gap_between(a: &ListOutcome, b: &ListOutcome) -> i64 {
         gap((a.started_at, a.taken_at), (b.started_at, b.taken_at))
@@ -319,7 +319,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             crate::foundations::exit::from_chain(&throttled),
-            Some(ExitCode::RateLimited)
+            Some(Outcome::RateLimited)
         );
 
         let asked_for = check_same_moment(
@@ -329,7 +329,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             crate::foundations::exit::from_chain(&asked_for),
-            Some(ExitCode::Error)
+            Some(Outcome::Error)
         );
     }
 
@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(refused.cooldown_until(), Some(until));
         assert_eq!(
             crate::foundations::exit::from_chain(&throttled),
-            Some(ExitCode::RateLimited)
+            Some(Outcome::RateLimited)
         );
 
         let asked_for = check_same_moment_dated(

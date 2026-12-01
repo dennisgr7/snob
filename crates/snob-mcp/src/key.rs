@@ -19,8 +19,9 @@ use snob_core::secret::Secret;
 use snob_engine::local::secrets::{Kind, SecretStore, Stored};
 
 use crate::args::{McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs};
-use crate::exit::{ExitCode, ExitError};
+use crate::exit::ExitError;
 use crate::ui;
+use snob_core::outcome::Outcome;
 
 pub use snob_engine::agents::mcp_server::key::{
     ENV, InStore, Key, Malformed, PREFIX, Source, from_env, from_store, load, no_keyring,
@@ -51,7 +52,7 @@ fn plan(stored: &Stored, force: bool) -> Plan {
     }
 }
 
-pub fn run(command: &McpKeyCommand, store: &SecretStore) -> Result<ExitCode> {
+pub fn run(command: &McpKeyCommand, store: &SecretStore) -> Result<Outcome> {
     match command {
         McpKeyCommand::New(args) => new(args, store),
         McpKeyCommand::Show(args) => show(args, store),
@@ -59,7 +60,7 @@ pub fn run(command: &McpKeyCommand, store: &SecretStore) -> Result<ExitCode> {
     }
 }
 
-fn new(args: &McpKeyNewArgs, store: &SecretStore) -> Result<ExitCode> {
+fn new(args: &McpKeyNewArgs, store: &SecretStore) -> Result<Outcome> {
     let printable = may_print(args.print, std::io::stdout().is_terminal());
     if args.env {
         return for_the_environment(printable);
@@ -73,7 +74,7 @@ fn new(args: &McpKeyNewArgs, store: &SecretStore) -> Result<ExitCode> {
     match plan {
         Plan::Refuse => {
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 "there is already an MCP key in the system keyring",
             )
             .with_hint(
@@ -85,7 +86,7 @@ fn new(args: &McpKeyNewArgs, store: &SecretStore) -> Result<ExitCode> {
         // Checked before a key is made, since this one would be kept nowhere.
         Plan::PrintOnly if !printable => {
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 "there is no system keyring on this machine to keep the MCP key in, and the \
                  key is printed only to a terminal",
             )
@@ -126,16 +127,16 @@ fn new(args: &McpKeyNewArgs, store: &SecretStore) -> Result<ExitCode> {
         ui::info("Every client given the old key stops working.");
     }
     environment_wins(plan == Plan::Keep);
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// `new --env`: a key for [`ENV`], what replacing one taken from there
 /// needs (`Source::replace_it`). **The keyring is left as it is**, a key it
 /// holds included, since another server may be serving that one.
-fn for_the_environment(printable: bool) -> Result<ExitCode> {
+fn for_the_environment(printable: bool) -> Result<Outcome> {
     if !printable {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             format!("a key for {ENV} is kept nowhere, and is printed only to a terminal"),
         )
         .with_hint("run it in a terminal, or with --print")
@@ -148,14 +149,14 @@ fn for_the_environment(printable: bool) -> Result<ExitCode> {
          give it to the clients. The system keyring was not touched.",
         key.fingerprint()
     ));
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
-fn show(args: &McpKeyShowArgs, store: &SecretStore) -> Result<ExitCode> {
+fn show(args: &McpKeyShowArgs, store: &SecretStore) -> Result<Outcome> {
     let printable = may_print(args.print, std::io::stdout().is_terminal());
     if args.reveal && !printable {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "the key is printed only to a terminal, and standard output is not one",
         )
         .with_hint("add --print to print it here anyway")
@@ -175,19 +176,19 @@ fn show(args: &McpKeyShowArgs, store: &SecretStore) -> Result<ExitCode> {
                 if let Some(hint) = refused.hint() {
                     ui::info(&format!("hint: {hint}"));
                 }
-                return Ok(ExitCode::Ok);
+                return Ok(Outcome::Ok);
             }
         },
     };
     let Some((key, source)) = found else {
         if args.reveal {
-            return Err(ExitError::new(ExitCode::Error, "there is no MCP key")
+            return Err(ExitError::new(Outcome::Error, "there is no MCP key")
                 .with_hint("make one with \"snob mcp key new\"")
                 .into());
         }
         ui::say!("There is no MCP key: none in the system keyring, and {ENV} is not set.");
         ui::info("hint: make one with \"snob mcp key new\"");
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     };
     let described = format!(
         "The MCP key is read from {}, fingerprint {}.",
@@ -207,10 +208,10 @@ fn show(args: &McpKeyShowArgs, store: &SecretStore) -> Result<ExitCode> {
              keyring holds"
         ));
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
-fn revoke(store: &SecretStore) -> Result<ExitCode> {
+fn revoke(store: &SecretStore) -> Result<Outcome> {
     match store.load_secret(Kind::McpKey)? {
         Stored::Found(secret) => {
             let fingerprint = Key::parse(secret.expose())
@@ -235,7 +236,7 @@ fn revoke(store: &SecretStore) -> Result<ExitCode> {
         }
     }
     environment_wins(true);
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// Says that [`ENV`] overrides the keyring, when it is set here: a key kept
@@ -262,7 +263,7 @@ mod tests {
     #[test]
     fn a_key_for_the_environment_is_printed_only_where_it_may_be() {
         let refused = for_the_environment(false).unwrap_err();
-        assert_eq!(crate::exit::exit_code_for(&refused), ExitCode::Error);
+        assert_eq!(crate::exit::exit_code_for(&refused), Outcome::Error);
         assert!(refused.to_string().contains(ENV), "{refused}");
     }
 

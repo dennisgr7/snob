@@ -20,7 +20,8 @@ use snob_core::{Epoch, EpochMs, Pk};
 
 use super::{Status, show};
 use crate::actions::lists::ListQuery;
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
+use snob_core::outcome::Outcome;
 
 /// How long a start is given to answer before it is asked to stop.
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
@@ -107,7 +108,7 @@ pub fn start(
     if !crate::platform::system::exe::has_snob() {
         return Err(NotStarted::NoSnob);
     }
-    let failed = |message: String| NotStarted::Refused(ExitError::new(ExitCode::Error, message));
+    let failed = |message: String| NotStarted::Refused(ExitError::new(Outcome::Error, message));
     let program = crate::platform::system::exe::program()
         .map_err(|e| failed(format!("could not find snob to start the scan: {e}")))?;
     let command = scan.command();
@@ -163,10 +164,10 @@ pub fn start(
         Some(status) if status.success() => started(account, &said)
             .ok_or_else(|| failed("the scan's start answered with no job".into())),
         Some(_) => Err(NotStarted::Refused(refusal(&told).unwrap_or_else(|| {
-            ExitError::new(ExitCode::Error, "the scan could not be started")
+            ExitError::new(Outcome::Error, "the scan could not be started")
         }))),
         None => Err(NotStarted::Refused(ExitError::new(
-            ExitCode::Interrupted,
+            Outcome::Interrupted,
             "the scan's start did not answer in time; nothing was started",
         ))),
     }
@@ -222,7 +223,7 @@ fn refusal(told: &str) -> Option<ExitError> {
         .as_i64()
         .and_then(|number| i32::try_from(number).ok())
         .and_then(crate::foundations::exit::outcome_of)
-        .unwrap_or(ExitCode::Error);
+        .unwrap_or(Outcome::Error);
     let message = error["message"]
         .as_str()
         .map(snob_core::model::printable)
@@ -437,7 +438,7 @@ impl ServedLine {
 /// How a scan's walk ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
-    pub exit: ExitCode,
+    pub exit: Outcome,
     /// The finer token of its failure (`ExitError::reason`).
     pub reason: Option<String>,
     pub cooldown_until: Option<Epoch>,
@@ -453,7 +454,7 @@ impl Ended {
             .as_i64()
             .and_then(|number| i32::try_from(number).ok())
             .and_then(crate::foundations::exit::outcome_of)
-            .unwrap_or(ExitCode::Error);
+            .unwrap_or(Outcome::Error);
         Self {
             exit,
             reason: error["reason"].as_str().map(snob_core::model::printable),
@@ -483,7 +484,7 @@ pub enum End {
     /// Its lists were read at different moments: not crossed.
     Apart,
     /// It failed otherwise.
-    Failed(ExitCode),
+    Failed(Outcome),
 }
 
 /// Why a list of a scan ended short.
@@ -550,7 +551,7 @@ impl Look {
         let Some(ended) = &self.ended else {
             return Some(match self.status {
                 Status::Succeeded => End::Whole,
-                _ => End::Failed(ExitCode::Error),
+                _ => End::Failed(Outcome::Error),
             });
         };
         Some(ended.end(reading))
@@ -559,7 +560,7 @@ impl Look {
 
 impl Ended {
     fn end(&self, reading: Option<ListKind>) -> End {
-        if self.exit == ExitCode::Ok {
+        if self.exit == Outcome::Ok {
             return End::Whole;
         }
         let cooldown = self.cooldown_until;
@@ -595,11 +596,11 @@ impl Ended {
                 ),
                 _,
             ) => End::Apart,
-            (_, ExitCode::RateLimited | ExitCode::Challenge) => {
+            (_, Outcome::RateLimited | Outcome::Challenge) => {
                 short(Why::PushBack { until: cooldown })
             }
-            (_, ExitCode::NoSession) => short(Why::Session),
-            (_, ExitCode::Interrupted) => End::Stopped,
+            (_, Outcome::NoSession) => short(Why::Session),
+            (_, Outcome::Interrupted) => End::Stopped,
             (_, other) => End::Failed(other),
         }
     }
@@ -742,7 +743,7 @@ mod tests {
                  "taken_at": 200, "reason": "truncated", "limited": true},
             ],
         }));
-        assert_eq!(ended.exit, ExitCode::Error);
+        assert_eq!(ended.exit, Outcome::Error);
         assert_eq!(ended.reason.as_deref(), Some("list_limited"));
         let short = ended.served.iter().find(|s| s.limited).unwrap();
         assert_eq!(short.list, ListKind::Following);
@@ -752,7 +753,7 @@ mod tests {
             "exit_number": 5,
             "error": {"error": {"exit": 5, "cooldown_until": 1_800_007_200}},
         }));
-        assert_eq!(pushed.exit, ExitCode::RateLimited);
+        assert_eq!(pushed.exit, Outcome::RateLimited);
         assert_eq!(pushed.cooldown_until, Some(Epoch::new(1_800_007_200)));
         assert!(pushed.served.is_empty());
     }
@@ -778,7 +779,7 @@ mod tests {
         }));
         assert_eq!(
             failed.end(None),
-            End::Failed(ExitCode::Error),
+            End::Failed(Outcome::Error),
             "both lists served is no sign of lists of different moments"
         );
         let limited = Ended::of(&json!({
@@ -824,14 +825,14 @@ mod tests {
             }})
         );
         let refused = refusal(&told).unwrap();
-        assert_eq!(refused.code, ExitCode::Error);
+        assert_eq!(refused.code, Outcome::Error);
         assert_eq!(refused.reason(), Some("walked_elsewhere"));
         assert_eq!(refused.retry_at(), Some(EpochMs::new(1_800_000_900_000)));
         assert_eq!(refused.cooldown_until(), None);
         assert_eq!(refused.hint(), Some("ask again after that"));
 
         let unknown = refusal(r#"{"error": {"exit": 3, "reason": "something_new"}}"#).unwrap();
-        assert_eq!(unknown.code, ExitCode::NoSession);
+        assert_eq!(unknown.code, Outcome::NoSession);
         assert_eq!(unknown.reason(), None);
         assert!(refusal("no JSON at all").is_none());
     }

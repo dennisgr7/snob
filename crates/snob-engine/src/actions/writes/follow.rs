@@ -20,7 +20,7 @@ use snob_ig::model::{FriendshipStatus, WebProfileInfo};
 
 use crate::actions::writes::facts;
 use crate::agents::mcp_acts::{self, AheadOptions, WaitKind};
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::session::app::{Acting, Viewer};
 use crate::store::db::Store;
 use crate::store::paths::AccountPaths;
@@ -138,7 +138,7 @@ pub async fn write(
 /// The refusal of a session with no CSRF token to send the write `verb`.
 pub(crate) fn refuse_no_csrf(verb: &str) -> anyhow::Error {
     ExitError::new(
-        ExitCode::NoSession,
+        snob_core::outcome::Outcome::NoSession,
         format!("this session can read but not {verb}: it has no CSRF token"),
     )
     .with_hint(

@@ -1,7 +1,8 @@
 //! `snob update`: the latest release, now, the way snob was installed.
 
 use anyhow::Result;
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_core::outcome::Outcome;
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::platform::update::how::{self, Applies, Method};
@@ -13,7 +14,7 @@ use snob_engine::platform::update::{
 
 use crate::cli::{AutoUpdate, UpdateArgs};
 
-pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<ExitCode> {
+pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<Outcome> {
     let files = Files::of(paths);
     if let Some(mode) = args.auto {
         let auto = match mode {
@@ -58,7 +59,7 @@ pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<
         Err(e) => {
             note_failure(&files, &format!("{e:#}"));
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!("GitHub could not be asked about the latest release: {e:#}"),
             )
             .into());
@@ -82,7 +83,7 @@ pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<
     let how = match method.applies() {
         Applies::Never => {
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 "snob cannot tell how it was installed here, so it leaves itself alone",
             )
             .with_hint(
@@ -137,7 +138,7 @@ pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<
         Err(e) => {
             note_failure(&files, &format!("{e:#}"));
             return Err(
-                ExitError::new(ExitCode::Error, format!("snob was not updated: {e:#}")).into(),
+                ExitError::new(Outcome::Error, format!("snob was not updated: {e:#}")).into(),
             );
         }
     }
@@ -202,7 +203,7 @@ fn finish(
     paths: &AppPaths,
     sandboxed: bool,
     installed: Option<Version>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     if args.json {
         let report = match installed {
             Some(installed) => update::report_as(paths, sandboxed, Some(installed)),
@@ -210,7 +211,7 @@ fn finish(
         };
         crate::ui::say!("{}", serde_json::to_string_pretty(&report)?);
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// `--status` in sentences.

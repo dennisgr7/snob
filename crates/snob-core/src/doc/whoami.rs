@@ -8,8 +8,8 @@ use serde::Serialize;
 
 use super::schema::{self, Described, boolean, integer, nullable, object, string, tokens};
 use super::{Document, ViewerRef, json};
+use crate::outcome::Outcome;
 use crate::session::SessionOrigin;
-use crate::watch::RunOutcome;
 use crate::{Epoch, Pk};
 
 /// Whose session is stored here, and what Instagram said of it.
@@ -59,7 +59,7 @@ pub enum NotChecked {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SessionError {
     #[serde(serialize_with = "super::outcome_token")]
-    pub code: RunOutcome,
+    pub code: Outcome,
     pub url: Option<String>,
     pub message: String,
 }
@@ -68,10 +68,8 @@ impl Document for Whoami {
     const NAME: &'static str = "whoami";
     const AGENT_DROPS: &'static [&'static str] = &["storage_path"];
 
-    fn outcome(&self) -> RunOutcome {
-        self.error
-            .as_ref()
-            .map_or(RunOutcome::Ok, |error| error.code)
+    fn outcome(&self) -> Outcome {
+        self.error.as_ref().map_or(Outcome::Ok, |error| error.code)
     }
 
     fn to_json(&self) -> serde_json::Value {
@@ -132,7 +130,7 @@ impl Described for Whoami {
             (
                 "error",
                 nullable(object(&[
-                    ("code", tokens(&RunOutcome::ALL.map(RunOutcome::as_str))),
+                    ("code", tokens(&Outcome::ALL.map(Outcome::as_str))),
                     ("url", nullable(string())),
                     ("message", string()),
                 ])),
@@ -158,7 +156,7 @@ impl Document for Checked {
     const NAME: &'static str = "whoami";
     const AGENT_DROPS: &'static [&'static str] = Whoami::AGENT_DROPS;
 
-    fn outcome(&self) -> RunOutcome {
+    fn outcome(&self) -> Outcome {
         self.doc.outcome()
     }
 
@@ -209,7 +207,7 @@ pub fn no_session() -> Whoami {
         not_checked: Some(NotChecked::NoSession),
         cooldown_until: None,
         error: Some(SessionError {
-            code: RunOutcome::NoSession,
+            code: Outcome::NoSession,
             url: None,
             message: "no session is stored on this computer".into(),
         }),
@@ -278,10 +276,10 @@ mod tests {
 
     #[test]
     fn a_session_that_does_not_work_is_kept_with_its_outcome() {
-        assert_eq!(alive().outcome(), RunOutcome::Ok);
-        assert_eq!(no_session().outcome(), RunOutcome::NoSession);
+        assert_eq!(alive().outcome(), Outcome::Ok);
+        assert_eq!(no_session().outcome(), Outcome::NoSession);
         let held = in_a_cooldown();
-        assert_eq!(held.outcome(), RunOutcome::Ok);
+        assert_eq!(held.outcome(), Outcome::Ok);
         assert_eq!(held.to_json(), held.doc.to_json());
         assert_eq!(held.to_json()["not_checked"], "cooldown");
         assert_eq!(<Checked as Document>::AGENT_DROPS, ["storage_path"]);

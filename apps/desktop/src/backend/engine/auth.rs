@@ -2,8 +2,8 @@
 
 use snob_core::doc::sign_out::SignedOut;
 use snob_core::doc::whoami::NotChecked;
+use snob_core::outcome::Outcome;
 use snob_core::secret::Secret;
-use snob_core::watch::RunOutcome;
 use snob_core::{Epoch, Pk};
 use snob_engine::accounts::login::{self, Agent, ByBrowser, Failure, Opened};
 use snob_engine::accounts::logout::Leaving;
@@ -412,7 +412,7 @@ impl AuthBackend for EngineBackend {
                     }
                     None
                 }
-                Ok(checked) if checked.outcome() == RunOutcome::NoSession => found_dead(),
+                Ok(checked) if checked.outcome() == Outcome::NoSession => found_dead(),
                 // A push-back, a cooldown, no network, anything else: not
                 // known, and asked again another time.
                 Ok(_) => None,

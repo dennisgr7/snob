@@ -70,7 +70,7 @@ Moved from the old AGENTS.md:
 | 5 | `rate_limited` | throttled or in cooldown (`snob status` exits 5 in cooldown whatever was asked) |
 | 130 | `interrupted` | Ctrl+C, a confirmation not given, a wait past `--max-wait`, standard input closing under `--stop-when-stdin-closes`, the driving program gone |
 
-One vocabulary for `foundations/exit.rs`, `snob_core::watch::RunOutcome`,
+One vocabulary for `foundations/exit.rs`, `snob_core::outcome::Outcome`,
 `watch_runs.outcome` and the `--json` `outcome`.
 
 - **Every string another person wrote goes through

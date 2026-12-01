@@ -18,9 +18,10 @@ use snob_ig::pace::CancelToken;
 use super::delivery::{Delivery, deliver, drain};
 use super::posts::PostsSkipped;
 use super::{RunTiming, Skipped, TickReport, Watched, group_by_viewer};
-use crate::foundations::exit::{ExitCode, ExitError, exit_code_for, from_chain};
+use crate::foundations::exit::{ExitError, exit_code_for, from_chain};
 use crate::foundations::host::Front;
 use crate::session::app::{Acting, OpenConfig, Viewer};
+use snob_core::outcome::Outcome;
 
 /// Said when a scheduled or timer-started run holds back for a critical battery.
 pub const BATTERY_CRITICAL_HOLD: &str =
@@ -87,7 +88,7 @@ impl RunObserver for QuietObserver {}
 pub enum RunItem {
     Tick(Box<TickReport>),
     Failed {
-        code: ExitCode,
+        code: Outcome,
         reason: Option<String>,
     },
 }
@@ -98,7 +99,7 @@ pub struct RunSummary {
     pub spent: u32,
     /// The first non-`Ok` verdict a tick reported, the accounts being in the
     /// order the file names them.
-    pub code: ExitCode,
+    pub code: Outcome,
     /// The last failure, unprinted.
     pub failed: Option<anyhow::Error>,
     /// The viewer acting when `failed` occurred, if known.
@@ -364,7 +365,7 @@ fn skipped_because(as_whom: Option<&str>, why: &str, entries: &[Watched]) -> Exi
         Some(viewer) => format!("{viewer}: {why}, so {named} {verb} skipped this run"),
         None => format!("{why}, so {named} {verb} skipped this run"),
     };
-    ExitError::new(ExitCode::NoSession, message)
+    ExitError::new(Outcome::NoSession, message)
 }
 
 /// What a group that was not read leaves behind: a failed run per entry in
@@ -399,7 +400,7 @@ fn skip(
 /// A run's summary while it is being added up, across every viewer.
 struct Tally {
     spent: u32,
-    code: ExitCode,
+    code: Outcome,
     failures: Vec<(Option<Viewer>, anyhow::Error)>,
     said: Vec<String>,
     outcomes: Vec<RunItem>,
@@ -409,7 +410,7 @@ impl Default for Tally {
     fn default() -> Self {
         Self {
             spent: 0,
-            code: ExitCode::Ok,
+            code: Outcome::Ok,
             failures: Vec::new(),
             said: Vec::new(),
             outcomes: Vec::new(),
@@ -518,7 +519,7 @@ fn record_failed_run(
         return;
     };
 
-    let outcome = from_chain(error).unwrap_or(ExitCode::Error);
+    let outcome = from_chain(error).unwrap_or(Outcome::Error);
     let record = crate::store::db::watch::record_run(
         db.conn(),
         &crate::store::db::watch::Run {
@@ -548,9 +549,9 @@ fn to_print_and_to_return<T>(failures: Vec<T>) -> (Vec<T>, Option<T>) {
 /// The verdict a run answers with, folded over the ticks that succeeded.
 ///
 /// **The first non-`Ok` one, not the worst.**
-fn first_reason(so_far: ExitCode, tick: ExitCode) -> ExitCode {
+fn first_reason(so_far: Outcome, tick: Outcome) -> Outcome {
     match so_far {
-        ExitCode::Ok => tick,
+        Outcome::Ok => tick,
         earlier => earlier,
     }
 }
@@ -646,7 +647,7 @@ mod tests {
             .iter()
             .find(|r| r.account_pk == Pk::new(99))
             .expect("a tick that failed is a tick that happened");
-        assert_ne!(recorded.outcome, Some(ExitCode::Ok.into()));
+        assert_ne!(recorded.outcome, Some(Outcome::Ok.into()));
         assert!(recorded.requests >= 1);
     }
 
@@ -674,18 +675,18 @@ mod tests {
     #[test]
     fn the_run_answers_with_the_first_reason_not_the_worst() {
         assert_eq!(
-            first_reason(ExitCode::Ok, ExitCode::RateLimited),
-            ExitCode::RateLimited
+            first_reason(Outcome::Ok, Outcome::RateLimited),
+            Outcome::RateLimited
         );
         assert_eq!(
-            first_reason(ExitCode::RateLimited, ExitCode::NoSession),
-            ExitCode::RateLimited
+            first_reason(Outcome::RateLimited, Outcome::NoSession),
+            Outcome::RateLimited
         );
         assert_eq!(
-            first_reason(ExitCode::Interrupted, ExitCode::Error),
-            ExitCode::Interrupted
+            first_reason(Outcome::Interrupted, Outcome::Error),
+            Outcome::Interrupted
         );
-        assert_eq!(first_reason(ExitCode::Ok, ExitCode::Ok), ExitCode::Ok);
+        assert_eq!(first_reason(Outcome::Ok, Outcome::Ok), Outcome::Ok);
     }
 
     #[tokio::test]
@@ -764,7 +765,7 @@ mod tests {
         assert_eq!(*opened.borrow(), [signed_in, logged_out]);
         assert!(!server.received_requests().await.unwrap().is_empty());
         let failed = summary.failed.expect("the skipped viewer is a failure");
-        assert_eq!(from_chain(&failed), Some(ExitCode::NoSession));
+        assert_eq!(from_chain(&failed), Some(Outcome::NoSession));
         assert!(failed.to_string().contains("skipped"), "{failed}");
 
         let outcomes = |pk: Pk| -> Vec<_> {
@@ -777,12 +778,12 @@ mod tests {
         };
         assert_eq!(
             outcomes(logged_out),
-            [(logged_out, Some(ExitCode::NoSession.into()))]
+            [(logged_out, Some(Outcome::NoSession.into()))]
         );
         assert!(
             outcomes(signed_in)
                 .iter()
-                .all(|(_, outcome)| *outcome != Some(ExitCode::NoSession.into()))
+                .all(|(_, outcome)| *outcome != Some(Outcome::NoSession.into()))
         );
     }
 

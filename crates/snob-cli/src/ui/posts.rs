@@ -22,9 +22,9 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Padding, Paragraph, Row, TableState};
 use snob_core::model::printable;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::media::Kind;
 use snob_engine::actions::posts::{self, Comments, Grid, Opened, Post};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::session::app::{Acting, Viewer};
 
@@ -183,7 +183,7 @@ enum First {
 /// How the keys ended a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ended {
-    Leave(ExitCode),
+    Leave(Outcome),
     /// Out of a grid another view opened, back to that view.
     Back,
 }
@@ -206,7 +206,7 @@ pub async fn browse_grid(
     grid: Grid,
     start: Option<usize>,
     paths: &AppPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let mut session = Session::at_a_grid(app, grid, false);
     session.selected = start.unwrap_or(0);
     session.first = start.map(First::Open);
@@ -219,7 +219,7 @@ pub async fn browse_post(
     post: Post,
     comments: Result<Comments>,
     paths: &AppPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let (comments, note) = match comments {
         Ok(comments) => (Some(comments), String::new()),
         Err(e) => (None, format!("Could not read the comments: {e:#}")),
@@ -247,7 +247,7 @@ pub(crate) async fn browse_grid_in(
     app: &Acting,
     grid: Grid,
     receipts: &mut Vec<String>,
-) -> Result<Option<ExitCode>> {
+) -> Result<Option<Outcome>> {
     let mut session = Session::at_a_grid(app, grid, true);
     let ended = session.run_in(tui, scratch, app.viewer()).await;
     receipts.append(&mut session.receipts);
@@ -323,7 +323,7 @@ impl<'a> Session<'a> {
     }
 
     /// The session on a terminal and a scratch directory of its own.
-    async fn run(mut self, viewer: &Viewer, paths: &AppPaths) -> Result<ExitCode> {
+    async fn run(mut self, viewer: &Viewer, paths: &AppPaths) -> Result<Outcome> {
         let scratch = Scratch::open(paths)?;
         let mut tui = tui::claim_fullscreen(
             "--no-interactive prints the listing; --download saves without one",
@@ -336,7 +336,7 @@ impl<'a> Session<'a> {
         Ok(match ended? {
             Ended::Leave(code) => code,
             // Nothing lent this terminal, so there is nowhere back to.
-            Ended::Back => ExitCode::Ok,
+            Ended::Back => Outcome::Ok,
         })
     }
 
@@ -404,9 +404,9 @@ impl<'a> Session<'a> {
     ) -> Result<Option<Ended>> {
         match key {
             Key::Shared(Action::Interrupt) => {
-                return Ok(Some(Ended::Leave(ExitCode::Interrupted)));
+                return Ok(Some(Ended::Leave(Outcome::Interrupted)));
             }
-            Key::Shared(Action::Quit) => return Ok(Some(Ended::Leave(ExitCode::Ok))),
+            Key::Shared(Action::Quit) => return Ok(Some(Ended::Leave(Outcome::Ok))),
             Key::Shared(Action::Redraw) => {
                 tui.terminal.clear()?;
                 return Ok(None);
@@ -502,7 +502,7 @@ impl<'a> Session<'a> {
                 return Ok(Some(if self.lent {
                     Ended::Back
                 } else {
-                    Ended::Leave(ExitCode::Ok)
+                    Ended::Leave(Outcome::Ok)
                 }));
             }
             // Left walks out of a sub-view of the card, as it does out of
@@ -766,7 +766,7 @@ impl<'a> Session<'a> {
             }
             Key::Back | Key::Shared(Action::Back) => {
                 if self.grid.is_none() {
-                    return leave(ExitCode::Ok);
+                    return leave(Outcome::Ok);
                 }
                 self.level = Level::Grid;
                 *list = TableState::default();
@@ -794,7 +794,7 @@ impl<'a> Session<'a> {
         viewer: &Viewer,
         colors: bool,
         seen: &mut Seen,
-    ) -> Result<Option<ExitCode>> {
+    ) -> Result<Option<Outcome>> {
         if self.detail(index).is_some() {
             self.level = Level::Post(index);
             return Ok(None);
@@ -832,7 +832,7 @@ impl<'a> Session<'a> {
         viewer: &Viewer,
         colors: bool,
         seen: &mut Seen,
-    ) -> Result<Option<ExitCode>> {
+    ) -> Result<Option<Outcome>> {
         let busy = Busy::begin(tui, "Saving every item of the post...", |frame| {
             self.frame(frame, list, viewer, colors, seen);
         })?;

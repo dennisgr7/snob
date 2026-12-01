@@ -5,7 +5,7 @@
 //! (`once::is_due`, the evaluator the scheduled mode sleeps on).
 
 use anyhow::Result;
-use snob_engine::foundations::exit::ExitCode;
+use snob_core::outcome::Outcome;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::watch_config;
 use snob_engine::platform::system::exe;
@@ -20,7 +20,7 @@ const ASK_EVERY_MINUTES: u32 = 15;
 /// What every unit runs, after the binary.
 const RUN: [&str; 3] = ["watch", "once", "--when-due"];
 
-pub(super) fn unit(args: WatchUnitArgs, paths: &AppPaths) -> Result<ExitCode> {
+pub(super) fn unit(args: WatchUnitArgs, paths: &AppPaths) -> Result<Outcome> {
     let exe = exe::to_print(
         "a scheduler started from it stops working once an upgrade removes that directory; \
          print the unit again after an upgrade",
@@ -40,7 +40,7 @@ pub(super) fn unit(args: WatchUnitArgs, paths: &AppPaths) -> Result<ExitCode> {
     if configured.is_some_and(|config| config.webhook.is_none()) {
         ui::warn(NO_WEBHOOK);
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// Said when `watch.toml` names no webhook.

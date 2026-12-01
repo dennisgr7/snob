@@ -25,11 +25,12 @@ use snob_core::model::post::{Liker, Likers};
 use snob_ig::model::post::LikersPage;
 
 use super::Post;
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::foundations::shortcode::Shortcode;
 use crate::session::app::Acting;
 use crate::store::paths::AccountPaths;
 use crate::store::secrets::SessionStore;
+use snob_core::outcome::Outcome;
 
 /// Said before a person is asked: what is read, and that it is a list of
 /// other people's accounts, as a followers list is.
@@ -50,7 +51,7 @@ pub fn question(code: &str) -> String {
 pub fn link(typed: &str) -> Result<Shortcode> {
     Shortcode::parse(typed).map_err(|e| {
         ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             format!("{e}: give a post's or a reel's link"),
         )
         .into()
@@ -93,7 +94,7 @@ pub fn refuse_short_day(left: u64) -> Result<()> {
         return Ok(());
     }
     Err(ExitError::new(
-        ExitCode::Error,
+        Outcome::Error,
         format!(
             "the accounts this account may read today are nearly spent ({left} left), and a \
              post's likers can be {LIKERS_AT_MOST}; nothing was sent"

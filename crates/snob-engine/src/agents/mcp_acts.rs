@@ -15,8 +15,9 @@ use anyhow::Result;
 use snob_core::session::Session;
 use snob_core::{EpochMs, Pk};
 
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::session::app::Acting;
+use snob_core::outcome::Outcome;
 
 /// Who confirmed an agent's act and from which client.
 #[derive(Debug, Clone, Copy)]
@@ -83,7 +84,7 @@ pub(crate) fn check_write_cap(store: &Store, write_cap: Option<u32>, now: EpochM
 /// day reach the cap; the next is free at `free_at`.
 pub fn write_cap_reached(writes: u32, free_at: EpochMs) -> anyhow::Error {
     ExitError::new(
-        ExitCode::Error,
+        Outcome::Error,
         format!(
             "agents made {writes} writes (follows, unfollows and likes) through snob mcp \
              in the last 24 hours, as many as it allows in a day; nothing was sent"
@@ -140,7 +141,7 @@ pub fn alone_ahead(secrets: &SessionStore, paths: &AccountPaths, now: EpochMs) -
         .find(|seen| !seen.status.is_over())
     {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             format!(
                 "{} of this account is walking a list, and only one run started by an agent \
                  may use the account on Instagram at a time; nothing was sent",
@@ -262,7 +263,7 @@ mod tests {
         let err = session_ahead(&secrets, &account).unwrap_err();
         assert_eq!(
             crate::foundations::exit::from_chain(&err),
-            Some(ExitCode::NoSession)
+            Some(Outcome::NoSession)
         );
 
         let wrong =
@@ -277,7 +278,7 @@ mod tests {
         let err = session_ahead(&secrets, &account).unwrap_err();
         assert_eq!(
             crate::foundations::exit::from_chain(&err),
-            Some(ExitCode::NoSession)
+            Some(Outcome::NoSession)
         );
         assert!(err.to_string().contains("signed out"), "{err}");
 

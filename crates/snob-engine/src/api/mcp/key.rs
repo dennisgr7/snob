@@ -8,7 +8,8 @@ use snob_core::doc::mcp::McpKey;
 
 use crate::agents::mcp_server::key;
 use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
+use snob_core::outcome::Outcome;
 
 pub struct Key;
 
@@ -38,7 +39,7 @@ impl UseCase for Key {
         Box::pin(async move {
             let Some((found, source)) = key::load(engine.secrets())? else {
                 return Err(anyhow::Error::from(
-                    ExitError::new(ExitCode::Error, "there is no MCP key")
+                    ExitError::new(Outcome::Error, "there is no MCP key")
                         .with_hint("make one with \"snob mcp key new\""),
                 )
                 .into());

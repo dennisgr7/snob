@@ -4,9 +4,9 @@
 
 use anyhow::Result;
 use snob_core::doc::lists::ListAsk;
+use snob_core::outcome::Outcome;
 use snob_core::sets::Crossing;
 use snob_engine::actions::lists::ListOutcome;
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::session::app::Viewer;
@@ -87,7 +87,7 @@ pub async fn run(
     store: SecretStore,
     paths: &AccountPaths,
     op: SetOp,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     lists::listed(
         args,
         store,

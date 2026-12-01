@@ -11,7 +11,8 @@ use snob_core::doc::mcp::{McpClient, McpClientConfig};
 use crate::agents::mcp_server::clients::{self, ServerFlags};
 use crate::agents::mcp_server::{MAX_WAIT, longest_call};
 use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
+use snob_core::outcome::Outcome;
 
 pub struct ClientConfig;
 
@@ -45,7 +46,7 @@ impl Request {
 
 /// Why a client's configuration could not be made, as a usage error.
 fn refused(why: String) -> crate::api::Failure {
-    anyhow::Error::from(ExitError::new(ExitCode::Error, format!("--remote: {why}"))).into()
+    anyhow::Error::from(ExitError::new(Outcome::Error, format!("--remote: {why}"))).into()
 }
 
 impl UseCase for ClientConfig {

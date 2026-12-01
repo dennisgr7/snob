@@ -4,7 +4,7 @@
 //! the server's own path (`lib.rs`, `Run::Show` and `Run::Cancel`).
 
 use serde_json::{Map, Value, json};
-use snob_engine::foundations::exit::ExitCode;
+use snob_core::outcome::Outcome;
 use snob_engine::local::paths::JobId;
 
 use super::{
@@ -149,7 +149,7 @@ pub fn parse(
                         "--json".into(),
                     ],
                     ask: None,
-                    answers: &[ExitCode::Ok],
+                    answers: &[Outcome::Ok],
                     spends: Spends::Nothing,
                     page: Some(Page {
                         offset,
@@ -179,7 +179,7 @@ pub fn parse(
                         "--json".into(),
                     ],
                     ask: None,
-                    answers: &[ExitCode::Ok],
+                    answers: &[Outcome::Ok],
                     spends: Spends::Nothing,
                     page: None,
                     run: Run::Cancel,

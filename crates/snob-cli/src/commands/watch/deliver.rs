@@ -3,10 +3,11 @@
 //! **No request to Instagram, and no session.**
 
 use anyhow::Result;
+use snob_core::outcome::Outcome;
 use snob_engine::automation::watch::delivery::delivery_from;
 use snob_engine::automation::watch::run::{drain_all, owed_all, settle_all};
 use snob_engine::automation::watch::webhook;
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::local::watch_config;
@@ -22,7 +23,7 @@ pub(super) async fn deliver(
     args: WatchDeliverArgs,
     secrets: SecretStore,
     paths: &AppPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     settle_all(paths);
 
     if args.delivery.heartbeat || args.delivery.webhook_format.is_some() {
@@ -40,7 +41,7 @@ pub(super) async fn deliver(
     )?
     else {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "there is no webhook, so there is nowhere to deliver to",
         )
         .with_hint("\"snob watch setup\" configures one, or pass --webhook <url>")
@@ -82,18 +83,18 @@ pub(super) async fn deliver(
     }
 
     if cancel.is_canceled() {
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     }
     if delivery.left_undelivered() {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "a report did not reach the webhook; it stays queued, unless it was given up on \
              as said above",
         )
         .with_reason("not_delivered")
         .into());
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 fn plural(n: usize) -> &'static str {

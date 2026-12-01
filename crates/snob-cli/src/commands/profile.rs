@@ -3,13 +3,13 @@
 //! what it costs), printed here, or the card a terminal browses.
 
 use anyhow::Result;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::target;
 pub use snob_engine::actions::profile::{
     Mutual, MutualPolicy, Profile, Reads, Relation, Visibility, fetch, read,
 };
 use snob_engine::actions::whose::Whose;
 use snob_engine::api::{Call, Document, Failure, WhenHeld};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -24,7 +24,7 @@ use crate::ui;
 /// How many names the "followed by" line puts before it starts counting.
 const NAMES_SHOWN: usize = 3;
 
-pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
     // Settled before the session is opened and long before a request is
     // spent, like every destination here.
     let format = output::effective_format(args.format.map(Into::into), args.output.as_deref());
@@ -90,13 +90,13 @@ pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) ->
     }
     ui::info(&line);
 
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The card: a view, which keeps its account open for the reads its clicks
 /// start, so it opens it itself, refused in a cooldown before anything is
 /// opened, as the use case is.
-async fn card(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+async fn card(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
     // A bar for the browser, whose clicks can start real walks.
     let app = crate::front::engine()
         .account(&crate::front::who())
@@ -114,7 +114,7 @@ async fn card(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) -> Re
     )
     .await?;
     if app.cancel().is_canceled() {
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     }
     // A pacer wait during the fetch may have drawn a bar; the card must not
     // share the screen with it.
@@ -131,7 +131,7 @@ async fn browse(
     before: u32,
     store: &SecretStore,
     paths: &AccountPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     struct Session {
         app: Box<Acting>,
         profile: Profile,

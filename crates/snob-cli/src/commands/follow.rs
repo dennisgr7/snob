@@ -9,15 +9,15 @@
 //! hands it the terminal to ask at and `-y`'s yes, and says what happened.
 
 use anyhow::Result;
+use snob_core::outcome::Outcome;
 use snob_engine::api::{Call, Document, Failure, Yes};
-use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::FollowArgs;
 use crate::ui;
 
 pub use snob_engine::actions::writes::follow::Verb;
 
-pub async fn run(args: FollowArgs, verb: Verb) -> Result<ExitCode> {
+pub async fn run(args: FollowArgs, verb: Verb) -> Result<Outcome> {
     let request = snob_engine::api::writes::follow::Request {
         verb,
         target: args.target.clone(),

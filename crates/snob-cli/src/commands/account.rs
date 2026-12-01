@@ -5,8 +5,8 @@
 
 use anyhow::Result;
 use snob_core::doc::accounts::{AccountRow, Kept};
+use snob_core::outcome::Outcome;
 use snob_engine::api;
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::session::app::Viewer;
 
@@ -14,14 +14,14 @@ use crate::cli::{AccountCommand, AccountListArgs, AccountUseArgs};
 use crate::ui;
 
 /// Runs `account list` or `account use`.
-pub async fn run(command: AccountCommand) -> Result<ExitCode> {
+pub async fn run(command: AccountCommand) -> Result<Outcome> {
     match command {
         AccountCommand::List(args) => list(&args).await,
         AccountCommand::Use(args) => make_active(&args).await,
     }
 }
 
-async fn list(args: &AccountListArgs) -> Result<ExitCode> {
+async fn list(args: &AccountListArgs) -> Result<Outcome> {
     let listed = crate::case::run::<api::accounts::Accounts>(
         api::accounts::accounts::Request::default(),
         None,
@@ -41,12 +41,12 @@ async fn list(args: &AccountListArgs) -> Result<ExitCode> {
     } else {
         ui::say!("{}", table(&listed.accounts));
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// What it did on standard output, and a warning for each line after the
 /// first of what a person is told (no session stored for it).
-async fn make_active(args: &AccountUseArgs) -> Result<ExitCode> {
+async fn make_active(args: &AccountUseArgs) -> Result<Outcome> {
     let used = crate::case::run::<api::accounts::UseAccount>(
         api::accounts::use_account::Request {
             target: args.name.clone(),
@@ -61,7 +61,7 @@ async fn make_active(args: &AccountUseArgs) -> Result<ExitCode> {
     for warning in lines {
         ui::warn(warning);
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The accounts, one a line under a header, the active one marked `*`.

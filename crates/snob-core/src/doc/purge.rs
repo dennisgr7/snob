@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use super::schema::{self, Described, array, boolean, integer, nullable, object, string};
 use super::{Carry, Document, ViewerRef, json};
-use crate::watch::RunOutcome;
+use crate::outcome::Outcome;
 
 /// A purge: what it removes, and how it went.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,11 +51,11 @@ impl Document for Purged {
     const AGENT_DROPS: &'static [&'static str] = &["removes", "watch_file"];
     /// One that did not remove it all is an error, the document its part.
     const CARRY: Carry = Carry::Partial;
-    fn outcome(&self) -> RunOutcome {
+    fn outcome(&self) -> Outcome {
         if self.not_removed > 0 || self.session_survived {
-            RunOutcome::Error
+            Outcome::Error
         } else {
-            RunOutcome::Ok
+            Outcome::Ok
         }
     }
     fn to_json(&self) -> serde_json::Value {
@@ -203,13 +203,13 @@ mod tests {
     /// what the command exists to remove.
     #[test]
     fn a_purge_that_left_something_is_an_error() {
-        assert_eq!(everything().outcome(), RunOutcome::Ok);
-        assert_eq!(nothing().outcome(), RunOutcome::Ok);
-        assert_eq!(one_not_all().outcome(), RunOutcome::Error);
+        assert_eq!(everything().outcome(), Outcome::Ok);
+        assert_eq!(nothing().outcome(), Outcome::Ok);
+        assert_eq!(one_not_all().outcome(), Outcome::Error);
         let session_only = Purged {
             not_removed: 0,
             ..one_not_all()
         };
-        assert_eq!(session_only.outcome(), RunOutcome::Error);
+        assert_eq!(session_only.outcome(), Outcome::Error);
     }
 }

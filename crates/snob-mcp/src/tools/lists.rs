@@ -5,7 +5,8 @@
 
 use anyhow::Result;
 use serde_json::{Value, json};
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_core::outcome::Outcome;
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::jobs::{self, line};
 
 use crate::front::ServerEnv;
@@ -396,7 +397,7 @@ pub fn job_refused_ahead(
 ) -> Result<()> {
     let account = env.resolve_account(acting_account)?;
     let walk = line::read(line).map_err(|why| {
-        ExitError::new(ExitCode::Error, format!("{why}; nothing was started"))
+        ExitError::new(Outcome::Error, format!("{why}; nothing was started"))
             .with_reason("refused_argv")
     })?;
     jobs::check_ahead(&account, &walk, snob_core::clock::now_ms().get()).map(drop)

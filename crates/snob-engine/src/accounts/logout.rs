@@ -20,10 +20,11 @@ use snob_core::doc::sign_out::SignedOut;
 use snob_core::model::printable;
 
 use crate::browser::owner;
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::foundations::facts::Viewer;
 use crate::jobs::Stopping;
 use crate::session::account::Unresolved;
+use snob_core::outcome::Outcome;
 
 /// Which accounts a sign-out is for, as a front asks for them.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -65,7 +66,7 @@ impl Leaving {
 /// acts as.
 fn not_this_account() -> anyhow::Error {
     ExitError::new(
-        ExitCode::Error,
+        Outcome::Error,
         "this acts as another account than the one it was asked to sign out, so nothing \
          was signed out",
     )
@@ -138,7 +139,7 @@ impl Who {
 /// The refusal of a sign-out of `name`, which is no account signed in here.
 fn nobody_named(name: &str) -> anyhow::Error {
     ExitError::new(
-        ExitCode::Error,
+        Outcome::Error,
         format!(
             "no account {} is signed in here, so nothing was signed out",
             printable(name.trim())

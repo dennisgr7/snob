@@ -19,7 +19,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::sync::Notify;
 
-use crate::exit::ExitCode;
+use snob_core::outcome::Outcome;
 
 /// How long a child asked to stop gets before it is killed.
 pub const GRACE: Duration = crate::jobs::GRACE;
@@ -58,7 +58,7 @@ const NEVER_INHERITED: &[&str] = crate::jobs::NEVER_INHERITED;
 /// How a child run ended.
 #[derive(Debug)]
 pub struct Finished {
-    pub code: ExitCode,
+    pub code: Outcome,
     /// Its standard output, parsed, when it was JSON.
     pub json: Option<Value>,
     /// Its standard output as text, when it was not.
@@ -261,7 +261,7 @@ async fn within(
 /// its request before it was stopped.
 fn too_much() -> Finished {
     Finished {
-        code: ExitCode::Error,
+        code: Outcome::Error,
         json: None,
         text: String::new(),
         error: None,
@@ -317,7 +317,7 @@ fn read(code: Option<i32>, out: &[u8], err: &str) -> Finished {
         None => text.into_owned(),
     };
     Finished {
-        code: code.map_or(ExitCode::Interrupted, from_number),
+        code: code.map_or(Outcome::Interrupted, from_number),
         json,
         text,
         error,
@@ -327,8 +327,8 @@ fn read(code: Option<i32>, out: &[u8], err: &str) -> Finished {
 }
 
 /// The exit code a number stands for.
-fn from_number(number: i32) -> ExitCode {
-    crate::exit::outcome_of(number).unwrap_or(ExitCode::Error)
+fn from_number(number: i32) -> Outcome {
+    crate::exit::outcome_of(number).unwrap_or(Outcome::Error)
 }
 
 #[cfg(test)]
@@ -342,7 +342,7 @@ mod tests {
             b"{\"a\":1}\n",
             "a sentence\n{\"viewer\":null,\"error\":{\"code\":\"rate_limited\"}}\n",
         );
-        assert_eq!(finished.code, ExitCode::RateLimited);
+        assert_eq!(finished.code, Outcome::RateLimited);
         assert_eq!(finished.json.unwrap()["a"], 1);
         assert_eq!(finished.error.unwrap()["error"]["code"], "rate_limited");
     }
@@ -358,7 +358,7 @@ mod tests {
     fn a_sentence_on_standard_error_is_not_taken_for_an_error_object() {
         let finished = read(Some(1), b"", "{\"not\":\"an error\"}\n");
         assert!(finished.error.is_none());
-        assert_eq!(finished.code, ExitCode::Error);
+        assert_eq!(finished.code, Outcome::Error);
     }
 
     /// Up to the cap a child's output is kept whole; past it nothing is, the
@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn a_child_that_printed_too_much_is_a_failed_call() {
         let stopped = too_much();
-        assert_eq!(stopped.code, ExitCode::Error);
+        assert_eq!(stopped.code, Outcome::Error);
         assert!(stopped.json.is_none() && stopped.text.is_empty());
         let told = crate::answer::from_walk(
             crate::answer::WalkKind::List {
@@ -469,8 +469,8 @@ mod tests {
 
     #[test]
     fn a_number_no_code_has_is_a_failure() {
-        assert_eq!(from_number(130), ExitCode::Interrupted);
-        assert_eq!(from_number(2), ExitCode::Error);
-        assert_eq!(from_number(-1), ExitCode::Error);
+        assert_eq!(from_number(130), Outcome::Interrupted);
+        assert_eq!(from_number(2), Outcome::Error);
+        assert_eq!(from_number(-1), Outcome::Error);
     }
 }

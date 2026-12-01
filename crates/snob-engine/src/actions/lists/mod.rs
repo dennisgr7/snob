@@ -22,8 +22,8 @@ use snob_core::filters::Filter;
 use snob_core::model::{ListKind, StopReason, User};
 use snob_core::{Epoch, Pk};
 
-use crate::foundations::exit::ExitCode;
 use crate::session::app::Acting;
+use snob_core::outcome::Outcome;
 
 pub use crate::foundations::facts::Provenance;
 pub use snob_ig::pager::Limited;
@@ -45,7 +45,7 @@ pub struct ListOutcome {
     pub snapshot_id: i64,
     /// What Instagram actually said, when a walk stopped because it said
     /// something.
-    pub stopped_by: Option<ExitCode>,
+    pub stopped_by: Option<Outcome>,
     /// Whether a second run would continue this walk rather than start it
     /// again.
     pub resumable: bool,
@@ -100,7 +100,7 @@ impl ListOutcome {
     }
 
     /// The code a command should exit with when it has to refuse this result.
-    pub fn exit_code(&self) -> ExitCode {
+    pub fn exit_code(&self) -> Outcome {
         self.stopped_by
             .unwrap_or_else(|| crate::foundations::exit::from_stop_reason(self.reason))
     }
@@ -120,9 +120,9 @@ impl ListOutcome {
 
     /// The code for a result that **was printed** out of this list, short or
     /// not.
-    pub fn exit_code_for_a_printed_result(&self) -> ExitCode {
+    pub fn exit_code_for_a_printed_result(&self) -> Outcome {
         match self.reason {
-            StopReason::Completed | StopReason::PageLimit => ExitCode::Ok,
+            StopReason::Completed | StopReason::PageLimit => Outcome::Ok,
             _ => self.exit_code(),
         }
     }
@@ -358,7 +358,7 @@ impl snob_core::doc::Document for Read {
     const CARRY: snob_core::doc::Carry = snob_core::doc::Carry::Partial;
     /// Decided by what stopped the base list alone: every account in the
     /// answer really is in the list, only some may be missing.
-    fn outcome(&self) -> ExitCode {
+    fn outcome(&self) -> Outcome {
         self.base.outcome.exit_code_for_a_printed_result()
     }
     fn reason(&self) -> Option<snob_core::doc::error::Reason> {
@@ -745,24 +745,24 @@ mod tests {
         };
         let walked = |reason| exit_code(Provenance::Walked, reason);
         for reason in [StopReason::Completed, StopReason::PageLimit] {
-            assert_eq!(walked(reason), ExitCode::Ok);
+            assert_eq!(walked(reason), Outcome::Ok);
         }
-        assert_eq!(walked(StopReason::RateLimit), ExitCode::RateLimited);
-        assert_eq!(walked(StopReason::Canceled), ExitCode::Interrupted);
-        assert_eq!(walked(StopReason::SessionInvalid), ExitCode::NoSession);
+        assert_eq!(walked(StopReason::RateLimit), Outcome::RateLimited);
+        assert_eq!(walked(StopReason::Canceled), Outcome::Interrupted);
+        assert_eq!(walked(StopReason::SessionInvalid), Outcome::NoSession);
         // A plain list prints what it got and still exits with what stopped
         // it: the truncation wall is not a success.
         for stopped in [StopReason::Truncated, StopReason::Network] {
             assert_eq!(
                 walked(stopped),
-                ExitCode::Error,
+                Outcome::Error,
                 "{stopped:?} is not something the user asked for"
             );
         }
         // A stored list is a stored list, whatever ended the walk that made it.
         assert_eq!(
             exit_code(Provenance::CounterVerified, StopReason::Completed),
-            ExitCode::Ok
+            Outcome::Ok
         );
     }
 

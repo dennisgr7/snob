@@ -31,7 +31,7 @@ pub mod writes;
 use serde::Serialize;
 
 use crate::Pk;
-use crate::watch::RunOutcome;
+use crate::outcome::Outcome;
 
 /// The account a document was made as: the viewer, by its pk and the
 /// username it is known by here.
@@ -50,8 +50,8 @@ pub trait Document: std::fmt::Debug + Send + 'static {
     /// How MCP carries a document whose outcome is not Ok.
     const CARRY: Carry = Carry::Beside;
     /// How the action ended, for a document that is kept whatever the end.
-    fn outcome(&self) -> RunOutcome {
-        RunOutcome::Ok
+    fn outcome(&self) -> Outcome {
+        Outcome::Ok
     }
     /// The finer token beside a not-Ok outcome.
     fn reason(&self) -> Option<error::Reason> {
@@ -143,10 +143,10 @@ pub fn samples() -> Vec<Sample> {
     .collect()
 }
 
-/// Writes a [`RunOutcome`] as its token (`ok`, `no_session`, ...), for a
+/// Writes a [`Outcome`] as its token (`ok`, `no_session`, ...), for a
 /// document field: `#[serde(serialize_with = "doc::outcome_token")]`.
 pub fn outcome_token<S: serde::Serializer>(
-    outcome: &RunOutcome,
+    outcome: &Outcome,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(outcome.as_str())
@@ -190,7 +190,7 @@ mod tests {
             serde_json::to_string(&probe.to_json()).unwrap(),
             r#"{"apple":null,"middle":{"first":null,"second":true},"zebra":1}"#
         );
-        assert_eq!(probe.outcome(), RunOutcome::Ok);
+        assert_eq!(probe.outcome(), Outcome::Ok);
         assert_eq!(probe.reason(), None);
         assert_eq!(<Probe as super::Document>::CARRY, Carry::Beside);
         assert!(<Probe as super::Document>::AGENT_DROPS.is_empty());
@@ -222,9 +222,9 @@ mod tests {
         #[derive(serde::Serialize)]
         struct Ended {
             #[serde(serialize_with = "super::outcome_token")]
-            code: RunOutcome,
+            code: Outcome,
         }
-        for outcome in RunOutcome::ALL {
+        for outcome in Outcome::ALL {
             assert_eq!(
                 json(&Ended { code: outcome }),
                 serde_json::json!({ "code": outcome.as_str() })

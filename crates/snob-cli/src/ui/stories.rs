@@ -14,10 +14,10 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Cell, Row, TableState};
 use snob_core::model::printable;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::media::{
     self, Kind, Stories, Story, Videos, bytes_of, default_name, extension_of, left_of, posted_of,
 };
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -61,7 +61,7 @@ pub async fn browse(
     let mut gallery = preview::Gallery::new();
 
     // Every way out passes the receipts: see `tui::print_receipts`.
-    let outcome: Result<ExitCode> = async {
+    let outcome: Result<Outcome> = async {
         loop {
             // The selection is this loop's; the state keeps only the scroll
             // offset, which is what makes the list follow the selection with two
@@ -186,9 +186,9 @@ pub async fn browse(
                 // belief about what is on screen, and on Windows ConPTY coalesces
                 // positioned writes into fragments no renderer can predict.
                 Action::Redraw => tui.terminal.clear()?,
-                Action::Quit => break Ok(ExitCode::Ok),
+                Action::Quit => break Ok(Outcome::Ok),
                 // Raw mode is what makes this reachable.
-                Action::Interrupt => break Ok(ExitCode::Interrupted),
+                Action::Interrupt => break Ok(Outcome::Interrupted),
                 Action::Accounts => {
                     let picked = accounts::pick(&mut tui, secrets, paths, viewer, |frame| {
                         draw(
@@ -207,7 +207,7 @@ pub async fn browse(
                         Picked::Stay => {}
                         Picked::Switch(to) => {
                             switch_to = Some(to);
-                            break Ok(ExitCode::Ok);
+                            break Ok(Outcome::Ok);
                         }
                         Picked::Leave(code) => break Ok(code),
                     }

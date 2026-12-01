@@ -44,7 +44,7 @@ fn whose(
     let named = crate::session::account::named(name, &registry).map_err(Unresolved::into_error)?;
     if acting.map(|viewer| viewer.pk) != Some(named.pk) {
         return Err(ExitError::new(
-            crate::foundations::exit::ExitCode::Error,
+            snob_core::outcome::Outcome::Error,
             "this acts as another account than the one it was asked to purge, so nothing was \
              deleted",
         )
@@ -142,8 +142,8 @@ pub(crate) fn entry() -> Option<Entry> {
 mod tests {
     use snob_core::doc::Document;
     use snob_core::doc::error::Reason;
+    use snob_core::outcome::Outcome;
     use snob_core::session::{Session, SessionOrigin};
-    use snob_core::watch::RunOutcome;
     use snob_core::{Epoch, Pk};
 
     use super::*;
@@ -224,7 +224,7 @@ mod tests {
             .await
             .unwrap();
         assert!(purged.removed, "{purged:?}");
-        assert_eq!(purged.outcome(), RunOutcome::Ok, "{purged:?}");
+        assert_eq!(purged.outcome(), Outcome::Ok, "{purged:?}");
         assert_eq!(purged.text, Purged::DONE);
         assert!(!paths.account(OTHER).dir().exists());
         assert!(

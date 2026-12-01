@@ -31,8 +31,9 @@ use snob_ig::pace::{PAGES_PER_SITTING, Pace};
 use snob_ig::shortcode::{self, CommentPk, MediaPk, Opens, Shortcode};
 
 use crate::actions::media::{Best, Kind, Named};
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::session::app::Acting;
+use snob_core::outcome::Outcome;
 
 mod comments;
 mod document;
@@ -112,7 +113,7 @@ impl PostQuery {
         self.replies_of.retain(|comment| seen.insert(*comment));
         if self.comments == 0 {
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 "0 pages of comments were asked for, and a read of a post reads 1 at least; \
                  nothing was sent",
             )
@@ -120,7 +121,7 @@ impl PostQuery {
         }
         if self.comments > MOST_COMMENT_PAGES {
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!(
                     "{} pages of comments were asked for, and one read of a post reads \
                      {MOST_COMMENT_PAGES} at most; nothing was sent",
@@ -132,7 +133,7 @@ impl PostQuery {
         let threads = self.replies.saturating_add(self.replies_of.len());
         if threads > MOST_THREADS {
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!(
                     "{threads} threads of replies were asked for, and one read of a post reads \
                      {MOST_THREADS} at most; nothing was sent"
@@ -681,7 +682,7 @@ async fn post_of_link(app: &Acting, link: &Shortcode) -> Result<Post> {
     let media = app.client().media_info(link.pk(), &link.page()).await?;
     let media = media.ok_or_else(|| {
         ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             format!(
                 "no post answers to {}: it was deleted, or it is not shown to you",
                 link.code()
@@ -1259,7 +1260,7 @@ mod tests {
         );
         assert_eq!(
             crate::foundations::exit::exit_code_for(&refused),
-            ExitCode::Error
+            Outcome::Error
         );
         assert!(query(usize::MAX, &[1]).checked().is_err());
         let pages = PostQuery {

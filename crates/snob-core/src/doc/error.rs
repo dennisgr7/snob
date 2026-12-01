@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Document, json};
 use crate::Epoch;
-use crate::watch::RunOutcome;
+use crate::outcome::Outcome;
 
 /// The finer token beside an outcome: a script or an agent tells one refusal
 /// from another with the same exit status by it. **A token, once written, is
@@ -120,7 +120,7 @@ impl Reason {
 pub struct ErrorDoc {
     /// The outcome, by its token.
     #[serde(serialize_with = "super::outcome_token")]
-    pub code: RunOutcome,
+    pub code: Outcome,
     /// What went wrong, the outermost sentence of the chain.
     pub message: String,
     /// What it came of, outermost first.
@@ -159,7 +159,7 @@ impl ErrorDoc {
 impl Document for ErrorDoc {
     const NAME: &'static str = "error";
 
-    fn outcome(&self) -> RunOutcome {
+    fn outcome(&self) -> Outcome {
         self.code
     }
 
@@ -174,15 +174,15 @@ impl Document for ErrorDoc {
 
 /// The number a process exits with for `outcome`, as the README's table
 /// gives it.
-pub const fn exit_number(outcome: RunOutcome) -> u8 {
+pub const fn exit_number(outcome: Outcome) -> u8 {
     match outcome {
-        RunOutcome::Ok => 0,
-        RunOutcome::Error => 1,
-        RunOutcome::NoSession => 3,
-        RunOutcome::Challenge => 4,
-        RunOutcome::RateLimited => 5,
+        Outcome::Ok => 0,
+        Outcome::Error => 1,
+        Outcome::NoSession => 3,
+        Outcome::Challenge => 4,
+        Outcome::RateLimited => 5,
         // 128 + SIGINT, the shell convention.
-        RunOutcome::Interrupted => 130,
+        Outcome::Interrupted => 130,
     }
 }
 
@@ -191,7 +191,7 @@ pub const fn exit_number(outcome: RunOutcome) -> u8 {
 #[cfg(any(test, feature = "samples"))]
 pub fn sample() -> ErrorDoc {
     ErrorDoc {
-        code: RunOutcome::RateLimited,
+        code: Outcome::RateLimited,
         message: "could not read followers".into(),
         causes: vec!["the walk stopped because the account is in cooldown".into()],
         hint: Some("try again after the cooldown lifts".into()),
@@ -270,14 +270,14 @@ mod tests {
 
     #[test]
     fn every_outcome_exits_with_its_documented_number() {
-        let numbers: Vec<u8> = RunOutcome::ALL.into_iter().map(exit_number).collect();
+        let numbers: Vec<u8> = Outcome::ALL.into_iter().map(exit_number).collect();
         assert_eq!(numbers, [0, 1, 3, 4, 5, 130]);
     }
 
     #[test]
     fn an_error_prints_its_outcome_and_reason_as_tokens() {
         let doc = ErrorDoc {
-            code: RunOutcome::Interrupted,
+            code: Outcome::Interrupted,
             message: "nothing was done".into(),
             causes: vec![],
             hint: None,

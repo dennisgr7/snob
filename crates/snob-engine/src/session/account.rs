@@ -10,10 +10,11 @@ use crate::store::secrets::SecretStore;
 use snob_core::model::printable;
 use snob_core::{Epoch, Pk};
 
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::session::app::Viewer;
 use snob_core::doc::ViewerRef;
 use snob_core::doc::accounts::{AccountRow as AccountRowDoc, Accounts, Kept, Used};
+use snob_core::outcome::Outcome;
 
 /// The username `pk` last signed in with, if it is registered and had one.
 pub fn username(registry: &Registry, pk: Pk) -> Option<&str> {
@@ -55,20 +56,20 @@ impl Unresolved {
         match self {
             Self::NoAccount => crate::foundations::sentences::no_session(),
             Self::Unknown(name) => ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!("no account {} is signed in here", shown(&name)),
             )
             .with_reason("no_such_account")
             .with_hint("see \"snob account list\", or sign in as it with \"snob login --add\"")
             .into(),
             Self::Ambiguous(name) => ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!("more than one account here is {}", shown(&name)),
             )
             .with_hint("name it by its id")
             .into(),
             Self::NoneChosen => ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 "several accounts are signed in here and none is active",
             )
             .with_hint(
@@ -615,13 +616,13 @@ mod tests {
         assert_eq!(resolve_if_any(None, None, &empty).unwrap(), None);
 
         let code = |e: Unresolved| crate::foundations::exit::from_chain(&e.into_error());
-        assert_eq!(code(Unresolved::NoAccount), Some(ExitCode::NoSession));
-        assert_eq!(code(Unresolved::Unknown("x".into())), Some(ExitCode::Error));
+        assert_eq!(code(Unresolved::NoAccount), Some(Outcome::NoSession));
+        assert_eq!(code(Unresolved::Unknown("x".into())), Some(Outcome::Error));
         assert_eq!(
             code(Unresolved::Ambiguous("x".into())),
-            Some(ExitCode::Error)
+            Some(Outcome::Error)
         );
-        assert_eq!(code(Unresolved::NoneChosen), Some(ExitCode::Error));
+        assert_eq!(code(Unresolved::NoneChosen), Some(Outcome::Error));
 
         let one = registry(&[(A, "alice")], None);
         let refused = resolve_if_any(Some("carol"), None, &one).unwrap_err();

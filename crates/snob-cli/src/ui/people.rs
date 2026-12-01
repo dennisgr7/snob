@@ -17,9 +17,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, TableState};
 use snob_core::filters::Filter;
 use snob_core::model::User;
+use snob_core::outcome::Outcome;
 use snob_core::sets::ScanSet;
 use snob_engine::actions::profile::{self as profile_read, MutualPolicy, Reads};
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::session::app::{Acting, Viewer};
@@ -162,7 +163,7 @@ pub fn check_drawable() -> Result<()> {
         return Ok(());
     }
     Err(
-        ExitError::new(ExitCode::Error, "--interactive needs a terminal to draw on")
+        ExitError::new(Outcome::Error, "--interactive needs a terminal to draw on")
             .with_hint("--no-interactive prints the result instead")
             .into(),
     )
@@ -205,7 +206,7 @@ pub(crate) async fn browse_in(
     shelf: &Shelf<'_>,
     scratch: &Scratch,
     receipts: &mut Vec<String>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     Ok(run(tui, app, shelf, None, scratch, receipts, String::new())
         .await?
         .0)
@@ -220,7 +221,7 @@ async fn run(
     scratch: &Scratch,
     receipts: &mut Vec<String>,
     mut note: String,
-) -> Result<(ExitCode, Option<Viewer>)> {
+) -> Result<(Outcome, Option<Viewer>)> {
     let colors = tui::colors_enabled();
     let flat = shelf.sets.len() == 1;
     let mut state = State {
@@ -279,7 +280,7 @@ async fn run(
         if let Some(to) = asking.take() {
             match asked(to, &shelf.viewer, event) {
                 Asked::Wait(to) => asking = Some(to),
-                Asked::Walk(to) => return Ok((ExitCode::Ok, Some(to))),
+                Asked::Walk(to) => return Ok((Outcome::Ok, Some(to))),
                 Asked::Declined(text) => note = text,
                 Asked::Leave(code) => return Ok((code, None)),
             }
@@ -391,7 +392,7 @@ enum Step {
     /// Enter on an account: read its profile and show it.
     Profile(User),
     Redraw,
-    Leave(ExitCode),
+    Leave(Outcome),
     /// The account picker, over the list.
     Accounts,
     /// `w` on an account: its page, at this address, in the system's
@@ -410,7 +411,7 @@ enum Asked {
     Walk(Viewer),
     /// No: the list stays as the account it was, with this note.
     Declined(String),
-    Leave(ExitCode),
+    Leave(Outcome),
 }
 
 /// A key while the question is open.
@@ -421,7 +422,7 @@ fn asked(to: Viewer, from: &Viewer, event: Raw) -> Asked {
     match answer(key) {
         Answer::Yes => Asked::Walk(to),
         Answer::No => Asked::Declined(format!("Nothing walked; still as {}", from.label())),
-        Answer::Interrupt => Asked::Leave(ExitCode::Interrupted),
+        Answer::Interrupt => Asked::Leave(Outcome::Interrupted),
         Answer::Ignored => Asked::Wait(to),
     }
 }
@@ -542,8 +543,8 @@ fn moving(shelf: &Shelf<'_>, state: &mut State, flat: bool, page_rows: usize, ev
             }
         }
         Action::Redraw => return Step::Redraw,
-        Action::Quit => return Step::Leave(ExitCode::Ok),
-        Action::Interrupt => return Step::Leave(ExitCode::Interrupted),
+        Action::Quit => return Step::Leave(Outcome::Ok),
+        Action::Interrupt => return Step::Leave(Outcome::Interrupted),
         Action::Accounts => return Step::Accounts,
         Action::Web => {
             if let Some(person) = selected_person(shelf, state) {
@@ -658,7 +659,7 @@ fn filtering(shelf: &Shelf<'_>, state: &mut State, event: Raw) -> Step {
 fn filtering_key(shelf: &Shelf<'_>, state: &mut State, key: KeyEvent) -> Step {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if ctrl && key.code == KeyCode::Char('c') {
-        return Step::Leave(ExitCode::Interrupted);
+        return Step::Leave(Outcome::Interrupted);
     }
     if ctrl && key.code == KeyCode::Char('l') {
         return Step::Redraw;
@@ -1212,7 +1213,7 @@ mod tests {
                 &me,
                 Raw::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
             ),
-            Asked::Leave(ExitCode::Interrupted)
+            Asked::Leave(Outcome::Interrupted)
         );
     }
 
@@ -1382,7 +1383,7 @@ mod tests {
             &mut state,
             KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
         );
-        assert!(matches!(step, Step::Leave(ExitCode::Interrupted)));
+        assert!(matches!(step, Step::Leave(Outcome::Interrupted)));
     }
 
     /// In a shelf with a tray, Enter walks in and Left walks back out, with
@@ -1439,7 +1440,7 @@ mod tests {
         assert_eq!(state.level, Level::Tray);
         assert!(matches!(
             moving(&shelf, &mut state, false, 10, key(KeyCode::Esc)),
-            Step::Leave(ExitCode::Ok)
+            Step::Leave(Outcome::Ok)
         ));
     }
 
@@ -1451,7 +1452,7 @@ mod tests {
         let mut state = inside(&shelf);
         assert!(matches!(
             moving(&shelf, &mut state, true, 10, key(KeyCode::Esc)),
-            Step::Leave(ExitCode::Ok)
+            Step::Leave(Outcome::Ok)
         ));
     }
 

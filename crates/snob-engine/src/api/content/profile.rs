@@ -81,11 +81,11 @@ mod tests {
     use super::*;
     use crate::api::{By, Call, Engine, Who};
     use crate::engine::{EngineConfig, Transport};
-    use crate::foundations::exit::ExitCode;
     use crate::session::app::OpenConfig;
     use crate::store::paths::{AccountPaths, AppPaths};
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;
+    use snob_core::outcome::Outcome;
 
     const ME: Pk = Pk::new(42);
 
@@ -199,7 +199,7 @@ mod tests {
                 .run::<Profile>(call, request)
                 .await
                 .expect_err("a cooldown refuses");
-            assert_eq!(refused.kind(), ExitCode::RateLimited, "{front}: {refused}");
+            assert_eq!(refused.kind(), Outcome::RateLimited, "{front}: {refused}");
             assert!(refused.doc.cooldown_until.is_some(), "{front}");
             assert!(
                 refused.doc.message.ends_with("no request can be made"),

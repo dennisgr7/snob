@@ -5,16 +5,16 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::fetch::{self, To};
 use snob_engine::api::{self, Document as _};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::platform::files;
 
 use crate::cli::FetchArgs;
 use crate::output;
 use crate::ui;
 
-pub async fn run(args: FetchArgs) -> Result<ExitCode> {
+pub async fn run(args: FetchArgs) -> Result<Outcome> {
     // Refused before the engine resolves an account: what is no file on the
     // CDN is never asked for, whoever is signed in.
     fetch::checked(&args.url)?;
@@ -44,5 +44,5 @@ pub async fn run(args: FetchArgs) -> Result<ExitCode> {
     if let Some(saved) = &fetched.saved {
         ui::info(&format!("Saved {saved}"));
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }

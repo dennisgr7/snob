@@ -14,7 +14,7 @@ use super::error::Reason;
 use super::media::{HighlightRef, Tray};
 use super::schema::{Described, array, boolean, integer, nullable, object, object_with, string};
 use super::{Carry, Document, json};
-use crate::watch::RunOutcome;
+use crate::outcome::Outcome;
 
 /// A download told as one document: what it is of, then what became of
 /// each file.
@@ -127,11 +127,11 @@ impl Document for Saved {
     const NAME: &'static str = "saved";
     const AGENT_DROPS: &'static [&'static str] = &["directory"];
     const CARRY: Carry = Carry::Partial;
-    fn outcome(&self) -> RunOutcome {
+    fn outcome(&self) -> Outcome {
         if self.report.failed.is_empty() {
-            RunOutcome::Ok
+            Outcome::Ok
         } else {
-            RunOutcome::Error
+            Outcome::Error
         }
     }
     fn reason(&self) -> Option<Reason> {
@@ -160,10 +160,10 @@ impl Document for SavedHighlight {
     const NAME: &'static str = "saved_highlight";
     const AGENT_DROPS: &'static [&'static str] = Saved::AGENT_DROPS;
     const CARRY: Carry = Carry::Partial;
-    fn outcome(&self) -> RunOutcome {
+    fn outcome(&self) -> Outcome {
         match self {
             Self::Saved(saved) => saved.outcome(),
-            Self::NotShown(_) => RunOutcome::Ok,
+            Self::NotShown(_) => Outcome::Ok,
         }
     }
     fn reason(&self) -> Option<Reason> {
@@ -474,7 +474,7 @@ mod tests {
         assert!(accepts(&Saved::schema(), &highlight_not_shown().to_json()).is_err());
         let told = SavedHighlight::Saved(highlight());
         assert_eq!(told.to_json(), highlight().to_json());
-        assert_eq!(told.outcome(), RunOutcome::Ok);
+        assert_eq!(told.outcome(), Outcome::Ok);
         assert_eq!(
             SavedHighlight::Saved(stories()).reason(),
             Some(Reason::NotAllSaved)
@@ -491,7 +491,7 @@ mod tests {
     #[test]
     fn a_failed_file_is_not_all_saved_and_a_left_one_is_not_a_failure() {
         let failed = stories();
-        assert_eq!(failed.outcome(), RunOutcome::Error);
+        assert_eq!(failed.outcome(), Outcome::Error);
         assert_eq!(failed.reason(), Some(Reason::NotAllSaved));
         assert_eq!(<Saved as Document>::CARRY, Carry::Partial);
         assert_eq!(
@@ -500,7 +500,7 @@ mod tests {
         );
 
         let left = highlight();
-        assert_eq!(left.outcome(), RunOutcome::Ok);
+        assert_eq!(left.outcome(), Outcome::Ok);
         assert_eq!(left.reason(), None);
         assert_eq!(left.not_all_saved(), None);
     }

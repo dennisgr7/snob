@@ -106,10 +106,10 @@ mod tests {
     use super::*;
     use crate::api::{AgentYes, Ask, Call, Engine, Front, Via, Who, Yes};
     use crate::engine::{EngineConfig, Transport};
-    use crate::foundations::exit::ExitCode;
     use crate::store::paths::{AccountPaths, AppPaths};
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;
+    use snob_core::outcome::Outcome;
 
     const ME: Pk = Pk::new(42);
     const CODE: &str = "DYflVZABgAL";
@@ -261,7 +261,7 @@ mod tests {
                 .run::<Likers>(call, of(CODE))
                 .await
                 .expect_err("nobody to ask");
-            assert_eq!(refused.kind(), ExitCode::Interrupted);
+            assert_eq!(refused.kind(), Outcome::Interrupted);
             assert_eq!(refused.reason(), Some(Reason::ConsentRequired));
         }
         assert!(acts(&sandbox.me).is_empty());
@@ -278,7 +278,7 @@ mod tests {
             .run::<Likers>(call, of(CODE))
             .await
             .expect_err("a no");
-        assert_eq!(declined.kind(), ExitCode::Interrupted);
+        assert_eq!(declined.kind(), Outcome::Interrupted);
         assert_eq!(declined.reason(), Some(Reason::Declined));
         assert_eq!(*person.seen.lock().unwrap(), [likers::question(CODE)]);
 
@@ -324,7 +324,7 @@ mod tests {
             .run::<Likers>(person.clone(), of("https://example.com/p/x/"))
             .await
             .expect_err("no post");
-        assert_eq!(refused.kind(), ExitCode::Error);
+        assert_eq!(refused.kind(), Outcome::Error);
         assert!(
             refused
                 .doc
@@ -347,7 +347,7 @@ mod tests {
                 .run::<Likers>(call, of(CODE))
                 .await
                 .expect_err("a short day");
-            assert_eq!(refused.kind(), ExitCode::Error);
+            assert_eq!(refused.kind(), Outcome::Error);
             let said = &refused.doc.message;
             assert!(
                 said.starts_with("the accounts this account may read today are nearly spent")
@@ -371,7 +371,7 @@ mod tests {
                 .run::<Likers>(call, of(CODE))
                 .await
                 .expect_err("a cooldown");
-            assert_eq!(refused.kind(), ExitCode::RateLimited);
+            assert_eq!(refused.kind(), Outcome::RateLimited);
             assert!(refused.doc.message.ends_with(doing), "{refused:?}");
         }
         assert!(asked.seen.lock().unwrap().is_empty(), "nobody was asked");

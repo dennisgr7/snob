@@ -55,8 +55,9 @@ use url::Url;
 
 use super::{InFlight, Running, Server, Settings, child, key};
 use crate::args::ConfirmInChat;
-use crate::exit::{ExitCode, ExitError};
+use crate::exit::ExitError;
 use crate::ui;
+use snob_core::outcome::Outcome;
 
 #[cfg(unix)]
 mod socket;
@@ -162,10 +163,10 @@ pub async fn serve(
     launch: child::Launch,
     settings: Settings,
     listen: Listen,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let Some((key, source)) = key::load(&engine.secrets)? else {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "snob mcp --listen needs a key for its clients to present, and there is none",
         )
         .with_hint("make one with \"snob mcp key new\"")
@@ -250,7 +251,7 @@ pub async fn serve(
     let ended = async { while connections.join_next().await.is_some() {} };
     let _ = tokio::time::timeout(CLOSING_WITHIN, ended).await;
     connections.abort_all();
-    Ok(ExitCode::Interrupted)
+    Ok(Outcome::Interrupted)
 }
 
 /// The SDK's configuration for a server bound to `bound`, and reached
@@ -371,7 +372,7 @@ async fn twin(bound: SocketAddr, named: bool, source: key::Source) -> Result<Opt
                 _ => format!("cannot be held ({e}), so another process may hold it"),
             };
             Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!(
                     "{address} {why}, and a client told localhost may reach it rather than \
                      {bound} and hand it the key"

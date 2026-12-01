@@ -14,8 +14,9 @@ use snob_core::doc::mcp::KeyHeld;
 use snob_core::secret::Secret;
 use zeroize::Zeroize as _;
 
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::local::secrets::{Kind, SecretStore, Stored};
+use snob_core::outcome::Outcome;
 
 /// The variable a server reads its key from instead of the keyring.
 pub const ENV: &str = "SNOB_MCP_KEY";
@@ -157,7 +158,7 @@ pub fn from_env(value: Option<&OsStr>) -> Result<Option<Key>> {
         .map(Some)
         .ok_or_else(|| {
             ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!("{ENV} is set to something that is not a key snob made"),
             )
             .with_hint(
@@ -178,7 +179,7 @@ pub fn from_store(store: &SecretStore) -> Result<InStore> {
     Ok(match store.load_secret(Kind::McpKey)? {
         Stored::Found(secret) => InStore::Found(Key::parse(secret.expose()).map_err(|_| {
             ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 "the MCP key in the system keyring is not one snob made",
             )
             .with_hint("replace it with \"snob mcp key new --force\"")
@@ -191,7 +192,7 @@ pub fn from_store(store: &SecretStore) -> Result<InStore> {
 /// A machine with no keyring to keep the key in, said with the way past it.
 pub fn no_keyring() -> ExitError {
     ExitError::new(
-        ExitCode::Error,
+        Outcome::Error,
         "there is no system keyring on this machine to keep the MCP key in",
     )
     .with_hint(format!(
@@ -297,7 +298,7 @@ mod tests {
         assert!(!said.contains(&key), "the value was repeated: {said}");
         assert_eq!(
             crate::foundations::exit::exit_code_for(&refused),
-            ExitCode::Error
+            Outcome::Error
         );
     }
 

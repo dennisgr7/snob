@@ -86,9 +86,10 @@ pub fn enabled(sandboxed: bool) -> bool {
 /// for everything [`enabled`] leaves to the automatic update (`CI`,
 /// `SNOB_NO_UPDATE_CHECK`) but not for a build snob cannot replace.
 pub fn may_update_by_hand(sandboxed: bool) -> anyhow::Result<()> {
-    use crate::foundations::exit::{ExitCode, ExitError};
+    use crate::foundations::exit::ExitError;
+    use snob_core::outcome::Outcome;
     let refused = |why: &str| -> anyhow::Result<()> {
-        Err(ExitError::new(ExitCode::Error, why.to_string()).into())
+        Err(ExitError::new(Outcome::Error, why.to_string()).into())
     };
     if Version::current().is_none() {
         return refused("this snob is a pre-release build, which never updates");
@@ -104,7 +105,7 @@ pub fn may_update_by_hand(sandboxed: bool) -> anyhow::Result<()> {
     }
     if how::this_is_a_build() {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "this snob is a build from source, which never replaces itself",
         )
         .with_hint("update it with git pull and cargo build")

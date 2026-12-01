@@ -10,12 +10,12 @@ use serde_json::{Value, json};
 use super::answer::{self, Answer, WalkKind};
 use super::child::Finished;
 use super::pages::Whole;
-use crate::exit::ExitCode;
+use snob_core::outcome::Outcome;
 
 /// The document a `snob __job` child printed: an object with a job's id, from a
 /// child that exited 0.
 pub fn document(finished: Finished) -> Result<Value, Box<Finished>> {
-    let is_one = finished.code == ExitCode::Ok
+    let is_one = finished.code == Outcome::Ok
         && finished
             .json
             .as_ref()
@@ -38,7 +38,7 @@ pub fn finished_of(doc: &Value) -> Option<Finished> {
         .and_then(Value::as_i64)
         .and_then(|number| i32::try_from(number).ok());
     let code = match number {
-        Some(number) => crate::exit::outcome_of(number).unwrap_or(ExitCode::Error),
+        Some(number) => crate::exit::outcome_of(number).unwrap_or(Outcome::Error),
         // Killed past its grace after being asked to stop: stopped, as a
         // call's child killed the same way is read.
         None if matches!(
@@ -46,9 +46,9 @@ pub fn finished_of(doc: &Value) -> Option<Finished> {
             Some("canceled" | "stopped")
         ) =>
         {
-            ExitCode::Interrupted
+            Outcome::Interrupted
         }
-        None => ExitCode::Error,
+        None => Outcome::Error,
     };
     // What the walk printed, as `jobs::show::finished` read it: JSON, or the
     // text it was when it was not.
@@ -81,7 +81,7 @@ pub fn finished_of(doc: &Value) -> Option<Finished> {
 /// Whether a finished walk's result was swept already (`jobs::sweep`, a day
 /// after it ended): it exited 0 and its output is gone.
 pub fn result_gone(walk: &Finished) -> bool {
-    walk.code == ExitCode::Ok && walk.json.is_none() && walk.text.trim().is_empty()
+    walk.code == Outcome::Ok && walk.json.is_none() && walk.text.trim().is_empty()
 }
 
 /// Derives the [`WalkKind`] and pagination parameters from a job document and
@@ -332,7 +332,7 @@ mod tests {
         })
     }
 
-    fn child(code: ExitCode, json: Option<Value>) -> Finished {
+    fn child(code: Outcome, json: Option<Value>) -> Finished {
         Finished {
             code,
             json,
@@ -346,12 +346,12 @@ mod tests {
     #[test]
     fn only_a_document_with_a_job_id_from_a_child_that_worked_is_a_jobs() {
         let one = doc("running", Value::Null);
-        assert!(document(child(ExitCode::Ok, Some(one.clone()))).is_ok());
+        assert!(document(child(Outcome::Ok, Some(one.clone()))).is_ok());
         for refused in [
-            child(ExitCode::Error, Some(one)),
-            child(ExitCode::Ok, Some(json!({"jobs": []}))),
-            child(ExitCode::Ok, Some(json!([1, 2]))),
-            child(ExitCode::NoSession, None),
+            child(Outcome::Error, Some(one)),
+            child(Outcome::Ok, Some(json!({"jobs": []}))),
+            child(Outcome::Ok, Some(json!([1, 2]))),
+            child(Outcome::NoSession, None),
         ] {
             let code = refused.code;
             let back = document(refused).unwrap_err();
@@ -367,7 +367,7 @@ mod tests {
                    "error": null, "said": ""}),
         ))
         .unwrap();
-        assert_eq!(walked.code, ExitCode::Ok);
+        assert_eq!(walked.code, Outcome::Ok);
         assert_eq!(walked.json, Some(json!([{"username": "a"}])));
         assert!(!result_gone(&walked));
 
@@ -377,7 +377,7 @@ mod tests {
                    "error": {"error": {"code": "rate_limited"}}, "said": "slow down"}),
         ))
         .unwrap();
-        assert_eq!(throttled.code, ExitCode::RateLimited);
+        assert_eq!(throttled.code, Outcome::RateLimited);
         assert_eq!(throttled.error.unwrap()["error"]["code"], "rate_limited");
         assert_eq!(throttled.said, "slow down");
 
@@ -387,7 +387,7 @@ mod tests {
             json!({"exit": "error", "exit_number": null, "output": null}),
         ))
         .unwrap();
-        assert_eq!(killed.code, ExitCode::Interrupted);
+        assert_eq!(killed.code, Outcome::Interrupted);
 
         // Swept a day after: nothing to hand back, and said so.
         let swept = finished_of(&doc(
@@ -436,7 +436,7 @@ mod tests {
             .collect();
         let failed = |json: Value| Finished {
             error: Some(json!({"error": {"code": "error", "message": "x"}})),
-            ..child(ExitCode::Error, Some(json))
+            ..child(Outcome::Error, Some(json))
         };
         let list = refused_start("snob_list", 0, Some(2), failed(json!(accounts)));
         assert!(list.failed);

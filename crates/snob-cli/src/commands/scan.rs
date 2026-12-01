@@ -7,10 +7,10 @@ use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::filters::Filter;
 use snob_core::model::{ListKind, User};
+use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::scan::{self as scanning, Scan};
 use snob_engine::actions::lists::{self as engine, ListOutcome, people};
 use snob_engine::api::{self, Call};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -65,7 +65,7 @@ struct Summary<'a> {
     following: &'a ListOutcome,
 }
 
-pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
     if args.walk.dry_run {
         return crate::commands::dry_run::run(
             &args.walk,
@@ -113,7 +113,7 @@ pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Re
     not_shown(&scanned, &destination);
     render_to(&summary(&scanned, args.target.is_some()), &destination)?;
     closing_line(&scanned, None);
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// Why who you both follow is not shown, said to a person reading along.
@@ -178,7 +178,7 @@ async fn browse(
     filter: &Filter,
     store: &SecretStore,
     paths: &AccountPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     common::switching(
         (app, scanned),
         async |(app, scanned): &mut (Box<Acting>, Scan), note: String| {

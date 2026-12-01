@@ -29,10 +29,11 @@ pub fn print_json(out: &impl Document) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use snob_core::outcome::Outcome;
     use snob_engine::api::{
         About, Ahead, AskAt, Before, By, Cx, Fronts, Question, Run, Sends, Spec, WhenHeld, Who,
     };
-    use snob_engine::foundations::exit::{ExitCode, exit_code_for};
+    use snob_engine::foundations::exit::exit_code_for;
     use snob_engine::local::paths::AppPaths;
     use snob_engine::local::secrets::SecretStore;
     use snob_engine::{Engine, EngineConfig, Layout, Transport};
@@ -124,11 +125,7 @@ mod tests {
         // line's exit; with one, it runs. Run at a terminal, it would ask.
         if !crate::ui::can_be_asked() {
             let refused = run::<Probe>(true, None).await.unwrap_err();
-            assert_eq!(
-                exit_code_for(&refused),
-                ExitCode::Interrupted,
-                "{refused:#}"
-            );
+            assert_eq!(exit_code_for(&refused), Outcome::Interrupted, "{refused:#}");
         }
         let ran = run::<Probe>(true, Some(Yes::Person)).await.unwrap();
         assert_eq!(ran.by, None, "it ran");

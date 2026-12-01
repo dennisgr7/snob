@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Subcommand;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::import::{self, Analysis};
-use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::Format;
 use crate::output::{self, Rendered};
@@ -23,7 +23,7 @@ pub enum ImportCommand {
     },
 }
 
-pub fn run(command: ImportCommand) -> Result<ExitCode> {
+pub fn run(command: ImportCommand) -> Result<Outcome> {
     let ImportCommand::Dyi { path } = command;
     let (shape, analysis) = import::read(&path)?;
 
@@ -41,7 +41,7 @@ pub fn run(command: ImportCommand) -> Result<ExitCode> {
 
     let format = output::effective_format(None, None);
     output::write_rendered(&render(&analysis, format)?, None)?;
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 fn render(analysis: &Analysis, format: Format) -> Result<Rendered> {

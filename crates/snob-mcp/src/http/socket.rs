@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::exit::{ExitCode, ExitError};
+use crate::exit::ExitError;
+use snob_core::outcome::Outcome;
 
 /// The socket's name in the data directory.
 pub const NAME: &str = "mcp.sock";
@@ -45,7 +46,7 @@ pub fn path(data_dir: &Path) -> std::io::Result<PathBuf> {
 pub fn hold(path: &Path) -> Result<Held> {
     if path.as_os_str().len() > MOST_PATH {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             format!(
                 "{} is too long for a socket's path, which may be at most {MOST_PATH} bytes",
                 path.display()
@@ -59,7 +60,7 @@ pub fn hold(path: &Path) -> Result<Held> {
         .with_context(|| format!("could not open {}", lock_path.display()))?;
     let Some(lock) = lock else {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             format!(
                 "another snob mcp --listen is serving on {} already",
                 path.display()
@@ -74,7 +75,7 @@ pub fn hold(path: &Path) -> Result<Held> {
             .with_context(|| format!("could not remove the old {}", path.display()))?,
         Ok(_) => {
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!(
                     "{} is there and is not a socket, so snob leaves it alone",
                     path.display()
@@ -174,7 +175,7 @@ mod tests {
         let path = path(dir.path()).unwrap();
         let first = hold(&path).unwrap();
         let refused = hold(&path).err().expect("the name is held");
-        assert_eq!(exit_code_for(&refused), ExitCode::Error);
+        assert_eq!(exit_code_for(&refused), Outcome::Error);
         assert!(refused.to_string().contains("already"), "{refused}");
         // The first one's socket is untouched, and still answers.
         let connecting = UnixStream::connect(&path);

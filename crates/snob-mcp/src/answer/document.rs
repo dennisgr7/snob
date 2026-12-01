@@ -17,7 +17,7 @@ use snob_engine::api::Carry;
 use snob_engine::foundations::exit::ExitError;
 
 use super::Answer;
-use crate::exit::ExitCode;
+use snob_core::outcome::Outcome;
 
 /// How a tool lays a document out for an agent, chosen where the tool is
 /// planned (`tools::case::new`).
@@ -104,7 +104,7 @@ pub fn pictured<D: Document>(
 #[derive(Debug, Clone, Copy)]
 pub struct Told {
     pub drops: &'static [&'static str],
-    pub outcome: ExitCode,
+    pub outcome: Outcome,
     pub reason: Option<Reason>,
     pub carry: Carry,
     pub name: &'static str,
@@ -139,7 +139,7 @@ fn told_with(
         Addresses::Chosen => json,
     };
     let json = super::cleaned(strip(json));
-    if about.outcome != ExitCode::Ok && about.carry == Carry::Partial {
+    if about.outcome != Outcome::Ok && about.carry == Carry::Partial {
         let said = said.unwrap_or_else(|| format!("{} did not finish", about.name));
         let failure = ExitError::new(about.outcome, said);
         let mut told = super::from_error(&failure.into(), &[], Some(json));
@@ -150,7 +150,7 @@ fn told_with(
         {
             error.insert("code".into(), reason.as_str().into());
             error.insert("reason".into(), reason.as_str().into());
-            if !matches!(about.outcome, ExitCode::NoSession | ExitCode::RateLimited)
+            if !matches!(about.outcome, Outcome::NoSession | Outcome::RateLimited)
                 && let Some(hint) = hint_for(reason)
             {
                 error.insert("hint".into(), hint.into());
@@ -159,7 +159,7 @@ fn told_with(
         return told;
     }
     let mut answer = laid_out(json, shape, pictures);
-    if about.outcome != ExitCode::Ok {
+    if about.outcome != Outcome::Ok {
         answer.body = super::status_result(answer.body, about.outcome).body;
         if let Some(hint) = about.reason.and_then(hint_for)
             && let Some(fields) = answer.body.as_object_mut()
@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(without_addresses("nothing to hide"), "nothing to hide");
     }
 
-    fn about(outcome: ExitCode, reason: Option<Reason>, carry: Carry) -> Told {
+    fn about(outcome: Outcome, reason: Option<Reason>, carry: Carry) -> Told {
         Told {
             drops: &["storage_path"],
             outcome,
@@ -456,7 +456,7 @@ mod tests {
         });
         let strict = told(
             json.clone(),
-            about(ExitCode::Ok, None, Carry::Beside),
+            about(Outcome::Ok, None, Carry::Beside),
             &Shape::Whole,
         );
         assert_eq!(
@@ -472,7 +472,7 @@ mod tests {
             json.clone(),
             Told {
                 addresses: Addresses::Chosen,
-                ..about(ExitCode::Ok, None, Carry::Beside)
+                ..about(Outcome::Ok, None, Carry::Beside)
             },
             &Shape::Whole,
         );
@@ -483,7 +483,7 @@ mod tests {
     fn a_document_that_ended_otherwise_says_its_exit_beside_it() {
         let told = told(
             json!({"storage_path": "C:/Users/me", "alive": false, "error": {"code": "no_session"}}),
-            about(ExitCode::NoSession, None, Carry::Beside),
+            about(Outcome::NoSession, None, Carry::Beside),
             &Shape::Whole,
         );
         assert!(!told.failed, "a document is an answer, not a failure");
@@ -504,7 +504,7 @@ mod tests {
         let waited = super::told(
             json!({"done": false}),
             about(
-                ExitCode::RateLimited,
+                Outcome::RateLimited,
                 Some(Reason::BudgetWait),
                 Carry::Beside,
             ),
@@ -523,7 +523,7 @@ mod tests {
     fn told_busy() -> Answer {
         told(
             json!({"done": false}),
-            about(ExitCode::Error, Some(Reason::Busy), Carry::Beside),
+            about(Outcome::Error, Some(Reason::Busy), Carry::Beside),
             &Shape::Whole,
         )
     }
@@ -532,7 +532,7 @@ mod tests {
     fn a_document_carried_as_partial_is_the_errors_partial() {
         let told = told(
             json!({"saved": ["a.jpg"], "pfp_url": "https://x/y"}),
-            about(ExitCode::Error, Some(Reason::NotAllSaved), Carry::Partial),
+            about(Outcome::Error, Some(Reason::NotAllSaved), Carry::Partial),
             &Shape::Whole,
         );
         assert!(told.failed);
@@ -541,7 +541,7 @@ mod tests {
         assert_eq!(told.body["error"]["reason"], "not_all_saved");
         let busy = super::told(
             json!({"done": false}),
-            about(ExitCode::Error, Some(Reason::Busy), Carry::Partial),
+            about(Outcome::Error, Some(Reason::Busy), Carry::Partial),
             &Shape::Whole,
         );
         assert!(
@@ -565,7 +565,7 @@ mod tests {
         };
         let told = told(
             json!({"rows": rows, "of": "me"}),
-            about(ExitCode::Ok, None, Carry::Beside),
+            about(Outcome::Ok, None, Carry::Beside),
             &shape,
         );
         assert_eq!(told.body["total"], 300);

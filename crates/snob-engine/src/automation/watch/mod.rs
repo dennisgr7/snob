@@ -33,8 +33,8 @@ use snob_core::{Epoch, Pk};
 
 use self::posts::{PostsReport, PostsSkipped};
 use crate::actions::lists::{self, ListOutcome, ListQuery, Provenance, target};
-use crate::foundations::exit::ExitCode;
 use crate::session::app::{Acting, Viewer};
+use snob_core::outcome::Outcome;
 
 use stored::compare;
 pub use stored::from_store;
@@ -368,7 +368,7 @@ pub enum Skipped {
     NobodyLooked(Provenance),
     /// The walk did not finish, so accounts are missing from it — and every one
     /// of them would be reported as somebody who left.
-    Incomplete(StopReason, Option<ExitCode>),
+    Incomplete(StopReason, Option<Outcome>),
     /// Instagram said it shows only part of the list
     /// (`actions::lists::ListOutcome::limited`): never a baseline, whatever its size.
     Limited(crate::actions::lists::Limited),
@@ -507,14 +507,14 @@ impl TickReport {
 
     /// What this run amounts to, in the vocabulary `$?` and the README's table
     /// already use.
-    pub fn outcome(&self) -> ExitCode {
+    pub fn outcome(&self) -> Outcome {
         if self.looked() {
-            return ExitCode::Ok;
+            return Outcome::Ok;
         }
         // Posts alone, read within the hour: nothing was due, and nothing is
         // wrong.
         if self.lists.is_empty() && self.posts_skipped() == Some(PostsSkipped::ReadRecently) {
-            return ExitCode::Ok;
+            return Outcome::Ok;
         }
         refused_outcome(&self.lists, self.posts_skipped())
     }
@@ -644,7 +644,7 @@ mod tests {
             refused_outcome(&lists, None),
             crate::foundations::exit::from_stop_reason(StopReason::Truncated)
         );
-        assert_eq!(refused_outcome(&lists, None), ExitCode::Error);
+        assert_eq!(refused_outcome(&lists, None), Outcome::Error);
     }
 
     /// And the run says so in the one place a timer can read without parsing
@@ -665,7 +665,7 @@ mod tests {
             kind: ListKind::Followers,
             skipped: Some(Skipped::Incomplete(
                 StopReason::RateLimit,
-                Some(ExitCode::RateLimited),
+                Some(Outcome::RateLimited),
             )),
         }];
 
@@ -725,13 +725,13 @@ mod tests {
         };
 
         assert_eq!(
-            short(Some(ExitCode::Challenge)).outcome(),
-            ExitCode::Challenge,
+            short(Some(Outcome::Challenge)).outcome(),
+            Outcome::Challenge,
             "what Instagram said beats what the store had to record"
         );
         assert_eq!(
-            short(Some(ExitCode::NoSession)).outcome(),
-            ExitCode::NoSession,
+            short(Some(Outcome::NoSession)).outcome(),
+            Outcome::NoSession,
             "and the other half of the same reason still answers 3"
         );
         assert_eq!(

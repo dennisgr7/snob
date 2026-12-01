@@ -2305,7 +2305,7 @@ async fn a_link_whose_comments_are_refused_is_still_asked_its_info_but_a_push_ba
     let error = open_link(&app, &link).await.unwrap_err();
     assert_eq!(
         snob_engine::foundations::exit::exit_code_for(&error),
-        snob_engine::foundations::exit::ExitCode::RateLimited,
+        snob_core::outcome::Outcome::RateLimited,
         "{error:#}"
     );
     assert_eq!(
@@ -3149,10 +3149,7 @@ async fn a_private_account_not_followed_is_said_hidden_and_its_grid_is_not_asked
         .await
         .unwrap();
     assert_eq!(tick.posts_skipped(), Some(PostsSkipped::Hidden));
-    assert_eq!(
-        tick.outcome(),
-        snob_engine::foundations::exit::ExitCode::Error
-    );
+    assert_eq!(tick.outcome(), snob_core::outcome::Outcome::Error);
     assert!(
         !queries_since(&server, 0)
             .await
@@ -3198,10 +3195,7 @@ async fn posts_are_not_read_in_a_cooldown() {
         .await
         .unwrap();
     assert_eq!(tick.posts_skipped(), Some(PostsSkipped::Cooldown));
-    assert_eq!(
-        tick.outcome(),
-        snob_engine::foundations::exit::ExitCode::RateLimited
-    );
+    assert_eq!(tick.outcome(), snob_core::outcome::Outcome::RateLimited);
     assert!(sent_since(&server, since).await.is_empty());
 }
 
@@ -3221,7 +3215,7 @@ async fn posts_read_less_than_an_hour_ago_are_not_read_again() {
     let tick = tick_and_commit(&server, &world, tmp.path(), &watched).await;
     assert_eq!(tick.posts_skipped(), Some(PostsSkipped::ReadRecently));
     assert_eq!(tick.requests, 0);
-    assert_eq!(tick.outcome(), snob_engine::foundations::exit::ExitCode::Ok);
+    assert_eq!(tick.outcome(), snob_core::outcome::Outcome::Ok);
     assert!(sent_since(&server, since).await.is_empty());
 }
 
@@ -3288,7 +3282,7 @@ async fn a_push_back_on_the_grid_still_reports_what_the_lists_found() {
         "{:?}",
         tick.lists
     );
-    assert_eq!(tick.outcome(), snob_engine::foundations::exit::ExitCode::Ok);
+    assert_eq!(tick.outcome(), snob_core::outcome::Outcome::Ok);
     let posts_asked = queries_since(&server, 0)
         .await
         .iter()

@@ -14,8 +14,8 @@ use std::io::IsTerminal;
 use std::time::Duration;
 
 use anyhow::Result;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::lists as engine;
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
 
@@ -29,7 +29,7 @@ pub async fn run(
     args: &ListArgs,
     store: &SecretStore,
     account: &AccountPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     {
         // The Acting reads the session and the store and sends nothing; it is
         // dropped before the job is made, so nothing of this process's is
@@ -48,12 +48,12 @@ pub async fn run(
         command: job_command(command, args),
     };
     let Some(record) = crate::jobs::start::start(cli, &start, store, account).await? else {
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     };
 
     if !std::io::stdout().is_terminal() {
         ui::say!("{}", serde_json::to_string(&record)?);
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     }
     let id = record["job_id"].as_str().unwrap_or_default();
     ui::say!(
@@ -68,7 +68,7 @@ pub async fn run(
         "\"snob jobs show {id}\" says how far it is and, once it ends, what it found; \
          \"snob jobs cancel {id}\" stops it, keeping what it read."
     );
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The job's command line: the list command, the account, and the flags a job

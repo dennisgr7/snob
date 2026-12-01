@@ -3,14 +3,13 @@
 
 use anyhow::Result;
 use snob_core::model::printable;
-use snob_core::watch::RunOutcome;
+use snob_core::outcome::Outcome;
 use snob_engine::automation::watch::Watched;
 use snob_engine::automation::watch::status::{
     MarkOf, NextRun, PostsOf, Recorded, RunOf, snapshot, timing_of,
 };
 use snob_engine::automation::watch::watched::watched_from;
 use snob_engine::automation::watch::webhook;
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::watch_config::WatchConfig;
@@ -23,7 +22,7 @@ pub fn status(
     args: WatchStatusArgs,
     paths: &AppPaths,
     account: Option<&AccountPaths>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let now = snob_core::clock::now();
     let snap = snapshot(paths, account.map(|a| a.pk()), now)?;
     let owed = snap.recorded.owed;
@@ -124,7 +123,7 @@ fn recorded_lines(recorded: &Recorded) -> Vec<String> {
                 sentences::stored_on(run.started_at)
             );
             if let Some(outcome) = &run.outcome
-                && *outcome != RunOutcome::Ok
+                && *outcome != Outcome::Ok
             {
                 line.push_str(&format!(" and could not look ({outcome})"));
             } else if run.changes == 0 {
@@ -308,7 +307,7 @@ mod tests {
 
     const NOW: Epoch = Epoch::new(1_700_000_000);
 
-    fn ran(outcome: ExitCode) -> WatchRun {
+    fn ran(outcome: Outcome) -> WatchRun {
         WatchRun {
             account_pk: Pk::new(42),
             started_at: NOW - Duration::from_secs(60),
@@ -485,7 +484,7 @@ viewer = 2
         let empty = tempfile::tempdir().unwrap();
         let empty_owed =
             snob_engine::automation::watch::run::owed_all(&AppPaths::rooted_at(empty.path()), "");
-        let ok = ran(ExitCode::Ok);
+        let ok = ran(Outcome::Ok);
         let status = health(None, &[of(&ok)], &[], empty_owed, NOW, None);
         assert_eq!(status.notes.len(), 1, "{:?}", status.notes);
 

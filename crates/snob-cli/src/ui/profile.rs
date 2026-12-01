@@ -17,12 +17,12 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Cell, Padding, Paragraph, Row, Table, TableState, Wrap};
 use snob_core::model::{ListKind, User, printable};
+use snob_core::outcome::Outcome;
 use snob_engine::actions::highlights::{Highlight, Tray};
 use snob_engine::actions::lists::{self as engine};
 use snob_engine::actions::media::{self, Story};
 use snob_engine::actions::posts::Fetched;
 use snob_engine::actions::profile::{self, Picture};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::pager;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -303,7 +303,7 @@ enum After {
     /// Back on the card, with this in the note line.
     Stay(String),
     /// The session is over; the terminal is already restored.
-    Leave(ExitCode),
+    Leave(Outcome),
 }
 
 /// Drives the card until the user leaves it, or picks another account to
@@ -368,7 +368,7 @@ pub async fn browse(
     }
 
     // Every way out passes the receipts: see `tui::print_receipts`.
-    let outcome: Result<ExitCode> = async {
+    let outcome: Result<Outcome> = async {
         loop {
             let room = crate::ui::stories::room_for_a_picture(&tui, crate::ui::stories::STORY);
             want_pictures(profile, &mut media, &state, &mut gallery, room);
@@ -413,7 +413,7 @@ pub async fn browse(
 
             if state.ask != Ask::None {
                 match answer(key) {
-                    Answer::Interrupt => break Ok(ExitCode::Interrupted),
+                    Answer::Interrupt => break Ok(Outcome::Interrupted),
                     Answer::Yes => {
                         let pending = std::mem::replace(&mut state.ask, Ask::None);
                         let after = match pending {
@@ -480,7 +480,7 @@ pub async fn browse(
                     Picked::Stay => {}
                     Picked::Switch(to) => {
                         switch_to = Some(to);
-                        break Ok(ExitCode::Ok);
+                        break Ok(Outcome::Ok);
                     }
                     Picked::Leave(code) => break Ok(code),
                 }
@@ -702,8 +702,8 @@ pub async fn browse(
                             }
                         }
                         Action::Redraw => tui.terminal.clear()?,
-                        Action::Quit => break Ok(ExitCode::Ok),
-                        Action::Interrupt => break Ok(ExitCode::Interrupted),
+                        Action::Quit => break Ok(Outcome::Ok),
+                        Action::Interrupt => break Ok(Outcome::Interrupted),
                         // The last three are answered above, for every
                         // level at once.
                         Action::Back
@@ -801,8 +801,8 @@ pub async fn browse(
                         }
                         Action::Back => state.level = Level::Card,
                         Action::Redraw => tui.terminal.clear()?,
-                        Action::Quit => break Ok(ExitCode::Ok),
-                        Action::Interrupt => break Ok(ExitCode::Interrupted),
+                        Action::Quit => break Ok(Outcome::Ok),
+                        Action::Interrupt => break Ok(Outcome::Interrupted),
                         _ => {}
                     }
                 }
@@ -874,8 +874,8 @@ pub async fn browse(
                         }
                         Action::Back => state.level = Level::Card,
                         Action::Redraw => tui.terminal.clear()?,
-                        Action::Quit => break Ok(ExitCode::Ok),
-                        Action::Interrupt => break Ok(ExitCode::Interrupted),
+                        Action::Quit => break Ok(Outcome::Ok),
+                        Action::Interrupt => break Ok(Outcome::Interrupted),
                         Action::Preview => {
                             let at = state.stories_selected;
                             let kind = media.stories.get(at).map(|story| story.kind);
@@ -981,8 +981,8 @@ pub async fn browse(
                         }
                         Action::Back => state.level = Level::Card,
                         Action::Redraw => tui.terminal.clear()?,
-                        Action::Quit => break Ok(ExitCode::Ok),
-                        Action::Interrupt => break Ok(ExitCode::Interrupted),
+                        Action::Quit => break Ok(Outcome::Ok),
+                        Action::Interrupt => break Ok(Outcome::Interrupted),
                         Action::Preview => {
                             let at = folder.selected;
                             let kind = items.get(at).map(|item| item.kind);
@@ -1163,7 +1163,7 @@ async fn list_open(
             app.viewer().clone(),
         );
         let code = crate::ui::people::browse_in(tui, app, &shelf, scratch, receipts).await?;
-        if code == ExitCode::Interrupted {
+        if code == Outcome::Interrupted {
             return Ok(After::Leave(code));
         }
         return Ok(After::Stay(format!(
@@ -1195,7 +1195,7 @@ async fn walk_and_open(
         Err(e) => return stay_or_leave(app, tui, e),
     };
     if app.cancel().is_canceled() {
-        return Ok(After::Leave(ExitCode::Interrupted));
+        return Ok(After::Leave(Outcome::Interrupted));
     }
     tui.resume()?;
     // The walk's own warning went to standard error under the suspended
@@ -1212,7 +1212,7 @@ async fn walk_and_open(
         app.viewer().clone(),
     );
     let code = crate::ui::people::browse_in(tui, app, &shelf, scratch, receipts).await?;
-    if code == ExitCode::Interrupted {
+    if code == Outcome::Interrupted {
         return Ok(After::Leave(code));
     }
     Ok(After::Stay(format!(
@@ -1255,7 +1255,7 @@ async fn scan_and_open(
         Err(e) => return stay_or_leave(app, tui, e),
     };
     if app.cancel().is_canceled() {
-        return Ok(After::Leave(ExitCode::Interrupted));
+        return Ok(After::Leave(Outcome::Interrupted));
     }
     tui.resume()?;
     if let Err(e) = engine::cooldown::check_same_moment(&followers_outcome, &following_outcome) {
@@ -1269,7 +1269,7 @@ async fn scan_and_open(
     );
     let shelf = Shelf::tray(format!("scan of {subject}"), &sets, app.viewer().clone());
     let code = crate::ui::people::browse_in(tui, app, &shelf, scratch, receipts).await?;
-    if code == ExitCode::Interrupted {
+    if code == Outcome::Interrupted {
         return Ok(After::Leave(code));
     }
     Ok(After::Stay(format!(
@@ -1313,7 +1313,7 @@ async fn followed_by_open(
             Err(e) => return stay_or_leave(app, tui, e),
         }
         if app.cancel().is_canceled() {
-            return Ok(After::Leave(ExitCode::Interrupted));
+            return Ok(After::Leave(Outcome::Interrupted));
         }
         tui.resume()?;
     }
@@ -1327,7 +1327,7 @@ async fn followed_by_open(
         app.viewer().clone(),
     );
     let code = crate::ui::people::browse_in(tui, app, &shelf, scratch, receipts).await?;
-    if code == ExitCode::Interrupted {
+    if code == Outcome::Interrupted {
         return Ok(After::Leave(code));
     }
     Ok(After::Stay(format!(
@@ -1341,7 +1341,7 @@ async fn followed_by_open(
 /// already restored.
 fn stay_or_leave(app: &Acting, tui: &mut Tui, error: anyhow::Error) -> Result<After> {
     if app.cancel().is_canceled() {
-        return Ok(After::Leave(ExitCode::Interrupted));
+        return Ok(After::Leave(Outcome::Interrupted));
     }
     tui.resume()?;
     Ok(After::Stay(format!("Could not walk it: {error}")))
@@ -1698,7 +1698,7 @@ pub(crate) async fn peek(
     profile: &Profile,
     scratch: &Scratch,
     receipts: &mut Vec<String>,
-) -> Result<Option<ExitCode>> {
+) -> Result<Option<Outcome>> {
     let colors = tui::colors_enabled();
     let viewer = app.viewer().clone();
     let own = viewer.pk == profile.pk;
@@ -1822,7 +1822,7 @@ pub(crate) async fn peek(
                 // `q` is back here, as it is on the card under this list.
                 Action::Back | Action::Quit => state.level = Level::Card,
                 Action::Redraw => tui.terminal.clear()?,
-                Action::Interrupt => return Ok(Some(ExitCode::Interrupted)),
+                Action::Interrupt => return Ok(Some(Outcome::Interrupted)),
                 Action::Web => {
                     note = tui::web_note(&tui::page_of(&profile.username), receipts);
                 }
@@ -1870,7 +1870,7 @@ pub(crate) async fn peek(
             .map(|place| (place, rows[state.row]));
         match peek_key(key) {
             Peeked::Back => return Ok(None),
-            Peeked::Interrupt => return Ok(Some(ExitCode::Interrupted)),
+            Peeked::Interrupt => return Ok(Some(Outcome::Interrupted)),
             Peeked::Redraw => tui.terminal.clear()?,
             Peeked::Browser => {
                 note = tui::web_note(&tui::page_of(&profile.username), receipts);

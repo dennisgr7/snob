@@ -12,7 +12,7 @@ use snob_ig::client::IgClient;
 pub use snob_core::doc::whoami::Checked;
 
 use crate::browser::owner;
-use crate::foundations::exit::{self, ExitCode};
+use crate::foundations::exit;
 use crate::foundations::facts::Viewer;
 use crate::foundations::host::Front;
 use crate::foundations::sentences;
@@ -20,6 +20,7 @@ use crate::platform::system::interrupt;
 use crate::session::app::{self, OpenConfig};
 use crate::store::paths::AccountPaths;
 use crate::store::secrets::SecretStore;
+use snob_core::outcome::Outcome;
 
 /// Whether Instagram is asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +73,7 @@ pub async fn check(
                 not_checked: Some(NotChecked::NoSession),
                 cooldown_until: None,
                 error: Some(SessionError {
-                    code: ExitCode::NoSession,
+                    code: Outcome::NoSession,
                     url: None,
                     message: NONE_STORED.into(),
                 }),
@@ -94,7 +95,7 @@ pub async fn check(
     if signed_out {
         alive = Some(false);
         error = Some(SessionError {
-            code: ExitCode::NoSession,
+            code: Outcome::NoSession,
             url: None,
             message: sentences::SIGNED_OUT_HERE.into(),
         });

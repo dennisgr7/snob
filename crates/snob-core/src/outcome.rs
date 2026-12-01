@@ -1,13 +1,13 @@
-//! What a run came to, and the one place its tokens are spelled.
+//! What a call or a run came to, and the one place its tokens are spelled.
 //!
 //! The exit status a script reads, the `outcome` column of `watch_runs` and
 //! the `"outcome"` field of `--json` share this vocabulary. It lives here
 //! because the store writes the column and cannot depend on `snob-cli`.
 
-/// What one run of the monitor came to: `snob-cli`'s `ExitCode` without the
-/// numbers, which are a presentation decision (`exit::code`).
+/// What a call or one run of the monitor came to, without the numbers a
+/// process exits with, which are a presentation decision (`exit::code`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunOutcome {
+pub enum Outcome {
     Ok,
     Error,
     /// No session stored, or the one there no longer works.
@@ -20,8 +20,8 @@ pub enum RunOutcome {
     Interrupted,
 }
 
-impl RunOutcome {
-    pub const ALL: [RunOutcome; 6] = [
+impl Outcome {
+    pub const ALL: [Outcome; 6] = [
         Self::Ok,
         Self::Error,
         Self::NoSession,
@@ -54,7 +54,7 @@ impl RunOutcome {
     }
 }
 
-impl std::fmt::Display for RunOutcome {
+impl std::fmt::Display for Outcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
@@ -68,13 +68,13 @@ impl std::fmt::Display for RunOutcome {
 /// lift by themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordedOutcome {
-    Known(RunOutcome),
+    Known(Outcome),
     Unknown(String),
 }
 
 impl RecordedOutcome {
     pub fn from_token(token: &str) -> Self {
-        match RunOutcome::from_token(token) {
+        match Outcome::from_token(token) {
             Some(outcome) => Self::Known(outcome),
             None => Self::Unknown(token.to_string()),
         }
@@ -89,7 +89,7 @@ impl RecordedOutcome {
     }
 
     /// The outcome this build understands, or `None` for a token it does not.
-    pub fn known(&self) -> Option<RunOutcome> {
+    pub fn known(&self) -> Option<Outcome> {
         match self {
             Self::Known(outcome) => Some(*outcome),
             Self::Unknown(_) => None,
@@ -97,15 +97,15 @@ impl RecordedOutcome {
     }
 }
 
-impl From<RunOutcome> for RecordedOutcome {
-    fn from(outcome: RunOutcome) -> Self {
+impl From<Outcome> for RecordedOutcome {
+    fn from(outcome: Outcome) -> Self {
         Self::Known(outcome)
     }
 }
 
 /// An unknown token is unequal to every outcome.
-impl PartialEq<RunOutcome> for RecordedOutcome {
-    fn eq(&self, other: &RunOutcome) -> bool {
+impl PartialEq<Outcome> for RecordedOutcome {
+    fn eq(&self, other: &Outcome) -> bool {
         self.known() == Some(*other)
     }
 }
@@ -126,10 +126,10 @@ mod tests {
     /// quietly narrows every caller that walks it.
     #[test]
     fn every_outcome_reads_back_from_the_token_it_writes() {
-        assert_eq!(RunOutcome::ALL.len(), 6, "an outcome was added or dropped");
-        for outcome in RunOutcome::ALL {
+        assert_eq!(Outcome::ALL.len(), 6, "an outcome was added or dropped");
+        for outcome in Outcome::ALL {
             assert_eq!(
-                RunOutcome::from_token(outcome.as_str()),
+                Outcome::from_token(outcome.as_str()),
                 Some(outcome),
                 "{outcome:?} writes {:?} and does not read back from it",
                 outcome.as_str()
@@ -141,10 +141,10 @@ mod tests {
     /// round trip above would not notice.
     #[test]
     fn no_two_outcomes_are_spelled_the_same() {
-        let mut tokens: Vec<&str> = RunOutcome::ALL.iter().map(|o| o.as_str()).collect();
+        let mut tokens: Vec<&str> = Outcome::ALL.iter().map(|o| o.as_str()).collect();
         tokens.sort_unstable();
         tokens.dedup();
-        assert_eq!(tokens.len(), RunOutcome::ALL.len(), "a token is shared");
+        assert_eq!(tokens.len(), Outcome::ALL.len(), "a token is shared");
     }
 
     /// A token this build does not write is kept as itself, and matches no
@@ -154,8 +154,8 @@ mod tests {
         let read = RecordedOutcome::from_token("rate-limited");
         assert_eq!(read, RecordedOutcome::Unknown("rate-limited".into()));
         assert_eq!(read.known(), None);
-        assert_ne!(read, RunOutcome::RateLimited);
-        assert_ne!(read, RunOutcome::Ok);
+        assert_ne!(read, Outcome::RateLimited);
+        assert_ne!(read, Outcome::Ok);
         assert_eq!(
             read.as_str(),
             "rate-limited",
@@ -166,8 +166,8 @@ mod tests {
     #[test]
     fn a_token_this_build_writes_reads_back_as_the_outcome() {
         let read = RecordedOutcome::from_token("rate_limited");
-        assert_eq!(read.known(), Some(RunOutcome::RateLimited));
-        assert_eq!(read, RunOutcome::RateLimited);
+        assert_eq!(read.known(), Some(Outcome::RateLimited));
+        assert_eq!(read, Outcome::RateLimited);
         assert_eq!(read.to_string(), "rate_limited");
     }
 }

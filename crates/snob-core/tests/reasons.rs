@@ -178,10 +178,10 @@ fn a_reason_not_known_is_caught() {
     // with_reason("in_a_comment") is no reason given.
     pub fn with_reason(mut self, reason: &'static str) -> Self { self }
     fn refuse() -> ExitError {
-        ExitError::new(ExitCode::Error, "busy").with_reason("busy")
+        ExitError::new(Outcome::Error, "busy").with_reason("busy")
     }
     fn misspelled() -> ExitError {
-        ExitError::new(ExitCode::Error, "held")
+        ExitError::new(Outcome::Error, "held")
             .with_reason(
                 "buisy",
             )

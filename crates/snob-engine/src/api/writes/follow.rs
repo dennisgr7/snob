@@ -14,7 +14,8 @@ use crate::api::{
     About, Act, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends,
     Spec, UseCase, Viewer, WhenHeld,
 };
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
+use snob_core::outcome::Outcome;
 
 pub struct Follow;
 
@@ -99,7 +100,7 @@ pub(super) fn refuse_unless_a_username(target: &str) -> Result<(), Failure> {
     }
     Err(anyhow::Error::from(
         ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "that cannot be an Instagram username (letters, digits, '.' and '_', at most 30), so \
              nothing was asked or sent",
         )
@@ -166,10 +167,10 @@ mod tests {
     use super::*;
     use crate::api::{AgentYes, Call, Engine, Via, Who, Yes};
     use crate::engine::{EngineConfig, Transport};
-    use crate::foundations::exit::ExitCode;
     use crate::store::paths::{AccountPaths, AppPaths};
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;
+    use snob_core::outcome::Outcome;
 
     const ME: Pk = Pk::new(42);
 
@@ -332,7 +333,7 @@ mod tests {
                     .ahead::<Follow>(&call, &request)
                     .err()
                     .expect("refused before anybody is asked");
-                assert_eq!(refused.kind(), ExitCode::Error, "{target:?}");
+                assert_eq!(refused.kind(), Outcome::Error, "{target:?}");
                 assert_eq!(refused.reason(), Some(Reason::NotAUsername), "{target:?}");
                 assert!(
                     target.is_empty() || !refused.doc.message.contains(target),
@@ -344,7 +345,7 @@ mod tests {
                 .run::<Follow>(agents(), request)
                 .await
                 .expect_err("refused");
-            assert_eq!(refused.kind(), ExitCode::Error, "{target:?}");
+            assert_eq!(refused.kind(), Outcome::Error, "{target:?}");
             assert_eq!(refused.reason(), Some(Reason::NotAUsername), "{target:?}");
         }
         assert!(acts(&sandbox.me).is_empty(), "nothing recorded");
@@ -366,7 +367,7 @@ mod tests {
             .run::<Follow>(agents(), of(Verb::Follow))
             .await
             .expect_err("no token");
-        assert_eq!(refused.kind(), ExitCode::NoSession);
+        assert_eq!(refused.kind(), Outcome::NoSession);
         assert!(acts(&tokenless.me).is_empty());
 
         // A like has no path without the browser.
@@ -397,7 +398,7 @@ mod tests {
             .run::<Follow>(agents(), of(Verb::Unfollow))
             .await
             .expect_err("a cooldown");
-        assert_eq!(refused.kind(), ExitCode::RateLimited);
+        assert_eq!(refused.kind(), Outcome::RateLimited);
         assert!(acts(&sandbox.me).is_empty());
     }
 }

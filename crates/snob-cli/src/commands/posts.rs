@@ -24,12 +24,12 @@ use std::path::Path;
 use anyhow::{Result, anyhow};
 use comfy_table::Cell;
 use snob_core::model::printable;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::target;
 use snob_engine::actions::posts::{
     self, Fetched, Grid, GridRead, Listed, Post, Videos, files_of, post_json, read_grid, read_tab,
 };
 use snob_engine::api::{self, Document as _};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::foundations::shortcode::{MediaPk, code_of};
 use snob_engine::local::paths::AccountPaths;
@@ -45,7 +45,7 @@ use crate::output::Presentation;
 use crate::output::media::empty_document;
 use crate::ui;
 
-pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
     args.action.refuse_stdout_download_early()?;
     let videos = videos_of(&args.video, &args.action)?;
 
@@ -67,7 +67,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
         };
         let listed = crate::case::run::<api::content::Posts>(request, None).await?;
         let Some(grid) = shown(&listed, &args)? else {
-            return Ok(ExitCode::Ok);
+            return Ok(Outcome::Ok);
         };
         return list_grid(
             grid,
@@ -117,7 +117,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
         }
     };
     if app.cancel().is_canceled() {
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     }
     let listed = Listed {
         fetched,
@@ -126,7 +126,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
         pictures: Vec::new(),
     };
     let Some(grid) = shown(&listed, &args)? else {
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     };
 
     if let Some(number) = args.post
@@ -148,7 +148,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
             })?;
             let chosen: Vec<Post> = numbers.iter().map(|n| grid.posts[n - 1].clone()).collect();
             let Some(chosen) = filled_for_a_tab(&app, grid, chosen).await? else {
-                return Ok(ExitCode::Interrupted);
+                return Ok(Outcome::Interrupted);
             };
             let chosen: Vec<&Post> = chosen.iter().collect();
             let files = videos.prepare(files_of(&chosen));
@@ -158,10 +158,10 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
         (Some(number), selection) => {
             let chosen = vec![grid.posts[number as usize - 1].clone()];
             let Some(chosen) = filled_for_a_tab(&app, grid, chosen).await? else {
-                return Ok(ExitCode::Interrupted);
+                return Ok(Outcome::Interrupted);
             };
             let Some(post) = chosen.first() else {
-                return Ok(ExitCode::Ok);
+                return Ok(Outcome::Ok);
             };
             match selection {
                 Some(selection) => {
@@ -232,7 +232,7 @@ pub(crate) async fn download_items(
     selection: DownloadSelection,
     destination: Option<&Path>,
     videos: &Videos,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let numbers = crate::output::media::chosen(selection).numbers(&post.holder())?;
     let files = videos.prepare(numbers.iter().map(|n| post.file(n - 1)).collect());
     crate::output::posts::download(app, files, destination).await
@@ -306,7 +306,7 @@ fn list_grid(
     listed: &Listed,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let format = common::checked_format(format, destination, "a grid")?;
     let text = match format {
         Format::Json | Format::Ndjson => grid_json(listed, format)?,
@@ -331,7 +331,7 @@ pub(crate) fn list_items(
     post: &Post,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let format = common::checked_format(format, destination, "a post's listing")?;
     let text = match format {
         Format::Json | Format::Ndjson => {

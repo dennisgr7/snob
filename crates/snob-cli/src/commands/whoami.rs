@@ -5,16 +5,16 @@
 
 use anyhow::Result;
 use snob_core::doc::whoami::{Checked, NotChecked, Whoami};
+use snob_core::outcome::Outcome;
 use snob_engine::api;
 use snob_engine::api::Document;
-use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::WhoamiArgs;
 use crate::report;
 
 /// Reports on the session of the account this run acts as, if any account
 /// is signed in at all.
-pub async fn run(args: WhoamiArgs) -> Result<ExitCode> {
+pub async fn run(args: WhoamiArgs) -> Result<Outcome> {
     let checked = crate::case::run::<api::accounts::Whoami>(
         api::accounts::whoami::Request {
             offline: args.offline,

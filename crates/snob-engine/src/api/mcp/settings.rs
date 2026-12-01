@@ -7,7 +7,8 @@ use snob_core::doc::mcp::McpSettings;
 
 use crate::agents::mcp_server::{self, Change};
 use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
+use snob_core::outcome::Outcome;
 
 pub struct Settings;
 
@@ -40,7 +41,7 @@ impl UseCase for Settings {
             let mut kept = mcp_server::stored(paths)?;
             if let Request::Change(change) = &request {
                 kept = mcp_server::changed(&kept, change)
-                    .map_err(|why| anyhow::Error::from(ExitError::new(ExitCode::Error, why)))?;
+                    .map_err(|why| anyhow::Error::from(ExitError::new(Outcome::Error, why)))?;
                 mcp_server::keep(paths, &kept)?;
             }
             Ok(mcp_server::document(&kept, engine.secrets()))

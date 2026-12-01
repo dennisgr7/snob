@@ -795,7 +795,7 @@ fn no_answer_carries_a_media_address_or_a_pfp_url() {
     samples.push(("planted", planted.clone()));
     let about = |addresses| Told {
         drops: &[],
-        outcome: crate::exit::ExitCode::Ok,
+        outcome: snob_core::outcome::Outcome::Ok,
         reason: None,
         carry: snob_core::doc::Carry::Beside,
         name: "sample",
@@ -822,7 +822,7 @@ fn no_answer_carries_a_media_address_or_a_pfp_url() {
 
     let builders = [
         crate::answer::json_object(planted.clone()),
-        crate::answer::status_result(planted.clone(), crate::exit::ExitCode::Ok),
+        crate::answer::status_result(planted.clone(), snob_core::outcome::Outcome::Ok),
         crate::answer::changes_result(planted.clone()),
         crate::answer::scan_result(planted.clone(), &[]),
         crate::answer::media_document(planted.clone(), Vec::new(), false, true),

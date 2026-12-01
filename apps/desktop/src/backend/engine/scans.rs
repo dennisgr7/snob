@@ -248,7 +248,8 @@ fn not_started(
     viewer: Pk,
     refused: &snob_engine::foundations::exit::ExitError,
 ) -> NotStarted {
-    use snob_engine::foundations::exit::{ExitCode, code};
+    use snob_core::outcome::Outcome;
+    use snob_engine::foundations::exit::code;
     use snob_engine::jobs::scan;
     tracing::info!(
         code = refused.code.as_str(),
@@ -269,10 +270,10 @@ fn not_started(
         }
         Some("walked_elsewhere") => NotStarted::Elsewhere(until(refused.retry_at())),
         _ => match refused.code {
-            ExitCode::RateLimited | ExitCode::Challenge => {
+            Outcome::RateLimited | Outcome::Challenge => {
                 NotStarted::Held(until(refused.cooldown_until()).or_else(|| paused(paths, viewer)))
             }
-            ExitCode::NoSession => NotStarted::NoSession,
+            Outcome::NoSession => NotStarted::NoSession,
             other => NotStarted::Failed(i32::from(code(other))),
         },
     }

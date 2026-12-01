@@ -36,10 +36,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use snob_core::doc::error::{ErrorDoc, Reason};
+use snob_core::outcome::Outcome;
 use snob_core::{Epoch, Pk};
 use snob_engine::api::CancelToken;
 use snob_engine::api::{Failure, WhenHeld, Who};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::host;
 use snob_engine::local::layout::Settled;
 use snob_engine::local::paths::AppPaths;
@@ -410,8 +410,8 @@ fn said_as(paths: &AppPaths, viewer: Pk, doc: &ErrorDoc, error: &anyhow::Error) 
         // A name that now answers to another account is nobody by that name,
         // as the view words it.
         (_, Some(Reason::NoSuchAccount | Reason::AccountMoved)) => Unread::Nobody,
-        (ExitCode::NoSession, _) => Unread::NoSession,
-        (ExitCode::RateLimited | ExitCode::Challenge, _) => {
+        (Outcome::NoSession, _) => Unread::NoSession,
+        (Outcome::RateLimited | Outcome::Challenge, _) => {
             Unread::Paused(doc.cooldown_until.or_else(|| paused(paths, viewer)))
         }
         _ => Unread::Failed(log::failed(error)),
@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn a_name_another_account_took_since_is_nobody_by_that_name() {
         let (_root, paths) = paths();
-        let moved = ExitError::new(ExitCode::Error, "the name answers to another account")
+        let moved = ExitError::new(Outcome::Error, "the name answers to another account")
             .with_reason("account_moved");
         assert_eq!(said(&paths, moved), Unread::Nobody);
     }
@@ -467,7 +467,7 @@ mod tests {
         let (_root, paths) = paths();
         assert_eq!(said(&paths, IgError::SessionExpired), Unread::NoSession);
         assert_eq!(said(&paths, IgError::SignedOutHere), Unread::NoSession);
-        let none = ExitError::new(ExitCode::NoSession, "no account is signed in");
+        let none = ExitError::new(Outcome::NoSession, "no account is signed in");
         assert_eq!(said(&paths, none), Unread::NoSession);
     }
 
@@ -475,7 +475,7 @@ mod tests {
     fn a_refusal_in_a_cooldown_is_a_pause_until_it_lifts() {
         let (_root, paths) = paths();
         let until = EpochMs::new(1_900_000_000_000);
-        let refused = ExitError::new(ExitCode::RateLimited, "paused").with_cooldown_until(until);
+        let refused = ExitError::new(Outcome::RateLimited, "paused").with_cooldown_until(until);
         assert_eq!(
             said(&paths, refused),
             Unread::Paused(Some(until.to_epoch()))
@@ -519,7 +519,7 @@ mod tests {
         let (_root, paths) = paths();
         let gone = || {
             Failure::of(
-                ExitError::new(ExitCode::Error, "no account 42 is signed in here")
+                ExitError::new(Outcome::Error, "no account 42 is signed in here")
                     .with_reason("no_such_account")
                     .into(),
             )
@@ -546,7 +546,7 @@ mod tests {
         };
         assert!(!code.contains("accounts.toml"), "{code}");
         let signed_out =
-            Failure::of(ExitError::new(ExitCode::NoSession, "no account is signed in").into());
+            Failure::of(ExitError::new(Outcome::NoSession, "no account is signed in").into());
         assert_eq!(
             found_as(&paths, ME, Err(signed_out)).err(),
             Some(Unread::NoSession)

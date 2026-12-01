@@ -5,8 +5,8 @@
 use anyhow::Result;
 use snob_core::doc::Document;
 use snob_core::doc::automations::{Listed, When};
+use snob_core::outcome::Outcome;
 use snob_engine::api::{self, Call, Failure, UseCase, Who};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 
@@ -28,7 +28,7 @@ async fn ran<U: UseCase>(who: Who, request: U::Request) -> Result<U::Out> {
 }
 
 /// Lists every automation, as no account when none is chosen.
-pub async fn automations(args: WatchAutomationsArgs, _paths: &AppPaths) -> Result<ExitCode> {
+pub async fn automations(args: WatchAutomationsArgs, _paths: &AppPaths) -> Result<Outcome> {
     let listed = ran::<api::automations::AutomationsList>(
         crate::front::who(),
         api::automations::list::Request {},
@@ -37,7 +37,7 @@ pub async fn automations(args: WatchAutomationsArgs, _paths: &AppPaths) -> Resul
 
     if args.output.json {
         ui::say!("{}", super::wire::json_line(&listed.to_json()));
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     }
     if listed.automations.is_empty() {
         ui::info("There is no automation: \"snob watch setup\" writes watch.toml.");
@@ -50,7 +50,7 @@ pub async fn automations(args: WatchAutomationsArgs, _paths: &AppPaths) -> Resul
     for sentence in &listed.unreadable {
         ui::warn(&format!("Could not read an automation: {sentence}"));
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// Starts a run of the automation `args.id` now, as the account this command
@@ -61,7 +61,7 @@ pub async fn start(
     args: &WatchStartArgs,
     _paths: &AppPaths,
     account: Option<&AccountPaths>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let who = account.map_or_else(crate::front::who, |account| Who::Pk(account.pk()));
     let started = ran::<api::automations::AutomationStart>(
         who,
@@ -80,7 +80,7 @@ pub async fn start(
         "Started a run of \"{}\". \"snob watch automations\" shows how it went once it ends.",
         started.started
     ));
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 fn lines(listed: &Listed) -> Vec<String> {

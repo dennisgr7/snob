@@ -3,6 +3,7 @@
 use anyhow::Result;
 use snob_core::Pk;
 use snob_core::automation::{Started, WATCH_TOML};
+use snob_core::outcome::Outcome;
 use snob_engine::automation::automations::run::{Recorded, any_on_a_schedule, named};
 use snob_engine::automation::watch::RunTiming;
 use snob_engine::automation::watch::delivery::delivery_from;
@@ -10,7 +11,7 @@ use snob_engine::automation::watch::posts::refuse_what_cannot_be_saved;
 use snob_engine::automation::watch::run::{power_is_back, settle_all, waits_for_power};
 use snob_engine::automation::watch::scheduled::{DueCheck, due_for as engine_due_for};
 use snob_engine::automation::watch::watched::watched_from;
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -30,7 +31,7 @@ pub(super) async fn once(
     secrets: SecretStore,
     paths: &AppPaths,
     in_use: Option<Pk>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     settle_all(paths);
 
     if let Some(id) = args.automation.clone().filter(|id| id != WATCH_TOML) {
@@ -53,7 +54,7 @@ pub(super) async fn once(
             return if every_due {
                 due_elsewhere(&args, &secrets, paths, in_use).await
             } else {
-                Ok(ExitCode::Ok)
+                Ok(Outcome::Ok)
             };
         };
         RunTiming::due(due_at, began, std::time::Duration::ZERO)
@@ -71,7 +72,7 @@ pub(super) async fn once(
 
     if waits_for_power(paths, snob_core::clock::now()) {
         ui::warn(report::BATTERY_CRITICAL_HOLD);
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     }
     power_is_back(paths);
 
@@ -105,7 +106,7 @@ pub(super) async fn once(
     let elsewhere = if every_due {
         due_elsewhere(&args, &secrets, paths, in_use).await
     } else {
-        Ok(ExitCode::Ok)
+        Ok(Outcome::Ok)
     };
 
     ui::info(&format!(
@@ -117,9 +118,9 @@ pub(super) async fn once(
     if let Some(e) = outcome.failed {
         return Err(e);
     }
-    if outcome.code == ExitCode::Ok && delivery.as_ref().is_some_and(|d| d.left_undelivered()) {
+    if outcome.code == Outcome::Ok && delivery.as_ref().is_some_and(|d| d.left_undelivered()) {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "the run went through, but a report did not reach the webhook; it stays queued \
              for the next run, unless it was given up on as said above",
         )
@@ -128,7 +129,7 @@ pub(super) async fn once(
     }
 
     let elsewhere = elsewhere?;
-    Ok(if outcome.code == ExitCode::Ok {
+    Ok(if outcome.code == Outcome::Ok {
         elsewhere
     } else {
         outcome.code
@@ -143,7 +144,7 @@ async fn by_id(
     paths: &AppPaths,
     in_use: Option<Pk>,
     id: &str,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     use snob_engine::automation::automations::{Next, next_run};
 
     let automation = named(paths, id)?;
@@ -165,11 +166,11 @@ async fn by_id(
                     "not due yet: the next run is on {}",
                     sentences::stored_on(at)
                 );
-                return Ok(ExitCode::Ok);
+                return Ok(Outcome::Ok);
             }
             (Next::ByHand, _) => {
                 tracing::debug!("not due: it runs only when somebody runs it");
-                return Ok(ExitCode::Ok);
+                return Ok(Outcome::Ok);
             }
             (Next::Never, _) => {
                 return Err(anyhow::anyhow!(
@@ -183,7 +184,7 @@ async fn by_id(
     };
     if waits_for_power(paths, snob_core::clock::now()) {
         ui::warn(report::BATTERY_CRITICAL_HOLD);
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     }
     power_is_back(paths);
     let started = if args.when_due {
@@ -218,13 +219,13 @@ async fn due_elsewhere(
     secrets: &SecretStore,
     paths: &AppPaths,
     in_use: Option<Pk>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let printing = Printing::watched(args.output.json);
     let ran = run_due(paths, secrets, printing, !args.progress.no_progress, in_use).await;
-    let mut code = ExitCode::Ok;
+    let mut code = Outcome::Ok;
     let mut last: Option<anyhow::Error> = None;
     for summary in ran {
-        if code == ExitCode::Ok {
+        if code == Outcome::Ok {
             code = summary.code;
         }
         if let Some(e) = summary.failed

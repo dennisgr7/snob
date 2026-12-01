@@ -7,11 +7,11 @@ use std::time::Duration;
 use anyhow::Result;
 use snob_core::doc::status::{Act, Answers, Bucket, Found, Report};
 use snob_core::model::printable;
+use snob_core::outcome::Outcome;
 use snob_core::{Epoch, EpochMs};
 use snob_engine::agents::mcp_acts::Via;
 use snob_engine::api;
 use snob_engine::api::Document;
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 
 use crate::cli::StatusArgs;
@@ -19,7 +19,7 @@ use crate::report;
 
 /// Reports on the account this run acts as, and with `--json` and no section
 /// named on the updater as well (`update::report`, read from its file).
-pub async fn run(args: StatusArgs) -> Result<ExitCode> {
+pub async fn run(args: StatusArgs) -> Result<Outcome> {
     let report = crate::case::run::<api::accounts::Status>(
         api::accounts::status::Request {
             sections: args.sections(),

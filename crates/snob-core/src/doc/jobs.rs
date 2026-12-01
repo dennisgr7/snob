@@ -11,7 +11,7 @@ use super::estimate::Range;
 use super::schema::{Described, array, boolean, integer, nullable, object, string, tokens};
 use super::{Document, json};
 use crate::Epoch;
-use crate::watch::RunOutcome;
+use crate::outcome::Outcome;
 
 /// How a job stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,7 +250,7 @@ impl Described for Job {
                                     said: _,
                                     served: _,
                                 }| {};
-        let exits: Vec<&str> = RunOutcome::ALL.iter().map(|exit| exit.as_str()).collect();
+        let exits: Vec<&str> = Outcome::ALL.iter().map(|exit| exit.as_str()).collect();
         let finished = object(&[
             ("exit", tokens(&exits)),
             ("exit_number", nullable(integer())),

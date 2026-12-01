@@ -9,7 +9,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{StoreError, pk_from_sql, pk_to_sql};
 use snob_core::model::ListKind;
-use snob_core::watch::{RecordedOutcome, Rename};
+use snob_core::outcome::RecordedOutcome;
+use snob_core::watch::Rename;
 use snob_core::{Epoch, Pk};
 
 /// The receipt for one account and list: what was reported, and when.
@@ -516,7 +517,7 @@ mod tests {
     use super::*;
     use crate::store::db::{Store, accounts, snapshots, users};
     use snob_core::model::User;
-    use snob_core::watch::RunOutcome;
+    use snob_core::outcome::Outcome;
 
     /// The newest run of one account, read out of the answer the production
     /// code reads.
@@ -684,7 +685,7 @@ mod tests {
                     started_at: long_ago,
                     finished_at: Some(long_ago),
                     requests: 1,
-                    outcome: Some(RunOutcome::Ok.into()),
+                    outcome: Some(Outcome::Ok.into()),
                     changes: 0,
                     posts_skipped: None,
                     due_at: None,
@@ -1166,7 +1167,7 @@ mod tests {
                     started_at,
                     finished_at: Some(started_at),
                     requests: 0,
-                    outcome: Some(RunOutcome::NoSession.into()),
+                    outcome: Some(Outcome::NoSession.into()),
                     changes: 0,
                     posts_skipped: None,
                     due_at: None,
@@ -1187,7 +1188,7 @@ mod tests {
         assert_eq!(runs[0].started_at, long_ago + Duration::from_secs(1));
         assert_eq!(
             runs[0].outcome,
-            Some(RunOutcome::NoSession.into()),
+            Some(Outcome::NoSession.into()),
             "and it still says what stopped it, which is the whole point"
         );
     }
@@ -1499,7 +1500,7 @@ mod tests {
                     started_at: now - Duration::from_secs(age),
                     finished_at: Some(now - Duration::from_secs(age)),
                     requests: 1,
-                    outcome: Some(RunOutcome::Ok.into()),
+                    outcome: Some(Outcome::Ok.into()),
                     changes: 0,
                     posts_skipped: None,
                     due_at: None,
@@ -1542,7 +1543,7 @@ mod tests {
                     started_at: now,
                     finished_at: Some(now),
                     requests: 1,
-                    outcome: Some(RunOutcome::Ok.into()),
+                    outcome: Some(Outcome::Ok.into()),
                     changes,
                     posts_skipped: None,
                     due_at: None,

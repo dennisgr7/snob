@@ -273,7 +273,8 @@ mod tests {
     use snob_core::watch::ListDiff;
 
     use crate::automation::automations::read::SavedPicture;
-    use crate::foundations::exit::{ExitCode, ExitError};
+    use crate::foundations::exit::ExitError;
+    use snob_core::outcome::Outcome;
 
     fn users(from: u64, many: u64) -> Vec<User> {
         (from..from + many)
@@ -561,7 +562,7 @@ mod tests {
 
     #[test]
     fn a_failure_is_kept_as_its_exit_word_and_problems_as_cannot_run() {
-        let e: anyhow::Error = ExitError::new(ExitCode::RateLimited, "throttled").into();
+        let e: anyhow::Error = ExitError::new(Outcome::RateLimited, "throttled").into();
         assert_eq!(
             failed(&e),
             Said::Failed {
@@ -576,7 +577,7 @@ mod tests {
                 reason: None,
             }
         );
-        let limited: anyhow::Error = ExitError::new(ExitCode::Error, "part of it")
+        let limited: anyhow::Error = ExitError::new(Outcome::Error, "part of it")
             .with_reason(crate::foundations::sentences::LIMITED_REASON)
             .into();
         let said = failed(&limited.context("crossing"));

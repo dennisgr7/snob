@@ -1,8 +1,8 @@
 //! `snob watch`: the monitor.
 
 use anyhow::Result;
+use snob_core::outcome::Outcome;
 use snob_engine::automation::watch::webhook;
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
@@ -58,7 +58,7 @@ pub async fn run(
     secrets: SecretStore,
     paths: &AppPaths,
     account: Option<AccountPaths>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let in_use = account.as_ref().map(|account| account.pk());
     let account = account.as_ref();
     match args.command {

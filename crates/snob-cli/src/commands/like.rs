@@ -8,15 +8,15 @@
 //! yes, and says what happened.
 
 use anyhow::Result;
+use snob_core::outcome::Outcome;
 use snob_engine::api::{Call, Document, Yes};
-use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::LikeArgs;
 use crate::ui;
 
 pub use snob_engine::actions::writes::like::Verb;
 
-pub async fn run(args: LikeArgs, verb: Verb) -> Result<ExitCode> {
+pub async fn run(args: LikeArgs, verb: Verb) -> Result<Outcome> {
     let request = snob_engine::api::writes::like::Request {
         verb,
         reel: args.target.clone(),

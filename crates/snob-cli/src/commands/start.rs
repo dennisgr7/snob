@@ -5,16 +5,16 @@
 //! brought into being.
 
 use anyhow::Result;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::history;
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::session::account::{self, Registry};
 
 /// What is said when the command is missing on a terminal.
-pub fn run(paths: &AppPaths, flag: Option<&str>, env: Option<&str>) -> Result<ExitCode> {
+pub fn run(paths: &AppPaths, flag: Option<&str>, env: Option<&str>) -> Result<Outcome> {
     crate::ui::say!("{}", screen(paths, flag, env));
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The screen, as text.

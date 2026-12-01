@@ -29,7 +29,7 @@ use snob_core::doc::writes::{Liked, Reel};
 use crate::actions::writes::facts;
 use crate::actions::writes::follow::{Cleared, Gate, RememberedIds, viewer_ref, write_gate};
 use crate::agents::mcp_acts::WaitKind;
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::session::app::{Acting, Viewer};
 
 /// A like or its undo, and how one ended: the document's own words
@@ -95,21 +95,21 @@ pub async fn reel_by_link(app: &Acting, code: &str) -> Result<ByLink> {
     let ReelDocument { seed, bundles } = app.client().reel_by_link(code).await?;
     let seed = seed.ok_or_else(|| {
         ExitError::new(
-            ExitCode::Error,
+            snob_core::outcome::Outcome::Error,
             format!("the page of {code} shows no reel, so nothing was sent"),
         )
     })?;
     is_a_reel(code, &seed)?;
     if Shortcode::parse(code).ok().map(|parsed| parsed.pk()) != Some(seed.pk) {
         return Err(ExitError::new(
-            ExitCode::Error,
+            snob_core::outcome::Outcome::Error,
             format!("the page of {code} shows another post, so nothing was sent"),
         )
         .into());
     }
     let reel = seed.liked().ok_or_else(|| {
         ExitError::new(
-            ExitCode::Error,
+            snob_core::outcome::Outcome::Error,
             format!(
                 "the page of {code} did not hand out what a like sends back, so nothing was sent"
             ),
@@ -130,7 +130,7 @@ pub fn is_a_reel(code: &str, seed: &Seed) -> Result<()> {
         return Ok(());
     }
     Err(ExitError::new(
-        ExitCode::Error,
+        snob_core::outcome::Outcome::Error,
         format!("{code} is a post, not a reel: snob likes a reel alone, so nothing was sent"),
     )
     .with_reason("not_a_reel")
@@ -221,7 +221,7 @@ pub(crate) fn clear_ahead(gate: &Gate<'_>, verb: Verb) -> Result<Cleared> {
 /// alone.
 pub fn no_browser(verb: Verb) -> anyhow::Error {
     ExitError::new(
-        ExitCode::Error,
+        snob_core::outcome::Outcome::Error,
         format!(
             "a reel's {} goes from snob's browser alone, which this run does not use, so nothing was sent",
             verb.present()
@@ -233,7 +233,11 @@ pub fn no_browser(verb: Verb) -> anyhow::Error {
 
 /// The refusal of a link or a code that names no reel, `why` saying so.
 pub(crate) fn not_a_reel(why: String) -> anyhow::Error {
-    ExitError::new(ExitCode::Error, format!("{why}; nothing was sent")).into()
+    ExitError::new(
+        snob_core::outcome::Outcome::Error,
+        format!("{why}; nothing was sent"),
+    )
+    .into()
 }
 
 /// What the reel's page already says, when it says the like would change

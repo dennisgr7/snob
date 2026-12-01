@@ -7,9 +7,9 @@ use anyhow::Result;
 use snob_core::doc::lists::ListAsk;
 use snob_core::filters::Filter;
 use snob_core::model::ListKind;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::{self as engine, ListOutcome, Read};
 use snob_engine::api::{self, Call, Document as _};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::session::app::{Acting, Viewer};
@@ -25,7 +25,7 @@ pub async fn run(
     store: SecretStore,
     paths: &AccountPaths,
     kind: ListKind,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     listed(args, store, paths, ListAsk::from(kind), print_summary).await
 }
 
@@ -60,7 +60,7 @@ pub(crate) async fn listed(
     paths: &AccountPaths,
     ask: ListAsk,
     summary: Summary,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     if args.walk.dry_run {
         return dry_run::run(
             &args.walk,
@@ -123,7 +123,7 @@ async fn view(
     filter: Filter,
     destination: common::Destination,
     summary: Summary,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let mut app = common::open(&args.walk, &store.session_of(paths), paths)?;
     let query = engine::ListQuery::from(&args);
     let shown = read(&mut app, &query, ask, &filter, args.limit).await?;
@@ -175,7 +175,7 @@ async fn browse(
     store: &SecretStore,
     paths: &AccountPaths,
     summary: Summary,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     common::switching(
         (app, shown),
         async |(app, shown): &mut (Box<Acting>, Shown), note: String| {
@@ -196,7 +196,7 @@ async fn browse(
             // freshest thing the user said.
             Ok(
                 match ui::people::browse(app, &shelf, &rewalk, note).await? {
-                    Browsed::Done(ExitCode::Interrupted) => Browsed::Done(ExitCode::Interrupted),
+                    Browsed::Done(Outcome::Interrupted) => Browsed::Done(Outcome::Interrupted),
                     Browsed::Done(_) => Browsed::Done(shown.read.outcome()),
                     switch => switch,
                 },
@@ -395,7 +395,7 @@ mod tests {
             username: Some("work".to_string()),
         };
         let mut script =
-            vec![Browsed::SwitchTo(work.clone()), Browsed::Done(ExitCode::Ok)].into_iter();
+            vec![Browsed::SwitchTo(work.clone()), Browsed::Done(Outcome::Ok)].into_iter();
         let mut drawn = Vec::new();
         let mut as_work = Some(app_as(&server, 43, "work"));
         let code = common::switching(
@@ -422,7 +422,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(code, ExitCode::Ok);
+        assert_eq!(code, Outcome::Ok);
         assert_eq!(
             drawn,
             [

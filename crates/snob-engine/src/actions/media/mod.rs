@@ -8,8 +8,9 @@
 use anyhow::Result;
 use snob_ig::error::IgError;
 
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::session::app::Acting;
+use snob_core::outcome::Outcome;
 
 #[cfg(test)]
 use crate::platform::ffmpeg::Ffmpeg;
@@ -87,7 +88,7 @@ pub async fn small_pictures(
                 pictures.push(entry);
             }
             Err(IgError::Canceled) => {
-                return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
+                return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
             }
             // A push-back heard while a picture was fetched by the account's
             // tab, or the cooldown one started: the run ends there, as any
@@ -449,7 +450,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(failed.report.failed.len(), 2);
-        assert_eq!(failed.outcome(), snob_core::watch::RunOutcome::Error);
+        assert_eq!(failed.outcome(), snob_core::outcome::Outcome::Error);
         assert_eq!(
             failed.not_all_saved().as_deref(),
             Some("2 of 2 files could not be downloaded")
@@ -466,7 +467,7 @@ mod tests {
         let left = save_told(&app, about(), files, tmp.path(), none_fetched)
             .await
             .unwrap();
-        assert_eq!(left.outcome(), snob_core::watch::RunOutcome::Ok);
+        assert_eq!(left.outcome(), snob_core::outcome::Outcome::Ok);
         assert_eq!(
             left.to_json()["left"],
             serde_json::json!([{"item": 1, "why": "bytes"}, {"item": 2, "why": "bytes"}])
@@ -561,7 +562,7 @@ mod tests {
         assert!(was_canceled(&canceled));
         assert_eq!(
             crate::foundations::exit::exit_code_for(&canceled),
-            ExitCode::Interrupted
+            Outcome::Interrupted
         );
     }
 

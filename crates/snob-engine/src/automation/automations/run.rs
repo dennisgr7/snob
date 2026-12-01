@@ -25,9 +25,10 @@ use crate::automation::watch::delivery::{Delivery, delivery_of, run_id, send_one
 use crate::automation::watch::posts::refuse_what_cannot_be_saved;
 use crate::automation::watch::run::{RunItem, RunObserver, drain_all, run_viewers};
 use crate::automation::watch::wire::outgoing;
-use crate::foundations::exit::{ExitCode, ExitError, exit_code_for, from_chain};
+use crate::foundations::exit::{ExitError, exit_code_for, from_chain};
 use crate::foundations::host::Front;
 use crate::session::app::{Acting, OpenConfig, Viewer};
+use snob_core::outcome::Outcome;
 
 /// What a front does with an automation's findings during a run.
 pub trait AutomationObserver: RunObserver {
@@ -59,7 +60,7 @@ impl AutomationObserver for QuietAutomationObserver {}
 /// What a run over an automation's actions came to.
 pub struct RunSummary {
     pub spent: u32,
-    pub code: ExitCode,
+    pub code: Outcome,
     pub failed: Option<anyhow::Error>,
     pub failed_viewer: Option<Viewer>,
     pub said: Vec<String>,
@@ -152,7 +153,7 @@ impl Recorded {
             })
             .collect();
         let outcome = match &summary.failed {
-            Some(e) if summary.code == ExitCode::Ok => from_chain(e).unwrap_or(ExitCode::Error),
+            Some(e) if summary.code == Outcome::Ok => from_chain(e).unwrap_or(Outcome::Error),
             _ => summary.code,
         };
         let said = summary.said.join("\n");
@@ -162,14 +163,14 @@ impl Recorded {
     /// What the run came to. The beat stops first, so none lands after.
     pub fn finish(self, summary: &RunSummary) {
         let outcome = match &summary.failed {
-            Some(e) if summary.code == ExitCode::Ok => from_chain(e).unwrap_or(ExitCode::Error),
+            Some(e) if summary.code == Outcome::Ok => from_chain(e).unwrap_or(Outcome::Error),
             _ => summary.code,
         };
         let said = summary.said.join("\n");
         self.write_finish(outcome, summary.spent, &said, &summary.found);
     }
 
-    fn write_finish(mut self, outcome: ExitCode, spent: u32, said: &str, found_items: &[Said]) {
+    fn write_finish(mut self, outcome: Outcome, spent: u32, said: &str, found_items: &[Said]) {
         if let Some((stop, beating)) = self.beat.take() {
             drop(stop);
             if beating.join().is_err() {
@@ -283,7 +284,7 @@ async fn run_program(
         let said: Vec<String> = problems.iter().map(ToString::to_string).collect();
         return cannot_run(
             ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!(
                     "\"{}\" cannot run: {}",
                     printable(&automation.name),
@@ -308,7 +309,7 @@ async fn run_program(
     };
     let mut summary = RunSummary {
         spent: 0,
-        code: ExitCode::Ok,
+        code: Outcome::Ok,
         failed: None,
         failed_viewer: None,
         said: Vec::new(),
@@ -367,7 +368,7 @@ async fn run_program(
 /// failure kept, as a run over several accounts keeps them.
 fn fold(into: &mut RunSummary, part: RunSummary, observer: &mut dyn AutomationObserver) {
     into.spent += part.spent;
-    if into.code == ExitCode::Ok {
+    if into.code == Outcome::Ok {
         into.code = part.code;
     }
     if let Some(earlier) = into.failed.take() {
@@ -398,7 +399,7 @@ async fn read_others(
 ) -> RunSummary {
     let mut summary = RunSummary {
         spent: 0,
-        code: ExitCode::Ok,
+        code: Outcome::Ok,
         failed: None,
         failed_viewer: None,
         said: Vec::new(),
@@ -438,7 +439,7 @@ async fn read_others(
                     &mut summary,
                     failed(
                         ExitError::new(
-                            ExitCode::NoSession,
+                            Outcome::NoSession,
                             format!("no session is stored for account {pk}"),
                         )
                         .with_hint(format!("run \"snob login --account {pk}\""))
@@ -532,7 +533,7 @@ async fn read_one(
     }
     RunSummary {
         spent: 0,
-        code: ExitCode::Ok,
+        code: Outcome::Ok,
         failed: None,
         failed_viewer: None,
         said: lines,
@@ -662,7 +663,7 @@ pub fn any_on_a_schedule(paths: &AppPaths) -> bool {
 
 /// The automation `id`, or why there is none to run.
 pub fn named(paths: &AppPaths, id: &str) -> Result<Automation> {
-    find(paths, id)?.ok_or_else(|| ExitError::new(ExitCode::Error, no_such(id)).into())
+    find(paths, id)?.ok_or_else(|| ExitError::new(Outcome::Error, no_such(id)).into())
 }
 
 /// The words a run of an automation not kept is refused with.
@@ -709,7 +710,7 @@ mod tests {
 
         recorded.finish(&RunSummary {
             spent: 2,
-            code: ExitCode::Ok,
+            code: Outcome::Ok,
             failed: None,
             failed_viewer: None,
             said: vec!["Your fans: 1 account.".into()],

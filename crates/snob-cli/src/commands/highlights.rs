@@ -15,11 +15,12 @@ use anyhow::{Result, anyhow};
 use comfy_table::Cell;
 use snob_core::doc::saved::SavedHighlight;
 use snob_core::model::printable;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::highlights::{self, Fetched, Listed, Tray};
 use snob_engine::actions::lists::target;
 use snob_engine::actions::media::{self, Story};
 use snob_engine::api;
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -36,7 +37,7 @@ pub async fn run(
     args: HighlightsArgs,
     store: SecretStore,
     paths: &AccountPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     args.action.refuse_stdout_download_early()?;
     if args.highlight.is_none()
         && args.action.selection().is_some()
@@ -48,7 +49,7 @@ pub async fn run(
         common::refuse_json_to_stdout(args.action.output.as_deref())?;
         if args.highlight.is_none() {
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 "--json tells what is saved of the items of one highlight: give its number, \
                  as in \"snob highlights someone 2 -d all --json -o <directory>\"",
             )
@@ -132,7 +133,7 @@ pub async fn run(
     };
 
     if app.cancel().is_canceled() {
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     }
 
     if tray.entries.is_empty() {
@@ -167,7 +168,7 @@ async fn browse(
     start: Option<usize>,
     store: &SecretStore,
     paths: &AccountPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     struct Session {
         app: Box<Acting>,
         tray: Tray,
@@ -216,7 +217,7 @@ async fn browse(
 /// was found and this is what it shows the viewer, in `profile`'s wording.
 /// A run that prints a document writes the tray's, with `null` where
 /// `profile` puts it for the same answer: not "has none", but "not shown".
-fn not_shown(username: &str, args: &HighlightsArgs) -> Result<ExitCode> {
+fn not_shown(username: &str, args: &HighlightsArgs) -> Result<Outcome> {
     ui::info(&format!(
         "the highlights of @{} are not visible: the account is private and you do not \
          follow it",
@@ -237,12 +238,12 @@ fn not_shown(username: &str, args: &HighlightsArgs) -> Result<ExitCode> {
         let format = common::checked_format(args.list.format, destination, "a highlight listing")?;
         empty_document(format, destination, hidden)?;
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// An account with no highlights: said, and for a run that prints a
 /// document the tray's own, with nothing in it.
-fn none_kept(tray: &Tray, args: &HighlightsArgs) -> Result<ExitCode> {
+fn none_kept(tray: &Tray, args: &HighlightsArgs) -> Result<Outcome> {
     ui::info(&format!(
         "@{} has no highlights.",
         printable(&tray.username)
@@ -252,7 +253,7 @@ fn none_kept(tray: &Tray, args: &HighlightsArgs) -> Result<ExitCode> {
         let format = common::checked_format(args.list.format, destination, "a highlight listing")?;
         empty_document(format, destination, || tray_json(tray, format))?;
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// A highlight that holds nothing: said, and for a run that lists it the
@@ -262,7 +263,7 @@ fn nothing_inside(
     number: usize,
     items: &[Story],
     args: &HighlightsArgs,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     ui::info(&highlights::empty_highlight(tray, number));
     if args.action.selection().is_none() {
         let destination = args.action.output.as_deref();
@@ -272,12 +273,12 @@ fn nothing_inside(
             items_json(tray, number, items, format)
         })?;
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The commands that act on the tray listing: download whole entries by
 /// their numbers, or print it.
-async fn at_the_tray(app: &Acting, tray: &Tray, args: &HighlightsArgs) -> Result<ExitCode> {
+async fn at_the_tray(app: &Acting, tray: &Tray, args: &HighlightsArgs) -> Result<Outcome> {
     if let Some(selection) = args.action.selection() {
         return download_entries(app, tray, selection, args.action.output.as_deref()).await;
     }
@@ -292,10 +293,10 @@ async fn inside_one(
     tray: &Tray,
     number: usize,
     args: &HighlightsArgs,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let items = highlights::items(app, tray, &tray.entries[number - 1]).await?;
     if app.cancel().is_canceled() {
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     }
     if items.is_empty() {
         return nothing_inside(tray, number, &items, args);
@@ -344,7 +345,7 @@ async fn download_entries(
     tray: &Tray,
     selection: DownloadSelection,
     destination: Option<&Path>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let numbers = crate::output::media::chosen(selection).numbers(&tray.holder())?;
     // A whole highlight is as many files as it holds, which is not known until
     // it is read: refused before that read rather than after it.
@@ -359,7 +360,7 @@ fn list_tray(
     tray: &Tray,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let format = common::checked_format(format, destination, "a highlight listing")?;
     let text = match format {
         Format::Json | Format::Ndjson => tray_json(tray, format)?,
@@ -380,7 +381,7 @@ fn list_items(
     items: &[Story],
     format: Option<StoryFormat>,
     destination: Option<&Path>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let format = common::checked_format(format, destination, "a highlight's listing")?;
     let text = match format {
         Format::Json | Format::Ndjson => items_json(tray, number, items, format)?,

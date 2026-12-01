@@ -11,11 +11,11 @@ use std::path::Path;
 use anyhow::Result;
 use comfy_table::Cell;
 use snob_core::model::printable;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::target;
 use snob_engine::actions::media::{self, Stories, left_of, posted_of};
 use snob_engine::actions::stories;
 use snob_engine::api;
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::session::app::{Acting, Viewer};
@@ -26,7 +26,7 @@ use crate::output::Presentation;
 use crate::output::media::empty_document;
 use crate::ui;
 
-pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
     args.action.refuse_stdout_download_early()?;
     if args.tell.json {
         common::refuse_json_to_stdout(args.action.output.as_deref())?;
@@ -82,7 +82,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
     let stories = stories::named(&app, &typed, known).await?;
 
     if app.cancel().is_canceled() {
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     }
 
     if stories.items.is_empty() {
@@ -111,7 +111,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
 
 /// An account with nothing up: said, and for a run that prints a document
 /// the listing's own, with nothing in it.
-fn none_up(stories: &Stories, args: &StoriesArgs) -> Result<ExitCode> {
+fn none_up(stories: &Stories, args: &StoriesArgs) -> Result<Outcome> {
     ui::info(&format!(
         "@{} has no stories up right now.",
         printable(&stories.username)
@@ -121,7 +121,7 @@ fn none_up(stories: &Stories, args: &StoriesArgs) -> Result<ExitCode> {
         let format = common::checked_format(args.list.format, destination, "a story listing")?;
         empty_document(format, destination, || as_json(stories, format))?;
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The list, as the account the command runs as and then as each account the
@@ -132,7 +132,7 @@ async fn browse(
     stories: Stories,
     store: &SecretStore,
     paths: &AccountPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     common::switching(
         (app, stories),
         async |(app, stories): &mut (Box<Acting>, Stories), note: String| {
@@ -167,7 +167,7 @@ fn list(
     stories: &Stories,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let format = common::checked_format(format, destination, "a story listing")?;
     let text = match format {
         Format::Json | Format::Ndjson => as_json(stories, format)?,

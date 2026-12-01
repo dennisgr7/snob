@@ -90,10 +90,10 @@ mod tests {
     use super::*;
     use crate::api::{By, Call, Engine};
     use crate::engine::{EngineConfig, Transport};
-    use crate::foundations::exit::ExitCode;
     use crate::store::paths::AppPaths;
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;
+    use snob_core::outcome::Outcome;
 
     const A: Pk = Pk::new(11);
     const B: Pk = Pk::new(22);
@@ -130,7 +130,7 @@ mod tests {
 
         for by in [By::Person, By::Agent] {
             let nobody = run(Who::Active, by, "alice").await.unwrap_err();
-            assert_eq!(nobody.kind(), ExitCode::NoSession, "nobody is asked first");
+            assert_eq!(nobody.kind(), Outcome::NoSession, "nobody is asked first");
         }
 
         Registry::update(&paths, |registry| {

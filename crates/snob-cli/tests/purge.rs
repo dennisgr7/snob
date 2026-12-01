@@ -13,9 +13,9 @@
 
 use snob_cli::cli::{ConsentArgs, PurgeArgs};
 use snob_cli::commands::purge;
+use snob_core::outcome::Outcome;
 use snob_core::session::{Session, SessionOrigin};
 use snob_engine::fixtures;
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::{Kind, SecretStore};
 use snob_engine::session::account;
@@ -96,7 +96,7 @@ fn purge_as(
     args: PurgeArgs,
     only: Option<&str>,
     someone_is_there: bool,
-) -> anyhow::Result<ExitCode> {
+) -> anyhow::Result<Outcome> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -118,7 +118,7 @@ fn purge_everything(
     paths: &AppPaths,
     store: SecretStore,
     args: PurgeArgs,
-) -> anyhow::Result<ExitCode> {
+) -> anyhow::Result<Outcome> {
     purge_as(paths, store, args, None, false)
 }
 
@@ -280,7 +280,7 @@ fn a_session_that_will_not_go_is_reported_and_the_exit_is_not_zero() {
         .expect_err("a credential that survived is not a success");
     assert_eq!(
         snob_engine::foundations::exit::from_chain(&error),
-        Some(ExitCode::Error)
+        Some(Outcome::Error)
     );
 
     // And the other half: one item refusing does not spare the rest. The
@@ -313,7 +313,7 @@ fn an_unattended_run_without_yes_is_refused_rather_than_assumed_no() {
     // that was not given, which a script branches on to re-run with `--yes`.
     assert_eq!(
         snob_engine::foundations::exit::from_chain(&error),
-        Some(ExitCode::Interrupted)
+        Some(Outcome::Interrupted)
     );
     assert!(
         error.to_string().contains("terminal"),

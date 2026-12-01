@@ -6,14 +6,14 @@ use snob_core::Pk;
 use snob_core::model::{ListKind, StopReason};
 
 use super::{
-    Acting, ExitCode, ListOutcome, PostsSkipped, Provenance, Skipped, TickList, TickPosts,
+    Acting, ListOutcome, Outcome, PostsSkipped, Provenance, Skipped, TickList, TickPosts,
     TickReport, Watched, accounts, compare, store, target,
 };
 
 /// The most specific reason every list on a run was refused.
-pub(super) fn refused_outcome(lists: &[TickList], posts: Option<PostsSkipped>) -> ExitCode {
+pub(super) fn refused_outcome(lists: &[TickList], posts: Option<PostsSkipped>) -> Outcome {
     let of_posts = match posts {
-        Some(PostsSkipped::Cooldown) => Some(ExitCode::RateLimited),
+        Some(PostsSkipped::Cooldown) => Some(Outcome::RateLimited),
         Some(PostsSkipped::Incomplete(reason, said)) => {
             Some(said.unwrap_or_else(|| crate::foundations::exit::from_stop_reason(reason)))
         }
@@ -22,7 +22,7 @@ pub(super) fn refused_outcome(lists: &[TickList], posts: Option<PostsSkipped>) -
     lists
         .iter()
         .find_map(|list| match list.skipped {
-            Some(Skipped::NobodyLooked(Provenance::Cooldown)) => Some(ExitCode::RateLimited),
+            Some(Skipped::NobodyLooked(Provenance::Cooldown)) => Some(Outcome::RateLimited),
             // What Instagram said beats what the store had to record
             // (`ListOutcome::stopped_by`).
             Some(Skipped::Incomplete(reason, said)) => {
@@ -34,7 +34,7 @@ pub(super) fn refused_outcome(lists: &[TickList], posts: Option<PostsSkipped>) -
             _ => None,
         })
         .or(of_posts)
-        .unwrap_or(ExitCode::Error)
+        .unwrap_or(Outcome::Error)
 }
 
 /// Goes and looks, then reports what changed since the last time it did.
@@ -87,12 +87,12 @@ pub async fn tick(app: &mut Acting, watched: &Watched) -> Result<TickReport> {
         // A cooldown stops *this list*; everything else stops the run.
         let outcome = match crate::actions::lists::list(app, &args, kind).await {
             Ok((_, outcome)) => outcome,
-            Err(e) if crate::foundations::exit::from_chain(&e) == Some(ExitCode::RateLimited) => {
+            Err(e) if crate::foundations::exit::from_chain(&e) == Some(Outcome::RateLimited) => {
                 lists.push(TickList {
                     kind,
                     skipped: Some(Skipped::Incomplete(
                         StopReason::RateLimit,
-                        Some(ExitCode::RateLimited),
+                        Some(Outcome::RateLimited),
                     )),
                 });
                 continue;

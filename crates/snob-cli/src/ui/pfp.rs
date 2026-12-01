@@ -8,8 +8,8 @@ use ratatui::Frame;
 use ratatui::layout::Constraint;
 use ratatui::widgets::{Cell, Row, TableState};
 use snob_core::model::printable;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::profile::Picture;
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::files;
@@ -42,7 +42,7 @@ pub(crate) async fn browse(
     let mut switch_to: Option<Viewer> = None;
 
     // Every way out passes the receipts: see `tui::print_receipts`.
-    let outcome: Result<ExitCode> = async {
+    let outcome: Result<Outcome> = async {
         loop {
             tui.terminal
                 .draw(|frame| draw(frame, picture, viewer, &note, colors))?;
@@ -60,8 +60,8 @@ pub(crate) async fn browse(
                     note = tui::saved_note(keep(picture), &mut receipts);
                 }
                 Action::Redraw => tui.terminal.clear()?,
-                Action::Quit => break Ok(ExitCode::Ok),
-                Action::Interrupt => break Ok(ExitCode::Interrupted),
+                Action::Quit => break Ok(Outcome::Ok),
+                Action::Interrupt => break Ok(Outcome::Interrupted),
                 Action::Accounts => {
                     let picked = accounts::pick(&mut tui, secrets, paths, viewer, |frame| {
                         draw(frame, picture, viewer, &note, colors);
@@ -71,7 +71,7 @@ pub(crate) async fn browse(
                         Picked::Stay => {}
                         Picked::Switch(to) => {
                             switch_to = Some(to);
-                            break Ok(ExitCode::Ok);
+                            break Ok(Outcome::Ok);
                         }
                         Picked::Leave(code) => break Ok(code),
                     }

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use snob_core::Pk;
 use snob_ig::pace::CancelToken;
 
-use crate::foundations::exit::{ExitCode, ExitError, Failure};
+use crate::foundations::exit::{ExitError, Failure};
 use crate::foundations::facts::{Held, Viewer};
 use crate::foundations::host::{Front, Notices};
 use crate::foundations::tls::Trust;
@@ -20,6 +20,7 @@ use crate::session::account::{Registry, Unresolved};
 use crate::session::app::{Acting, OpenConfig};
 use crate::store::paths::{AccountPaths, AppPaths};
 use crate::store::secrets::SecretStore;
+use snob_core::outcome::Outcome;
 
 /// What a host opens the engine with.
 pub struct EngineConfig {
@@ -238,7 +239,7 @@ fn held_to(first: &Opening, opening: &Opening) -> anyhow::Result<()> {
     }
     if !OPENS_TWICE {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "the engine of this process is already open with another configuration",
         )
         .with_hint("open it once per process, and hand its clones to every caller")
@@ -471,7 +472,7 @@ impl Engine {
         }
         Err(Failure::of(
             ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!("{doing} runs in a process of its own, and this program starts none"),
             )
             .with_reason("no_helper")
@@ -733,7 +734,7 @@ mod tests {
 
     #[test]
     fn a_cooldown_is_refused_ahead_unless_the_escape_hatch_is_set() {
-        use crate::foundations::exit::ExitCode;
+        use snob_core::outcome::Outcome;
         let tmp = tempfile::tempdir().unwrap();
         let (engine, me_paths) = engine_with_one_account(tmp.path(), "hatch", true);
         crate::session::budget::start_cooldown_for_test(
@@ -747,7 +748,7 @@ mod tests {
         let refused = account
             .gate(WhenHeld::Refuse, false)
             .expect_err("a cooldown refuses");
-        assert_eq!(refused.kind(), ExitCode::RateLimited);
+        assert_eq!(refused.kind(), Outcome::RateLimited);
         assert!(
             refused.to_string().ends_with(REFUSED_IN_A_COOLDOWN),
             "{refused}"
@@ -762,7 +763,7 @@ mod tests {
 
     #[test]
     fn no_session_is_said_before_a_cooldown() {
-        use crate::foundations::exit::ExitCode;
+        use snob_core::outcome::Outcome;
         let tmp = tempfile::tempdir().unwrap();
         let (engine, me_paths) = engine_with_one_account(tmp.path(), "no-session", false);
         crate::session::budget::start_cooldown_for_test(
@@ -776,7 +777,7 @@ mod tests {
             .account_of(me())
             .gate(WhenHeld::Refuse, false)
             .expect_err("nobody is signed in");
-        assert_eq!(refused.kind(), ExitCode::NoSession, "{refused}");
+        assert_eq!(refused.kind(), Outcome::NoSession, "{refused}");
     }
 
     #[test]

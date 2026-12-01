@@ -7,11 +7,12 @@ use std::path::Path;
 use anyhow::Result;
 use comfy_table::{ContentArrangement, Table, presets};
 use snob_core::doc::saved::Saved as Told;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::media::{
     Holder, Saved, Selection, Story, Videos, VideosAsked, bytes_of, download_many, save_story,
     save_story_to,
 };
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::platform::files;
 use snob_engine::session::app::Acting;
 
@@ -24,7 +25,7 @@ pub(crate) fn print_listing(
     mut text: String,
     destination: Option<&Path>,
     hint: &str,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     // Every rendering ends in a newline, like `output::render`'s do.
     text.push('\n');
     output::write_rendered(&Rendered::Text(text), destination)?;
@@ -33,7 +34,7 @@ pub(crate) fn print_listing(
     if destination.is_none() && Presentation::detect(None).interactive {
         ui::info(hint);
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The table a listing is drawn in, with its header and nothing else yet.
@@ -122,13 +123,13 @@ pub(crate) fn videos_asked(video: &VideoArgs) -> VideosAsked {
 
 /// `-d --json`: what became of each file printed as one document, and the
 /// run failed when any file did, the document kept either way.
-pub(crate) fn told(saved: &Told) -> Result<ExitCode> {
+pub(crate) fn told(saved: &Told) -> Result<Outcome> {
     crate::case::print_json(saved)?;
     match saved.not_all_saved() {
-        Some(why) => Err(ExitError::new(ExitCode::Error, why)
+        Some(why) => Err(ExitError::new(Outcome::Error, why)
             .with_reason("not_all_saved")
             .into()),
-        None => Ok(ExitCode::Ok),
+        None => Ok(Outcome::Ok),
     }
 }
 
@@ -142,7 +143,7 @@ pub(crate) async fn download_selected(
     destination: Option<&Path>,
     videos: &Videos,
     holder: &Holder<'_>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let numbers = chosen(selection).numbers(holder)?;
     let to_stdout = destination.is_some_and(files::is_stdout);
     if to_stdout {
@@ -181,5 +182,5 @@ pub(crate) async fn download_selected(
             Saved::Already(path) => ui::info(&format!("Already saved {}", path.display())),
         },
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }

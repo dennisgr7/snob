@@ -5,15 +5,15 @@
 
 use anyhow::Result;
 use snob_core::model::ListKind;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::history::Listed;
 use snob_engine::api::{self, Document as _};
-use snob_engine::foundations::exit::ExitCode;
 
 use crate::cli::{Format, SnapshotsArgs};
 use crate::output::grid::{Grid, Value};
 use crate::output::{self, Presentation, Rendered};
 
-pub async fn run(args: SnapshotsArgs) -> Result<ExitCode> {
+pub async fn run(args: SnapshotsArgs) -> Result<Outcome> {
     let destination = args.output.path.as_deref();
     let format = output::effective_format(args.output.format, destination);
     output::check_destination(format, destination)?;
@@ -42,7 +42,7 @@ pub async fn run(args: SnapshotsArgs) -> Result<ExitCode> {
         1 => format!("1 capture of {whose}'s lists is stored."),
         n => format!("{n} captures of {whose}'s lists are stored."),
     });
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// One row per capture, newest first.

@@ -7,9 +7,10 @@
 use std::path::Path;
 
 use anyhow::Result;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::posts::{self, CommentLine, Comments, Page, PostQuery, Thread};
 use snob_engine::api::{self, Document as _};
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::sentences;
 use snob_engine::foundations::shortcode::Shortcode;
 use snob_engine::local::paths::AccountPaths;
@@ -22,19 +23,19 @@ use crate::commands::posts::{download_items, post_text, videos_of};
 use crate::output::Presentation;
 use crate::ui;
 
-pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
     // Before anything is opened or asked: a link that names no post costs
     // nothing.
     let link = Shortcode::parse(&args.link).map_err(|e| {
         ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             format!("{e}: give a post's or a reel's link"),
         )
     })?;
     args.action.refuse_stdout_download_early()?;
     if args.tell.json && args.action.output.as_deref().is_some_and(files::is_stdout) {
         return Err(ExitError::new(
-            ExitCode::Error,
+            Outcome::Error,
             "--json prints what was saved on standard output, so the files cannot go there \
              too: give -o a directory",
         )
@@ -80,7 +81,7 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
     // comments were refused and says so; the others fail on it.
     let (post, first) = posts::open_link(&app, &link).await?;
     if app.cancel().is_canceled() {
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     }
 
     if browses {
@@ -88,7 +89,7 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
     }
     first?;
     let Some(selection) = args.action.selection() else {
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     };
     download_items(&app, &post, selection, destination, &videos).await
 }
@@ -101,7 +102,7 @@ fn list_post(
     page: &Page,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let format = common::checked_format(format, destination, "a post")?;
     let text = match format {
         Format::Json | Format::Ndjson => {

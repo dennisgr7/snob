@@ -23,7 +23,7 @@ use snob_engine::foundations::exit::Failure;
 use super::child::Finished;
 use super::front::ServedRecord;
 use super::pages::{Picture, Whole};
-use crate::exit::ExitCode;
+use snob_core::outcome::Outcome;
 
 /// What kind of background walk a finished child output belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,7 +245,7 @@ pub fn from_walk(kind: WalkKind, mut finished: Finished) -> Answer {
     }
     let exit = finished.code;
     let mut whole_items = None;
-    let answered = exit == ExitCode::Ok;
+    let answered = exit == Outcome::Ok;
     let mut body = if answered {
         match finished.json {
             Some(Value::Array(items)) => {
@@ -336,10 +336,10 @@ fn failed_walk_answer(finished: &Finished, offset: usize, limit: Option<usize>) 
             }
         };
     }
-    if exit == ExitCode::NoSession {
+    if exit == Outcome::NoSession {
         failure["hint"] = json!(SIGN_IN);
     }
-    if exit == ExitCode::RateLimited && !failure.get("cooldown_until").is_some_and(Value::is_i64) {
+    if exit == Outcome::RateLimited && !failure.get("cooldown_until").is_some_and(Value::is_i64) {
         failure["hint"] = json!(PUSHED_BACK);
     }
     Answer {
@@ -370,10 +370,10 @@ pub fn from_error_doc(doc: &ErrorDoc, served_raw: &[Value], partial: Option<Valu
     {
         hint = Some(translated.to_string());
     }
-    if code == ExitCode::NoSession {
+    if code == Outcome::NoSession {
         hint = Some(SIGN_IN.to_string());
     }
-    if code == ExitCode::RateLimited && doc.cooldown_until.is_none() {
+    if code == Outcome::RateLimited && doc.cooldown_until.is_none() {
         hint = Some(PUSHED_BACK.to_string());
     }
 
@@ -456,13 +456,13 @@ pub fn scan_result(document: Value, served_raw: &[Value]) -> Answer {
 
 /// Formats a `snob_status` document, setting `exit` when `!= Ok` and adding the
 /// sign-in hint on `NoSession`.
-pub fn status_result(mut document: Value, exit: ExitCode) -> Answer {
-    if exit != ExitCode::Ok
+pub fn status_result(mut document: Value, exit: Outcome) -> Answer {
+    if exit != Outcome::Ok
         && let Some(fields) = document.as_object_mut()
     {
         fields.insert("exit".into(), json!(exit.as_str()));
     }
-    if exit == ExitCode::NoSession {
+    if exit == Outcome::NoSession {
         match document.get_mut("error").and_then(Value::as_object_mut) {
             Some(error) => {
                 error.insert("hint".into(), json!(SIGN_IN));
@@ -1483,7 +1483,7 @@ mod tests {
         let told = from_walk(
             WalkKind::Scan,
             finished(
-                ExitCode::Ok,
+                Outcome::Ok,
                 Some(json!({
                     "target": "someone",
                     "counts": { "followers": 1 },
@@ -1796,15 +1796,15 @@ mod tests {
     #[test]
     fn a_hint_for_the_terminal_is_told_to_the_agent_in_its_tools() {
         for (reason, exit, tool) in [
-            ("too_many_jobs", ExitCode::Error, "snob_job_cancel"),
-            ("no_such_job", ExitCode::Error, "snob_jobs"),
-            ("job_stopping", ExitCode::Error, "snob_job "),
-            ("nothing_stored", ExitCode::Error, "mode \"auto\""),
-            ("stored_moments", ExitCode::Error, "mode \"auto\""),
-            ("budget_wait", ExitCode::Interrupted, "snob_status"),
-            ("busy", ExitCode::Error, "snob_job_cancel"),
-            ("mcp_write_cap", ExitCode::Error, "retry_at"),
-            ("walked_elsewhere", ExitCode::Error, "retry_at"),
+            ("too_many_jobs", Outcome::Error, "snob_job_cancel"),
+            ("no_such_job", Outcome::Error, "snob_jobs"),
+            ("job_stopping", Outcome::Error, "snob_job "),
+            ("nothing_stored", Outcome::Error, "mode \"auto\""),
+            ("stored_moments", Outcome::Error, "mode \"auto\""),
+            ("budget_wait", Outcome::Interrupted, "snob_status"),
+            ("busy", Outcome::Error, "snob_job_cancel"),
+            ("mcp_write_cap", Outcome::Error, "retry_at"),
+            ("walked_elsewhere", Outcome::Error, "retry_at"),
         ] {
             let told = from_walk(
                 list_kind(0, None),
@@ -1828,7 +1828,7 @@ mod tests {
             assert!(!hint.contains("--"), "{reason}: {hint}");
         }
         // A reason with a hint an agent can already act on keeps it.
-        let err: anyhow::Error = ExitError::new(ExitCode::Error, "bad")
+        let err: anyhow::Error = ExitError::new(Outcome::Error, "bad")
             .with_reason("refused_argv")
             .with_hint("wait")
             .into();
@@ -1850,7 +1850,7 @@ mod tests {
                     wait: std::time::Duration::from_secs(9),
                     limit: std::time::Duration::from_secs(1),
                 }),
-                ExitError::new(ExitCode::Error, "held\nelsewhere")
+                ExitError::new(Outcome::Error, "held\nelsewhere")
                     .with_reason("busy")
                     .into(),
             ]
@@ -1872,7 +1872,7 @@ mod tests {
     /// agent is told: the sentences are.
     #[test]
     fn a_failure_says_its_sentences_not_its_log() {
-        let mut walked = finished(ExitCode::RateLimited, Some(accounts(2)), None);
+        let mut walked = finished(Outcome::RateLimited, Some(accounts(2)), None);
         walked.said = " WARN snob_store::store::rate_budget: account in cooldown \
                        reason=\"rate_limit\" minutes=120\n \
                        WARN snob_ig::client: Instagram pushed back endpoint=\"/api/v1/x/\" \
@@ -1902,7 +1902,7 @@ mod tests {
         let said: Vec<String> = (0..10)
             .map(|n| format!("could not remove {n}\u{202e}: {}", "x".repeat(400)))
             .collect();
-        let err: anyhow::Error = ExitError::new(ExitCode::Error, "some of it").into();
+        let err: anyhow::Error = ExitError::new(Outcome::Error, "some of it").into();
         let told = with_warnings(from_error(&err, &[], None), &said);
         assert!(told.failed);
         let warnings = told.body["warnings"].as_array().unwrap();
@@ -1930,7 +1930,7 @@ mod tests {
         loop {
             let told = from_walk(
                 list_kind(offset, None),
-                finished(ExitCode::Ok, Some(accounts(450)), None),
+                finished(Outcome::Ok, Some(accounts(450)), None),
             );
             assert!(!told.failed);
             assert_eq!(told.body["count"], 450, "the whole list's");
@@ -1964,7 +1964,7 @@ mod tests {
     fn the_last_page_has_no_next_offset() {
         let told = from_walk(
             list_kind(400, None),
-            finished(ExitCode::Ok, Some(accounts(450)), None),
+            finished(Outcome::Ok, Some(accounts(450)), None),
         );
         assert_eq!(usernames(&told.body).len(), 50);
         assert!(told.body["next_offset"].is_null());
@@ -1974,7 +1974,7 @@ mod tests {
         // A list that fits on one page is the same shape, and held for nothing.
         let short = from_walk(
             list_kind(0, None),
-            finished(ExitCode::Ok, Some(accounts(3)), None),
+            finished(Outcome::Ok, Some(accounts(3)), None),
         );
         assert_eq!(short.body["count"], 3);
         assert!(short.body["next_offset"].is_null());
@@ -1987,7 +1987,7 @@ mod tests {
         // so the limit is never read as the list's size.
         let five = from_walk(
             list_kind(0, Some(5)),
-            finished(ExitCode::Ok, Some(accounts(450)), None),
+            finished(Outcome::Ok, Some(accounts(450)), None),
         );
         assert_eq!(five.body["total"], 450);
         assert_eq!(five.body["count"], 5);
@@ -2002,7 +2002,7 @@ mod tests {
         // Across pages: they stop at the limit, and each says both numbers.
         let first = from_walk(
             list_kind(0, Some(300)),
-            finished(ExitCode::Ok, Some(accounts(450)), None),
+            finished(Outcome::Ok, Some(accounts(450)), None),
         );
         assert_eq!(first.body["total"], 450);
         assert_eq!(first.body["count"], 300);
@@ -2023,7 +2023,7 @@ mod tests {
         // A limit past the list is no limit, and nothing more to say.
         let all = from_walk(
             list_kind(0, Some(10)),
-            finished(ExitCode::Ok, Some(accounts(3)), None),
+            finished(Outcome::Ok, Some(accounts(3)), None),
         );
         assert_eq!(
             (all.body["total"].clone(), all.body["count"].clone()),
@@ -2058,7 +2058,7 @@ mod tests {
         }]);
         let told = from_walk(
             list_kind(0, None),
-            finished(ExitCode::Ok, Some(printed.clone()), None),
+            finished(Outcome::Ok, Some(printed.clone()), None),
         );
         let item = &told.body["items"][0];
         assert!(item.get("pfp_url").is_none(), "{item}");
@@ -2067,7 +2067,7 @@ mod tests {
         // What a walk kept before it failed is handed back the same way.
         let failed = from_walk(
             list_kind(0, None),
-            finished(ExitCode::Error, Some(printed), None),
+            finished(Outcome::Error, Some(printed), None),
         );
         assert!(
             failed.body["error"]["partial"]["items"][0]
@@ -2081,7 +2081,7 @@ mod tests {
         for offset in [450, 451, usize::MAX] {
             let told = from_walk(
                 list_kind(offset, None),
-                finished(ExitCode::Ok, Some(accounts(450)), None),
+                finished(Outcome::Ok, Some(accounts(450)), None),
             );
             assert!(told.failed, "{offset}");
             assert_eq!(told.body["error"]["code"], "offset_past_end", "{offset}");
@@ -2092,7 +2092,7 @@ mod tests {
         // The first page of an empty list is a page, not a refusal.
         let empty = from_walk(
             list_kind(0, None),
-            finished(ExitCode::Ok, Some(accounts(0)), None),
+            finished(Outcome::Ok, Some(accounts(0)), None),
         );
         assert!(!empty.failed);
         assert_eq!(empty.body["items"], json!([]));
@@ -2103,7 +2103,7 @@ mod tests {
         // limit 5, offset 5: once a page of nothing beside count 5.
         let told = from_walk(
             list_kind(5, Some(5)),
-            finished(ExitCode::Ok, Some(accounts(25)), None),
+            finished(Outcome::Ok, Some(accounts(25)), None),
         );
         assert!(told.failed);
         assert_eq!(told.body["error"]["count"], 5);
@@ -2123,7 +2123,7 @@ mod tests {
         };
         let told = from_walk(
             list_kind(0, None),
-            finished(ExitCode::Ok, Some(long(300, 400)), None),
+            finished(Outcome::Ok, Some(long(300, 400)), None),
         );
         let shown = told.body["items"].as_array().unwrap().len();
         assert!(shown < PAGE, "{shown}");
@@ -2139,7 +2139,7 @@ mod tests {
         // One account past the size on its own is a page of one, not none.
         let huge = from_walk(
             list_kind(0, None),
-            finished(ExitCode::Ok, Some(long(2, PAGE_BYTES)), None),
+            finished(Outcome::Ok, Some(long(2, PAGE_BYTES)), None),
         );
         assert_eq!(huge.body["items"].as_array().unwrap().len(), 1);
         assert_eq!(huge.body["next_offset"], 1);
@@ -2150,7 +2150,7 @@ mod tests {
         let told = from_walk(
             list_kind(0, None),
             finished(
-                ExitCode::Interrupted,
+                Outcome::Interrupted,
                 Some(accounts(450)),
                 Some(json!({"error": {"code": "interrupted"}})),
             ),
@@ -2172,7 +2172,7 @@ mod tests {
                 limit: None,
                 paginate: false,
             },
-            finished(ExitCode::Ok, Some(accounts(450)), None),
+            finished(Outcome::Ok, Some(accounts(450)), None),
         );
         assert_eq!(told.body["count"], 450);
         assert_eq!(usernames(&told.body).len(), PAGE);
@@ -2218,7 +2218,7 @@ mod tests {
         assert_eq!(error["served"][0]["stopped"], "truncated", "{error}");
     }
 
-    fn finished(code: ExitCode, json: Option<Value>, error: Option<Value>) -> Finished {
+    fn finished(code: Outcome, json: Option<Value>, error: Option<Value>) -> Finished {
         Finished {
             code,
             json,
@@ -2246,7 +2246,7 @@ mod tests {
 
         let bare = from_walk(
             list_kind(0, None),
-            finished(ExitCode::RateLimited, None, None),
+            finished(Outcome::RateLimited, None, None),
         );
         assert!(bare.failed, "{}", bare.body);
         assert_eq!(bare.body["error"]["code"], "rate_limited");
@@ -2257,7 +2257,7 @@ mod tests {
     /// now says it was, and has no sentence.
     #[test]
     fn a_list_served_in_a_cooldown_says_it_is_stored_and_how_old() {
-        let mut stored = finished(ExitCode::Ok, Some(accounts(2)), None);
+        let mut stored = finished(Outcome::Ok, Some(accounts(2)), None);
         stored.served = vec![json!({
             "event": "served",
             "list": "followers",
@@ -2281,7 +2281,7 @@ mod tests {
             "{said}"
         );
 
-        let mut walked = finished(ExitCode::Ok, Some(accounts(2)), None);
+        let mut walked = finished(Outcome::Ok, Some(accounts(2)), None);
         walked.served = vec![json!({
             "list": "followers",
             "from": "walked",
@@ -2299,7 +2299,7 @@ mod tests {
     /// list, how much of it was read, and so does every later page.
     #[test]
     fn a_walk_cut_short_says_it_is_not_the_whole_list() {
-        let mut short = finished(ExitCode::Ok, Some(accounts(250)), None);
+        let mut short = finished(Outcome::Ok, Some(accounts(250)), None);
         short.served = vec![json!({
             "event": "served",
             "list": "followers",
@@ -2335,7 +2335,7 @@ mod tests {
         assert!(incomplete(&later.body).is_some());
 
         // A whole walk says nothing of the kind.
-        let mut whole_walk = finished(ExitCode::Ok, Some(accounts(2)), None);
+        let mut whole_walk = finished(Outcome::Ok, Some(accounts(2)), None);
         whole_walk.served = vec![json!({
             "list": "followers", "from": "walked", "taken_at": 1, "reason": "completed",
             "accounts": 2, "of": 2,
@@ -2351,7 +2351,7 @@ mod tests {
     /// code, with what was read beside it.
     #[test]
     fn a_list_instagram_shows_only_part_of_says_so_by_its_code() {
-        let mut capped = finished(ExitCode::Error, Some(accounts(49)), None);
+        let mut capped = finished(Outcome::Error, Some(accounts(49)), None);
         capped.served = vec![json!({
             "event": "served", "list": "followers", "from": "walked",
             "taken_at": 1_793_340_000, "cooldown_until": null, "reason": "truncated",
@@ -2382,7 +2382,7 @@ mod tests {
         assert!(!said.contains("reads the rest"), "{said}");
 
         // Cut short for another reason, it says so too, by the exit's code.
-        let mut short = finished(ExitCode::Error, Some(accounts(12)), None);
+        let mut short = finished(Outcome::Error, Some(accounts(12)), None);
         short.served = vec![json!({
             "list": "followers", "from": "walked", "taken_at": 1, "reason": "network",
             "accounts": 12, "of": 60,
@@ -2394,7 +2394,7 @@ mod tests {
 
         // A refusal that names it is given the same hint.
         let refused = finished(
-            ExitCode::Error,
+            Outcome::Error,
             None,
             Some(json!({"error": {"code": "error", "reason": "list_limited", "message": "x"}})),
         );
@@ -2408,7 +2408,7 @@ mod tests {
     /// the ones given are right, and its count is not what was read.
     #[test]
     fn a_crossing_cut_short_says_results_are_missing() {
-        let mut short = finished(ExitCode::Ok, Some(accounts(2)), None);
+        let mut short = finished(Outcome::Ok, Some(accounts(2)), None);
         short.served = vec![
             json!({
                 "list": "following", "from": "walked", "taken_at": 1_793_340_000,
@@ -2432,7 +2432,7 @@ mod tests {
     /// any other stored list is.
     #[test]
     fn a_list_read_from_storage_as_asked_is_dated() {
-        let mut stored = finished(ExitCode::Ok, Some(accounts(2)), None);
+        let mut stored = finished(Outcome::Ok, Some(accounts(2)), None);
         stored.served = vec![json!({
             "list": "fans", "from": "stored", "taken_at": 1_793_340_000,
             "cooldown_until": null, "reason": "completed",
@@ -2451,7 +2451,7 @@ mod tests {
     #[test]
     fn a_push_back_met_now_points_at_snob_status() {
         let met = finished(
-            ExitCode::RateLimited,
+            Outcome::RateLimited,
             None,
             Some(json!({"error": {
                 "code": "rate_limited",
@@ -2465,7 +2465,7 @@ mod tests {
         assert_eq!(told.body["error"]["hint"], PUSHED_BACK);
 
         let refused = finished(
-            ExitCode::RateLimited,
+            Outcome::RateLimited,
             None,
             Some(json!({"error": {
                 "code": "rate_limited",
@@ -2486,7 +2486,7 @@ mod tests {
                 limit: None,
                 paginate: false,
             },
-            finished(ExitCode::Ok, Some(json!([{"username": "a"}])), None),
+            finished(Outcome::Ok, Some(json!([{"username": "a"}])), None),
         );
         assert!(!told.failed);
         assert_eq!(told.body["count"], 1);
@@ -2497,7 +2497,7 @@ mod tests {
         let told = from_walk(
             list_kind(0, None),
             finished(
-                ExitCode::RateLimited,
+                Outcome::RateLimited,
                 None,
                 Some(json!({"viewer": null, "error": {"code": "rate_limited", "hint": "wait"}})),
             ),
@@ -2512,7 +2512,7 @@ mod tests {
         let told = from_walk(
             list_kind(0, None),
             finished(
-                ExitCode::Error,
+                Outcome::Error,
                 None,
                 Some(json!({"error": {"code": "error", "reason": "busy", "message": "held"}})),
             ),
@@ -2524,7 +2524,7 @@ mod tests {
         let plain = from_walk(
             list_kind(0, None),
             finished(
-                ExitCode::Error,
+                Outcome::Error,
                 None,
                 Some(json!({"error": {"code": "error", "reason": null}})),
             ),
@@ -2534,14 +2534,14 @@ mod tests {
 
     #[test]
     fn a_failure_with_no_error_object_says_its_last_lines() {
-        let told = from_walk(list_kind(0, None), finished(ExitCode::Error, None, None));
+        let told = from_walk(list_kind(0, None), finished(Outcome::Error, None, None));
         // Through `printable`, which turns the line break into a space.
         assert_eq!(told.body["error"]["message"], "first second");
     }
 
     #[test]
     fn a_code_the_plan_counts_as_an_answer_is_not_a_failure() {
-        let told = status_result(json!({"cooldown": {}}), ExitCode::RateLimited);
+        let told = status_result(json!({"cooldown": {}}), Outcome::RateLimited);
         assert!(!told.failed);
         assert_eq!(told.body["exit"], "rate_limited");
     }
@@ -2552,7 +2552,7 @@ mod tests {
             let told = from_walk(
                 list_kind(0, None),
                 finished(
-                    ExitCode::Error,
+                    Outcome::Error,
                     Some(json!([{"username": "a"}])),
                     Some(json!({ "error": error.clone() })),
                 ),
@@ -2563,7 +2563,7 @@ mod tests {
         }
         let told = from_walk(
             list_kind(0, None),
-            finished(ExitCode::Error, None, Some(json!({"error": "x"}))),
+            finished(Outcome::Error, None, Some(json!({"error": "x"}))),
         );
         assert_eq!(told.body["error"]["message"], "x");
     }
@@ -2573,13 +2573,13 @@ mod tests {
         for document in [json!("a string"), json!(3), json!(true), json!(null)] {
             let told = from_walk(
                 list_kind(0, None),
-                finished(ExitCode::Ok, Some(document.clone()), None),
+                finished(Outcome::Ok, Some(document.clone()), None),
             );
             assert!(!told.failed, "{document}");
             assert_eq!(told.body["value"], cleaned(document.clone()));
             let told = from_walk(
                 list_kind(0, None),
-                finished(ExitCode::RateLimited, Some(document.clone()), None),
+                finished(Outcome::RateLimited, Some(document.clone()), None),
             );
             assert!(told.failed, "{document}");
             assert_eq!(told.body["error"]["partial"], cleaned(document.clone()));
@@ -2595,7 +2595,7 @@ mod tests {
                 "error": {"code": "no_session", "message": "no session is stored"},
                 "viewer": null,
             }),
-            ExitCode::NoSession,
+            Outcome::NoSession,
         );
         assert!(!status.failed);
         assert_eq!(status.body["exit"], "no_session");
@@ -2603,7 +2603,7 @@ mod tests {
         assert_eq!(status.body["error"]["message"], "no session is stored");
 
         // A document with no error object is given the hint beside it.
-        let bare = status_result(json!({"error": "x"}), ExitCode::NoSession);
+        let bare = status_result(json!({"error": "x"}), Outcome::NoSession);
         assert_eq!(bare.body["hint"], SIGN_IN);
         assert_eq!(bare.body["error"], "x");
 
@@ -2612,7 +2612,7 @@ mod tests {
         let list = from_walk(
             list_kind(0, None),
             finished(
-                ExitCode::NoSession,
+                Outcome::NoSession,
                 None,
                 Some(json!({"error": {"code": "no_session", "hint": "run \"snob login\""}})),
             ),
@@ -2621,7 +2621,7 @@ mod tests {
         assert_eq!(list.body["error"]["hint"], SIGN_IN);
 
         // And nothing else is given it.
-        let throttled = status_result(json!({"cooldown": {}}), ExitCode::RateLimited);
+        let throttled = status_result(json!({"cooldown": {}}), Outcome::RateLimited);
         assert!(throttled.body.get("hint").is_none());
     }
 
@@ -2778,10 +2778,7 @@ mod tests {
                 })
                 .collect(),
         );
-        let told = from_walk(
-            list_kind(0, None),
-            finished(ExitCode::Ok, Some(items), None),
-        );
+        let told = from_walk(list_kind(0, None), finished(Outcome::Ok, Some(items), None));
         assert!(!told.failed);
         let shown = told.body["items"].as_array().unwrap();
         let bytes: usize = shown.iter().map(|item| item.to_string().len()).sum();
@@ -2819,7 +2816,7 @@ mod tests {
                 })
                 .collect(),
         );
-        let mut doc = finished(ExitCode::Ok, Some(items), None);
+        let mut doc = finished(Outcome::Ok, Some(items), None);
         doc.served = vec![json!({
             "event": "served",
             "list": "followers",

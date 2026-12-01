@@ -8,7 +8,8 @@ use std::sync::Arc;
 use super::{
     Ahead, AskAt, Before, By, Call, Cx, Document, Engine, Failure, Question, UseCase, Viewer, Yes,
 };
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
+use snob_core::outcome::Outcome;
 
 impl Engine {
     /// Who the call acts as and what the use case decides ahead, from files
@@ -125,7 +126,7 @@ async fn given(
 
 fn not_for_this_call() -> Failure {
     ExitError::new(
-        ExitCode::Error,
+        Outcome::Error,
         "the yes was given for another account or another call; nothing was sent",
     )
     .with_reason("not_for_this_call")
@@ -143,7 +144,7 @@ fn consent_required(name: &str) -> Failure {
 
 fn declined(name: &str) -> Failure {
     ExitError::new(
-        ExitCode::Interrupted,
+        Outcome::Interrupted,
         format!("nothing was done: {name} was not confirmed"),
     )
     .with_reason("declined")
@@ -160,11 +161,11 @@ mod tests {
 
     use super::super::*;
     use crate::engine::{EngineConfig, Transport};
-    use crate::foundations::exit::ExitCode;
     use crate::session::app::OpenConfig;
     use crate::store::paths::{AccountPaths, AppPaths};
     use crate::store::registry::Registry;
     use crate::store::secrets::SecretStore;
+    use snob_core::outcome::Outcome;
 
     const ME: Pk = Pk::new(42);
 
@@ -435,7 +436,7 @@ mod tests {
                 )
                 .await
                 .expect_err("a cooldown refuses");
-            assert_eq!(refused.kind(), ExitCode::RateLimited);
+            assert_eq!(refused.kind(), Outcome::RateLimited);
             assert!(refused.doc.cooldown_until.is_some());
             assert_eq!(log.lines(), ["ahead", "run, given false"]);
         }
@@ -452,7 +453,7 @@ mod tests {
                 .run::<Reads>(agent(None), request)
                 .await
                 .expect_err("nobody gave a yes");
-            assert_eq!(refused.kind(), ExitCode::Interrupted);
+            assert_eq!(refused.kind(), Outcome::Interrupted);
             assert_eq!(reason(&refused), Some(Reason::ConsentRequired));
             assert_eq!(log.lines(), ["ahead"], "the use case never ran");
             assert_eq!(acts(&sandbox.me), 0);
@@ -542,7 +543,7 @@ mod tests {
             .run::<Reads>(person_asked(&log, false), request)
             .await
             .expect_err("a no");
-        assert_eq!(declined.kind(), ExitCode::Interrupted);
+        assert_eq!(declined.kind(), Outcome::Interrupted);
         assert_eq!(reason(&declined), Some(Reason::Declined));
     }
 

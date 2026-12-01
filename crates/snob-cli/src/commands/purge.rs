@@ -4,9 +4,10 @@
 
 use anyhow::Result;
 use snob_core::doc::purge::Purged;
+use snob_core::outcome::Outcome;
 use snob_engine::Engine;
 use snob_engine::api::{self, Call, Failure, Who, Yes};
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::sentences;
 use snob_engine::platform::system;
 
@@ -15,7 +16,7 @@ use crate::ui;
 
 /// Purges `only`, the account `--account` names (never `SNOB_ACCOUNT`: a
 /// purge is narrowed by a flag somebody typed), or everything.
-pub async fn run(args: PurgeArgs, only: Option<&str>) -> Result<ExitCode> {
+pub async fn run(args: PurgeArgs, only: Option<&str>) -> Result<Outcome> {
     run_on(crate::front::engine(), args, only, ui::can_be_asked()).await
 }
 
@@ -28,7 +29,7 @@ pub async fn run_on(
     args: PurgeArgs,
     only: Option<&str>,
     someone_is_there: bool,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     // With no account named it acts as none: a list of accounts that is
     // gone or damaged must not keep it from removing everything.
     let who = only.map_or(Who::Nobody, |name| Who::Named(name.to_string()));
@@ -74,11 +75,11 @@ fn whose(purged: &Purged) -> String {
 
 /// Shows what goes and asks: `Some` with the exit code when nothing is to
 /// be removed (nothing there, a dry run, or a no), `None` to go on.
-fn ask(args: &PurgeArgs, surveyed: &Purged, someone_is_there: bool) -> Result<Option<ExitCode>> {
+fn ask(args: &PurgeArgs, surveyed: &Purged, someone_is_there: bool) -> Result<Option<Outcome>> {
     if surveyed.text == Purged::NOTHING_STORED {
         crate::ui::say!("{}", Purged::NOTHING_STORED);
         report_the_binary();
-        return Ok(Some(ExitCode::Ok));
+        return Ok(Some(Outcome::Ok));
     }
 
     crate::ui::say!("This will delete, from this computer:");
@@ -88,7 +89,7 @@ fn ask(args: &PurgeArgs, surveyed: &Purged, someone_is_there: bool) -> Result<Op
 
     if args.dry_run {
         crate::ui::say!("\n{}", Purged::DRY_RUN);
-        return Ok(Some(ExitCode::Ok));
+        return Ok(Some(Outcome::Ok));
     }
 
     // With no terminal, `confirm` keeps its default without asking anything — and
@@ -113,7 +114,7 @@ fn ask(args: &PurgeArgs, surveyed: &Purged, someone_is_there: bool) -> Result<Op
     // not had its purge, and 0 said it had.
     if !args.consent.yes && !ui::confirm("\nDelete all of it?", false)? {
         crate::ui::say!("Nothing was deleted.");
-        return Ok(Some(ExitCode::Interrupted));
+        return Ok(Some(Outcome::Interrupted));
     }
 
     Ok(None)
@@ -121,7 +122,7 @@ fn ask(args: &PurgeArgs, surveyed: &Purged, someone_is_there: bool) -> Result<Op
 
 /// Prints how the purge went, what refused having been warned of as it
 /// went, and exits non-zero if anything failed to go.
-fn finish(purged: &Purged) -> Result<ExitCode> {
+fn finish(purged: &Purged) -> Result<Outcome> {
     if purged.jobs_stopped > 0 {
         crate::ui::say!(
             "Stopped {} {} first.",
@@ -167,11 +168,11 @@ fn finish(purged: &Purged) -> Result<ExitCode> {
     }
 
     if purged.not_removed == 0 {
-        Ok(ExitCode::Ok)
+        Ok(Outcome::Ok)
     } else {
         // A non-zero exit matters more than the wording here: whoever scripted
         // an uninstall needs to find out that part of it did not happen.
-        Err(ExitError::new(ExitCode::Error, "some of it could not be removed").into())
+        Err(ExitError::new(Outcome::Error, "some of it could not be removed").into())
     }
 }
 

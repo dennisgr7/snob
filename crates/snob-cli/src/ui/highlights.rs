@@ -10,9 +10,9 @@ use ratatui::layout::Constraint;
 use ratatui::text::Line;
 use ratatui::widgets::{Cell, Row, TableState};
 use snob_core::model::printable;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::highlights::{self, Highlight, Tray};
 use snob_engine::actions::media::{Saved, Story, Videos, save_story};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -95,7 +95,7 @@ pub async fn browse(
     }
 
     // Every way out passes the receipts: see `tui::print_receipts`.
-    let outcome: Result<ExitCode> = async {
+    let outcome: Result<Outcome> = async {
         loop {
             let total = match level {
                 Level::Tray => tray.entries.len(),
@@ -320,8 +320,8 @@ pub async fn browse(
                     }
                 }
                 Action::Redraw => tui.terminal.clear()?,
-                Action::Quit => break Ok(ExitCode::Ok),
-                Action::Interrupt => break Ok(ExitCode::Interrupted),
+                Action::Quit => break Ok(Outcome::Ok),
+                Action::Interrupt => break Ok(Outcome::Interrupted),
                 Action::Accounts => {
                     let picked =
                         accounts::pick(&mut tui, secrets, paths, viewer, |frame| match level {
@@ -354,7 +354,7 @@ pub async fn browse(
                         Picked::Stay => {}
                         Picked::Switch(to) => {
                             switch_to = Some(to);
-                            break Ok(ExitCode::Ok);
+                            break Ok(Outcome::Ok);
                         }
                         Picked::Leave(code) => break Ok(code),
                     }

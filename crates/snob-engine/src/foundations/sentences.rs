@@ -5,8 +5,9 @@ use jiff::tz::TimeZone;
 use snob_core::model::{ListKind, printable};
 use snob_core::{Epoch, EpochMs, Pk};
 
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
 use crate::foundations::facts::{ConsentInAdvance, Held, Provenance};
+use snob_core::outcome::Outcome;
 
 /// What a session stored here that this computer no longer sends as is
 /// (`owner::signed_out`): its account was signed out of here, by a `logout`
@@ -71,7 +72,7 @@ pub fn held_until(held: &Held) -> String {
 /// what was not done ("nothing can be sent").
 pub fn refuse_held(held: &Held, doing: &str) -> anyhow::Error {
     ExitError::new(
-        ExitCode::RateLimited,
+        Outcome::RateLimited,
         format!("{}, so {doing}", held_until(held)),
     )
     .with_cooldown_until(held.until_ms)
@@ -135,19 +136,19 @@ pub fn refuse_different_moments(
     // from its job is told this refusal apart from any other failure.
     let (code, hint, reason) = if either(Provenance::Cooldown) {
         (
-            ExitCode::RateLimited,
+            Outcome::RateLimited,
             "Run it again once the cooldown lifts.",
             DIFFERENT_MOMENTS,
         )
     } else if either(Provenance::CacheFlag) {
         (
-            ExitCode::Error,
+            Outcome::Error,
             "Run it again without --offline, so both lists are checked against the account.",
             STORED_MOMENTS,
         )
     } else {
         (
-            ExitCode::Error,
+            Outcome::Error,
             "Instagram could not be reached to check either list. Run it again in a while.",
             DIFFERENT_MOMENTS,
         )
@@ -202,7 +203,7 @@ pub fn refuse_in_cooldown(held: &Held, blocked: Blocked<'_>) -> anyhow::Error {
              is nothing to serve"
         ),
     };
-    ExitError::new(ExitCode::RateLimited, detail)
+    ExitError::new(Outcome::RateLimited, detail)
         .with_cooldown_until(lifts)
         .into()
 }
@@ -210,7 +211,7 @@ pub fn refuse_in_cooldown(held: &Held, blocked: Blocked<'_>) -> anyhow::Error {
 /// A cooldown, or the brake, that landed between the check and the walk.
 pub fn refuse_cooldown_mid_walk(held: &Held) -> anyhow::Error {
     ExitError::new(
-        ExitCode::RateLimited,
+        Outcome::RateLimited,
         format!("{}; nothing can be walked until it lifts", held_until(held)),
     )
     .with_cooldown_until(held.until_ms)
@@ -222,7 +223,7 @@ pub fn walked_elsewhere(target: Option<&str>, kind: ListKind) -> anyhow::Error {
     let who = target_label(target);
     let minutes = crate::store::db::snapshots::CLAIM_TTL_SECS / 60;
     ExitError::new(
-        ExitCode::Error,
+        Outcome::Error,
         format!(
             "another snob is walking {who}'s {kind} list right now; run this again \
              once it has finished, and it will use what that walk stored.\n\
@@ -326,7 +327,7 @@ pub fn refuse_unattended(refused: String, in_advance: String) -> anyhow::Error {
     // A reason of its own, so a script can tell "nobody could be asked" from
     // a Ctrl+C, which shares the exit code.
     ExitError::new(
-        ExitCode::Interrupted,
+        Outcome::Interrupted,
         format!("{refused}, and there is no terminal to ask at. {in_advance}"),
     )
     .with_reason("consent_required")
@@ -356,7 +357,7 @@ pub fn refuse_unconsented(shown: &str, in_advance: ConsentInAdvance) -> anyhow::
 /// They were asked, and they said no.
 pub fn refuse_declined(shown: &str) -> anyhow::Error {
     ExitError::new(
-        ExitCode::Interrupted,
+        Outcome::Interrupted,
         format!("nothing was done: {shown} was not confirmed"),
     )
     .with_reason("declined")
@@ -467,7 +468,7 @@ pub fn counters_unknowable(username: &str) -> String {
 }
 
 /// A run that concluded nothing about an account nothing is stored for.
-pub fn refuse_nothing_looked_at(name: &str, code: ExitCode) -> anyhow::Error {
+pub fn refuse_nothing_looked_at(name: &str, code: Outcome) -> anyhow::Error {
     ExitError::new(
         code,
         format!(
@@ -528,7 +529,7 @@ pub fn refuse_nothing_stored(kind: ListKind, target: Option<&str>) -> anyhow::Er
         Some(name) => (format!(" of @{name}"), format!("snob {kind} {name}")),
         None => (String::new(), format!("snob {kind}")),
     };
-    ExitError::new(ExitCode::Error, format!("no {kind} list{of} is stored"))
+    ExitError::new(Outcome::Error, format!("no {kind} list{of} is stored"))
         .with_reason("nothing_stored")
         .with_hint(format!(
             "run \"{command}\" once, or drop --offline, which says not to look for one"
@@ -547,7 +548,7 @@ pub fn and_list(names: &[String]) -> Option<String> {
 
 /// The refusal every command gives when there is no session.
 pub fn no_session() -> anyhow::Error {
-    ExitError::new(ExitCode::NoSession, "no session is stored")
+    ExitError::new(Outcome::NoSession, "no session is stored")
         .with_hint("run \"snob login\"")
         .into()
 }
@@ -556,7 +557,7 @@ pub fn no_session() -> anyhow::Error {
 /// (`owner::signed_out`), with the code and hint of having none, and the
 /// sentence that says why ([`SIGNED_OUT_HERE`]).
 pub fn signed_out_here() -> anyhow::Error {
-    ExitError::new(ExitCode::NoSession, SIGNED_OUT_HERE)
+    ExitError::new(Outcome::NoSession, SIGNED_OUT_HERE)
         .with_hint(SIGN_IN_AGAIN)
         .into()
 }
@@ -694,7 +695,7 @@ mod tests {
         );
         assert_eq!(
             crate::foundations::exit::from_chain(&error),
-            Some(ExitCode::RateLimited)
+            Some(Outcome::RateLimited)
         );
 
         let three = ["@a", "@b", "@c"].map(String::from);

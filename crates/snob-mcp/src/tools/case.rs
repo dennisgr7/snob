@@ -17,7 +17,7 @@ use super::cases::Found;
 use super::{Page, Plan, Spends, ToolAction};
 use crate::answer::Answer;
 use crate::answer::document::{self, Addresses, Shape};
-use crate::exit::ExitCode;
+use snob_core::outcome::Outcome;
 
 /// One call of one use case, its request typed and its answer laid out in
 /// its tool's [`Shape`].
@@ -165,7 +165,7 @@ fn plan_of(spec: &Spec, shape: &Shape) -> Plan {
     Plan {
         args: Vec::new(),
         ask: None,
-        answers: &[ExitCode::Ok],
+        answers: &[Outcome::Ok],
         spends: match spec.sends {
             Sends::Nothing => Spends::Nothing,
             Sends::Reads => Spends::Reads,

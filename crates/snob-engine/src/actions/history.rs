@@ -23,7 +23,8 @@ use snob_core::watch::{ListDiff, Rename};
 use snob_core::{Epoch, Pk};
 
 use crate::actions::lists::cross::{self, Counts, Kept};
-use crate::foundations::exit::{ExitCode, ExitError};
+use crate::foundations::exit::ExitError;
+use snob_core::outcome::Outcome;
 
 use crate::store::db::snapshots::Pair;
 pub use crate::store::db::snapshots::{Listed, Snapshot};
@@ -79,7 +80,7 @@ pub fn nothing_stored(target: Option<&str>) -> anyhow::Error {
         None => ("your account".to_string(), "snob scan".to_string()),
     };
     ExitError::new(
-        ExitCode::Error,
+        Outcome::Error,
         format!("nothing of {whose} is stored on this computer"),
     )
     .with_reason("nothing_stored")
@@ -105,7 +106,7 @@ impl Stored {
         match snapshots::find_usable(self.store.conn(), id)? {
             Some(snapshot) if snapshot.account_pk == self.pk => Ok(snapshot),
             _ => Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!(
                     "capture {id} is not a whole capture of this account's lists, so it cannot \
                      be compared"

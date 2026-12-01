@@ -9,9 +9,10 @@
 
 use anyhow::Result;
 use snob_core::model::post::Likers;
+use snob_core::outcome::Outcome;
 use snob_engine::actions::posts;
 use snob_engine::api::{AgentYes, Call, Failure, Yes};
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 
@@ -20,7 +21,7 @@ use crate::commands::common;
 use crate::output::Rendered;
 use crate::ui;
 
-pub async fn run(args: LikersArgs, paths: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: LikersArgs, paths: &AccountPaths) -> Result<Outcome> {
     // A destination that cannot hold the format must not cost a request.
     let destination = common::destination(&args.output)?;
     let request = snob_engine::api::content::likers::Request {
@@ -62,7 +63,7 @@ pub async fn run(args: LikersArgs, paths: &AccountPaths) -> Result<ExitCode> {
         }
         _ => destination.write(&accounts)?,
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The yes the run carries: `-y`'s, or, where `snob mcp` started this run
@@ -98,7 +99,7 @@ fn in_our_words(failure: Failure, typed: &str) -> anyhow::Error {
             "Pass -y to confirm in advance.".to_string(),
         ),
         Some(Reason::Declined) => ExitError::new(
-            ExitCode::Interrupted,
+            Outcome::Interrupted,
             format!(
                 "nothing was read: the likers of {} were not confirmed",
                 code()
@@ -185,7 +186,7 @@ mod tests {
             )),
             link,
         );
-        assert_eq!(exit::from_chain(&unattended), Some(ExitCode::Interrupted));
+        assert_eq!(exit::from_chain(&unattended), Some(Outcome::Interrupted));
         assert_eq!(
             unattended.to_string(),
             "reading the likers of DYflVZABgAL needs confirmation, and there is no terminal to \
@@ -193,13 +194,13 @@ mod tests {
         );
         let declined = in_our_words(
             Failure::of(
-                ExitError::new(ExitCode::Interrupted, "nothing was done")
+                ExitError::new(Outcome::Interrupted, "nothing was done")
                     .with_reason("declined")
                     .into(),
             ),
             link,
         );
-        assert_eq!(exit::from_chain(&declined), Some(ExitCode::Interrupted));
+        assert_eq!(exit::from_chain(&declined), Some(Outcome::Interrupted));
         assert_eq!(
             declined
                 .downcast_ref::<ExitError>()

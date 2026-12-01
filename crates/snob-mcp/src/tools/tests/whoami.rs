@@ -87,9 +87,9 @@ fn an_agent_is_handed_the_document_less_its_path_with_the_exit_beside_it() {
 #[test]
 fn a_refused_session_is_an_answer_with_its_exit_and_never_its_path() {
     use snob_core::doc::whoami::{SessionError, Whoami};
-    use snob_core::watch::RunOutcome;
+    use snob_core::outcome::Outcome;
 
-    let refused = |code: RunOutcome, url: Option<&str>| {
+    let refused = |code: Outcome, url: Option<&str>| {
         let doc = Whoami {
             alive: Some(false),
             error: Some(SessionError {
@@ -107,7 +107,7 @@ fn a_refused_session_is_an_answer_with_its_exit_and_never_its_path() {
         document(&checked, &Shape::Whole, Addresses::OwnLinkOnly)
     };
 
-    let expired = refused(RunOutcome::NoSession, None);
+    let expired = refused(Outcome::NoSession, None);
     assert!(!expired.failed, "{}", expired.body);
     assert!(
         expired.body.get("storage_path").is_none(),
@@ -121,7 +121,7 @@ fn a_refused_session_is_an_answer_with_its_exit_and_never_its_path() {
     assert_eq!(expired.body["error"]["hint"], crate::answer::SIGN_IN);
 
     let verify = "https://www.instagram.com/challenge/action/";
-    let challenged = refused(RunOutcome::Challenge, Some(verify));
+    let challenged = refused(Outcome::Challenge, Some(verify));
     assert!(!challenged.failed, "{}", challenged.body);
     assert!(
         challenged.body.get("storage_path").is_none(),

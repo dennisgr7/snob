@@ -19,8 +19,8 @@ use super::posts::{PostsReport, SavedPost};
 use super::status::{Health, MarkOf, NextRun, PostsOf, RunOf, timing_of};
 use super::{ListReport, RunTiming, Skipped, TickReport, WatchReport, Watched};
 use crate::actions::posts::{Post, PostKind};
-use crate::foundations::exit::ExitCode;
 use crate::session::app::Viewer;
+use snob_core::outcome::Outcome;
 
 /// The version of the shape a receiver is sent: the webhook body and the
 /// preflight `snob watch check` posts.
@@ -338,7 +338,7 @@ pub fn failed_tick_json(
         },
         "run": run_json(at, false, requests, serde_json::json!([]), serde_json::Value::Null, None),
         "error": {
-            "code": crate::foundations::exit::from_chain(error).unwrap_or(ExitCode::Error).as_str(),
+            "code": crate::foundations::exit::from_chain(error).unwrap_or(Outcome::Error).as_str(),
             "message": printable(&format!("{error:#}")),
         },
     })

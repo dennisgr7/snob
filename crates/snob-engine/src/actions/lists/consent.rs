@@ -141,10 +141,11 @@ pub(super) fn asked(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundations::exit::{self, ExitCode};
+    use crate::foundations::exit;
     use crate::session::app::Acting;
     use snob_core::Pk;
     use snob_core::model::ListKind;
+    use snob_core::outcome::Outcome;
 
     fn viewer() -> Viewer {
         Viewer {
@@ -257,7 +258,7 @@ mod tests {
                 (Some(shown), Err(refused)) => {
                     assert_eq!(
                         exit::from_chain(&refused),
-                        Some(ExitCode::Interrupted),
+                        Some(Outcome::Interrupted),
                         "{row}"
                     );
                     assert!(
@@ -408,7 +409,7 @@ mod tests {
             let refused = decided(query, true).expect_err("nothing is stored to serve");
             assert_eq!(
                 crate::foundations::exit::exit_code_for(&refused),
-                crate::foundations::exit::ExitCode::RateLimited
+                snob_core::outcome::Outcome::RateLimited
             );
         }
     }

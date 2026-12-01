@@ -14,8 +14,8 @@ use super::schema::{
 };
 use super::{Document, ViewerRef, json};
 use crate::budget::Via;
+use crate::outcome::Outcome;
 use crate::session::SessionOrigin;
-use crate::watch::RunOutcome;
 use crate::{Epoch, EpochMs, Pk};
 
 /// What is kept of the account, section by section, the account this run
@@ -73,7 +73,7 @@ pub struct Found {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NoSession {
     #[serde(serialize_with = "super::outcome_token")]
-    pub code: RunOutcome,
+    pub code: Outcome,
     /// A sentence for a person, which nothing may branch on.
     pub message: String,
 }
@@ -295,7 +295,7 @@ impl Status {
                 jobs: asked.jobs.as_ref().map(|_| None),
             },
             error: Some(NoSession {
-                code: RunOutcome::NoSession,
+                code: Outcome::NoSession,
                 message,
             }),
             viewer,
@@ -308,13 +308,13 @@ impl Document for Status {
     const NAME: &'static str = "status";
 
     /// No session, else a cooldown when its section says one stands.
-    fn outcome(&self) -> RunOutcome {
+    fn outcome(&self) -> Outcome {
         if self.error.is_some() {
-            return RunOutcome::NoSession;
+            return Outcome::NoSession;
         }
         match &self.found.cooldown {
-            Some(Some(cooldown)) if cooldown.active => RunOutcome::RateLimited,
-            _ => RunOutcome::Ok,
+            Some(Some(cooldown)) if cooldown.active => Outcome::RateLimited,
+            _ => Outcome::Ok,
         }
     }
 
@@ -342,13 +342,13 @@ pub struct Report {
 impl Document for Report {
     const NAME: &'static str = "status";
 
-    fn outcome(&self) -> RunOutcome {
+    fn outcome(&self) -> Outcome {
         if self.doc.error.is_some() {
-            RunOutcome::NoSession
+            Outcome::NoSession
         } else if self.held.is_some() {
-            RunOutcome::RateLimited
+            Outcome::RateLimited
         } else {
-            RunOutcome::Ok
+            Outcome::Ok
         }
     }
 
@@ -656,7 +656,7 @@ impl Described for Status {
                 (
                     "error",
                     object(&[
-                        ("code", tokens(&[RunOutcome::NoSession.as_str()])),
+                        ("code", tokens(&[Outcome::NoSession.as_str()])),
                         ("message", string()),
                     ]),
                 ),
@@ -928,14 +928,14 @@ mod tests {
     /// A cooldown is the outcome whatever was asked, as the report knows it.
     #[test]
     fn a_cooldown_is_the_outcome_whatever_was_asked() {
-        assert_eq!(populated().outcome(), RunOutcome::RateLimited);
-        assert_eq!(nobody().outcome(), RunOutcome::NoSession);
+        assert_eq!(populated().outcome(), Outcome::RateLimited);
+        assert_eq!(nobody().outcome(), Outcome::NoSession);
         let mut budget_only = reported();
         budget_only.doc.found.cooldown = None;
-        assert_eq!(budget_only.doc.outcome(), RunOutcome::Ok);
-        assert_eq!(budget_only.outcome(), RunOutcome::RateLimited);
+        assert_eq!(budget_only.doc.outcome(), Outcome::Ok);
+        assert_eq!(budget_only.outcome(), Outcome::RateLimited);
         budget_only.held = None;
-        assert_eq!(budget_only.outcome(), RunOutcome::Ok);
+        assert_eq!(budget_only.outcome(), Outcome::Ok);
         assert_eq!(reported().to_json(), populated().to_json());
     }
 }

@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{Value, json};
-use snob_engine::foundations::exit::{ExitCode, ExitError};
+use snob_core::outcome::Outcome;
+use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::sentences;
 use snob_engine::jobs::{self, Detached, Found, Job, SCHEMA, SUPERVISOR_WITHIN, Status, show};
 use snob_engine::local::paths::{AccountPaths, JobId};
@@ -47,7 +48,7 @@ enum Made {
 }
 
 fn refused(why: String) -> anyhow::Error {
-    ExitError::new(ExitCode::Error, format!("{why}; nothing was started"))
+    ExitError::new(Outcome::Error, format!("{why}; nothing was started"))
         .with_reason("refused_argv")
         .into()
 }
@@ -57,13 +58,13 @@ pub async fn run(
     args: &JobStartArgs,
     store: &SecretStore,
     account: &AccountPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     match start(cli, args, store, account).await? {
         Some(out) => {
             crate::ui::say!("{}", serde_json::to_string(&out)?);
-            Ok(ExitCode::Ok)
+            Ok(Outcome::Ok)
         }
-        None => Ok(ExitCode::Interrupted),
+        None => Ok(Outcome::Interrupted),
     }
 }
 

@@ -10,7 +10,7 @@ use super::schema::{
     self, Described, boolean, integer, nullable, object, object_with, string, tokens,
 };
 use super::{Document, json};
-use crate::watch::RunOutcome;
+use crate::outcome::Outcome;
 use crate::{Epoch, Pk};
 
 /// Which of the two follow writes.
@@ -133,10 +133,10 @@ pub struct Followed {
 impl Document for Followed {
     const NAME: &'static str = "follow";
     /// A follow declined at its question did nothing, as a Ctrl+C does not.
-    fn outcome(&self) -> RunOutcome {
+    fn outcome(&self) -> Outcome {
         match self.outcome {
-            FollowOutcome::Declined => RunOutcome::Interrupted,
-            _ => RunOutcome::Ok,
+            FollowOutcome::Declined => Outcome::Interrupted,
+            _ => Outcome::Ok,
         }
     }
     fn to_json(&self) -> serde_json::Value {
@@ -239,10 +239,10 @@ pub struct Liked {
 impl Document for Liked {
     const NAME: &'static str = "like";
     /// A like declined at its question did nothing, as a Ctrl+C does not.
-    fn outcome(&self) -> RunOutcome {
+    fn outcome(&self) -> Outcome {
         match self.outcome {
-            LikeOutcome::Declined => RunOutcome::Interrupted,
-            _ => RunOutcome::Ok,
+            LikeOutcome::Declined => Outcome::Interrupted,
+            _ => Outcome::Ok,
         }
     }
     fn to_json(&self) -> serde_json::Value {
@@ -520,13 +520,13 @@ mod tests {
             changed: false,
             ..already()
         };
-        assert_eq!(declined.outcome(), RunOutcome::Interrupted);
-        assert_eq!(ran().outcome(), RunOutcome::Ok);
+        assert_eq!(declined.outcome(), Outcome::Interrupted);
+        assert_eq!(ran().outcome(), Outcome::Ok);
         let declined = Liked {
             outcome: LikeOutcome::Declined,
             ..liked()
         };
-        assert_eq!(declined.outcome(), RunOutcome::Interrupted);
+        assert_eq!(declined.outcome(), Outcome::Interrupted);
     }
 
     #[test]

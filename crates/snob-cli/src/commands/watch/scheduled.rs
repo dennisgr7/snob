@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use snob_core::Pk;
+use snob_core::outcome::Outcome;
 use snob_engine::automation::automations::run::{Recorded, any_on_a_schedule};
 use snob_engine::automation::watch::RunTiming;
 use snob_engine::automation::watch::delivery::delivery_from;
@@ -9,7 +10,6 @@ use snob_engine::automation::watch::posts::refuse_what_cannot_be_saved;
 use snob_engine::automation::watch::run::settle_all;
 use snob_engine::automation::watch::scheduled::{refuse_unattended, run_idle_loop, run_loop};
 use snob_engine::automation::watch::watched::{watched_from, watching_label};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::local::watch_config;
@@ -31,7 +31,7 @@ pub(super) async fn scheduled(
     secrets: SecretStore,
     paths: &AppPaths,
     in_use: Pk,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     settle_all(paths);
 
     let configured = watch_config::load(paths)?;

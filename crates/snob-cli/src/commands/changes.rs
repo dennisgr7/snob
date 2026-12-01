@@ -7,16 +7,16 @@
 
 use anyhow::Result;
 use snob_core::model::{ListKind, User};
+use snob_core::outcome::Outcome;
 use snob_engine::actions::history::{Compared, Missing, Pick};
 use snob_engine::api::{self, Document as _};
-use snob_engine::foundations::exit::ExitCode;
 use snob_engine::foundations::sentences;
 
 use crate::cli::{ChangesArgs, Format};
 use crate::output::grid::{Grid, Value};
 use crate::output::{self, Presentation, Rendered};
 
-pub async fn run(args: ChangesArgs) -> Result<ExitCode> {
+pub async fn run(args: ChangesArgs) -> Result<Outcome> {
     let destination = args.output.path.as_deref();
     let format = output::effective_format(args.output.format, destination);
     output::check_destination(format, destination)?;
@@ -51,7 +51,7 @@ pub async fn run(args: ChangesArgs) -> Result<ExitCode> {
             ));
         }
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// The two captures `--from`, `--to` and `--since` ask for.
