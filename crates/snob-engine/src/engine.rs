@@ -286,8 +286,8 @@ fn set_the_process(
     crate::browser::owner::decided();
     match (transport, helper) {
         (Transport::Owner, Some(helper)) => {
-            let mut start = helper.owner_globals.clone();
-            start.push(crate::browser::owner::COMMAND.into());
+            let start = crate::platform::system::exe::Work::BrowserOwner
+                .argv(helper.owner_globals.iter().cloned());
             crate::browser::owner::install(paths, Some(start));
         }
         (Transport::Owner | Transport::InProcess, _) => {

@@ -43,11 +43,13 @@ const LOCK_WITHIN: Duration = Duration::from_secs(5);
 const NO_WINDOW: u32 = windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 /// Runs job `id` of `account`: its command line read again (`line::read`),
-/// and its walk started with what `walk_args` makes of the command.
+/// and its walk started as `globals`, then the walk (`exe::Work::Walk`) with
+/// the job's `max_wait`.
 pub async fn run(
     account: &AccountPaths,
     id: &str,
-    walk_args: &dyn Fn(&[String]) -> std::io::Result<Vec<std::ffi::OsString>>,
+    globals: &[std::ffi::OsString],
+    max_wait: Option<Duration>,
 ) -> Result<ExitCode> {
     let Some(id) = JobId::parse(id) else {
         return Err(show::no_such_job(id));
@@ -120,7 +122,13 @@ pub async fn run(
 
     let mut command = std::process::Command::new(crate::platform::system::exe::program()?);
     command
-        .args(walk_args(&checked.args)?)
+        .args(
+            crate::platform::system::exe::Work::Walk {
+                max_wait,
+                command: &checked.args,
+            }
+            .argv(globals.iter().cloned()),
+        )
         .stdin(Stdio::piped())
         .stdout(private(&file(&dir, "out.json.partial"), false)?)
         .stderr(private(&file(&dir, "err.log"), true)?);

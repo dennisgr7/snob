@@ -243,12 +243,8 @@ pub fn run_now(paths: &AppPaths, id: &str, globals: &[OsString]) -> Result<()> {
 /// What [`run_now`] starts: the engine's globals (`exe::globals`), the
 /// caller's, then the run.
 fn run_now_line(id: &str, globals: &[OsString]) -> Vec<OsString> {
-    crate::platform::system::exe::with_globals(
-        globals
-            .iter()
-            .cloned()
-            .chain(["watch", "once", "--automation", id].map(OsString::from)),
-    )
+    use crate::platform::system::exe;
+    exe::Work::AutomationRun { id }.argv(exe::globals().into_iter().chain(globals.iter().cloned()))
 }
 
 /// Records the start of an automation run in `shared.db` for tests.

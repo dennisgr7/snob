@@ -8,7 +8,6 @@
 //! progress lines the walk writes (`--progress-json`), which never make it
 //! panic: a line that does not read is no progress.
 
-use std::ffi::OsString;
 use std::io::Read;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -19,7 +18,7 @@ use serde_json::Value;
 use snob_core::model::ListKind;
 use snob_core::{Epoch, EpochMs, Pk};
 
-use super::{COMMAND, Status, show};
+use super::{Status, show};
 use crate::actions::lists::ListQuery;
 use crate::runtime::exit::{ExitCode, ExitError};
 
@@ -111,20 +110,13 @@ pub fn start(
     let failed = |message: String| NotStarted::Refused(ExitError::new(ExitCode::Error, message));
     let program = crate::platform::system::exe::program()
         .map_err(|e| failed(format!("could not find snob to start the scan: {e}")))?;
-    let mut args = crate::platform::system::exe::with_globals(
-        [
-            "--account".to_string(),
-            account.pk().to_string(),
-            "--stop-when-stdin-closes".into(),
-            COMMAND.into(),
-            "start".into(),
-            "--started-by".into(),
-            started_by.into(),
-            "--".into(),
-        ]
-        .map(OsString::from),
-    );
-    args.extend(scan.command().into_iter().map(OsString::from));
+    let command = scan.command();
+    let args = crate::platform::system::exe::Work::JobStart {
+        account: account.pk(),
+        started_by,
+        command: &command,
+    }
+    .argv(crate::platform::system::exe::globals());
     crate::platform::system::exe::told_of_start(&program, &args);
 
     let mut command = std::process::Command::new(&program);

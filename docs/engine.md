@@ -270,7 +270,10 @@ Inside `snob-cli` and `snob-engine`:
 - **Every process the engine starts takes `platform::system::exe::globals()` first**
   (the owner, an automation's run, a scan's job): empty but in a test app, where
   they are its sandbox (`exe::start_with`); the command line passes its own
-  and sets none. A test build logs each process it starts, which the
+  and sets none. **What follows them is a `exe::Work`'s line** (`Work::argv`:
+  the owner, a job's start, its supervisor and its walk, an automation's run,
+  the updater's fetch and apply), one builder that `snob-cli`'s
+  `worker_lines.rs` holds to commands `snob` takes. A test build logs each process it starts, which the
   harness's privacy suite holds to the sandbox.
 - **The engine's parts stand on each other one way**, held by
   `crates/snob-core/tests/layers.rs`, which reads its sources: `store`,

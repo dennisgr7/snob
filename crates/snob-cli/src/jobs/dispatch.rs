@@ -36,8 +36,10 @@ pub async fn dispatch(
     match &cli.command {
         Command::Job(JobCommand::Start(args)) => start::run(cli, args, store, &account).await,
         Command::Job(JobCommand::Run(args)) => {
-            let walk_args = |command: &[String]| argv::walk(cli, account.pk(), command);
-            supervise::run(&account, &args.id, &walk_args).await
+            // The supervisor's own globals, and its `--max-wait` once, for
+            // the walk it starts.
+            let globals = argv::globals(cli, account.pk())?;
+            supervise::run(&account, &args.id, &globals, cli.max_wait).await
         }
         Command::Jobs(JobsArgs {
             command: Some(JobsCommand::Show(args)),

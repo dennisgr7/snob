@@ -22,7 +22,7 @@ use std::time::Duration;
 use anyhow::Result;
 use serde_json::{Value, json};
 use snob_engine::automation::jobs::{
-    self, COMMAND, Detached, Found, Job, SCHEMA, SUPERVISOR_WITHIN, Status, show,
+    self, Detached, Found, Job, SCHEMA, SUPERVISOR_WITHIN, Status, show,
 };
 use snob_engine::platform::system;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
@@ -239,8 +239,7 @@ fn make(
     job.id = id.to_string();
     jobs::write(&dir, "job.json", &job)?;
 
-    let mut args = supervisor_globals;
-    args.extend([COMMAND.into(), "run".into(), id.as_str().into()]);
+    let args = system::exe::Work::JobRun { id: id.as_str() }.argv(supervisor_globals);
     // The program is this one, never a path read from anywhere (AGENTS.md,
     // "The MCP server": a supervisor runs itself).
     let exe = system::exe::program()?;

@@ -1,13 +1,102 @@
-//! The path to the running binary that a configuration should name, and the
-//! flags every process the engine starts takes.
+//! The path to the running binary that a configuration should name, the
+//! flags every process the engine starts takes, and what each of those
+//! processes is started to do ([`Work`]).
 //!
 //! **Every process the engine starts takes [`globals`] first**: empty but in
 //! a test app, where they are its sandbox, so a `snob` the app starts reads
 //! and writes the test's files and keyring, never the person's.
+//!
+//! **Every line one is started with is a [`Work`]'s** ([`Work::argv`]), and a
+//! test of the command line's holds each to a command `snob` takes.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
+
+/// The hidden command of the owner of the browsers.
+pub const OWNER: &str = "__browser-owner";
+
+/// The hidden command a job is started, and its supervisor run, as.
+pub const JOB: &str = "__job";
+
+/// The hidden command of the updater's background processes.
+pub const UPDATE: &str = "__update";
+
+/// What a process the engine starts is started to do: **its command line
+/// after the globals it is handed** ([`Work::argv`]), one builder for every
+/// one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Work<'a> {
+    /// The owner of the browsers: `__browser-owner`.
+    BrowserOwner,
+    /// A walk started as a job, by a front that runs none of its own (the
+    /// app's scan): `--account <pk> --stop-when-stdin-closes __job start
+    /// --started-by <by> -- <command>`.
+    JobStart {
+        account: snob_core::Pk,
+        started_by: &'a str,
+        command: &'a [String],
+    },
+    /// A job's supervisor: `__job run <id>`.
+    JobRun { id: &'a str },
+    /// A job's walk, by its supervisor: `--spend-alone
+    /// --stop-when-stdin-closes --progress-json`, the job's `--max-wait` once
+    /// when it has one, in whole seconds, and the command as checked.
+    Walk {
+        max_wait: Option<std::time::Duration>,
+        command: &'a [String],
+    },
+    /// An automation's run now: `watch once --automation <id>`.
+    AutomationRun { id: &'a str },
+    /// The updater's daily check: `__update fetch`.
+    UpdateFetch,
+    /// A package manager's upgrade, for the binary it is for: `__update apply
+    /// --for <exe>`.
+    UpdateApply { exe: &'a Path },
+}
+
+impl Work<'_> {
+    /// `globals`, then what this work is.
+    pub fn argv(&self, globals: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
+        let mut args: Vec<OsString> = globals.into_iter().collect();
+        let words = |words: &[&str]| words.iter().map(OsString::from).collect::<Vec<_>>();
+        match *self {
+            Self::BrowserOwner => args.push(OWNER.into()),
+            Self::JobStart {
+                account,
+                started_by,
+                command,
+            } => {
+                args.extend(["--account".into(), account.to_string().into()]);
+                args.extend(words(&["--stop-when-stdin-closes", JOB, "start"]));
+                args.extend(["--started-by".into(), started_by.into(), "--".into()]);
+                args.extend(command.iter().map(OsString::from));
+            }
+            Self::JobRun { id } => args.extend(words(&[JOB, "run", id])),
+            Self::Walk { max_wait, command } => {
+                args.extend(words(&[
+                    "--spend-alone",
+                    "--stop-when-stdin-closes",
+                    "--progress-json",
+                ]));
+                if let Some(wait) = max_wait {
+                    args.push("--max-wait".into());
+                    args.push(format!("{}s", wait.as_secs()).into());
+                }
+                args.extend(command.iter().map(OsString::from));
+            }
+            Self::AutomationRun { id } => {
+                args.extend(words(&["watch", "once", "--automation", id]));
+            }
+            Self::UpdateFetch => args.extend(words(&[UPDATE, "fetch"])),
+            Self::UpdateApply { exe } => {
+                args.extend(words(&[UPDATE, "apply", "--for"]));
+                args.push(exe.into());
+            }
+        }
+        args
+    }
+}
 
 /// Set by [`start_as`], or to `None` by [`start_nothing`].
 static PROGRAM: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -26,13 +115,6 @@ pub fn start_with(globals: Vec<OsString>) {
 /// What [`start_with`] set; empty unless it was.
 pub fn globals() -> Vec<OsString> {
     GLOBALS.get().cloned().unwrap_or_default()
-}
-
-/// [`globals`], then `rest`: the command line of a process the engine starts.
-pub fn with_globals(rest: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
-    let mut args = globals();
-    args.extend(rest);
-    args
 }
 
 /// In a test build, logs `program` and `args` as a process this one starts,
@@ -358,9 +440,9 @@ mod tests {
         start_with(sandbox.clone());
         start_with(vec!["--elsewhere".into()]);
         assert_eq!(globals(), sandbox);
-        let line = with_globals(["__browser-owner".into()]);
+        let line = Work::BrowserOwner.argv(globals());
         assert_eq!(line[..2], sandbox[..]);
-        assert_eq!(line[2], "__browser-owner");
+        assert_eq!(line[2], OWNER);
     }
 
     #[test]

@@ -221,24 +221,6 @@ pub(crate) fn supervisor(cli: &Cli, account: Pk) -> std::io::Result<Vec<OsString
     Ok(args)
 }
 
-/// What a job's walk is started with, by its supervisor, from the
-/// supervisor's own command line: [`globals`], the three flags every job's
-/// walk gets, the job's `--max-wait` once, and the command as checked.
-pub(crate) fn walk(cli: &Cli, account: Pk, command: &[String]) -> std::io::Result<Vec<OsString>> {
-    let mut args = globals(cli, account)?;
-    args.extend(
-        [
-            "--spend-alone",
-            "--stop-when-stdin-closes",
-            "--progress-json",
-        ]
-        .map(OsString::from),
-    );
-    push_max_wait(&mut args, cli.max_wait);
-    args.extend(command.iter().map(OsString::from));
-    Ok(args)
-}
-
 /// `--max-wait`, in whole seconds as the MCP server passes it, when there is
 /// one; zero stays zero.
 fn push_max_wait(args: &mut Vec<OsString>, wait: Option<std::time::Duration>) {
@@ -401,7 +383,7 @@ mod tests {
         assert_eq!(supervisor[at + 1], "90s");
 
         let command = line("followers --limit 3");
-        let walk = walk(&cli, Pk::new(42), &command).unwrap();
+        let walk = walk(&cli, &command);
         assert_eq!(times(&walk), 1);
         assert!(walk.ends_with(&command.iter().map(OsString::from).collect::<Vec<_>>()));
         for flag in [
@@ -417,8 +399,18 @@ mod tests {
         assert_eq!(times(&walk_of(&cli)), 0);
     }
 
+    /// What a supervisor started by `cli` starts the walk `command` with
+    /// (`dispatch`): its globals, then the walk the engine writes.
+    fn walk(cli: &Cli, command: &[String]) -> Vec<OsString> {
+        snob_engine::platform::system::exe::Work::Walk {
+            max_wait: cli.max_wait,
+            command,
+        }
+        .argv(globals(cli, Pk::new(42)).unwrap())
+    }
+
     fn walk_of(cli: &Cli) -> Vec<OsString> {
-        walk(cli, Pk::new(42), &line("followers")).unwrap()
+        walk(cli, &line("followers"))
     }
 
     /// A running job of a crossing whose estimate names `lists`.

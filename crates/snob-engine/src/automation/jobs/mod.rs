@@ -34,7 +34,7 @@ use snob_core::Pk;
 use snob_core::model::ListKind;
 
 /// The hidden command a supervisor is started as.
-pub const COMMAND: &str = "__job";
+pub const COMMAND: &str = crate::platform::system::exe::JOB;
 
 /// How long the start waits for the supervisor to take the job, before it
 /// waits `--wait` for the walk (`snob_mcp::longest_call` counts both).

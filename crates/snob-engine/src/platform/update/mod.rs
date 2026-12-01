@@ -32,6 +32,7 @@ pub mod version;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::platform::system::exe::Work;
 use crate::store::paths::AppPaths;
 use serde_json::{Value, json};
 
@@ -44,7 +45,7 @@ use self::version::Version;
 pub(crate) const REPO: &str = "dennisgr7/snob";
 
 /// The hidden command: `snob __update fetch|apply`.
-pub const COMMAND: &str = "__update";
+pub const COMMAND: &str = crate::platform::system::exe::UPDATE;
 
 /// How long after a check the next one is due.
 const CHECK_EVERY_SECS: i64 = 24 * 60 * 60;
@@ -181,7 +182,7 @@ pub fn at_start(paths: &AppPaths, sandboxed: bool, role: Role, globals: &[OsStri
     tell(&files);
     let state = state::load(&files);
     if state.auto != Auto::Off && due(&state) {
-        start_detached(&files, globals, &["fetch".into()]);
+        start_detached(&files, globals, Work::UpdateFetch);
     }
     taking
 }
@@ -195,19 +196,17 @@ fn due(state: &State) -> bool {
 
 /// Starts `snob __update <what...>` detached, its errors appended to the
 /// log.
-fn start_detached(files: &Files, globals: &[OsString], what: &[OsString]) {
-    let applying = what.first().is_some_and(|first| first == "apply");
+fn start_detached(files: &Files, globals: &[OsString], work: Work<'_>) {
+    let applying = matches!(work, Work::UpdateApply { .. });
     let started = (|| -> anyhow::Result<()> {
         std::fs::create_dir_all(files.dir())?;
         let program = applier(files, applying)?;
-        let mut args = globals.to_vec();
-        args.push(COMMAND.into());
-        args.extend(what.iter().cloned());
+        let args = work.argv(globals.iter().cloned());
         crate::platform::system::detach::spawn(&program, &args, None, &files.log())?;
         Ok(())
     })();
     if let Err(e) = started {
-        tracing::debug!(error = %e, ?what, "the updater could not be started");
+        tracing::debug!(error = %e, ?work, "the updater could not be started");
     }
 }
 
@@ -255,11 +254,7 @@ fn apply_when_alone(files: &Files, state: &State, globals: &[OsString]) {
         // from a copy whose own path says nothing of how snob was installed.
         Applies::Manager => {
             if let Ok(exe) = this_exe() {
-                start_detached(
-                    files,
-                    globals,
-                    &["apply".into(), "--for".into(), exe.into()],
-                );
+                start_detached(files, globals, Work::UpdateApply { exe: &exe });
             }
         }
         Applies::ByHand | Applies::Never => {}

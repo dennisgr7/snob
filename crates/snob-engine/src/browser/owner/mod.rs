@@ -39,7 +39,7 @@ mod wire;
 pub use server::{Linger, serve};
 
 /// The hidden command the owner runs as.
-pub const COMMAND: &str = "__browser-owner";
+pub const COMMAND: &str = crate::platform::system::exe::OWNER;
 
 /// How long a command waits for an owner to answer, one it started included,
 /// before it runs its browser itself.
@@ -151,7 +151,7 @@ pub fn ensure(paths: &AppPaths) {
 /// What the owner the engine starts for a front is started with: the
 /// engine's globals (`exe::globals`), then its hidden command.
 pub(crate) fn start_line() -> Vec<OsString> {
-    crate::platform::system::exe::with_globals([OsString::from(COMMAND)])
+    crate::platform::system::exe::Work::BrowserOwner.argv(crate::platform::system::exe::globals())
 }
 
 /// Ends a run: leaves the owner's browsers to it and closes this process's
