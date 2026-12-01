@@ -491,8 +491,8 @@ impl AutomationsPage {
     ) {
         let has_a_trigger = crate::state::shelf::has_a_trigger(&automation);
         let name = {
-            let typed = automation.name.clone();
-            cx.new(|cx| InputState::new(window, cx).default_value(typed))
+            let said = super::screens::words::stored_name(&automation.name, Look::now(cx));
+            cx.new(|cx| InputState::new(window, cx).default_value(said))
         };
         let naming = cx.subscribe_in(&name, window, |page, input, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event {
@@ -559,9 +559,16 @@ impl AutomationsPage {
         cx.notify();
     }
 
-    /// What was typed in the name's field.
+    /// What was typed in the name's field: the default name, as the app
+    /// says it, is kept as the default, in no language.
     fn rename_the_automation(&mut self, typed: &str, cx: &mut Context<Self>) {
-        self.change_the_automation(|state| state.rename(typed), cx);
+        let default = Look::now(cx).tr("automation-new-name");
+        let name = if typed == default {
+            crate::state::automations::UNNAMED
+        } else {
+            typed
+        };
+        self.change_the_automation(|state| state.rename(name), cx);
     }
 
     /// Puts the field's text back to the automation's name, after an undo.
@@ -570,6 +577,7 @@ impl AutomationsPage {
             return;
         };
         let (name, input) = (edit.state.automation().name.clone(), edit.name.clone());
+        let name = super::screens::words::stored_name(&name, Look::now(cx));
         if input.read(cx).value() != name {
             input.update(cx, |input, cx| input.set_value(name, window, cx));
         }

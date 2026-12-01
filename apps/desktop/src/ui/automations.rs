@@ -745,7 +745,7 @@ impl AutomationsPage {
                 return;
             };
             this.update_in(cx, |this, window, cx| {
-                let name = Look::now(cx).tr("automation-new-name");
+                let name = crate::state::automations::UNNAMED;
                 this.open_the_editor(Automation::new(id, name), true, window, cx);
             })
             .ok();

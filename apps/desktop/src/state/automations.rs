@@ -90,13 +90,25 @@ pub fn stage(owed: bool, open: bool, editing: bool) -> Stage {
     }
 }
 
-/// The automations `typed` asks for, in their order: those whose name holds
-/// every word typed, whatever the case and the accents (as the settings
-/// are searched, `settings::shown`). Nothing typed shows every one.
-pub fn shown<'a>(all: &'a [Automation], typed: &str) -> Vec<&'a Automation> {
+/// What a new automation is called in its file until it is named: **no
+/// word of the app's language is written there**, and the app says this
+/// one in the language it speaks wherever the automation is named
+/// (`ui::screens::words::automation_name`). A name stored before stays as
+/// it was written.
+pub const UNNAMED: &str = "New automation";
+
+/// The automations `typed` asks for, in their order: those whose name, as
+/// `named` says it, holds every word typed, whatever the case and the
+/// accents (as the settings are searched, `settings::shown`). Nothing typed
+/// shows every one.
+pub fn shown<'a>(
+    all: &'a [Automation],
+    typed: &str,
+    named: impl Fn(&Automation) -> String,
+) -> Vec<&'a Automation> {
     let wanted = fold(typed);
     all.iter()
-        .filter(|automation| super::commands::matches(&fold(&automation.name), &wanted))
+        .filter(|automation| super::commands::matches(&fold(&named(automation)), &wanted))
         .collect()
 }
 
@@ -930,7 +942,7 @@ mod tests {
         .map(|(at, name)| Automation::new(format!("a{at}"), name))
         .collect();
         let names = |typed: &str| -> Vec<&str> {
-            shown(&all, typed)
+            shown(&all, typed, |automation| automation.name.clone())
                 .into_iter()
                 .map(|automation| automation.name.as_str())
                 .collect()

@@ -17,6 +17,7 @@ use snob_core::watch::schedule::{
 use snob_engine::automation::automations::said::Said;
 
 use crate::backend::{Next, Short};
+use crate::state::automations::UNNAMED;
 use crate::state::profile::Side;
 use crate::state::schedule::{DayPick, Shape, Time, Unit, Wrong, months_of};
 use crate::ui::automations::Item;
@@ -29,7 +30,17 @@ pub fn automation_name(automation: &Automation, look: &Look) -> String {
     if automation.id == WATCH_TOML {
         look.tr("automation-watch-name")
     } else {
-        automation.name.clone()
+        stored_name(&automation.name, look)
+    }
+}
+
+/// A name as an automation's file keeps it, said: the one a new automation
+/// has until it is named ([`UNNAMED`]) in the app's language.
+pub fn stored_name(name: &str, look: &Look) -> String {
+    if name == UNNAMED {
+        look.tr("automation-new-name")
+    } else {
+        name.to_string()
     }
 }
 

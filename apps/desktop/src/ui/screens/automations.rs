@@ -312,10 +312,12 @@ fn list(
     let palette = look.palette;
     let search = page.search.clone();
     let typed = search.read(cx).value().to_string();
-    let found: Vec<Card> = state::shown(&page.automations, &typed)
-        .into_iter()
-        .map(|automation| Card::of(automation, page.running.contains(&automation.id), look))
-        .collect();
+    let found: Vec<Card> = state::shown(&page.automations, &typed, |automation| {
+        super::words::automation_name(automation, look)
+    })
+    .into_iter()
+    .map(|automation| Card::of(automation, page.running.contains(&automation.id), look))
+    .collect();
     let loaded = page.loaded;
     let none_at_all = page.automations.is_empty();
     let scroll = page.list_scroll.clone();
