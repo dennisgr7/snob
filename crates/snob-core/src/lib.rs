@@ -1,5 +1,6 @@
 //! snob's domain: models, set arithmetic, the diff between two captures, the
-//! monitor's schedule, a report's signature and the request budget's interface.
+//! monitor's schedule, a report's signature, the request budget's interface,
+//! and the vocabulary of what snob records of its own use (`telemetry`).
 //!
 //! **No I/O.** Nothing here opens a database, makes a request, reads a file or
 //! names a directory; [`clock`] is the single exception. That is what lets
@@ -19,6 +20,7 @@ pub mod outcome;
 pub mod secret;
 pub mod session;
 pub mod sets;
+pub mod telemetry;
 pub mod watch;
 
 pub use clock::{Epoch, EpochMs};

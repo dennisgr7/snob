@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, the fronts' exceptions, the crates and the engine's parts, storage, secrets, the monitor, automations, updates) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views, the hidden workers) · [mcp](docs/mcp.md) (protocol revisions, tools, settings, the yes, the card, limits, jobs and tasks, HTTP) · [app](docs/app.md) (`apps/desktop`: its screens, how it is put together, its harness) · [web](docs/web.md) (`web/`) · [testing](docs/testing.md) (the flows, setting up a checkout, CI, the guards, the rules every test keeps) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
+Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, the fronts' exceptions, the crates and the engine's parts, storage, secrets, the monitor, automations, updates, telemetry) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views, the hidden workers) · [mcp](docs/mcp.md) (protocol revisions, tools, settings, the yes, the card, limits, jobs and tasks, HTTP) · [app](docs/app.md) (`apps/desktop`: its screens, how it is put together, its harness) · [web](docs/web.md) (`web/`) · [testing](docs/testing.md) (the flows, setting up a checkout, CI, the guards, the rules every test keeps) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
 
 `CLAUDE.md` points here. What a module does, and why, is in that module: **read a file's
 `//!` header before changing it.** A comment that cites a section by name ("Known walls",
@@ -54,6 +54,9 @@ Each is enforced by code or a test, never by convention alone; the doc named has
     A commit subject is an English sentence in the imperative saying what the change does
     for the person using snob, no type prefix, no final period; the body says why.
     Never commit what snob produces (release).
+17. **What snob records of its own use stays on this computer and holds no name,
+    address, path or free text**: nothing sends it, and every field of
+    `snob_core::telemetry` is a number, a flag or a closed token (`telemetry.rs`; engine).
 
 ## What snob is
 

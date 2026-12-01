@@ -6,7 +6,9 @@
 
 /// What a call or one run of the monitor came to, without the numbers a
 /// process exits with, which are a presentation decision (`exit::code`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Serialized as its token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Ok,
     Error,

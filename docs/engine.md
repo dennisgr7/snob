@@ -161,7 +161,7 @@ GPUI workspace of its own, links `snob-engine` and `snob-core` in process.
 
 | Crate | Holds | Must not |
 |---|---|---|
-| `snob-core` | The domain: `Pk`, the models (the JSON contract), the documents every front answers (`doc/`), set arithmetic, filters (`filters.rs`), an automation (`automation.rs`), the monitor's diff and schedule (`watch/`), webhook signing and the one constant-time comparison (`watch::sign::same`), `Secret`, `Session`, the `RateBudget` trait and cooldown policy, `clock`, and pure `watch.toml` parsing and rendering (`watch::config`, feature `watch-config`, for `snob-engine` and `fuzz/`) | Do I/O: no file, database, network or directory (`clock` excepted) |
+| `snob-core` | The domain: `Pk`, the models (the JSON contract), the documents every front answers (`doc/`), set arithmetic, filters (`filters.rs`), an automation (`automation.rs`), the monitor's diff and schedule (`watch/`), webhook signing and the one constant-time comparison (`watch::sign::same`), `Secret`, `Session`, the `RateBudget` trait and cooldown policy, `clock`, the vocabulary of what snob records of its own use (`telemetry/`), and pure `watch.toml` parsing and rendering (`watch::config`, feature `watch-config`, for `snob-engine` and `fuzz/`) | Do I/O: no file, database, network or directory (`clock` excepted) |
 | `snob-ig` | The Instagram web client, hidden from all three fronts: `client/` (transport, headers, reads, the one writer `write.rs`, the CDN), `web/` (the page's request shapes and the Reels section's calls), `allowlist/`, `pager.rs`, `pace.rs`, `graphql.rs`, `error.rs` (the classifier of answers), `http.rs` (the one place `reqwest` is configured), `client_hints.rs`, `page_values.rs`, `login/`, and the readers of what Instagram answers (`model/`) | Touch SQLite or the keyring, or drive a browser: it only defines the page's request shapes |
 | `snob-engine` | The door and every part below it, mapped in `src/lib.rs`: `api/`, `engine.rs`, `foundations/`, `session/`, `accounts/`, `local/`, `agents/`, `actions/`, `reels/`, `automation/`, `jobs/`, `browser/`, `platform/`, the private `store/`, `sandbox` (feature `testing`) and `fixtures` (feature `fixtures`) | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, `snob-mcp` or `snob-cli`; ask anybody anything; decide how anything looks |
 | `snob-mcp` | `snob mcp`: the server over stdio and, with its feature `http`, over HTTP (`http.rs`); `tools/` by area, with `tools/cases/` for the tools on use cases; `answer.rs`, `front.rs` (`ServerEnv`, `McpFront`), `seal.rs`, `tasks.rs`, `card.rs`, `limits.rs`, `key.rs`, `config.rs`, `args.rs` | Build an Instagram client or open a database; depend on `snob-cli`, its tests included (the lines it builds are parsed in `crates/snob-cli/tests/mcp_lines.rs`) |
@@ -583,6 +583,45 @@ a disabled step left out of a run.
 - **An app automation's webhook** gets its own headers and **never the keyring's token
   or signing key**, set up for `watch.toml`'s address; its report is event
   `automation.found` (`automation::automations::payload::found_payload`).
+
+## Telemetry
+
+snob records what it does on this computer, for the person to read and, when they choose,
+hand over as a file. **Nothing is ever sent**: there is no network client in any of it.
+
+- **What a record can say is a closed vocabulary** (`snob_core::telemetry`): events
+  (`Event`, stamped as a `Record` with the time, a random number of the process's run and
+  its place in it), the machine (`Machine`: system and version, architecture, cores and
+  memory in buckets, the two letters of its language and region), and the structure of
+  an answer (`Skeleton`). Every field is an integer, a flag, a moment, a closed set of
+  tokens or a container of those: no name, address, path or free text, no account, not
+  even a hash of one, and no value or length of an argument.
+- **The compiler proves it.** Every type is declared through `anonymous!` or `closed!`,
+  which refuse a field whose type is not `Anonymous`; `anon.rs` alone says what is.
+  `crates/snob-core/tests/telemetry.rs` reads the sources for the rest (what `anon.rs`
+  lists, nothing declared past the two macros, no type that carries text, the engine's
+  statements into the file).
+- **An answer's structure keeps no value**: `Skeleton::of` reads the JSON with a visitor
+  that drops every scalar, writes a key only when it is in the dictionary compiled into
+  snob (`telemetry::keys::KEYS`, appended only) and `unknown` otherwise, since an answer
+  may key a map by a pk or a name, and collapses an object with more than 64 unknown keys
+  or deeper than 32 levels. A skeleton's identity is the first 8 bytes of the SHA-256 of
+  its JSON (`ShapeId`).
+- **The names mirrored from elsewhere** (`Case`, `Op`, `ErrorClass`, `CliCommand`,
+  `McpTool`, `McpArg`, `Screen`, `FlowEvent`, `AppAction`) are written in full from their
+  sources. Once a part records, a test beside its source holds the mirror to it
+  (`every_use_case_has_its_telemetry_name`, ...), so a new use case, call, tool or command
+  needs its token. `Op` names the feed's two calls `reels_home` and `reels_page`.
+- **Tokens are a contract**: appended, never renamed or removed, pinned by the
+  vocabulary's snapshot (`snob_core__telemetry__tests__vocabulary.snap`, which also pins
+  `KEYS`); `VOCABULARY` lists every closed set.
+- **What is offered for export** is `worth_offering`: an error with no reason, or a class
+  that says snob misread Instagram or its browser; never no session, a cooldown, an
+  interruption or a decline. A panic is kept by where it happened (`SourceId`, a hash of
+  the file's path inside the repository, and the line), never its message.
+- **Summaries** (`telemetry::summary`) count records per kind, use case, call, command,
+  tool and screen, with latencies in powers of two from 1 ms; `merge` is associative, for
+  reading many exports together.
 
 ## Costs worth knowing
 
