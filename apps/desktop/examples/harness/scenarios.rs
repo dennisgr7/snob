@@ -576,6 +576,12 @@ async fn results_of_a_pair(stage: &mut Stage<'_>) -> anyhow::Result<()> {
         app.click("band-back").await?;
         app.until("the own profile read", profile_read).await?;
     }
+    // The scan stored is read after the page is: its counters open its sets
+    // once its crossings show.
+    app.until("the pair's crossings", |seen| {
+        node(seen, "profile-friends").is_ok()
+    })
+    .await?;
     let before = world.search_surfaces().len();
     app.click("profile-followers").await?;
     let seen = app.until("the scan's followers", results_shown).await?;

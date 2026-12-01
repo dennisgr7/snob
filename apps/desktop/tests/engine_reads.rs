@@ -877,6 +877,21 @@ fn home_and_the_profile_show_the_same_counts_of_a_scan() {
     );
 }
 
+/// The account's own two lists, read one after the other from its page, are
+/// its scan: crossed by the engine as another account's are, by no name.
+#[test]
+fn the_own_lists_read_one_after_the_other_are_a_scan_kept() {
+    let Some((_alone, _root, _sandbox, engine)) = signed_in_as_me("own") else {
+        return;
+    };
+    let me = named(world::ME, "me");
+    scanned(&engine, &me);
+    let scan = kept_scan(&engine, &me).expect("a scan is stored");
+    assert_eq!(scan.crossable, Crossable::Yes);
+    assert_eq!(scan.followed_by, Mutuals::Own);
+    assert!(set_of(&engine, &me, ScanSet::Followers, None).is_some());
+}
+
 #[test]
 fn a_scan_kept_of_two_lists_read_apart_shows_no_crossing() {
     let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("apart") else {
