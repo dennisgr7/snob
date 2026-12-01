@@ -76,9 +76,14 @@ One vocabulary for `foundations/exit.rs`, `snob_core::outcome::Outcome`,
 
 ## What snob records
 
-`snob telemetry` (the same as `status`), `status`, `show [--last N]`, `on`, `off` and
-`forget`, each with `--json` (the documents `telemetry` and `telemetry_recorded`), run
-`api::telemetry` (docs/engine.md, "Telemetry"). `forget` stops the recorder of its own
+`snob telemetry` (the same as `status`), `status`, `show [--last N]`, `on`, `off`,
+`forget` and `export [--depth stats|failures|full] [-o FILE]`, each with `--json` (the
+documents `telemetry`, `telemetry_recorded` and `telemetry_exported`), run
+`api::telemetry` (docs/engine.md, "Telemetry"). `export` writes the file (the contract
+`telemetry_export`, at `failures` unless told) where `-o` says, never over a file that
+is there, else into the current directory under a name of snob's own, and says where on
+standard error; with `--json` the document saying where is the one thing on standard
+output. `forget` stops the recorder of its own
 process after it, so the command that forgot leaves nothing behind.
 
 - **The notice** (`telemetry::notice::TEXT`) is said once, on standard error, at the

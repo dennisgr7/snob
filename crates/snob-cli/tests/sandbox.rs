@@ -13342,3 +13342,81 @@ fn the_notice_is_said_once() {
         "nothing recorded, nothing to tell: {said}"
     );
 }
+
+#[test]
+fn an_export_is_one_json_file_of_the_contract() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    let here = tmp.path().join("here");
+    std::fs::create_dir_all(&here).unwrap();
+    snob(&root, None, &["whoami", "--offline"]);
+
+    let out = command(&root, None)
+        .current_dir(&here)
+        .args(["telemetry", "export"])
+        .output()
+        .expect("the binary runs");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out).is_empty(),
+        "the file is the data: {}",
+        stdout(&out)
+    );
+    let written: Vec<std::path::PathBuf> = std::fs::read_dir(&here)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(written.len(), 1, "{written:?}");
+    let name = written[0]
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        name.starts_with("snob-telemetry-") && name.ends_with("-failures.json"),
+        "{name}"
+    );
+    assert!(stderr(&out).contains(&name), "says where: {}", stderr(&out));
+    let text = std::fs::read_to_string(&written[0]).unwrap();
+    let export: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(export["schema"], 1);
+    assert_eq!(export["depth"], "failures");
+    assert!(
+        export["summary"]["events"].as_u64().unwrap() >= 4,
+        "{export}"
+    );
+    assert!(export["timeline"].is_null());
+    assert!(
+        !text.contains(&tmp.path().display().to_string()),
+        "no path of this computer in it"
+    );
+
+    let into = here.join("full.json");
+    let into_text = into.display().to_string();
+    let args = [
+        "telemetry",
+        "export",
+        "--depth",
+        "full",
+        "-o",
+        into_text.as_str(),
+        "--json",
+    ];
+    let out = snob(&root, None, &args);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let told = json(&out);
+    assert_eq!(told["file"], into_text.as_str());
+    assert_eq!(told["depth"], "full");
+    let full: serde_json::Value = serde_json::from_slice(&std::fs::read(&into).unwrap()).unwrap();
+    assert!(!full["timeline"].as_array().unwrap().is_empty());
+    let before = std::fs::read(&into).unwrap();
+    let out = snob(&root, None, &args);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "never over a file: {}",
+        stderr(&out)
+    );
+    assert_eq!(std::fs::read(&into).unwrap(), before);
+}

@@ -552,6 +552,17 @@ from.
 To remove everything snob stored on the machine, sessions included, run
 `snob purge` before uninstalling.
 
+## What snob records
+
+snob keeps a record of how it runs, on this computer only: which commands ran and how
+they ended, how each request to Instagram went and the structure of its answer, never
+a value in it. Nothing in it names an account, a person, an address or a file, and
+nothing sends it anywhere; it is kept thirty days and at most 128 MiB. `snob telemetry`
+shows it, `snob telemetry off` stops it and `snob telemetry forget` removes it;
+`SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` stop it too. When something fails,
+`snob telemetry export` writes it to a file you can read and, if you want, hand over
+with your report.
+
 ## License
 
 MIT.

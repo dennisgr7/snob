@@ -1,6 +1,7 @@
 //! `snob telemetry`: what snob records of its own use, seen, turned on or
-//! off, or forgotten (`api::telemetry::Settings`), and its newest events
-//! (`api::telemetry::Recorded`). This file prints what came back.
+//! off, or forgotten (`api::telemetry::Settings`), its newest events
+//! (`api::telemetry::Recorded`), and written to a file
+//! (`api::telemetry::Export`). This file prints what came back.
 
 use anyhow::Result;
 use snob_core::doc::telemetry::{Done, OffBy, Recorded, Telemetry};
@@ -8,7 +9,7 @@ use snob_core::outcome::Outcome;
 use snob_engine::api;
 use snob_engine::api::telemetry::settings::Request;
 
-use crate::cli::{StatusOutputArgs, TelemetryArgs, TelemetryCommand};
+use crate::cli::{StatusOutputArgs, TelemetryArgs, TelemetryCommand, TelemetryExportArgs};
 
 pub async fn run(args: TelemetryArgs) -> Result<Outcome> {
     let (request, output) = match args.command {
@@ -30,6 +31,7 @@ pub async fn run(args: TelemetryArgs) -> Result<Outcome> {
             }
             return Ok(Outcome::Ok);
         }
+        Some(TelemetryCommand::Export(export)) => return run_export(export).await,
     };
     let told = crate::case::run::<api::telemetry::Settings>(request, None).await?;
     if told.done == Done::Forgotten {
@@ -37,6 +39,36 @@ pub async fn run(args: TelemetryArgs) -> Result<Outcome> {
         snob_engine::telemetry::stop();
     }
     print(&told, output)?;
+    Ok(Outcome::Ok)
+}
+
+/// Writes the file: where `-o` says, else into the current directory under
+/// a name of snob's own.
+async fn run_export(args: TelemetryExportArgs) -> Result<Outcome> {
+    use api::telemetry::export::{Place, Request};
+    let into = match args.output {
+        Some(file) => Place::File(file),
+        None => Place::Folder(std::env::current_dir()?),
+    };
+    let told = crate::case::run::<api::telemetry::Export>(
+        Request {
+            depth: args.depth.into(),
+            into,
+        },
+        None,
+    )
+    .await?;
+    if args.json.json {
+        return crate::case::print_json(&told).map(|()| Outcome::Ok);
+    }
+    crate::ui::info(&format!(
+        "Written to {}: {} events, at depth \"{}\", {}. Nothing in it names an account, a \
+         person, an address or a file; read it before you hand it over.",
+        told.file,
+        told.events,
+        told.depth.as_str(),
+        size(told.bytes)
+    ));
     Ok(Outcome::Ok)
 }
 

@@ -1,12 +1,13 @@
 //! What was recorded, read back for the person who recorded it: how much is
-//! kept and the newest events (`api::telemetry`). **Nothing here writes**,
+//! kept, the newest events, and all of it for an export (`api::telemetry`). **Nothing here writes**,
 //! and the file is opened only when it is there: reading what was recorded
 //! never makes it.
 
 use anyhow::Result;
 use snob_core::doc::telemetry::{Kept, Recorded};
+use snob_core::telemetry::export::{Export, Shape, build};
 use snob_core::telemetry::summary::KindCount;
-use snob_core::telemetry::{EventKind, Record, renumber_runs};
+use snob_core::telemetry::{Depth, EventKind, Record, renumber_runs};
 
 use crate::store::paths::AppPaths;
 use crate::store::telemetry::Telemetry;
@@ -53,4 +54,25 @@ pub(crate) fn recorded(paths: &AppPaths, last: u32) -> Result<Recorded> {
         .collect();
     counts.sort_by_key(|count| count.kind);
     Ok(Recorded { events, counts })
+}
+
+/// Everything kept, as the file handed over at `depth`: empty when nothing
+/// is, with this machine as it is now.
+pub(crate) fn export(paths: &AppPaths, depth: Depth) -> Result<Export> {
+    let here = crate::platform::system::machine::machine();
+    let Some(store) = Telemetry::open_existing(paths)? else {
+        return Ok(build(depth, super::version(), here, Vec::new(), Vec::new()));
+    };
+    let records = store.all()?.into_iter().map(|kept| kept.record).collect();
+    let shapes = store
+        .shapes()?
+        .into_iter()
+        .map(|kept| Shape {
+            id: kept.id,
+            op: kept.op,
+            skeleton: kept.skeleton,
+            times: kept.times,
+        })
+        .collect();
+    Ok(build(depth, super::version(), here, records, shapes))
 }

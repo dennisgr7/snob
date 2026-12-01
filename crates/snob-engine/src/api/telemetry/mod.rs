@@ -1,11 +1,14 @@
 //! What snob recorded of its own use, for the person who recorded it
 //! (docs/engine.md, "Telemetry"): seen and switched ([`Settings`]), its
-//! newest events ([`Recorded`]). **No agent is offered any of it**, and the
+//! newest events ([`Recorded`]), written to a file the person chooses
+//! ([`Export`]). **No agent is offered any of it**, and the
 //! app's page for it is not built yet.
 
+pub mod export;
 pub mod recorded;
 pub mod settings;
 
+pub use export::Export;
 pub use recorded::Recorded;
 pub use settings::Settings;
 

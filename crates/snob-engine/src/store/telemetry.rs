@@ -320,7 +320,6 @@ impl Telemetry {
     }
 
     /// Every event, in the order they were written.
-    #[cfg_attr(not(test), expect(dead_code, reason = "what an export reads whole"))]
     pub fn all(&self) -> Result<Vec<Kept>, StoreError> {
         self.read(
             "SELECT id, at_ms, run, seq, body FROM events ORDER BY id",

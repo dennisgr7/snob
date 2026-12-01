@@ -43,6 +43,7 @@ Case
   like
   telemetry
   telemetry_recorded
+  telemetry_export
 Op
   profile_page
   hover_card
@@ -185,6 +186,7 @@ CliCommand
   telemetry_on
   telemetry_off
   telemetry_forget
+  telemetry_export
 CliFlag
   json
   format

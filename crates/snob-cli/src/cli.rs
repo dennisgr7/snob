@@ -830,7 +830,8 @@ pub enum Command {
                       With no subcommand, the same as \"status\". \"off\" records nothing more \
                       and keeps what is there until it ages out or is forgotten; \"forget\" \
                       removes it all and leaves the choice as it is. SNOB_TELEMETRY=0 or \
-                      DO_NOT_TRACK=1 record nothing, whatever was chosen here."
+                      DO_NOT_TRACK=1 record nothing, whatever was chosen here. \"export\" \
+                      writes it to a file you choose, for you to hand over if you want to."
     )]
     Telemetry(TelemetryArgs),
 
@@ -874,6 +875,51 @@ pub enum TelemetryCommand {
     Off(StatusOutputArgs),
     /// Remove everything recorded; whether snob records stays as it is
     Forget(StatusOutputArgs),
+    /// Write what was recorded to a file you can hand over
+    #[command(
+        after_help = "Without -o, writes snob-telemetry-<date>-<depth>.json in the current \
+                      directory, never over a file that is there. \"stats\" holds counts \
+                      alone, with days for times; \"failures\" adds what led to each \
+                      failure, the Reels player's records and the structure of the answers \
+                      they name; \"full\" adds every event. None holds a name, an address, \
+                      a value of an answer or a file; read it before you hand it over."
+    )]
+    Export(TelemetryExportArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct TelemetryExportArgs {
+    /// How much it holds
+    #[arg(long, value_enum, default_value_t = ExportDepth::Failures)]
+    pub depth: ExportDepth,
+
+    /// The file to write, which must not be there yet
+    #[arg(short = 'o', long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub json: StatusOutputArgs,
+}
+
+/// How much an export holds.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportDepth {
+    /// Counts alone
+    Stats,
+    /// And what led to each failure
+    Failures,
+    /// And every event
+    Full,
+}
+
+impl From<ExportDepth> for snob_core::telemetry::Depth {
+    fn from(depth: ExportDepth) -> Self {
+        match depth {
+            ExportDepth::Stats => Self::Stats,
+            ExportDepth::Failures => Self::Failures,
+            ExportDepth::Full => Self::Full,
+        }
+    }
 }
 
 #[derive(Args, Debug)]

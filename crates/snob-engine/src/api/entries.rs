@@ -68,6 +68,7 @@ pub fn entries() -> Vec<Entry> {
         media::highlights::entry(),
         media::pfp::entry(),
         media::stories::entry(),
+        telemetry::export::entry(),
         telemetry::recorded::entry(),
         telemetry::settings::entry(),
         writes::card::entry(),

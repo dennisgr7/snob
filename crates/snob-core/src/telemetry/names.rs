@@ -54,6 +54,7 @@ closed! {
         Like = "like",
         Telemetry = "telemetry",
         TelemetryRecorded = "telemetry_recorded",
+        TelemetryExport = "telemetry_export",
     }
 }
 
@@ -216,6 +217,7 @@ closed! {
         TelemetryOn = "telemetry_on",
         TelemetryOff = "telemetry_off",
         TelemetryForget = "telemetry_forget",
+        TelemetryExport = "telemetry_export",
     }
 }
 

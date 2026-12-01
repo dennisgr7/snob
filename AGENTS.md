@@ -117,7 +117,7 @@ workspace of its own with its own `Cargo.lock`, links `snob-engine` and `snob-co
   `lists::{DryRun, List, Scan, StoredList, StoredScan}`,
   `mcp::{ClientConfig, Key, Settings}`,
   `media::{DownloadHighlights, DownloadPost, DownloadStories, Fetch, Highlights, Pfp, Stories}`,
-  `telemetry::{Recorded, Settings}`, `writes::{Card, Follow, Like}`.
+  `telemetry::{Export, Recorded, Settings}`, `writes::{Card, Follow, Like}`.
   <!-- end of api::entries() -->
   What is not listed (the login, the monitor's commands, a person's own `-d`, the views)
   still runs on its older path, a command or a view calling the engine's modules itself.

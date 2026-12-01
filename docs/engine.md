@@ -697,18 +697,33 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   write never makes the data directory again. `purge --account`, `logout` and
   forgetting an account's history leave it: no row names an account.
 
-### Seeing and switching it
+### Seeing, switching and exporting it
 
 - **Use cases for a person alone** (`api::telemetry`): `Settings` (`telemetry`:
   shown, turned on or off, forgotten; the document `doc::telemetry::Telemetry`, with
   why it is off, how much is kept, the caps and the export waiting to be offered),
   `Recorded` (`telemetry_recorded`: the newest events, oldest first, and how many of
-  each kind are kept). Each sends nothing, acts as nobody (`Who::Nobody`) and is
+  each kind are kept) and `Export` (`telemetry_export`: the file a person hands over,
+  written into a file that must not be there, or into a folder under the first name
+  free of `snob-telemetry-<yyyy-mm-dd>-<depth>.json`, readable by them alone, answered
+  with `doc::telemetry::Exported`, whose `file` no agent is handed). Each sends nothing, acts as nobody (`Who::Nobody`) and is
   answered in a cooldown. **MCP offers none of them**: what was recorded of a person's
   use is theirs to read and hand over, and an agent never names a file on this
   computer. The app's page comes with its settings section.
-- **The run number never leaves the file**: what is shown numbers each process's run
-  from 1 in the order it comes (`renumber_runs`).
+- **The export** (`snob_core::telemetry::export::build`, pure; its shape `Export` is
+  the contract `telemetry_export`, pinned at each depth) holds the schema, the depth,
+  snob's version, the days it covers, the machine (system, its major version,
+  architecture, cores rounded down to a power of two, memory in buckets) and the
+  summary. `stats` stops there, with days for its times. `failures` adds each failure
+  (an event of grade failure or crash, the newest 100) with the 50 events before it and
+  the 10 after it in its run, the Reels player's and the frames' records (the newest
+  2,000 of each), and the structures of the answers those records name. `full` adds
+  every record (`timeline`), every structure, the whole machine and the displays, GPU,
+  browser and ffmpeg last recorded. What a depth leaves out is `null`, never absent;
+  times are UTC milliseconds at `failures` and `full`. Exporting answers the offer
+  waiting (`offer::answered`) and records `Exported`.
+- **The run number never leaves the file**: what is shown or exported numbers each
+  process's run from 1 in the order it comes (`renumber_runs`).
 - **Each front says what it is** when it begins the recorder: the command line maps its
   command to its role (`snob-cli/src/telemetry.rs`: a command typed, the server, the
   browsers' owner, the updater, a job, a job's walk, the monitor, an automation's run),

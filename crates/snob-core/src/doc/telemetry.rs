@@ -1,15 +1,16 @@
 //! What snob recorded of its own use, as a person sees and switches it
 //! (docs/engine.md, "Telemetry"): whether it records and why not, how much is
-//! kept, the export waiting to be offered ([`Telemetry`]), and the newest
-//! events ([`Recorded`]). **No agent is handed any of it**: the use cases
-//! that answer these are offered on no MCP tool.
+//! kept, the export waiting to be offered ([`Telemetry`]), the newest
+//! events ([`Recorded`]), the file a person hands over ([`Export`]) and where
+//! it was written ([`Exported`]). **No agent is handed any of it**: the use
+//! cases that answer these are offered on no MCP tool.
 
 use serde::Serialize;
 
 use super::{Document, json};
 use crate::EpochMs;
 use crate::telemetry::summary::KindCount;
-use crate::telemetry::{OfferAfter, Record};
+use crate::telemetry::{Depth, OfferAfter, Record};
 
 /// Whether snob records, how much it keeps, and what was just done.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -87,6 +88,72 @@ impl Document for Recorded {
     }
 }
 
+/// The file a person hands over, as `snob_core::telemetry::export` builds
+/// it: its shape is the contract the owner's tools read.
+pub use crate::telemetry::export::Export;
+
+impl Document for Export {
+    const NAME: &'static str = "telemetry_export";
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+/// An export written: at what depth, how many events it covers, its size,
+/// and where it is.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Exported {
+    pub depth: Depth,
+    pub events: u64,
+    pub bytes: u64,
+    /// The file written. Never handed to an agent.
+    pub file: String,
+}
+
+impl Document for Exported {
+    const NAME: &'static str = "telemetry_exported";
+    const AGENT_DROPS: &'static [&'static str] = &["file"];
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+/// The sample's records exported at `depth`, with one structure kept.
+#[cfg(any(test, feature = "samples"))]
+pub fn export(depth: Depth) -> Export {
+    use crate::telemetry::export::{Shape, build};
+    use crate::telemetry::{Op, Skeleton, Version, samples};
+    build(
+        depth,
+        Version::parse("0.9.0").unwrap_or(Version {
+            major: 0,
+            minor: 9,
+            patch: 0,
+            pre: false,
+        }),
+        samples::machine(),
+        samples::records(),
+        vec![Shape {
+            id: crate::telemetry::ShapeId::new(0x5eed),
+            op: Some(Op::Followers),
+            skeleton: Skeleton::of(r#"{"users":[{"pk":1,"username":"x"}],"next_max_id":null}"#)
+                .expect("the sample's body is JSON"),
+            times: 12,
+        }],
+    )
+}
+
+/// An export written into a folder.
+#[cfg(any(test, feature = "samples"))]
+pub fn exported() -> Exported {
+    Exported {
+        depth: Depth::Failures,
+        events: 12_480,
+        bytes: 1_048_576,
+        file: "/home/me/snob-telemetry-2026-12-01-failures.json".into(),
+    }
+}
+
 /// Recording, a month of it kept, a failure waiting to be offered.
 #[cfg(any(test, feature = "samples"))]
 pub fn shown() -> Telemetry {
@@ -143,6 +210,13 @@ pub fn samples() -> Vec<super::Sample> {
         (Telemetry::NAME, shown().to_json()),
         ("telemetry_off", off().to_json()),
         (Recorded::NAME, recorded().to_json()),
+        (Exported::NAME, exported().to_json()),
+        (Export::NAME, export(Depth::Stats).to_json()),
+        (
+            "telemetry_export_failures",
+            export(Depth::Failures).to_json(),
+        ),
+        ("telemetry_export_full", export(Depth::Full).to_json()),
     ]
 }
 

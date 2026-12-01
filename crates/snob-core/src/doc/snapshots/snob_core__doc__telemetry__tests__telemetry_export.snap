@@ -1,0 +1,377 @@
+---
+source: crates/snob-core/src/doc/telemetry.rs
+expression: "serde_json::to_string_pretty(&told).unwrap()"
+---
+{
+  "covers": {
+    "from_day": 1764547200000,
+    "to_day": 1764547200000
+  },
+  "depth": "stats",
+  "failures": null,
+  "machine": {
+    "arch": "aarch64",
+    "cores": 4,
+    "os": "linux",
+    "os_major": 6,
+    "ram": "to_8",
+    "seen": null,
+    "whole": null
+  },
+  "performance": null,
+  "schema": 1,
+  "shapes": null,
+  "snob": {
+    "major": 0,
+    "minor": 9,
+    "patch": 0,
+    "pre": false
+  },
+  "summary": {
+    "actions": [
+      {
+        "action": "reels_toggle_like",
+        "count": 1
+      }
+    ],
+    "cases": [
+      {
+        "calls": 1,
+        "case": "list",
+        "ms": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "outcomes": [
+          {
+            "count": 1,
+            "outcome": "error"
+          }
+        ],
+        "reasons": [
+          {
+            "count": 1,
+            "reason": "consent_required"
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "unfollowers",
+        "ms": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "outcomes": [
+          {
+            "count": 1,
+            "outcome": "ok"
+          }
+        ],
+        "runs": 1
+      }
+    ],
+    "crashes": 1,
+    "events": 36,
+    "failures": [
+      {
+        "count": 1,
+        "error": "unexpected"
+      }
+    ],
+    "first": 1764547200000,
+    "kinds": [
+      {
+        "count": 1,
+        "kind": "started"
+      },
+      {
+        "count": 1,
+        "kind": "ended"
+      },
+      {
+        "count": 1,
+        "kind": "dropped"
+      },
+      {
+        "count": 1,
+        "kind": "setting"
+      },
+      {
+        "count": 1,
+        "kind": "use_case"
+      },
+      {
+        "count": 1,
+        "kind": "asked"
+      },
+      {
+        "count": 1,
+        "kind": "request"
+      },
+      {
+        "count": 1,
+        "kind": "undecoded"
+      },
+      {
+        "count": 1,
+        "kind": "waited"
+      },
+      {
+        "count": 1,
+        "kind": "cooldown"
+      },
+      {
+        "count": 1,
+        "kind": "fetches"
+      },
+      {
+        "count": 1,
+        "kind": "browser"
+      },
+      {
+        "count": 1,
+        "kind": "ffmpeg"
+      },
+      {
+        "count": 1,
+        "kind": "job"
+      },
+      {
+        "count": 1,
+        "kind": "monitor"
+      },
+      {
+        "count": 1,
+        "kind": "update"
+      },
+      {
+        "count": 1,
+        "kind": "failed"
+      },
+      {
+        "count": 1,
+        "kind": "panicked"
+      },
+      {
+        "count": 1,
+        "kind": "crashed"
+      },
+      {
+        "count": 1,
+        "kind": "cli"
+      },
+      {
+        "count": 1,
+        "kind": "tool"
+      },
+      {
+        "count": 1,
+        "kind": "yes"
+      },
+      {
+        "count": 1,
+        "kind": "limit"
+      },
+      {
+        "count": 1,
+        "kind": "screen"
+      },
+      {
+        "count": 1,
+        "kind": "flow"
+      },
+      {
+        "count": 1,
+        "kind": "action"
+      },
+      {
+        "count": 1,
+        "kind": "scrolled"
+      },
+      {
+        "count": 1,
+        "kind": "window"
+      },
+      {
+        "count": 1,
+        "kind": "display"
+      },
+      {
+        "count": 1,
+        "kind": "gpu"
+      },
+      {
+        "count": 1,
+        "kind": "frames"
+      },
+      {
+        "count": 1,
+        "kind": "reel"
+      },
+      {
+        "count": 1,
+        "kind": "reel_played"
+      },
+      {
+        "count": 1,
+        "kind": "player"
+      },
+      {
+        "count": 1,
+        "kind": "offer"
+      },
+      {
+        "count": 1,
+        "kind": "exported"
+      }
+    ],
+    "last": 1764547200000,
+    "ops": [
+      {
+        "bytes": 48211,
+        "calls": 1,
+        "errors": [],
+        "ms": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "op": "followers",
+        "pushed_back": 0,
+        "statuses": [
+          {
+            "count": 1,
+            "status": 200
+          }
+        ]
+      }
+    ],
+    "panics": 1,
+    "reels": {
+      "ends": [
+        {
+          "count": 1,
+          "ended": "next"
+        }
+      ],
+      "frames": 426,
+      "late": 3,
+      "loops": 1,
+      "muted": 0,
+      "played": 1,
+      "problems": [
+        {
+          "count": 1,
+          "problem": "audio_reopened"
+        }
+      ],
+      "stalls": 1,
+      "start_ms": {
+        "buckets": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      "starts": [
+        {
+          "count": 1,
+          "start": "ready"
+        }
+      ],
+      "underruns": 0,
+      "watched_ms": {
+        "buckets": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      "worst_ms": 48
+    },
+    "runs": 1,
+    "screens": [
+      {
+        "count": 1,
+        "screen": "reels"
+      }
+    ],
+    "shapes": [
+      7,
+      1311768467463790320
+    ],
+    "tools": [
+      {
+        "calls": 1,
+        "ms": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "outcomes": [
+          {
+            "count": 1,
+            "outcome": "asked"
+          }
+        ],
+        "tool": "snob_list"
+      }
+    ]
+  },
+  "timeline": null
+}

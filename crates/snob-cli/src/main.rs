@@ -209,6 +209,7 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
                 | TelemetryCommand::Forget(output),
             ) => output.json,
             Some(TelemetryCommand::Show(show)) => show.output.json,
+            Some(TelemetryCommand::Export(export)) => export.json.json,
         },
         // Detached, with nobody reading: their errors go to the log.
         Command::Updater(_) => false,
