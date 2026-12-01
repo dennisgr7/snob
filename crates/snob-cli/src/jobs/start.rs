@@ -21,9 +21,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{Value, json};
-use snob_engine::automation::jobs::{
-    self, Detached, Found, Job, SCHEMA, SUPERVISOR_WITHIN, Status, show,
-};
+use snob_engine::jobs::{self, Detached, Found, Job, SCHEMA, SUPERVISOR_WITHIN, Status, show};
 use snob_engine::platform::system;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
 use snob_engine::runtime::paths::{AccountPaths, JobId};
@@ -200,7 +198,7 @@ fn refused_in_cooldown(
 /// refuse (`jobs::vet`), or makes the job and starts its supervisor.
 ///
 /// **The session is asked about again under the lock**, which a purge or a
-/// logout holds while it deletes the session (`snob_engine::automation::jobs::Stopping`): a start that
+/// logout holds while it deletes the session (`snob_engine::jobs::Stopping`): a start that
 /// passed the first check and then waited on the lock finds the session gone
 /// and makes nothing (exit 3), rather than a job in what is being removed.
 fn make(

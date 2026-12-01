@@ -18,7 +18,7 @@
 //!   client that takes MCP Tasks gets a task for it (`tasks.rs`).
 
 // What the server reads of the engine, by the names it has always used.
-use snob_engine::automation::jobs;
+use snob_engine::jobs;
 use snob_engine::platform::system::random;
 use snob_engine::runtime::{exit, sentences};
 

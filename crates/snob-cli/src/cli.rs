@@ -828,7 +828,7 @@ pub enum Command {
 
     /// A job's own processes (`jobs`): started by the commands and by
     /// `snob mcp`; nobody types them.
-    #[command(name = snob_engine::automation::jobs::COMMAND, hide = true, subcommand)]
+    #[command(name = snob_engine::jobs::COMMAND, hide = true, subcommand)]
     Job(JobCommand),
 }
 

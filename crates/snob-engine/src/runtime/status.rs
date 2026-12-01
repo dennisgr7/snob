@@ -127,7 +127,7 @@ struct Snapshot {
     lists: Vec<StoredList>,
     runs: Vec<(watch_store::Run, Option<String>)>,
     acts: Vec<mcp_acts::Act>,
-    jobs: Vec<crate::automation::jobs::Seen>,
+    jobs: Vec<crate::jobs::Seen>,
     now: EpochMs,
     update: Option<serde_json::Value>,
 }
@@ -238,9 +238,9 @@ fn read_at(
         Vec::new()
     };
     // The walks agents left running, read from their files and their locks,
-    // which asking does not write (`crate::automation::jobs::look`).
+    // which asking does not write (`crate::jobs::look`).
     let jobs = if sections.jobs {
-        crate::automation::jobs::all(account, now.get())?
+        crate::jobs::all(account, now.get())?
             .into_iter()
             .filter(|seen| !seen.status.finished())
             .collect()
@@ -314,7 +314,7 @@ fn reported(snapshot: &Snapshot, viewer: Option<&Viewer>) -> doc::Report {
     let jobs = snapshot
         .jobs
         .iter()
-        .map(|seen| crate::automation::jobs::show::line(seen, snapshot.now.get()))
+        .map(|seen| crate::jobs::show::line(seen, snapshot.now.get()))
         .collect();
     doc::Report {
         doc: doc::Status {
@@ -554,8 +554,8 @@ fn reel_of(act: &mcp_acts::Act) -> Option<&str> {
 
 /// What `snob jobs --json` says of a job (`jobs::show::record`), narrowed to
 /// what a status is asked for, read with the same helpers.
-fn running(seen: &crate::automation::jobs::Seen, now: EpochMs) -> doc::RunningJob {
-    use crate::automation::jobs::show;
+fn running(seen: &crate::jobs::Seen, now: EpochMs) -> doc::RunningJob {
+    use crate::jobs::show;
     let job = seen.job.as_ref();
     let checked = seen.walk();
     let progress = show::newest_progress(&seen.dir);
@@ -866,7 +866,7 @@ mod tests {
     /// job read by the one reader of a stored line.
     #[test]
     fn a_populated_status_is_the_document_core_pins() {
-        use crate::automation::jobs::{Detached, Job, Seen, State, Status as JobStatus};
+        use crate::jobs::{Detached, Job, Seen, State, Status as JobStatus};
         use crate::store::db::rate_budget::CooldownRecord;
         use crate::store::paths::JobId;
         use snob_core::budget::{Brake, Via};

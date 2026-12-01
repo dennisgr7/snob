@@ -134,7 +134,7 @@ fn a_scan_and_a_list_walk_are_job_lines_the_command_line_takes() {
         assert!(checked.is_ok(), "{tool} {args}: {:?}", checked.err());
         // And the engine's clap-free reader reads it as the check does.
         assert_eq!(
-            snob_engine::automation::jobs::line::read(&line[after + 1..]),
+            snob_engine::jobs::line::read(&line[after + 1..]),
             snob_cli::jobs::argv::walk_of(&line[after + 1..]),
             "{tool} {args}"
         );

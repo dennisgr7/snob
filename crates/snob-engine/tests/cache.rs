@@ -11,7 +11,7 @@ use snob_core::model::ListKind;
 use snob_engine::actions::lists::{self, ListQuery};
 use snob_engine::actions::profile::{self, MutualPolicy, Reads};
 use snob_engine::api::CancelToken;
-use snob_engine::automation::jobs;
+use snob_engine::jobs;
 use snob_engine::runtime::app::App;
 use snob_engine::runtime::cache;
 use snob_engine::runtime::host::Front;

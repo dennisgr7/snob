@@ -367,7 +367,7 @@ pub fn public_url(text: &str) -> Result<Url, String> {
 /// **A download is not counted**: it starts no file after two minutes, which
 /// is under what a call that asks is given for its answer alone.
 pub fn longest_call(max_wait: Duration) -> Duration {
-    let job = Duration::from_secs(MOST_WAIT_SECONDS) + crate::automation::jobs::SUPERVISOR_WITHIN;
+    let job = Duration::from_secs(MOST_WAIT_SECONDS) + crate::jobs::SUPERVISOR_WITHIN;
     let asked = ANSWER_WITHIN + max_wait.max(job);
     let rest = Duration::from_millis(crate::runtime::pace::SITTING_PAUSE_MS.1);
     let profile = max_wait + rest;
@@ -380,7 +380,7 @@ pub fn longest_call(max_wait: Duration) -> Duration {
                 .1
                 .saturating_mul(steps),
         );
-    asked.max(profile).max(post) + crate::automation::jobs::GRACE + Duration::from_secs(30)
+    asked.max(profile).max(post) + crate::jobs::GRACE + Duration::from_secs(30)
 }
 
 #[cfg(test)]

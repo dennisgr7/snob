@@ -1,6 +1,6 @@
 //! The jobs an account runs in the background: shown, listed and stopped.
 //! **Only the account the call acts as**, from its files alone: a job of
-//! another account is no job here (`automation::jobs::show`).
+//! another account is no job here (`jobs::show`).
 
 pub mod cancel;
 pub mod list;
@@ -15,9 +15,9 @@ use serde_json::Value;
 use snob_core::doc::jobs::{Job, Shown};
 
 use crate::api::{Cx, Failure, Offer};
-use crate::automation::jobs::show as record;
-use crate::automation::jobs::{Seen, sweep_if_free};
 use crate::engine::Engine;
+use crate::jobs::show as record;
+use crate::jobs::{Seen, sweep_if_free};
 use crate::platform::system::interrupt;
 use crate::runtime::account::Registry;
 use crate::store::paths::AccountPaths;
@@ -100,7 +100,7 @@ mod tests {
     use snob_core::{Epoch, Pk};
 
     use super::*;
-    use crate::automation::jobs::{Detached, Job as Kept, SCHEMA, State, Status};
+    use crate::jobs::{Detached, Job as Kept, SCHEMA, State, Status};
     use crate::store::paths::JobId;
 
     /// A finished walk of the fans, every file of it there.

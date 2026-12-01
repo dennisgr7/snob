@@ -701,10 +701,10 @@ mod tests {
     }
 
     /// What a job's walk writes is what the engine reads a scan's progress
-    /// by (`snob_engine::automation::jobs::scan`): a rename here fails here.
+    /// by (`snob_engine::jobs::scan`): a rename here fails here.
     #[test]
     fn the_progress_lines_written_read_back_through_the_engine() {
-        use snob_engine::automation::jobs::scan::{Line, ServedLine, Wait};
+        use snob_engine::jobs::scan::{Line, ServedLine, Wait};
         let heard = Arc::new(Mutex::new(Vec::new()));
         let p = Progress {
             heard: Some(Arc::clone(&heard)),

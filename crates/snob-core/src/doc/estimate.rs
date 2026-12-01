@@ -96,7 +96,7 @@ pub struct ListCost {
 /// from a job's file written by an older snob reads as its default
 /// (`serde(default)`). **A token it does not know does not**: an unknown
 /// `fate` or `list`, or a `pages` without its `most`, fails the whole cost,
-/// where `automation::jobs::show` reads the file field by field and only
+/// where `jobs::show` reads the file field by field and only
 /// skips that list. A reader of a job's time left keeps that per-list
 /// fallback.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

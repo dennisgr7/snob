@@ -21,7 +21,7 @@ fn known(token: &str) -> bool {
 /// is a token.
 const CHECKED_ELSEWHERE: [(&str, &str, &[&str], &str); 2] = [
     (
-        "crates/snob-engine/src/automation/jobs/scan.rs",
+        "crates/snob-engine/src/jobs/scan.rs",
         "reason",
         &[],
         "known_reason hands back only a token Reason::parse reads",
@@ -226,12 +226,5 @@ fn a_reason_not_known_is_caught() {
         refused(file, "reason", &constants).is_some(),
         "an unchecked value"
     );
-    assert!(
-        refused(
-            "crates/snob-engine/src/automation/jobs/scan.rs",
-            "reason",
-            &constants
-        )
-        .is_none()
-    );
+    assert!(refused("crates/snob-engine/src/jobs/scan.rs", "reason", &constants).is_none());
 }

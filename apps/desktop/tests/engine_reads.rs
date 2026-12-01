@@ -1063,7 +1063,7 @@ fn a_job_going(
     argv: &[&str],
     lines: &[serde_json::Value],
 ) -> (snob_engine::runtime::paths::JobId, std::fs::File) {
-    use snob_engine::automation::jobs;
+    use snob_engine::jobs;
     let account = sandbox.paths.account(Pk::new(world::ME));
     let now = snob_core::clock::now_ms().get();
     let id = jobs::id::new(u64::try_from(now).unwrap()).unwrap();
@@ -1097,7 +1097,7 @@ fn a_job_going(
 
 #[test]
 fn a_scan_job_s_progress_and_end_are_read_from_its_files() {
-    use snob_engine::automation::jobs;
+    use snob_engine::jobs;
     let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("job") else {
         return;
     };

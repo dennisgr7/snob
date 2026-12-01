@@ -19,8 +19,8 @@ use snob_core::Pk;
 use snob_core::doc::sign_out::SignedOut;
 use snob_core::model::printable;
 
-use crate::automation::jobs::Stopping;
 use crate::browser::owner;
+use crate::jobs::Stopping;
 use crate::runtime::account::Unresolved;
 use crate::runtime::exit::{ExitCode, ExitError};
 use crate::runtime::facts::Viewer;
@@ -117,7 +117,7 @@ impl Who {
         }
     }
 
-    /// The accounts whose jobs are stopped first ([`crate::automation::jobs::stop_every_job`]).
+    /// The accounts whose jobs are stopped first ([`crate::jobs::stop_every_job`]).
     pub fn accounts(&self, paths: &AppPaths) -> Vec<AccountPaths> {
         self.leaving.iter().map(|pk| paths.account(*pk)).collect()
     }
@@ -178,7 +178,7 @@ impl Stopped {
 /// stop in time; **what follows goes on either way**, so no session is
 /// kept over its jobs.
 pub async fn stop_jobs(accounts: Vec<AccountPaths>) -> anyhow::Result<Stopped> {
-    let (held, settled) = crate::automation::jobs::stop_every_job(accounts).await?;
+    let (held, settled) = crate::jobs::stop_every_job(accounts).await?;
     if !settled {
         crate::runtime::host::warn("a job did not stop in time; what it holds may not all go");
     }

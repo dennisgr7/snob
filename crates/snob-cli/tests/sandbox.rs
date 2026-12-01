@@ -9346,7 +9346,7 @@ async fn a_job_outlives_the_process_that_started_it() {
 /// holds to stopping the job it made.
 #[tokio::test]
 async fn a_scan_started_through_the_engine_is_a_job_the_command_line_lists_and_cancels() {
-    use snob_engine::automation::jobs::scan::{self, Going, ScanJob};
+    use snob_engine::jobs::scan::{self, Going, ScanJob};
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram_slow(3, std::time::Duration::from_secs(120), 1).await;
     log_in(tmp.path(), &instagram);

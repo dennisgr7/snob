@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::Result;
 use snob_core::doc::Document;
 use snob_engine::api::{self, Call, Failure, UseCase};
-use snob_engine::automation::jobs::supervise;
+use snob_engine::jobs::supervise;
 use snob_engine::runtime::account::{self, Registry};
 use snob_engine::runtime::exit::ExitCode;
 use snob_engine::runtime::paths;

@@ -5,7 +5,7 @@ use serde::Serialize;
 use snob_core::doc::jobs::{Jobs, Listing, Row};
 
 use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
-use crate::automation::jobs::{self, show};
+use crate::jobs::{self, show};
 
 pub struct JobList;
 

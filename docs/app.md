@@ -77,7 +77,7 @@ two lists (their counts, which open them, and its action, Scan), the highlights,
 as their end nears (a post Instagram labels for AI, made or edited with
 it or detected, marked "AI info"), laid out with the card above the posts or beside them.
 The profile's **Scan** reads both lists once, as a job of the `snob`
-beside the app (`automation::jobs::scan::start`; without one it is disabled
+beside the app (`jobs::scan::start`; without one it is disabled
 and says so), after the app's question has said what it costs (accounts, time,
 how many days it waits for the day's accounts, what is left of them, and for
 another account the consent), and offers no yes for a list past one
@@ -127,7 +127,7 @@ its version is the release's ("Release and packaging"). GPUI comes through
   history, lists, media, posts, profile, writes}, automation::{automations,
   jobs}, browser, platform::{ffmpeg, files, log, system}, reels,
   runtime::{account, app, cache, exit, login, logout, storage, viewer}}`);
-  **a scan is a job of the `snob` beside the app** (`automation::jobs::scan`),
+  **a scan is a job of the `snob` beside the app** (`jobs::scan`),
   its cost the dry run's (`actions::lists::estimate::estimate_for`) and what
   it stored the engine's pair, crossed and filtered there
   (`actions::lists::cross::kept_in`, `Scanned::set`, `tallies`,

@@ -125,7 +125,7 @@ const MOVED_IN_THE_ENGINE: &[(&str, &[&str])] = &[
     ("::like", &["::actions::writes::like"]),
     ("::watch", &["::automation::watch"]),
     ("::automations", &["::automation::automations"]),
-    ("::jobs", &["::automation::jobs"]),
+    ("::automation::jobs", &["::jobs"]),
     // `snob_cli`'s, which the engine performs now.
     ("::commands::follow", &["::actions::writes::follow"]),
 ];
@@ -936,7 +936,7 @@ mod tests {
         for target in [
             "snob_cli::commands::lists",
             "snob_engine::actions::lists::list",
-            "snob_engine::automation::jobs::supervise",
+            "snob_engine::jobs::supervise",
             "snob_mcp::http",
         ] {
             assert!(whole.would_enable(target, &Level::DEBUG), "{target}");
@@ -947,7 +947,7 @@ mod tests {
         // name that only begins like the crate's is no module of it.
         let stayed = chosen("snob_cli::jobs=debug,snob_client=debug");
         assert!(stayed.would_enable("snob_cli::jobs::start", &Level::DEBUG));
-        assert!(stayed.would_enable("snob_engine::automation::jobs::supervise", &Level::DEBUG));
+        assert!(stayed.would_enable("snob_engine::jobs::supervise", &Level::DEBUG));
         assert!(!stayed.would_enable("snob_engine::browser::owner", &Level::DEBUG));
 
         // What the person wrote for the new name is not overridden by what
@@ -1038,6 +1038,18 @@ mod tests {
                 "{spec}"
             );
         }
+    }
+
+    /// A spec written before the engine's modules were moved to the homes
+    /// they have now (jobs out of `automation`) still selects what it did.
+    #[test]
+    fn a_spec_that_names_a_module_by_where_it_was_before_it_moved_still_selects_it() {
+        let chosen = |spec: &str| filter(false, Some(spec), false).0;
+        let jobs = chosen("snob_engine::automation::jobs=debug,warn");
+        assert!(jobs.would_enable("snob_engine::jobs::supervise", &Level::DEBUG));
+        assert!(!jobs.would_enable("snob_engine::automation::watch", &Level::DEBUG));
+        let cli = chosen("snob_cli::jobs=debug,warn");
+        assert!(cli.would_enable("snob_engine::jobs::scan", &Level::DEBUG));
     }
 
     #[test]

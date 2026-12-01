@@ -165,13 +165,13 @@ fn side_of(kind: snob_core::model::ListKind) -> Side {
 
 /// The scan of `owner`'s lists as `viewer`: its own by no name, another's by
 /// its name, none when it has no name to scan it by.
-fn scan_job(viewer: Pk, owner: &Named) -> Option<snob_engine::automation::jobs::scan::ScanJob> {
+fn scan_job(viewer: Pk, owner: &Named) -> Option<snob_engine::jobs::scan::ScanJob> {
     let target = if owner.pk == viewer {
         None
     } else {
         Some(owner.username.clone()?)
     };
-    Some(snob_engine::automation::jobs::scan::ScanJob { target })
+    Some(snob_engine::jobs::scan::ScanJob { target })
 }
 
 /// What a scan would cost, as the dry run's estimate says it.
@@ -234,7 +234,7 @@ fn named_of(
 /// Whether the job `id` of `account`'s ends when the app closes: Windows kept
 /// it in the app's job object.
 fn ends_with_the_app(account: &AccountPaths, id: &JobId) -> bool {
-    use snob_engine::automation::jobs;
+    use snob_engine::jobs;
     jobs::look(account, id, snob_core::clock::now_ms().get())
         .ok()
         .flatten()
@@ -248,7 +248,7 @@ fn not_started(
     viewer: Pk,
     refused: &snob_engine::runtime::exit::ExitError,
 ) -> NotStarted {
-    use snob_engine::automation::jobs::scan;
+    use snob_engine::jobs::scan;
     use snob_engine::runtime::exit::{ExitCode, code};
     tracing::info!(
         code = refused.code.as_str(),
@@ -280,11 +280,8 @@ fn not_started(
 
 /// How a scan's job ended, as the engine tells it from its files
 /// (`jobs::scan::Look::end`); none while it goes.
-fn end_of(
-    look: &snob_engine::automation::jobs::scan::Look,
-    reading: Option<Side>,
-) -> Option<ScanEnd> {
-    use snob_engine::automation::jobs::scan::End;
+fn end_of(look: &snob_engine::jobs::scan::Look, reading: Option<Side>) -> Option<ScanEnd> {
+    use snob_engine::jobs::scan::End;
     Some(match look.end(reading.map(kind_of))? {
         End::Whole => ScanEnd::Whole,
         End::Stopped => ScanEnd::Stopped,
@@ -297,8 +294,8 @@ fn end_of(
     })
 }
 
-fn short_of(why: snob_engine::automation::jobs::scan::Why) -> Short {
-    use snob_engine::automation::jobs::scan::Why;
+fn short_of(why: snob_engine::jobs::scan::Why) -> Short {
+    use snob_engine::jobs::scan::Why;
     match why {
         Why::Limited => Short::Limited,
         Why::Truncated => Short::Truncated,
@@ -311,8 +308,8 @@ fn short_of(why: snob_engine::automation::jobs::scan::Why) -> Short {
 }
 
 /// Where a scan's job is, as its files say it.
-fn progress_of(look: &snob_engine::automation::jobs::scan::Look, now: Epoch) -> ScanProgress {
-    use snob_engine::automation::jobs::scan::Wait;
+fn progress_of(look: &snob_engine::jobs::scan::Look, now: Epoch) -> ScanProgress {
+    use snob_engine::jobs::scan::Wait;
     let line = look.progress.as_ref();
     let waits = |wanted: Wait| {
         let line = line?;
@@ -409,7 +406,7 @@ fn unfinished_of(
         .snapshot
         .taken_at
         .unwrap_or(capture.snapshot.started_at);
-    let why = short_of(snob_engine::automation::jobs::scan::Why::of_stop(
+    let why = short_of(snob_engine::jobs::scan::Why::of_stop(
         capture.stopped_by.as_deref()?,
         capture.limited,
         None,
@@ -610,7 +607,7 @@ impl ScansBackend for Engine {
     fn start_scan(&self, owner: Named, viewer: Pk) -> Answer<Result<Scanning, NotStarted>> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            use snob_engine::automation::jobs::scan;
+            use snob_engine::jobs::scan;
             let viewer = acting_as(&paths, viewer).ok_or(NotStarted::NoSession)?;
             let account = paths.account(viewer);
             let Some(job) = scan_job(viewer, &owner) else {
@@ -641,7 +638,7 @@ impl ScansBackend for Engine {
     fn scan_going(&self, viewer: Pk) -> Answer<Going> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            use snob_engine::automation::jobs::scan;
+            use snob_engine::jobs::scan;
             let Some(viewer) = acting_as(&paths, viewer) else {
                 return Going::Nothing;
             };
@@ -690,7 +687,7 @@ impl ScansBackend for Engine {
             let Some(id) = JobId::parse(&scan.id) else {
                 return Ok(None);
             };
-            let look = match snob_engine::automation::jobs::scan::look(&account, &id) {
+            let look = match snob_engine::jobs::scan::look(&account, &id) {
                 Ok(Some(look)) => look,
                 Ok(None) => return Ok(None),
                 Err(e) => {
@@ -715,7 +712,7 @@ impl ScansBackend for Engine {
             let Some(id) = JobId::parse(&scan.id) else {
                 return false;
             };
-            match snob_engine::automation::jobs::scan::stop(&account, &id) {
+            match snob_engine::jobs::scan::stop(&account, &id) {
                 Ok(stopped) => {
                     tracing::info!(stopped, "a scan was asked to stop");
                     stopped

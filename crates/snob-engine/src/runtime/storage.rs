@@ -244,7 +244,7 @@ pub fn forget_history(paths: &AppPaths, pk: Pk) -> Result<Forgot, NotForgotten> 
             return Err(NotForgotten::Busy);
         };
         let now = snob_core::clock::now().get();
-        let seen = crate::automation::jobs::all(&account, now).map_err(failed)?;
+        let seen = crate::jobs::all(&account, now).map_err(failed)?;
         if seen.iter().any(|job| !job.status.is_over()) {
             return Err(NotForgotten::Busy);
         }

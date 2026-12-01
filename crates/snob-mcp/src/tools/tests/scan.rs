@@ -221,7 +221,7 @@ fn the_stored_history_is_read_by_its_use_cases_and_asks_nothing() {
 /// walk and gives its yes; a scan of another account is refused beside it.
 #[test]
 fn a_desktop_scan_is_handed_back_to_an_mcp_scan_of_the_same_account() {
-    use snob_engine::automation::jobs::{self, Found, Job, SCHEMA, Seen, Status, line, scan};
+    use snob_engine::jobs::{self, Found, Job, SCHEMA, Seen, Status, line, scan};
 
     let running = |command: Vec<String>| {
         let id = jobs::id::new(1).unwrap();

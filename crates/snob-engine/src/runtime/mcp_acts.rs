@@ -135,7 +135,7 @@ pub fn alone_ahead(secrets: &SessionStore, paths: &AccountPaths, now: EpochMs) -
     let session = session_ahead(secrets, paths)?;
     // A job's walk holds the account for as long as it walks, from before
     // its walk takes `spend.lock` (queued) to its end.
-    if let Some(going) = crate::automation::jobs::all(paths, now.get())?
+    if let Some(going) = crate::jobs::all(paths, now.get())?
         .into_iter()
         .find(|seen| !seen.status.is_over())
     {

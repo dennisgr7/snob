@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// Environment variables no process started for an agent, a job or a browser
-/// inherits. docs/engine.md ("Secrets") names it `automation::jobs::NEVER_INHERITED`,
+/// inherits. docs/engine.md ("Secrets") names it `jobs::NEVER_INHERITED`,
 /// where it is re-exported.
 pub const NEVER_INHERITED: &[&str] = &["SNOB_IGNORE_COOLDOWN", "SNOB_MCP_KEY", "SNOB_MCP_TOKEN"];
 

@@ -313,7 +313,7 @@ runs nothing, takes no permit and is not counted.
   (`pages.rs`, under the job and the account the call acts as), so the
   `snob_job` pages after it do not re-read the job file; a server that signs an
   account out forgets every list it holds.
-- **Jobs** (`automation/jobs/mod.rs`): the supervisor runs this binary
+- **Jobs** (`crates/snob-engine/src/jobs/mod.rs`): the supervisor runs this binary
   (`platform::system::exe::program`), never a path from disk, and checks the
   stored command line again (`jobs::line::read`). A walk asked for while
   another job of the account runs is vetted ahead of the yes

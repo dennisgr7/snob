@@ -358,7 +358,7 @@ fn a_call_as_an_account_signed_out_elsewhere_is_refused_not_made_as_another() {
         .unwrap();
     assert_eq!(started.map(|_| ()), Err(NotStarted::NoSession));
     for pk in [me.pk, gone.pk] {
-        let going = snob_engine::automation::jobs::scan::going(&sandbox.paths.account(pk));
+        let going = snob_engine::jobs::scan::going(&sandbox.paths.account(pk));
         assert!(matches!(going, Ok(None)), "no job was started: {going:?}");
     }
     // Nor is anything else read as the account left.
@@ -856,7 +856,7 @@ fn a_scan_is_priced_as_the_command_line_prices_the_same_walk() {
         .expect("a cost");
 
     let priced = |browser: bool| {
-        let job = snob_engine::automation::jobs::scan::ScanJob {
+        let job = snob_engine::jobs::scan::ScanJob {
             target: Some("someone".to_string()),
         };
         snob_engine::actions::lists::estimate::estimate_for(

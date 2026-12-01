@@ -162,7 +162,7 @@ pub fn survey(store: &SecretStore, app_paths: &AppPaths) -> Plan {
 /// The jobs of `account`'s not over yet, read without writing anything.
 fn running_jobs(account: &AccountPaths) -> Vec<JobId> {
     let now = snob_core::clock::now_ms().get();
-    crate::automation::jobs::all(account, now)
+    crate::jobs::all(account, now)
         .unwrap_or_default()
         .into_iter()
         .filter(|seen| !seen.status.is_over())

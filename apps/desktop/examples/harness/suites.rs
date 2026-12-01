@@ -1287,7 +1287,7 @@ static SEEDED: std::sync::Mutex<Option<(PathBuf, std::fs::File)>> = std::sync::M
 /// followers read, said in its log. **No job runs**: what goes on is
 /// written down here, so a picture is the same on every run.
 fn seed_a_scan(root: &Path) -> anyhow::Result<()> {
-    use snob_engine::automation::jobs;
+    use snob_engine::jobs;
     let paths = snob_engine::runtime::paths::AppPaths::rooted_at(root);
     let account = paths.account(snob_core::Pk::new(world::SOMEONE));
     let now = snob_core::clock::now_ms().get();
@@ -1338,7 +1338,7 @@ fn scan_clock(stage: &Stage<'_>) -> i64 {
 /// Writes `progress` as the newest line of the scan [`seed_a_scan`] wrote
 /// down, as its walk would.
 fn say_in_the_seeded_scan(progress: serde_json::Value) -> anyhow::Result<()> {
-    use snob_engine::automation::jobs;
+    use snob_engine::jobs;
     let seeded = SEEDED
         .lock()
         .map_err(|_| anyhow::anyhow!("the seeded scan poisoned"))?;
@@ -1357,7 +1357,7 @@ fn say_in_the_seeded_scan(progress: serde_json::Value) -> anyhow::Result<()> {
 
 /// Ends the scan [`seed_a_scan`] wrote down, whole.
 fn end_the_seeded_scan() -> anyhow::Result<()> {
-    use snob_engine::automation::jobs;
+    use snob_engine::jobs;
     let Some((dir, lock)) = SEEDED
         .lock()
         .map_err(|_| anyhow::anyhow!("the seeded scan poisoned"))?

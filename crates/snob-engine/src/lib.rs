@@ -24,7 +24,8 @@
 //! | [`runtime`] | an account in use ([`runtime::app::App`]), the host's front ([`runtime::host`]), accounts, sessions, logins and sign-outs, the views' cache, storage, status, purge, the MCP server's settings and key, exit codes, sentences, and the value facades a front names |
 //! | [`actions`] | what is asked of Instagram or read back from history: lists and their crossings, profiles, posts, stories, highlights, downloads, fetches, history, imports, and the three writes |
 //! | [`reels`] | the app's Reels section, alone: the feed, play reports, a reel's files, comments and saves |
-//! | [`automation`] | the monitor (`watch`), the automations, and jobs, the walks that outlive their call |
+//! | [`automation`] | the monitor (`watch`) and the automations |
+//! | [`jobs`] | the walks that outlive the call that started them: a job's three processes, its files, its stored line |
 //! | [`api`] | every action as a [`api::UseCase`], listed by `api::entries()`, run by [`Engine::run`] |
 //! | `engine` | [`Engine`], the door: [`Engine::open`] is the only code that sets process-wide state |
 //! | `sandbox` (`testing`) | a test build's isolation under one directory |
@@ -42,6 +43,7 @@ mod engine;
 #[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub mod fixtures;
+pub mod jobs;
 pub mod platform;
 pub mod reels;
 pub mod runtime;

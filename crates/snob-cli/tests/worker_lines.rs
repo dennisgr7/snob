@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use clap::Parser as _;
 use snob_cli::cli::{Cli, Command, JobCommand, UpdaterCommand, WatchCommand};
-use snob_engine::automation::jobs::scan::ScanJob;
+use snob_engine::jobs::scan::ScanJob;
 use snob_engine::platform::system::exe::Work;
 
 /// What a process the engine starts may be handed ahead of its work: the
@@ -43,7 +43,7 @@ fn parsed(line: &[OsString]) -> Cli {
 
 #[test]
 fn every_worker_line_the_engine_writes_is_a_command_snob_takes() {
-    let job_id = snob_engine::automation::jobs::id::new(1_700_000_000_000)
+    let job_id = snob_engine::jobs::id::new(1_700_000_000_000)
         .unwrap()
         .to_string();
     let own_scan = ScanJob { target: None }.command();

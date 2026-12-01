@@ -161,7 +161,7 @@ async fn a_held_account_starts_no_browser() {
 
 #[tokio::test]
 async fn with_no_helper_a_job_is_refused_and_nothing_is_started() {
-    use snob_engine::automation::jobs::scan::{self, NotStarted, ScanJob};
+    use snob_engine::jobs::scan::{self, NotStarted, ScanJob};
     let (_tmp, engine, _stop, _) = opened().await;
     let me = signed_in(&engine, 42);
 
