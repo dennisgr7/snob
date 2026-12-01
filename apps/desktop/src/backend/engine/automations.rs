@@ -6,7 +6,9 @@ use snob_engine::api::{self, Call, Who};
 use snob_engine::platform::log;
 
 use super::EngineBackend;
-use crate::backend::{Answer, Automation, AutomationsBackend, Next, Problem, Run, RunRefused};
+use crate::backend::{
+    Answer, Automation, AutomationsBackend, Next, NotKept, Problem, Run, RunRefused,
+};
 use crate::state::prefs::Prefs;
 
 impl AutomationsBackend for EngineBackend {
@@ -28,13 +30,12 @@ impl AutomationsBackend for EngineBackend {
         })
     }
 
-    fn save_automation(&self, automation: Automation) -> Answer<Result<(), String>> {
+    fn save_automation(&self, automation: Automation) -> Answer<Result<(), NotKept>> {
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
             snob_engine::automation::automations::save(&paths, &secrets, &automation).map_err(|e| {
-                let why = e.to_string();
                 log::failed(&e.context("an automation could not be kept"));
-                why
+                NotKept
             })
         })
     }

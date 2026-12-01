@@ -467,7 +467,7 @@ fn said_line(said: &Said, look: &Look) -> AnyElement {
     let palette = look.palette;
     let text = match said {
         Said::Unjoined(why) => unjoined_words(*why, look),
-        Said::NotKept(why) => look.tr_with("editor-not-kept", &[("why", why)]),
+        Said::NotKept => look.tr("editor-not-kept"),
     };
     floating(look)
         .id("editor-said")

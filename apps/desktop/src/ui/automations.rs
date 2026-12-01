@@ -299,11 +299,12 @@ pub(crate) struct Edit {
     pub _naming: Subscription,
 }
 
-/// What the editor says under the canvas: a refusal, or a failure to keep.
+/// What the editor says under the canvas: a refusal, or a failure to keep,
+/// whose why is in the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Said {
     Unjoined(snob_core::automation::Unjoined),
-    NotKept(String),
+    NotKept,
 }
 
 /// A step being moved: where it was picked up, in its own units, and

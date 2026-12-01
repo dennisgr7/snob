@@ -10,7 +10,7 @@ use snob_engine::api::{self, Call, Who};
 use snob_engine::platform::log;
 
 use super::EngineBackend;
-use crate::backend::{Answer, McpBackend, McpChange};
+use crate::backend::{Answer, McpBackend, McpChange, NotKept};
 
 impl McpBackend for EngineBackend {
     fn mcp_settings(&self) -> Answer<Option<McpSettings>> {
@@ -36,7 +36,7 @@ impl McpBackend for EngineBackend {
         })
     }
 
-    fn change_mcp(&self, change: McpChange) -> Answer<Result<McpSettings, String>> {
+    fn change_mcp(&self, change: McpChange) -> Answer<Result<McpSettings, NotKept>> {
         let engine = self.engine.clone();
         self.runtime.run(move || async move {
             tracing::info!(action = "change_mcp_settings", "action");
@@ -46,7 +46,14 @@ impl McpBackend for EngineBackend {
                     api::mcp::settings::Request::Change(change),
                 )
                 .await
-                .map_err(|failure| failure.into_error().to_string())
+                .map_err(|failure| {
+                    log::failed(
+                        &failure
+                            .into_error()
+                            .context("the MCP settings could not be changed"),
+                    );
+                    NotKept
+                })
         })
     }
 

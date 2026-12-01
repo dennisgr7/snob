@@ -6,7 +6,7 @@ use snob_core::secret::Secret;
 use snob_engine::runtime::mcp_server;
 
 use super::{Asked, Script, Scripted, State};
-use crate::backend::{Answer, McpBackend, McpChange};
+use crate::backend::{Answer, McpBackend, McpChange, NotKept};
 
 /// The key a script says is kept, by its fingerprint.
 const FINGERPRINT: &str = "0a1b2c3d4e5f";
@@ -41,9 +41,10 @@ impl McpBackend for Scripted {
         self.answer(Asked::McpSettings, |state| Some(settings(state)))
     }
 
-    fn change_mcp(&self, change: McpChange) -> Answer<Result<McpSettings, String>> {
+    fn change_mcp(&self, change: McpChange) -> Answer<Result<McpSettings, NotKept>> {
         self.answer(Asked::ChangeMcp(change.clone()), move |state| {
-            state.mcp = mcp_server::changed(&state.mcp, &change)?;
+            // Refused as the engine refuses it.
+            state.mcp = mcp_server::changed(&state.mcp, &change).map_err(|_| NotKept)?;
             Ok(settings(state))
         })
     }

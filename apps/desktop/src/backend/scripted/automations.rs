@@ -6,7 +6,7 @@ use snob_engine::automation::automations::problems_among;
 
 use super::{Asked, Script, Scripted};
 use crate::backend::{
-    Answer, Automation, AutomationsBackend, Next, Problem, Run, RunRefused, answered,
+    Answer, Automation, AutomationsBackend, Next, NotKept, Problem, Run, RunRefused, answered,
 };
 
 impl Scripted {
@@ -59,9 +59,9 @@ impl Script<'_> {
         self
     }
 
-    /// From now on no automation can be kept, for this reason.
-    pub fn save_fails(&mut self, why: &str) -> &mut Self {
-        self.0.save_fails = Some(why.to_string());
+    /// From now on no automation can be kept.
+    pub fn save_fails(&mut self) -> &mut Self {
+        self.0.save_fails = true;
         self
     }
 }
@@ -76,10 +76,10 @@ impl AutomationsBackend for Scripted {
         answered(problems_among(&automation, &kept))
     }
 
-    fn save_automation(&self, automation: Automation) -> Answer<Result<(), String>> {
+    fn save_automation(&self, automation: Automation) -> Answer<Result<(), NotKept>> {
         self.answer(Asked::SaveAutomation(automation.clone()), move |state| {
-            if let Some(why) = &state.save_fails {
-                return Err(why.clone());
+            if state.save_fails {
+                return Err(NotKept);
             }
             match state
                 .automations

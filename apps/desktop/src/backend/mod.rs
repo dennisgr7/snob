@@ -382,9 +382,8 @@ pub trait AutomationsBackend: Send + Sync + 'static {
     /// problems and its clashes with every other one.
     fn automation_problems(&self, automation: Automation) -> Answer<Vec<Problem>>;
 
-    /// Keeps `automation`, finished or not, and says why when it could
-    /// not be kept.
-    fn save_automation(&self, automation: Automation) -> Answer<Result<(), String>>;
+    /// Keeps `automation`, finished or not, or says it could not be kept.
+    fn save_automation(&self, automation: Automation) -> Answer<Result<(), NotKept>>;
 
     /// Removes the automation `id` and its history: never `watch.toml`'s.
     fn remove_automation(&self, id: String) -> Answer<bool>;
@@ -475,8 +474,8 @@ pub trait McpBackend: Send + Sync + 'static {
     /// be read.
     fn mcp_settings(&self) -> Answer<Option<McpSettings>>;
 
-    /// Changes them, answering them as kept after, or why not.
-    fn change_mcp(&self, change: McpChange) -> Answer<Result<McpSettings, String>>;
+    /// Changes them, answering them as kept after, or that they were not.
+    fn change_mcp(&self, change: McpChange) -> Answer<Result<McpSettings, NotKept>>;
 
     /// What `client` adds to its configuration to start a server that takes
     /// them; `None` when it could not be made (no `snob` beside the app).
@@ -645,6 +644,12 @@ pub enum Short {
     /// It was asked to stop.
     Stopped,
 }
+
+/// A change the engine refused or could not keep, which the page says in
+/// its own words: **the engine's sentence goes to the log**, never on screen
+/// as it is written, in English inside an app that may speak another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotKept;
 
 /// Why a run of an automation was not started, which the page says in
 /// its own words: **the engine's reason is never shown as it is written**.

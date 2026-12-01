@@ -182,8 +182,8 @@ struct State {
     started_runs: Vec<Run>,
     next_run: Next,
     ids_made: u32,
-    /// Why every save of an automation fails, when it does.
-    save_fails: Option<String>,
+    /// Whether every save of an automation fails.
+    save_fails: bool,
     /// What a scan of each account costs, when not the default.
     scan_costs: HashMap<Pk, Cost>,
     /// The scans stored, by whose they are.
@@ -299,7 +299,7 @@ impl Scripted {
             started_runs: Vec::new(),
             next_run: Next::Never,
             ids_made: 0,
-            save_fails: None,
+            save_fails: false,
             scan_costs: HashMap::new(),
             kept_scans: HashMap::new(),
             scan_steps: HashMap::new(),

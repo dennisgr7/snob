@@ -888,7 +888,7 @@ async fn a_name_typed_renames_the_automation_and_an_empty_one_is_what_leaving_as
 async fn a_failure_to_keep_is_said_under_the_canvas(cx: &mut TestAppContext) {
     let backend = scripted(vec![daily()]);
     backend.script(|script| {
-        script.save_fails("the disk is full");
+        script.save_fails();
     });
     let app = in_editor(cx, backend.clone()).await;
     app.click(cx, "editor-triggers");
@@ -900,7 +900,7 @@ async fn a_failure_to_keep_is_said_under_the_canvas(cx: &mut TestAppContext) {
         assert_eq!(said.role(), Some(Role::Status));
         assert_eq!(
             said.label(),
-            Some("The automation could not be kept: the disk is full")
+            Some("The automation could not be kept. The log says why.")
         );
     });
 }

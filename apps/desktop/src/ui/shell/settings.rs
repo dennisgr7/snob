@@ -45,8 +45,8 @@ pub(crate) enum McpSaid {
     AddressCopied,
     /// The key was copied.
     KeyCopied,
-    /// A change was refused, and why.
-    Refused(String),
+    /// A change was refused or not kept: why is in the log.
+    Refused,
 }
 
 /// The question deleting history asks first.
@@ -170,7 +170,7 @@ impl SettingsPage {
                         this.mcp = Some(Some(settings));
                         this.mcp_said = None;
                     }
-                    Err(why) => this.mcp_said = Some(McpSaid::Refused(why)),
+                    Err(_) => this.mcp_said = Some(McpSaid::Refused),
                 }
                 cx.notify();
             })

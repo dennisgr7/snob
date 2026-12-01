@@ -413,7 +413,7 @@ impl Shell {
         };
         cx.spawn(async move |this, cx| {
             let kept = match kept {
-                Some(kept) => Some(kept.await.unwrap_or_else(|_| Err(String::new()))),
+                Some(kept) => Some(kept.await.unwrap_or(Err(crate::backend::NotKept))),
                 None => None,
             };
             let gone = match removed {
@@ -450,7 +450,7 @@ impl AutomationsPage {
         &mut self,
         id: &str,
         gone: bool,
-        kept: Option<Result<(), String>>,
+        kept: Option<Result<(), crate::backend::NotKept>>,
         copy: Option<Automation>,
         judged: Vec<Problem>,
         cx: &mut Context<Self>,
@@ -465,15 +465,15 @@ impl AutomationsPage {
                     None => self.automations.push(copy.clone()),
                 }
                 if let Some(edit) = &mut self.edit {
-                    if matches!(edit.said, Some(Said::NotKept(_))) {
+                    if matches!(edit.said, Some(Said::NotKept)) {
                         edit.said = None;
                     }
                     edit.state.judged(copy, judged);
                 }
             }
-            (Some(Err(why)), _) => {
+            (Some(Err(_)), _) => {
                 if let Some(edit) = &mut self.edit {
-                    edit.said = Some(Said::NotKept(why));
+                    edit.said = Some(Said::NotKept);
                 }
             }
             _ => {}

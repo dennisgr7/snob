@@ -192,7 +192,10 @@ its version is the release's ("Release and packaging"). GPUI comes through
 - **Every word is in `locales/en/snob.ftl` and `locales/es/snob.ftl`**, chosen
   by the system's language unless one is chosen in the settings, and held to
   the same messages by a test. Spanish belongs there; `language.rs` does not
-  scan `.ftl`.
+  scan `.ftl`. **An engine's sentence is never shown as it is written**, in
+  English inside an app that may speak another: the backend answers why in a
+  word of the app's (`RunRefused`, `NotKept`), the page says it in its own
+  words, and the engine's sentence goes to the log.
 - **Closing the window is leaving, but on macOS**, where the app stays in the
   Dock and a click there opens the window again (`main.rs`).
 

@@ -340,7 +340,7 @@ pub(crate) fn mcp_said_words(said: &McpSaid, look: &Look) -> String {
         McpSaid::NotMade => look.tr("settings-mcp-not-made"),
         McpSaid::AddressCopied => look.tr("settings-mcp-address-copied"),
         McpSaid::KeyCopied => look.tr("settings-mcp-key-copied"),
-        McpSaid::Refused(why) => look.tr_with("settings-mcp-refused", &[("why", why)]),
+        McpSaid::Refused => look.tr("settings-mcp-refused"),
     }
 }
 
@@ -1288,7 +1288,7 @@ fn row(
         }
         Row::McpClients => {
             let note = match &mcp_said {
-                Some(said @ (McpSaid::Copied(..) | McpSaid::NotMade | McpSaid::Refused(_))) => {
+                Some(said @ (McpSaid::Copied(..) | McpSaid::NotMade | McpSaid::Refused)) => {
                     mcp_said_words(said, look)
                 }
                 _ => look.tr("settings-mcp-clients-note"),
