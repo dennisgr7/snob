@@ -37,7 +37,7 @@ use snob_ig::shortcode::MediaPk;
 
 use crate::actions::lists::target;
 use crate::actions::posts::{self, Post};
-use crate::automation::watch::Watched;
+use crate::automation::monitor::Watched;
 use crate::session::app::Acting;
 use snob_core::outcome::Outcome;
 
@@ -537,7 +537,7 @@ pub async fn save_new(app: &Acting, tick: &mut super::TickReport, watched: &Watc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation::watch::PostsWatch;
+    use crate::automation::monitor::PostsWatch;
 
     /// Without a browser the grid cannot be read, so the posts are skipped
     /// and said to be, and nothing at all is sent for them.

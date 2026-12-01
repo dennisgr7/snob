@@ -477,7 +477,7 @@ const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 8] = [
     ("api", &[]),
     // The door: no part of the engine below it reaches back up to it.
     ("engine", &["api"]),
-    ("automation::watch", &["automation::automations"]),
+    ("automation::monitor", &["automation::automations"]),
     ("automation::automations", &["api"]),
     ("reels", &[]),
     // A reel's like: no schedule, monitor or automation ever likes.
@@ -795,7 +795,7 @@ const FEED_AND_REPORT: [&str; 31] = [
 const NO_FEED_IN: [&str; 5] = [
     "crates/snob-cli/",
     "crates/snob-mcp/",
-    "crates/snob-engine/src/automation/watch/",
+    "crates/snob-engine/src/automation/monitor/",
     "crates/snob-engine/src/automation/automations/",
     ENGINE_SRC,
 ];
@@ -882,7 +882,7 @@ fn the_feed_is_kept_out_of_the_engine_but_the_section_and_its_browser() {
         "crates/snob-engine/src/actions/posts/mod.rs",
         "crates/snob-engine/src/actions/lists/walk.rs",
         "crates/snob-engine/src/session/app.rs",
-        "crates/snob-engine/src/automation/watch/tick.rs",
+        "crates/snob-engine/src/automation/monitor/tick.rs",
         "crates/snob-engine/src/automation/automations/read.rs",
         "crates/snob-cli/src/commands/post.rs",
         "crates/snob-mcp/src/tools.rs",
@@ -1043,13 +1043,13 @@ fn a_part_of_the_engine_that_names_up_is_caught() {
 //! Says `crate::session::app` in a comment.
 use crate::{foundations::host, platform::system::pipe};
 use crate::platform::{
-    // crate::automation::watch
+    // crate::automation::monitor
     files::{keep, Kept},
     ffmpeg,
 };
 use crate::actions::writes::{self, like::Heart};
 fn f() { crate::platform::system::env::flag(\"X\"); snob_crate::session::app::x(); }
-    // crate::automation::watch
+    // crate::automation::monitor
 mod tests {
     use crate::automation::automations;
 }
@@ -1082,7 +1082,7 @@ mod tests {
             of("browser", &["platform::system", "foundations::sentences"]),
             of(
                 "automation::automations",
-                &["automation::watch", "actions::lists"]
+                &["automation::monitor", "actions::lists"]
             ),
             of("actions::posts", &["actions::media", "actions::lists"]),
             of("actions::writes::like", &["actions::writes::follow"]),
@@ -1092,27 +1092,27 @@ mod tests {
     assert_eq!(
         engine_broken(&[
             of("platform::system", &["session::app"]),
-            of("actions::lists", &["automation::watch"]),
+            of("actions::lists", &["automation::monitor"]),
             of("actions::media", &["actions::posts"]),
             of("foundations::sentences", &["actions::posts"]),
             of("browser", &["foundations::sentences"]),
             of("foundations::exit", &["session::app"]),
-            of("session::app", &["automation::watch"]),
-            of("automation::watch", &["automation::automations"]),
+            of("session::app", &["automation::monitor"]),
+            of("automation::monitor", &["automation::automations"]),
             of("automation::automations", &["actions::writes::follow"]),
             of("store", &["foundations::host"]),
         ]),
         [
-            "actions::lists names crate::automation::watch, which is not its to name",
-            "actions::lists names crate::automation::watch, which it stands under",
+            "actions::lists names crate::automation::monitor, which is not its to name",
+            "actions::lists names crate::automation::monitor, which it stands under",
             "actions::media names crate::actions::posts, which it stands under",
             "automation::automations names crate::actions::writes::follow, which is not its to name",
-            "automation::watch names crate::automation::automations, which is not its to name",
+            "automation::monitor names crate::automation::automations, which is not its to name",
             "browser reaches crate::actions::posts through what it names, which it stands under",
             "foundations::exit names crate::session::app, which it stands under",
             "foundations::sentences names crate::actions::posts, which it stands under",
             "platform::system names crate::session::app, which it stands under",
-            "session::app names crate::automation::watch, which is not its to name",
+            "session::app names crate::automation::monitor, which is not its to name",
             "store names crate::foundations::host, which it stands under",
         ]
     );
@@ -1159,12 +1159,12 @@ fn a_part_that_names_the_door_or_a_write_is_caught() {
         engine_broken(&[
             of("session::app", &["api", "engine"]),
             of("actions::profile", &["actions::writes::gate"]),
-            of("automation::watch", &["actions::writes::like"]),
+            of("automation::monitor", &["actions::writes::like"]),
             of("engine", &["actions::lists"]),
         ]),
         [
             "actions::profile names crate::actions::writes::gate, which is not its to name",
-            "automation::watch names crate::actions::writes::like, which is not its to name",
+            "automation::monitor names crate::actions::writes::like, which is not its to name",
             "engine names crate::actions::lists, which it stands under",
             "session::app names crate::api, which is not its to name",
             "session::app names crate::engine, which is not its to name",

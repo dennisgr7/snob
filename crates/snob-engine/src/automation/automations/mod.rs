@@ -35,7 +35,7 @@ use snob_core::automation::{Automation, Planned, Problem, WATCH_TOML};
 use snob_core::watch::schedule::{self, Due};
 use snob_core::{Epoch, Pk};
 
-use crate::automation::watch::Watched;
+use crate::automation::monitor::Watched;
 
 pub use snob_core::automation;
 
@@ -212,9 +212,9 @@ pub fn next_run(
 
 /// The monitor's entries for the lists and posts `reads` asks for, one per
 /// account and viewer as `watch.toml` has them, the account in use standing
-/// for a viewer not named: what a tick reads ([`crate::automation::watch::tick`]).
+/// for a viewer not named: what a tick reads ([`crate::automation::monitor::tick`]).
 pub fn watched(reads: &[Planned], in_use: Option<Pk>) -> Vec<Watched> {
-    crate::automation::watch::watched::watched_of_reads(reads, in_use)
+    crate::automation::monitor::watched::watched_of_reads(reads, in_use)
 }
 
 /// Starts a run of the automation `id` now, apart from the program asking:

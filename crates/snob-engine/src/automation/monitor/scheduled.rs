@@ -320,7 +320,7 @@ pub fn seed_for(paths: &AppPaths, schedule: &Schedule, now: Epoch) -> Result<Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation::watch::test_fixtures::known_account;
+    use crate::automation::monitor::test_fixtures::known_account;
     use snob_core::Pk;
 
     #[test]

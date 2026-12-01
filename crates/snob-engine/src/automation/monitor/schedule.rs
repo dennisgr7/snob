@@ -54,7 +54,7 @@ pub fn schedule_from(given: &Spec, configured: Option<&WatchConfig>) -> Result<S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation::watch::test_fixtures::watch_toml;
+    use crate::automation::monitor::test_fixtures::watch_toml;
     use snob_core::watch::schedule;
     use std::time::Duration;
 

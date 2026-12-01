@@ -15,8 +15,8 @@ use snob_core::watch::posts::Basis as PostsBasis;
 use snob_core::{Epoch, Pk};
 
 use super::read::{Changes, Found};
-use crate::automation::watch::posts::PostsSkipped;
-use crate::automation::watch::{ListReport, Skipped, TickReport};
+use crate::automation::monitor::posts::PostsSkipped;
+use crate::automation::monitor::{ListReport, Skipped, TickReport};
 use crate::foundations::exit;
 
 /// How many usernames each list of a finding keeps.
@@ -62,7 +62,7 @@ pub enum Said {
         renamed: usize,
         posts: Option<PostsSaid>,
         /// The lists (`followers`, `following`) Instagram said it shows only
-        /// part of (`watch::Skipped::Limited`), among those refused.
+        /// part of (`monitor::Skipped::Limited`), among those refused.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         limited: Vec<String>,
         /// Every list refused, whatever why, `limited` among them, so a
@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn a_tick_is_kept_with_each_list_its_basis_and_its_posts() {
-        use crate::automation::watch::{TickList, TickPosts, WatchReport};
+        use crate::automation::monitor::{TickList, TickPosts, WatchReport};
 
         let followers = ListReport {
             kind: ListKind::Followers,
@@ -429,7 +429,7 @@ mod tests {
 
     #[test]
     fn posts_alone_read_within_the_hour_are_neither_refused_nor_never_stored() {
-        use crate::automation::watch::{TickPosts, WatchReport};
+        use crate::automation::monitor::{TickPosts, WatchReport};
 
         let report = WatchReport {
             account_pk: Pk::new(3),
@@ -481,7 +481,7 @@ mod tests {
     /// list, and a run kept before the field reads as naming none.
     #[test]
     fn a_list_instagram_showed_only_part_of_is_refused_by_name() {
-        use crate::automation::watch::{TickList, WatchReport};
+        use crate::automation::monitor::{TickList, WatchReport};
 
         let report = WatchReport {
             account_pk: Pk::new(3),

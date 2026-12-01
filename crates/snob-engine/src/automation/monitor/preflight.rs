@@ -216,7 +216,7 @@ pub async fn baseline_now(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation::watch::wire::check_json;
+    use crate::automation::monitor::wire::check_json;
 
     #[test]
     fn not_posting_is_not_the_same_as_having_nowhere_to_post() {

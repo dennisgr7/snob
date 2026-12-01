@@ -7,8 +7,8 @@ use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
 use snob_core::{duration, watch::schedule};
 use snob_engine::actions::lists::{target, walk};
-use snob_engine::automation::watch::check::{CheckReport, Verdict, What};
-use snob_engine::automation::watch::webhook::{self, Webhook};
+use snob_engine::automation::monitor::check::{CheckReport, Verdict, What};
+use snob_engine::automation::monitor::webhook::{self, Webhook};
 use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::ig::a_client_would_use_a_page;
 use snob_engine::foundations::pace::{ACCOUNTS_PER_PAGE, PAGES_PER_SITTING};
@@ -873,7 +873,7 @@ fn format_for(url: &str) -> snob_engine::local::watch_config::WebhookFormat {
 mod tests {
     use super::*;
     use crate::commands::watch::fixtures::watch_toml;
-    use snob_engine::automation::watch::check::Checked;
+    use snob_engine::automation::monitor::check::Checked;
 
     /// `--dry-run` does not read the file it has already decided not to touch.
     ///

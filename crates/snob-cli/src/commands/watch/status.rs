@@ -4,12 +4,12 @@
 use anyhow::Result;
 use snob_core::model::printable;
 use snob_core::outcome::Outcome;
-use snob_engine::automation::watch::Watched;
-use snob_engine::automation::watch::status::{
+use snob_engine::automation::monitor::Watched;
+use snob_engine::automation::monitor::status::{
     MarkOf, NextRun, PostsOf, Recorded, RunOf, snapshot, timing_of,
 };
-use snob_engine::automation::watch::watched::watched_from;
-use snob_engine::automation::watch::webhook;
+use snob_engine::automation::monitor::watched::watched_from;
+use snob_engine::automation::monitor::webhook;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::watch_config::WatchConfig;
@@ -68,7 +68,7 @@ pub fn status(
     if owed.given_up > 0 {
         crate::ui::say!(
             "{}",
-            snob_engine::automation::watch::run::given_up_sentence(owed.given_up)
+            snob_engine::automation::monitor::run::given_up_sentence(owed.given_up)
         );
     }
     if owed.waiting > 0 {
@@ -299,8 +299,8 @@ mod tests {
     use super::*;
     use crate::commands::watch::fixtures::{test_app, user, watch_toml};
     use snob_core::{Epoch, Pk};
-    use snob_engine::automation::watch::status::{health, recorded};
-    use snob_engine::automation::watch::{TickReport, WatchReport};
+    use snob_engine::automation::monitor::status::{health, recorded};
+    use snob_engine::automation::monitor::{TickReport, WatchReport};
     use snob_engine::fixtures::{self, WatchRun};
     use snob_engine::session::app::Viewer;
     use std::time::Duration;
@@ -483,12 +483,12 @@ viewer = 2
     fn both_probes_say_the_same_thing_about_an_unconfigured_machine() {
         let empty = tempfile::tempdir().unwrap();
         let empty_owed =
-            snob_engine::automation::watch::run::owed_all(&AppPaths::rooted_at(empty.path()), "");
+            snob_engine::automation::monitor::run::owed_all(&AppPaths::rooted_at(empty.path()), "");
         let ok = ran(Outcome::Ok);
         let status = health(None, &[of(&ok)], &[], empty_owed, NOW, None);
         assert_eq!(status.notes.len(), 1, "{:?}", status.notes);
 
-        let check = snob_engine::automation::watch::check::without_a_session(None, None, NOW);
+        let check = snob_engine::automation::monitor::check::without_a_session(None, None, NOW);
         assert_eq!(check.checked.len(), 1, "{:?}", check.checked);
 
         assert_eq!(
@@ -533,7 +533,7 @@ viewer = 2
                 posts: None,
             };
             let tick = TickReport::for_test(report, 1, NOW - Duration::from_secs(60));
-            snob_engine::automation::watch::commit(&mut app, &tick, None).unwrap();
+            snob_engine::automation::monitor::commit(&mut app, &tick, None).unwrap();
         }
         let file = watch_toml(
             "schema = 2\nevery = \"6h\"\n\n[[account]]\ntarget = \"self\"\nviewer = 1\n\n\

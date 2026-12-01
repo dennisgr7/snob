@@ -4,9 +4,9 @@
 
 use anyhow::Result;
 use snob_core::outcome::Outcome;
-use snob_engine::automation::watch::delivery::delivery_from;
-use snob_engine::automation::watch::run::{drain_all, owed_all, settle_all};
-use snob_engine::automation::watch::webhook;
+use snob_engine::automation::monitor::delivery::delivery_from;
+use snob_engine::automation::monitor::run::{drain_all, owed_all, settle_all};
+use snob_engine::automation::monitor::webhook;
 use snob_engine::foundations::exit::ExitError;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;

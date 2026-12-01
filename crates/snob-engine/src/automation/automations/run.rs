@@ -1,5 +1,5 @@
 //! Running automations kept as files: lists and posts through the monitor's
-//! runner (`watch::run`), other actions through `automations::read`, reports
+//! runner (`monitor::run`), other actions through `automations::read`, reports
 //! to their own webhooks, and a row in their history ([`Recorded`]) with a
 //! heartbeat while they go.
 
@@ -20,11 +20,11 @@ use super::read::{self, Found};
 use super::said::{self, Said};
 use super::wire::{found_event, found_payload};
 use super::{Next, all, find, next_run, problems, watched};
-use crate::automation::watch::RunTiming;
-use crate::automation::watch::delivery::{Delivery, delivery_of, run_id, send_one};
-use crate::automation::watch::posts::refuse_what_cannot_be_saved;
-use crate::automation::watch::run::{RunItem, RunObserver, drain_all, run_viewers};
-use crate::automation::watch::wire::outgoing;
+use crate::automation::monitor::RunTiming;
+use crate::automation::monitor::delivery::{Delivery, delivery_of, run_id, send_one};
+use crate::automation::monitor::posts::refuse_what_cannot_be_saved;
+use crate::automation::monitor::run::{RunItem, RunObserver, drain_all, run_viewers};
+use crate::automation::monitor::wire::outgoing;
 use crate::foundations::exit::{ExitError, exit_code_for, from_chain};
 use crate::foundations::host::Front;
 use crate::session::app::{Acting, OpenConfig, Viewer};
@@ -77,9 +77,9 @@ impl RunSummary {
     }
 }
 
-/// Converts a `watch::run::RunSummary` into an automation `RunSummary`, turning
+/// Converts a `monitor::run::RunSummary` into an automation `RunSummary`, turning
 /// each `RunItem` into `Said`.
-pub fn summary_from_watch(watch: crate::automation::watch::run::RunSummary) -> RunSummary {
+pub fn summary_from_watch(watch: crate::automation::monitor::run::RunSummary) -> RunSummary {
     let found = watch
         .outcomes
         .into_iter()
@@ -140,7 +140,7 @@ impl Recorded {
     }
 
     /// What a `watch.toml` run came to, recorded in `shared.db`.
-    pub fn finish_watch(self, summary: &crate::automation::watch::run::RunSummary) {
+    pub fn finish_watch(self, summary: &crate::automation::monitor::run::RunSummary) {
         let found: Vec<Said> = summary
             .outcomes
             .iter()

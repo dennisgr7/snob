@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use snob_core::outcome::Outcome;
-use snob_engine::automation::watch;
+use snob_engine::automation::monitor;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -23,7 +23,7 @@ pub(super) fn diff(
     // Nothing is fetched here, so there is no bar to draw.
     let app = common::app(&secrets.session_of(account), account, false)?;
 
-    let report = watch::from_store(&app, args.target.as_deref())?;
+    let report = monitor::from_store(&app, args.target.as_deref())?;
 
     if args.output.json {
         let out = stored_json(app.viewer(), &report, snob_core::clock::now());

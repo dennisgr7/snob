@@ -578,8 +578,8 @@ async fn a_name_is_looked_up_once_and_its_profile_read_by_pk_after() {
 /// counters; the session is checked for nothing.
 #[tokio::test]
 async fn watch_check_reads_each_account_by_its_profile() {
-    use snob_engine::automation::watch::check::{CheckReport, Verdict, What, with_a_session};
-    use snob_engine::automation::watch::{Consent, Watched};
+    use snob_engine::automation::monitor::check::{CheckReport, Verdict, What, with_a_session};
+    use snob_engine::automation::monitor::{Consent, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -622,8 +622,8 @@ async fn watch_check_reads_each_account_by_its_profile() {
 /// database that has never walked it.
 #[tokio::test]
 async fn watch_check_reads_the_own_account_as_its_profile_opens() {
-    use snob_engine::automation::watch::Watched;
-    use snob_engine::automation::watch::check::{CheckReport, What, with_a_session};
+    use snob_engine::automation::monitor::Watched;
+    use snob_engine::automation::monitor::check::{CheckReport, What, with_a_session};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -692,7 +692,7 @@ async fn the_profile_query_copies_the_apps_variables_once_it_has_seen_them() {
 /// the first run learned, which cost the route definitions besides.
 #[tokio::test]
 async fn watch_once_on_a_known_third_party_costs_its_profile() {
-    use snob_engine::automation::watch::{self, Consent, Watched};
+    use snob_engine::automation::monitor::{self, Consent, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -700,8 +700,8 @@ async fn watch_once_on_a_known_third_party_costs_its_profile() {
     let watched = Watched::consented("someone".into(), Consent);
 
     let mut app = app_on(&server, &world, tmp.path());
-    let first = watch::tick(&mut app, &watched).await.unwrap();
-    watch::commit(&mut app, &first, None).unwrap();
+    let first = monitor::tick(&mut app, &watched).await.unwrap();
+    monitor::commit(&mut app, &first, None).unwrap();
     // The walks that lay the baseline come after.
     let sent = sent_since(&server, 0).await;
     assert_eq!(
@@ -711,7 +711,7 @@ async fn watch_once_on_a_known_third_party_costs_its_profile() {
     );
 
     let mut app = app_on(&server, &world, tmp.path());
-    let second = watch::tick(&mut app, &watched).await.unwrap();
+    let second = monitor::tick(&mut app, &watched).await.unwrap();
     assert_eq!(
         second.requests, 4,
         "its profile, opened as the app opens one"
@@ -838,7 +838,7 @@ async fn a_third_partys_counters_come_with_its_profile() {
 /// one request: the hover card.
 #[tokio::test]
 async fn watch_once_on_the_own_account_costs_one_request() {
-    use snob_engine::automation::watch::{self, Watched};
+    use snob_engine::automation::monitor::{self, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -846,12 +846,12 @@ async fn watch_once_on_the_own_account_costs_one_request() {
     let watched = Watched::own();
 
     let mut app = app_on(&server, &world, tmp.path());
-    let first = watch::tick(&mut app, &watched).await.unwrap();
-    watch::commit(&mut app, &first, None).unwrap();
+    let first = monitor::tick(&mut app, &watched).await.unwrap();
+    monitor::commit(&mut app, &first, None).unwrap();
 
     let since = common::requests(&server).await;
     let mut app = app_on(&server, &world, tmp.path());
-    let second = watch::tick(&mut app, &watched).await.unwrap();
+    let second = monitor::tick(&mut app, &watched).await.unwrap();
     assert_eq!(second.requests, 1);
     assert_eq!(
         relay_since(&server, since).await,
@@ -864,7 +864,7 @@ async fn watch_once_on_the_own_account_costs_one_request() {
 /// earlier one are not reused (`Pacer::begin_action`, `Acting::resolved_target`).
 #[tokio::test]
 async fn every_tick_on_one_app_reads_the_counters_anew() {
-    use snob_engine::automation::watch::{self, Watched};
+    use snob_engine::automation::monitor::{self, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -872,13 +872,13 @@ async fn every_tick_on_one_app_reads_the_counters_anew() {
     let watched = Watched::own();
 
     let mut app = app_on(&server, &world, tmp.path());
-    let baseline = watch::tick(&mut app, &watched).await.unwrap();
-    watch::commit(&mut app, &baseline, None).unwrap();
+    let baseline = monitor::tick(&mut app, &watched).await.unwrap();
+    monitor::commit(&mut app, &baseline, None).unwrap();
 
     for tick in ["second", "third"] {
         let since = common::requests(&server).await;
-        let report = watch::tick(&mut app, &watched).await.unwrap();
-        watch::commit(&mut app, &report, None).unwrap();
+        let report = monitor::tick(&mut app, &watched).await.unwrap();
+        monitor::commit(&mut app, &report, None).unwrap();
         assert_eq!(report.requests, 1, "the {tick} tick");
         assert_eq!(
             relay_since(&server, since).await,
@@ -893,7 +893,7 @@ async fn every_tick_on_one_app_reads_the_counters_anew() {
 /// moves, and the next run tries again.
 #[tokio::test]
 async fn a_page_not_ready_ends_the_tick_and_the_next_one_tries_again() {
-    use snob_engine::automation::watch::{self, Watched};
+    use snob_engine::automation::monitor::{self, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -913,15 +913,15 @@ async fn a_page_not_ready_ends_the_tick_and_the_next_one_tries_again() {
     };
     let watched = Watched::own();
     let mut app = app_of(&world);
-    let first = watch::tick(&mut app, &watched).await.unwrap();
-    watch::commit(&mut app, &first, None).unwrap();
+    let first = monitor::tick(&mut app, &watched).await.unwrap();
+    monitor::commit(&mut app, &first, None).unwrap();
     let marks = fixtures::all_watch_marks(&app).unwrap();
     assert_eq!(marks.len(), 2, "{marks:?}");
 
     world.app_calls_missing(true);
     let since = common::requests(&server).await;
     let mut app = app_of(&world);
-    let error = watch::tick(&mut app, &watched).await.unwrap_err();
+    let error = monitor::tick(&mut app, &watched).await.unwrap_err();
     assert_eq!(
         snob_engine::foundations::exit::code(snob_engine::foundations::exit::exit_code_for(&error)),
         1,
@@ -934,21 +934,21 @@ async fn a_page_not_ready_ends_the_tick_and_the_next_one_tries_again() {
 
     world.app_calls_missing(false);
     let mut app = app_of(&world);
-    let next = watch::tick(&mut app, &watched).await.unwrap();
+    let next = monitor::tick(&mut app, &watched).await.unwrap();
     assert_eq!(next.requests, 1);
 }
 
 /// A tab served a logged-out document ends the run as an expired session.
 #[tokio::test]
 async fn a_logged_out_document_ends_the_tick_with_exit_3() {
-    use snob_engine::automation::watch::{self, Watched};
+    use snob_engine::automation::monitor::{self, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
     world.refuse(common::SID);
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
-    let error = watch::tick(&mut app, &Watched::own()).await.unwrap_err();
+    let error = monitor::tick(&mut app, &Watched::own()).await.unwrap_err();
     assert_eq!(
         snob_engine::foundations::exit::code(snob_engine::foundations::exit::exit_code_for(&error)),
         3,
@@ -2916,8 +2916,8 @@ async fn a_likers_query_not_served_falls_back_to_the_rest_likers_once() {
 }
 
 /// What the monitor watches of an account whose posts alone are watched.
-fn posts_only(name: Option<&str>) -> snob_engine::automation::watch::Watched {
-    use snob_engine::automation::watch::{PostsWatch, Watched};
+fn posts_only(name: Option<&str>) -> snob_engine::automation::monitor::Watched {
+    use snob_engine::automation::monitor::{PostsWatch, Watched};
     let watched = match name {
         Some(name) => Watched::asking(name.to_string()),
         None => Watched::own(),
@@ -2926,13 +2926,13 @@ fn posts_only(name: Option<&str>) -> snob_engine::automation::watch::Watched {
 }
 
 /// An hour and a minute go by for the posts the monitor read, so the next
-/// run is allowed to read them again (`watch::posts::READ_AT_MOST_EVERY`).
+/// run is allowed to read them again (`monitor::posts::READ_AT_MOST_EVERY`).
 fn an_hour_passes(root: &std::path::Path) {
     fixtures::shift_watch_post_marks_at(&common::db_path(root), 3_660).unwrap();
 }
 
 /// The new posts a tick found, by pk, in the grid's order.
-fn news_of(tick: &snob_engine::automation::watch::TickReport) -> Vec<u64> {
+fn news_of(tick: &snob_engine::automation::monitor::TickReport) -> Vec<u64> {
     tick.report
         .posts
         .as_ref()
@@ -2949,13 +2949,13 @@ async fn tick_and_commit(
     server: &MockServer,
     world: &World,
     root: &std::path::Path,
-    watched: &snob_engine::automation::watch::Watched,
-) -> snob_engine::automation::watch::TickReport {
+    watched: &snob_engine::automation::monitor::Watched,
+) -> snob_engine::automation::monitor::TickReport {
     let mut app = app_on(server, world, root);
-    let tick = snob_engine::automation::watch::tick(&mut app, watched)
+    let tick = snob_engine::automation::monitor::tick(&mut app, watched)
         .await
         .unwrap();
-    snob_engine::automation::watch::commit(&mut app, &tick, None).unwrap();
+    snob_engine::automation::monitor::commit(&mut app, &tick, None).unwrap();
     tick
 }
 
@@ -3034,7 +3034,7 @@ async fn a_post_published_since_is_reported_once_and_never_again() {
 /// follows, and the grid is the one read more.
 #[tokio::test]
 async fn a_run_with_no_new_post_costs_the_profile_and_one_page() {
-    use snob_engine::automation::watch::{Consent, PostsWatch, Watched};
+    use snob_engine::automation::monitor::{Consent, PostsWatch, Watched};
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -3139,13 +3139,13 @@ async fn more_new_posts_than_three_pages_says_the_read_is_not_complete() {
 /// the run is an error.
 #[tokio::test]
 async fn a_private_account_not_followed_is_said_hidden_and_its_grid_is_not_asked_for() {
-    use snob_engine::automation::watch::posts::PostsSkipped;
+    use snob_engine::automation::monitor::posts::PostsSkipped;
 
     let world = World::new();
     let server = world.serve_web().await;
     let tmp = tempfile::tempdir().unwrap();
     let mut app = app_on(&server, &world, tmp.path());
-    let tick = snob_engine::automation::watch::tick(&mut app, &posts_only(Some("ghost")))
+    let tick = snob_engine::automation::monitor::tick(&mut app, &posts_only(Some("ghost")))
         .await
         .unwrap();
     assert_eq!(tick.posts_skipped(), Some(PostsSkipped::Hidden));
@@ -3162,7 +3162,7 @@ async fn a_private_account_not_followed_is_said_hidden_and_its_grid_is_not_asked
 /// In a cooldown nothing is sent for the posts, not even the profile.
 #[tokio::test]
 async fn posts_are_not_read_in_a_cooldown() {
-    use snob_engine::automation::watch::posts::PostsSkipped;
+    use snob_engine::automation::monitor::posts::PostsSkipped;
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -3182,16 +3182,16 @@ async fn posts_are_not_read_in_a_cooldown() {
     };
     let watched = posts_only(Some("someone"));
     let mut app = app_of();
-    let first = snob_engine::automation::watch::tick(&mut app, &watched)
+    let first = snob_engine::automation::monitor::tick(&mut app, &watched)
         .await
         .unwrap();
-    snob_engine::automation::watch::commit(&mut app, &first, None).unwrap();
+    snob_engine::automation::monitor::commit(&mut app, &first, None).unwrap();
     fixtures::shift_watch_post_marks_at(&paths.db_file(), 3_660).unwrap();
 
     common::start_cooldown(&budget, common::HOUR);
     let since = common::requests(&server).await;
     let mut app = app_of();
-    let tick = snob_engine::automation::watch::tick(&mut app, &watched)
+    let tick = snob_engine::automation::monitor::tick(&mut app, &watched)
         .await
         .unwrap();
     assert_eq!(tick.posts_skipped(), Some(PostsSkipped::Cooldown));
@@ -3203,7 +3203,7 @@ async fn posts_are_not_read_in_a_cooldown() {
 /// failure: the run sends nothing and ends well.
 #[tokio::test]
 async fn posts_read_less_than_an_hour_ago_are_not_read_again() {
-    use snob_engine::automation::watch::posts::PostsSkipped;
+    use snob_engine::automation::monitor::posts::PostsSkipped;
 
     let world = World::new();
     let server = world.serve_web().await;
@@ -3247,8 +3247,8 @@ async fn a_posts_only_entry_walks_no_list_and_asks_no_consent() {
 /// receipt does not move.
 #[tokio::test]
 async fn a_push_back_on_the_grid_still_reports_what_the_lists_found() {
-    use snob_engine::automation::watch::posts::PostsSkipped;
-    use snob_engine::automation::watch::{Consent, PostsWatch, Watched};
+    use snob_engine::automation::monitor::posts::PostsSkipped;
+    use snob_engine::automation::monitor::{Consent, PostsWatch, Watched};
     use wiremock::matchers::{body_string_contains, method, path};
 
     let world = World::new();
@@ -3313,7 +3313,7 @@ async fn a_tick_killed_before_its_commit_reports_the_same_posts_next_time() {
     world.person(ig::SOMEONE, |p| p.newer = 1);
     an_hour_passes(tmp.path());
     let mut app = app_on(&server, &world, tmp.path());
-    let lost = snob_engine::automation::watch::tick(&mut app, &watched)
+    let lost = snob_engine::automation::monitor::tick(&mut app, &watched)
         .await
         .unwrap();
     drop(app);
@@ -3324,8 +3324,8 @@ async fn a_tick_killed_before_its_commit_reports_the_same_posts_next_time() {
 
 /// An entry that watches `name`'s posts alone and saves them into `dir`,
 /// videos as the app's file, so no ffmpeg is asked after.
-fn saving_to(name: &str, dir: &std::path::Path) -> snob_engine::automation::watch::Watched {
-    use snob_engine::automation::watch::{PostsWatch, Watched};
+fn saving_to(name: &str, dir: &std::path::Path) -> snob_engine::automation::monitor::Watched {
+    use snob_engine::automation::monitor::{PostsWatch, Watched};
     Watched::asking(name.to_string()).watching(
         false,
         Some(PostsWatch {
@@ -3341,18 +3341,18 @@ async fn tick_saving(
     server: &MockServer,
     world: &World,
     root: &std::path::Path,
-    watched: &snob_engine::automation::watch::Watched,
+    watched: &snob_engine::automation::monitor::Watched,
     commit: bool,
-) -> snob_engine::automation::watch::TickReport {
+) -> snob_engine::automation::monitor::TickReport {
     let mut app = app_on(server, world, root);
-    let mut tick = snob_engine::automation::watch::tick(&mut app, watched)
+    let mut tick = snob_engine::automation::monitor::tick(&mut app, watched)
         .await
         .unwrap();
     snob_cli::commands::watch::posts::save_new(&app, &mut tick, watched)
         .await
         .unwrap();
     if commit {
-        snob_engine::automation::watch::commit(&mut app, &tick, None).unwrap();
+        snob_engine::automation::monitor::commit(&mut app, &tick, None).unwrap();
     }
     tick
 }

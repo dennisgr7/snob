@@ -618,7 +618,7 @@ pub fn next_run(paths: &AppPaths, config: &WatchConfig, now: Epoch) -> Option<Ne
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation::watch::test_fixtures::{known_account, watch_toml};
+    use crate::automation::monitor::test_fixtures::{known_account, watch_toml};
     use snob_core::Pk;
     use snob_core::outcome::Outcome;
     use snob_core::outcome::RecordedOutcome;

@@ -8,10 +8,10 @@ use snob_engine::automation::automations::run::{
     AutomationObserver, RunSummary as AutomationSummary,
 };
 use snob_engine::automation::automations::wire::{found_event, found_payload};
-use snob_engine::automation::watch::delivery::Delivery;
-use snob_engine::automation::watch::posts::PostsSkipped;
-use snob_engine::automation::watch::run::{RunObserver, RunSummary};
-use snob_engine::automation::watch::{RunTiming, Skipped, TickReport, Watched};
+use snob_engine::automation::monitor::delivery::Delivery;
+use snob_engine::automation::monitor::posts::PostsSkipped;
+use snob_engine::automation::monitor::run::{RunObserver, RunSummary};
+use snob_engine::automation::monitor::{RunTiming, Skipped, TickReport, Watched};
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::session::app::Viewer;
@@ -158,7 +158,7 @@ pub(super) async fn run_viewers(
     timing: RunTiming,
 ) -> RunSummary {
     let mut observer = CliObserver::new(printing);
-    let summary = snob_engine::automation::watch::run::run_viewers(
+    let summary = snob_engine::automation::monitor::run::run_viewers(
         paths,
         secrets,
         watched,

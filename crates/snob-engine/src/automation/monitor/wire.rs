@@ -597,8 +597,8 @@ fn basis_token(basis: Basis) -> &'static str {
 mod tests {
     use super::*;
     use crate::actions::lists::{Limited, Provenance};
-    use crate::automation::watch::test_fixtures::{list, post, posts_report, report_with, user};
-    use crate::automation::watch::{Consent, TickList, TickPosts};
+    use crate::automation::monitor::test_fixtures::{list, post, posts_report, report_with, user};
+    use crate::automation::monitor::{Consent, TickList, TickPosts};
     use snob_core::Pk;
     use snob_core::model::ListKind;
     use snob_core::watch::{Basis, ListDiff, Rename};

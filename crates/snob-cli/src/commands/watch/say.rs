@@ -6,9 +6,9 @@ use snob_core::watch::{Basis, ListDiff};
 use snob_engine::actions::lists::Provenance;
 use snob_engine::actions::posts::PostKind;
 use snob_engine::automation::automations::read::{Changes, Found};
-use snob_engine::automation::watch::check::Problem;
-use snob_engine::automation::watch::posts::{PostsReport, PostsSkipped, SavedPost};
-use snob_engine::automation::watch::{RunTiming, Skipped, TickReport, WatchReport};
+use snob_engine::automation::monitor::check::Problem;
+use snob_engine::automation::monitor::posts::{PostsReport, PostsSkipped, SavedPost};
+use snob_engine::automation::monitor::{RunTiming, Skipped, TickReport, WatchReport};
 use snob_engine::foundations::sentences;
 
 use crate::report;
@@ -594,7 +594,7 @@ mod tests {
     use snob_core::model::ListKind;
     use snob_core::watch::{Basis, ListDiff, Rename};
     use snob_core::{EpochMs, Pk};
-    use snob_engine::automation::watch::{ListReport, TickPosts};
+    use snob_engine::automation::monitor::{ListReport, TickPosts};
     use snob_engine::session::app::Held;
 
     /// Every reason a check can give says something.

@@ -7,7 +7,7 @@ use snob_engine::local::watch_config::WatchConfig;
 use crate::cli::WatchRunArgs;
 use crate::report;
 
-pub(super) use snob_engine::automation::watch::schedule::{
+pub(super) use snob_engine::automation::monitor::schedule::{
     When, calendar_from, names_no_schedule, schedule_from as engine_schedule_from,
     when_from as engine_when_from,
 };

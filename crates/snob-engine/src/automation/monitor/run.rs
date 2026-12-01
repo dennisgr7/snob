@@ -594,8 +594,8 @@ async fn tick_one(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation::watch::Consent;
-    use crate::automation::watch::test_fixtures::{
+    use crate::automation::monitor::Consent;
+    use crate::automation::monitor::test_fixtures::{
         app_on, app_posting_to, delivery_to, known_account, owed_long_ago,
     };
     use std::cell::RefCell;

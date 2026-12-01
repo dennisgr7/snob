@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use snob_core::outcome::Outcome;
-use snob_engine::automation::watch::webhook;
+use snob_engine::automation::monitor::webhook;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;

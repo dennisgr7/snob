@@ -13,8 +13,8 @@ use snob_core::model::ListKind;
 use snob_core::session::{Session, SessionOrigin};
 use snob_engine::actions::lists::{Provenance, retention};
 use snob_engine::api::CancelToken;
-use snob_engine::automation::watch::check::{self, CheckReport, Problem, Verdict, What};
-use snob_engine::automation::watch::{self, Consent, Skipped, TickReport, Watched};
+use snob_engine::automation::monitor::check::{self, CheckReport, Problem, Verdict, What};
+use snob_engine::automation::monitor::{self, Consent, Skipped, TickReport, Watched};
 use snob_engine::fixtures;
 use snob_engine::foundations::ig::IgClient;
 use snob_engine::foundations::pace::Pacer;
@@ -60,7 +60,7 @@ async fn mount_list(server: &MockServer, kind: &str, pks: &[u64]) {
 /// Moves every stored capture a day and an hour into the past.
 ///
 /// The monitor walks a list at most once a day however its counter moves
-/// (`watch::REUSE_WINDOW`), so a test about what a *walk* finds on the
+/// (`monitor::REUSE_WINDOW`), so a test about what a *walk* finds on the
 /// second run has to let a day go by between the two.
 fn a_day_passes(root: &std::path::Path) {
     fixtures::shift_snapshot_times_at(&db_path(root), None, None, 90_000).unwrap();
@@ -73,8 +73,8 @@ fn a_day_passes(root: &std::path::Path) {
 /// decide how anything looks. A test that only called `tick` would leave the
 /// marks where they were and prove nothing about the second run.
 async fn run(app: &mut Acting, watched: &Watched) -> TickReport {
-    let tick = watch::tick(app, watched).await.unwrap();
-    watch::commit(app, &tick, None).unwrap();
+    let tick = monitor::tick(app, watched).await.unwrap();
+    monitor::commit(app, &tick, None).unwrap();
     tick
 }
 
@@ -164,7 +164,7 @@ async fn a_capture_nobody_reported_is_not_a_baseline() {
     // Both lists walked and stored, and nothing reported on them. `tick` without
     // `commit` is that state exactly: the marks are `commit`'s to move, which is
     // what makes this what a hand-run of the list commands leaves behind.
-    let tick = watch::tick(&mut app, &Watched::own()).await.unwrap();
+    let tick = monitor::tick(&mut app, &Watched::own()).await.unwrap();
 
     let before = baseline_of(&app, Pk::new(42));
     assert_eq!(
@@ -178,7 +178,7 @@ async fn a_capture_nobody_reported_is_not_a_baseline() {
     );
 
     // One run of the monitor, and now there is one.
-    watch::commit(&mut app, &tick, None).unwrap();
+    monitor::commit(&mut app, &tick, None).unwrap();
 
     let after = baseline_of(&app, Pk::new(42));
     assert_eq!(after.verdict, Verdict::Ok, "{:?}", after.problem);
@@ -429,7 +429,7 @@ async fn a_second_watched_account_is_walked_as_itself() {
     let mut seen = Vec::new();
     for watched in [
         Watched::own(),
-        Watched::consented("other".into(), watch::Consent),
+        Watched::consented("other".into(), monitor::Consent),
     ] {
         seen.push(run(&mut app, &watched).await.report.account_pk);
     }
@@ -468,9 +468,9 @@ async fn a_tick_that_could_not_look_at_a_stranger_is_not_reported_as_the_viewer(
     start_cooldown(&budget, HOUR);
     let mut app = app_account_with(&server, &paths, budget.clone());
 
-    let outcome = watch::tick(
+    let outcome = monitor::tick(
         &mut app,
-        &Watched::consented("stranger".into(), watch::Consent),
+        &Watched::consented("stranger".into(), monitor::Consent),
     )
     .await;
 
@@ -494,7 +494,7 @@ async fn a_tick_that_could_not_look_at_a_stranger_is_not_reported_as_the_viewer(
 async fn only_a_recorded_answer_lets_an_unattended_run_read_a_stranger() {
     assert!(Watched::own().may_run_unattended());
     assert!(!Watched::asking("someone".into()).may_run_unattended());
-    assert!(Watched::consented("someone".into(), watch::Consent).may_run_unattended());
+    assert!(Watched::consented("someone".into(), monitor::Consent).may_run_unattended());
 }
 
 /// A report too old to be news settles even when no tick got as far as
@@ -590,7 +590,7 @@ async fn a_canceled_run_does_not_walk_the_second_list() {
     // mock was missing.
     mount_list(&server, "following", &[8, 9]).await;
 
-    let tick = watch::tick(&mut app, &Watched::own()).await.unwrap();
+    let tick = monitor::tick(&mut app, &Watched::own()).await.unwrap();
 
     let following = tick
         .lists
@@ -644,7 +644,7 @@ async fn a_critical_battery_stops_the_monitor_s_walks_between_pages() {
     let mut app = app(&server, tmp.path());
     app.stops_on_a_critical_battery(|| true);
 
-    let tick = watch::tick(&mut app, &Watched::own()).await.unwrap();
+    let tick = monitor::tick(&mut app, &Watched::own()).await.unwrap();
 
     for list in &tick.lists {
         assert!(
@@ -704,7 +704,7 @@ async fn a_battery_that_turns_critical_between_the_lists_stops_the_second() {
     let mut app = app(&server, tmp.path());
     app.stops_on_a_critical_battery(|| CRITICAL.load(Ordering::SeqCst));
 
-    let tick = watch::tick(&mut app, &Watched::own()).await.unwrap();
+    let tick = monitor::tick(&mut app, &Watched::own()).await.unwrap();
 
     let following = tick
         .lists
@@ -923,7 +923,7 @@ async fn a_cooldown_on_the_second_list_keeps_the_first_ones_news() {
 
     let budget = Arc::new(CooldownAfterTheFirstList(Default::default()));
     let mut app = app_with_at(&server, &db_path(tmp.path()), budget);
-    let tick = watch::tick(&mut app, &Watched::own())
+    let tick = monitor::tick(&mut app, &Watched::own())
         .await
         .expect("the first list's news must survive the second list's cooldown");
 
@@ -1137,7 +1137,7 @@ async fn a_baseline_run_seeds_the_rename_cursor() {
 /// about this at all, or an account that also has no recorded consent, whose
 /// line is the consent sentence with the cooldown as a clause after it.
 /// Matched on the reason rather than searched for a word, because the reason is
-/// what `watch::check` answers with -- the sentence is
+/// what `monitor::check` answers with -- the sentence is
 /// `commands::watch::say`'s and is not reachable from here.
 fn blames_the_cooldown(checked: &check::Checked) -> bool {
     matches!(

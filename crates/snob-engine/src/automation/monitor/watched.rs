@@ -150,8 +150,8 @@ pub fn watching_label(watched: &[Watched]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation::watch::group_by_viewer;
-    use crate::automation::watch::test_fixtures::watch_toml;
+    use crate::automation::monitor::group_by_viewer;
+    use crate::automation::monitor::test_fixtures::watch_toml;
     use snob_core::Epoch;
     use snob_core::automation::{Account, Filters};
 

@@ -261,7 +261,7 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
         1
     );
     assert_eq!(
-        misplaced_calls("crates/snob-engine/src/automation/watch/tick.rs", planted).len(),
+        misplaced_calls("crates/snob-engine/src/automation/monitor/tick.rs", planted).len(),
         1
     );
     assert_eq!(
@@ -324,7 +324,7 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
     }
     let by_path = "        Pacer::clear_for_the_person(&self.pacer).await?;\n";
     assert_eq!(
-        misplaced_calls("crates/snob-engine/src/automation/watch/tick.rs", by_path).len(),
+        misplaced_calls("crates/snob-engine/src/automation/monitor/tick.rs", by_path).len(),
         1
     );
     let saved = "        client.pacer().clear_for_the_person().await?;\n";

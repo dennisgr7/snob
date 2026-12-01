@@ -28,7 +28,7 @@
 //! | [`agents`] | the MCP server's settings, its key and a client's configuration, and the acts agents asked for |
 //! | [`actions`] | what is asked of Instagram or read back from history: lists and their crossings, profiles, posts, stories, highlights, downloads, fetches, history, imports, and the three writes |
 //! | [`reels`] | the app's Reels section, alone: the feed, play reports, a reel's files, comments and saves |
-//! | [`automation`] | the monitor (`watch`) and the automations |
+//! | [`automation`] | the monitor ([`automation::monitor`]) and the automations |
 //! | [`jobs`] | the walks that outlive the call that started them: a job's three processes, its files, its stored line |
 //! | [`api`] | every action as a [`api::UseCase`], listed by `api::entries()`, run by [`Engine::run`] |
 //! | `engine` | [`Engine`], the door: [`Engine::open`] is the only code that sets process-wide state |

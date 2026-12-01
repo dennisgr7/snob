@@ -2,8 +2,8 @@
 
 use anyhow::Result;
 use snob_core::model::printable;
-use snob_engine::automation::watch::check::{CheckReport, Verdict, What};
-use snob_engine::automation::watch::preflight::{self, PreflightOptions};
+use snob_engine::automation::monitor::check::{CheckReport, Verdict, What};
+use snob_engine::automation::monitor::preflight::{self, PreflightOptions};
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
@@ -158,8 +158,8 @@ pub(super) fn describe_check(report: &CheckReport) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::commands::watch::wire::check_json;
-    use snob_engine::automation::watch::check::Problem;
-    use snob_engine::automation::watch::preflight::not_posted;
+    use snob_engine::automation::monitor::check::Problem;
+    use snob_engine::automation::monitor::preflight::not_posted;
 
     #[test]
     fn not_posting_is_not_the_same_as_having_nowhere_to_post() {

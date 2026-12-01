@@ -395,7 +395,7 @@ processes snob detaches. `SNOB_NO_PARENT_WATCH` turns it off, out of the help.
 
 ### The monitor's posts
 
-`automation::watch::posts`: an entry with `[account.posts]` has its profile and one
+`automation::monitor::posts`: an entry with `[account.posts]` has its profile and one
 page of its grid read after its lists (up to `posts::UNTIL_PAGES`, 3, while
 nothing seen before turns up), from the browser only. **At most once an hour per
 account** (`READ_AT_MOST_EVERY`), nothing in a cooldown, no retry. Files go to

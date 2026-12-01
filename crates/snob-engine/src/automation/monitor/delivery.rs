@@ -323,7 +323,7 @@ pub fn run_id(now: Epoch, account_pk: Pk) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation::watch::test_fixtures::{
+    use crate::automation::monitor::test_fixtures::{
         app_posting_to, list, post, posts_report, report_with, user,
     };
     use snob_core::secret::Secret;

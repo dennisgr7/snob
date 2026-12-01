@@ -208,7 +208,7 @@ pub fn sent_to(name: &str, destination: &str) -> String {
     format!(
         "What changes in @{}'s lists is sent to {}.",
         printable(snob_engine::actions::lists::target::clean(name)),
-        snob_engine::automation::watch::webhook::shown(destination)
+        snob_engine::automation::monitor::webhook::shown(destination)
     )
 }
 

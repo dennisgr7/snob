@@ -576,14 +576,14 @@ pub const PREFLIGHT_EVENT: &str = "watch.preflight";
 /// branches on the rest, and **nothing is queued**: this is not a report, so
 /// there is nothing to retry and nothing to deduplicate.
 pub async fn webhook_of(
-    client: &crate::automation::watch::webhook::WebhookClient,
+    client: &crate::automation::monitor::webhook::WebhookClient,
     destination: String,
     signed: bool,
     run_id: &str,
     body: &str,
     content_type: &str,
 ) -> Checked {
-    use crate::automation::watch::webhook::Attempt;
+    use crate::automation::monitor::webhook::Attempt;
 
     // Built inside each arm, because the status differs; `describe_check`
     // builds its "{destination} answered {code}" sentence out of both fields.

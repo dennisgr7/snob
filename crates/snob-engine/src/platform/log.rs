@@ -108,13 +108,13 @@ const MOVED_IN_THE_ENGINE: &[(&str, &[&str])] = &[
     ("::purge", &["::accounts::purge"]),
     ("::mcp_acts", &["::agents::mcp_acts"]),
     ("::sentences", &["::foundations::sentences"]),
-    ("::engine::watch_posts", &["::automation::watch::posts"]),
+    ("::engine::watch_posts", &["::automation::monitor::posts"]),
     (
         "::engine::watch",
-        &["::automation::watch", "::actions::lists::retention"],
+        &["::automation::monitor", "::actions::lists::retention"],
     ),
-    ("::engine::check", &["::automation::watch::check"]),
-    ("::engine", &["::actions::lists", "::automation::watch"]),
+    ("::engine::check", &["::automation::monitor::check"]),
+    ("::engine", &["::actions::lists", "::automation::monitor"]),
     ("::profile", &["::actions::profile"]),
     ("::posts", &["::actions::posts"]),
     ("::stories", &["::actions::stories"]),
@@ -125,9 +125,10 @@ const MOVED_IN_THE_ENGINE: &[(&str, &[&str])] = &[
     ("::import", &["::actions::import"]),
     ("::follow", &["::actions::writes::follow"]),
     ("::like", &["::actions::writes::like"]),
-    ("::watch", &["::automation::watch"]),
+    ("::watch", &["::automation::monitor"]),
     ("::automations", &["::automation::automations"]),
     ("::automation::jobs", &["::jobs"]),
+    ("::automation::watch", &["::automation::monitor"]),
     ("::runtime::login", &["::accounts::login"]),
     ("::runtime::logout", &["::accounts::logout"]),
     ("::runtime::purge", &["::accounts::purge"]),
@@ -1026,15 +1027,15 @@ mod tests {
         assert!(!old.would_enable("snob_engine::browser::headless", &Level::INFO));
         assert!(old.would_enable("snob_engine::platform::system::interrupt", &Level::INFO));
         assert!(!old.would_enable("snob_engine::platform::system::interrupt", &Level::DEBUG));
-        assert!(old.would_enable("snob_engine::automation::watch::posts", &Level::TRACE));
-        assert!(old.would_enable("snob_engine::automation::watch::check", &Level::DEBUG));
-        assert!(!old.would_enable("snob_engine::automation::watch::webhook", &Level::INFO));
+        assert!(old.would_enable("snob_engine::automation::monitor::posts", &Level::TRACE));
+        assert!(old.would_enable("snob_engine::automation::monitor::check", &Level::DEBUG));
+        assert!(!old.would_enable("snob_engine::automation::monitor::webhook", &Level::INFO));
 
         // The monitor's run went to its own module and its retention stayed
         // with the lists; a follow went from the command to the engine.
         let split =
             chosen("snob_engine::engine::watch=debug,snob_cli::commands::follow=debug,warn");
-        assert!(split.would_enable("snob_engine::automation::watch", &Level::DEBUG));
+        assert!(split.would_enable("snob_engine::automation::monitor", &Level::DEBUG));
         assert!(split.would_enable("snob_engine::actions::lists::retention", &Level::DEBUG));
         assert!(!split.would_enable("snob_engine::actions::lists::walk", &Level::DEBUG));
         assert!(split.would_enable("snob_engine::actions::writes::follow", &Level::DEBUG));
@@ -1043,7 +1044,7 @@ mod tests {
         // like one that moved did not move.
         let lists = chosen("snob_engine::engine=debug,snob_engine::pipeline=debug,warn");
         assert!(lists.would_enable("snob_engine::actions::lists::walk", &Level::DEBUG));
-        assert!(lists.would_enable("snob_engine::automation::watch", &Level::DEBUG));
+        assert!(lists.would_enable("snob_engine::automation::monitor", &Level::DEBUG));
         assert!(!lists.would_enable("snob_engine::platform::system::pipe", &Level::INFO));
 
         // Old top-level engine modules and `snob_store::*` paths also map to
@@ -1056,7 +1057,7 @@ mod tests {
         );
         assert!(grouped.would_enable("snob_engine::platform::system::interrupt", &Level::INFO));
         assert!(grouped.would_enable("snob_engine::accounts::login", &Level::DEBUG));
-        assert!(grouped.would_enable("snob_engine::automation::watch::tick", &Level::TRACE));
+        assert!(grouped.would_enable("snob_engine::automation::monitor::tick", &Level::TRACE));
         assert!(grouped.would_enable("snob_engine::actions::posts::grid", &Level::DEBUG));
         assert!(grouped.would_enable("snob_engine::store::db::rate_budget", &Level::DEBUG));
         assert!(grouped.would_enable("snob_engine::store::paths", &Level::INFO));
@@ -1082,14 +1083,14 @@ mod tests {
     }
 
     /// A spec written before the engine's modules were moved to the homes
-    /// they have now (jobs out of `automation`, `runtime` split in five) still
-    /// selects what it did.
+    /// they have now (jobs out of `automation`, `runtime` split in five, the
+    /// monitor's module named for it) still selects what it did.
     #[test]
     fn a_spec_that_names_a_module_by_where_it_was_before_it_moved_still_selects_it() {
         let chosen = |spec: &str| filter(false, Some(spec), false).0;
         let jobs = chosen("snob_engine::automation::jobs=debug,warn");
         assert!(jobs.would_enable("snob_engine::jobs::supervise", &Level::DEBUG));
-        assert!(!jobs.would_enable("snob_engine::automation::watch", &Level::DEBUG));
+        assert!(!jobs.would_enable("snob_engine::automation::monitor", &Level::DEBUG));
         let cli = chosen("snob_cli::jobs=debug,warn");
         assert!(cli.would_enable("snob_engine::jobs::scan", &Level::DEBUG));
 
@@ -1116,6 +1117,11 @@ mod tests {
         let older = chosen("snob_engine::login=debug,snob_cli::app=debug,warn");
         assert!(older.would_enable("snob_engine::accounts::login", &Level::DEBUG));
         assert!(older.would_enable("snob_engine::session::app", &Level::DEBUG));
+
+        // The monitor, named for what it is.
+        let monitor = chosen("snob_engine::automation::watch::webhook=debug,warn");
+        assert!(monitor.would_enable("snob_engine::automation::monitor::webhook", &Level::DEBUG));
+        assert!(!monitor.would_enable("snob_engine::automation::monitor::tick", &Level::DEBUG));
     }
 
     #[test]
