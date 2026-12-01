@@ -9,7 +9,7 @@ use snob_core::doc::media::SavedPicture;
 use snob_core::doc::saved::{self, FailedFile, LeftFile, Past, Report, SavedFile};
 use snob_core::model::printable;
 use snob_ig::client::IgClient;
-use snob_ig::error::IgError;
+use snob_ig::error::{IgError, Reaction};
 use snob_ig::model::dash::Track;
 
 use super::{Kind, MAX_STORY_BYTES, Story};
@@ -678,6 +678,30 @@ pub async fn download_named(
         ),
     )
     .into())
+}
+
+/// Whether a failure answers every highlight after it: anything Instagram
+/// said that is not worth retrying (`IgError::reaction`, the one authority).
+pub(crate) fn is_a_refusal(e: &anyhow::Error) -> bool {
+    e.chain()
+        .find_map(|cause| cause.downcast_ref::<IgError>())
+        .is_some_and(|ig| ig.reaction() != Reaction::Retry)
+}
+
+/// The closing sentence of a download that did not save everything: the
+/// highlights that failed, and those never tried after a refusal, both
+/// counted.
+pub(crate) fn not_saved(failed: &[String], not_tried: &[usize], asked: usize) -> String {
+    let mut lines = failed.to_vec();
+    if !not_tried.is_empty() {
+        let rest: Vec<String> = not_tried.iter().map(ToString::to_string).collect();
+        lines.push(format!("not tried after that: {}", rest.join(", ")));
+    }
+    format!(
+        "{} of {asked} highlights could not be fully saved:\n{}",
+        failed.len() + not_tried.len(),
+        lines.join("\n")
+    )
 }
 
 /// How many stories download at once under `-d all` or a set.

@@ -29,8 +29,8 @@ pub use save::{
     stream_file, told_files, was_canceled, without_dir, without_dir_error,
 };
 pub(crate) use save::{
-    Listed, already_saved, best_weight, ends_the_run, join_best, joinable, keep_listed,
-    save_file_saying, save_named, smaller,
+    Listed, already_saved, best_weight, ends_the_run, is_a_refusal, join_best, joinable,
+    keep_listed, not_saved, save_file_saying, save_named, smaller,
 };
 #[cfg(test)]
 use save::{joined, without_addresses};
@@ -553,6 +553,14 @@ mod tests {
         let wrapped = anyhow::Error::new(IgError::RateLimited).context("could not save 3");
         assert!(stopped_the_run(&wrapped));
         assert!(!stopped_the_run(&anyhow::anyhow!("no space left")));
+    }
+
+    /// Every highlight not saved is counted, the ones never tried included.
+    #[test]
+    fn what_was_not_saved_counts_the_highlights_not_tried() {
+        let said = not_saved(&["highlight 2: refused".to_string()], &[3, 4, 5], 5);
+        assert!(said.starts_with("4 of 5 highlights"), "{said}");
+        assert!(said.ends_with("not tried after that: 3, 4, 5"), "{said}");
     }
 
     /// A failure's sentence handed to a program names no address: an error

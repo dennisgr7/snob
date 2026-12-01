@@ -4,8 +4,8 @@
 //! AGENTS.md says why the two are not one command with a flag. **The
 //! listings, the tray's and a highlight's, are the use case
 //! `api::media::Highlights`**; a download and the view read through an
-//! account kept open for them (`snob_engine::actions::highlights`), with the
-//! rules they keep.
+//! account kept open for them (`snob_engine::actions::highlights`,
+//! `save_highlights` for whole highlights), with the rules they keep.
 
 use std::path::Path;
 
@@ -14,12 +14,11 @@ use comfy_table::Cell;
 use snob_core::model::printable;
 use snob_engine::actions::highlights::{self, Fetched, Highlight, Listed, Tray};
 use snob_engine::actions::lists::target;
-use snob_engine::actions::media::{self, Story, download_many, was_canceled};
+use snob_engine::actions::media::{self, Story};
 use snob_engine::api;
 use snob_engine::platform::files;
 use snob_engine::runtime::app::{App, Viewer};
-use snob_engine::runtime::exit::{self, ExitCode, ExitError};
-use snob_engine::runtime::ig::{IgError, Reaction};
+use snob_engine::runtime::exit::{ExitCode, ExitError};
 use snob_engine::runtime::paths::AccountPaths;
 use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::sentences;
@@ -373,8 +372,8 @@ fn whole_highlights_to_stdout() -> anyhow::Error {
     )
 }
 
-/// Downloads whole entries: each one fetched and then saved the way `stories -d
-/// all` saves a reel, into one directory.
+/// Downloads whole highlights by their numbers in the tray
+/// (`highlights::save_highlights`), into one directory.
 async fn download_entries(
     app: &App,
     tray: &Tray,
@@ -389,96 +388,7 @@ async fn download_entries(
     if destination.is_some_and(files::is_stdout) {
         return Err(whole_highlights_to_stdout());
     }
-
-    let mut failed: Vec<String> = Vec::new();
-    let mut not_tried: &[usize] = &[];
-    let mut stopped_by = None;
-    for (at, &number) in numbers.iter().enumerate() {
-        if app.cancel().is_canceled() {
-            return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
-        }
-        // A step between entries, as between the pages of a list: each entry
-        // is one request, and a download of every highlight is one action.
-        if at > 0 && app.step_between().await {
-            return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
-        }
-        let entry = &tray.entries[number - 1];
-        let items = match highlights::items(app, tray, entry).await {
-            Ok(items) => items,
-            // The user, not the server: stopped as the downloads below stop.
-            Err(e) if was_canceled(&e) => return Err(e),
-            Err(e) => {
-                failed.push(format!("highlight {number}: {e}"));
-                // **Past a failure, not past a refusal.**
-                if is_a_refusal(&e) {
-                    stopped_by = Some(exit::exit_code_for(&e));
-                    not_tried = &numbers[at + 1..];
-                    break;
-                }
-                continue;
-            }
-        };
-        if items.is_empty() {
-            ui::info(&empty_highlight(tray, number));
-            continue;
-        }
-        ui::info(&format!(
-            "Highlight {number} {}- {}",
-            titled(entry),
-            match items.len() {
-                1 => "1 item".to_string(),
-                n => format!("{n} items"),
-            }
-        ));
-        let all: Vec<usize> = (1..=items.len()).collect();
-        if let Err(e) = download_many(
-            app,
-            stem_of(tray, number),
-            items,
-            all,
-            destination,
-            &media::Videos::Compat { say_how: false },
-        )
-        .await
-        {
-            if was_canceled(&e) {
-                return Err(e);
-            }
-            failed.push(format!("highlight {number}: {e}"));
-        }
-    }
-
-    if failed.is_empty() {
-        return Ok(ExitCode::Ok);
-    }
-    Err(ExitError::new(
-        stopped_by.unwrap_or(ExitCode::Error),
-        not_saved(&failed, not_tried, numbers.len()),
-    )
-    .into())
-}
-
-/// Whether an entry's failure answers every entry after it: anything but a
-/// failure worth retrying.
-fn is_a_refusal(e: &anyhow::Error) -> bool {
-    e.chain()
-        .find_map(|cause| cause.downcast_ref::<IgError>())
-        .is_some_and(|ig| ig.reaction() != Reaction::Retry)
-}
-
-/// The closing sentence of a download that did not save everything: the
-/// entries that failed, and those never tried after a refusal, both counted.
-fn not_saved(failed: &[String], not_tried: &[usize], asked: usize) -> String {
-    let mut lines = failed.to_vec();
-    if !not_tried.is_empty() {
-        let rest: Vec<String> = not_tried.iter().map(ToString::to_string).collect();
-        lines.push(format!("not tried after that: {}", rest.join(", ")));
-    }
-    format!(
-        "{} of {asked} highlights could not be fully saved:\n{}",
-        failed.len() + not_tried.len(),
-        lines.join("\n")
-    )
+    highlights::save_highlights(app, tray, &numbers, destination).await
 }
 
 /// The sentence for an item number the entry does not hold.
@@ -609,27 +519,6 @@ mod tests {
     use super::*;
     use snob_core::Epoch;
     use snob_engine::actions::media::Kind;
-
-    /// Every entry not saved is counted, the ones never tried included.
-    #[test]
-    fn what_was_not_saved_counts_the_entries_not_tried() {
-        let said = not_saved(&["highlight 2: refused".to_string()], &[3, 4, 5], 5);
-        assert!(said.starts_with("4 of 5 highlights"), "{said}");
-        assert!(said.ends_with("not tried after that: 3, 4, 5"), "{said}");
-    }
-
-    /// A dead session answers every entry after it; a network failure does
-    /// not. Ctrl+C never reaches this: the loop hands it back first, so it
-    /// exits 130 as Ctrl+C does everywhere else.
-    #[test]
-    fn a_refusal_is_anything_not_worth_retrying() {
-        assert!(is_a_refusal(&IgError::SessionExpired.into()));
-        assert!(is_a_refusal(&IgError::RateLimited.into()));
-        assert!(!is_a_refusal(&anyhow::anyhow!("a file would not write")));
-        let canceled: anyhow::Error = IgError::Canceled.into();
-        assert!(was_canceled(&canceled));
-        assert_eq!(exit::exit_code_for(&canceled), ExitCode::Interrupted);
-    }
 
     fn plain() -> Presentation {
         Presentation {
