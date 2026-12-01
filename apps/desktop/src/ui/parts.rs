@@ -1110,13 +1110,15 @@ pub fn shown_of(shown: &Shown, account: &Account) -> f32 {
 
 /// An account's picture in a circle of `size` logical pixels: the picture
 /// kept on disk, or its initial on the accent while there is none or it does
-/// not load. While it is read the circle is a quiet tint, and it comes in
-/// as `shown` goes from 0 to 1: fading in, and growing into the circle
-/// unless motion is reduced. **Not named here**: what holds it says whose
-/// picture it is.
+/// not load. While it is read the circle is a quiet tint with the initial
+/// in it, never an empty circle, and the picture comes in over it as
+/// `shown` goes from 0 to 1: fading in, and growing into the circle unless
+/// motion is reduced. **Not named here**: what holds it says whose picture
+/// it is.
 pub fn avatar(account: &Account, size: f32, look: &Look, shown: f32) -> Div {
     let palette = look.palette;
     let letter = initial(account);
+    let waiting = letter.clone();
     let fallback = move || {
         div()
             .size(px(size))
@@ -1140,11 +1142,26 @@ pub fn avatar(account: &Account, size: f32, look: &Look, shown: f32) -> Div {
                 size * (0.86 + 0.14 * shown)
             };
             circle
+                .relative()
                 .flex()
                 .items_center()
                 .justify_center()
                 .when(shown < 1.0, |circle| {
-                    circle.bg(color_at(palette.text, 0.08 * (1.0 - shown)))
+                    circle.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded_full()
+                            .bg(color_at(palette.text, 0.08))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(size * 0.45))
+                            .text_color(color(palette.secondary))
+                            .opacity(1.0 - shown)
+                            .child(waiting),
+                    )
                 })
                 .child(
                     img(picture.clone())
