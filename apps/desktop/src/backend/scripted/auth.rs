@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
-use snob_engine::runtime::CancelToken;
+use snob_engine::api::CancelToken;
 
 use super::{Asked, Script, Scripted, State};
 use crate::backend::reels::Reels as _;

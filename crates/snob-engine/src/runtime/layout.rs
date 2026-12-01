@@ -1,9 +1,6 @@
 //! Safe single-account-to-per-account layout migration facades.
 
-pub use crate::store::layout::{
-    LayoutError, Settled, adopt, pending, pending as pending_layout, settle,
-    settle as settle_layout, unadopt,
-};
+pub use crate::store::layout::{LayoutError, Settled, adopt, pending, settle, unadopt};
 
 /// Test-only database fixture helpers for integration tests (`tests/layout.rs`)
 /// so `store::db` and `rusqlite` stay private to `snob-engine`.

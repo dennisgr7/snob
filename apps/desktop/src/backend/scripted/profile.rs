@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use snob_core::{Epoch, Pk};
-use snob_engine::runtime::CancelToken;
+use snob_engine::api::CancelToken;
 use tokio::sync::{mpsc, watch};
 
 use super::{Asked, Script, Scripted, State};

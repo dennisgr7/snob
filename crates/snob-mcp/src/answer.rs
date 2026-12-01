@@ -2187,7 +2187,7 @@ mod tests {
     fn a_failure_in_the_call_keeps_what_was_served_before_it() {
         use snob_engine::runtime::host::{Progress as _, Served};
         let (front, _rx) =
-            crate::front::McpFront::new(snob_engine::runtime::CancelToken::default(), false);
+            crate::front::McpFront::new(snob_engine::api::CancelToken::default(), false);
         front.progress.served(&Served {
             list: snob_core::model::ListKind::Following,
             from: "walked",

@@ -47,7 +47,7 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use snob_core::secret::Secret;
 use snob_core::watch::sign;
-use snob_engine::runtime::CancelToken;
+use snob_engine::api::CancelToken;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{AbortHandle, JoinSet};

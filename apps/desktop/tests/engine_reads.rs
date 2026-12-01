@@ -27,9 +27,9 @@ use snob_desktop::backend::{
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::Named;
 use snob_desktop::state::profile::{Side, Tab};
+use snob_engine::api::CancelToken;
 use snob_engine::browser;
 use snob_engine::platform::log;
-use snob_engine::runtime::CancelToken;
 use snob_engine::runtime::ig::Page;
 use snob_engine::sandbox::Sandbox;
 use snob_fake_ig::tab::TestTab;

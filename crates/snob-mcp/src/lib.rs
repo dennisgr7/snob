@@ -57,8 +57,8 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceError, ServiceExt};
 use serde_json::{Value, json};
+use snob_engine::api::CancelToken;
 use snob_engine::api::{AgentYes, Ahead, By, Call, Who, Yes};
-use snob_engine::runtime::CancelToken;
 
 use crate::args::{ConfirmInChat, ConfirmedVia};
 use crate::exit::ExitCode;

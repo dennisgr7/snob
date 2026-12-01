@@ -25,9 +25,9 @@ use std::process::{Command, Output};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use snob_engine::api::CancelToken;
 use snob_engine::browser::{self, cdp};
 use snob_engine::fixtures;
-use snob_engine::runtime::CancelToken;
 use snob_engine::runtime::budget;
 use snob_engine::runtime::fs_security::{remove_tree_patiently, rename_patiently};
 use snob_engine::runtime::ig::allowlist::Operation;

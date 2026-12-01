@@ -25,7 +25,7 @@ use gpui_kit::{
     SharedString, Subscription, UniformListScrollHandle, WeakEntity, Window,
 };
 use snob_core::{Epoch, Pk};
-use snob_engine::runtime::CancelToken;
+use snob_engine::api::CancelToken;
 use tokio::sync::{mpsc, watch};
 
 use super::Shell;

@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
-use snob_engine::runtime::CancelToken;
+use snob_engine::api::CancelToken;
 use snob_engine::runtime::disk::{Size, Volume};
 use snob_engine::runtime::login::Failure;
 use snob_engine::runtime::storage::Kind;

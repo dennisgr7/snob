@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use snob_core::{Epoch, Pk};
-use snob_engine::runtime::CancelToken;
+use snob_engine::api::CancelToken;
 use tokio::sync::{oneshot, watch};
 
 use super::{Asked, Script, Scripted};

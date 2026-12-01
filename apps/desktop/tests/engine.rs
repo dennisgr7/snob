@@ -317,7 +317,7 @@ fn a_call_as_an_account_signed_out_elsewhere_is_refused_not_made_as_another() {
     use snob_desktop::backend::{NotStarted, Unread, Walked};
     use snob_desktop::state::flow::Named;
     use snob_desktop::state::profile::Side;
-    use snob_engine::runtime::CancelToken;
+    use snob_engine::api::CancelToken;
 
     let Some((_root, sandbox, engine)) = backend() else {
         return;

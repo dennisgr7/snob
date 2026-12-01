@@ -20,7 +20,7 @@ use gpui_kit::{
 };
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
-use snob_engine::runtime::CancelToken;
+use snob_engine::api::CancelToken;
 use snob_engine::runtime::login::Failure;
 use tokio::sync::watch;
 

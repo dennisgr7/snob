@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 use snob_engine::actions::media::{Bounds, Selection, VideosAsked};
-use snob_engine::runtime::VideoQuality;
+use snob_engine::runtime::watch_config::VideoQuality;
 
 use crate::tools::cases::Found;
 use crate::tools::content::{SAVE_AT_MOST, SAVE_WITHIN};
