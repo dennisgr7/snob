@@ -158,7 +158,9 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
 
 ## Tests
 
-- Unit tests in `#[cfg(test)] mod tests` at the bottom of the file; integration
+- Unit tests in `#[cfg(test)] mod tests` at the bottom of the file, or, where
+  they outweigh the code, in a `tests.rs` of the module's own (`#[cfg(test)] mod
+  tests;`), which every guard reads as test code; integration
   tests in `crates/<crate>/tests/`, fixtures in `tests/common/`; the app's in
   three binaries, its window's tests as modules of `apps/desktop/tests/app/`
   (docs/app.md, "Its tests"). **A test name

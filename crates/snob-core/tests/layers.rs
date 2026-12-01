@@ -518,10 +518,18 @@ fn canonical_part(segments: &[&str]) -> Option<String> {
 }
 
 /// The part of the engine a source file is of, by its path from the
-/// repository's root; `None` for `lib.rs` and for a file of another crate.
+/// repository's root; `None` for `lib.rs`, for a file of another crate, and
+/// for a module's tests moved out of it (`tests.rs`, and what is under a
+/// `tests/` beside it), which are test code as an inline `mod tests` is.
 fn engine_part(file: &str) -> Option<String> {
     let inside = file.strip_prefix(ENGINE_SRC)?;
     let mut segments: Vec<&str> = inside.split('/').collect();
+    if segments
+        .iter()
+        .any(|segment| *segment == "tests.rs" || *segment == "tests")
+    {
+        return None;
+    }
     let last = segments.last_mut()?;
     *last = last.strip_suffix(".rs")?;
     if segments.len() > 1 && *segments.last()? == "mod" {
@@ -1037,6 +1045,14 @@ fn a_part_of_the_engine_that_names_up_is_caught() {
         Some("store")
     );
     assert_eq!(engine_part("crates/snob-engine/src/lib.rs"), None);
+    assert_eq!(
+        engine_part("crates/snob-engine/src/store/db/snapshots/tests.rs"),
+        None
+    );
+    assert_eq!(
+        engine_part("crates/snob-engine/src/browser/headless/tests/guard.rs"),
+        None
+    );
     assert_eq!(engine_part("crates/snob-cli/src/main.rs"), None);
 
     let source = "\

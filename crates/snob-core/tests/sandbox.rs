@@ -88,7 +88,8 @@ fn the_sandbox_seam_stays_behind_its_feature() {
         // A test is the feature's own build, so a mention there is not a
         // release-build mention. This file names the seam in its own header.
         // Nor is a crate's example in a release: the app's harness starts a
-        // test build with these flags. A module named so under `src` is.
+        // test build with these flags. A module named so under `src` is, and
+        // so is a module's tests moved out of it (`tests.rs`).
         let under = |dir: &str| {
             relative.contains(&format!("/{dir}/")) || relative.contains(&format!("\\{dir}\\"))
         };
@@ -97,7 +98,7 @@ fn the_sandbox_seam_stays_behind_its_feature() {
             .iter()
             .take_while(|segment| **segment != "src")
             .any(|segment| *segment == "examples");
-        if under("tests") || an_example {
+        if under("tests") || relative.ends_with("/tests.rs") || an_example {
             continue;
         }
 
@@ -145,7 +146,7 @@ fn the_fixtures_stay_behind_their_feature() {
             .split(['/', '\\'])
             .take_while(|segment| *segment != "src")
             .any(|segment| segment == "examples");
-        if under("tests") || an_example {
+        if under("tests") || relative.ends_with("/tests.rs") || an_example {
             continue;
         }
         let Ok(contents) = std::fs::read_to_string(&file) else {
