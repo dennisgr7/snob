@@ -243,6 +243,11 @@ impl Recorder {
         recorder
     }
 
+    /// Where it writes.
+    pub fn paths(&self) -> AppPaths {
+        self.inner.paths.clone()
+    }
+
     /// Whether it writes under `paths`.
     pub fn records_into(&self, paths: &AppPaths) -> bool {
         self.inner.paths.telemetry_dir() == paths.telemetry_dir()

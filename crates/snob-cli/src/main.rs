@@ -46,13 +46,14 @@ async fn main() -> std::process::ExitCode {
     restore_terminal_on_panic();
 
     let wording = wording_for(&cli);
+    let process = snob_cli::telemetry::process(&cli);
     // Awaited in place, the future of `run` would be part of this function's
     // own, which a debug build copies from frame to frame on its way into
     // the runtime (`boxed`, below, has the numbers).
     let code = match boxed(|| {
         snob_engine::foundations::host::with_notices(
             snob_cli::front::notices(),
-            boxed(|| run(cli, wording)),
+            boxed(|| run(cli, wording, process.clone())),
         )
     })
     .await
@@ -64,7 +65,9 @@ async fn main() -> std::process::ExitCode {
         Err(e) => {
             snob_cli::report::print_error(&e, wording);
             let code = snob_engine::foundations::exit::exit_code_for(&e);
+            snob_engine::telemetry::failed(&e);
             snob_cli::telemetry::finish(used, code, began.elapsed());
+            snob_cli::telemetry::after_failure(&e, &process, wording);
             code
         }
     };
@@ -286,11 +289,14 @@ fn wiring(cli: &Cli) -> anyhow::Result<(AppPaths, bool, Option<String>)> {
     Ok((AppPaths::discover()?, cli.no_keyring, None))
 }
 
-async fn run(cli: Cli, wording: snob_cli::report::Wording) -> anyhow::Result<Outcome> {
+async fn run(
+    cli: Cli,
+    wording: snob_cli::report::Wording,
+    process: snob_core::telemetry::Process,
+) -> anyhow::Result<Outcome> {
     // First, so a typo in a root's path is an error before anything is done.
     let trust = trust_from(&cli)?;
     let (paths, no_keyring, keyring_namespace) = wiring(&cli)?;
-    let process = snob_cli::telemetry::process(&cli);
     snob_engine::telemetry::begin(&paths, process.clone());
     snob_cli::telemetry::at_start(&paths, &process, wording);
     if let Some(role) = unwatched(&cli.command) {

@@ -84,10 +84,6 @@ pub enum Meta {
     /// answer it.
     Offer,
     /// When a front last suggested an export.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "what a front keeps of the export it suggested")
-    )]
     SuggestedMs,
 }
 

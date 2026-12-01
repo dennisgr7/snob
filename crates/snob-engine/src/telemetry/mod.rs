@@ -145,6 +145,11 @@ pub fn stop() {
     }
 }
 
+/// Where this process records, once begun.
+pub(crate) fn recording_into() -> Option<AppPaths> {
+    RECORDER.get().map(Recorder::paths)
+}
+
 /// Whether this process records.
 pub fn enabled() -> bool {
     RECORDER.get().is_some_and(Recorder::enabled)

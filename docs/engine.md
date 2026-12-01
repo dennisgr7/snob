@@ -685,7 +685,10 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
 - **The offer to export** (`telemetry::offer`): a write holding a crash, or a failure
   worth one (`worth_offering`), keeps the offer in the file (`unattended` when nobody was
   watching the process), for whichever front starts next; `offer::changes` tells a
-  front with a screen at once. A crash's offer is never replaced by a lesser one.
+  front with a screen at once. A crash's offer is never replaced by a lesser one. A
+  front that can only say it clears it as it does (`offer::made`); one that suggests an
+  export after a failure it saw does so at most once a day (`offer::suggest_after`,
+  kept as `suggested_ms`). On the command line, docs/cli.md, "What snob records".
 - **A panic** leaves its record and the 64 events before it in
   `telemetry/crash-<ms>-<pid>.json`, written at once; the next process to write moves it
   into the file and raises the offer.
@@ -743,5 +746,6 @@ fifteen minutes of pacing. Optimize for requests sent and binary size.
 | Windows keyring without `search` | 863,744 bytes, 11.4% | `Cargo.toml` |
 | Feature `mcp-http` | 486,912 bytes, 4.8% of the Windows x86-64 binary | `crates/snob-cli/Cargo.toml`, `crates/snob-mcp/Cargo.toml` |
 | Feature `preview` | 102,400 bytes, 0.9% | `crates/snob-cli/Cargo.toml` |
+| What snob records of its own use | 739,072 bytes, 5.0% of the Linux ARM64 binary; `whoami --offline` from 2.5 to 3.7 ms on a Raspberry Pi 5, its events written as it leaves, 2.8 ms with `SNOB_TELEMETRY=0` | `snob_core::telemetry`, `snob_engine::telemetry` |
 
 All four features are on by default; `--no-default-features` drops them.

@@ -90,6 +90,15 @@ process after it, so the command that forgot leaves nothing behind.
   start of a command a person typed, when standard error is a terminal and the answer
   is in prose. Nothing is added to standard output, nor to standard error in JSON
   wording, nor by a process nobody watches. Not said, it stays due.
+- **An export is suggested in one line** under the same conditions, after the error of
+  a command a person typed, when the error is worth one (`worth_offering`), this
+  process records, and none was suggested in the last day
+  (`telemetry::offer::suggest_after`, `SUGGEST_EVERY`): `snob recorded what led to this
+  on this computer only; "snob telemetry export" writes it to a file you can hand
+  over.` Every process that ends in an error records `Failed` first.
+- **An export waiting after a failure nobody watched, or a crash**, is said once at the
+  start of the next command a person types, the same way, and cleared
+  (`offer::made`). One after a failure a person saw is left for the app.
 - Every run records what it is (`snob_cli::telemetry::process`), the command and flags
   typed (`Used`), and how it ended. A command needs its `CliCommand` token
   (`every_command_has_its_telemetry_name`).

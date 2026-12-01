@@ -9,9 +9,9 @@ use std::time::Duration;
 use clap::ArgMatches;
 use clap::parser::ValueSource;
 use snob_core::outcome::Outcome;
-use snob_core::telemetry::{CliCommand, CliFlag, Event, Front, Process, Role, Tty};
+use snob_core::telemetry::{CliCommand, CliFlag, Event, Front, OfferAfter, Process, Role, Tty};
 use snob_engine::local::paths::AppPaths;
-use snob_engine::telemetry::notice;
+use snob_engine::telemetry::{notice, offer};
 
 use crate::cli::{Cli, Command, JobCommand, UpdaterCommand, WatchCommand};
 use crate::report::Wording;
@@ -153,7 +153,13 @@ fn somebody_reads(process: &Process, wording: Wording) -> bool {
     process.role == Role::Command && wording == Wording::Prose && std::io::stderr().is_terminal()
 }
 
-/// What a command a person typed says before it starts: the notice, once.
+/// How an export is suggested: what was recorded, where, and how to hand
+/// it over.
+const HAND_OVER: &str = "snob recorded what led to it on this computer only; \"snob telemetry \
+                         export\" writes it to a file you can hand over.";
+
+/// What a command a person typed says before it starts: the notice, once,
+/// and an export waiting after a failure nobody saw or a crash, once.
 pub fn at_start(paths: &AppPaths, process: &Process, wording: Wording) {
     if !somebody_reads(process, wording) {
         return;
@@ -161,6 +167,26 @@ pub fn at_start(paths: &AppPaths, process: &Process, wording: Wording) {
     if notice::due(paths, Front::Cli) {
         crate::ui::info(notice::TEXT);
         notice::shown(paths, Front::Cli);
+    }
+    let what = match offer::pending(paths) {
+        Some(OfferAfter::Unattended) => "A snob process nobody was watching failed.",
+        Some(OfferAfter::Crash) => "snob stopped unexpectedly.",
+        // A failure a person saw was suggested as it ended.
+        Some(OfferAfter::Failure) | None => return,
+    };
+    crate::ui::info(&format!("{what} {HAND_OVER}"));
+    offer::made(paths);
+}
+
+/// What a command a person typed says after its error, when the error is
+/// worth an export and none was suggested in the last day: one line, on
+/// standard error, in prose only.
+pub fn after_failure(error: &anyhow::Error, process: &Process, wording: Wording) {
+    if somebody_reads(process, wording) && offer::suggest_after(error) {
+        crate::ui::info(
+            "snob recorded what led to this on this computer only; \"snob telemetry export\" \
+             writes it to a file you can hand over.",
+        );
     }
 }
 

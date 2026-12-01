@@ -13420,3 +13420,70 @@ fn an_export_is_one_json_file_of_the_contract() {
     );
     assert_eq!(std::fs::read(&into).unwrap(), before);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_failure_suggests_an_export_on_a_terminal_only() {
+    const SUGGESTED: &str = "\"snob telemetry export\" writes it to a file you can hand over";
+    let tmp = tempfile::tempdir().unwrap();
+    let nowhere = tmp.path().join("no-such-folder").join("export.json");
+    let nowhere = nowhere.to_str().unwrap();
+    let failing = ["telemetry", "export", "-o", nowhere];
+    // The recorder never makes the data directory; the first command does.
+    snob(tmp.path(), None, &["whoami", "--offline"]);
+
+    let out = snob(tmp.path(), None, &failing);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        !stderr(&out).contains(SUGGESTED),
+        "not a terminal: {}",
+        stderr(&out)
+    );
+
+    let json = ["telemetry", "export", "-o", nowhere, "--json"];
+    let (out, said) = on_a_terminal(tmp.path(), &[], &json);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        !said.contains(SUGGESTED),
+        "nothing added to JSON wording: {said}"
+    );
+
+    let (out, said) = on_a_terminal(tmp.path(), &[], &failing);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(said.contains(SUGGESTED), "{said}");
+    assert!(out.stdout.is_empty(), "nothing on standard output");
+    let (_, said) = on_a_terminal(tmp.path(), &[], &failing);
+    assert!(!said.contains(SUGGESTED), "once a day: {said}");
+
+    let tmp = tempfile::tempdir().unwrap();
+    snob(tmp.path(), None, &["whoami", "--offline"]);
+    let (_, said) = on_a_terminal(tmp.path(), &[("DO_NOT_TRACK", "1")], &failing);
+    assert!(
+        !said.contains(SUGGESTED),
+        "nothing recorded, nothing to hand over: {said}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failure_nobody_watched_is_said_once_at_the_next_command() {
+    const SAID: &str = "A snob process nobody was watching failed.";
+    let tmp = tempfile::tempdir().unwrap();
+    // An automation's run is started by a timer or the app, never watched.
+    let out = snob(tmp.path(), None, &["watch", "once", "--automation", "nope"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let out = snob(tmp.path(), None, &["telemetry", "--json"]);
+    assert_eq!(json(&out)["offer"], "unattended");
+
+    let (_, said) = on_a_terminal(tmp.path(), &[], &["whoami", "--offline", "--json"]);
+    assert!(
+        !said.contains(SAID),
+        "nothing added to JSON wording: {said}"
+    );
+    let (_, said) = on_a_terminal(tmp.path(), &[], &["whoami", "--offline"]);
+    assert!(said.contains(SAID), "{said}");
+    let (_, said) = on_a_terminal(tmp.path(), &[], &["whoami", "--offline"]);
+    assert!(!said.contains(SAID), "said once: {said}");
+    let out = snob(tmp.path(), None, &["telemetry", "--json"]);
+    assert_eq!(json(&out)["offer"], serde_json::Value::Null);
+}
