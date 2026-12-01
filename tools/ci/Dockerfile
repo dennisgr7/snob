@@ -64,6 +64,10 @@ ENV CARGO_TERM_COLOR=always \
     CARGO_HOME=/cargo \
     CARGO_TARGET_DIR=/target
 WORKDIR /src
+# Readable by the image's user whatever the checkout gave it: COPY keeps a
+# file's mode and its ACL, with root as the owner, and a checkout under a
+# default ACL without `other` gives 640, which `--chmod` leaves in the ACL.
 COPY ci.sh /ci.sh
+RUN chmod 0644 /ci.sh
 USER snob
 ENTRYPOINT ["bash", "/ci.sh"]
