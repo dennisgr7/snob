@@ -4,10 +4,14 @@
 //! nothing charged to Instagram's buckets. Its redirect rule is the opposite of
 //! the API's: an asset may move between CDN hosts, never to anything else.
 
+use std::sync::Arc;
+use std::time::Instant;
+
 use url::Url;
 
 use crate::client_hints::ClientHints;
 use crate::error::IgError;
+use crate::observe::{Fetched, Observer};
 use crate::pace::CancelToken;
 
 use super::transport::{MAX_HOPS, build_cdn_client, read_capped_bytes, stream_capped};
@@ -57,6 +61,8 @@ pub struct CdnClient {
     base: Url,
     accept_encoding: &'static str,
     cancel: CancelToken,
+    /// Told once each download ends ([`crate::observe`]); it only watches.
+    observer: Option<Arc<dyn Observer>>,
 }
 
 impl CdnClient {
@@ -67,7 +73,16 @@ impl CdnClient {
             accept_encoding: ClientHints::from_user_agent(user_agent).accept_encoding,
             base,
             cancel,
+            observer: None,
         })
+    }
+
+    /// Sets who is told how each download went: its status, size and time,
+    /// never its address.
+    #[must_use]
+    pub fn observed_by(mut self, observer: Arc<dyn Observer>) -> Self {
+        self.observer = Some(observer);
+        self
     }
 
     /// Downloads a public asset, such as a profile picture.
@@ -78,13 +93,55 @@ impl CdnClient {
     /// The same, with the caller naming the ceiling (a story video does not
     /// fit under [`MAX_ASSET_BYTES`]).
     pub async fn download_capped(&self, url: &str, cap: usize) -> Result<Vec<u8>, IgError> {
-        let response = self.fetch(url).await?;
+        let began = Instant::now();
+        let response = self
+            .fetch(url)
+            .await
+            .inspect_err(|error| self.tell_failed(began, error))?;
+        let status = response.status().as_u16();
         // Raced against the token: a CDN that sends headers and then stalls
         // would hold this process as long as it likes.
-        tokio::select! {
+        let bytes = tokio::select! {
             biased;
             () = self.cancel.canceled() => Err(IgError::Canceled),
             bytes = read_capped_bytes(response, cap as u64) => bytes,
+        };
+        match &bytes {
+            Ok(bytes) => self.tell(began, status, bytes.len() as u64, true),
+            Err(error) => self.tell_ended(began, status, error),
+        }
+        bytes
+    }
+
+    /// Tells the observer a download ended after `began`.
+    fn tell(&self, began: Instant, status: u16, bytes: u64, ok: bool) {
+        if let Some(observer) = &self.observer {
+            observer.fetched(&Fetched {
+                status,
+                bytes,
+                took: began.elapsed(),
+                ok,
+            });
+        }
+    }
+
+    /// A download that failed once its answer came back `status`; a cancel
+    /// is the person's, and tells nothing.
+    fn tell_ended(&self, began: Instant, status: u16, error: &IgError) {
+        if !matches!(error, IgError::Canceled) {
+            self.tell(began, status, 0, false);
+        }
+    }
+
+    /// A download that failed before its body: refused before it was sent,
+    /// which tells nothing, or answered with a failure.
+    fn tell_failed(&self, began: Instant, error: &IgError) {
+        match error {
+            IgError::Unexpected { status, .. } if *status != 0 => {
+                self.tell(began, *status, 0, false);
+            }
+            IgError::Network(_) => self.tell(began, 0, 0, false),
+            _ => {}
         }
     }
 
@@ -102,13 +159,22 @@ impl CdnClient {
             head: &mut head,
             sink,
         };
-        let response = self.fetch(url).await?;
+        let began = Instant::now();
+        let response = self
+            .fetch(url)
+            .await
+            .inspect_err(|error| self.tell_failed(began, error))?;
+        let status = response.status().as_u16();
         let len = tokio::select! {
             biased;
             () = self.cancel.canceled() => Err(IgError::Canceled),
             n = stream_capped(response, cap as u64, &mut tee) => n,
-        }?;
-        Ok(Downloaded { len, head })
+        };
+        match &len {
+            Ok(len) => self.tell(began, status, *len, true),
+            Err(error) => self.tell_ended(began, status, error),
+        }
+        Ok(Downloaded { len: len?, head })
     }
 
     /// Refuses a picture URL that does not go where a picture goes. The first

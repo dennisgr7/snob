@@ -15,6 +15,7 @@ use super::IgClient;
 use super::page::{AskFuture, Page, PageError, PageRequest, PageResponse};
 use crate::graphql;
 use crate::model::web::route_answer;
+use crate::observe::{Asked, Fetched, Observer};
 use crate::pace::Pacer;
 use crate::web::{self, AppCalls, Ask, Call, Told};
 
@@ -432,4 +433,87 @@ pub(crate) fn page_said(status: u16, body: &str) -> PageResponse {
         body: body.to_string(),
         ..Default::default()
     }
+}
+
+/// What an observer was told, kept as values a test compares.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Heard {
+    Asked {
+        op: snob_core::telemetry::Op,
+        via: snob_core::budget::Via,
+        status: u16,
+        waited: Option<std::time::Duration>,
+        bytes: u64,
+        page: Option<u16>,
+        body: Option<String>,
+        error: Option<snob_core::telemetry::ErrorClass>,
+    },
+    Undecoded(snob_core::telemetry::Op, String),
+    Cooled(snob_core::telemetry::ErrorClass, std::time::Duration),
+    Waited(std::time::Duration),
+    Fetched {
+        status: u16,
+        bytes: u64,
+        ok: bool,
+    },
+}
+
+/// An observer that keeps everything it is told, in order.
+#[derive(Default)]
+pub(crate) struct Keeping {
+    heard: std::sync::Mutex<Vec<Heard>>,
+}
+
+impl Keeping {
+    pub(crate) fn heard(&self) -> Vec<Heard> {
+        self.heard.lock().unwrap().clone()
+    }
+
+    fn keep(&self, heard: Heard) {
+        self.heard.lock().unwrap().push(heard);
+    }
+}
+
+impl Observer for Keeping {
+    fn asked(&self, asked: &Asked<'_>) {
+        self.keep(Heard::Asked {
+            op: asked.op,
+            via: asked.via,
+            status: asked.status,
+            waited: asked.waited,
+            bytes: asked.bytes,
+            page: asked.page,
+            body: asked.body.map(str::to_string),
+            error: asked.error.map(crate::error::IgError::class),
+        });
+    }
+
+    fn undecoded(&self, op: snob_core::telemetry::Op, body: &str) {
+        self.keep(Heard::Undecoded(op, body.to_string()));
+    }
+
+    fn cooled(&self, cause: &crate::error::IgError, for_how_long: std::time::Duration) {
+        self.keep(Heard::Cooled(cause.class(), for_how_long));
+    }
+
+    fn waited(&self, owed: std::time::Duration) {
+        self.keep(Heard::Waited(owed));
+    }
+
+    fn fetched(&self, fetched: &Fetched) {
+        self.keep(Heard::Fetched {
+            status: fetched.status,
+            bytes: fetched.bytes,
+            ok: fetched.ok,
+        });
+    }
+}
+
+/// [`spending_client`] whose pacer tells a [`Keeping`] how each request went.
+pub(crate) fn observed_client(page: Arc<dyn Page>) -> (IgClient, Arc<Counting>, Arc<Keeping>) {
+    let budget = Arc::new(Counting::default());
+    let keeping = Arc::new(Keeping::default());
+    let pacer = Pacer::new(Arc::clone(&budget) as Arc<dyn RateBudget>)
+        .observed_by(Arc::clone(&keeping) as Arc<dyn Observer>);
+    (built(NOWHERE, pacer, false).through(page), budget, keeping)
 }

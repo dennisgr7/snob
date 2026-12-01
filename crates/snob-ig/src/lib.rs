@@ -26,6 +26,7 @@ pub mod graphql;
 pub mod http;
 pub mod login;
 pub mod model;
+pub mod observe;
 pub mod pace;
 pub mod page_values;
 pub mod pager;

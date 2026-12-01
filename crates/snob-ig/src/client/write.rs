@@ -13,6 +13,7 @@
 
 use serde::de::DeserializeOwned;
 use snob_core::Pk;
+use snob_core::budget::Via;
 
 use crate::allowlist::Operation;
 use crate::error::IgError;
@@ -20,11 +21,12 @@ use crate::graphql;
 use crate::model::clips::{self, LikedReel, Seed, ServedReel};
 use crate::model::comet;
 use crate::model::{FriendshipResult, FriendshipStatus};
+use crate::observe::Asked;
 use crate::page_values::PageValues;
 use crate::web;
 
 use super::IgClient;
-use super::ask::{answered, told_otherwise};
+use super::ask::{Sent, answered, told_otherwise};
 use super::headers::Surface;
 use super::transport::{Answer, MAX_BODY_BYTES, load_of, read_capped, retry_after, served_of};
 
@@ -89,6 +91,7 @@ impl IgClient {
         let url = self.base.join(write.path())?;
         tracing::debug!(%url, operation = write.friendly_name(), "POST");
         let endpoint = url.path().to_string();
+        let op = crate::observe::op_of_operation(Operation::of_write(write));
 
         self.pacer.clear_to_send_write().await?;
 
@@ -98,10 +101,19 @@ impl IgClient {
             .form(form);
 
         self.plain_http_allowed()?;
-        let response = request.send().await?;
+        let sent = std::time::Instant::now();
+        let response = request
+            .send()
+            .await
+            .map_err(IgError::from)
+            .inspect_err(|error| self.tell_unanswered(op, Via::Direct, error))?;
         self.remember_claim(&response);
 
         let status = response.status();
+        let heard = Asked {
+            waited: Some(sent.elapsed()),
+            ..Asked::of(op, Via::Direct, status.as_u16())
+        };
         // Read before the body: one that will not read must not take them away.
         let retry_after = retry_after(&response);
         let load = load_of(&response);
@@ -110,20 +122,37 @@ impl IgClient {
         // With the policy `none()` a redirect arrives as a status. It is
         // neither success nor something to replay.
         if status.is_redirection() {
-            return Err(IgError::Unexpected {
+            let error = IgError::Unexpected {
                 status: status.as_u16(),
                 body: "Instagram redirected a write, which is never followed".into(),
+            };
+            self.tell(Asked {
+                error: Some(&error),
+                ..heard
             });
+            return Err(error);
         }
 
         let body = match read_capped(response, MAX_BODY_BYTES).await {
             Ok(body) => body,
             Err(_) if !status.is_success() => String::new(),
-            Err(e) => return Err(e),
+            Err(e) => {
+                self.tell(Asked {
+                    error: Some(&e),
+                    ..heard
+                });
+                return Err(e);
+            }
         };
+        self.tell(Asked {
+            bytes: body.len() as u64,
+            body: Some(&body),
+            ..heard
+        });
 
         self.decode(&Answer {
             endpoint,
+            op,
             status: status.as_u16(),
             body,
             retry_after,
@@ -268,7 +297,7 @@ impl IgClient {
     ) -> Result<FriendshipStatus, IgError> {
         self.pacer.rested_for_a_write().await?;
         let ask = web::Ask::Document { path: path.into() };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let web::Told::Document { answer, bundles } = self.ask_page(ask, "").await? else {
             return Err(told_otherwise("a document"));
         };
@@ -300,7 +329,7 @@ impl IgClient {
             doc_id: doc_id.into(),
             route: mutation.route().into(),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let web::Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
             return Err(told_otherwise("a write"));
         };
@@ -322,7 +351,7 @@ impl IgClient {
             )));
         }
         let ask = web::Ask::Document { path };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let web::Told::Reel {
             answer,
             bundles,
@@ -385,7 +414,7 @@ impl IgClient {
             doc_id: doc_id.into(),
             route: mutation.route().into(),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let web::Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
             return Err(told_otherwise("a like"));
         };
@@ -414,7 +443,7 @@ impl IgClient {
         let ask = match report {
             graphql::Report::Play => web::played(reel, start, play),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let web::Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
             return Err(told_otherwise("a play report"));
         };

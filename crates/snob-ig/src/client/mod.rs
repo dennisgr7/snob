@@ -20,6 +20,8 @@ mod write;
 
 #[cfg(test)]
 pub(crate) mod harness;
+#[cfg(test)]
+mod observed;
 
 pub use self::cdn::CdnClient;
 pub use self::posts::{PostsPage, ProfileTab};
@@ -31,12 +33,15 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
+use snob_core::budget::Via;
 use snob_core::session::Session;
+use snob_core::telemetry::Op;
 use url::Url;
 
 use crate::BASE_URL;
 use crate::client_hints::ClientHints;
 use crate::error::{IgError, classify, refused};
+use crate::observe::Asked;
 use crate::pace::{Pace, Pacer};
 
 use self::transport::{Answer, api_policy, build_client, same_origin};
@@ -137,11 +142,14 @@ impl IgClient {
         if let Some(cdn) = self.cdn.get() {
             return Ok(cdn);
         }
-        let built = CdnClient::new(
+        let mut built = CdnClient::new(
             &self.session.user_agent,
             self.base.clone(),
             self.pacer.cancel_token().clone(),
         )?;
+        if let Some(observer) = self.pacer.observer() {
+            built = built.observed_by(observer.clone());
+        }
         Ok(self.cdn.get_or_init(|| built))
     }
 
@@ -158,8 +166,45 @@ impl IgClient {
             if let Err(e) = self.pacer.start_cooldown(reason, minimum) {
                 tracing::warn!(error = %e, "could not record the cooldown");
             }
+            if let Some(observer) = self.pacer.observer() {
+                observer.cooled(&error, minimum);
+            }
         }
         error
+    }
+
+    /// Tells the pacer's observer how a request went ([`crate::observe`]),
+    /// with the page of the walk it belongs to. A body that refuses is
+    /// classified for it (`refused`, `classify`), which records nothing: the
+    /// caller acts on the answer where it always did.
+    pub(in crate::client) fn tell(&self, asked: Asked<'_>) {
+        let Some(observer) = self.pacer.observer() else {
+            return;
+        };
+        let refusal = match (asked.error, asked.body) {
+            (None, Some(body)) if refused(asked.status, body) => Some(classify(asked.status, body)),
+            _ => None,
+        };
+        observer.asked(&Asked {
+            page: self.pacer.page(),
+            error: asked.error.or(refusal.as_ref()),
+            ..asked
+        });
+    }
+
+    /// [`Self::tell`] for a request that came back with no answer: the
+    /// network, or the browser. What failed before anything could be sent
+    /// (a refusal, a cooldown, a cancel) tells nothing.
+    pub(in crate::client) fn tell_unanswered(&self, op: Op, via: Via, error: &IgError) {
+        if matches!(
+            error,
+            IgError::Network(_) | IgError::Unreachable(_) | IgError::Browser(_)
+        ) {
+            self.tell(Asked {
+                error: Some(error),
+                ..Asked::of(op, via, 0)
+            });
+        }
     }
 
     /// Points the client at a different server. Tests only.
@@ -317,11 +362,20 @@ impl IgClient {
         }
 
         serde_json::from_str(body).map_err(|e| {
+            self.tell_undecoded(answer);
             IgError::Decode(format!(
                 "{e} - response: {}",
                 crate::error::body_excerpt(body)
             ))
         })
+    }
+
+    /// Tells the observer that `answer` did not read as what its call
+    /// answers.
+    fn tell_undecoded(&self, answer: &Answer) {
+        if let Some(observer) = self.pacer.observer() {
+            observer.undecoded(answer.op, &answer.body);
+        }
     }
 
     /// [`IgClient::decode`] for a registry query asked of the page, whose
@@ -336,9 +390,12 @@ impl IgClient {
     ) -> Result<T, IgError> {
         self.decode(answer)
             .and_then(|decoded| match under_another_field(&answer.body, root) {
-                Some(fields) => Err(IgError::Decode(format!(
-                    "the answer's data is under {fields:?}, not {root:?}"
-                ))),
+                Some(fields) => {
+                    self.tell_undecoded(answer);
+                    Err(IgError::Decode(format!(
+                        "the answer's data is under {fields:?}, not {root:?}"
+                    )))
+                }
                 None => Ok(decoded),
             })
             .inspect_err(|error| {

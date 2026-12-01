@@ -66,6 +66,19 @@ documented reason in the same place.
   nothing) and closed once it is set.
 - REST reads take one path on both transports, `IgClient::rest_read`
   (`client/ask.rs`).
+- **Whoever opens a client may be told how each request went**
+  (`snob_ig::observe`): an `Observer` handed to the pacer
+  (`Pacer::observed_by`), which every client on that pacer and its CDN
+  client tell after each request goes, with the call by its name in snob's
+  vocabulary (`observe::op_of`, never a path or a variable), how it left,
+  its status, how long it took, its size, the page of a walk it belongs to
+  (`Pacer::walking_page`), the body **to be read for its structure only**,
+  and the class of a refusal; an answer that does not decode, each wait the
+  budget imposed and each file off the CDN once it ends are told too. **It
+  only watches**: it cannot send, repeat, delay or refuse anything, and a
+  refused intent, a cooldown, a cancel and what the tab answers from its
+  document send nothing and tell nothing. The engine records what it is
+  told (docs/engine.md, "Telemetry").
 - The API client follows no redirect; the transport follows them itself, pays
   for every hop, and never leaves instagram.com.
 
@@ -224,6 +237,8 @@ dated warning.
 
 The durations are pinned by `the_cooldowns_are_the_documented_ones`. The app's
 own calls in the tab are listened to for push-back too (`headless/listen.rs`).
+A cooldown a client starts is told to its pacer's observer (`Observer::cooled`),
+which records it and changes nothing.
 **A push-back on any call of the Reels section** (a page of the feed, its
 navigation, a play report, a page of comments) **or on a like starts the
 cooldown and stops the section**: the feed and its comments send nothing

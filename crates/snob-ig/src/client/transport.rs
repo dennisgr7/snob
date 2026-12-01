@@ -6,9 +6,11 @@ use serde::de::DeserializeOwned;
 use url::Url;
 
 use snob_core::budget::Via;
+use snob_core::telemetry::Op;
 
 use crate::error::IgError;
 use crate::http::Deadline;
+use crate::observe::Asked;
 
 use super::IgClient;
 use super::headers::Surface;
@@ -182,6 +184,8 @@ pub(super) fn retry_after(response: &reqwest::Response) -> Option<String> {
 pub(super) struct Answer {
     /// Only the path: the query can carry a name.
     pub(super) endpoint: String,
+    /// The call it answers, told when it does not read (`IgClient::decode`).
+    pub(super) op: Op,
     pub(super) status: u16,
     pub(super) body: String,
     pub(super) retry_after: Option<String>,
@@ -283,15 +287,23 @@ impl IgClient {
 
             self.pacer.clear_to_send().await?;
 
+            let name = named(url.path(), &style);
+            let op = crate::observe::op_named(name.as_deref());
             let sent = std::time::Instant::now();
             let response = self
                 .send_or_cancel(self.api_request(&url, query, referer, style))
-                .await?;
+                .await
+                .inspect_err(|error| self.tell_unanswered(op, Via::Direct, error))?;
             let waited = sent.elapsed();
             self.remember_claim(&response);
             let status = response.status();
+            let heard = Asked {
+                waited: Some(waited),
+                ..Asked::of(op, Via::Direct, status.as_u16())
+            };
 
             if status.is_redirection() {
+                self.tell(heard);
                 let next = self.next_hop(&url, &response)?;
                 // A hop to the challenge or the login form is already the
                 // answer; it is not sent.
@@ -315,7 +327,7 @@ impl IgClient {
             let retry_after = retry_after(&response);
             let load = load_of(&response);
             let served = served_of(&response);
-            if let Some(operation) = named(url.path(), &style) {
+            if let Some(operation) = name {
                 self.timed(
                     operation,
                     status.as_u16(),
@@ -333,18 +345,36 @@ impl IgClient {
                 Err(_) if !status.is_success() => {
                     let answer = Answer {
                         endpoint: url.path().to_string(),
+                        op,
                         status: status.as_u16(),
                         body: String::new(),
                         retry_after,
                         load,
                         served,
                     };
-                    return Err(self.refuse(&answer));
+                    let error = self.refuse(&answer);
+                    self.tell(Asked {
+                        error: Some(&error),
+                        ..heard
+                    });
+                    return Err(error);
                 }
-                Err(e) => return Err(e),
+                Err(e) => {
+                    self.tell(Asked {
+                        error: Some(&e),
+                        ..heard
+                    });
+                    return Err(e);
+                }
             };
+            self.tell(Asked {
+                bytes: body.len() as u64,
+                body: Some(&body),
+                ..heard
+            });
             return Ok(Answer {
                 endpoint: url.path().to_string(),
+                op,
                 status: status.as_u16(),
                 body,
                 retry_after,
@@ -398,6 +428,9 @@ impl IgClient {
         let served = response.served();
         let answer = Answer {
             endpoint: asked.path().to_string(),
+            // Read on for its body alone (`read_told`), never decoded here:
+            // its call is `ask_page`'s to tell.
+            op: Op::Other,
             status: response.status,
             retry_after,
             load,

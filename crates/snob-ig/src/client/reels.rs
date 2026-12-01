@@ -17,7 +17,7 @@ use crate::shortcode::CommentPk;
 use crate::web::{self, Ask, Told};
 
 use super::IgClient;
-use super::ask::{answered, told_otherwise};
+use super::ask::{Sent, answered, told_otherwise};
 
 impl IgClient {
     /// The feed's first page, from `referrer`, the page being left (`/` as
@@ -38,7 +38,7 @@ impl IgClient {
     }
 
     async fn clips(&self, ask: Ask, referrer: &str) -> Result<Connection, IgError> {
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
             return Err(told_otherwise("a page of reels"));
         };
@@ -55,7 +55,7 @@ impl IgClient {
     /// over**, as a list's navigation is: the section's entry stops on it.
     pub async fn reels_navigation(&self) -> Result<(), IgError> {
         let ask = web::reels_navigation();
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, crate::allowlist::REELS).await? else {
             return Err(told_otherwise("a navigation"));
         };
@@ -75,7 +75,7 @@ impl IgClient {
         referrer: &str,
     ) -> Result<Option<Media>, IgError> {
         let ask = web::reel_info(reel);
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
             return Err(told_otherwise("a reel"));
         };
@@ -140,7 +140,7 @@ impl IgClient {
         operation: Operation,
         referrer: &str,
     ) -> Result<serde_json::Value, IgError> {
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
             return Err(told_otherwise("a reel's comments"));
         };

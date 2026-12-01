@@ -35,7 +35,7 @@ use crate::shortcode::{CommentPk, MediaPk};
 use crate::web::{Ask, Told};
 
 use super::IgClient;
-use super::ask::{answered, profile_path, told_otherwise};
+use super::ask::{Sent, answered, profile_path, told_otherwise};
 
 #[derive(Debug, Clone)]
 pub struct PostsPage {
@@ -110,7 +110,7 @@ impl IgClient {
             operation,
             variables,
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, &profile_path(username)).await? else {
             return Err(told_otherwise("a profile's posts"));
         };
@@ -169,7 +169,7 @@ impl IgClient {
             operation,
             variables,
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, &referrer).await? else {
             return Err(told_otherwise("a profile's tab"));
         };
@@ -312,7 +312,7 @@ impl IgClient {
             operation,
             variables: crate::web::likers_variables(pk),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, page).await? else {
             return Err(told_otherwise("a post's likers"));
         };

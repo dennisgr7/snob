@@ -406,8 +406,15 @@ impl<'a> ListWalker<'a> {
             let fetched = match self.slept(&mut asleep) {
                 Some(slept) => Ok(Fetched::Slept(slept)),
                 None => {
-                    self.fetch_page(&request, &state, &mut asleep, &mut observe)
-                        .await
+                    // Whoever observes the requests hears which page each is
+                    // of (`crate::observe`).
+                    let number = u16::try_from(state.pages + 1).unwrap_or(u16::MAX);
+                    pacer.walking_page(Some(number));
+                    let fetched = self
+                        .fetch_page(&request, &state, &mut asleep, &mut observe)
+                        .await;
+                    pacer.walking_page(None);
+                    fetched
                 }
             };
             let page = match fetched {

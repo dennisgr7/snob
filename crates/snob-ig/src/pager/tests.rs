@@ -58,6 +58,49 @@ async fn only_a_walk_against_a_test_server_skips_the_waits() {
     );
 }
 
+/// Each page a walk reads is told with its number, and nothing outside a
+/// page with one (`crate::observe`).
+#[tokio::test]
+async fn a_page_of_a_walk_is_told_with_its_number() {
+    use crate::client::harness::{Heard, Keeping};
+    use crate::observe::Observer;
+
+    let server = server(vec![
+        ok(body(0, 12, Some("c1"))),
+        ok(body(12, 12, Some("c2"))),
+        ok(body(24, 5, None)),
+    ])
+    .await;
+    let keeping = Arc::new(Keeping::default());
+    let client = client_with(
+        &server,
+        Pacer::unlimited().observed_by(Arc::clone(&keeping) as Arc<dyn Observer>),
+    );
+    ListWalker::new(&client)
+        .walk(request(), |page, _| Ok(page.users.len()), |_| {})
+        .await
+        .unwrap();
+
+    let pages: Vec<(snob_core::telemetry::Op, Option<u16>)> = keeping
+        .heard()
+        .into_iter()
+        .filter_map(|heard| match heard {
+            Heard::Asked { op, page, .. } => Some((op, page)),
+            _ => None,
+        })
+        .collect();
+    let followers = snob_core::telemetry::Op::Followers;
+    assert_eq!(
+        pages,
+        vec![
+            (followers, Some(1)),
+            (followers, Some(2)),
+            (followers, Some(3))
+        ]
+    );
+    assert_eq!(client.pacer().page(), None, "no page once the walk ends");
+}
+
 /// A body with `n` users and, optionally, a cursor to the next page.
 fn body(from: u64, n: u64, cursor: Option<&str>) -> String {
     let users: Vec<String> = (from..from + n)

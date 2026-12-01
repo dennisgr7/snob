@@ -34,6 +34,7 @@ use snob_core::EpochMs;
 use snob_core::budget::{AnswerTime, RateBudget, RateBudgetError, Sitting, SittingRule, SlowRule};
 
 use crate::error::IgError;
+use crate::observe::Observer;
 
 /// What the web app asks for, `count=12` on both lists, of which it gets
 /// eight to twelve back. A list endpoint serves up to fifty when asked, so
@@ -225,7 +226,14 @@ pub struct Pacer {
     sleeps: bool,
     /// The latest answers this process was given, newest last.
     answers: std::sync::Mutex<std::collections::VecDeque<AnswerTime>>,
+    /// Told how each request went ([`crate::observe`]); it only watches.
+    observer: Option<Arc<dyn Observer>>,
+    /// The page of a walk being read, [`NO_PAGE`] between pages.
+    page: AtomicU32,
 }
+
+/// [`Pacer::page`] when no walk is reading a page.
+const NO_PAGE: u32 = u32::MAX;
 
 impl Pacer {
     pub fn new(budget: Arc<dyn RateBudget>) -> Self {
@@ -239,7 +247,34 @@ impl Pacer {
             max_wait: None,
             sleeps: true,
             answers: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            observer: None,
+            page: AtomicU32::new(NO_PAGE),
         }
+    }
+
+    /// Sets who is told how each request went. **It only watches**: nothing
+    /// it does reaches a request, a wait or a charge.
+    #[must_use]
+    pub fn observed_by(mut self, observer: Arc<dyn Observer>) -> Self {
+        self.observer = Some(observer);
+        self
+    }
+
+    /// Who is told how each request went, if anybody.
+    pub fn observer(&self) -> Option<&Arc<dyn Observer>> {
+        self.observer.as_ref()
+    }
+
+    /// Says which page of a walk the requests from now on read, or that
+    /// none is: set by `ListWalker::walk` around each page.
+    pub fn walking_page(&self, page: Option<u16>) {
+        self.page
+            .store(page.map_or(NO_PAGE, u32::from), Ordering::Relaxed);
+    }
+
+    /// The page of a walk being read, if one is.
+    pub fn page(&self) -> Option<u16> {
+        u16::try_from(self.page.load(Ordering::Relaxed)).ok()
     }
 
     /// Marks the start of an action long enough for the account to move in: a
@@ -552,9 +587,7 @@ impl Pacer {
             return Ok(());
         }
         self.within_the_limit(owed)?;
-        if let Some(announce) = &self.announce {
-            announce(owed);
-        }
+        self.announce(owed);
         if self.sleeps && self.cancel.sleep_or_cancel(owed).await {
             return Err(IgError::Canceled);
         }
@@ -574,6 +607,17 @@ impl Pacer {
             return Err(IgError::InCooldown { until_ms });
         }
         Ok(())
+    }
+
+    /// Tells whoever is told about a wait the budget imposed, before it is
+    /// waited.
+    fn announce(&self, owed: Duration) {
+        if let Some(announce) = &self.announce {
+            announce(owed);
+        }
+        if let Some(observer) = &self.observer {
+            observer.waited(owed);
+        }
     }
 
     async fn clear(&self, write: bool, limited: bool) -> Result<(), IgError> {
@@ -612,9 +656,7 @@ impl Pacer {
         if owed.is_zero() {
             return Ok(());
         }
-        if let Some(announce) = &self.announce {
-            announce(owed);
-        }
+        self.announce(owed);
         if self.sleeps && self.cancel.sleep_or_cancel(owed).await {
             return Err(IgError::Canceled);
         }

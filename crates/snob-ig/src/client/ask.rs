@@ -10,6 +10,8 @@
 use std::collections::HashMap;
 
 use snob_core::Pk;
+use snob_core::budget::Via;
+use snob_core::telemetry::Op;
 
 use crate::allowlist::{Operation, Rest};
 use crate::error::IgError;
@@ -18,6 +20,7 @@ use crate::model::web::{
     GraphUser, HighlightsTrayPage, HoverCard, ProfilePage, ReelsPage, RouteAnswer, StandalonePage,
 };
 use crate::model::{self, Counters, Highlight, Reel, Standing, WebProfileInfo};
+use crate::observe::Asked;
 use crate::web::{Ask, Call, ReelsAsk, Told};
 
 use super::IgClient;
@@ -81,6 +84,7 @@ impl IgClient {
 
         let asked = self.base.join(&ask.endpoint())?;
         let name = ask_name(&ask);
+        let op = crate::observe::op_of(&ask);
         // What is timed is an answer of the API, and never the Reels
         // section's: the slow-answer rule paces the lists, which the
         // section's answers must neither lengthen nor shorten.
@@ -104,14 +108,15 @@ impl IgClient {
         };
         let told = if write {
             // A write in flight is the one request Ctrl+C does not abandon.
-            page.ask(call).await.map_err(IgError::from)?
+            page.ask(call).await.map_err(IgError::from)
         } else {
             tokio::select! {
                 biased;
                 () = self.pacer.cancel_token().canceled() => return Err(IgError::Canceled),
-                told = page.ask(call) => told.map_err(IgError::from)?,
+                told = page.ask(call) => told.map_err(IgError::from),
             }
         };
+        let told = told.inspect_err(|error| self.tell_unanswered(op, Via::Browser, error))?;
         if timed && let Told::Answer(answer) | Told::Pk { answer, .. } = &told {
             self.timed(
                 name.to_string(),
@@ -123,27 +128,64 @@ impl IgClient {
             .await;
         }
 
-        Ok(match told {
-            Told::Answer(answer) => Told::Answer(self.read_told(&asked, answer, write).await?),
-            Told::Pk { answer, pk } => Told::Pk {
-                answer: self.read_told(&asked, answer, write).await?,
-                pk,
-            },
-            Told::Document { answer, bundles } => Told::Document {
-                answer: self.read_told(&asked, answer, write).await?,
-                bundles,
-            },
+        // What the tab answers from its document sent nothing.
+        let heard = match &told {
+            Told::Answer(answer)
+            | Told::Pk { answer, .. }
+            | Told::Document { answer, .. }
+            | Told::Reel { answer, .. }
+            | Told::Asset(answer) => Some(Asked {
+                waited: answer.waited(),
+                bytes: answer.body.len() as u64,
+                ..Asked::of(op, Via::Browser, answer.status)
+            }),
+            Told::Viewer(_) | Told::Tray(_) => None,
+        };
+        let read = match told {
+            Told::Answer(answer) => self
+                .read_told(&asked, answer, write)
+                .await
+                .map(Told::Answer),
+            Told::Pk { answer, pk } => self
+                .read_told(&asked, answer, write)
+                .await
+                .map(|answer| Told::Pk { answer, pk }),
+            Told::Document { answer, bundles } => self
+                .read_told(&asked, answer, write)
+                .await
+                .map(|answer| Told::Document { answer, bundles }),
             Told::Reel {
                 answer,
                 bundles,
                 seed,
-            } => Told::Reel {
-                answer: self.read_told(&asked, answer, write).await?,
-                bundles,
-                seed,
-            },
-            told @ (Told::Viewer(_) | Told::Tray(_) | Told::Asset(_)) => told,
-        })
+            } => self
+                .read_told(&asked, answer, write)
+                .await
+                .map(|answer| Told::Reel {
+                    answer,
+                    bundles,
+                    seed,
+                }),
+            told @ (Told::Viewer(_) | Told::Tray(_) | Told::Asset(_)) => Ok(told),
+        };
+        if let Some(heard) = heard {
+            // An asset's body is the file, read for nothing here.
+            let body = match &read {
+                Ok(
+                    Told::Answer(answer)
+                    | Told::Pk { answer, .. }
+                    | Told::Document { answer, .. }
+                    | Told::Reel { answer, .. },
+                ) => Some(answer.body.as_str()),
+                _ => None,
+            };
+            self.tell(Asked {
+                body,
+                error: read.as_ref().err(),
+                ..heard
+            });
+        }
+        read
     }
 
     /// A request's answer, read as `IgClient::get` reads one from the page.
@@ -179,7 +221,7 @@ impl IgClient {
     /// read either way.
     pub(crate) async fn pk_of(&self, name: &str) -> Result<RouteAnswer, IgError> {
         let ask = Ask::Pk { name: name.into() };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         match self.ask_page(ask, "/").await? {
             Told::Pk { answer, pk } => {
                 let answer = answered(&endpoint, answer);
@@ -207,7 +249,7 @@ impl IgClient {
             operation,
             variables: crate::web::profile_variables(pk),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, &referrer).await? else {
             return Err(told_otherwise("a profile"));
         };
@@ -252,7 +294,7 @@ impl IgClient {
                 operation,
                 variables,
             };
-            let endpoint = ask.endpoint();
+            let endpoint = Sent::of(&ask);
             let read = match self.ask_page(ask, &referrer).await {
                 Ok(Told::Answer(answer)) => self
                     .decode::<serde_json::Value>(&answered(&endpoint, answer))
@@ -285,7 +327,7 @@ impl IgClient {
         let ask = Ask::Navigation {
             route: route.to_string(),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let sent = match self.ask_page(ask, route).await {
             Ok(Told::Answer(answer)) => {
                 let answer = answered(&endpoint, answer);
@@ -325,7 +367,7 @@ impl IgClient {
             .take(crate::allowlist::MOST_STATUSES)
             .collect();
         let ask = Ask::Statuses { pks: pks.clone() };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let sent = match self.ask_page(ask, referrer).await {
             Ok(Told::Answer(answer)) => self
                 .decode::<serde_json::Value>(&answered(&endpoint, answer))
@@ -384,7 +426,7 @@ impl IgClient {
             operation: Operation::HoverCard,
             variables: format!(r#"{{"userID":"{pk}"}}"#),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, "/").await? else {
             return Err(told_otherwise("a hover card"));
         };
@@ -408,7 +450,7 @@ impl IgClient {
             operation: Operation::HighlightsTray,
             variables: format!(r#"{{"user_id":"{pk}"}}"#),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, &profile_path(name)).await? else {
             return Err(told_otherwise("a highlights tray"));
         };
@@ -435,7 +477,7 @@ impl IgClient {
             operation: Operation::HighlightsPage,
             variables: crate::web::reel_variables(id, tray),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, &profile_path(name)).await? else {
             return Err(told_otherwise("a highlight"));
         };
@@ -475,7 +517,7 @@ impl IgClient {
             operation: Operation::ReelGallery,
             variables: crate::web::reel_variables(&id, reel_ids),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, "/").await? else {
             return Err(told_otherwise("a reel"));
         };
@@ -501,7 +543,7 @@ impl IgClient {
             operation: Operation::ReelStandalone,
             variables: crate::web::standalone_variables(&id),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, &profile_path(name)).await? else {
             return Err(told_otherwise("a reel"));
         };
@@ -561,7 +603,7 @@ impl IgClient {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
             return Err(told_otherwise("a list"));
         };
@@ -584,9 +626,26 @@ pub(super) fn profile_path(name: &str) -> String {
     }
 }
 
-pub(super) fn answered(endpoint: &str, response: PageResponse) -> Answer {
+/// Where an ask goes, and the name it is told under: what its answer is
+/// read with.
+pub(super) struct Sent {
+    endpoint: String,
+    op: Op,
+}
+
+impl Sent {
+    pub(super) fn of(ask: &Ask) -> Self {
+        Self {
+            endpoint: ask.endpoint(),
+            op: crate::observe::op_of(ask),
+        }
+    }
+}
+
+pub(super) fn answered(sent: &Sent, response: PageResponse) -> Answer {
     Answer {
-        endpoint: endpoint.to_string(),
+        endpoint: sent.endpoint.clone(),
+        op: sent.op,
         status: response.status,
         retry_after: response.header("retry-after").map(str::to_string),
         load: response.load(),

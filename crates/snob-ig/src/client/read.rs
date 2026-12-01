@@ -15,7 +15,7 @@ use crate::page_values::{Face, Viewer};
 use crate::web::{Ask, Told};
 
 use super::IgClient;
-use super::ask::{answered, profile_path, relative, told_otherwise};
+use super::ask::{Sent, answered, profile_path, relative, told_otherwise};
 use super::headers::Surface;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,7 +395,7 @@ impl IgClient {
             "/".to_string()
         };
         let ask = Ask::Document { path };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let Told::Document { answer, .. } = self.ask_page(ask, "").await? else {
             return Err(told_otherwise("a document"));
         };
