@@ -372,7 +372,10 @@ call runs one snob command, under the same budget and cooldown as the terminal.
 snob mcp config claude-code      # or claude-desktop, codex, cursor, vscode, agy
 ```
 
-It prints what to add to that client's configuration.
+It prints what to add to that client's configuration. `snob mcp settings` keeps the
+server's settings (writes, downloads, any account, the card, the HTTP address) for
+every `snob mcp` started on this computer, as the app's settings do; a flag on the
+server's own command line adds to them.
 
 ### What an agent can do
 
@@ -394,6 +397,7 @@ It prints what to add to that client's configuration.
 | `snob_follow`, `snob_unfollow` | follow and unfollow, with `--allow-writes` | yes |
 | `snob_like`, `snob_unlike` | like and take back a reel's like, with `--allow-writes` | yes |
 | `snob_post_download` | save a post's photos and videos, with `--downloads-dir` | no |
+| `snob_fetch` | save one file from Instagram's CDN by an address you gave, with `--downloads-dir` | no |
 | `snob_stories_download`, `snob_highlights_download` | save the stories an account has up, or what one highlight holds, with `--downloads-dir` | no |
 | `snob_logout` | sign one account out of snob | yes, naming the account |
 | `snob_accounts` | the accounts signed in here, with `--any-account` | no |
@@ -420,7 +424,8 @@ walking another account's lists, reading past the day's budget of accounts,
 reading who liked a post and starting an automation's run happen only after a
 yes for that one call:
 
-- asked in the client, when it can show a form, or
+- asked in the client, when it can show a form,
+- on a card the client draws, when it draws MCP Apps and shows no form, or
 - put to you by the agent in the chat. `--confirm-in-chat none|lists|all` says
   what that may cover; `all` by default.
 
