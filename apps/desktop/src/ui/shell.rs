@@ -5,6 +5,7 @@
 //! decided by the flow (`state::flow`) and done here, off the window's
 //! thread.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -207,7 +208,9 @@ pub struct Shell {
     accounts: Vec<Account>,
     /// The screen drawn: the flow's, once the one before it has left.
     shown: Screen,
-    entered: Instant,
+    /// When the screen shown was first drawn: **its coming in is timed from
+    /// its first frame**, however long that one took, so it is always seen.
+    entered: Cell<Option<Instant>>,
     leaving: Option<Instant>,
     /// Where focus goes when a screen comes in: its title.
     pub(crate) title: FocusHandle,
@@ -426,7 +429,7 @@ impl Shell {
             engine_answered: None,
             accounts: Vec::new(),
             shown: Screen::Splash,
-            entered: started,
+            entered: Cell::new(Some(started)),
             leaving: None,
             title,
             scroll: ScrollHandle::new(),
@@ -1711,7 +1714,7 @@ impl Shell {
             let shown = self.shown.clone();
             self.aim_the_frame(&shown, cx);
         }
-        self.entered = Instant::now();
+        self.entered.set(None);
         self.scroll.set_offset(point(px(0.), px(0.)));
         tracing::info!(screen = name(&self.shown), "screen");
         window.focus(&self.title, cx);
@@ -1815,7 +1818,12 @@ impl Shell {
                     motion::ENTER
                 };
                 let moved = look.moved(enter, if splash { 0.0 } else { 14.0 }, 1.0);
-                (self.entered.elapsed(), moved, false)
+                let since = self.entered.get().unwrap_or_else(|| {
+                    let now = Instant::now();
+                    self.entered.set(Some(now));
+                    now
+                });
+                (since.elapsed(), moved, false)
             }
         };
         let at = (through.as_secs_f32() / moved.lasts.as_secs_f32()).min(1.0);
@@ -1823,9 +1831,16 @@ impl Shell {
             crate::ui::frames::ask(window);
         }
         let eased = motion::ease_out(at);
+        // The welcome's own coming in starts from nothing, and the splash
+        // leaves whole.
+        let through = if splash || matches!(self.shown, Screen::Welcome(_)) {
+            0.0
+        } else {
+            motion::THROUGH
+        };
         if leaving {
             Phase {
-                presence: 1.0 - eased,
+                presence: 1.0 - (1.0 - through) * eased,
                 rise: 0.0,
                 scale: 1.0 + (moved.scales - 1.0) * eased,
             }
@@ -1834,7 +1849,7 @@ impl Shell {
             Phase::THERE
         } else {
             Phase {
-                presence: eased,
+                presence: through + (1.0 - through) * eased,
                 rise: moved.travels * (1.0 - eased),
                 scale: 1.0,
             }

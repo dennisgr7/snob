@@ -15,6 +15,12 @@ pub const INTERACTION: Duration = Duration::from_millis(180);
 /// Something coming into view.
 pub const ENTER: Duration = Duration::from_millis(300);
 
+/// How much of a screen is still seen as it leaves, and already seen in the
+/// first frame of the next: **the panel is never left blank between two
+/// screens**, however long the next one's first frame takes to draw (new
+/// text and drawings to lay out, a slow renderer).
+pub const THROUGH: f32 = 0.3;
+
 /// Something leaving it.
 pub const EXIT: Duration = Duration::from_millis(250);
 
