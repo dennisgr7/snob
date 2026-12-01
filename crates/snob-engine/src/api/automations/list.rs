@@ -6,7 +6,7 @@ use serde::Serialize;
 use snob_core::doc::automations::Automations;
 
 use crate::api::{By, Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
-use crate::automation::automations::kept;
+use crate::automation::automations::library;
 
 pub struct AutomationsList;
 
@@ -44,7 +44,7 @@ impl UseCase for AutomationsList {
         let paths = cx.engine().paths().clone();
         let by = cx.by();
         Box::pin(async move {
-            let listed = kept::list(&paths, snob_core::clock::now())?;
+            let listed = library::list(&paths, snob_core::clock::now())?;
             Ok(match by {
                 By::Agent => listed.document_for_an_agent(),
                 By::Person => listed.document(),

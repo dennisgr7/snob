@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 use snob_core::Epoch;
 use snob_core::automation::Automation;
-use snob_engine::automation::automations::said;
+use snob_engine::automation::automations::found;
 
 use super::automations::tool_button;
 use super::words::{
@@ -223,7 +223,7 @@ fn note(id: &'static str, text: String, look: &Look) -> Div {
 fn summary_of(run: &Run, now: Epoch, look: &Look) -> Vec<String> {
     run.found
         .as_deref()
-        .and_then(said::read)
+        .and_then(found::read)
         .and_then(|found| found_lines(&found, now, look))
         .unwrap_or_else(|| run.summary.lines().map(str::to_string).collect())
 }

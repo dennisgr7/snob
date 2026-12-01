@@ -10,7 +10,7 @@
 //! days and which already refuses every call once its binary changed
 //! (`snob_mcp::child::Launch::upgraded`), so the client starts it again;
 //! and the owner of the browsers, which lingers minutes after the last command
-//! and is retired by the next command of a newer build (`owner::wire::build`).
+//! and is retired by the next command of a newer build (`owner::ipc::build`).
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;

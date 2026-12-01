@@ -10,11 +10,11 @@ use snob_core::model::printable;
 
 use super::check::{self, CheckReport, Checked, Problem, Verdict, What};
 use super::delivery::{delivery_from, run_id};
+use super::payload::{PREFLIGHT_SUMMARY, outgoing, preflight_body};
 use super::run::{RunObserver, run_viewers};
 use super::schedule::{names_no_schedule, schedule_from};
 use super::watched::watched_from;
 use super::webhook::{Given, shown};
-use super::wire::{PREFLIGHT_SUMMARY, outgoing, preflight_body};
 use super::{RunTiming, Watched, group_by_viewer};
 use crate::foundations::exit::from_chain;
 use crate::foundations::host::Front;
@@ -216,7 +216,7 @@ pub async fn baseline_now(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automation::monitor::wire::check_json;
+    use crate::automation::monitor::payload::check_json;
 
     #[test]
     fn not_posting_is_not_the_same_as_having_nowhere_to_post() {

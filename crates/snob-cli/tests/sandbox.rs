@@ -12997,12 +12997,12 @@ async fn an_automation_made_in_the_app_runs_reports_and_is_remembered() {
     let found = runs[0]
         .found
         .as_deref()
-        .and_then(snob_engine::automation::automations::said::read)
+        .and_then(snob_engine::automation::automations::found::read)
         .expect("what it found is kept as data");
     assert!(
         matches!(
             found.as_slice(),
-            [snob_engine::automation::automations::said::Said::Found { what, count: 1, .. }] if what == "fans"
+            [snob_engine::automation::automations::found::Said::Found { what, count: 1, .. }] if what == "fans"
         ),
         "{found:?}"
     );

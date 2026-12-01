@@ -128,6 +128,27 @@ const MOVED_IN_THE_ENGINE: &[(&str, &[&str])] = &[
     ("::watch", &["::automation::monitor"]),
     ("::automations", &["::automation::automations"]),
     ("::automation::jobs", &["::jobs"]),
+    (
+        "::automation::automations::kept",
+        &["::automation::automations::library"],
+    ),
+    (
+        "::automation::automations::said",
+        &["::automation::automations::found"],
+    ),
+    (
+        "::automation::automations::wire",
+        &["::automation::automations::payload"],
+    ),
+    (
+        "::automation::monitor::wire",
+        &["::automation::monitor::payload"],
+    ),
+    (
+        "::automation::watch::wire",
+        &["::automation::monitor::payload"],
+    ),
+    ("::browser::owner::wire", &["::browser::owner::ipc"]),
     ("::automation::watch", &["::automation::monitor"]),
     ("::runtime::login", &["::accounts::login"]),
     ("::runtime::logout", &["::accounts::logout"]),
@@ -1084,7 +1105,8 @@ mod tests {
 
     /// A spec written before the engine's modules were moved to the homes
     /// they have now (jobs out of `automation`, `runtime` split in five, the
-    /// monitor's module named for it) still selects what it did.
+    /// monitor and the modules below named for what they hold) still selects
+    /// what it did.
     #[test]
     fn a_spec_that_names_a_module_by_where_it_was_before_it_moved_still_selects_it() {
         let chosen = |spec: &str| filter(false, Some(spec), false).0;
@@ -1122,6 +1144,24 @@ mod tests {
         let monitor = chosen("snob_engine::automation::watch::webhook=debug,warn");
         assert!(monitor.would_enable("snob_engine::automation::monitor::webhook", &Level::DEBUG));
         assert!(!monitor.would_enable("snob_engine::automation::monitor::tick", &Level::DEBUG));
+
+        // A module named for what it holds: the automations kept, what a run
+        // found, a report's payload, what a command and the owner say.
+        let renamed = chosen(
+            "snob_engine::automation::automations::kept=debug,\
+             snob_engine::automation::automations::said=debug,\
+             snob_engine::automation::watch::wire=debug,\
+             snob_engine::browser::owner::wire=debug,warn",
+        );
+        for target in [
+            "snob_engine::automation::automations::library",
+            "snob_engine::automation::automations::found",
+            "snob_engine::automation::monitor::payload",
+            "snob_engine::browser::owner::ipc",
+        ] {
+            assert!(renamed.would_enable(target, &Level::DEBUG), "{target}");
+        }
+        assert!(!renamed.would_enable("snob_engine::browser::owner::server", &Level::DEBUG));
     }
 
     #[test]

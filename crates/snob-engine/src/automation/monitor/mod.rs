@@ -11,6 +11,7 @@
 
 pub mod check;
 pub mod delivery;
+pub mod payload;
 pub mod posts;
 pub mod preflight;
 pub mod run;
@@ -23,7 +24,15 @@ mod test_fixtures;
 mod tick;
 pub mod watched;
 pub mod webhook;
-pub mod wire;
+
+#[deprecated(note = "renamed `payload`, kept for one release")]
+pub mod wire {
+    pub use super::payload::{
+        Outgoing, PREFLIGHT_SUMMARY, PRINTED_SCHEMA, SENT_SCHEMA, account_json, check_json,
+        deliver_json, event, failed_tick_json, json_line, outgoing, payload, preflight_body,
+        status_json, stored_json, tick_json,
+    };
+}
 
 use crate::store::db::{accounts, snapshots, users, watch as store};
 use anyhow::Result;

@@ -56,7 +56,7 @@ const PROCESS_STATE: &[(&str, &str, &str)] = &[
         "an engine was opened and chose the transport, so owner::ensure installs nothing; Engine::open's alone",
     ),
     (
-        "crates/snob-engine/src/browser/owner/wire.rs",
+        "crates/snob-engine/src/browser/owner/ipc.rs",
         "BUILD",
         "which binary this is, worked out once",
     ),

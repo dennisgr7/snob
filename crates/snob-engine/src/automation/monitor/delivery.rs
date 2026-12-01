@@ -9,15 +9,15 @@ use snob_ig::pace::CancelToken;
 use url::Url;
 
 use super::TickReport;
+use super::payload::{event, outgoing, payload};
 use super::webhook::{self, Attempt, Given, Planned, WebhookClient};
-use super::wire::{event, outgoing, payload};
 use crate::session::app::Acting;
 
 /// Where reports go, once the arguments have been checked.
 pub struct Delivery {
     pub client: WebhookClient,
     pub heartbeat: bool,
-    /// What a report this run queues is made into (`wire::outgoing`).
+    /// What a report this run queues is made into (`payload::outgoing`).
     pub format: WebhookFormat,
     /// Whether the body will carry `X-Snob-Signature`.
     pub signed: bool,

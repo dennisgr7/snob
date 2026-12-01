@@ -16,15 +16,15 @@ use snob_core::automation::{Automation, Planned, Read, Started, Step, WATCH_TOML
 use snob_core::model::printable;
 use snob_core::{Epoch, Pk};
 
+use super::found::{self, Said};
+use super::payload::{found_event, found_payload};
 use super::read::{self, Found};
-use super::said::{self, Said};
-use super::wire::{found_event, found_payload};
 use super::{Next, all, find, next_run, problems, watched};
 use crate::automation::monitor::RunTiming;
 use crate::automation::monitor::delivery::{Delivery, delivery_of, run_id, send_one};
+use crate::automation::monitor::payload::outgoing;
 use crate::automation::monitor::posts::refuse_what_cannot_be_saved;
 use crate::automation::monitor::run::{RunItem, RunObserver, drain_all, run_viewers};
-use crate::automation::monitor::wire::outgoing;
 use crate::foundations::exit::{ExitError, exit_code_for, from_chain};
 use crate::foundations::host::Front;
 use crate::session::app::{Acting, OpenConfig, Viewer};
@@ -84,7 +84,7 @@ pub fn summary_from_watch(watch: crate::automation::monitor::run::RunSummary) ->
         .outcomes
         .into_iter()
         .map(|item| match item {
-            RunItem::Tick(tick) => said::of_tick(&tick),
+            RunItem::Tick(tick) => found::of_tick(&tick),
             RunItem::Failed { code, reason } => Said::Failed {
                 code: code.as_str().to_string(),
                 reason,
@@ -145,7 +145,7 @@ impl Recorded {
             .outcomes
             .iter()
             .map(|item| match item {
-                RunItem::Tick(tick) => said::of_tick(tick),
+                RunItem::Tick(tick) => found::of_tick(tick),
                 RunItem::Failed { code, reason } => Said::Failed {
                     code: code.as_str().to_string(),
                     reason: reason.clone(),
@@ -490,7 +490,7 @@ async fn read_others(
 }
 
 fn failed(e: anyhow::Error) -> RunSummary {
-    let found = said::failed(&e);
+    let found = found::failed(&e);
     refusal(e, found)
 }
 
@@ -537,7 +537,7 @@ async fn read_one(
         failed: None,
         failed_viewer: None,
         said: lines,
-        found: vec![said::of_found(&found)],
+        found: vec![found::of_found(&found)],
     }
 }
 
@@ -720,7 +720,7 @@ mod tests {
         let runs = super::super::runs(&paths, "abcd1234", 1, now).unwrap();
         assert!(!runs[0].running && runs[0].ended_at.is_some());
         assert_eq!(
-            runs[0].found.as_deref().and_then(said::read),
+            runs[0].found.as_deref().and_then(found::read),
             Some(vec![Said::CannotRun])
         );
         let last = alive_at(&paths, row);

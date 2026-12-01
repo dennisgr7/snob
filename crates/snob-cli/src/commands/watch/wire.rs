@@ -3,13 +3,13 @@
 use snob_engine::automation::monitor::check::CheckReport;
 use snob_engine::session::app::Viewer;
 
-pub(super) use snob_engine::automation::monitor::wire::{
+pub(super) use snob_engine::automation::monitor::payload::{
     deliver_json, failed_tick_json, json_line, status_json, stored_json, tick_json,
 };
 
 /// `viewer` is the account the check was run as, when one was chosen.
 pub(super) fn check_json(report: &CheckReport, viewer: Option<&Viewer>) -> serde_json::Value {
-    snob_engine::automation::monitor::wire::check_json(report, viewer, super::say::problem_line)
+    snob_engine::automation::monitor::payload::check_json(report, viewer, super::say::problem_line)
 }
 
 #[cfg(test)]
@@ -19,8 +19,8 @@ mod tests {
     use snob_core::watch::{Basis, ListDiff, Rename};
     use snob_core::{Epoch, Pk};
     use snob_engine::actions::lists::Provenance;
+    use snob_engine::automation::monitor::payload::payload;
     use snob_engine::automation::monitor::posts::SavedPost;
-    use snob_engine::automation::monitor::wire::payload;
     use snob_engine::automation::monitor::{RunTiming, Skipped, TickList, TickPosts, TickReport};
 
     #[test]

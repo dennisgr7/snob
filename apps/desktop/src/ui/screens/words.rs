@@ -14,7 +14,7 @@ use snob_core::duration;
 use snob_core::watch::schedule::{
     MonthDay, Nth, ScheduleError, Spec, Weekday, parse_month, parse_time,
 };
-use snob_engine::automation::automations::said::Said;
+use snob_engine::automation::automations::found::Said;
 
 use crate::backend::{Next, Short};
 use crate::state::automations::UNNAMED;
@@ -994,7 +994,7 @@ fn said_lines(said: &Said, now: Epoch, look: &Look) -> Option<Vec<String>> {
 mod tests {
     use super::*;
     use crate::system::Settings;
-    use snob_engine::automation::automations::said::{ListSaid, PostsSaid};
+    use snob_engine::automation::automations::found::{ListSaid, PostsSaid};
 
     fn speaking(locale: &str) -> Look {
         Look::of(

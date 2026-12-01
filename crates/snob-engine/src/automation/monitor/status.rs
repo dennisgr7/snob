@@ -1359,7 +1359,7 @@ every = \"6h\"
             NOW,
             None,
         );
-        let document = super::super::wire::status_json(
+        let document = super::super::payload::status_json(
             true,
             std::path::Path::new("watch.toml"),
             &recorded.owed,

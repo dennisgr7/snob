@@ -1,7 +1,7 @@
 //! Scripted automations, schedules, problems, history and on-demand runs.
 
 use snob_core::{Epoch, Pk};
-use snob_engine::automation::automations::kept::refusal;
+use snob_engine::automation::automations::library::refusal;
 use snob_engine::automation::automations::problems_among;
 
 use super::{Asked, Script, Scripted};

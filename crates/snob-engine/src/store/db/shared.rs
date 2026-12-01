@@ -92,7 +92,7 @@ pub struct AutomationRun {
     /// Whether it is still going: no end, and a sign of life within
     /// `RUN_QUIET_AFTER` of the moment it was read at. A run killed is not.
     pub running: bool,
-    /// What it found as data (`snob_engine::automations::said`), JSON;
+    /// What it found as data (`snob_engine::automations::found`), JSON;
     /// `None` before it ended, and in a run kept before this was.
     pub found: Option<String>,
 }

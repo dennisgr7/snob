@@ -23,8 +23,8 @@ use snob_ig::client::page::PageError;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, mpsc};
 
+use super::ipc::{self, FromOwner, ToOwner};
 use super::socket::{self, Listener};
-use super::wire::{self, FromOwner, ToOwner};
 use crate::browser::headless::{Headless, IDLE, Open};
 use crate::platform::system::sync::lock;
 
@@ -88,7 +88,7 @@ fn nap(next: Option<Duration>, first_command_left: Option<Duration>, cap: Durati
 
 /// What every connection shares with the loop that decides when to close.
 struct State {
-    /// Which binary this owner was started from ([`wire::build`]).
+    /// Which binary this owner was started from ([`ipc::build`]).
     build: String,
     /// Where the commands it serves keep their files: where an account is
     /// told signed out ([`super::signed_out`]).
@@ -118,10 +118,10 @@ pub async fn serve(paths: &AppPaths, linger: Linger) -> anyhow::Result<()> {
     // is whatever the level (`main::log_filter`).
     tracing::info!(
         pid = std::process::id(),
-        build = %wire::build(),
+        build = %ipc::build(),
         "the owner of the browsers is starting"
     );
-    run(paths, linger, wire::build()).await
+    run(paths, linger, ipc::build()).await
 }
 
 /// [`serve`], as the binary `build`.
@@ -265,10 +265,10 @@ where
     let (outgoing, mut queue) = mpsc::unbounded_channel::<FromOwner>();
     let writer = tokio::spawn(async move {
         while let Some(message) = queue.recv().await {
-            let Ok(frame) = wire::frame(&message) else {
+            let Ok(frame) = ipc::frame(&message) else {
                 continue;
             };
-            if wire::write(&mut to, &frame).await.is_err() {
+            if ipc::write(&mut to, &frame).await.is_err() {
                 return;
             }
         }
@@ -294,7 +294,7 @@ where
     let mut attended = true;
     // Whatever the command is, it is told who this is and whom else this
     // serves; one of another build then asks this owner to leave, or goes.
-    let hello = tokio::time::timeout(HELLO_WITHIN, wire::read::<ToOwner>(&mut from)).await;
+    let hello = tokio::time::timeout(HELLO_WITHIN, ipc::read::<ToOwner>(&mut from)).await;
     if let Ok(Ok(Some(ToOwner::Hello { .. }))) = hello {
         let _ = outgoing.send(FromOwner::Welcome {
             build: state.build.clone(),
@@ -330,7 +330,7 @@ async fn serve_commands<R: AsyncRead + Unpin>(
     attended: &mut bool,
 ) {
     loop {
-        let message = match wire::read::<ToOwner>(from).await {
+        let message = match ipc::read::<ToOwner>(from).await {
             Ok(Some(message)) => message,
             Ok(None) => return,
             Err(e) => {

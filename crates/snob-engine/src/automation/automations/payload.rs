@@ -5,7 +5,7 @@ use snob_core::automation::Automation;
 use snob_core::model::{User, printable};
 
 use super::read::{Changes, Found};
-use crate::automation::monitor::wire::{SENT_SCHEMA, account_json};
+use crate::automation::monitor::payload::{SENT_SCHEMA, account_json};
 use crate::session::app::Viewer;
 
 /// How many accounts a report of an action names at most, the rest counted.
@@ -25,7 +25,7 @@ pub fn found_event(news: bool) -> &'static str {
 /// automation and action, as whom, what it found after its filters, and
 /// what changed since the last report when a filter asks for it.
 ///
-/// **This is protocol**, as `monitor::wire::payload` is.
+/// **This is protocol**, as `monitor::payload::payload` is.
 pub fn found_payload(
     automation: &Automation,
     found: &Found,

@@ -14,13 +14,31 @@
 //!   only way one with a manual trigger alone runs ([`Next::ByHand`]). A run
 //!   counts from its start, written down before its work
 //!   (`Shared::record_automation_run`), and keeps what it found as data
-//!   beside its sentences ([`said`]).
+//!   beside its sentences ([`found`]).
 
-pub mod kept;
+pub mod found;
+pub mod library;
+pub mod payload;
 pub mod read;
 pub mod run;
-pub mod said;
-pub mod wire;
+
+#[deprecated(note = "renamed `library`, kept for one release")]
+pub mod kept {
+    pub use super::library::{
+        AutomationsSnapshot, Listed, NEWEST_RUNS, list, question, ready, refusal, shown, start,
+        start_automation,
+    };
+}
+#[deprecated(note = "renamed `found`, kept for one release")]
+pub mod said {
+    pub use super::found::{
+        FoundChanges, ListSaid, NAMED, Picture, PostsSaid, Said, failed, of_found, of_tick, read,
+    };
+}
+#[deprecated(note = "renamed `payload`, kept for one release")]
+pub mod wire {
+    pub use super::payload::{found_event, found_payload};
+}
 
 use std::ffi::OsString;
 

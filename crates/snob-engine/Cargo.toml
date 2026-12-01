@@ -67,7 +67,7 @@ tracing.workspace = true
 # takes the same filter.
 tracing-subscriber.workspace = true
 # So a message to or from the owner of the browsers, which may carry the
-# session, does not sit in freed memory once it is sent (`owner::wire`).
+# session, does not sit in freed memory once it is sent (`owner::ipc`).
 zeroize.workspace = true
 # Already in the tree through snob-ig, where it jitters the pace between
 # requests. Used here to pick the loopback port a relayed login listens on

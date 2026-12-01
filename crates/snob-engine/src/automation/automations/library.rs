@@ -15,7 +15,7 @@ use snob_core::watch::schedule::Spec;
 use snob_core::{Epoch, Pk};
 
 use super::run::{named, no_such};
-use super::{Next, all, next_run, problems, problems_among, run_now, runs, said};
+use super::{Next, all, found, next_run, problems, problems_among, run_now, runs};
 use crate::foundations::exit::ExitError;
 use snob_core::outcome::Outcome;
 
@@ -214,7 +214,7 @@ impl Listed {
                     found: run
                         .found
                         .as_deref()
-                        .and_then(said::read)
+                        .and_then(found::read)
                         .map(|found| snob_core::doc::json(&found)),
                 })
                 .collect(),

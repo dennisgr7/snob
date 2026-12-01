@@ -326,7 +326,7 @@ Inside `snob-cli` and `snob-engine`:
   its module**: moving one changes what a saved `SNOB_LOG` selects, so it gets
   a row in `platform::log::MOVED_IN_THE_ENGINE`.
 - `commands/watch/say.rs` is prose (rewording is free);
-  `automation/monitor/wire.rs` is protocol (`SENT_SCHEMA = 1`, `PRINTED_SCHEMA = 2`):
+  `automation/monitor/payload.rs` is protocol (`SENT_SCHEMA = 1`, `PRINTED_SCHEMA = 2`):
   an edit there is an integration change.
 
 ## Secrets, network and local data
@@ -368,7 +368,7 @@ compile; the session is an explicit header on the one client meant to carry it.
 | Updater (`platform/update/github.rs`, `http::plain_download`) | HTTPS to GitHub's release hosts only, every redirect held to them |
 
 - A webhook body is `format` under `[webhook]` or `--webhook-format`
-  (`automation::monitor::wire::outgoing`): snob's JSON, or the summary alone for
+  (`automation::monitor::payload::outgoing`): snob's JSON, or the summary alone for
   Slack, Discord, ntfy or text (Discord's with its link syntax escaped: the
   words are another person's). A queued row keeps its content type, so a retry
   goes out as queued.
@@ -410,7 +410,7 @@ compile; the session is an explicit header on the one client meant to carry it.
   one JSON file each in the configuration directory's `automations/`, written
   whole under a lock and named by its id; their runs in `shared.db`
   (`automation_runs`, the newest 100 each, each with what it found in sentences
-  and as data, `automations::said`, and a sign of life every 20 s while it goes,
+  and as data, `automations::found`, and a sign of life every 20 s while it goes,
   which tells a run going from one killed: `AutomationRun::running`), what each
   action found last in the reading account's database
   (`automation_marks`). Removing one forgets its runs.
@@ -686,7 +686,7 @@ one webhook (`can_join`), a disabled step left out of a run.
   waits for. An app automation's webhook gets its own headers
   and **never the keyring's token or signing key**, set up for `watch.toml`'s
   address; its report is event `automation.found`
-  (`automation::automations::wire::found_payload`).
+  (`automation::automations::payload::found_payload`).
 
 ## Costs worth knowing
 

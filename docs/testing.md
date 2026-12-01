@@ -240,7 +240,7 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   `mcp_client_config`, `mcp_key`).
   Not pinned yet: `snapshots`,
   `changes`, `account list`, `watch status`, `watch automations` (its runs'
-  `found`, `automations::said`), `highlights`, `update`, the
+  `found`, `automations::found`), `highlights`, `update`, the
   monitor's printed report (`PRINTED_SCHEMA`) and `status`'s `update` key. A changed `.snap` is a
   contract change ("Output contract"): regenerate with `INSTA_UPDATE=always`
   only on purpose, and read its diff. CI fails on a mismatch.

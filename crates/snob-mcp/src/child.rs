@@ -87,7 +87,7 @@ pub struct Launch {
 
 /// A binary as an upgrade would change it: its size and modification time,
 /// the same two facts the browser owner tells builds apart by
-/// (`owner::wire::build`).
+/// (`owner::ipc::build`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Stamp {
     len: u64,

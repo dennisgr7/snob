@@ -12,7 +12,7 @@ use crate::api::{
     About, Ahead, AskAt, Before, Cx, Entry, Failure, Fronts, Question, Run, Sends, Spec, UseCase,
     WhenHeld,
 };
-use crate::automation::automations::kept;
+use crate::automation::automations::library;
 
 pub struct AutomationStart;
 
@@ -45,11 +45,11 @@ impl UseCase for AutomationStart {
 
     fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<Started>, Failure> {
         let engine = before.engine();
-        let automation = kept::ready(engine.paths(), &request.id)?;
+        let automation = library::ready(engine.paths(), &request.id)?;
         engine.helper_needed(DOING)?;
         Ok(Ahead::Ask {
             question: Question {
-                text: kept::question(&automation.id),
+                text: library::question(&automation.id),
                 warning: None,
                 about: About::Automation,
             },
@@ -62,7 +62,7 @@ impl UseCase for AutomationStart {
         let account = cx.viewer().map(|viewer| viewer.pk);
         Box::pin(async move {
             engine.helper_needed(DOING)?;
-            Ok(kept::start(
+            Ok(library::start(
                 engine.paths(),
                 &request.id,
                 account,
@@ -198,7 +198,7 @@ mod tests {
         };
         assert_eq!(at, AskAt::OfAnAgent);
         assert_eq!(question.about, About::Automation);
-        assert_eq!(question.text, kept::question("abcd5678"));
+        assert_eq!(question.text, library::question("abcd5678"));
         let refused = engine
             .run::<AutomationStart>(by(By::Agent), request("abcd5678"))
             .await;

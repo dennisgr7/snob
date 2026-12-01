@@ -4,7 +4,7 @@
 //! does not know ([`read`]).
 //!
 //! The names are the ones the automation's report sends
-//! (`wire::found_payload`). **No secret and no media address**: counts, and
+//! (`payload::found_payload`). **No secret and no media address**: counts, and
 //! at most [`NAMED`] usernames, each through `printable`. **Its shape is
 //! output**: `snob watch automations --json` prints it ("Output contract").
 

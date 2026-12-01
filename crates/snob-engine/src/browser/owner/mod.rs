@@ -31,10 +31,10 @@ use crate::platform::system::sync::lock;
 
 #[cfg(windows)]
 mod end_of_session;
+mod ipc;
 mod server;
 mod socket;
 mod spawn;
-mod wire;
 
 pub use server::{Linger, serve};
 
@@ -94,7 +94,7 @@ pub fn attended(attended: bool) {
     if let Ok(slot) = remote.link.try_lock()
         && let Some(link) = slot.as_ref().filter(|link| link.alive())
     {
-        link.tell(&wire::ToOwner::Attention { attended });
+        link.tell(&ipc::ToOwner::Attention { attended });
     }
 }
 
@@ -107,7 +107,7 @@ pub(crate) fn is_attended() -> bool {
 /// the browsers.
 pub fn install(paths: &AppPaths, start: Option<Vec<OsString>>) {
     // Which binary this is, fixed now rather than at the first request.
-    wire::build();
+    ipc::build();
     let remote = REMOTE
         .get_or_init(|| Arc::new(Remote::new(paths.clone(), start)))
         .clone();
@@ -187,7 +187,7 @@ pub async fn write_back(secrets: &SecretStore, paths: &AppPaths) {
 pub async fn release(paths: &AppPaths, pk: Option<Pk>) {
     if let Ok(link) = Link::open(paths, None, Arc::default()).await
         && let Err(e) = link
-            .call(|id| wire::ToOwner::Release { id, pk }, LEAVING)
+            .call(|id| ipc::ToOwner::Release { id, pk }, LEAVING)
             .await
     {
         tracing::debug!(error = %e, "the owner of the browsers did not close them");
@@ -268,11 +268,11 @@ pub async fn quit(paths: &AppPaths) {
     };
     // Frames go out in order, so the answer to the release says the owner
     // has read the retire before it.
-    if let Ok(frame) = wire::frame(&wire::ToOwner::Retire) {
+    if let Ok(frame) = ipc::frame(&ipc::ToOwner::Retire) {
         let _ = link.outgoing.send(frame);
     }
     let _ = link
-        .call(|id| wire::ToOwner::Release { id, pk: None }, LEAVING)
+        .call(|id| ipc::ToOwner::Release { id, pk: None }, LEAVING)
         .await;
     let owner = link.owner.take();
     // Its last command is this one, so it leaves once this link is gone.
@@ -401,7 +401,7 @@ impl Remote {
         }
         let link = Arc::new(Link::open(&self.paths, Some(start), Arc::clone(&self.heard)).await?);
         // Before any request on it, so its browser starts in the right mode.
-        link.tell(&wire::ToOwner::Attention {
+        link.tell(&ipc::ToOwner::Attention {
             attended: is_attended(),
         });
         *slot = Some(Arc::clone(&link));
@@ -444,10 +444,10 @@ impl Remote {
         let session = Box::new(session.clone());
         let call = Box::new(call);
         let said = link
-            .call(move |id| wire::ToOwner::Ask { id, session, call }, patience)
+            .call(move |id| ipc::ToOwner::Ask { id, session, call }, patience)
             .await;
         match owner_said(said)? {
-            wire::FromOwner::Told { told, .. } => told.map(|told| *told),
+            ipc::FromOwner::Told { told, .. } => told.map(|told| *told),
             other => Err(unexpected(&other)),
         }
     }
@@ -488,7 +488,7 @@ impl Remote {
             used
         };
         let held = cookies_of(&link, used).await;
-        if let Err(e) = link.call(|id| wire::ToOwner::Leave { id }, LEAVING).await {
+        if let Err(e) = link.call(|id| ipc::ToOwner::Leave { id }, LEAVING).await {
             tracing::debug!(error = %e, "the owner of the browsers did not see this command leave");
         }
         held
@@ -555,7 +555,7 @@ async fn cookies_of(link: &Link, used: Vec<(Pk, String)>) -> Vec<Rotated> {
         let asked = handed.clone();
         match link
             .call(
-                |id| wire::ToOwner::Cookies {
+                |id| ipc::ToOwner::Cookies {
                     id,
                     pk,
                     handed: asked,
@@ -564,7 +564,7 @@ async fn cookies_of(link: &Link, used: Vec<(Pk, String)>) -> Vec<Rotated> {
             )
             .await
         {
-            Ok(wire::FromOwner::Cookies {
+            Ok(ipc::FromOwner::Cookies {
                 cookies: Some(cookies),
                 ..
             }) => held.push(Rotated::new(pk, handed, cookies)),
@@ -593,7 +593,7 @@ impl Page for AsSession {
 }
 
 /// Requests waiting for their answers, by id.
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<wire::FromOwner>>>>;
+type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<ipc::FromOwner>>>>;
 
 /// One connection to the owner.
 struct Link {
@@ -650,7 +650,7 @@ impl Link {
         let mut retired = false;
         loop {
             match socket::connect(paths).await {
-                Ok(stream) => match handshake(stream, &wire::build()).await {
+                Ok(stream) => match handshake(stream, &ipc::build()).await {
                     Ok(Handshake::Ours(stream)) => {
                         if start.is_some() && started.is_none() {
                             tracing::debug!(
@@ -670,7 +670,7 @@ impl Link {
                         build,
                         others,
                     }) => {
-                        if others > 0 || !wire::older(&build, &wire::build()) {
+                        if others > 0 || !ipc::older(&build, &ipc::build()) {
                             let why = if others > 0 {
                                 "still serving other commands"
                             } else {
@@ -682,7 +682,7 @@ impl Link {
                             );
                             bail!("the owner of the browsers running is another build of snob");
                         }
-                        wire::write(&mut stream, &wire::frame(&wire::ToOwner::Retire)?).await?;
+                        ipc::write(&mut stream, &ipc::frame(&ipc::ToOwner::Retire)?).await?;
                         retired = true;
                         started = None;
                     }
@@ -736,7 +736,7 @@ impl Link {
             tokio::spawn(async move {
                 let _dies = dies;
                 while let Some(frame) = queue.recv().await {
-                    if wire::write(&mut to, &frame).await.is_err() {
+                    if ipc::write(&mut to, &frame).await.is_err() {
                         return;
                     }
                 }
@@ -748,14 +748,14 @@ impl Link {
             tokio::spawn(async move {
                 let _dies = dies;
                 loop {
-                    let body = match wire::read_body(&mut from).await {
+                    let body = match ipc::read_body(&mut from).await {
                         Ok(Some(body)) => body,
                         Ok(None) | Err(_) => break,
                     };
                     // An owner of another build may say what this one cannot
                     // read; the link is not lost over it.
-                    match serde_json::from_slice::<wire::FromOwner>(&body) {
-                        Ok(wire::FromOwner::Heard { pk, cause }) => {
+                    match serde_json::from_slice::<ipc::FromOwner>(&body) {
+                        Ok(ipc::FromOwner::Heard { pk, cause }) => {
                             lock(&heard).insert(pk, (cause, std::time::Instant::now()));
                         }
                         Ok(message) => {
@@ -786,8 +786,8 @@ impl Link {
     }
 
     /// Sends `message`, which has no answer, and does not wait.
-    fn tell(&self, message: &wire::ToOwner) {
-        if let Ok(frame) = wire::frame(message) {
+    fn tell(&self, message: &ipc::ToOwner) {
+        if let Ok(frame) = ipc::frame(message) {
             let _ = self.outgoing.send(frame);
         }
     }
@@ -795,9 +795,9 @@ impl Link {
     /// Sends what `make` builds with a fresh id and waits for its answer.
     async fn call(
         &self,
-        make: impl FnOnce(u64) -> wire::ToOwner,
+        make: impl FnOnce(u64) -> ipc::ToOwner,
         patience: Duration,
-    ) -> Result<wire::FromOwner> {
+    ) -> Result<ipc::FromOwner> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (answered, answer) = oneshot::channel();
         lock(&self.pending).insert(id, answered);
@@ -805,7 +805,7 @@ impl Link {
         if !self.alive() {
             bail!("the connection to it is closed");
         }
-        let frame = wire::frame(&make(id))?;
+        let frame = ipc::frame(&make(id))?;
         self.outgoing
             .send(frame)
             .map_err(|_| anyhow!("the connection to it is closed"))?;
@@ -829,21 +829,21 @@ enum Handshake {
 
 /// Says this is the binary `build`, and hears who the owner is.
 async fn handshake(mut stream: socket::Stream, build: &str) -> Result<Handshake> {
-    let hello = wire::frame(&wire::ToOwner::Hello {
+    let hello = ipc::frame(&ipc::ToOwner::Hello {
         build: build.to_string(),
     })?;
-    wire::write(&mut stream, &hello).await?;
+    ipc::write(&mut stream, &hello).await?;
     let welcome = tokio::time::timeout(
         Duration::from_secs(5),
-        wire::read::<wire::FromOwner>(&mut stream),
+        ipc::read::<ipc::FromOwner>(&mut stream),
     )
     .await
     .context("it did not answer")??;
     match welcome {
-        Some(wire::FromOwner::Welcome { build: theirs, .. }) if theirs == build => {
+        Some(ipc::FromOwner::Welcome { build: theirs, .. }) if theirs == build => {
             Ok(Handshake::Ours(stream))
         }
-        Some(wire::FromOwner::Welcome {
+        Some(ipc::FromOwner::Welcome {
             build: theirs,
             others,
         }) => Ok(Handshake::Theirs {
@@ -887,12 +887,12 @@ fn start_one(paths: &AppPaths, args: &[OsString]) -> Result<spawn::Started> {
 }
 
 /// What the owner said, or the link's failure as the browser's.
-fn owner_said(said: Result<wire::FromOwner>) -> Result<wire::FromOwner, PageError> {
+fn owner_said(said: Result<ipc::FromOwner>) -> Result<ipc::FromOwner, PageError> {
     said.map_err(|e| PageError::Browser(format!("the owner of the browsers: {e}")))
 }
 
 /// An answer of the owner's that is not the one asked for.
-fn unexpected(other: &wire::FromOwner) -> PageError {
+fn unexpected(other: &ipc::FromOwner) -> PageError {
     PageError::Browser(format!(
         "the owner of the browsers answered with a message of another kind ({})",
         other.kind()
@@ -1044,7 +1044,7 @@ mod tests {
         let paths = AppPaths::rooted_at(root.path());
         let owner = tokio::spawn({
             let paths = paths.clone();
-            async move { server::run(&paths, Linger::for_a_sandbox(), wire::build()).await }
+            async move { server::run(&paths, Linger::for_a_sandbox(), ipc::build()).await }
         });
         let deadline = tokio::time::Instant::now() + REACH;
         // So the owner, which leaves with its last command, stays.
@@ -1076,10 +1076,10 @@ mod tests {
         assert!(!owner.is_finished(), "the owner still serves it");
         assert!(matches!(
             still
-                .call(|id| wire::ToOwner::Release { id, pk: None }, LEAVING)
+                .call(|id| ipc::ToOwner::Release { id, pk: None }, LEAVING)
                 .await
                 .unwrap(),
-            wire::FromOwner::Done { .. }
+            ipc::FromOwner::Done { .. }
         ));
 
         drop((link, still));
@@ -1156,7 +1156,7 @@ mod tests {
         let owner = tokio::spawn({
             let paths = paths.clone();
             let engine = crate::browser::headless::Headless::apart(&paths);
-            async move { server::run_on(&paths, Linger::for_a_sandbox(), wire::build(), engine).await }
+            async move { server::run_on(&paths, Linger::for_a_sandbox(), ipc::build(), engine).await }
         });
 
         // Handed over by the client, as every intent is.
@@ -1185,30 +1185,30 @@ mod tests {
 
         // A write named as a read, handed to the owner by something that is
         // not the client: refused where it would be built.
-        let Handshake::Ours(mut forged) = reach(&paths, &wire::build()).await else {
+        let Handshake::Ours(mut forged) = reach(&paths, &ipc::build()).await else {
             panic!("an owner of this build is ours");
         };
         let follow = Ask::Query {
             operation: Operation::Follow,
             variables: r#"{"target_user_id":"9001"}"#.to_string(),
         };
-        let asked = wire::frame(&wire::ToOwner::Ask {
+        let asked = ipc::frame(&ipc::ToOwner::Ask {
             id: 5,
             session: Box::new(session.clone()),
             call: Box::new(call(follow)),
         })
         .unwrap();
-        wire::write(&mut forged, &asked).await.unwrap();
+        ipc::write(&mut forged, &asked).await.unwrap();
         let answer = loop {
-            match wire::read::<wire::FromOwner>(&mut forged).await.unwrap() {
-                Some(wire::FromOwner::Heard { .. }) => {}
+            match ipc::read::<ipc::FromOwner>(&mut forged).await.unwrap() {
+                Some(ipc::FromOwner::Heard { .. }) => {}
                 other => break other,
             }
         };
         assert!(
             matches!(
                 &answer,
-                Some(wire::FromOwner::Told { id: 5, told: Err(PageError::NotAllowed(what)) })
+                Some(ipc::FromOwner::Told { id: 5, told: Err(PageError::NotAllowed(what)) })
                     if what == "POST /api/graphql"
             ),
             "{answer:?}"
@@ -1277,23 +1277,23 @@ mod tests {
         let owner = tokio::spawn({
             let paths = paths.clone();
             let engine = crate::browser::headless::Headless::apart(&paths);
-            async move { server::run_on(&paths, Linger::for_a_sandbox(), wire::build(), engine).await }
+            async move { server::run_on(&paths, Linger::for_a_sandbox(), ipc::build(), engine).await }
         });
-        let Handshake::Ours(mut stream) = reach(paths, &wire::build()).await else {
+        let Handshake::Ours(mut stream) = reach(paths, &ipc::build()).await else {
             panic!("an owner of this build is ours");
         };
-        let message = wire::ToOwner::Ask {
+        let message = ipc::ToOwner::Ask {
             id: 1,
             session: Box::new(session.clone()),
             call: Box::new(call()),
         };
-        wire::write(&mut stream, &wire::frame(&message).unwrap())
+        ipc::write(&mut stream, &ipc::frame(&message).unwrap())
             .await
             .unwrap();
         loop {
-            match wire::read::<wire::FromOwner>(&mut stream).await.unwrap() {
-                Some(wire::FromOwner::Heard { .. }) => {}
-                Some(wire::FromOwner::Told {
+            match ipc::read::<ipc::FromOwner>(&mut stream).await.unwrap() {
+                Some(ipc::FromOwner::Heard { .. }) => {}
+                Some(ipc::FromOwner::Told {
                     id: 1,
                     told: Err(PageError::SignedOutHere),
                 }) => break,
@@ -1364,7 +1364,7 @@ mod tests {
         let paths = AppPaths::rooted_at(root.path());
         let owner = tokio::spawn({
             let paths = paths.clone();
-            async move { server::run(&paths, Linger::for_a_sandbox(), wire::build()).await }
+            async move { server::run(&paths, Linger::for_a_sandbox(), ipc::build()).await }
         });
         let open = async |paths: &AppPaths| {
             let deadline = tokio::time::Instant::now() + REACH;
@@ -1396,7 +1396,7 @@ mod tests {
         assert!(!stranded.alive(), "its tasks went with its runtime");
         assert!(
             stranded
-                .call(|id| wire::ToOwner::Release { id, pk: None }, LEAVING)
+                .call(|id| ipc::ToOwner::Release { id, pk: None }, LEAVING)
                 .await
                 .is_err()
         );
@@ -1404,10 +1404,10 @@ mod tests {
 
         let link = open(&paths).await;
         assert!(matches!(
-            link.call(|id| wire::ToOwner::Release { id, pk: None }, LEAVING)
+            link.call(|id| ipc::ToOwner::Release { id, pk: None }, LEAVING)
                 .await
                 .unwrap(),
-            wire::FromOwner::Done { .. }
+            ipc::FromOwner::Done { .. }
         ));
         drop((link, keeper));
         tokio::time::timeout(Duration::from_secs(10), owner)
@@ -1455,10 +1455,10 @@ mod tests {
 
         // A first message that is not `Hello` is not answered.
         let mut stranger = socket::connect(&paths).await.unwrap();
-        let leave = wire::frame(&wire::ToOwner::Leave { id: 1 }).unwrap();
-        wire::write(&mut stranger, &leave).await.unwrap();
+        let leave = ipc::frame(&ipc::ToOwner::Leave { id: 1 }).unwrap();
+        ipc::write(&mut stranger, &leave).await.unwrap();
         assert!(
-            wire::read::<wire::FromOwner>(&mut stranger)
+            ipc::read::<ipc::FromOwner>(&mut stranger)
                 .await
                 .unwrap_or(None)
                 .is_none()
@@ -1468,14 +1468,14 @@ mod tests {
         let Handshake::Theirs { mut stream, .. } = reach(&paths, "B").await else {
             panic!("an owner of another build is not");
         };
-        let retire = wire::frame(&wire::ToOwner::Retire).unwrap();
-        wire::write(&mut stream, &retire).await.unwrap();
+        let retire = ipc::frame(&ipc::ToOwner::Retire).unwrap();
+        ipc::write(&mut stream, &retire).await.unwrap();
         drop(stream);
-        let release = wire::frame(&wire::ToOwner::Release { id: 7, pk: None }).unwrap();
-        wire::write(&mut ours, &release).await.unwrap();
+        let release = ipc::frame(&ipc::ToOwner::Release { id: 7, pk: None }).unwrap();
+        ipc::write(&mut ours, &release).await.unwrap();
         assert!(matches!(
-            wire::read::<wire::FromOwner>(&mut ours).await.unwrap(),
-            Some(wire::FromOwner::Done { id: 7 })
+            ipc::read::<ipc::FromOwner>(&mut ours).await.unwrap(),
+            Some(ipc::FromOwner::Done { id: 7 })
         ));
         assert!(!owner.is_finished(), "not while a command is connected");
 
