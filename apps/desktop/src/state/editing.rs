@@ -14,6 +14,14 @@ use snob_core::automation::{Automation, NodeId, Problem, Stage, Step, Unjoined};
 /// What `Ctrl+Z` can go back through: more than anybody undoes in a sitting.
 const MOST_UNDOS: usize = 200;
 
+/// How far apart the columns of steps are put, from one's left to the
+/// next's: a step's width and room for an arrow between them that reads,
+/// its head and a stretch of line on either side of it.
+const COLUMNS_APART: i32 = super::automations::NODE_W as i32 + ARROW_ROOM;
+
+/// The room between two columns, which an arrow joining them spans.
+const ARROW_ROOM: i32 = 96;
+
 /// Where a step of `stage` is first put, in the canvas's own units: a
 /// column for each stage, the next row of it free.
 pub fn suggested_place(automation: &Automation, stage: Stage) -> (i32, i32) {
@@ -28,7 +36,10 @@ pub fn suggested_place(automation: &Automation, stage: Stage) -> (i32, i32) {
         .iter()
         .filter(|node| node.step.stage() == stage)
         .count() as i32;
-    (column * 230 - 345, row * 100 - 40)
+    (
+        column * COLUMNS_APART - COLUMNS_APART * 3 / 2,
+        row * 100 - 40,
+    )
 }
 
 /// The automation as the editor holds it.
@@ -510,5 +521,17 @@ mod tests {
         assert!(suggested_place(&automation, Stage::Action).0 > first.0);
         let filter = suggested_place(&automation, Stage::Filter);
         assert!(suggested_place(&automation, Stage::Output).0 > filter.0);
+    }
+
+    /// The arrow from a trigger to the action put after it has room to be
+    /// read: more than its head, a stretch of line on either side.
+    #[test]
+    fn two_steps_put_side_by_side_leave_room_for_a_readable_arrow() {
+        use crate::state::automations::NODE_W;
+        let automation = Automation::new("a1", "Daily");
+        let trigger = suggested_place(&automation, Stage::Trigger);
+        let action = suggested_place(&automation, Stage::Action);
+        let between = (action.0 - trigger.0) as f32 - NODE_W;
+        assert!(between >= 80.0, "{between}");
     }
 }
