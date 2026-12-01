@@ -1464,12 +1464,21 @@ async fn outline_while_dragging(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     app.resize(900.0, 560.0).await?;
     let seen = to_the_settings(app).await?;
     let (left, top, width, height) = bounds(&seen, "settings-list")?;
-    // The thumb, under the top of a list scrolled a little.
+    // On the scrollbar's track, a little under the top of a list scrolled a
+    // little. Where the thumb is depends on how long the list is, so a press
+    // on the track first moves the thumb's middle under the pointer, as a
+    // press there does, and the press after it lands on the thumb.
     let (x, y) = (left + width - 13.0, top + height * 0.3);
     for _ in 0..2 {
         app.point(left + width / 2.0, y, Pointing::Wheel(30.0))
             .await?;
     }
+    app.point(x, y, Pointing::Down).await?;
+    app.point(x, y, Pointing::Up).await?;
+    app.until("no outline once the press is over", |seen| {
+        node(seen, "settings-outline").is_err()
+    })
+    .await?;
     let seen = app.point(x, y, Pointing::Move).await?;
     expect(node(&seen, "settings-outline").is_err(), || {
         "the outline shows without a drag".to_string()
