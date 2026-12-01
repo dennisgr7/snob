@@ -72,8 +72,8 @@ for any other account opened from one of its lists: the picture (grown from the 
 viewer of its own and back, zoomed, copied or saved there), the names,
 the bio, a bar with the view, the layout and the options (open in the
 browser, "About this account", whose three rows are not read yet, and
-copying the username, the profile's link or its ID), the counters that
-open the two lists, the highlights, and three tabs whose posts read on
+copying the username, the profile's link or its ID), the card of the
+two lists (their counts, which open them, and its action, Scan), the highlights, and three tabs whose posts read on
 as their end nears (a post Instagram labels for AI, made or edited with
 it or detected, marked "AI info"), laid out with the card above the posts or beside them.
 The profile's **Scan** reads both lists once, as a job of the `snob`
@@ -83,11 +83,12 @@ how many days it waits for the day's accounts, what is left of them, and for
 another account the consent), and offers no yes for a list past one
 walk's cap, a list another snob reads or a pause; it goes on when the
 page is left or the app closed, says its list, how far and a rest on the
-page, on Home and in the band, and can be stopped, what was read kept. After it
-the counters add its friends (mutual on another's), fans, those not
-following back and, on another's, who of the account in use's following
-follow it, each opening its set, and say each count of one in the
-singular. A list
+page (in the card, as far as the band says), on Home and in the band, and
+can be stopped, what was read kept. After it the two lists stay the card's
+main counts, and its crossings come small under them: its friends (mutual
+on another's), fans, those not following back and, on another's, who of
+the account in use's following follow it, each opening its set, each count
+of one said in the singular; a line on the scan stored closes the card. A list
 shows what was stored of it at once, with when it was last read, and is
 read again behind it, and says so when Instagram shows only part of it;
 its rows' small pictures come as they

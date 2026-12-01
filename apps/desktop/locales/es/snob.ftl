@@ -704,7 +704,8 @@ scan-not-started = No se pudo empezar el escaneo ({ $code }).
 scan-not-started-reading-here = El escaneo no empezó: la app todavía está leyendo una de las listas. Vuelve a intentarlo en un momento.
 # El escaneo del perfil: su botón, por qué no hace nada y dónde va.
 profile-scan = Escanear
-profile-scan-again = Volver a escanear
+profile-scan-share = { $percent } %
+profile-lists-card = Seguidores y seguidos
 profile-scan-open = Escanear los seguidores y seguidos de { $account }
 profile-scan-own-open = Escanear tus seguidores y seguidos
 profile-scanning = Escaneando…

@@ -705,7 +705,8 @@ scan-not-started = The scan could not be started ({ $code }).
 scan-not-started-reading-here = The scan did not start: this app is still reading one of the lists. Try again in a moment.
 # The profile's scan: its button, why it does nothing, and where it is.
 profile-scan = Scan
-profile-scan-again = Scan again
+profile-scan-share = { $percent } %
+profile-lists-card = Followers and following
 profile-scan-open = Scan the followers and following of { $account }
 profile-scan-own-open = Scan your followers and following
 profile-scanning = Scanning…
