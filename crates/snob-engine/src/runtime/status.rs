@@ -314,7 +314,7 @@ fn reported(snapshot: &Snapshot, viewer: Option<&Viewer>) -> doc::Report {
     let jobs = snapshot
         .jobs
         .iter()
-        .map(|seen| crate::automation::jobs::show::line(seen, snapshot.now.get(), JOB_READER))
+        .map(|seen| crate::automation::jobs::show::line(seen, snapshot.now.get()))
         .collect();
     doc::Report {
         doc: doc::Status {
@@ -358,10 +358,6 @@ pub fn for_an_agent(report: &mut doc::Report) {
         );
     }
 }
-
-/// **The one reader of a job's stored line** for a status, on every front:
-/// the engine's own, which needs no command line's grammar.
-const JOB_READER: crate::automation::jobs::Check = crate::automation::jobs::line::read;
 
 fn reference(viewer: Option<&Viewer>) -> Option<ViewerRef> {
     viewer.map(|viewer| ViewerRef {
@@ -561,14 +557,13 @@ fn reel_of(act: &mcp_acts::Act) -> Option<&str> {
 fn running(seen: &crate::automation::jobs::Seen, now: EpochMs) -> doc::RunningJob {
     use crate::automation::jobs::show;
     let job = seen.job.as_ref();
-    let checked = job.and_then(|job| JOB_READER(&job.argv).ok());
+    let checked = seen.walk();
     let progress = show::newest_progress(&seen.dir);
     let eta = show::eta(
         seen,
         progress.as_ref(),
         &show::served_lists(&seen.dir),
         now.get(),
-        JOB_READER,
     );
     doc::RunningJob {
         job_id: seen.id.as_str().to_string(),

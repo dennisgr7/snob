@@ -5,7 +5,7 @@ use serde::Serialize;
 use snob_core::doc::jobs::{Jobs, Listing, Row};
 
 use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
-use crate::automation::jobs::{self, line, show};
+use crate::automation::jobs::{self, show};
 
 pub struct JobList;
 
@@ -41,14 +41,11 @@ impl UseCase for JobList {
                 .collect();
             let rows = seen
                 .iter()
-                .map(|seen| super::read_back::<Row>(show::row(seen, now, line::read)))
+                .map(|seen| super::read_back::<Row>(show::row(seen, now)))
                 .collect::<Result<Vec<Row>, Failure>>()?;
             Ok(Listing {
                 jobs: Jobs { jobs: rows },
-                lines: seen
-                    .iter()
-                    .map(|seen| show::line(seen, now, line::read))
-                    .collect(),
+                lines: seen.iter().map(|seen| show::line(seen, now)).collect(),
             })
         })
     }

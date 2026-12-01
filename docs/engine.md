@@ -256,13 +256,17 @@ Inside `snob-cli` and `snob-engine`:
   who watches a walk and who answers the consent question
   (`runtime::host::Front`), where a notice goes (`runtime::host::with_notices`
   per task, and `tell_notices_to` as fallback), what to undo before a forced
-  exit (`platform::system::interrupt::before_a_forced_exit`), how a job's stored
-  command line reads (`automation::jobs::Check`, the command line's
-  `jobs::argv::walk_of`; **a front that runs no job reads one with
-  `automation::jobs::line::read`**, the clap-free reader `argv::check` shares
-  its flags with, and a test holds the two to one answer), and the binary to
+  exit (`platform::system::interrupt::before_a_forced_exit`), and the binary to
   start for its own processes (`platform::system::exe::start_as`, this binary
   unless told).
+- **A job's stored command line is read by the engine alone**
+  (`automation::jobs::line::read`, clap-free, whose flags the command line's
+  `argv::check` shares; a test holds the two to one answer), and **whether a
+  walk may start among an account's jobs is `automation::jobs::vet`**, for
+  every front: the job running the same walk (`Walk::key`: the command, the
+  account in any case and the flags that shape what is read or answered,
+  never how a yes was given) is handed back, another is refused.
+  `jobs::check_ahead` asks the same reading only, ahead of a start.
 - **Every process the engine starts takes `platform::system::exe::globals()` first**
   (the owner, an automation's run, a scan's job): empty but in a test app, where
   they are its sandbox (`exe::start_with`); the command line passes its own

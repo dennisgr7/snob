@@ -215,3 +215,94 @@ fn the_stored_history_is_read_by_its_use_cases_and_asks_nothing() {
         assert!(refused("snob_scans", wrong.clone()), "{wrong}");
     }
 }
+
+/// A scan the app started (`jobs::scan::ScanJob`) is the job an agent's
+/// `snob_scan` of the same account is handed, however each front words the
+/// walk and gives its yes; a scan of another account is refused beside it.
+#[test]
+fn a_desktop_scan_is_handed_back_to_an_mcp_scan_of_the_same_account() {
+    use snob_engine::automation::jobs::{self, Found, Job, SCHEMA, Seen, Status, line, scan};
+
+    let running = |command: Vec<String>| {
+        let id = jobs::id::new(1).unwrap();
+        Seen {
+            id: id.clone(),
+            dir: std::path::PathBuf::new(),
+            job: Some(Job {
+                schema: SCHEMA,
+                id: id.to_string(),
+                created_at: 1,
+                viewer_pk: snob_core::Pk::new(42),
+                tool: None,
+                arguments: Value::Null,
+                argv: command,
+                globals: Vec::new(),
+                estimate: None,
+                detached: None,
+                started_by: Some("snob app".into()),
+                max_wait_seconds: None,
+            }),
+            state: None,
+            held: true,
+            stop_asked: false,
+            status: Status::Running,
+        }
+    };
+    // What `__job start` is handed after `--`, as the agent's call starts it.
+    let mcp = |args: Value| {
+        let (_, mut plan) = case("snob_scan", args.clone());
+        if args.get("account").is_some() {
+            plan.asking(&snob_engine::api::Question {
+                text: "Read them?".into(),
+                warning: None,
+                about: snob_engine::api::About::Walk,
+            });
+        }
+        let started = plan
+            .start_line(
+                "snob_scan",
+                args.as_object().unwrap(),
+                Some("Claude Code 2.1"),
+                Some(&crate::tools::Confirmed {
+                    via: crate::args::ConfirmedVia::Elicitation,
+                    client: Some("Claude Code 2.1"),
+                }),
+            )
+            .unwrap();
+        let after = started.iter().position(|arg| arg == "--").unwrap();
+        line::read(&started[after + 1..]).unwrap()
+    };
+
+    for (target, args) in [
+        (None, json!({})),
+        (Some("someone"), json!({"account": "@Someone"})),
+    ] {
+        let desktop = scan::ScanJob {
+            target: target.map(str::to_string),
+        };
+        let jobs = [running(desktop.command())];
+        let id = jobs[0].id.clone();
+        assert_eq!(
+            jobs::vet(&jobs, &mcp(args.clone()), 2).unwrap(),
+            Found::Reuse(id),
+            "{args}"
+        );
+        // Asked ahead of the yes, the same walk is the same job.
+        let (_, plan) = case("snob_scan", args.clone());
+        let ahead = line::read(&plan.args).unwrap();
+        assert!(matches!(jobs::vet(&jobs, &ahead, 2), Ok(Found::Reuse(_))));
+    }
+
+    let desktop = [running(scan::ScanJob { target: None }.command())];
+    for other in [
+        json!({"account": "another"}),
+        json!({"mode": "refresh"}),
+        json!({"only": ["private"]}),
+    ] {
+        let refused = jobs::vet(&desktop, &mcp(other.clone()), 2).unwrap_err();
+        let reason = refused
+            .downcast_ref::<snob_engine::runtime::exit::ExitError>()
+            .and_then(snob_engine::runtime::exit::ExitError::reason);
+        assert_eq!(reason, Some("too_many_jobs"), "{other}");
+    }
+}

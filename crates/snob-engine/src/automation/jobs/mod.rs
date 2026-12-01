@@ -3,9 +3,9 @@
 //! **Three processes, and the job's state is files.**
 //!
 //! **One job running per account, and nothing in one runs that was not checked
-//! where it runs** (the [`Check`] the front hands in): the supervisor runs
-//! itself, never a program named on disk, and checks the stored command line
-//! again.
+//! where it runs** (`line::read`): the supervisor runs itself, never a program
+//! named on disk, and checks the stored command line again. Whether a walk may
+//! start among the account's jobs is [`vet`]'s to say, for every front.
 //!
 //! **Stopping is a file, never a signal.**
 //!
@@ -54,10 +54,6 @@ pub struct Walk {
     /// Its `--max-pages`, when it has one.
     pub max_pages: Option<u32>,
 }
-
-/// Reads a stored command line as a walk a job may run, or says why not: the
-/// command line's own check (`argv::check`), handed in by whoever runs jobs.
-pub type Check = fn(&[String]) -> Result<Walk, String>;
 
 /// The version of `job.json`'s shape.
 pub const SCHEMA: u32 = 1;
@@ -292,6 +288,12 @@ impl Seen {
         })
     }
 
+    /// The walk it runs, read from its record (`line::read`): `None` for a
+    /// record that did not read, or a line this build does not run.
+    pub fn walk(&self) -> Option<Walk> {
+        self.job.as_ref().and_then(|job| line::read(&job.argv).ok())
+    }
+
     /// Whether a walk was ever started for it.
     pub fn walked(&self) -> bool {
         self.state.as_ref().is_some_and(|s| s.child_pid.is_some())
@@ -304,6 +306,99 @@ impl Seen {
             .and_then(|s| s.finished_at)
             .unwrap_or_else(|| self.last_alive())
     }
+}
+
+/// What the account's jobs leave a start of a walk: nothing in its way, or
+/// the job already running the same walk ([`Walk::key`]), to be handed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    Free,
+    Reuse(JobId),
+}
+
+/// Whether `walk` may start now among the account's `jobs`, read at `now`:
+/// the job already running it, to reuse; or a refusal, for another job
+/// running (`too_many_jobs`: one at a time per account), one asked to stop
+/// that has not stopped yet (`job_stopping`: **a job on its way out is never
+/// handed to a new start**, which would be given a walk about to end
+/// `canceled`), or a lost job's claim on a list it walks (`walked_elsewhere`,
+/// saying until when).
+pub fn vet(jobs: &[Seen], walk: &Walk, now: i64) -> anyhow::Result<Found> {
+    use crate::runtime::exit::{ExitCode, ExitError};
+    use crate::runtime::sentences;
+
+    if let Some(running) = jobs.iter().find(|seen| !seen.status.is_over()) {
+        if running.stop_asked {
+            return Err(ExitError::new(
+                ExitCode::Error,
+                format!(
+                    "{} ({}) was asked to stop and is stopping, and one job runs at a time; \
+                     nothing was started",
+                    running.id,
+                    show::walks(running)
+                ),
+            )
+            .with_reason("job_stopping")
+            .with_hint(format!(
+                "ask again once it has stopped, which \"snob jobs show {}\" tells",
+                running.id
+            ))
+            .into());
+        }
+        if running
+            .walk()
+            .is_some_and(|other| other.key() == walk.key())
+        {
+            return Ok(Found::Reuse(running.id.clone()));
+        }
+        return Err(ExitError::new(
+            ExitCode::Error,
+            format!(
+                "a job is already running for this account ({}, {}), and one runs at a time; \
+                 nothing was started",
+                running.id,
+                show::walks(running)
+            ),
+        )
+        .with_reason("too_many_jobs")
+        .with_hint("wait for it to finish, or stop it with \"snob jobs cancel\"")
+        .into());
+    }
+    // A job that died without letting go of its list: another walk of the list
+    // is refused until its claim runs out, and saying when is the one useful
+    // answer.
+    if let Some((lost, frees_at)) = jobs.iter().find_map(|seen| {
+        let frees_at = seen.claim_frees_at().filter(|&at| at > now)?;
+        seen.walk()
+            .is_some_and(|other| other.overlaps(walk))
+            .then_some((seen, frees_at))
+    }) {
+        let frees = snob_core::EpochMs::new(frees_at).to_epoch_not_before();
+        return Err(ExitError::new(
+            ExitCode::Error,
+            format!(
+                "{} stopped without letting go of {}, which another walk may not read until \
+                 {}; nothing was started",
+                lost.id,
+                show::walks(lost),
+                sentences::stored_on(frees)
+            ),
+        )
+        .with_reason("walked_elsewhere")
+        .with_hint("ask again after that, and the walk continues where it stopped")
+        // The same moment for a program, in no zone (`retry_at`): the one
+        // above is this machine's, and an agent may be in another.
+        .with_retry_at(snob_core::EpochMs::new(frees_at))
+        .into());
+    }
+    Ok(Found::Free)
+}
+
+/// [`vet`] over `account`'s jobs as they stand at `now`, **reading only**: no
+/// sweep, no lock and nothing made, for a front that asks ahead of a start
+/// (before the person is asked for a yes, or `__job start --check`).
+pub fn check_ahead(account: &AccountPaths, walk: &Walk, now: i64) -> anyhow::Result<Found> {
+    vet(&all(account, now)?, walk, now)
 }
 
 /// A file of a job's directory.
@@ -887,6 +982,167 @@ mod tests {
         drop(held);
         sweep_if_free(&account, now);
         assert!(!account.job_dir(&old).join("out.json").exists());
+    }
+
+    const FOLLOWERS: [&str; 4] = ["followers", "--format", "json", "--no-interactive"];
+
+    fn walk(line: &[&str]) -> Walk {
+        let line: Vec<String> = line.iter().map(|arg| arg.to_string()).collect();
+        line::read(&line).unwrap()
+    }
+
+    /// A job of the account, read as `status`, running `line`.
+    fn seen(status: Status, stop_asked: bool, line: &[&str]) -> Seen {
+        let id = id::new(1).unwrap();
+        Seen {
+            id: id.clone(),
+            dir: PathBuf::new(),
+            job: Some(Job {
+                schema: SCHEMA,
+                id: id.to_string(),
+                created_at: 1,
+                viewer_pk: Pk::new(42),
+                tool: None,
+                arguments: Value::Null,
+                argv: line.iter().map(|arg| arg.to_string()).collect(),
+                globals: Vec::new(),
+                estimate: None,
+                detached: None,
+                started_by: None,
+                max_wait_seconds: None,
+            }),
+            state: None,
+            held: true,
+            stop_asked,
+            status,
+        }
+    }
+
+    fn reason(vetted: anyhow::Result<Found>) -> Option<&'static str> {
+        match vetted {
+            Ok(_) => None,
+            Err(e) => e
+                .downcast_ref::<crate::runtime::exit::ExitError>()
+                .and_then(crate::runtime::exit::ExitError::reason),
+        }
+    }
+
+    /// **A job asked to stop is never handed to a new start** of its walk,
+    /// which would be given a walk about to end `canceled`; nor may another
+    /// start beside it.
+    #[test]
+    fn a_job_asked_to_stop_is_never_reused() {
+        for status in [Status::Queued, Status::Running] {
+            let stopping = [seen(status, true, &FOLLOWERS)];
+            assert_eq!(
+                reason(vet(&stopping, &walk(&FOLLOWERS), 2)),
+                Some("job_stopping")
+            );
+            assert_eq!(
+                reason(vet(&stopping, &walk(&["following", "--format", "json"]), 2)),
+                Some("job_stopping")
+            );
+        }
+        // Once it has stopped, a new job may start.
+        let stopped = [seen(Status::Canceled, true, &FOLLOWERS)];
+        assert_eq!(vet(&stopped, &walk(&FOLLOWERS), 2).unwrap(), Found::Free);
+    }
+
+    /// The same walk is the job already running it, however its yes was
+    /// given; another walk is refused.
+    #[test]
+    fn the_same_walk_is_reused_whatever_its_yes_and_another_is_refused() {
+        let running = [seen(
+            Status::Running,
+            false,
+            &[
+                "followers",
+                "someone",
+                "-y",
+                "--format",
+                "json",
+                "--confirmed-via=elicitation",
+                "--confirmed-for=test 0",
+            ],
+        )];
+        for line in [
+            &["followers", "someone", "-y", "--format", "json"][..],
+            &[
+                "followers",
+                "someone",
+                "-y",
+                "--format",
+                "json",
+                "--confirmed-via=chat",
+            ][..],
+        ] {
+            assert!(
+                matches!(vet(&running, &walk(line), 2), Ok(Found::Reuse(_))),
+                "{line:?}"
+            );
+        }
+        assert_eq!(
+            reason(vet(&running, &walk(&FOLLOWERS), 2)),
+            Some("too_many_jobs")
+        );
+    }
+
+    /// A lost job keeps its list from another walk only when it started a
+    /// walk of it: one whose supervisor never came, or came too late and
+    /// ran nothing, holds no claim, and the list is walked at once rather
+    /// than refused for the claim's 45 minutes over a walk that never was.
+    #[test]
+    fn a_lost_job_that_never_walked_holds_no_list() {
+        let state = |child_pid| State {
+            status: Status::Lost,
+            started_at: 1,
+            updated_at: 1,
+            finished_at: Some(2),
+            exit_number: None,
+            cancel: false,
+            failure: Some("started_late".into()),
+            supervisor_pid: Some(7),
+            child_pid,
+        };
+        let lost = |state| {
+            let mut seen = seen(Status::Lost, false, &FOLLOWERS);
+            seen.held = false;
+            seen.state = state;
+            [seen]
+        };
+        for never in [None, Some(state(None))] {
+            assert_eq!(
+                vet(&lost(never), &walk(&FOLLOWERS), 2).unwrap(),
+                Found::Free,
+                "a job that never walked"
+            );
+        }
+        assert_eq!(
+            reason(vet(&lost(Some(state(Some(8)))), &walk(&FOLLOWERS), 2)),
+            Some("walked_elsewhere")
+        );
+    }
+
+    /// A check ahead reads the jobs and makes, sweeps and locks nothing.
+    #[test]
+    fn a_check_ahead_reads_the_jobs_and_writes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let account = account(&tmp);
+        let now = snob_core::clock::now_ms().get();
+        assert_eq!(
+            check_ahead(&account, &walk(&FOLLOWERS), now).unwrap(),
+            Found::Free
+        );
+        assert!(!account.jobs_dir().exists());
+        let day = 24 * 3600 * 1000;
+        let old = made(
+            &account,
+            now - 2 * day,
+            Some((Status::Succeeded, now - 2 * day)),
+        );
+        check_ahead(&account, &walk(&FOLLOWERS), now).unwrap();
+        assert!(account.job_dir(&old).join("out.json").exists(), "not swept");
+        assert!(!account.jobs_dir().join(".lock").exists());
     }
 
     #[test]

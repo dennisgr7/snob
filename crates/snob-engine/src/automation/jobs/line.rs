@@ -133,6 +133,71 @@ pub fn read(args: &[String]) -> Result<Walk, String> {
     })
 }
 
+/// Of [`ALLOWED`], the flags that change nothing of what a walk reads or
+/// answers: how a yes to it was given, that nobody is asked, and that no
+/// progress is drawn. `--format` is always `json` in a line [`read`] takes.
+const NOT_THE_WALK: &[&str] = &[
+    "-y",
+    "--yes",
+    "--confirmed-via",
+    "--confirmed-for",
+    "--no-interactive",
+    "--no-progress",
+    "--format",
+];
+
+/// What tells one walk from another ([`Walk::key`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Key {
+    command: &'static str,
+    target: Option<String>,
+    flags: Vec<(String, Option<String>)>,
+}
+
+impl Walk {
+    /// What makes two walks the same walk, so that a start of one is handed
+    /// the job already running the other: the command, the account in any
+    /// case, and the flags that shape what is read or answered, in any order
+    /// and either form of a value; **never how a yes was given**, which each
+    /// front asks for itself before it starts, nor `--no-interactive`.
+    pub fn key(&self) -> Key {
+        let mut flags = Vec::new();
+        let mut rest = self.args.iter().skip(1);
+        while let Some(token) = rest.next() {
+            if !token.starts_with('-') {
+                continue;
+            }
+            let (flag, value) = match token.split_once('=') {
+                Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_string())),
+                _ if TAKES_A_VALUE.contains(&token.as_str()) => {
+                    (token.as_str(), rest.next().cloned())
+                }
+                _ => (token.as_str(), None),
+            };
+            if !NOT_THE_WALK.contains(&flag) {
+                flags.push((flag.to_string(), value));
+            }
+        }
+        flags.sort();
+        Key {
+            command: self.command,
+            target: self.target.as_ref().map(|t| t.to_ascii_lowercase()),
+            flags,
+        }
+    }
+
+    /// Whether the two walk a list in common: the same account, by name, and
+    /// a list each of them walks.
+    pub fn overlaps(&self, other: &Walk) -> bool {
+        let same_account = match (&self.target, &other.target) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            _ => false,
+        };
+        same_account && self.kinds.iter().any(|kind| other.kinds.contains(kind))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +244,48 @@ mod tests {
         ] {
             assert!(read(&line(refused)).is_err(), "{refused}");
         }
+    }
+
+    fn key(text: &str) -> Key {
+        read(&line(text)).unwrap().key()
+    }
+
+    /// The same walk whoever started it and however its yes was given; a
+    /// flag that changes what is read or answered makes another.
+    #[test]
+    fn a_walk_s_key_is_what_it_reads_and_answers() {
+        let desktop = key("scan someone -y --format json");
+        for same in [
+            "scan @Someone --format json --no-interactive -y --confirmed-via=elicitation",
+            "scan someone --format=json --no-interactive --confirmed-via chat --confirmed-for x",
+            "scan --no-interactive SOMEONE --yes --format json --no-progress",
+        ] {
+            assert_eq!(key(same), desktop, "{same}");
+        }
+        for other in [
+            "scan --format json",
+            "scan another -y --format json",
+            "followers someone -y --format json",
+            "scan someone -y --format json --refresh",
+            "scan someone -y --format json --only private",
+            "scan someone -y --format json --max-pages 2",
+        ] {
+            assert_ne!(key(other), desktop, "{other}");
+        }
+        assert_eq!(key("friends"), key("mutuals --format json"));
+        assert_eq!(
+            key("followers --max-age 6h --limit=3"),
+            key("followers --limit 3 --max-age=6h")
+        );
+    }
+
+    #[test]
+    fn two_walks_overlap_when_they_walk_a_list_of_the_same_account() {
+        let walk = |text: &str| read(&line(text)).unwrap();
+        assert!(walk("followers").overlaps(&walk("unfollowers")));
+        assert!(!walk("followers").overlaps(&walk("following")));
+        assert!(walk("fans someone").overlaps(&walk("following @Someone")));
+        assert!(!walk("fans someone").overlaps(&walk("fans")));
     }
 
     use proptest::prelude::*;

@@ -3,15 +3,10 @@
 //!
 //! - under the account's jobs lock, so two starts at once make one job:
 //!   checks the session again (a purge or a logout deletes it holding that
-//!   lock, so a start that waited makes nothing); sweeps (`snob_engine::jobs::sweep`);
-//!   answers with the job already running when it runs the same command
-//!   (`reused`), and refuses when it runs another
-//!   (`too_many_jobs`: one at a time per account), or when it was asked to
-//!   stop and has not yet (`job_stopping`: **a job on its way out is never
-//!   handed to a new start**, which would be given a walk about to end
-//!   `canceled`); refuses a walk of a list a lost job may still hold, saying
-//!   until when (`walked_elsewhere`); and makes the job's directory and
-//!   record;
+//!   lock, so a start that waited makes nothing); sweeps (`jobs::sweep`);
+//!   answers with the job already running the same walk (`reused`), or the
+//!   refusal the engine's `jobs::vet` gives; and makes the job's directory
+//!   and record;
 //!
 //! **`--check` makes nothing**: past the command's and the session's checks it
 //! answers `{"would": "start"}`, or `{"would": "reuse", "job_id": …}`, or the
@@ -27,7 +22,7 @@ use std::time::Duration;
 use anyhow::Result;
 use serde_json::{Value, json};
 use snob_engine::automation::jobs::{
-    self, COMMAND, Detached, Job, SCHEMA, SUPERVISOR_WITHIN, Status, show,
+    self, COMMAND, Detached, Found, Job, SCHEMA, SUPERVISOR_WITHIN, Status, show,
 };
 use snob_engine::platform::system;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
@@ -51,13 +46,6 @@ pub fn settings(cli: &Cli) -> std::io::Result<Vec<OsString>> {
 enum Made {
     New(JobId),
     Reused(JobId),
-}
-
-/// What the account's jobs leave a start of a walk: nothing in its way, or
-/// the job already running it to reuse ([`vet`]).
-enum Found {
-    Free,
-    Reuse(JobId),
 }
 
 fn refused(why: String) -> anyhow::Error {
@@ -103,7 +91,7 @@ pub async fn start(
         let account = account.clone();
         let found = tokio::task::spawn_blocking(move || {
             let now = snob_core::clock::now_ms();
-            let found = vet(&jobs::all(&account, now.get())?, &checked, now.get())?;
+            let found = jobs::check_ahead(&account, &checked.walk(), now.get())?;
             refused_in_cooldown(&account, &checked, now)?;
             Ok::<_, anyhow::Error>(found)
         })
@@ -190,86 +178,9 @@ pub async fn start(
         }
     }
 
-    let mut out = show::whole(&seen, snob_core::clock::now_ms().get(), argv::walk_of);
+    let mut out = show::whole(&seen, snob_core::clock::now_ms().get());
     out["reused"] = Value::Bool(!ours);
     Ok(Some(out))
-}
-
-/// Whether the walk `checked` may start now among the account's `jobs`, read at
-/// `now`: the job already running it, to reuse; or a refusal, for another job
-/// running, one asked to stop that has not stopped yet, or a lost job's claim
-/// on a list it walks.
-fn vet(jobs: &[jobs::Seen], checked: &argv::Checked, now: i64) -> Result<Found> {
-    if let Some(running) = jobs.iter().find(|seen| !seen.status.is_over()) {
-        // On its way out: reused, it would hand this start a walk about to
-        // end `canceled`, and another may not start beside it.
-        if running.stop_asked {
-            return Err(ExitError::new(
-                ExitCode::Error,
-                format!(
-                    "{} ({}) was asked to stop and is stopping, and one job runs at a time; \
-                     nothing was started",
-                    running.id,
-                    show::walks(running, argv::walk_of)
-                ),
-            )
-            .with_reason("job_stopping")
-            .with_hint(format!(
-                "ask again once it has stopped, which \"snob jobs show {}\" tells",
-                running.id
-            ))
-            .into());
-        }
-        if running
-            .job
-            .as_ref()
-            .is_some_and(|other| same_walk(&other.argv, &checked.args))
-        {
-            return Ok(Found::Reuse(running.id.clone()));
-        }
-        return Err(ExitError::new(
-            ExitCode::Error,
-            format!(
-                "a job is already running for this account ({}, {}), and one runs at a time; \
-                 nothing was started",
-                running.id,
-                show::walks(running, argv::walk_of)
-            ),
-        )
-        .with_reason("too_many_jobs")
-        .with_hint("wait for it to finish, or stop it with \"snob jobs cancel\"")
-        .into());
-    }
-    // A job that died without letting go of its list: another walk of the list
-    // is refused until its claim runs out, and saying when is the one useful
-    // answer.
-    if let Some((lost, frees_at)) = jobs.iter().find_map(|seen| {
-        let frees_at = seen.claim_frees_at().filter(|&at| at > now)?;
-        seen.job
-            .as_ref()
-            .and_then(|other| argv::check(&other.argv).ok())
-            .is_some_and(|other| argv::overlap(&other, checked))
-            .then_some((seen, frees_at))
-    }) {
-        let frees = snob_core::EpochMs::new(frees_at).to_epoch_not_before();
-        return Err(ExitError::new(
-            ExitCode::Error,
-            format!(
-                "{} stopped without letting go of {}, which another walk may not read until \
-                 {}; nothing was started",
-                lost.id,
-                show::walks(lost, argv::walk_of),
-                sentences::stored_on(frees)
-            ),
-        )
-        .with_reason("walked_elsewhere")
-        .with_hint("ask again after that, and the walk continues where it stopped")
-        // The same moment for a program, in no zone (`retry_at`): the one
-        // above is this machine's, and an agent may be in another.
-        .with_retry_at(snob_core::EpochMs::new(frees_at))
-        .into());
-    }
-    Ok(Found::Free)
 }
 
 /// For `--check`: the refusal the walk `checked` would meet now in a cooldown,
@@ -285,30 +196,8 @@ fn refused_in_cooldown(
     snob_engine::actions::lists::cooldown::refused_if_held(account, checked.kinds, &query, now)
 }
 
-/// Whether two command lines walk the same list in the same way: the same but
-/// for how a yes to them was given (`--confirmed-via`, `--confirmed-for`),
-/// which shapes what is recorded, not what is walked.
-fn same_walk(one: &[String], other: &[String]) -> bool {
-    fn walk(line: &[String]) -> Vec<&str> {
-        let mut kept = Vec::with_capacity(line.len());
-        let mut tokens = line.iter();
-        while let Some(token) = tokens.next() {
-            if token.starts_with("--confirmed-") {
-                // Its value, when it was given apart from the flag.
-                if !token.contains('=') {
-                    tokens.next();
-                }
-                continue;
-            }
-            kept.push(token.as_str());
-        }
-        kept
-    }
-    walk(one) == walk(other)
-}
-
 /// Under the account's jobs lock: sweeps, finds a job to reuse or a reason to
-/// refuse ([`vet`]), or makes the job and starts its supervisor.
+/// refuse (`jobs::vet`), or makes the job and starts its supervisor.
 ///
 /// **The session is asked about again under the lock**, which a purge or a
 /// logout holds while it deletes the session (`snob_engine::automation::jobs::Stopping`): a start that
@@ -337,7 +226,7 @@ fn make(
     }
     let now = snob_core::clock::now_ms().get();
     jobs::sweep(account, now);
-    if let Found::Reuse(id) = vet(&jobs::all(account, now)?, checked, now)? {
+    if let Found::Reuse(id) = jobs::vet(&jobs::all(account, now)?, &checked.walk(), now)? {
         return Ok(Made::Reused(id));
     }
 
@@ -386,152 +275,4 @@ fn make(
     });
     jobs::write(&dir, "job.json", &job)?;
     Ok(Made::New(id))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const FOLLOWERS: [&str; 4] = ["followers", "--format", "json", "--no-interactive"];
-
-    fn checked(line: &[&str]) -> argv::Checked {
-        let line: Vec<String> = line.iter().map(|arg| arg.to_string()).collect();
-        argv::check(&line).unwrap()
-    }
-
-    /// A job of the account, read as `status`, running `line`.
-    fn seen(status: Status, stop_asked: bool, line: &[&str]) -> jobs::Seen {
-        let id = jobs::id::new(1).unwrap();
-        jobs::Seen {
-            id: id.clone(),
-            dir: std::path::PathBuf::new(),
-            job: Some(Job {
-                schema: SCHEMA,
-                id: id.to_string(),
-                created_at: 1,
-                viewer_pk: snob_core::Pk::new(42),
-                tool: None,
-                arguments: Value::Null,
-                argv: line.iter().map(|arg| arg.to_string()).collect(),
-                globals: Vec::new(),
-                estimate: None,
-                detached: None,
-                started_by: None,
-                max_wait_seconds: None,
-            }),
-            state: None,
-            held: true,
-            stop_asked,
-            status,
-        }
-    }
-
-    fn reason(refused: Result<Found>) -> Option<&'static str> {
-        match refused {
-            Ok(_) => None,
-            Err(e) => e.downcast_ref::<ExitError>().and_then(ExitError::reason),
-        }
-    }
-
-    /// **A job asked to stop is never handed to a new start** of its walk,
-    /// which would be given a walk about to end `canceled`; nor may another
-    /// start beside it.
-    #[test]
-    fn a_job_asked_to_stop_is_never_reused() {
-        for status in [Status::Queued, Status::Running] {
-            let stopping = [seen(status, true, &FOLLOWERS)];
-            assert_eq!(
-                reason(vet(&stopping, &checked(&FOLLOWERS), 2)),
-                Some("job_stopping")
-            );
-            assert_eq!(
-                reason(vet(
-                    &stopping,
-                    &checked(&["following", "--format", "json"]),
-                    2
-                )),
-                Some("job_stopping")
-            );
-        }
-        // Once it has stopped, a new job may start.
-        let stopped = [seen(Status::Canceled, true, &FOLLOWERS)];
-        assert!(matches!(
-            vet(&stopped, &checked(&FOLLOWERS), 2),
-            Ok(Found::Free)
-        ));
-    }
-
-    /// The same walk is the job already running it, however its yes was
-    /// given; another walk is refused.
-    #[test]
-    fn the_same_walk_is_reused_whatever_its_yes_and_another_is_refused() {
-        let running = [seen(
-            Status::Running,
-            false,
-            &[
-                "followers",
-                "someone",
-                "-y",
-                "--format",
-                "json",
-                "--confirmed-via=elicitation",
-                "--confirmed-for=test 0",
-            ],
-        )];
-        for line in [
-            &["followers", "someone", "-y", "--format", "json"][..],
-            &[
-                "followers",
-                "someone",
-                "-y",
-                "--format",
-                "json",
-                "--confirmed-via=chat",
-            ][..],
-        ] {
-            assert!(
-                matches!(vet(&running, &checked(line), 2), Ok(Found::Reuse(_))),
-                "{line:?}"
-            );
-        }
-        assert_eq!(
-            reason(vet(&running, &checked(&FOLLOWERS), 2)),
-            Some("too_many_jobs")
-        );
-    }
-
-    /// A lost job keeps its list from another walk only when it started a
-    /// walk of it: one whose supervisor never came, or came too late and
-    /// ran nothing, holds no claim, and the list is walked at once rather
-    /// than refused for the claim's 45 minutes over a walk that never was.
-    #[test]
-    fn a_lost_job_that_never_walked_holds_no_list() {
-        let state = |child_pid| jobs::State {
-            status: Status::Lost,
-            started_at: 1,
-            updated_at: 1,
-            finished_at: Some(2),
-            exit_number: None,
-            cancel: false,
-            failure: Some("started_late".into()),
-            supervisor_pid: Some(7),
-            child_pid,
-        };
-        let lost = |state| {
-            let mut seen = seen(Status::Lost, false, &FOLLOWERS);
-            seen.held = false;
-            seen.state = state;
-            [seen]
-        };
-        for never in [None, Some(state(None))] {
-            assert!(
-                matches!(vet(&lost(never), &checked(&FOLLOWERS), 2), Ok(Found::Free)),
-                "a job that never walked"
-            );
-        }
-        assert_eq!(
-            reason(vet(&lost(Some(state(Some(8)))), &checked(&FOLLOWERS), 2)),
-            Some("walked_elsewhere")
-        );
-    }
 }

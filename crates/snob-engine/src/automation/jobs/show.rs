@@ -16,7 +16,7 @@ use snob_core::doc::estimate::{Fate, ListCost, Range};
 use snob_core::model::printable;
 use snob_core::{Epoch, EpochMs};
 
-use super::{Check, Seen, Status, file};
+use super::{Seen, Status, file};
 use crate::runtime::exit::{ExitCode, ExitError};
 use crate::runtime::sentences;
 
@@ -245,7 +245,6 @@ pub fn eta(
     progress: Option<&Value>,
     served: &[String],
     now: i64,
-    check: Check,
 ) -> Option<(u64, u64)> {
     if seen.status.is_over() {
         return None;
@@ -274,7 +273,7 @@ pub fn eta(
     // stops it (`ListRequest::max_pages`, `HARD_PAGE_CAP`); a crossing walks
     // each of its lists with the same.
     let cap = u64::from(
-        job.and_then(|job| check(&job.argv).ok())
+        seen.walk()
             .and_then(|walk| walk.max_pages)
             .map_or(snob_ig::pager::HARD_PAGE_CAP, |most| {
                 most.min(snob_ig::pager::HARD_PAGE_CAP)
@@ -397,18 +396,12 @@ pub fn eta(
 }
 
 /// The record of a job, as one JSON object.
-pub fn record(seen: &Seen, now: i64, check: Check) -> Value {
+pub fn record(seen: &Seen, now: i64) -> Value {
     let job = seen.job.as_ref();
     let state = seen.state.as_ref();
-    let checked = job.and_then(|job| check(&job.argv).ok());
+    let checked = seen.walk();
     let progress = newest_progress(&seen.dir);
-    let eta = eta(
-        seen,
-        progress.as_ref(),
-        &served_lists(&seen.dir),
-        now,
-        check,
-    );
+    let eta = eta(seen, progress.as_ref(), &served_lists(&seen.dir), now);
     json!({
         "job_id": seen.id.as_str(),
         "status": seen.status.as_str(),
@@ -498,8 +491,8 @@ pub fn finished(seen: &Seen) -> Option<Value> {
 }
 
 /// The record with the walk's answer under `finished` when there is one.
-pub fn whole(seen: &Seen, now: i64, check: Check) -> Value {
-    let mut out = record(seen, now, check);
+pub fn whole(seen: &Seen, now: i64) -> Value {
+    let mut out = record(seen, now);
     out["finished"] = finished(seen).unwrap_or(Value::Null);
     out
 }
@@ -563,8 +556,8 @@ pub fn ended(finished: &Value, id: &str) -> String {
 /// the sitting), which an agent listing its jobs pays for in its context
 /// once per job and never needs there: `eta_seconds` is what it is for, and
 /// `show` (`snob_job`) still gives it whole.
-pub fn row(seen: &Seen, now: i64, check: Check) -> Value {
-    let mut row = record(seen, now, check);
+pub fn row(seen: &Seen, now: i64) -> Value {
+    let mut row = record(seen, now);
     if let Some(fields) = row.as_object_mut() {
         fields.remove("estimate");
     }
@@ -572,9 +565,8 @@ pub fn row(seen: &Seen, now: i64, check: Check) -> Value {
 }
 
 /// What a job walks, in words: "followers of @someone", "your unfollowers".
-pub fn walks(seen: &Seen, check: Check) -> String {
-    let checked = seen.job.as_ref().and_then(|job| check(&job.argv).ok());
-    match checked {
+pub fn walks(seen: &Seen) -> String {
+    match seen.walk() {
         Some(checked) => match &checked.target {
             Some(who) => format!("{} of @{}", checked.command, printable(who)),
             None => format!("your {}", checked.command),
@@ -584,12 +576,12 @@ pub fn walks(seen: &Seen, check: Check) -> String {
 }
 
 /// One line about a job, for a person.
-pub fn line(seen: &Seen, now: i64, check: Check) -> String {
+pub fn line(seen: &Seen, now: i64) -> String {
     let mut line = format!(
         "{}  {:<9}  {}, since {}",
         seen.id,
         seen.status.as_str(),
-        walks(seen, check),
+        walks(seen),
         sentences::stored_on(seconds(seen.created_at()))
     );
     if let Some(by) = seen.job.as_ref().and_then(|job| job.started_by.as_deref()) {
@@ -605,13 +597,7 @@ pub fn line(seen: &Seen, now: i64, check: Check) -> String {
         }
     }
     let served = served_lists(&seen.dir);
-    if let Some((least, most)) = eta(
-        seen,
-        newest_progress(&seen.dir).as_ref(),
-        &served,
-        now,
-        check,
-    ) {
+    if let Some((least, most)) = eta(seen, newest_progress(&seen.dir).as_ref(), &served, now) {
         line.push_str(&format!("; {} left", sentences::time_left(least, most)));
     }
     if let Some(frees_at) = seen.claim_frees_at() {
@@ -628,11 +614,6 @@ pub fn line(seen: &Seen, now: i64, check: Check) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A reading of the command line that reads none.
-    fn none(_: &[String]) -> Result<super::super::Walk, String> {
-        Err("no command line is read here".into())
-    }
 
     /// The records of the log are told from the sentences around them,
     /// with or without a time, spans or colors.
@@ -745,7 +726,7 @@ mod tests {
             "sitting": u64::MAX, "rest_until": i64::MAX,
         });
         let started = std::time::Instant::now();
-        let (least, most) = eta(&seen, Some(&line), &[], now, none).unwrap();
+        let (least, most) = eta(&seen, Some(&line), &[], now).unwrap();
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "counted too far"
@@ -773,7 +754,7 @@ mod tests {
             "event": "page", "at": now, "page": 10, "accounts": 120, "of": 240,
             "list": "followers", "sitting": 10, "rest_until": null,
         });
-        let (least, most) = eta(&seen, Some(&line), &[], now, none).unwrap();
+        let (least, most) = eta(&seen, Some(&line), &[], now).unwrap();
         assert_eq!((least, most), walking(&[(10, 10), (30, 30)], 10));
         let alone = walking(&[(10, 10)], 10);
         assert!(most > alone.1, "{most} against {alone:?}");
@@ -785,7 +766,7 @@ mod tests {
         });
         let served = ["followers".to_string()];
         assert_eq!(
-            eta(&seen, Some(&finished), &served, now, none).unwrap(),
+            eta(&seen, Some(&finished), &served, now).unwrap(),
             walking(&[(0, 0), (30, 30)], 20)
         );
     }
@@ -807,7 +788,7 @@ mod tests {
             "rest_until": null,
         });
         assert_eq!(
-            eta(&seen, Some(&line), &[], now, none).unwrap(),
+            eta(&seen, Some(&line), &[], now).unwrap(),
             walking(&[(1, 1), (3, 3)], 12)
         );
     }
@@ -827,7 +808,7 @@ mod tests {
             "event": "page", "at": now, "page": 5, "accounts": 60, "of": 300,
             "list": "followers", "sitting": 35, "rest_until": null,
         });
-        let (_, most) = eta(&seen, Some(&line), &[], now, none).unwrap();
+        let (_, most) = eta(&seen, Some(&line), &[], now).unwrap();
         let from_its_own_pages = walking(&[(20, 20)], 5).1;
         let longest_rest = snob_ig::pace::SITTING_PAUSE_MS.1 / 1000;
         assert!(
@@ -840,7 +821,7 @@ mod tests {
             "event": "page", "at": now, "page": 5, "accounts": 60, "of": 300,
             "list": "followers", "sitting": 40, "rest_until": now + 600_000,
         });
-        let (least, _) = eta(&seen, Some(&full), &[], now, none).unwrap();
+        let (least, _) = eta(&seen, Some(&full), &[], now).unwrap();
         assert!(least >= 600, "{least}");
     }
 
@@ -859,7 +840,7 @@ mod tests {
             "list": "followers", "sitting": 10, "rest_until": null,
         });
         assert_eq!(
-            eta(&seen, Some(&line), &[], now, none).unwrap(),
+            eta(&seen, Some(&line), &[], now).unwrap(),
             walking(&[(10, 10), (1, 20)], 10)
         );
     }
@@ -907,14 +888,14 @@ mod tests {
         let now = snob_core::clock::now_ms().get();
         let mut seen = crossing(json!([]));
         seen.job.as_mut().unwrap().estimate = Some(snob_core::doc::json(&cost));
-        let (least, most) = eta(&seen, None, &[], now, none).unwrap();
+        let (least, most) = eta(&seen, None, &[], now).unwrap();
         assert!((301..=302).contains(&least) && (912..=913).contains(&most));
         let page = json!({
             "event": "page", "at": now, "page": 1, "accounts": 12, "of": 36,
             "list": "followers", "sitting": 1, "rest_until": null,
         });
         assert_eq!(
-            eta(&seen, Some(&page), &[], now, none).unwrap(),
+            eta(&seen, Some(&page), &[], now).unwrap(),
             walking(&[(2, 2), (0, 5)], 1)
         );
     }
@@ -936,29 +917,29 @@ mod tests {
         let estimate = seen.job.as_mut().unwrap().estimate.as_mut().unwrap();
         estimate["seconds"] = json!({"least": 302, "most": 913});
         estimate["a_key_of_later"] = json!(7);
-        let (least, most) = eta(&seen, None, &[], now, none).unwrap();
+        let (least, most) = eta(&seen, None, &[], now).unwrap();
         assert!((301..=302).contains(&least) && (912..=913).contains(&most));
         let page = json!({
             "event": "page", "at": now, "page": 1, "accounts": 12, "of": 36,
             "list": "followers", "sitting": 1, "rest_until": null,
         });
         assert_eq!(
-            eta(&seen, Some(&page), &[], now, none).unwrap(),
+            eta(&seen, Some(&page), &[], now).unwrap(),
             walking(&[(2, 2), (5, 5)], 1)
         );
 
         // Seconds that do not read are no seconds, and the lists still are.
         seen.job.as_mut().unwrap().estimate.as_mut().unwrap()["seconds"] = json!("soon");
-        assert_eq!(eta(&seen, None, &[], now, none), None);
+        assert_eq!(eta(&seen, None, &[], now), None);
         assert_eq!(
-            eta(&seen, Some(&page), &[], now, none).unwrap(),
+            eta(&seen, Some(&page), &[], now).unwrap(),
             walking(&[(2, 2), (5, 5)], 1)
         );
         // An estimate that is no object at all is none.
         seen.job.as_mut().unwrap().estimate = Some(json!("nothing"));
-        assert_eq!(eta(&seen, None, &[], now, none), None);
+        assert_eq!(eta(&seen, None, &[], now), None);
         assert_eq!(
-            eta(&seen, Some(&page), &[], now, none).unwrap(),
+            eta(&seen, Some(&page), &[], now).unwrap(),
             walking(&[(2, 2)], 1)
         );
     }
@@ -978,7 +959,7 @@ mod tests {
             "event": "started", "at": now, "page": 0, "accounts": 0, "of": 36,
             "list": "followers", "sitting": null, "rest_until": null,
         });
-        let (least, most) = eta(&seen, Some(&started), &[], now, none).unwrap();
+        let (least, most) = eta(&seen, Some(&started), &[], now).unwrap();
         assert!(least >= 301 && most >= 912, "{least}..{most}");
         // Once a page says where the sitting is, it is timed from there.
         let page = json!({
@@ -986,7 +967,7 @@ mod tests {
             "list": "followers", "sitting": 1, "rest_until": null,
         });
         assert_eq!(
-            eta(&seen, Some(&page), &[], now, none).unwrap(),
+            eta(&seen, Some(&page), &[], now).unwrap(),
             walking(&[(2, 2)], 1)
         );
     }
@@ -1022,7 +1003,7 @@ mod tests {
         seen.dir = tmp.path().to_path_buf();
         let newest = newest_progress(tmp.path()).unwrap();
         assert_eq!(
-            eta(&seen, Some(&newest), &served_lists(tmp.path()), now, none).unwrap(),
+            eta(&seen, Some(&newest), &served_lists(tmp.path()), now).unwrap(),
             walking(&[(17, 17)], 400 % 40)
         );
 

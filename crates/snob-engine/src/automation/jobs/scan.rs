@@ -19,7 +19,7 @@ use serde_json::Value;
 use snob_core::model::ListKind;
 use snob_core::{Epoch, EpochMs, Pk};
 
-use super::{COMMAND, Status, line, show};
+use super::{COMMAND, Status, show};
 use crate::actions::lists::ListQuery;
 use crate::runtime::exit::{ExitCode, ExitError};
 
@@ -293,7 +293,7 @@ pub fn going(account: &AccountPaths) -> Result<Option<Going>> {
     else {
         return Ok(None);
     };
-    let Some(walk) = seen.job.as_ref().and_then(|job| line::read(&job.argv).ok()) else {
+    let Some(walk) = seen.walk() else {
         return Ok(None);
     };
     let target_pk = match walk.target.as_deref() {
@@ -641,7 +641,7 @@ pub fn look(account: &AccountPaths, id: &JobId) -> Result<Option<Look>> {
         .iter()
         .filter_map(|line| line["list"].as_str().map(str::to_string))
         .collect();
-    let left = show::eta(&seen, newest.as_ref(), &names, now, line::read);
+    let left = show::eta(&seen, newest.as_ref(), &names, now);
     Ok(Some(Look {
         status: seen.status,
         progress: newest.as_ref().and_then(Line::of),
@@ -868,7 +868,7 @@ mod tests {
             theirs.command(),
             ["scan", "someone", "-y", "--format", "json"]
         );
-        let walk = line::read(&theirs.command()).unwrap();
+        let walk = super::super::line::read(&theirs.command()).unwrap();
         assert_eq!(walk.command, "scan");
         assert_eq!(walk.target.as_deref(), Some("someone"));
         assert!(theirs.query().yes);

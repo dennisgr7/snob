@@ -153,27 +153,23 @@ pub fn check(args: &[String]) -> Result<Checked, String> {
     })
 }
 
-/// [`check`], as the jobs read a stored command line (`snob_engine::automation::jobs::Check`).
-pub fn walk_of(args: &[String]) -> Result<snob_engine::automation::jobs::Walk, String> {
-    let checked = check(args)?;
-    Ok(snob_engine::automation::jobs::Walk {
-        max_pages: checked.walk.max_pages,
-        args: checked.args,
-        command: checked.command,
-        kinds: checked.kinds,
-        target: checked.target,
-    })
+impl Checked {
+    /// The walk, as the engine's jobs read it (`jobs::line::read` gives the
+    /// same for every line [`check`] takes).
+    pub fn walk(&self) -> snob_engine::automation::jobs::Walk {
+        snob_engine::automation::jobs::Walk {
+            max_pages: self.walk.max_pages,
+            args: self.args.clone(),
+            command: self.command,
+            kinds: self.kinds,
+            target: self.target.clone(),
+        }
+    }
 }
 
-/// Whether two jobs walk a list in common: the same account, by name, and a
-/// list each of them walks.
-pub(crate) fn overlap(one: &Checked, other: &Checked) -> bool {
-    let same_account = match (&one.target, &other.target) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-        _ => false,
-    };
-    same_account && one.kinds.iter().any(|kind| other.kinds.contains(kind))
+/// [`check`], as the walk the engine's jobs read.
+pub fn walk_of(args: &[String]) -> Result<snob_engine::automation::jobs::Walk, String> {
+    check(args).map(|checked| checked.walk())
 }
 
 /// The global flags a job's processes are started with: the account, by its
@@ -369,15 +365,6 @@ mod tests {
     }
 
     #[test]
-    fn two_jobs_overlap_when_they_walk_a_list_of_the_same_account() {
-        let job = |text: &str| check(&line(text)).unwrap();
-        assert!(overlap(&job("followers"), &job("unfollowers")));
-        assert!(!overlap(&job("followers"), &job("following")));
-        assert!(overlap(&job("fans someone"), &job("following @Someone")));
-        assert!(!overlap(&job("fans someone"), &job("fans")));
-    }
-
-    #[test]
     fn a_jobs_globals_name_the_account_by_id_and_never_stop_on_stdin() {
         let cli = Cli::try_parse_from([
             "snob",
@@ -482,8 +469,7 @@ mod tests {
             "list": "followers", "sitting": 5, "rest_until": null,
         });
         assert_eq!(
-            snob_engine::automation::jobs::show::eta(&seen, Some(&line), &[], now, super::walk_of)
-                .unwrap(),
+            snob_engine::automation::jobs::show::eta(&seen, Some(&line), &[], now).unwrap(),
             walking(&[(35, 35)], 5)
         );
         seen.job.as_mut().unwrap().argv = ["followers", "--max-pages=1"].map(String::from).to_vec();
@@ -492,8 +478,7 @@ mod tests {
             "list": "followers", "sitting": 1, "rest_until": null,
         });
         assert_eq!(
-            snob_engine::automation::jobs::show::eta(&seen, Some(&first), &[], now, super::walk_of)
-                .unwrap(),
+            snob_engine::automation::jobs::show::eta(&seen, Some(&first), &[], now).unwrap(),
             walking(&[(0, 0)], 1)
         );
     }

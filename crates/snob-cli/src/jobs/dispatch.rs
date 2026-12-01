@@ -37,7 +37,7 @@ pub async fn dispatch(
         Command::Job(JobCommand::Start(args)) => start::run(cli, args, store, &account).await,
         Command::Job(JobCommand::Run(args)) => {
             let walk_args = |command: &[String]| argv::walk(cli, account.pk(), command);
-            supervise::run(&account, &args.id, argv::walk_of, &walk_args).await
+            supervise::run(&account, &args.id, &walk_args).await
         }
         Command::Jobs(JobsArgs {
             command: Some(JobsCommand::Show(args)),

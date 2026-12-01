@@ -5,9 +5,8 @@
 
 use anyhow::Result;
 use serde_json::{Value, json};
-use snob_engine::automation::jobs::{self, Walk, line};
+use snob_engine::automation::jobs::{self, line};
 use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::sentences;
 
 use crate::front::ServerEnv;
 
@@ -422,116 +421,18 @@ pub fn history_specs() -> [Spec; 3] {
 
 /// Refuses, before the person is asked for a yes, a walk whose job would
 /// not start: `line`, the walk's command, is not one a job runs, or the
-/// account's jobs leave no room for it ([`vet_walk`]). Reads only; the
-/// session and a cooldown are the walk's use case's to check.
+/// account's jobs leave no room for it (`jobs::check_ahead`, which a start
+/// vets with too). Reads only; the session and a cooldown are the walk's use
+/// case's to check.
 pub fn job_refused_ahead(
     line: &[String],
     env: &ServerEnv,
     acting_account: Option<&str>,
 ) -> Result<()> {
     let account = env.resolve_account(acting_account)?;
-    let checked = line::read(line).map_err(|why| {
+    let walk = line::read(line).map_err(|why| {
         ExitError::new(ExitCode::Error, format!("{why}; nothing was started"))
             .with_reason("refused_argv")
     })?;
-    let now = snob_core::clock::now_ms();
-    let existing = jobs::all(&account, now.get())?;
-    vet_walk(&existing, &checked, now.get())
-}
-
-/// Whether the walk `checked` may start among the account's `jobs`, as
-/// `snob __job start` decides it: **the running job is compared with the
-/// line as a job stores it** (`line::read`, less `--no-progress`), so the
-/// same call made again is handed that job.
-fn vet_walk(jobs: &[jobs::Seen], checked: &Walk, now: i64) -> Result<()> {
-    if let Some(running) = jobs.iter().find(|seen| !seen.status.is_over()) {
-        if running.stop_asked {
-            return Err(ExitError::new(
-                ExitCode::Error,
-                format!(
-                    "{} ({}) was asked to stop and is stopping, and one job runs at a time; \
-                     nothing was started",
-                    running.id,
-                    jobs::show::walks(running, line::read)
-                ),
-            )
-            .with_reason("job_stopping")
-            .with_hint(format!(
-                "ask again once it has stopped, which \"snob jobs show {}\" tells",
-                running.id
-            ))
-            .into());
-        }
-        if running
-            .job
-            .as_ref()
-            .is_some_and(|other| same_walk(&other.argv, &checked.args))
-        {
-            return Ok(());
-        }
-        return Err(ExitError::new(
-            ExitCode::Error,
-            format!(
-                "a job is already running for this account ({}, {}), and one runs at a time; \
-                 nothing was started",
-                running.id,
-                jobs::show::walks(running, line::read)
-            ),
-        )
-        .with_reason("too_many_jobs")
-        .with_hint("wait for it to finish, or stop it with \"snob jobs cancel\"")
-        .into());
-    }
-    if let Some((lost, frees_at)) = jobs.iter().find_map(|seen| {
-        let frees_at = seen.claim_frees_at().filter(|&at| at > now)?;
-        seen.job
-            .as_ref()
-            .and_then(|other| line::read(&other.argv).ok())
-            .is_some_and(|other| overlap_walk(&other, checked))
-            .then_some((seen, frees_at))
-    }) {
-        let frees = snob_core::EpochMs::new(frees_at).to_epoch_not_before();
-        return Err(ExitError::new(
-            ExitCode::Error,
-            format!(
-                "{} stopped without letting go of {}, which another walk may not read until \
-                 {}; nothing was started",
-                lost.id,
-                jobs::show::walks(lost, line::read),
-                sentences::stored_on(frees)
-            ),
-        )
-        .with_reason("walked_elsewhere")
-        .with_hint("ask again after that, and the walk continues where it stopped")
-        .with_retry_at(snob_core::EpochMs::new(frees_at))
-        .into());
-    }
-    Ok(())
-}
-
-fn overlap_walk(one: &Walk, other: &Walk) -> bool {
-    let same_account = match (&one.target, &other.target) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-        _ => false,
-    };
-    same_account && one.kinds.iter().any(|kind| other.kinds.contains(kind))
-}
-
-fn same_walk(one: &[String], other: &[String]) -> bool {
-    fn strip_confirmed(line: &[String]) -> Vec<&str> {
-        let mut kept = Vec::with_capacity(line.len());
-        let mut tokens = line.iter();
-        while let Some(token) = tokens.next() {
-            if token.starts_with("--confirmed-") {
-                if !token.contains('=') {
-                    tokens.next();
-                }
-                continue;
-            }
-            kept.push(token.as_str());
-        }
-        kept
-    }
-    strip_confirmed(one) == strip_confirmed(other)
+    jobs::check_ahead(&account, &walk, snob_core::clock::now_ms().get()).map(drop)
 }

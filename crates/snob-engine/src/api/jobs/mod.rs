@@ -16,7 +16,7 @@ use snob_core::doc::jobs::{Job, Shown};
 
 use crate::api::{Cx, Failure, Offer};
 use crate::automation::jobs::show as record;
-use crate::automation::jobs::{Seen, line, sweep_if_free};
+use crate::automation::jobs::{Seen, sweep_if_free};
 use crate::engine::Engine;
 use crate::platform::system::interrupt;
 use crate::runtime::account::Registry;
@@ -76,12 +76,12 @@ fn now() -> i64 {
 /// `seen` as its document and a person's words for it.
 fn shown(seen: &Seen, asked: bool) -> Result<Shown, Failure> {
     let now = now();
-    let whole = record::whole(seen, now, line::read);
+    let whole = record::whole(seen, now);
     let ended =
         (!whole["finished"].is_null()).then(|| record::ended(&whole["finished"], seen.id.as_str()));
     Ok(Shown {
         job: read_back::<Job>(whole)?,
-        line: record::line(seen, now, line::read),
+        line: record::line(seen, now),
         ended,
         asked,
     })
@@ -197,11 +197,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let seen = ended(tmp.path());
         let now = now();
-        let whole = record::whole(&seen, now, line::read);
+        let whole = record::whole(&seen, now);
         let job: Job = read_back(whole.clone()).unwrap();
         assert_eq!(snob_core::doc::Document::to_json(&job), whole);
         assert!(job.finished.is_some());
-        let row = record::row(&seen, now, line::read);
+        let row = record::row(&seen, now);
         let read: Row = read_back(row.clone()).unwrap();
         assert_eq!(snob_core::doc::json(&read), row);
         assert_eq!(read.created_at, Epoch::new((now - 60_000) / 1000));

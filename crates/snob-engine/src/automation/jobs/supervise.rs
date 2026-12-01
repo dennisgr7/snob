@@ -2,8 +2,8 @@
 //! what it came to.
 //!
 //! **What it runs is checked here, again**, and is this binary (`exe::program`):
-//! `job.json` names no program, and its command line passes the front's
-//! [`Check`](super::Check) or the job ends `failed` with `refused_argv` and
+//! `job.json` names no program, and its command line passes the reader of a
+//! stored line (`line::read`) or the job ends `failed` with `refused_argv` and
 //! nothing run.
 //!
 //! **A walk it killed ended as asked** ([`status_for`]), whatever exit the kill
@@ -26,7 +26,7 @@ use crate::store::fs_security::{rename_patiently, try_lock_file};
 use crate::store::paths::{AccountPaths, JobId};
 use anyhow::Result;
 
-use super::{Check, GRACE, HEARTBEAT, Job, SCHEMA, State, Status, file, read, show, write};
+use super::{GRACE, HEARTBEAT, Job, SCHEMA, State, Status, file, read, show, write};
 use crate::runtime::exit::ExitCode;
 
 /// How often it asks whether it should stop, and whether the walk ended.
@@ -42,12 +42,11 @@ const LOCK_WITHIN: Duration = Duration::from_secs(5);
 #[cfg(windows)]
 const NO_WINDOW: u32 = windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-/// Runs job `id` of `account`: its command line read by `check`, and its walk
-/// started with what `walk_args` makes of the command.
+/// Runs job `id` of `account`: its command line read again (`line::read`),
+/// and its walk started with what `walk_args` makes of the command.
 pub async fn run(
     account: &AccountPaths,
     id: &str,
-    check: Check,
     walk_args: &dyn Fn(&[String]) -> std::io::Result<Vec<std::ffi::OsString>>,
 ) -> Result<ExitCode> {
     let Some(id) = JobId::parse(id) else {
@@ -83,7 +82,7 @@ pub async fn run(
         Some(job)
             if job.schema == SCHEMA && job.id == id.as_str() && job.viewer_pk == account.pk() =>
         {
-            check(&job.argv)
+            super::line::read(&job.argv)
         }
         _ => Err("the job's record is not one this build runs".to_string()),
     };

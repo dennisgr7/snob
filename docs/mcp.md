@@ -308,8 +308,10 @@ runs nothing, takes no permit and is not counted.
   account out forgets every list it holds.
 - **Jobs** (`automation/jobs/mod.rs`): the supervisor runs this binary
   (`platform::system::exe::program`), never a path from disk, and checks the
-  stored command line again (`snob-cli`'s `jobs::argv`, handed in as
-  `jobs::Check`). **Stopping is a `stop` file, never a signal.** An account
+  stored command line again (`jobs::line::read`). A walk asked for while
+  another job of the account runs is vetted ahead of the yes
+  (`jobs::check_ahead`): the same walk, an app's scan included, is handed
+  that job. **Stopping is a `stop` file, never a signal.** An account
   sees only its own jobs.
 - **No media address reaches an agent** (`answer::without_media_addresses` for
   posts, stories and highlights; `pfp_url` is left out of every account,
