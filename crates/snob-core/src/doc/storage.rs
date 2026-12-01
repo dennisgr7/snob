@@ -33,6 +33,8 @@ pub enum Kind {
     Update,
     Scratch,
     Other,
+    /// What snob records of its own use (docs/engine.md, "Telemetry").
+    Telemetry,
 }
 
 /// What one kind weighs, every account's included.
@@ -104,6 +106,7 @@ pub fn kept() -> Storage {
         (Kind::Update, size(0, 0)),
         (Kind::Scratch, size(0, 0)),
         (Kind::Other, size(41_984, 9)),
+        (Kind::Telemetry, size(1_310_720, 3)),
     ];
     Storage::Kept {
         disk: Some(Volume {

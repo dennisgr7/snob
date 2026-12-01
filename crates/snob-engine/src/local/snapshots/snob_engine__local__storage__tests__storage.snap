@@ -92,6 +92,13 @@ expression: "serde_json::to_string_pretty(&samples()[0].1).unwrap()"
         "bytes": 41984,
         "files": 9
       }
+    },
+    {
+      "kind": "telemetry",
+      "size": {
+        "bytes": 1310720,
+        "files": 3
+      }
     }
   ]
 }

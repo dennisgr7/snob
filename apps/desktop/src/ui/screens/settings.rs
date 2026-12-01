@@ -69,6 +69,7 @@ fn kind_words(kind: Kind) -> (&'static str, &'static str) {
         Kind::Update => ("storage-update", "storage-update-note"),
         Kind::Scratch => ("storage-scratch", "storage-scratch-note"),
         Kind::Other => ("storage-other", "storage-other-note"),
+        Kind::Telemetry => ("storage-telemetry", "storage-telemetry-note"),
     }
 }
 

@@ -393,8 +393,8 @@ explicit header on the one client meant to carry it.
     then the oldest past 32 MiB (`cache::KEPT_FOR`, `AT_MOST`). It goes whole on a
     sign-out and a `purge`.
 - **What is kept, measured** (`local::storage::measure`): by kind (databases, cache,
-  browser profiles, jobs, logs, update, scratch, other) and per account, **from metadata
-  only**, no database opened. `storage::clear_cache` removes the cache and nothing else:
+  browser profiles, jobs, logs, update, scratch, other, telemetry) and per account,
+  **from metadata only**, no database opened. `storage::clear_cache` removes the cache and nothing else:
   never a session, a stored list or capture, `watch.toml`, `accounts.toml`, a job or its
   result, a log, a browser profile (each holds a session) or a downloaded update. The
   disk it is all on is asked its size and free room (`local::disk::volume`).

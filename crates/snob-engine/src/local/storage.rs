@@ -38,10 +38,13 @@ pub enum Kind {
     Scratch,
     /// The rest: sessions kept in files, cards, locks, configuration.
     Other,
+    /// What snob records of its own use (`store::telemetry`): never
+    /// cleared with the cache, and forgotten on its own.
+    Telemetry,
 }
 
 impl Kind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Databases,
         Self::Cache,
         Self::BrowserProfiles,
@@ -50,6 +53,7 @@ impl Kind {
         Self::Update,
         Self::Scratch,
         Self::Other,
+        Self::Telemetry,
     ];
 
     /// Whether [`clear_cache`] removes this kind.
@@ -135,6 +139,7 @@ pub fn measure(paths: &AppPaths) -> Usage {
     let accounts = paths.accounts_dir();
     let browsers = paths.browser_profile();
     let logs = crate::platform::log::dir(paths);
+    let telemetry = paths.telemetry_dir();
     let shared = paths.shared_db_file();
     let shared = shared.file_name().unwrap_or_default().to_string_lossy();
     for (path, name) in entries(data) {
@@ -150,6 +155,8 @@ pub fn measure(paths: &AppPaths) -> Usage {
             }
         } else if path == logs {
             usage.add(None, Kind::Logs, disk::tree(&path));
+        } else if path == telemetry {
+            usage.add(None, Kind::Telemetry, disk::tree(&path));
         } else if name.starts_with("update") {
             // `update/`, `update.json` and the updater's locks (`update::state`).
             usage.add(None, Kind::Update, disk::tree(&path));
@@ -507,6 +514,7 @@ impl Kind {
             Self::Update => K::Update,
             Self::Scratch => K::Scratch,
             Self::Other => K::Other,
+            Self::Telemetry => K::Telemetry,
         }
     }
 }
@@ -533,6 +541,7 @@ pub fn samples() -> Vec<snob_core::doc::Sample> {
         (Kind::Jobs, size(18_432, 3)),
         (Kind::Logs, size(2_097_152, 5)),
         (Kind::Other, size(41_984, 9)),
+        (Kind::Telemetry, size(1_310_720, 3)),
     ] {
         kinds.add(kind, weighs);
     }
@@ -699,6 +708,7 @@ mod tests {
         }
         write(&paths.shared_db_file(), 7);
         write(&crate::platform::log::dir(&paths).join("snob.log"), 9);
+        write(&paths.telemetry_dir().join("telemetry.db"), 17);
         write(
             &paths.data_dir().join("update").join("staged").join("snob"),
             11,
@@ -726,6 +736,7 @@ mod tests {
         assert_eq!(bytes(Kind::Update), 13);
         assert_eq!(bytes(Kind::Scratch), 13);
         assert_eq!(bytes(Kind::Other), 10 + 20 + 3 + 5);
+        assert_eq!(bytes(Kind::Telemetry), 17);
         assert_eq!(usage.total().bytes, disk::tree(root.path()).bytes);
 
         let pks: Vec<Pk> = usage.accounts.iter().map(|a| a.pk).collect();
