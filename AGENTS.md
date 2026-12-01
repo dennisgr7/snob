@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, storage, secrets, the monitor, automations, updates) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views) · [mcp](docs/mcp.md) (tools, the yes, limits, jobs, HTTP) · [app](docs/app.md) (`apps/desktop`) · [web](docs/web.md) (`web/`) · [testing](docs/testing.md) (which tests to run, the guards, CI) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
+Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, the fronts' exceptions, the crates and the engine's parts, storage, secrets, the monitor, automations, updates) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views, the hidden workers) · [mcp](docs/mcp.md) (protocol revisions, tools, settings, the yes, the card, limits, jobs and tasks, HTTP) · [app](docs/app.md) (`apps/desktop`: its screens, how it is put together, its harness) · [web](docs/web.md) (`web/`) · [testing](docs/testing.md) (the flows, setting up a checkout, CI, the guards, the rules every test keeps) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
 
 `CLAUDE.md` points here. What a module does, and why, is in that module: **read a file's
 `//!` header before changing it.** A comment that cites a section by name ("Known walls",
@@ -18,7 +18,7 @@ Each is enforced by code or a test, never by convention alone; the doc named has
    never reaches Instagram or a database another way, and depends only on `snob-engine`
    and `snob-core` (`layers.rs`, `fronts.rs`). An action is built in the engine first, as
    a use case, then offered on each front; a front leaves one out only with its reason in
-   the use case's `SPEC` (engine).
+   the use case's `SPEC` (`crates/snob-engine/tests/parity.rs`; engine).
 3. **Three writes, ever: follow, unfollow, and a reel's like with taking it back.** A
    like goes out only on a person's act, never from an automation, the monitor, a webhook
    or a schedule. `snob_ig::graphql::Mutation` has four variants and
@@ -96,9 +96,10 @@ workspace of its own with its own `Cargo.lock`, links `snob-engine` and `snob-co
   request)`, answered with a document of `snob_core::doc` or the one `api::Failure`. A
   host sets no process-wide state itself (engine).
 - **Tests**: `cargo xtask test <part>` while working, `cargo xtask affected` before each
-  commit, `cargo xtask verify` before handing over what a person would see, `cargo xtask
-  ci` before a pull request; `cargo xtask` lists them (testing). The app builds and
-  tests from `apps/desktop`. `bash tools/setup.sh` readies a new checkout or worktree
+  commit (`--base HEAD` on a long branch), `cargo xtask verify` before handing over what a
+  person would see, `cargo xtask quick-ci` while a branch is under way, `cargo xtask ci`
+  before a pull request; `cargo xtask` lists them (testing). The app builds and tests
+  from `apps/desktop`. `bash tools/setup.sh` readies a new checkout or worktree
   (testing).
 - **A guard in `crates/snob-core/tests/` that fails is telling you the rule**: change
   the code, or, when the architecture legitimately changes, the guard in the same commit,
@@ -115,6 +116,7 @@ workspace of its own with its own `Cargo.lock`, links `snob-engine` and `snob-co
   `media::{DownloadHighlights, DownloadPost, DownloadStories, Fetch, Highlights, Pfp, Stories}`,
   `writes::{Card, Follow, Like}`.
   <!-- end of api::entries() -->
-  Every other action (a person's own `-d`, the views) still runs on its older path (a
-  command or a tool calling the engine's modules itself) until it is moved. Write a new
-  action as a use case and add nothing to the older path (engine, "Migration status").
+  What is not listed (the login, the monitor's commands, a person's own `-d`, the views)
+  still runs on its older path, a command or a view calling the engine's modules itself.
+  Write a new action as a use case and add nothing to the older path (engine, "Migration
+  status").
