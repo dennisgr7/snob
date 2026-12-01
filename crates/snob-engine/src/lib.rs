@@ -11,21 +11,28 @@
 //! (`engine.run::<api::<area>::<Type>>(call, request)`), answered with a
 //! document of `snob_core::doc` or an [`api::Failure`].
 //!
-//! Organized into six blocks plus the isolated Reels section and test sandbox:
+//! # The map
 //!
-//! - [`platform`]: operating system plumbing, files, ffmpeg, logging, updates;
-//! - `store` (private): SQLite databases, platform directories, filesystem
-//!   security, credentials, registry, cache, disk sizing and layout migration;
-//! - [`browser`]: installed Chromium detection, CDP, headless tabs and owner;
-//! - [`runtime`]: `App`, host traits, account/session/cache/storage/status/purge
-//!   facades, and safe value/config/path/secret/TLS/pacing re-exports;
-//! - [`actions`]: lists, profiles, posts, stories, highlights, media, fetch,
-//!   history, import, and follow/unfollow/like writes;
-//! - [`reels`]: the desktop app's isolated Reels feed, play reports and saves;
-//! - [`automation`]: the monitor (`watch`), canvas automations, and jobs;
-//! - `sandbox` (`testing` feature): test isolation under one root directory;
-//! - `fixtures` (`fixtures` feature): what other crates' tests seed and read
-//!   the databases with.
+//! From the bottom up; which part may name which is `ENGINE_MAY_NAME` in
+//! `crates/snob-core/tests/layers.rs`, which reads the sources:
+//!
+//! | Part | What it holds |
+//! |---|---|
+//! | `store` (private) | SQLite databases and their migrations, the directories, file permissions, sessions in the keyring or a file, `accounts.toml`, `watch.toml`, the automations' files, the views' cache, disk sizes, the old layout's move |
+//! | [`platform`] | the operating system: processes and their lines (`system::exe::Work`), pipes, sockets, locks, power; files; ffmpeg; the log ([`platform::log`]); updates |
+//! | [`browser`] | the browser installed, the DevTools protocol, the headless tab and its guard, the owner process that runs them for every command |
+//! | [`runtime`] | an account in use ([`runtime::app::App`]), the host's front ([`runtime::host`]), accounts, sessions, logins and sign-outs, the views' cache, storage, status, purge, the MCP server's settings and key, exit codes, sentences, and the value facades a front names |
+//! | [`actions`] | what is asked of Instagram or read back from history: lists and their crossings, profiles, posts, stories, highlights, downloads, fetches, history, imports, and the three writes |
+//! | [`reels`] | the app's Reels section, alone: the feed, play reports, a reel's files, comments and saves |
+//! | [`automation`] | the monitor (`watch`), the automations, and jobs, the walks that outlive their call |
+//! | [`api`] | every action as a [`api::UseCase`], listed by `api::entries()`, run by [`Engine::run`] |
+//! | `engine` | [`Engine`], the door: [`Engine::open`] is the only code that sets process-wide state |
+//! | `sandbox` (`testing`) | a test build's isolation under one directory |
+//! | `fixtures` (`fixtures`) | what other crates' tests seed the databases with and read them by |
+//!
+//! Where a rule lives is docs/engine.md ("Workspace map"); a log line's target
+//! is its module path, so a moved module gets a row in
+//! `platform::log::MOVED_IN_THE_ENGINE`.
 
 pub mod actions;
 pub mod api;
