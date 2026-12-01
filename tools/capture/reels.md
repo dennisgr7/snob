@@ -670,10 +670,10 @@ Y on all, some = present on some and null on others, null = always null, - = key
 
 A checklist from this file's rules, not a design.
 
-- [ ] **An engine action first** ("One engine, every front"): a reels read
+- [ ] **An engine action first** (docs/engine.md, "One engine, every front"): a reels read
   in `snob-engine`, then a `snob` command, an MCP tool in
   `crates/snob-mcp/src/tools/` and a control in the app, or an exception
-  written in AGENTS.md with its reason, in the same change.
+  written on its use case's `SPEC` with its reason, in the same change.
 - [ ] **Which surfaces**: the profile tab and `/reel/<code>/` need no new
   call; the chained feed needs two; "for you" and following past their
   first page wait on section 4's unknown. The audio page needs a REST POST
@@ -692,7 +692,7 @@ A checklist from this file's rules, not a design.
   the registry's reads do. The app's "for you" container left from `/` under
   `PolarisFeedRoute`; its paginations left with Referer `/reels/<code>/`,
   which a tab on `/` cannot reproduce. Whether Instagram cares is not known.
-- [ ] **Pace** ("Talking to Instagram"), argued next to each number from
+- [ ] **Pace** (docs/instagram.md, "Talking to Instagram"), argued next to each number from
   what was measured: the person moved reel to reel in 0.9-55.5 s (median
   4.3, p25 2.0, p75 20.9; "for you" median 3.1, chained 4.5; runs of 2.1 to
   16 reels a minute; flicked in 1-3 s or watched 20-55 s; one advance is a
@@ -710,7 +710,7 @@ A checklist from this file's rules, not a design.
 - [ ] **Models**: `snob-ig` wire models for the clips connections, the
   edge's `node.media`, `view_count` and the missing fields of section 5 (all
   optional, as everything in `snob_ig::model` but `pk`); `snob-core` JSON
-  shapes by addition only ("Output contract"), names in its own words; dedupe
+  shapes by addition only (docs/cli.md, "Output contract"), names in its own words; dedupe
   by pk.
 - [ ] **MCP**: "No media address reaches an agent": `video_versions`, the
   manifest, the prefetch list, `first_frame`, scrubber sprites,
@@ -735,14 +735,14 @@ A checklist from this file's rules, not a design.
   "Never marks as seen" holds in the app as long as it plays from files or
   CDN bytes the engine fetched and sends nothing of the play: no
   `unified_cvc`, no log, no `seen_reels`. Today the app opens no post,
-  highlight or story; a player is a new promise, written in AGENTS.md
-  "Desktop app" with how it is kept.
-- [ ] **AGENTS.md**: the parity table, the MCP tools table, the pace table
-  and "Open questions" move with it.
+  highlight or story; a player is a new promise, written in docs/app.md
+  with how it is kept.
+- [ ] **The docs**: docs/mcp.md's tools table, docs/instagram.md's pace
+  table and "Open questions" move with it.
 
 ## 9. What a next capture should settle
 
-Ready to move into AGENTS.md "Open questions".
+Ready to move into docs/instagram.md, "Open questions".
 
 - **Whether a reels tab pagination is answered without `seen_reels`**
   (status, errors, size, repeated reels). A capture of the app cannot show

@@ -2,8 +2,8 @@
 // to asking it something.
 //
 // snob reads and never reports: nothing it sends may mark a post, a reel or
-// a comment as seen, count a view, or log time spent (AGENTS.md, "Nothing
-// ever marks anything as seen"). The web app does all of that on its own
+// a comment as seen, count a view, or log time spent (docs/instagram.md,
+// "Hard lines"). The web app does all of that on its own
 // while somebody merely looks, and those calls sit in a recording between
 // the reads, as POSTs to the same two GraphQL addresses. A reader of the
 // recording who takes one of them for part of "how a post is opened" would

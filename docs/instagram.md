@@ -4,13 +4,6 @@ Read this before changing anything that sends a request, paces one, reads an ans
 stores a list: the transport, the allowlist, the pace, push-back, consent, the three
 writes, and what Instagram does that snob can only report.
 
-> First draft, 2026-11-29: the sections below `Moved from the old AGENTS.md` were moved
-> here whole and not yet rewritten. Where one of them and the code differ, the code is right.
-
----
-
-Moved from the old AGENTS.md:
-
 ## Hard lines
 
 Each is enforced by code or a test, never by convention alone.
@@ -27,7 +20,7 @@ The writes claim is stated in five places that move together: the `.deb`
 `extended-description` in `crates/snob-cli/Cargo.toml`, the winget locale
 manifest `packaging/render.sh` renders from it, `crates/snob-ig/src/lib.rs`,
 `README.md`, and `web/src/lib/content.ts`. **`render.sh`'s still says two
-writes until the release after 0.9.0** ("Release and packaging").
+writes until the release after 0.9.0** (docs/release.md, "Release and packaging").
 
 ## Talking to Instagram
 
@@ -283,29 +276,28 @@ out of the help and out of an MCP child's environment.
 
 Three writes, and `client/write.rs` is the only file that sends one.
 
-**Follow and unfollow.** `snob_engine::actions::writes::follow` performs them;
-`commands/follow.rs` asks, unless it was already told yes, and
-prints. One account per invocation and no flag that batches; asked before the
-request (`-y` answers in advance, and `snob mcp` asks in its own confirmation
-and then runs with that yes, so the engine does not ask again);
-paid from the write bucket on top of the read buckets; refused without a CSRF
-token; sends `Origin`; follows no redirect; and **once in flight it is not
-abandoned on Ctrl+C**, the one exception to "Ctrl+C cancels at once". A front
-that links the engine calls the same function, `follow::run`, or its three
-steps (`refuse_ahead`, `profile_of`, `write`) when it keeps something between
-the lookup and the write, as the command line names an agent's act by its pk;
-one that has already asked passes that yes and is not asked again. The app
-offers neither ("Desktop app").
+**Follow and unfollow.** Every front runs them through one use case,
+`api::writes::Follow`, on `snob_engine::actions::writes::follow`;
+`commands/follow.rs` hands it the terminal to ask at and `-y`'s yes, and
+prints. One account per invocation and no flag that batches; checked from
+files first (`Gate::clear`), then asked before the request (`-y` answers in
+advance, and `snob mcp` asks in its own confirmation and then runs with that
+yes, so the engine does not ask again); paid from the write bucket on top of
+the read buckets; refused without a CSRF token; sends `Origin`; follows no
+redirect; and **once in flight it is not abandoned on Ctrl+C**, the one
+exception to "Ctrl+C cancels at once". The app offers neither (docs/app.md).
 
-**A reel's like and its undo.** `snob_engine::actions::writes::like` performs them;
-`commands/like.rs` (`snob like`, `snob unlike`) asks unless told yes,
-records an agent's act and prints. One reel per invocation, by its link or
-its code, and no flag that batches. **A reel alone**: the web's like is one
-mutation for a post and a reel, so a link that cannot be a reel's (`/p/`,
-`/tv/`, a story's, another site's, a malformed code) is refused before
-anything is read (`like::refuse_ahead`, which `snob mcp` also runs in-process
-before asking), and an
-item whose `product_type` is not `clips` after its page is read and before
+**A reel's like and its undo.** Every front but the app's heart runs them
+through one use case, `api::writes::Like`, on
+`snob_engine::actions::writes::like`; `commands/like.rs` (`snob like`,
+`snob unlike`) hands it the terminal to ask at and `-y`'s yes, and prints.
+An agent's act is recorded under its verb and the reel's code before the
+reel's page is read. One reel per invocation, by its link or its code, and
+no flag that batches. **A reel alone**: the web's like is one mutation for a
+post and a reel, so a link that cannot be a reel's (`/p/`, `/tv/`, a
+story's, another site's, a malformed code) is refused before anything is
+read (`like::reel_code`, in the use case's `ahead`, which `snob mcp` runs
+before asking), and an item whose `product_type` is not `clips` after its page is read and before
 the like is armed (`like::is_a_reel`, reason `not_a_reel`). **The reel's
 page is read first**: the reels tab loads `/reels/<code>/` and takes the
 item and its token from the document's preloader (`like::reel_by_link`,
