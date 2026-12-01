@@ -1,5 +1,5 @@
 //! The calls snob may send from the page, and the check that refuses the rest
-//! before they leave. See "Talking to Instagram" in `AGENTS.md`.
+//! before they leave. See docs/instagram.md, "Allowlist".
 //!
 //! **An allowlist, because the app's own writes cannot be listed**: its seen
 //! signals, view counts and search history go out under names and numbers

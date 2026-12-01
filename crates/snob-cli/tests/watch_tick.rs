@@ -82,7 +82,7 @@ async fn run(app: &mut App, watched: &Watched) -> TickReport {
 ///
 /// One request, not one per list: `web_profile_info` answers with both counters
 /// at once and `App::remember_counters` keeps them, so the second list asks
-/// nothing — the memo `engine::freshness` documents for the second half of a
+/// nothing — the memo `actions::lists::freshness` documents for the second half of a
 /// crossing.
 ///
 /// Asserted rather than left as an observation: this is what makes running the

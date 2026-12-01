@@ -47,7 +47,7 @@ abandon an in-flight like, disabled in a cooldown), reading comments and
 first-page reply threads in a focus-trapped `SnobComments` side panel with no
 text field, sharing via `reels-share-menu` (copying a clean
 `https://www.instagram.com/reel/<code>/` link via
-`platform::system::reel_address` and saving to Downloads or a chosen folder via
+the app's `system::reel_address` and saving to Downloads or a chosen folder via
 `reels::save` without overwriting), and clearing its scratch directory on exit;
 automations has an
 introduction shown once an account, a grid of cards with its search (each

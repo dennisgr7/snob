@@ -6,7 +6,7 @@
 //! cooldown and pacing, which it meets as any walk does.
 //!
 //! **Consent is asked here, before the job is made**, in the words and order
-//! every list command asks it (`engine::ask_consent_with`, before the account
+//! every list command asks it (`actions::lists::ask_consent_with`, before the account
 //! is resolved, so a no spends nothing), since nobody is at the job's terminal
 //! to ask; the job's command then carries the `-y` that yes is.
 

@@ -195,7 +195,7 @@ fn next_after_asked_since(
     }
 
     // Forward, from the floor: **the answer is on the grid and past the
-    // floor, both** (AGENTS.md). A moment between the last run and the floor
+    // floor, both** (docs/engine.md, "The monitor"). A moment between the last run and the floor
     // is not served at its own time; the look back takes it once the floor
     // has passed.
     let first = minute_at_or_after(floor.max(now).get());

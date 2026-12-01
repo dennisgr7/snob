@@ -594,8 +594,8 @@ fn expand_crate_paths(text: &str) -> Vec<String> {
 
 /// The parts a source names as `crate::<part>` or in a group,
 /// `crate::{<part>, <part>::{...}}` however it is wrapped, outside its
-/// comments and above its tests (`mod tests {` at the margin, where AGENTS.md
-/// keeps them).
+/// comments and above its tests (`mod tests {` at the margin, where docs/testing.md,
+/// "Tests", keeps them).
 fn parts_named(source: &str) -> Vec<String> {
     let code: String = source
         .lines()

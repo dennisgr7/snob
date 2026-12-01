@@ -211,7 +211,7 @@ impl IgClient {
     }
 
     /// Whether this client is pointed at Instagram itself, which decides
-    /// whether the waits are real (`AGENTS.md`, "Tests"). **Asked of the base
+    /// whether the waits are real (docs/testing.md, "Tests"). **Asked of the base
     /// URL, never set by a caller**: nobody can ask to walk Instagram with no
     /// waits.
     pub fn is_live(&self) -> bool {

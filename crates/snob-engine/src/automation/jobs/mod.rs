@@ -504,7 +504,7 @@ pub fn lock_jobs(account: &AccountPaths) -> io::Result<Option<std::fs::File>> {
 /// commands that read the jobs (`show`, `list`, `cancel`), so that what is
 /// past its keeping goes when it is due and not only when the account's next
 /// job starts. A finished job's result is other people's lists, and it is
-/// kept a day, as AGENTS.md promises. Makes no directory.
+/// kept a day (docs/engine.md, "Local data"). Makes no directory.
 pub fn sweep_if_free(account: &AccountPaths, now: i64) {
     if !account.jobs_dir().is_dir() {
         return;

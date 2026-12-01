@@ -1,5 +1,5 @@
 //! The client hints and related headers that go with a request, computed from
-//! the User-Agent. See "Talking to Instagram" in `AGENTS.md`.
+//! the User-Agent. See docs/instagram.md, "Headers".
 //!
 //! **This dresses the `reqwest` path** (`SNOB_NO_BROWSER`, and tests); a real
 //! browser sends its own. The browser path takes only [`brand_list`],

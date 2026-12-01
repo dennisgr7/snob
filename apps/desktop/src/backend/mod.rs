@@ -513,7 +513,7 @@ impl<
 }
 
 /// What a scan would cost, as the engine's estimate says it
-/// (`engine::estimate::Estimate`).
+/// (`actions::lists::estimate::Estimate`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cost {
     /// The most accounts it reads.

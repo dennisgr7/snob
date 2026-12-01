@@ -1,7 +1,7 @@
 //! `snob highlights`: the reels an account chose to keep on its profile, and how
 //! to keep a copy.
 //!
-//! AGENTS.md says why the two are not one command with a flag. **The
+//! docs/cli.md ("Terminal UI") says why the two are not one command with a flag. **The
 //! listings, the tray's and a highlight's, are the use case
 //! `api::media::Highlights`, and a highlight's download told as a document
 //! (`-d --json`) `api::media::DownloadHighlights`**; a person's `-d` and the

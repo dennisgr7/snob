@@ -337,7 +337,7 @@ fn text_table(summary: &Summary<'_>, hints: bool) -> String {
         .max()
         .unwrap_or(1);
     // No at sign, and this is the only string in the tree that hands one over
-    // to be typed back. AGENTS.md settles what happens next: `@` is
+    // to be typed back. docs/cli.md ("Output contract") settles what happens next: `@` is
     // PowerShell's splatting operator, so an unquoted `@someone` is gone before
     // `main` runs and the tool cheerfully answers about the user's own account,
     // with exit 0 and nothing to suggest a different question was asked.

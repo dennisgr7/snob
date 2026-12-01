@@ -1,4 +1,4 @@
-//! Request pacing and cancellation. See "Talking to Instagram" in `AGENTS.md`.
+//! Request pacing and cancellation. See docs/instagram.md, "Pace".
 //!
 //! **The numbers in [`Pace`] are not changed without a documented reason**,
 //! written beside the number. Slower is always acceptable; faster has to be
@@ -402,7 +402,7 @@ impl Pacer {
         self
     }
 
-    /// Set from the client's base URL, never by a caller (`AGENTS.md`,
+    /// Set from the client's base URL, never by a caller (docs/testing.md,
     /// "Tests"): against a test server the wait is still checked against
     /// `--max-wait`, charged and announced, not slept.
     #[must_use]

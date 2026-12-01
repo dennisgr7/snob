@@ -1,7 +1,7 @@
 //! The process that started this one, and hearing when it is gone.
 //!
 //! **A parent dying sends its children nothing**, so a run a program drives
-//! watches its parent and stops when it goes (AGENTS.md, "A run nobody is
+//! watches its parent and stops when it goes (docs/instagram.md, "A run nobody is
 //! left to want stops"); not every snob is watched ([`worth_watching`]).
 //!
 //! **Watched as a process, never as a thread**: `PR_SET_PDEATHSIG` fires

@@ -738,7 +738,7 @@ pub fn was_canceled(e: &anyhow::Error) -> bool {
 /// **A loop over files that collects its failures asks this first.** A
 /// push-back counted as one file that failed lets the files after it be asked
 /// for, and the run end as a success, against "a hard stop on the first
-/// push-back" (AGENTS.md).
+/// push-back" (AGENTS.md, rule 6).
 pub(crate) fn ends_the_run(e: &IgError) -> bool {
     e.stops_a_batch()
 }

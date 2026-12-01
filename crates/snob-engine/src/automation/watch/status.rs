@@ -378,7 +378,7 @@ pub fn health(
 
     // **One list being read while the other never is.**
     //
-    // Every run, forever, on the account AGENTS.md files under "Known walls":
+    // Every run, forever, on the account docs/instagram.md files under "Known walls":
     // `following` meets the truncation wall on every walk while `followers`
     // completes.
     for half in reported.iter().filter(|r| r.missing.is_some()) {

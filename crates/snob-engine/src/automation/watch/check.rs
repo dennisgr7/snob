@@ -630,7 +630,7 @@ fn wants_a_baseline(what: &What) -> bool {
 /// When the capture a run would compare against was taken, if there is one.
 ///
 /// **Asked of `watch_marks`, not of the newest capture.** A run compares against
-/// what was last *reported*, as AGENTS.md states.
+/// what was last *reported* (docs/engine.md, "The monitor").
 fn reported_baseline(
     app: &App,
     pk: Pk,

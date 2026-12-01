@@ -27,8 +27,8 @@
 
 # Link the C runtime statically on both Windows targets.
 #
-# The README says "One binary, no runtime, nothing to install alongside it"
-# twice and AGENTS.md says "Single binary, no runtime". Without this both
+# snob ships as one binary with nothing to install alongside it
+# (docs/release.md, "Platforms"). Without this both
 # Windows binaries import VCRUNTIME140.dll, which is not part of Windows -- it
 # comes from the Visual C++ redistributable. On a machine that has never had it,
 # snob.exe fails in the loader before `main`, with an error that names neither

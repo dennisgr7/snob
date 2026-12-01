@@ -12,7 +12,7 @@
 //! Whether a stream is a terminal is a property of the process, and `cargo test`
 //! answers it differently depending on where the suite was started from, so the
 //! answer is passed in rather than asked for. That is what
-//! `engine::ask_consent_with` exists for.
+//! `actions::lists::ask_consent_with` exists for.
 
 use snob_core::Pk;
 use snob_engine::fixtures::{self, SnapshotSeed};
@@ -70,7 +70,7 @@ async fn ask_as(
     (result, spent)
 }
 
-/// The rule from AGENTS.md: consent before enumerating someone else, **before**
+/// The rule from AGENTS.md (rule 8): consent before enumerating someone else, **before**
 /// resolving. Resolving is itself a request, so asking afterwards means a "no"
 /// has already cost one.
 #[tokio::test]

@@ -114,7 +114,7 @@ impl Shared {
     }
 
     /// `shared.db` for a command that only reports: read, never created and
-    /// nothing in it changed (`store::read_only`). `None` when there is no
+    /// nothing in it changed (`store::db::read_only`). `None` when there is no
     /// file yet, which is before any account's budget was first opened, or
     /// when the file is from a newer snob.
     pub fn read_existing(paths: &AppPaths) -> Result<Option<Self>, StoreError> {

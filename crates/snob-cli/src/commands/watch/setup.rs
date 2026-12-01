@@ -195,7 +195,7 @@ struct BaselineCost {
     /// rounding belongs to each of them. What the sittings count.
     pages: u64,
     /// The requests those pages take, with what goes out beside them
-    /// (`engine::walk::requests_to_walk`).
+    /// (`actions::lists::walk::requests_to_walk`).
     requests: u64,
     /// How many accounts the preflight could not read counters for.
     uncounted: usize,
@@ -831,10 +831,11 @@ fn save_to_of(answer: &str) -> std::result::Result<Option<std::path::PathBuf>, S
 /// **It names the webhook, because the answer is used for two things.**
 ///
 /// An attended `snob watch once <stranger> --webhook …` is told the same before
-/// `engine::ask_consent_with` asks (`once`, through `report::sent_to`): that one
+/// `actions::lists::ask_consent_with` asks (`once`, through `report::sent_to`): that one
 /// has no access to the delivery configuration and must not be given one —
 /// `ListArgs` carries none, and putting a `WatchConfig` inside `engine::list` is
-/// the layer AGENTS.md keeps free of how anything is delivered.
+/// the layer docs/engine.md ("Workspace map") keeps free of how anything is
+/// delivered.
 fn consent_question(name: &str, webhook: Option<&str>) -> String {
     match webhook {
         Some(url) => format!(

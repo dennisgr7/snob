@@ -22,7 +22,7 @@ const CALLS: usize = 4;
 const SPENDING: usize = 1;
 
 /// Writes (follows, unfollows and likes) running at once. [`SPENDING`] already admits one,
-/// writes included; this states the write regime's one at a time (AGENTS.md,
+/// writes included; this states the write regime's one at a time (docs/instagram.md,
 /// "The write regime") where a change to that number could not loosen it.
 const WRITES: usize = 1;
 

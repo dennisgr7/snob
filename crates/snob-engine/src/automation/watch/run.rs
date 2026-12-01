@@ -2,8 +2,9 @@
 //! and the things that happen once around them.
 //!
 //! Both modes come through here — scheduled on a timer and `once` by hand — so
-//! AGENTS.md's rule that the queue is drained once per run, after every account,
-//! is one rule in one place rather than two copies that drift.
+//! The rule that the queue is drained once per run, after every account,
+//! (docs/engine.md, "The monitor") is one rule in one place rather than two
+//! copies that drift.
 
 use crate::store::db::{Store, deliveries, shared::Shared};
 use crate::store::paths::{AccountPaths, AppPaths};

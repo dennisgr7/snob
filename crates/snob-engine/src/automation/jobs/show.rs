@@ -2,8 +2,8 @@
 //!
 //! **Only the account's own jobs**, the account this run acts as: an id is
 //! looked for in that account's jobs directory and nowhere else, so an agent
-//! served for one account cannot read, or stop, a walk of another's (AGENTS.md,
-//! "The MCP server", the jobs).
+//! served for one account cannot read, or stop, a walk of another's (docs/mcp.md,
+//! "Lists, jobs and posts").
 
 use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::Path;

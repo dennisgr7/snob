@@ -19,7 +19,7 @@ use crate::pace::{CancelToken, Pace};
 pub const HARD_PAGE_CAP: u32 = 2_000;
 
 /// Past this **declared** size (never the walked one), falling short reads as
-/// Instagram truncating the list. A guess from unverified reports (AGENTS.md,
+/// Instagram truncating the list. A guess from unverified reports (docs/instagram.md,
 /// "Known walls"), which is why both numbers are logged.
 pub(crate) const TRUNCATION_THRESHOLD: usize = 10_000;
 
@@ -893,8 +893,8 @@ mod tests {
     /// A walk against Instagram pays every wait; one against a test server pays
     /// none, and neither is a choice a caller gets to make.
     ///
-    /// The assertion behind AGENTS.md's "never walk a real account's lists
-    /// without the limiter".
+    /// The assertion behind "never walk a real account's lists without the
+    /// limiter" (docs/testing.md, "Tests").
     #[tokio::test]
     async fn only_a_walk_against_a_test_server_skips_the_waits() {
         let server = MockServer::start().await;

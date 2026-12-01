@@ -1,6 +1,6 @@
 //! How a listing of stories, highlights or posts is written, the downloads
 //! a person names by number, and a download told as a document (`-d
-//! --json`, the use cases `api::media::Download*`).
+//! --json`, the use cases `api::media::Download{Post,Stories,Highlights}`).
 
 use std::path::Path;
 

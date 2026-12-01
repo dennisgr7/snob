@@ -460,7 +460,7 @@ impl IgClient {
     }
 
     /// **A request to Instagram leaves from a browser tab unless the process
-    /// chose otherwise** (`SNOB_NO_BROWSER`, "Transport" in AGENTS.md): a
+    /// chose otherwise** (`SNOB_NO_BROWSER`, docs/instagram.md, "Transport"): a
     /// program that never handed the engine its browsers is refused here,
     /// instead of being told apart by Instagram over plain HTTP.
     pub(super) fn plain_http_allowed(&self) -> Result<(), IgError> {

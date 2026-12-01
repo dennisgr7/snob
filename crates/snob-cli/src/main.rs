@@ -57,7 +57,7 @@ async fn main() -> std::process::ExitCode {
 /// Makes a future in a frame of its own and hands it back on the heap.
 ///
 /// **Every future `main`, `run` and `dispatch` await is made through this,
-/// and a new command's must be** (docs/release.md, "Code conventions"): a debug
+/// and a new command's must be** (docs/engine.md, "Rust"): a debug
 /// build gives every arm's future a place in `dispatch`'s frame at once, on a
 /// main thread Windows gives 1 MiB. Measured on `snob status --jobs --json`
 /// with a job running, a debug build with `testing` on Windows, November

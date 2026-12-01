@@ -62,7 +62,7 @@ const MAX_SHOWN_BYTES: u64 = 64 * 1024;
 const MAX_LIST_BYTES: u64 = 256 * 1024;
 
 /// How long an entry nobody's answer renewed is kept: the 30 days old
-/// captures are kept for (`store::snapshots::prune`).
+/// captures are kept for (`store::db::snapshots::prune`).
 pub const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// The most one account's cache holds, the oldest going first past it. A

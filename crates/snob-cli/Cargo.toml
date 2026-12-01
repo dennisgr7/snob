@@ -40,7 +40,7 @@ mcp = ["dep:snob-mcp"]
 mcp-http = ["mcp", "snob-mcp/http"]
 # Pictures drawn in the terminal, in half blocks (`ui::preview`, and the
 # exception it is to "Stories are handed to the system viewer" in
-# AGENTS.md): the one under the cursor on `p`, and a small one beside the
+# docs/cli.md): the one under the cursor on `p`, and a small one beside the
 # text of the posts browser and on the profile card. On by default, so the
 # released binary has it; a feature of its own because it is the one that
 # decodes another person's bytes, behind a decoder nothing else needs, and

@@ -1,5 +1,5 @@
-//! The browser every request leaves from (AGENTS.md, "Talking to
-//! Instagram"), from the binary installed on the machine up to the process
+//! The browser every request leaves from (docs/instagram.md,
+//! "Transport"), from the binary installed on the machine up to the process
 //! that runs one for every command. Each part stands on the one before it:
 //!
 //! - the browser installed, and the User-Agent it sends ([`detect`],

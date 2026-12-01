@@ -2,7 +2,7 @@
 //! `p`, and a small one beside the text of the views that have one.
 //!
 //! **The one exception to "Stories are handed to the system viewer"**
-//! (`AGENTS.md`), and a narrow one: still pictures, for knowing which picture a
+//! (docs/cli.md), and a narrow one: still pictures, for knowing which picture a
 //! row is before opening it.
 //!
 //! **On `p`, the picture itself**, in a box over the view.
@@ -13,7 +13,7 @@
 //! **In the terminal's own pixels where it has any, and two to a cell where it
 //! has not.**
 //!
-//! **Behind the `preview` feature**, a default one whose cost is in `AGENTS.md`
+//! **Behind the `preview` feature**, a default one whose cost is in docs/engine.md
 //! ("Costs worth knowing").
 //!
 //! **What is said instead of drawn**, in the note line and before anything is

@@ -1051,7 +1051,7 @@ mod tests {
     /// The scratch directory is the one location that comes from the
     /// environment rather than from `directories`, so it is the one that would
     /// escape a root — and "every file this run touches is under one
-    /// directory" is what `--sandbox-root` promises in `AGENTS.md`.
+    /// directory" is what `--sandbox-root` promises (docs/testing.md, "Tests").
     #[test]
     fn a_rooted_run_keeps_its_scratch_under_the_root() {
         let paths = AppPaths::rooted_at("/tmp/test");

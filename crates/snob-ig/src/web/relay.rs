@@ -55,8 +55,8 @@ pub struct AppCalls {
     /// `X-FB-Entry-Nonce`: one value per document, on every Relay and Comet
     /// call and on no REST one (176 of 176 and 9 of 9 in the capture of
     /// 2026-11-13). Copied from the app's own calls, absent until seen; what
-    /// Instagram makes of a call without it is not known (AGENTS.md, "Open
-    /// questions").
+    /// Instagram makes of a call without it is not known (docs/instagram.md,
+    /// "Open questions").
     entry_nonce: Option<String>,
     /// `X-IG-Max-Touch-Points`: the page's `navigator.maxTouchPoints`, on
     /// every REST and Relay call of the app's and on its route calls

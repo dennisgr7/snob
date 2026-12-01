@@ -188,7 +188,7 @@ pub struct Answered {
 }
 
 /// Instagram's word that it shows only part of a list
-/// (`snob_engine::engine::Limited`): how many it showed, and how many the
+/// (`snob_ig::pager::Limited`, as `runtime::host` hands it on): how many it showed, and how many the
 /// account declared, when that was read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limited {

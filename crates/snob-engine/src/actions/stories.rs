@@ -3,7 +3,7 @@
 //! is kept, is `media`.
 //!
 //! **Reading a story does not mark it as seen**
-//! (`crates/snob-core/tests/no_seen.rs`). **It asks no consent** (AGENTS.md,
+//! (`crates/snob-core/tests/no_seen.rs`). **It asks no consent** (docs/instagram.md,
 //! "Consent"): a story is what its account shows whoever opens the profile.
 
 use anyhow::Result;

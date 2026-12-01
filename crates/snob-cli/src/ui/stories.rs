@@ -1,6 +1,6 @@
 //! The interactive story list: arrow keys, Enter to look, D to keep.
 //!
-//! What it does **not** do is render the picture in the terminal; AGENTS.md
+//! What it does **not** do is render the picture in the terminal; docs/cli.md
 //! ("Stories are handed to the system viewer") gives the numbers and the
 //! argument.
 

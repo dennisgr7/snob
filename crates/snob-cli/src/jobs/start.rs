@@ -240,8 +240,8 @@ fn make(
     jobs::write(&dir, "job.json", &job)?;
 
     let args = system::exe::Work::JobRun { id: id.as_str() }.argv(supervisor_globals);
-    // The program is this one, never a path read from anywhere (AGENTS.md,
-    // "The MCP server": a supervisor runs itself).
+    // The program is this one, never a path read from anywhere (docs/mcp.md,
+    // "Lists, jobs and posts": a supervisor runs itself).
     let exe = system::exe::program()?;
     let started = system::detach::spawn(&exe, &args, None, &jobs::file(&dir, "supervisor.log"));
     let started = match started {

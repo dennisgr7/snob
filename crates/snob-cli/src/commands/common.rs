@@ -61,7 +61,7 @@ pub fn shows_progress(walk: &WalkArgs) -> bool {
 
 /// About how many requests walking these lists of `pk` again takes as
 /// another account, counted as `--dry-run` counts them
-/// (`engine::estimate::rewalk_requests`): finding the account by its name,
+/// (`actions::lists::estimate::rewalk_requests`): finding the account by its name,
 /// and each list's walk by the counter this account last polled, or by how
 /// many its walk found.
 pub fn rewalk_cost(app: &App, pk: Pk, lists: &[(ListKind, usize)]) -> Result<u32> {
@@ -464,7 +464,7 @@ pub fn require_complete(kind: ListKind, outcome: &ListOutcome, misreading: &str)
 }
 
 /// One walk as a view makes it, its bar named for `subject` while it runs
-/// and taken down before anything gives up (`engine::list_and_tell`).
+/// and taken down before anything gives up (`actions::lists::list_and_tell`).
 ///
 /// It does **not** finish on success: a crossing walks two lists through one
 /// bar, and clearing it in between would make the second half start from a

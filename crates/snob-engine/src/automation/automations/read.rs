@@ -10,7 +10,7 @@
 //! another is refused when it was not read whole, or not at the same moment.
 //!
 //! **What a "changes" filter compares against is the accounts the last run
-//! reported** (`store::automation_marks`), moved only by [`commit`], once
+//! reported** (`store::db::automation_marks`), moved only by [`commit`], once
 //! the report is made.
 
 use std::collections::HashSet;

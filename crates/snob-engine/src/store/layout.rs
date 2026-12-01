@@ -399,7 +399,7 @@ fn checkpoint(db: &Path) -> Result<(), LayoutError> {
     let conn =
         Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(failed)?;
     conn.busy_timeout(BUSY).map_err(failed)?;
-    // Not `store::configure`: it sets the journal mode and the rest of what a
+    // Not `store::db::configure`: it sets the journal mode and the rest of what a
     // connection that will write wants, and this one folds the log into a
     // file the move must otherwise leave as an older snob wrote it.
     crate::store::db::defend(&conn).map_err(failed)?;

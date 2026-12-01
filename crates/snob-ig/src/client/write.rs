@@ -1,7 +1,7 @@
 //! The follow, the unfollow, a reel's like and its undo, everything only a
 //! write needs, and the one report.
 //!
-//! **The only file that writes** (see "the write regime" in `AGENTS.md`): a
+//! **The only file that writes** (docs/instagram.md, "The write regime"): a
 //! follow or an unfollow leaves through [`IgClient::post`] without a
 //! browser, or as a [`web::Ask::Write`] asked of the page; a like as one
 //! asked of the reels tab alone ([`IgClient::like_from_the_page`]). Each

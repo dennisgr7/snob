@@ -3,7 +3,7 @@
 //! [`IgClient::dressed`] builds the headers for what `reqwest` sends,
 //! whatever its method (`SNOB_NO_BROWSER`): it reaches endpoints the web app
 //! never calls. Every value is the page's or computed from the User-Agent; see
-//! "Talking to Instagram" in `AGENTS.md`.
+//! docs/instagram.md, "Headers".
 
 use url::Url;
 

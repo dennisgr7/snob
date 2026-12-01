@@ -692,9 +692,10 @@ mod tests {
 
     /// The three cooldowns, written out rather than derived.
     ///
-    /// `AGENTS.md` promises that an action block earns twelve hours rather than
-    /// the throttle's two. Everything else refers to the constants by name, so
-    /// without this both could become one second with the suite green.
+    /// docs/instagram.md ("Push-back and retries") promises that an action
+    /// block earns twelve hours rather than the throttle's two. Everything
+    /// else refers to the constants by name, so without this both could
+    /// become one second with the suite green.
     ///
     /// It sits beside the constants rather than in a crate that only reads
     /// them.

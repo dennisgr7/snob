@@ -1,8 +1,8 @@
 //! Forgetting an account's history: what it walked and what the monitor
 //! made of it, and nothing that paces it. **The budget, the sitting, the
 //! cooldown and every other rule's memory stay**, so forgetting never lets
-//! an account send sooner than it could have before (AGENTS.md, "A human
-//! pace, and a hard stop on the first push-back").
+//! an account send sooner than it could have before (AGENTS.md, rule
+//! 6).
 //!
 //! Every table of the account's database is in exactly one of [`FORGOTTEN`]
 //! and [`KEPT`], and a test fails on a new one that is in neither.

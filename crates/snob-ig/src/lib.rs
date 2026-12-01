@@ -15,7 +15,7 @@
 //! `crates/snob-core/tests/no_seen.rs` is the backstop for calls that must
 //! never appear, and [`allowlist`] refuses, before it leaves, every call from
 //! the page that it does not name. The regime the three writes come with is in
-//! `AGENTS.md`.
+//! docs/instagram.md, "The write regime".
 
 pub mod allowlist;
 pub mod awake;

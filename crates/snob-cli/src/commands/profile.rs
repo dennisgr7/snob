@@ -282,8 +282,8 @@ pub(crate) fn relation_line(relation: Relation) -> String {
 }
 
 fn as_text(profile: &Profile, explicit_target: bool, hints: bool) -> String {
-    // No at sign in anything handed over to be typed back; AGENTS.md says
-    // why, and `scan` does the same.
+    // No at sign in anything handed over to be typed back; docs/cli.md says
+    // why ("Output contract"), and `scan` does the same.
     let suffix = if explicit_target {
         format!(" {}", profile.username)
     } else {

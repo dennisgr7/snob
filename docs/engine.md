@@ -163,7 +163,7 @@ Moved from the old AGENTS.md:
     database, nothing sent): the command line and MCP take a name as written.
   - The app alone copies a username, a profile's link or ID, a reel's link
     (`https://www.instagram.com/reel/<code>/`, built locally by
-    `platform::system::reel_address` with nothing sent), or the usernames of
+    the app's `system::reel_address` with nothing sent), or the usernames of
     the rows chosen in a list, and shows "About this account", whose rows the
     engine does not read yet; a view alone (the terminal list's `w`, the app's
     profile menu) opens a profile in the system's browser. None is an action

@@ -1126,7 +1126,7 @@ pub fn next_page(body: &Value, tool: &str) -> Option<String> {
 
 /// What an agent is told beside a list that was not read now, **however old it
 /// is**: served from storage in a cooldown, or because the check of its counter
-/// failed (`engine::cooldown::serve`, `engine::freshness`), or because the call
+/// failed (`actions::lists::cooldown::serve`, `actions::lists::freshness`), or because the call
 /// asked for what is stored (`mode: "stored"`, and a later page read from the
 /// store), or because its counter moved but it was walked too recently to walk
 /// again.

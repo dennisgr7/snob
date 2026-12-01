@@ -1,8 +1,8 @@
 //! The person's pace is the Reels section's alone.
 //!
 //! `Pacer::clear_for_the_person` charges nothing and waits for nothing: a
-//! cancel and a cooldown are all that stop a request paid with it (AGENTS.md,
-//! "Hard lines", "Talking to Instagram"). Called anywhere else it would take
+//! cancel and a cooldown are all that stop a request paid with it (docs/instagram.md,
+//! "Hard lines", "Pace"). Called anywhere else it would take
 //! a list walk, the monitor or a follow off every budget at once, and compile
 //! and pass every other test while it did. So this reads the source, as the
 //! sibling guards do: the calls stand only where the section's asks are paid

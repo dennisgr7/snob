@@ -129,8 +129,8 @@ pub enum Target<'a> {
 }
 
 /// What snob tells Instagram of what was shown: **one report, the play start
-/// of a reel the desktop app's Reels viewer showed** (AGENTS.md, "Hard
-/// lines"). Built by `web::played` alone, from a reel a clips answer served,
+/// of a reel the desktop app's Reels viewer showed** (docs/instagram.md,
+/// "Hard lines"). Built by `web::played` alone, from a reel a clips answer served,
 /// and sent by `IgClient::report` alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Report {
@@ -408,7 +408,7 @@ mod tests {
 
     /// **Four variants carry the three writes, and there is no fifth.**
     ///
-    /// The rule this pins is the one in `AGENTS.md`, and it is pinned in two
+    /// The rule this pins is the one in `AGENTS.md` (rule 3), and it is pinned in two
     /// directions because there are two ways to break it. Adding a variant is
     /// already a compile error -- `path`, `friendly_name`, `seed_doc_id` and
     /// `route` have no wildcard arm between them. What this catches is the

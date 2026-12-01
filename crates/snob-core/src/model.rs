@@ -196,7 +196,7 @@ fn takes_a_presentation(c: char, keycap: bool) -> bool {
 /// The characters that show nothing but change how their neighbors read.
 ///
 /// `char::is_control` is `Cc` alone, so this is **the whole of `Cf`** (as
-/// AGENTS.md promises) and, with the standard variation selectors that
+/// docs/cli.md, "Output contract", promises) and, with the standard variation selectors that
 /// [`printable`] judges itself, **the whole of
 /// `Default_Ignorable_Code_Point`**: the bidirectional controls ("Trojan
 /// Source"), the zero-width characters, the tag block and the rest of plane

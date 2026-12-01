@@ -1558,7 +1558,7 @@ pub struct WalkArgs {
 
     /// Maximum age of a reusable snapshot whose counter has not moved (30m,
     /// 6h, 2d)
-    // `engine::DEFAULT_MAX_AGE`, which a test below holds this string to.
+    // `actions::lists::DEFAULT_MAX_AGE`, which a test below holds this string to.
     #[arg(long, value_name = "DURATION", default_value = "24h", value_parser = duration)]
     pub max_age: std::time::Duration,
 
@@ -2228,7 +2228,7 @@ fn download_selection(text: &str) -> Result<DownloadSelection, String> {
 /// What a media command does with its tray: download some of it, or take the
 /// terminal over and browse it.
 ///
-/// One definition, written for `stories` and for `highlights`, which AGENTS.md
+/// One definition, written for `stories` and for `highlights`, which docs/cli.md
 /// makes a command of its own with "a tray level and an items level" — so the
 /// second command takes this group instead of copying four flags and their
 /// conflicts.
@@ -3392,7 +3392,7 @@ mod tests {
     }
 
     /// The `highlights` positionals: an account, then a number naming one
-    /// entry of its tray -- AGENTS.md's "a tray level and an items level".
+    /// entry of its tray -- docs/cli.md's "a tray level and an items level".
     /// With the number, `-d`, `-o`, `-i` act on the items exactly as `stories`
     /// has them; without it `-d` takes whole entries.
     #[test]

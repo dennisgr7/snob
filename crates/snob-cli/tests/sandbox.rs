@@ -3537,8 +3537,9 @@ async fn the_whole_tool_end_to_end() {
     assert_eq!(names(&json(&out)), ["user0", "user1"]);
 
     // The crossings, served out of what was just stored. The arithmetic is
-    // the one AGENTS.md says a test asserts: unfollowers + friends is
-    // everyone you follow, fans + friends everyone who follows you.
+    // the one docs/instagram.md ("Identity is the pk") says a test asserts:
+    // unfollowers + friends is everyone you follow, fans + friends everyone
+    // who follows you.
     let out = run(&["unfollowers", "--cache"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(names(&json(&out)).is_empty(), "{}", stdout(&out));
