@@ -46,7 +46,7 @@ on Linux, as CI runs it (refused without them, saying what to install),
 and is refused on macOS, where nothing hides it.
 
 Times are wall-clock with the build warm, measured 2026-11-28 and 29 on
-the author's Windows 11 machine (16 threads); where two are given, the
+a 16-thread Windows 11 x86-64 machine; where two are given, the
 longer had other agents' builds and browsers running beside. A cold build
 adds about 5 minutes in the workspace and 6 for the app.
 

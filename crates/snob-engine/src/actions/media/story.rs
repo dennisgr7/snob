@@ -101,9 +101,9 @@ pub(crate) fn wider_tracks(manifest: Option<&str>, width: Option<u32>) -> Option
 
 /// The narrowest picture at least this wide is a thumbnail. The views draw
 /// it in real pixels where the terminal can (`ui::graphics`), and the panel
-/// beside a post's text reaches some 600 pixels wide, so a picture of 320
-/// was drawn blown up and looked pixelated (Dennis, 2026-11-13); 640 fills
-/// it and is still a fraction of the full picture's bytes.
+/// beside a post's text reaches some 600 pixels wide, where a picture of 320
+/// is drawn blown up and looks pixelated; 640 fills it and is still a
+/// fraction of the full picture's bytes.
 const THUMB_WIDTH: u32 = 640;
 
 /// The picture a view draws small, of the `candidates` Instagram offers for one
