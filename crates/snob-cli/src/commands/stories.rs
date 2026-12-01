@@ -1,13 +1,14 @@
 //! `snob stories`: what an account has up right now, and how to keep a copy.
 //!
-//! **The listing is the use case `api::media::Stories`**; a download and
-//! the view read through an account kept open for them
+//! **The listing is the use case `api::media::Stories`, and a download told
+//! as a document (`-d --json`) `api::media::DownloadStories`**; a person's
+//! `-d` and the view read through an account kept open for them
 //! (`snob_engine::actions::stories`), with the rules it keeps.
 //! **Downloading a story does not mark it as seen.**
 
 use std::path::Path;
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use comfy_table::Cell;
 use snob_core::model::printable;
 use snob_engine::actions::lists::target;
@@ -29,6 +30,26 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
     args.action.refuse_stdout_download_early()?;
     if args.tell.json {
         common::refuse_json_to_stdout(args.action.output.as_deref())?;
+    }
+    // `--json` requires `-d`. A program asked for a document, and `-d all`
+    // of an empty tray is an empty one.
+    if args.tell.json
+        && let Some(selection) = args.action.selection()
+    {
+        let request = api::media::download_stories::Request {
+            target: args.target.clone(),
+            items: crate::output::media::chosen(selection),
+            videos: crate::output::media::videos_asked(&args.video),
+            into: args
+                .action
+                .output
+                .as_deref()
+                .unwrap_or(Path::new("."))
+                .to_path_buf(),
+            bounds: args.tell.bounds(),
+        };
+        let saved = crate::case::run::<api::media::DownloadStories>(request, None).await?;
+        return crate::output::media::told(&saved);
     }
     let videos = crate::commands::posts::videos_of(&args.video, &args.action)?;
 
@@ -64,28 +85,6 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
         return Ok(ExitCode::Interrupted);
     }
 
-    // `--json` requires `-d`, so a selection is there. Before the empty tray's
-    // shortcut: a program asked for a document, and `-d all` of none is an
-    // empty one.
-    if args.tell.json
-        && let Some(selection) = args.action.selection()
-    {
-        let about =
-            serde_json::Map::from_iter([("username".to_string(), stories.username.clone().into())]);
-        return crate::output::media::Telling {
-            about,
-            username: &stories.username,
-            kind: "story",
-            items: &stories.items,
-            selection,
-            destination: args.action.output.as_deref(),
-            bounds: args.tell.bounds(),
-            videos: &videos,
-        }
-        .run(&app, |number| no_such_story(&stories, number))
-        .await;
-    }
-
     if stories.items.is_empty() {
         return none_up(&stories, &args);
     }
@@ -102,7 +101,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
             selection,
             args.action.output.as_deref(),
             &videos,
-            |number| no_such_story(&stories, number),
+            &stories.holder(),
         )
         .await;
     }
@@ -161,18 +160,6 @@ async fn browse(
         |_: &(Box<App>, Stories), _: bool| {},
     )
     .await
-}
-
-/// The sentence for a number the tray does not have.
-fn no_such_story(stories: &Stories, number: usize) -> anyhow::Error {
-    anyhow!(
-        "there is no story {number}: @{} has {}",
-        printable(&stories.username),
-        match stories.items.len() {
-            1 => "one".to_string(),
-            n => format!("{n} stories"),
-        }
-    )
 }
 
 /// Prints the listing. The numbers here are what `--download` takes.

@@ -1,5 +1,5 @@
-//! `snob_stories`, `snob_highlights`, `snob_pfp` and `snob_fetch` on their
-//! use cases.
+//! `snob_stories`, `snob_highlights`, `snob_pfp`, `snob_fetch` and the
+//! downloads on their use cases.
 
 use serde_json::{Value, json};
 
@@ -172,6 +172,164 @@ fn a_profile_picture_is_its_use_case_and_saved_only_where_the_server_was_told() 
                 Err(Unplannable::Invalid(_))
             ),
             "{wrong}"
+        );
+    }
+}
+
+/// The bound every download call is held to, as its request carries it.
+fn held_to() -> Value {
+    json!({"bytes": 1_073_741_824_u64, "within": {"secs": 120, "nanos": 0}})
+}
+
+/// A post's download is offered only by a server given a directory, goes
+/// into that directory and no other, is held to a gigabyte and two minutes,
+/// and takes nothing that could name a path, a file or a program.
+#[test]
+fn a_download_goes_where_the_server_was_told_and_nowhere_else() {
+    let names = |offer| specs(offer).iter().map(|s| s.name).collect::<Vec<_>>();
+    assert!(!names(READS).contains(&"snob_post_download"));
+    assert!(names(EVERYTHING).contains(&"snob_post_download"));
+    let args = json!({"link": "DTYHCKvDNxy"});
+    assert_eq!(
+        plan("snob_post_download", args.as_object().unwrap(), READS),
+        Err(Unplannable::NoSuchTool("snob_post_download".into()))
+    );
+
+    let (all, plan) = case("snob_post_download", args.clone(), EVERYTHING);
+    assert_eq!(all.spec().name, "download_post");
+    assert!(plan.ask.is_none() && plan.args.is_empty() && plan.page.is_none());
+    assert_eq!(plan.spends, Spends::Reads);
+    assert_eq!(plan.run, Run::Inline);
+    assert_eq!(
+        request("snob_post_download", args),
+        json!({
+            "link": "https://www.instagram.com/p/DTYHCKvDNxy/",
+            "items": "all",
+            "videos": {"quality": "compat", "ffmpeg": null},
+            "into": super::DOWNLOADS,
+            "bounds": held_to(),
+        })
+    );
+    let some = request(
+        "snob_post_download",
+        json!({"link": "DTYHCKvDNxy", "items": [3, 1, 3], "quality": "best"}),
+    );
+    assert_eq!(some["items"], json!({"these": [3, 1]}));
+    assert_eq!(some["videos"], json!({"quality": "best", "ffmpeg": null}));
+
+    // Nothing a call says is a path, a file name or a flag.
+    for wrong in [
+        json!({"link": "DTYHCKvDNxy", "output": "/etc"}),
+        json!({"link": "DTYHCKvDNxy", "directory": "/etc"}),
+        json!({"link": "DTYHCKvDNxy", "items": ["all"]}),
+        json!({"link": "DTYHCKvDNxy", "items": [0]}),
+        json!({"link": "DTYHCKvDNxy", "items": []}),
+        json!({"link": "DTYHCKvDNxy", "items": [21]}),
+        json!({"link": "DTYHCKvDNxy", "items": "1-3"}),
+        json!({"link": "DTYHCKvDNxy", "quality": "--ffmpeg=/tmp/x"}),
+        json!({"link": "DTYHCKvDNxy", "ffmpeg": "/tmp/x"}),
+        json!({"link": "../../etc/passwd"}),
+        json!({"link": 3}),
+        json!({}),
+    ] {
+        assert!(
+            matches!(
+                call("snob_post_download", wrong.clone()),
+                Err(Unplannable::Invalid(_))
+            ),
+            "{wrong}"
+        );
+    }
+}
+
+/// A tray's items are saved only by a server given a directory, into that
+/// directory and no other, by the numbers a listing gave, held to a
+/// gigabyte and two minutes; a story's video is the app's file unless best
+/// is asked, and a highlight takes no quality and needs its account.
+#[test]
+fn a_trays_items_are_saved_where_the_server_was_told_and_nowhere_else() {
+    let names = |offer| specs(offer).iter().map(|s| s.name).collect::<Vec<_>>();
+    for (tool, args) in [
+        ("snob_stories_download", json!({})),
+        (
+            "snob_highlights_download",
+            json!({"account": "me", "highlight": 1}),
+        ),
+    ] {
+        assert!(!names(READS).contains(&tool), "{tool}");
+        assert!(names(EVERYTHING).contains(&tool), "{tool}");
+        let (_, plan) = case(tool, args, EVERYTHING);
+        assert!(plan.ask.is_none() && plan.args.is_empty());
+        assert_eq!(plan.spends, Spends::Reads);
+        assert_eq!(plan.run, Run::Inline);
+    }
+    assert_eq!(
+        plan("snob_stories_download", &serde_json::Map::new(), READS),
+        Err(Unplannable::NoSuchTool("snob_stories_download".into()))
+    );
+
+    assert_eq!(
+        request("snob_stories_download", json!({"account": "@someone"})),
+        json!({
+            "target": "someone",
+            "items": "all",
+            "videos": {"quality": "compat", "ffmpeg": null},
+            "into": super::DOWNLOADS,
+            "bounds": held_to(),
+        })
+    );
+    let own = request(
+        "snob_stories_download",
+        json!({"items": [2, 1, 2], "quality": "best"}),
+    );
+    assert_eq!(own["target"], Value::Null);
+    assert_eq!(own["items"], json!({"these": [2, 1]}));
+    assert_eq!(own["videos"]["quality"], "best");
+    assert_eq!(
+        request(
+            "snob_highlights_download",
+            json!({"account": "me", "highlight": 3, "items": [1]})
+        ),
+        json!({
+            "target": "me",
+            "highlight": 3,
+            "items": {"these": [1]},
+            "into": super::DOWNLOADS,
+            "bounds": held_to(),
+        })
+    );
+
+    for (tool, wrong) in [
+        ("snob_stories_download", json!({"output": "/tmp"})),
+        ("snob_stories_download", json!({"highlight": 1})),
+        ("snob_stories_download", json!({"items": [0]})),
+        ("snob_stories_download", json!({"items": [101]})),
+        ("snob_stories_download", json!({"items": []})),
+        ("snob_stories_download", json!({"items": "all"})),
+        ("snob_stories_download", json!({"account": "--output=/tmp"})),
+        (
+            "snob_stories_download",
+            json!({"quality": "--ffmpeg=/tmp/x"}),
+        ),
+        ("snob_stories_download", json!({"quality": "high"})),
+        (
+            "snob_highlights_download",
+            json!({"account": "me", "highlight": 1, "quality": "best"}),
+        ),
+        ("snob_highlights_download", json!({"highlight": 1})),
+        ("snob_highlights_download", json!({"account": "me"})),
+        (
+            "snob_highlights_download",
+            json!({"account": "me", "highlight": 0}),
+        ),
+        (
+            "snob_highlights_download",
+            json!({"account": "me", "highlight": "2"}),
+        ),
+    ] {
+        assert!(
+            matches!(call(tool, wrong.clone()), Err(Unplannable::Invalid(_))),
+            "{tool} {wrong}"
         );
     }
 }

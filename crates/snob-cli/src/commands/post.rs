@@ -1,16 +1,15 @@
 //! `snob post LINK` (and `snob reel LINK`): one post or reel by its address,
 //! and how to keep a copy. **The printed post is the use case
-//! `api::content::Post`**; the view and a download read through an account
-//! kept open for them.
+//! `api::content::Post`, and a download told as a document (`-d --json`)
+//! `api::media::DownloadPost`**; the view and a person's `-d` read through an
+//! account kept open for them.
 
 use std::path::Path;
 
 use anyhow::Result;
-use snob_engine::actions::media;
-use snob_engine::actions::posts::{self, CommentLine, Comments, Page, Post, PostQuery, Thread};
+use snob_engine::actions::posts::{self, CommentLine, Comments, Page, PostQuery, Thread};
 use snob_engine::api::{self, Document as _};
 use snob_engine::platform::files;
-use snob_engine::runtime::app::App;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
 use snob_engine::runtime::paths::AccountPaths;
 use snob_engine::runtime::secrets::SecretStore;
@@ -49,12 +48,25 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
         replies_of: args.replies_of.clone(),
     }
     .checked()?;
+    let destination = args.action.output.as_deref();
+    if args.tell.json
+        && let Some(selection) = args.action.selection()
+    {
+        let request = api::media::download_post::Request {
+            link: format!("https://www.instagram.com{}", link.page()),
+            items: crate::output::media::chosen(selection),
+            videos: crate::output::media::videos_asked(&args.video),
+            into: destination.unwrap_or(Path::new(".")).to_path_buf(),
+            bounds: args.tell.bounds(),
+        };
+        let saved = crate::case::run::<api::media::DownloadPost>(request, None).await?;
+        return crate::output::media::told(&saved);
+    }
     let videos = videos_of(&args.video, &args.action)?;
     let browses = args.action.browses(
         args.list.format.is_some(),
         ui::a_human_would_watch_the_listing_scroll_by(),
     );
-    let destination = args.action.output.as_deref();
     if !browses && args.action.selection().is_none() {
         let request = api::content::post::Request::of(&link, query, false);
         let page = crate::case::run::<api::content::Post>(request, None).await?;
@@ -78,47 +90,7 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
     let Some(selection) = args.action.selection() else {
         return Ok(ExitCode::Ok);
     };
-    if args.tell.json {
-        return save_telling(
-            &app,
-            &post,
-            selection,
-            destination,
-            &videos,
-            args.tell.bounds(),
-        )
-        .await;
-    }
     download_items(&app, &post, selection, destination, &videos).await
-}
-
-/// `-d --json`: the items `selection` names saved into `destination`, a
-/// directory (the working one when none is given), and what became of each
-/// printed as one document.
-async fn save_telling(
-    app: &App,
-    post: &Post,
-    selection: crate::cli::DownloadSelection,
-    destination: Option<&Path>,
-    videos: &posts::Videos,
-    bounds: media::Bounds,
-) -> Result<ExitCode> {
-    let numbers = crate::output::media::numbers_of(selection, post.items.len(), |n| {
-        crate::commands::posts::no_such_item(post, n)
-    })?;
-    let files = videos.prepare(numbers.iter().map(|n| post.file(n - 1)).collect());
-    let total = files.len();
-    let dir = destination.unwrap_or(Path::new("."));
-    let (document, failed) = posts::save_telling(app, post, files, dir, bounds).await?;
-    ui::say!("{}", serde_json::to_string_pretty(&document)?);
-    if failed > 0 {
-        return Err(ExitError::new(
-            ExitCode::Error,
-            format!("{failed} of {total} files could not be downloaded"),
-        )
-        .into());
-    }
-    Ok(ExitCode::Ok)
 }
 
 /// Prints the post, its items numbered, its comments, and the threads of

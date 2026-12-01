@@ -85,7 +85,9 @@ a list and of a scan), `lists::Scan`, `lists::StoredScan`, `history::Snapshots`,
 `history::Changes`, `history::Scans`, `content::Profile`, `content::Posts` (a grid's
 or a tab's listing), `content::Post` (a post printed with its comments),
 `content::Likers`, `media::Stories`, `media::Highlights` (the tray, or what one
-highlight holds), `media::Pfp`, `media::Fetch`, `writes::Follow` (follow and
+highlight holds), `media::Pfp`, `media::Fetch`, `media::{DownloadPost,
+DownloadStories, DownloadHighlights}` (a download told as a document, `-d --json`
+and an agent's, kept whatever became of the files), `writes::Follow` (follow and
 unfollow), `writes::Like` (like and unlike), `writes::Card` (the card a yes is
 asked with),
 `automations::{AutomationsList, AutomationStart}`,
@@ -95,8 +97,10 @@ is added to the older path.**
 
 Left to move, in the order they depend on each other:
 
-1. The downloads (a post's files, the stories', a highlight's), a post looked into
-   from a grid, and the page of a profile as the app reads it.
+1. A person's own `-d` (files named by the listing's numbers, `-o FILE`, `-o -`,
+   whole highlights through `actions::highlights::save_highlights`, which keeps
+   the pace between them and stops at the first refusal), a post looked into from
+   a grid, and the page of a profile as the app reads it.
 2. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the
    engine's insides no longer public.
 

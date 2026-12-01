@@ -173,9 +173,9 @@ start`, and `snob_automation_run` starts `snob watch once --automation`.
 | `snob_pfp` | `pfp --json --embed`, and saved into `--downloads-dir` with `save` | no | always (`save` with `--downloads-dir`) |
 | `snob_snapshots`, `snob_changes` | stored captures; nothing sent | no | always |
 | `snob_scans` | `scans --format json`: each stored scan, own account first, its counts with own writes standing and what moved since the scan before, paged as the captures are; nothing sent | no | always |
-| `snob_post_download` | `post --download` into `--downloads-dir` | no (the client's prompt) | with `--downloads-dir` |
+| `snob_post_download` | `post --download --json` into `--downloads-dir` (`api::media::DownloadPost`) | no (the client's prompt) | with `--downloads-dir` |
 | `snob_fetch` | `fetch <url> --into=<downloads dir> --json`: one file from the CDN, never over one there | no | with `--downloads-dir` |
-| `snob_stories_download`, `snob_highlights_download` | `stories -d`, `highlights <n> -d`, with `--json`, into `--downloads-dir`; a story's videos with `quality` (`compat` unless asked) | no | with `--downloads-dir` |
+| `snob_stories_download`, `snob_highlights_download` | `stories -d`, `highlights <n> -d`, with `--json`, into `--downloads-dir` (`api::media::{DownloadStories, DownloadHighlights}`); a story's videos with `quality` (`compat` unless asked) | no | with `--downloads-dir` |
 | `snob_follow`, `snob_unfollow` | `follow`, `unfollow` | yes | with `--allow-writes` |
 | `snob_like`, `snob_unlike` | `like`, `unlike` of a reel named by its link or code (`reel`), inline; a post refused, its link before anything is read | yes | with `--allow-writes` |
 | `snob_logout` | `logout --only=<name>` | yes, naming the account | always |
@@ -319,19 +319,24 @@ runs nothing, takes no permit and is not counted.
   `MAX_SMALL_PICTURE` is a `missing` entry), saved into
   `--downloads-dir` as `<user>-<digest>` (`actions::media::short_digest`) only with
   `save`, so a changed picture is a new file and the same one is not written
-  again. **No path on this computer reaches an agent either**: a saved picture and a
-  fetched file are told by their name (`saved.file`, `file`), never by where they are
-  (`api::media::Pfp` by `Cx::by`, `Fetched::AGENT_DROPS`).
+  again. **No path on this computer reaches an agent either**: a saved picture, a
+  fetched file and a download's files are told by their name (`saved.file`, `file`),
+  never by where they are (`api::media::Pfp` by `Cx::by`, `Fetched::AGENT_DROPS`,
+  `Saved::AGENT_DROPS`), and a download's failure names no path (`api::media`'s
+  `told_to`).
 - **Files only into the directory the person named** (`--downloads-dir`, which
   must exist), under the names every download gets, and **none written over**
   (`actions::media::save_named`). A push-back ends the run (`actions::media::ends_the_run`).
   **Stories and highlights are saved by their ids**: `stories -d --json` and
-  `highlights <n> -d --json` (`output::media::Telling`,
-  `actions::media::save_telling`) name a file `<user>-story-<pk>` or
+  `highlights <n> -d --json` (`api::media::{DownloadStories, DownloadHighlights}`,
+  `actions::media::save_told`) name a file `<user>-story-<pk>` or
   `<user>-highlight-<pk>` (`actions::media::stable_stem`), never by a tray position,
   which moves as stories come and go and would make a name another story's. The
   command line's own `-d` keeps `<user>-<number>`. A highlight is one number a
-  call: a whole tray is not a document of items.
+  call: a whole tray is not a document of items. **A download call is no job**: it
+  is bounded (no file starts past 2 min or 1 GiB, a file started is finished) and
+  asked again for what it `left`, which nothing fetches twice, so it never needs to
+  outlive the session, and a job, one an account, would hold a scan back.
 - A post is told apart by `pk` and `code`; `until` stops a grid at the first
   page holding a post the reader has (`actions::posts::reached`, never a pinned one).
   Comments, replies and changes come back bounded, with what was left out

@@ -1,9 +1,9 @@
 //! Stories, a tray, its items, a picture, the downloads and `fetch`, against their tools.
 //!
-//! Each case runs the command with the arguments its tool's plan names for
-//! it (`tools::content`'s `Plan::args`) and compares the two documents. A
-//! download runs both fronts into one directory, emptied between them, so
-//! `directory` and `already` are the same on both.
+//! Each case runs the command with the arguments its tool asks its use case
+//! with and compares the two documents. A download runs both fronts into one
+//! directory, emptied between them, so `already` is the same on both; an
+//! agent is never told the `directory`.
 
 use std::path::Path;
 
@@ -30,6 +30,10 @@ pub const DIFFERS: &[Row] = &[
     },
 ];
 
+/// What a download's document leaves out for an agent (`Saved::AGENT_DROPS`):
+/// it is told the files' names and never where they are on this computer.
+const AGENT_DROPS: &[&str] = &["directory"];
+
 /// Where they differ and should not, until the package that fixes it.
 pub const KNOWN_DIVERGENCE: &[Row] = &[];
 
@@ -38,8 +42,7 @@ pub const PICTURE: &[u8] = b"\xff\xd8\xff\xe0 a picture";
 pub const CLIP: &[u8] = b"\x00\x00\x00\x18ftypisom a clip";
 
 /// The bound and the time an agent's download is held to
-/// (`tools::content::SAVE_AT_MOST`, `SAVE_WITHIN`), as its plan hands them to
-/// the command.
+/// (`tools::content::SAVE_AT_MOST`, `SAVE_WITHIN`), as the command takes them.
 const SAVE_AT_MOST: &str = "--save-at-most=1073741824";
 const SAVE_WITHIN: &str = "--save-within=120s";
 
@@ -482,9 +485,10 @@ async fn a_posts_download_is_one_document_on_both_fronts() {
         "snob_post_download",
         &off_the_site_nulled(&cli),
         exit,
-        &[],
+        AGENT_DROPS,
         &agent,
     );
+    assert!(agent.get("directory").is_none(), "{agent}");
     assert_eq!(files_in(&into).len(), 2);
 }
 
@@ -525,10 +529,76 @@ async fn a_stories_download_is_one_document_on_both_fronts() {
             "snob_stories_download",
             &off_the_site_nulled(&cli),
             exit,
-            &[],
+            AGENT_DROPS,
             &agent,
         );
     }
+}
+
+/// A download with one file the CDN refuses keeps its document on both
+/// fronts: the command prints it and exits 1, an agent is handed it as its
+/// error's `partial` with the reason `not_all_saved`, and both say which
+/// file was saved, which failed and why, in words that name no path.
+#[tokio::test]
+async fn one_failed_file_keeps_the_document_on_both_fronts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_stories(&instagram).await;
+    Mock::given(method("GET"))
+        .and(url_path("/clip.mp4"))
+        .respond_with(ResponseTemplate::new(404))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    log_in(tmp.path(), &instagram);
+    let into = tmp.path().join("kept");
+    std::fs::create_dir(&into).unwrap();
+    let dir = into.to_str().unwrap();
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &[
+            "stories",
+            "--download=all",
+            &format!("--output={dir}"),
+            "--json",
+            SAVE_AT_MOST,
+            SAVE_WITHIN,
+            "--quality=compat",
+        ],
+    );
+    assert_eq!(exit_token(&out), "error", "{}", stderr(&out));
+    let cli = json(&out);
+    assert_eq!(cli["saved"][0]["item"], 1, "{cli}");
+    assert_eq!(cli["failed"][0]["item"], 2, "{cli}");
+    assert!(
+        stderr(&out).contains("1 of 2 files could not be downloaded"),
+        "{}",
+        stderr(&out)
+    );
+
+    emptied(&into);
+    let mut client = McpClient::start(tmp.path(), &instagram, &["--downloads-dir", dir]).await;
+    let answer = client
+        .call("snob_stories_download", serde_json::json!({}))
+        .await;
+    assert_eq!(answer["isError"], true, "{answer}");
+    let told = &answer["structuredContent"];
+    assert_eq!(told["exit"], "error", "{told}");
+    assert_eq!(told["error"]["code"], "not_all_saved", "{told}");
+    assert_eq!(
+        told["error"]["message"], "1 of 2 files could not be downloaded",
+        "{told}"
+    );
+    let partial = &told["error"]["partial"];
+    assert!(partial.get("directory").is_none(), "{partial}");
+    assert!(!told.to_string().contains(dir), "{told}");
+
+    let mut expected = off_the_site_nulled(&cli);
+    expected.as_object_mut().unwrap().remove("directory");
+    assert_eq!(partial, &expected);
+    assert_eq!(files_in(&into).len(), 1);
 }
 
 /// What a highlight holds, saved, is one document on both fronts, and so is
@@ -572,7 +642,7 @@ async fn a_highlights_download_is_one_document_on_both_fronts() {
         "snob_highlights_download",
         &off_the_site_nulled(&cli),
         exit,
-        &[],
+        AGENT_DROPS,
         &agent,
     );
 
@@ -597,7 +667,7 @@ async fn a_highlights_download_is_one_document_on_both_fronts() {
         serde_json::json!({ "account": "stranger", "highlight": 1 }),
     )
     .await;
-    agree("snob_highlights_download", &cli, exit, &[], &agent);
+    agree("snob_highlights_download", &cli, exit, AGENT_DROPS, &agent);
 }
 
 /// One file fetched from the CDN is one document on both fronts.

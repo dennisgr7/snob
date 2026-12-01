@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::store::config::VideoQuality;
 use anyhow::{Context, Result, anyhow};
+use serde::Serialize;
 use snob_core::doc::media::SavedPicture;
 use snob_core::doc::saved::{self, FailedFile, LeftFile, Past, Report, SavedFile};
 use snob_core::model::printable;
@@ -127,7 +128,7 @@ pub fn story_files(
 }
 
 /// Stories or a highlight's items `numbers` of `items` as files a download
-/// told as a document saves ([`save_telling`]), each under its
+/// told as a document saves ([`save_told`]), each under its
 /// [`stable_stem`] with `kind` (`story` or `highlight`) the word in it, made
 /// ready as `videos` says. A number that is none of them is left out.
 pub fn told_files(
@@ -297,6 +298,23 @@ pub enum Videos {
     Compat { say_how: bool },
     /// The best tracks, joined by this ffmpeg.
     Best(std::sync::Arc<Ffmpeg>),
+}
+
+/// What a download was asked to save a video as, before ffmpeg is looked
+/// for: `--quality` and `--ffmpeg`, or an agent's `quality`, as a request
+/// carries them ([`Videos::resolve`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct VideosAsked {
+    pub quality: Option<VideoQuality>,
+    pub ffmpeg: Option<PathBuf>,
+}
+
+impl VideosAsked {
+    /// [`Videos::resolve`] of what was asked: refused, sending nothing,
+    /// when best was asked and no ffmpeg is found.
+    pub fn resolve(&self) -> Result<Videos> {
+        Videos::resolve(self.quality, self.ffmpeg.as_deref())
+    }
 }
 
 impl Videos {
@@ -784,7 +802,7 @@ pub fn default_name(dir: &Path, username: &str, number: usize, extension: &str) 
 }
 
 /// The stem a story or a highlight's item is saved under when what became of
-/// the download is told as a document ([`save_telling`]):
+/// the download is told as a document ([`save_told`]):
 /// `<username>-<kind>-<pk>`.
 ///
 /// **Named by what the item is, not by where it stands**: a tray's numbers
@@ -796,10 +814,10 @@ pub fn stable_stem(username: &str, kind: &str, pk: &str) -> String {
     format!("{}-{kind}-{pk}", printable(username))
 }
 
-/// What a download told as a document stops at ([`save_telling`],
-/// `posts::save_telling`): the bytes it may fetch and the time it may take
+/// What a download told as a document stops at ([`save_told`],
+/// `posts::save_told`): the bytes it may fetch and the time it may take
 /// before it starts no further file.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Bounds {
     pub bytes: Option<u64>,
     pub within: Option<std::time::Duration>,
@@ -819,7 +837,7 @@ impl Bounds {
     }
 }
 
-/// One file of a download told as a document ([`save_telling`]), with what
+/// One file of a download told as a document ([`save_told`]), with what
 /// its listing says of it.
 #[derive(Debug, Clone)]
 pub struct Told {
@@ -841,7 +859,7 @@ pub(crate) struct Listed {
     pub(crate) noted: bool,
 }
 
-/// The loop [`save_telling`] and a post's own telling share: each
+/// The loop [`save_told`] and a post's own telling share: each
 /// file in order, a rest of `bounds` stopping the ones after it, a push-back
 /// ending the run. A row carries `note` when [`Listed::noted`].
 pub(crate) async fn keep_listed(
@@ -932,43 +950,13 @@ pub(crate) async fn keep_listed(
     })
 }
 
-/// Saves `files` into the directory `dir`, one after another, and answers with
-/// what became of each, as the keys of a document the caller completes with
-/// what it is about, and with how many failed:
-///
-/// - `directory`: where the files are, absolute;
-/// - `saved`: each file there, by its number in the listing: its `file` name,
-///   its `bytes`, its `kind` and its `pk`, `already` when an earlier run had
-///   saved it and nothing was fetched, and for a video tried at its best a
-///   `note`, null when it was saved so and the sentence when it was saved as
-///   the app's smaller file;
-/// - `failed`: the items that could not be fetched, each with `why`;
-/// - `left`: the items not started because a bound of `bounds` was reached,
-///   each with `why` (`bytes` or `time`): asking again saves them, since those
-///   already there are not fetched twice;
-/// - `bytes`: what this run fetched.
-///
-/// For a caller that reads the answer rather than a directory (`stories -d
-/// --json`, which `snob mcp` runs for an agent); `posts::save_telling` is the
-/// same for a post's items.
-pub async fn save_telling(
-    app: &App,
-    files: Vec<Told>,
-    dir: &Path,
-    bounds: Bounds,
-) -> Result<(serde_json::Map<String, serde_json::Value>, usize)> {
-    let report = told_report(app, files, dir, bounds).await?;
-    let failures = report.failed.len();
-    let document = match snob_core::doc::json(&report) {
-        serde_json::Value::Object(document) => document,
-        _ => serde_json::Map::new(),
-    };
-    Ok((document, failures))
-}
-
-/// [`save_telling`] as the document it completes: what the download is of
-/// (`about`, an account's stories or one highlight's items), then what became
-/// of each file. **Kept whatever became of them**: a file that failed makes
+/// Saves `files` into the directory `dir`, made when it is not there, one
+/// after another, and answers with the document of what the download is of
+/// (`about`, an account's stories or one highlight's items) and what became
+/// of each file: its name, its size, whether an earlier run had saved it, and
+/// for a video tried at its best a `note`; what failed and why; what a bound
+/// of `bounds` left for a next call. `posts::save_told` is the same for a
+/// post's items. **Kept whatever became of them**: a file that failed makes
 /// it an error that carries the document ([`saved::Saved::not_all_saved`]).
 pub async fn save_told(
     app: &App,

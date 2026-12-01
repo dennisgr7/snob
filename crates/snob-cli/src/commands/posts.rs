@@ -229,8 +229,7 @@ pub(crate) async fn download_items(
     destination: Option<&Path>,
     videos: &Videos,
 ) -> Result<ExitCode> {
-    let numbers =
-        crate::output::media::numbers_of(selection, post.items.len(), |n| no_such_item(post, n))?;
+    let numbers = crate::output::media::chosen(selection).numbers(&post.holder())?;
     let files = videos.prepare(numbers.iter().map(|n| post.file(n - 1)).collect());
     crate::output::posts::download(app, files, destination).await
 }
@@ -267,18 +266,6 @@ fn no_such_post(grid: &Grid, number: usize) -> anyhow::Error {
         match read {
             1 => "one".to_string(),
             n => format!("{n} posts"),
-        }
-    )
-}
-
-/// The sentence for an item number a post does not hold.
-pub(crate) fn no_such_item(post: &Post, asked: usize) -> anyhow::Error {
-    anyhow!(
-        "there is no item {asked}: the post {} holds {}",
-        post.code,
-        match post.items.len() {
-            1 => "one".to_string(),
-            n => format!("{n} items"),
         }
     )
 }

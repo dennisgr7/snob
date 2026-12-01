@@ -5,11 +5,14 @@
 //! **The document is kept whatever became of the files**: one that failed
 //! makes the outcome an error (`not_all_saved`), and the document still says
 //! what was saved, what failed and why, and what was left for a next run.
+//! **Where the files are is told to a person alone**: an agent is told their
+//! names (`AGENT_DROPS`).
 
 use serde::Serialize;
 
 use super::error::Reason;
-use super::media::HighlightRef;
+use super::media::{HighlightRef, Tray};
+use super::schema::{Described, array, boolean, integer, nullable, object, object_with, string};
 use super::{Carry, Document, json};
 use crate::watch::RunOutcome;
 
@@ -53,6 +56,7 @@ pub struct PostRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Report {
     /// Where the files are, absolute.
+    // contract: absent for an agent, which is told no path on this computer.
     pub directory: String,
     pub saved: Vec<SavedFile>,
     pub failed: Vec<FailedFile>,
@@ -121,6 +125,7 @@ impl Saved {
 
 impl Document for Saved {
     const NAME: &'static str = "saved";
+    const AGENT_DROPS: &'static [&'static str] = &["directory"];
     const CARRY: Carry = Carry::Partial;
     fn outcome(&self) -> RunOutcome {
         if self.report.failed.is_empty() {
@@ -132,8 +137,160 @@ impl Document for Saved {
     fn reason(&self) -> Option<Reason> {
         (!self.report.failed.is_empty()).then_some(Reason::NotAllSaved)
     }
+    fn said(&self) -> Option<String> {
+        self.not_all_saved()
+    }
     fn to_json(&self) -> serde_json::Value {
         json(self)
+    }
+}
+
+/// One highlight's items saved, or, for an account that keeps its tray from
+/// the viewer, the tray's own answer (`{username, highlights: null}`): the
+/// document of `snob highlights <name> <number> -d --json` and
+/// `snob_highlights_download`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum SavedHighlight {
+    Saved(Saved),
+    NotShown(Tray),
+}
+
+impl Document for SavedHighlight {
+    const NAME: &'static str = "saved_highlight";
+    const AGENT_DROPS: &'static [&'static str] = Saved::AGENT_DROPS;
+    const CARRY: Carry = Carry::Partial;
+    fn outcome(&self) -> RunOutcome {
+        match self {
+            Self::Saved(saved) => saved.outcome(),
+            Self::NotShown(_) => RunOutcome::Ok,
+        }
+    }
+    fn reason(&self) -> Option<Reason> {
+        match self {
+            Self::Saved(saved) => saved.reason(),
+            Self::NotShown(_) => None,
+        }
+    }
+    fn said(&self) -> Option<String> {
+        match self {
+            Self::Saved(saved) => saved.said(),
+            Self::NotShown(_) => None,
+        }
+    }
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+impl Described for Saved {
+    fn schema() -> serde_json::Value {
+        // Every field named: one added does not compile until it is
+        // declared below.
+        let _: fn(&Saved) = |Saved {
+                                 about: _,
+                                 report: _,
+                             }| {};
+        let _: fn(&Report) = |Report {
+                                  directory: _,
+                                  saved: _,
+                                  failed: _,
+                                  left: _,
+                                  bytes: _,
+                              }| {};
+        let _: fn(&SavedFile) = |SavedFile {
+                                     item: _,
+                                     pk: _,
+                                     kind: _,
+                                     file: _,
+                                     bytes: _,
+                                     already: _,
+                                     note: _,
+                                 }| {};
+        let _: fn(&PostRef) = |PostRef {
+                                   pk: _,
+                                   code: _,
+                                   url: _,
+                                   owner: _,
+                                   kind: _,
+                                   taken_at: _,
+                               }| {};
+        let _: fn(&About) = |about| match about {
+            About::Post { post: _ } => {}
+            About::Stories { username: _ } => {}
+            About::Highlight {
+                username: _,
+                highlight: _,
+            } => {}
+        };
+        // What it is of is one of a post, an account's stories or a
+        // highlight's items: their keys are written by one alone.
+        object_with(
+            &[
+                ("directory", string()),
+                (
+                    "saved",
+                    array(object_with(
+                        &[
+                            ("item", integer()),
+                            ("pk", nullable(string())),
+                            ("kind", nullable(string())),
+                            ("file", nullable(string())),
+                            ("bytes", integer()),
+                            ("already", boolean()),
+                        ],
+                        &[("note", nullable(string()))],
+                    )),
+                ),
+                (
+                    "failed",
+                    array(object(&[("item", integer()), ("why", string())])),
+                ),
+                (
+                    "left",
+                    array(object(&[
+                        ("item", integer()),
+                        ("why", super::schema::tokens(&[Past::Bytes, Past::Time])),
+                    ])),
+                ),
+                ("bytes", integer()),
+            ],
+            &[
+                (
+                    "post",
+                    object(&[
+                        ("pk", string()),
+                        ("code", string()),
+                        ("url", string()),
+                        ("owner", string()),
+                        ("kind", string()),
+                        ("taken_at", integer()),
+                    ]),
+                ),
+                ("username", string()),
+                (
+                    "highlight",
+                    object(&[("number", integer()), ("id", string()), ("title", string())]),
+                ),
+            ],
+        )
+    }
+}
+
+impl Described for SavedHighlight {
+    fn schema() -> serde_json::Value {
+        let _: fn(&SavedHighlight) = |told| match told {
+            SavedHighlight::Saved(_) | SavedHighlight::NotShown(_) => {}
+        };
+        serde_json::json!({
+            "anyOf": [
+                Saved::schema(),
+                object(&[
+                    ("username", string()),
+                    ("highlights", serde_json::json!({ "type": "null" })),
+                ]),
+            ]
+        })
     }
 }
 
@@ -239,12 +396,26 @@ pub fn highlight() -> Saved {
     }
 }
 
+/// A highlight's download of an account that keeps its tray from the
+/// viewer: the tray's own answer.
+#[cfg(any(test, feature = "samples"))]
+pub fn highlight_not_shown() -> SavedHighlight {
+    SavedHighlight::NotShown(Tray {
+        username: "someone".into(),
+        highlights: None,
+    })
+}
+
 #[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
         (Saved::NAME, json(&stories())),
         ("saved_post", json(&post())),
         ("saved_highlight", json(&highlight())),
+        (
+            "saved_highlight_not_shown",
+            json::<SavedHighlight>(&highlight_not_shown()),
+        ),
     ]
 }
 
@@ -274,6 +445,45 @@ mod tests {
             "saved_highlight",
             serde_json::to_string_pretty(&highlight().to_json()).unwrap()
         );
+    }
+
+    #[test]
+    fn a_highlight_not_shown_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            "saved_highlight_not_shown",
+            serde_json::to_string_pretty(&highlight_not_shown().to_json()).unwrap()
+        );
+    }
+
+    /// Each schema takes every sample of its document, and what an agent is
+    /// handed of one: no directory.
+    #[test]
+    fn each_schema_takes_its_samples() {
+        use super::super::schema::accepts;
+        for (name, sample) in samples() {
+            assert_eq!(
+                accepts(&SavedHighlight::schema(), &sample),
+                Ok(()),
+                "{name}"
+            );
+            if name != "saved_highlight_not_shown" {
+                assert_eq!(accepts(&Saved::schema(), &sample), Ok(()), "{name}");
+            }
+        }
+        assert_eq!(<Saved as Document>::AGENT_DROPS, ["directory"]);
+        assert!(accepts(&Saved::schema(), &highlight_not_shown().to_json()).is_err());
+        let told = SavedHighlight::Saved(highlight());
+        assert_eq!(told.to_json(), highlight().to_json());
+        assert_eq!(told.outcome(), RunOutcome::Ok);
+        assert_eq!(
+            SavedHighlight::Saved(stories()).reason(),
+            Some(Reason::NotAllSaved)
+        );
+        assert_eq!(
+            SavedHighlight::Saved(stories()).said(),
+            stories().not_all_saved()
+        );
+        assert_eq!(highlight_not_shown().said(), None);
     }
 
     /// A file that failed makes the download an error the document is kept

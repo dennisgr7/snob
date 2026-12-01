@@ -25,15 +25,11 @@ pub mod writes;
 #[cfg(test)]
 mod tests;
 
-use std::time::Duration;
-
 use anyhow::Result;
 use serde_json::{Map, Value, json};
 
-use crate::answer::Answer;
 use crate::args::ConfirmedVia;
 use crate::exit::ExitCode;
-use crate::front::{McpFront, ServerEnv};
 
 pub use content::{
     MOST_GRID_PAGES, MOST_ITEMS, MOST_TRAY_ITEMS, MOST_UNTIL, SAVE_AT_MOST, SAVE_WITHIN,
@@ -378,7 +374,6 @@ impl From<String> for Unplannable {
 #[derive(Debug, Clone)]
 pub enum ToolAction {
     Jobs(jobs::JobCall),
-    Content(content::ContentCall),
     /// A tool that runs as a use case, on the server's one path for them
     /// (`lib.rs`, `Server::call_case`).
     Case(Box<dyn case::Case>),
@@ -513,31 +508,7 @@ fn parse_action(
     if let Some((call, plan)) = jobs::parse(name, args, offer)? {
         return Ok((ToolAction::Jobs(call), plan));
     }
-    if let Some((call, plan)) = content::parse(name, args, offer)? {
-        return Ok((ToolAction::Content(call), plan));
-    }
     Err(Unplannable::NoSuchTool(name.to_string()))
-}
-
-/// Executes an inline [`ToolAction`] directly against `snob-engine`.
-pub async fn execute_inline(
-    action: ToolAction,
-    env: &ServerEnv,
-    acting_account: Option<&str>,
-    front: &McpFront,
-    max_wait: Duration,
-) -> Result<Answer> {
-    match action {
-        ToolAction::Jobs(jobs::JobCall::Show { .. } | jobs::JobCall::Cancel { .. }) => Err(
-            anyhow::anyhow!("job show and cancel are handled directly by the server"),
-        ),
-        ToolAction::Content(call) => {
-            content::execute(call, env, front.clone(), acting_account, max_wait).await
-        }
-        ToolAction::Case(_) => Err(anyhow::anyhow!(
-            "a use case runs on the server's own path for them"
-        )),
-    }
 }
 
 pub(crate) fn confirmation() -> Value {

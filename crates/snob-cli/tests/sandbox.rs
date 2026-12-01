@@ -7652,11 +7652,9 @@ async fn an_agent_saves_a_posts_files_where_the_server_was_told() {
     let told = &done["structuredContent"];
     assert_eq!(told["post"]["code"], POST_CODE, "{done}");
     assert_eq!(told["post"]["pk"], POST_PK, "{done}");
-    assert_eq!(
-        told["directory"],
-        std::path::absolute(&into).unwrap().to_str().unwrap(),
-        "{done}"
-    );
+    // The files by their names, never where they are on this computer.
+    assert!(told.get("directory").is_none(), "{done}");
+    assert!(!done.to_string().contains(into.to_str().unwrap()), "{done}");
     let names: Vec<&str> = told["saved"]
         .as_array()
         .unwrap()
@@ -7870,11 +7868,12 @@ async fn an_agents_save_with_a_file_that_failed_keeps_its_document() {
         let told = client.call(tool, arguments).await;
         assert_eq!(told["isError"], true, "{tool}: {told}");
         let error = &told["structuredContent"]["error"];
-        assert_eq!(error["code"], "error", "{tool}: {told}");
+        assert_eq!(error["code"], "not_all_saved", "{tool}: {told}");
         assert_eq!(
             error["message"], "1 of 2 files could not be downloaded",
             "{tool}: {told}"
         );
+        assert_eq!(told["structuredContent"]["exit"], "error", "{tool}: {told}");
         let partial = &error["partial"];
         assert_eq!(
             partial["saved"].as_array().map(Vec::len),

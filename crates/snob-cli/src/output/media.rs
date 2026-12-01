@@ -1,18 +1,21 @@
-//! How a listing of stories, highlights or posts is written, and the
-//! downloads it names by number.
+//! How a listing of stories, highlights or posts is written, the downloads
+//! a person names by number, and a download told as a document (`-d
+//! --json`, the use cases `api::media::Download*`).
 
 use std::path::Path;
 
 use anyhow::Result;
 use comfy_table::{ContentArrangement, Table, presets};
+use snob_core::doc::saved::Saved as Told;
 use snob_engine::actions::media::{
-    self, Saved, Story, Videos, bytes_of, download_many, save_story, save_story_to,
+    Holder, Saved, Selection, Story, Videos, VideosAsked, bytes_of, download_many, save_story,
+    save_story_to,
 };
 use snob_engine::platform::files;
 use snob_engine::runtime::app::App;
 use snob_engine::runtime::exit::{ExitCode, ExitError};
 
-use crate::cli::{DownloadSelection, Format};
+use crate::cli::{DownloadSelection, Format, VideoArgs};
 use crate::output::{self, Presentation, Rendered};
 use crate::ui;
 
@@ -100,6 +103,35 @@ pub(crate) fn numbers_of(
     }
 }
 
+/// The engine's [`Selection`] of what `-d` named.
+pub(crate) fn chosen(selection: DownloadSelection) -> Selection {
+    match selection {
+        DownloadSelection::All => Selection::All,
+        DownloadSelection::These(numbers) => Selection::These(numbers),
+    }
+}
+
+/// What `--quality` and `--ffmpeg` ask a video to be saved as, for a use
+/// case to resolve.
+pub(crate) fn videos_asked(video: &VideoArgs) -> VideosAsked {
+    VideosAsked {
+        quality: video.quality.map(Into::into),
+        ffmpeg: video.ffmpeg.clone(),
+    }
+}
+
+/// `-d --json`: what became of each file printed as one document, and the
+/// run failed when any file did, the document kept either way.
+pub(crate) fn told(saved: &Told) -> Result<ExitCode> {
+    crate::case::print_json(saved)?;
+    match saved.not_all_saved() {
+        Some(why) => Err(ExitError::new(ExitCode::Error, why)
+            .with_reason("not_all_saved")
+            .into()),
+        None => Ok(ExitCode::Ok),
+    }
+}
+
 /// Downloads items of one listing by the numbers it printed, each video as
 /// `videos` says.
 pub(crate) async fn download_selected(
@@ -109,9 +141,9 @@ pub(crate) async fn download_selected(
     selection: DownloadSelection,
     destination: Option<&Path>,
     videos: &Videos,
-    no_such: impl Fn(usize) -> anyhow::Error,
+    holder: &Holder<'_>,
 ) -> Result<ExitCode> {
-    let numbers = numbers_of(selection, items.len(), &no_such)?;
+    let numbers = chosen(selection).numbers(holder)?;
     let to_stdout = destination.is_some_and(files::is_stdout);
     if to_stdout {
         files::one_file_to_stdout(numbers.len())?;
@@ -123,7 +155,7 @@ pub(crate) async fn download_selected(
     let story = number
         .checked_sub(1)
         .and_then(|i| items.get(i))
-        .ok_or_else(|| no_such(number))?;
+        .ok_or_else(|| holder.no_such(number))?;
     match destination {
         // `-o -`: the file itself, and nothing said about where it went.
         Some(_) if to_stdout => {
@@ -150,52 +182,4 @@ pub(crate) async fn download_selected(
         },
     }
     Ok(ExitCode::Ok)
-}
-
-/// `-d --json`: the items `selection` names saved into `destination`, a
-/// directory (the working one when none is given), each under a name made of
-/// what it is ([`snob_engine::actions::media::stable_stem`], so it keeps it when the
-/// tray changes), and what became of each printed as one document: `about`
-/// first, then what [`snob_engine::actions::media::save_telling`] says.
-pub(crate) struct Telling<'a> {
-    pub about: serde_json::Map<String, serde_json::Value>,
-    pub username: &'a str,
-    /// `story` or `highlight`: the word in each file's name.
-    pub kind: &'a str,
-    pub items: &'a [Story],
-    pub selection: DownloadSelection,
-    pub destination: Option<&'a Path>,
-    pub bounds: media::Bounds,
-    /// What a video is saved as: a highlight's always the app's file.
-    pub videos: &'a Videos,
-}
-
-impl Telling<'_> {
-    pub(crate) async fn run(
-        self,
-        app: &App,
-        no_such: impl Fn(usize) -> anyhow::Error,
-    ) -> Result<ExitCode> {
-        use media::{save_telling, told_files};
-
-        let numbers = numbers_of(self.selection, self.items.len(), no_such)?;
-        let files = told_files(self.username, self.kind, self.items, &numbers, self.videos);
-        let total = files.len();
-        let dir = self.destination.unwrap_or(Path::new("."));
-        let (told, failed) = save_telling(app, files, dir, self.bounds).await?;
-        let mut document = self.about;
-        document.extend(told);
-        ui::say!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::Value::Object(document))?
-        );
-        if failed > 0 {
-            return Err(ExitError::new(
-                ExitCode::Error,
-                format!("{failed} of {total} files could not be downloaded"),
-            )
-            .into());
-        }
-        Ok(ExitCode::Ok)
-    }
 }

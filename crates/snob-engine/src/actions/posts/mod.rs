@@ -57,6 +57,7 @@ pub use grid::{
 pub use likers::{LIKERS_AT_MOST, likers, refuse_short_day};
 pub use save::{
     Kept, KeptPost, Opened, Videos, fetched_item, files_of, keep_item, keep_post, save_telling,
+    save_told,
 };
 
 /// Ceiling on one downloaded file of a post: 128 MiB.

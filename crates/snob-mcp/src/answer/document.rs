@@ -94,6 +94,7 @@ pub fn pictured<D: Document>(
             name: D::NAME,
             addresses,
         },
+        out.said(),
         shape,
         pictures,
     )
@@ -114,10 +115,19 @@ pub struct Told {
 /// already written out (a sample).
 #[cfg(test)]
 pub fn told(json: Value, about: Told, shape: &Shape) -> Answer {
-    told_with(json, about, shape, Vec::new())
+    told_with(json, about, None, shape, Vec::new())
 }
 
-fn told_with(json: Value, about: Told, shape: &Shape, pictures: Vec<Value>) -> Answer {
+/// `said` is the document's own sentence for an outcome that is not ok
+/// (`Document::said`), which a `partial`'s error says in place of the
+/// general one.
+fn told_with(
+    json: Value,
+    about: Told,
+    said: Option<String>,
+    shape: &Shape,
+    pictures: Vec<Value>,
+) -> Answer {
     let mut json = json;
     if let Some(fields) = json.as_object_mut() {
         for key in about.drops {
@@ -130,7 +140,8 @@ fn told_with(json: Value, about: Told, shape: &Shape, pictures: Vec<Value>) -> A
     };
     let json = super::cleaned(strip(json));
     if about.outcome != ExitCode::Ok && about.carry == Carry::Partial {
-        let failure = ExitError::new(about.outcome, format!("{} did not finish", about.name));
+        let said = said.unwrap_or_else(|| format!("{} did not finish", about.name));
+        let failure = ExitError::new(about.outcome, said);
         let mut told = super::from_error(&failure.into(), &[], Some(json));
         // The finer code, as `from_error` tells a refusal with this reason:
         // its hint gives way to the sign-in's and the push-back's.
@@ -209,7 +220,15 @@ fn whole(body: Value) -> Answer {
 /// declares one answer only what it says.
 pub fn schema<D: Described>() -> Value {
     let mut told = D::schema();
-    if let Some(fields) = told.as_object_mut() {
+    // A document that is one of several shapes is each of them as handed.
+    let shapes: Vec<&mut Value> = match told.get_mut("anyOf") {
+        Some(Value::Array(shapes)) => shapes.iter_mut().collect(),
+        _ => vec![&mut told],
+    };
+    for shape in shapes {
+        let Some(fields) = shape.as_object_mut() else {
+            continue;
+        };
         for key in D::AGENT_DROPS {
             leave_out(fields, key);
         }

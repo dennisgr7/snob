@@ -57,7 +57,8 @@ Moved from the old AGENTS.md:
   `budget_wait`,
   `consent_required`, `declined`, `no_such_account`, `no_such_snapshot`,
   `not_delivered`, `not_this_account`, `too_many_jobs`, `job_stopping`,
-  `no_such_job`, `refused_argv`, `list_limited`, `not_a_reel`, `not_a_username`.
+  `no_such_job`, `refused_argv`, `list_limited`, `not_a_reel`, `not_a_username`,
+  `not_all_saved` (a `-d --json` with a file that failed, its document printed first).
 
 | Exit | Token | Means |
 |---|---|---|

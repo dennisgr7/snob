@@ -1,8 +1,7 @@
 //! Rule 9 end to end: every MCP tool is called against a sandboxed fake
 //! Instagram and **no answer carries a media address, a `pfp_url`, or a path
-//! on this computer** (with the documented W5-DOWNLOADS deferral of the
-//! `directory` key on successful `-d` downloads, whose errors still carry no
-//! path).
+//! on this computer**, a download's included: it names its files, never
+//! their directory.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -17,15 +16,6 @@ use crate::posts::{POST_CODE, POST_PK, with_a_post};
 
 const CDN: &str = "https://scontent-mad1-1.cdninstagram.com/v/t51/pfp.jpg?oe=1";
 
-/// The three `-d` downloads whose `directory` key moves off the older path
-/// in W5-DOWNLOADS; every other key of theirs, and every error, still carries
-/// no path.
-const DEFERRED_DOWNLOAD_DIRECTORY: &[&str] = &[
-    "snob_post_download",
-    "snob_stories_download",
-    "snob_highlights_download",
-];
-
 fn names_a_media_host(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     ["cdninstagram.com", "fbcdn.net", "fbsbx.com"]
@@ -33,14 +23,7 @@ fn names_a_media_host(text: &str) -> bool {
         .any(|host| lower.contains(host))
 }
 
-fn check_no_leak(
-    tool: &str,
-    value: &Value,
-    root: &str,
-    downloads: &str,
-    allow_directory_key: bool,
-    at: &str,
-) {
+fn check_no_leak(tool: &str, value: &Value, root: &str, downloads: &str, at: &str) {
     match value {
         Value::Object(fields) => {
             for (key, child) in fields {
@@ -48,29 +31,12 @@ fn check_no_leak(
                     key, "pfp_url",
                     "{tool}: pfp_url leaked at {at}/{key}: {value}"
                 );
-                if allow_directory_key && key == "directory" {
-                    continue;
-                }
-                check_no_leak(
-                    tool,
-                    child,
-                    root,
-                    downloads,
-                    allow_directory_key,
-                    &format!("{at}/{key}"),
-                );
+                check_no_leak(tool, child, root, downloads, &format!("{at}/{key}"));
             }
         }
         Value::Array(items) => {
             for (index, item) in items.iter().enumerate() {
-                check_no_leak(
-                    tool,
-                    item,
-                    root,
-                    downloads,
-                    allow_directory_key,
-                    &format!("{at}/{index}"),
-                );
+                check_no_leak(tool, item, root, downloads, &format!("{at}/{index}"));
             }
         }
         Value::String(text) => {
@@ -94,15 +60,12 @@ fn check_no_leak(
 fn assert_clean(tool: &str, answer: &Value, root: &Path, downloads: &Path) {
     let root = root.to_str().expect("utf-8 temp dir");
     let downloads = downloads.to_str().expect("utf-8 downloads dir");
-    let allow_dir =
-        DEFERRED_DOWNLOAD_DIRECTORY.contains(&tool) && answer["isError"] == Value::Bool(false);
     // Check structuredContent (structured output) and every non-image text block.
     check_no_leak(
         tool,
         &answer["structuredContent"],
         root,
         downloads,
-        allow_dir,
         "/structuredContent",
     );
     if let Some(blocks) = answer["content"].as_array() {
@@ -111,23 +74,11 @@ fn assert_clean(tool: &str, answer: &Value, root: &Path, downloads: &Path) {
                 continue;
             }
             if let Some(text) = block["text"].as_str() {
-                if allow_dir && let Ok(parsed) = serde_json::from_str::<Value>(text) {
-                    check_no_leak(
-                        tool,
-                        &parsed,
-                        root,
-                        downloads,
-                        true,
-                        &format!("/content/{index}"),
-                    );
-                    continue;
-                }
                 check_no_leak(
                     tool,
                     &Value::String(text.to_string()),
                     root,
                     downloads,
-                    false,
                     &format!("/content/{index}"),
                 );
             }

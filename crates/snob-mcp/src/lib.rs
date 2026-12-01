@@ -692,7 +692,8 @@ impl ServerHandler for Server {
         if self.launch.upgraded() {
             return Ok(refusal("upgraded", UPGRADED).into());
         }
-        let permits = match self.limits.take(plan.spends) {
+        // Held until the call is answered.
+        let _permits = match self.limits.take(plan.spends) {
             Ok(permits) => permits,
             Err(busy) => return Ok(refusal("busy", &busy.why()).into()),
         };
@@ -742,9 +743,8 @@ impl ServerHandler for Server {
         if canceled || self.closing.is_canceled() {
             return Ok(refusal("canceled", "the call was canceled before it started").into());
         }
-        // Held by the handler, or handed to an inline call's work, which
-        // outlives the handler: one count a call.
-        let running = self.in_flight.enter();
+        // Held by the handler: one count a call.
+        let _running = self.in_flight.enter();
 
         // What the call records before its first request: the client as it
         // named itself, on this request or at the handshake.
@@ -842,56 +842,13 @@ impl ServerHandler for Server {
                     }
                 }
             }
+            // Every tool that runs in-process is a use case
+            // (`call_case`), answered before the plan is read here.
             Run::Inline => {
-                let (front, rx) = front::McpFront::new(
-                    CancelToken::default(),
-                    plan.spends != tools::Spends::Nothing,
-                );
-                let work_front = front.clone();
-                let watched = front.clone();
-                // Held by the work itself, so the server leaving waits for it
-                // even once the SDK has dropped this call's handler, and no
-                // other call takes its permits while it still runs.
-                let still_running = (running, permits);
-                let env = Arc::clone(&self.env);
-                let acting_owned = acting.clone();
-                let max_wait = self.waits.call;
-                let sends = plan.spends != tools::Spends::Nothing;
-                let ct = context.ct.clone();
-                let outcome = front::run_in_front(
-                    front,
-                    rx,
-                    async move { ct.cancelled().await }, // spelling-allow: the SDK's name
-                    self.closing.clone(),
-                    context.peer.clone(),
-                    context.meta.get_progress_token(),
-                    front::on_the_engine(&watched, move || async move {
-                        let _still_running = still_running;
-                        let told = tools::execute_inline(
-                            action,
-                            &env,
-                            acting_owned.as_deref(),
-                            &work_front,
-                            max_wait,
-                        )
-                        .await;
-                        // What the call's requests rotated is stored now,
-                        // not only when the server leaves.
-                        if sends {
-                            env.write_back().await;
-                        }
-                        told
-                    }),
-                )
-                .await;
-                let mut told = match outcome {
-                    Ok(answer) => answer,
-                    Err(error) => answer::from_error(&error, &[], None),
-                };
-                if let (Some(page), Some(whole)) = (&plan.page, told.whole.take()) {
-                    self.pages.keep(page.of.clone(), whole);
-                }
-                result(told, &request.name).into()
+                return Err(McpError::internal_error(
+                    "a call that runs in-process is a use case's",
+                    None,
+                ));
             }
         };
 
@@ -2084,8 +2041,8 @@ mod tests {
         use answer::document::{Addresses, Shape, document};
         use snob_core::doc::schema::accepts;
         use snob_core::doc::{
-            accounts, automations, jobs, likers, media, profile, purge, sign_out, status, whoami,
-            writes,
+            accounts, automations, jobs, likers, media, profile, purge, saved, sign_out, status,
+            whoami, writes,
         };
 
         // Multi-shape use-case tools whose answers take more than one top-level
@@ -2102,12 +2059,6 @@ mod tests {
             "snob_scan",
             "snob_scans",
             "snob_snapshots",
-        ];
-        // Legacy download tools still outside `tools::cases` (until W5-DOWNLOADS).
-        const LEGACY_DOWNLOADS: &[&str] = &[
-            "snob_highlights_download",
-            "snob_post_download",
-            "snob_stories_download",
         ];
 
         let all_tools = every_tool();
@@ -2138,21 +2089,14 @@ mod tests {
             );
         }
         for name in &all_names {
-            if tools::cases::is_use_case(name) {
-                if !MULTI_SHAPE.contains(&name.as_str()) {
-                    assert!(
-                        declared.contains_key(name),
-                        "use-case tool {name} must declare outputSchema or be listed in MULTI_SHAPE"
-                    );
-                }
-            } else {
+            assert!(
+                tools::cases::is_use_case(name),
+                "{name} runs on no use case"
+            );
+            if !MULTI_SHAPE.contains(&name.as_str()) {
                 assert!(
-                    LEGACY_DOWNLOADS.contains(&name.as_str()),
-                    "non-use-case tool {name} is not in LEGACY_DOWNLOADS"
-                );
-                assert!(
-                    !declared.contains_key(name),
-                    "legacy tool {name} unexpectedly declares outputSchema"
+                    declared.contains_key(name),
+                    "use-case tool {name} must declare outputSchema or be listed in MULTI_SHAPE"
                 );
             }
         }
@@ -2240,10 +2184,34 @@ mod tests {
                     vec![json!({"of": 1, "missing": "what came is not a picture"})],
                 )),
             ),
+            ("snob_post_download", whole(&saved::post())),
+            // One file failed: the document is the error's partial.
+            ("snob_stories_download", whole(&saved::stories())),
+            (
+                "snob_highlights_download",
+                whole(&saved::SavedHighlight::Saved(saved::highlight())),
+            ),
+            (
+                "snob_highlights_download",
+                whole(&saved::highlight_not_shown()),
+            ),
             ("snob_fetch", whole(&media::fetched())),
         ];
-        // An agent is told a fetched file's name, never where it is.
+        // An agent is told a fetched file's name, never where it is, and a
+        // download's files by their names alone.
         assert_eq!(answers.last().unwrap().1, json!({"file": "12345_n.jpg"}));
+        for (tool, body) in &answers {
+            if tool.ends_with("_download") {
+                assert!(!body.to_string().contains("/home/me"), "{tool}: {body}");
+            }
+        }
+        assert!(
+            answers
+                .iter()
+                .any(|(tool, body)| *tool == "snob_stories_download"
+                    && body["error"]["code"] == "not_all_saved"
+                    && body["error"]["partial"]["saved"][0]["file"] == "someone-story-302.mp4")
+        );
         for (tool, body) in &answers {
             assert_eq!(accepts(&declared[*tool], body), Ok(()), "{tool}: {body}");
         }

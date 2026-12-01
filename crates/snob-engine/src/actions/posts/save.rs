@@ -1,6 +1,6 @@
 //! How a post's files are kept: a video at its best or as the app's own
 //! file ([`Videos`]), one item for a view to open or to keep, and a run's
-//! files told as one document ([`save_telling`]).
+//! files told as one document ([`save_told`]).
 
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,7 @@ use snob_core::doc::saved;
 
 use super::{Post, post_document};
 pub use crate::actions::media::Videos;
-use crate::actions::media::{Bounds, Named, Saved, save_file_saying, save_named};
+use crate::actions::media::{Bounds, Holder, Named, Saved, save_file_saying, save_named};
 use crate::platform::files;
 use crate::runtime::app::App;
 
@@ -82,8 +82,9 @@ pub struct Kept {
 ///   already there are not fetched twice;
 /// - `bytes`: what this run fetched.
 ///
-/// **For a caller that reads the answer rather than a directory** (`post -d
-/// --json`, which `snob mcp` runs for an agent): `dir` is always a directory,
+/// **For a caller that reads the answer rather than a directory** (the
+/// monitor's new posts; `post -d --json` and an agent's download read
+/// [`save_told`]): `dir` is always a directory,
 /// made when it is not there, so one file is never written over a name, and
 /// nothing is, since every file goes in under a name of its own
 /// (`media::save_named`).
@@ -138,6 +139,17 @@ pub async fn save_told(
         },
         report,
     })
+}
+
+impl Post {
+    /// What a selection of this post's items numbers, and the sentence for
+    /// one it does not hold.
+    pub fn holder(&self) -> Holder<'_> {
+        Holder::Post {
+            code: &self.code,
+            items: self.items.len(),
+        }
+    }
 }
 
 /// The files of every item of `posts`, in order.

@@ -3,16 +3,19 @@
 //!
 //! AGENTS.md says why the two are not one command with a flag. **The
 //! listings, the tray's and a highlight's, are the use case
-//! `api::media::Highlights`**; a download and the view read through an
-//! account kept open for them (`snob_engine::actions::highlights`,
-//! `save_highlights` for whole highlights), with the rules they keep.
+//! `api::media::Highlights`, and a highlight's download told as a document
+//! (`-d --json`) `api::media::DownloadHighlights`**; a person's `-d` and the
+//! view read through an account kept open for them
+//! (`snob_engine::actions::highlights`, `save_highlights` for
+//! whole highlights), with the rules they keep.
 
 use std::path::Path;
 
 use anyhow::{Result, anyhow};
 use comfy_table::Cell;
+use snob_core::doc::saved::SavedHighlight;
 use snob_core::model::printable;
-use snob_engine::actions::highlights::{self, Fetched, Highlight, Listed, Tray};
+use snob_engine::actions::highlights::{self, Fetched, Listed, Tray};
 use snob_engine::actions::lists::target;
 use snob_engine::actions::media::{self, Story};
 use snob_engine::api;
@@ -58,6 +61,26 @@ pub async fn run(
         args.list.format.is_some(),
         ui::a_human_would_watch_the_listing_scroll_by(),
     );
+    if args.tell.json
+        && let (Some(number), Some(selection)) = (args.highlight, args.action.selection())
+    {
+        let request = api::media::download_highlights::Request {
+            target: args.target.clone(),
+            highlight: number as usize,
+            items: crate::output::media::chosen(selection),
+            into: args
+                .action
+                .output
+                .as_deref()
+                .unwrap_or(Path::new("."))
+                .to_path_buf(),
+            bounds: args.tell.bounds(),
+        };
+        return match crate::case::run::<api::media::DownloadHighlights>(request, None).await? {
+            SavedHighlight::Saved(saved) => crate::output::media::told(&saved),
+            SavedHighlight::NotShown(tray) => not_shown(&tray.username, &args),
+        };
+    }
     if !browses && args.action.selection().is_none() {
         let request = api::media::highlights::Request {
             target: args.target.clone(),
@@ -112,9 +135,7 @@ pub async fn run(
         return Ok(ExitCode::Interrupted);
     }
 
-    // With `--json` an empty tray falls through to the refusal of the
-    // highlight's number below: a program asked for one highlight's items.
-    if tray.entries.is_empty() && !args.tell.json {
+    if tray.entries.is_empty() {
         return none_kept(&tray, &args);
     }
 
@@ -124,7 +145,7 @@ pub async fn run(
     if let Some(number) = args.highlight
         && number as usize > tray.entries.len()
     {
-        return Err(no_such_highlight(&tray, number as usize));
+        return Err(tray.holder().no_such(number as usize));
     }
 
     if browses {
@@ -241,7 +262,7 @@ fn nothing_inside(
     items: &[Story],
     args: &HighlightsArgs,
 ) -> Result<ExitCode> {
-    ui::info(&empty_highlight(tray, number));
+    ui::info(&highlights::empty_highlight(tray, number));
     if args.action.selection().is_none() {
         let destination = args.action.output.as_deref();
         let format =
@@ -275,31 +296,6 @@ async fn inside_one(
     if app.cancel().is_canceled() {
         return Ok(ExitCode::Interrupted);
     }
-    // Before the empty highlight's shortcut: a program asked for a document.
-    if args.tell.json
-        && let Some(selection) = args.action.selection()
-    {
-        let entry = &tray.entries[number - 1];
-        let about = serde_json::Map::from_iter([
-            ("username".to_string(), tray.username.clone().into()),
-            (
-                "highlight".to_string(),
-                serde_json::json!({ "number": number, "id": entry.id, "title": entry.title }),
-            ),
-        ]);
-        return crate::output::media::Telling {
-            about,
-            username: &tray.username,
-            kind: "highlight",
-            items: &items,
-            selection,
-            destination: args.action.output.as_deref(),
-            bounds: args.tell.bounds(),
-            videos: &media::Videos::Compat { say_how: false },
-        }
-        .run(app, |n| no_such_item(tray, number, &items, n))
-        .await;
-    }
     if items.is_empty() {
         return nothing_inside(tray, number, &items, args);
     }
@@ -312,7 +308,7 @@ async fn inside_one(
             selection,
             args.action.output.as_deref(),
             &media::Videos::Compat { say_how: false },
-            |n| no_such_item(tray, number, &items, n),
+            &tray.items_holder(number, &items),
         )
         .await;
     }
@@ -326,42 +322,10 @@ async fn inside_one(
     )
 }
 
-/// The sentence for a tray number nobody has, shared by every path that
-/// takes one so they cannot drift.
-fn no_such_highlight(tray: &Tray, number: usize) -> anyhow::Error {
-    anyhow!(
-        "there is no highlight {number}: @{} has {}",
-        printable(&tray.username),
-        match tray.entries.len() {
-            1 => "one".to_string(),
-            n => format!("{n} highlights"),
-        }
-    )
-}
-
-/// And the one for an entry that answered with nothing.
-fn empty_highlight(tray: &Tray, number: usize) -> String {
-    format!(
-        "highlight {number} of @{} {}is empty.",
-        printable(&tray.username),
-        titled(&tray.entries[number - 1])
-    )
-}
-
-/// `("Trip") `, or nothing for an untitled entry — a parenthetical that can
-/// sit in the middle of a sentence either way.
-fn titled(entry: &Highlight) -> String {
-    if entry.title.is_empty() {
-        String::new()
-    } else {
-        format!("(\"{}\") ", entry.title)
-    }
-}
-
-/// `someone-2`, the stem every file of entry 2 is named under, so that
-/// `-d 3` inside it and D in the browser write the very same name.
+/// `someone-2`, the stem every file of highlight 2 is named under
+/// (`highlights::stem_of`).
 pub(crate) fn stem_of(tray: &Tray, number: usize) -> String {
-    format!("{}-{number}", printable(&tray.username))
+    highlights::stem_of(tray, number)
 }
 
 /// Why `-o -` takes no whole highlight: it is as many files as it holds.
@@ -380,27 +344,13 @@ async fn download_entries(
     selection: DownloadSelection,
     destination: Option<&Path>,
 ) -> Result<ExitCode> {
-    let numbers = crate::output::media::numbers_of(selection, tray.entries.len(), |number| {
-        no_such_highlight(tray, number)
-    })?;
+    let numbers = crate::output::media::chosen(selection).numbers(&tray.holder())?;
     // A whole highlight is as many files as it holds, which is not known until
     // it is read: refused before that read rather than after it.
     if destination.is_some_and(files::is_stdout) {
         return Err(whole_highlights_to_stdout());
     }
     highlights::save_highlights(app, tray, &numbers, destination).await
-}
-
-/// The sentence for an item number the entry does not hold.
-fn no_such_item(tray: &Tray, number: usize, items: &[Story], asked: usize) -> anyhow::Error {
-    anyhow!(
-        "there is no item {asked}: highlight {number} of @{} holds {}",
-        printable(&tray.username),
-        match items.len() {
-            1 => "one".to_string(),
-            n => format!("{n} items"),
-        }
-    )
 }
 
 /// Prints the tray.
@@ -518,6 +468,7 @@ fn items_json(tray: &Tray, number: usize, items: &[Story], format: Format) -> Re
 mod tests {
     use super::*;
     use snob_core::Epoch;
+    use snob_engine::actions::highlights::Highlight;
     use snob_engine::actions::media::Kind;
 
     fn plain() -> Presentation {

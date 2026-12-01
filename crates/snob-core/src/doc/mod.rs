@@ -57,6 +57,11 @@ pub trait Document: std::fmt::Debug + Send + 'static {
     fn reason(&self) -> Option<error::Reason> {
         None
     }
+    /// The sentence a not-Ok outcome is told with, where the document says
+    /// its own; `None` leaves it to the front.
+    fn said(&self) -> Option<String> {
+        None
+    }
     /// The contract, as JSON: [`json`] of the document.
     fn to_json(&self) -> serde_json::Value;
 }

@@ -495,6 +495,7 @@ pub fn changes_result(document: Value) -> Answer {
 
 /// Formats a plain JSON object document, stripping any `pfp_url` fields in
 /// `followed_by.accounts`.
+#[cfg(test)]
 pub fn json_object(mut document: Value) -> Answer {
     leave_out_of_accounts(&mut document);
     Answer {
@@ -1361,12 +1362,11 @@ pub fn without_media_addresses(value: Value) -> Value {
     }
 }
 
-/// A content tool's answer as an agent is handed it, whatever built it: no
-/// address off instagram.com ([`without_media_addresses`]) and no field of
+/// A content answer as an agent is handed it, whatever built it: no address
+/// off instagram.com ([`without_media_addresses`]) and no field of
 /// [`LEFT_OUT`] on any object, in its body and in the list held for its later
-/// pages. **The one door every content answer leaves through**
-/// (`tools::content::execute`), so no tool can choose a builder that keeps
-/// one.
+/// pages, as `answer::document` hands every use case's document.
+#[cfg(test)]
 pub fn for_an_agent(mut told: Answer) -> Answer {
     told.body = left_out_everywhere(None, told.body);
     if let Some(whole) = &mut told.whole {

@@ -1,32 +1,15 @@
-//! Content, profile, media, and download tools: `snob_profile`,
-//! `snob_posts`, `snob_post`, `snob_post_likers`, `snob_pfp`,
-//! `snob_post_download`, `snob_stories`, `snob_stories_download`,
-//! `snob_highlights`, `snob_highlights_download`, `snob_fetch`.
+//! What `tools/list` says of the content, profile, media and download
+//! tools (`snob_profile`, `snob_posts`, `snob_post`, `snob_post_likers`,
+//! `snob_pfp`, `snob_post_download`, `snob_stories`, `snob_stories_download`,
+//! `snob_highlights`, `snob_highlights_download`, `snob_fetch`), and what one
+//! of their calls is held to. Each runs as a use case (`tools::cases`).
 
-use std::path::Path;
 use std::time::Duration;
 
-use anyhow::Result;
-use serde_json::{Map, Value, json};
-use snob_core::model::printable;
-use snob_engine::actions::highlights::{self, Tray};
-use snob_engine::actions::lists::target;
-use snob_engine::actions::media;
+use serde_json::json;
 use snob_engine::actions::posts;
-use snob_engine::actions::stories;
-use snob_engine::runtime::VideoQuality;
-use snob_engine::runtime::app::App;
-use snob_engine::runtime::exit::{ExitCode, ExitError};
-use snob_engine::runtime::ig::IgError;
-use snob_engine::runtime::shortcode::Shortcode;
 
-use crate::answer::{self, Answer};
-use crate::front::{McpFront, ServerEnv};
-
-use super::{
-    Offer, Plan, Run, Spec, Spends, account, confirmation, count, echoed, link_property, no_more,
-    pictures_property,
-};
+use super::{Offer, Spec, confirmation, link_property, pictures_property};
 
 /// The most pages of a grid one `snob_posts` call reads: three requests,
 /// 36 posts, which already take a few answer pages to hand back, and what
@@ -58,50 +41,6 @@ pub const MOST_ITEMS: usize = 20;
 /// call names: far more than a tray holds up (a story lasts a day), and as
 /// many as the command line's `-d` takes in a list.
 pub const MOST_TRAY_ITEMS: usize = 100;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VideoChoice {
-    Compat,
-    Best,
-}
-
-impl VideoChoice {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Compat => "compat",
-            Self::Best => "best",
-        }
-    }
-
-    fn as_engine(self) -> Option<VideoQuality> {
-        Some(match self {
-            Self::Compat => VideoQuality::Compat,
-            Self::Best => VideoQuality::Best,
-        })
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum ContentCall {
-    PostDownload {
-        link: Shortcode,
-        numbers: Option<Vec<usize>>,
-        quality: VideoChoice,
-        directory: String,
-    },
-    StoriesDownload {
-        target: Option<String>,
-        numbers: Option<Vec<usize>>,
-        quality: VideoChoice,
-        directory: String,
-    },
-    HighlightsDownload {
-        target: String,
-        highlight: usize,
-        numbers: Option<Vec<usize>>,
-        directory: String,
-    },
-}
 
 pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
     let mut specs = vec![
@@ -417,11 +356,11 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
             description: "Saves the photos and videos of one post or reel, by its link or \
                           the code in it, as files on the machine snob runs on, in the \
                           directory the person who started this server chose, and answers \
-                          with where they are: directory, and under saved each item's file \
-                          name, size in bytes and kind. You cannot choose where a file goes \
-                          or what it is called. A file is named <owner>-<code>, with -<n> \
-                          after it for the items of a carousel, so the name says which post \
-                          it is; one already there is never fetched again or written over \
+                          with what it saved: under saved each item's file name, size in \
+                          bytes and kind, never where the directory is. You cannot \
+                          choose where a file goes or what it is called. A file is named \
+                          <owner>-<code>, with -<n> after it for the items of a carousel, \
+                          so the name says which post it is; one already there is never fetched again or written over \
                           (already: true), so asking twice downloads nothing twice. A photo \
                           is saved at the size Instagram serves; a video as the app's \
                           720-wide MP4, or with quality best at its widest, usually 1080, \
@@ -527,11 +466,11 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
                     "Saves the photos and videos of one highlight, by its number in the \
                      tray (snob_highlights lists them), as files on the machine snob runs \
                      on, in the directory the person who started this server chose, and \
-                     answers with where they are: directory, and under saved each item's \
-                     number, pk (its id), file name, size in bytes and kind. You cannot \
-                     choose where a file goes or what it is called. A file is named \
-                     <account>-highlight-<pk>, after the item's id, so the name says which \
-                     item it is however the tray changes; one already there is never \
+                     answers with what it saved: under saved each item's number, pk (its \
+                     id), file name, size in bytes and kind, never where the directory \
+                     is. You cannot choose where a file goes or what it is called. A file \
+                     is named <account>-highlight-<pk>, after the item's id, so the name \
+                     says which item it is however the tray changes; one already there is never \
                      fetched again or written over (already: true), so asking twice \
                      downloads nothing twice. It costs the profile, the tray and the \
                      highlight, three or four requests to Instagram; the files come from \
@@ -546,11 +485,11 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
                 } else {
                     "Saves the photos and videos of the stories an account has up right \
                      now, as files on the machine snob runs on, in the directory the \
-                     person who started this server chose, and answers with where they \
-                     are: directory, and under saved each story's number, pk (its id), \
-                     file name, size in bytes and kind. A photo is saved at the size \
-                     Instagram serves; a video as the app's 720-wide MP4, or with quality \
-                     best at its widest, usually 1080, which needs ffmpeg installed where \
+                     person who started this server chose, and answers with what it \
+                     saved: under saved each story's number, pk (its id), file name, size \
+                     in bytes and kind, never where the directory is. A photo is saved at \
+                     the size Instagram serves; a video as the app's 720-wide MP4, or with \
+                     quality best at its widest, usually 1080, which needs ffmpeg installed where \
                      snob runs and is refused before anything is sent when it is not; a \
                      video tried at its best carries note, null when it was saved so and \
                      why when it was saved as the app's file after all. You cannot choose \
@@ -672,423 +611,4 @@ fn pfp_spec(saves: bool) -> Spec {
         idempotent: true,
         open_world: true,
     }
-}
-
-pub fn parse(
-    name: &str,
-    args: &Map<String, Value>,
-    offer: Offer<'_>,
-) -> Result<Option<(ContentCall, Plan)>, super::Unplannable> {
-    match name {
-        "snob_post_download" if offer.downloads.is_some() => {
-            let directory = offer.downloads.expect("checked by the arm").to_string();
-            Ok(Some(parse_post_download(args, directory)?))
-        }
-        "snob_stories_download" | "snob_highlights_download" if offer.downloads.is_some() => {
-            let directory = offer.downloads.expect("checked by the arm").to_string();
-            Ok(Some(parse_tray_download(name, args, directory)?))
-        }
-        _ => Ok(None),
-    }
-}
-
-fn parse_post_download(
-    args: &Map<String, Value>,
-    directory: String,
-) -> Result<(ContentCall, Plan), String> {
-    no_more(args, &["link", "items", "quality"])?;
-    let (parsed, address) = link(args)?;
-    let (items_flag, numbers) = items(args, MOST_ITEMS)?;
-    let quality = quality(args)?;
-    let plan = Plan {
-        args: vec![
-            "post".into(),
-            address,
-            format!("--download={items_flag}"),
-            format!("--output={directory}"),
-            format!("--quality={}", quality.as_str()),
-            "--json".into(),
-            format!("--save-at-most={SAVE_AT_MOST}"),
-            format!("--save-within={}s", SAVE_WITHIN.as_secs()),
-        ],
-        ask: None,
-        answers: &[ExitCode::Ok],
-        spends: Spends::Reads,
-        page: None,
-        run: Run::Inline,
-        acting_as: None,
-        records: true,
-    };
-    Ok((
-        ContentCall::PostDownload {
-            link: parsed,
-            numbers,
-            quality,
-            directory,
-        },
-        plan,
-    ))
-}
-
-fn parse_tray_download(
-    name: &str,
-    args: &Map<String, Value>,
-    directory: String,
-) -> Result<(ContentCall, Plan), String> {
-    let is_highlights = name == "snob_highlights_download";
-    if is_highlights {
-        no_more(args, &["account", "highlight", "items"])?;
-    } else {
-        no_more(args, &["account", "items", "quality"])?;
-    }
-    let whose = account(args, is_highlights)?;
-    let (items_flag, numbers) = items(args, MOST_TRAY_ITEMS)?;
-    let mut command = vec![
-        if is_highlights {
-            "highlights"
-        } else {
-            "stories"
-        }
-        .to_string(),
-    ];
-    command.extend(whose.clone());
-    let highlight = if is_highlights {
-        let number = count(args, "highlight")?.ok_or("\"highlight\" is required")?;
-        command.push(number.to_string());
-        Some(usize::try_from(number).unwrap_or(usize::MAX))
-    } else {
-        None
-    };
-    command.extend([
-        format!("--download={items_flag}"),
-        format!("--output={directory}"),
-        "--json".into(),
-        format!("--save-at-most={SAVE_AT_MOST}"),
-        format!("--save-within={}s", SAVE_WITHIN.as_secs()),
-    ]);
-    let quality = if is_highlights {
-        VideoChoice::Compat
-    } else {
-        let q = quality(args)?;
-        command.push(format!("--quality={}", q.as_str()));
-        q
-    };
-    let call = match highlight {
-        Some(highlight) => ContentCall::HighlightsDownload {
-            target: whose.expect("required"),
-            highlight,
-            numbers,
-            directory,
-        },
-        None => ContentCall::StoriesDownload {
-            target: whose,
-            numbers,
-            quality,
-            directory,
-        },
-    };
-    Ok((
-        call,
-        Plan {
-            args: command,
-            ask: None,
-            answers: &[ExitCode::Ok],
-            spends: Spends::Reads,
-            page: None,
-            run: Run::Inline,
-            acting_as: None,
-            records: true,
-        },
-    ))
-}
-
-fn items(args: &Map<String, Value>, most: usize) -> Result<(String, Option<Vec<usize>>), String> {
-    match args.get("items") {
-        None | Some(Value::Null) => Ok(("all".to_string(), None)),
-        Some(Value::Array(given)) if !given.is_empty() && given.len() <= most => {
-            let mut numbers: Vec<usize> = Vec::with_capacity(given.len());
-            for one in given {
-                match one.as_u64() {
-                    Some(n) if (1..=most as u64).contains(&n) => {
-                        let num = n as usize;
-                        if !numbers.contains(&num) {
-                            numbers.push(num);
-                        }
-                    }
-                    _ => {
-                        return Err(format!(
-                            "items {} is not an item's number, from 1 to {most}",
-                            echoed(one)
-                        ));
-                    }
-                }
-            }
-            let flag = numbers
-                .iter()
-                .map(usize::to_string)
-                .collect::<Vec<_>>()
-                .join(",");
-            Ok((flag, Some(numbers)))
-        }
-        Some(_) => Err(format!(
-            "items is a list of item numbers, from 1 to {most}; leave it out for every item"
-        )),
-    }
-}
-
-fn quality(args: &Map<String, Value>) -> Result<VideoChoice, String> {
-    match args.get("quality") {
-        None | Some(Value::Null) => Ok(VideoChoice::Compat),
-        Some(Value::String(quality)) if quality == "compat" => Ok(VideoChoice::Compat),
-        Some(Value::String(quality)) if quality == "best" => Ok(VideoChoice::Best),
-        Some(other) => Err(format!("quality {} is not compat or best", echoed(other))),
-    }
-}
-
-fn link(args: &Map<String, Value>) -> Result<(Shortcode, String), String> {
-    let refused = || "\"link\" is not a post's or a reel's link, nor the code in one".to_string();
-    let given = match args.get("link") {
-        None | Some(Value::Null) => return Err("\"link\" is required".into()),
-        Some(Value::String(given)) => given,
-        Some(_) => return Err(refused()),
-    };
-    let parsed = Shortcode::parse(given).map_err(|_| refused())?;
-    let page = format!("https://www.instagram.com{}", parsed.page());
-    Ok((parsed, page))
-}
-
-/// Executes a download call in-process over `snob-engine`.
-/// **Every answer, a failure's included, leaves through
-/// [`answer::for_an_agent`]**, so none hands an agent a media address.
-pub async fn execute(
-    call: ContentCall,
-    env: &ServerEnv,
-    front: McpFront,
-    acting_account: Option<&str>,
-    max_wait: Duration,
-) -> Result<Answer> {
-    let told = answered(call, env, front, acting_account, max_wait)
-        .await
-        .unwrap_or_else(|error| answer::from_error(&error, &[], None));
-    Ok(answer::for_an_agent(told))
-}
-
-async fn answered(
-    call: ContentCall,
-    env: &ServerEnv,
-    front: McpFront,
-    acting_account: Option<&str>,
-    max_wait: Duration,
-) -> Result<Answer> {
-    match call {
-        ContentCall::PostDownload {
-            link,
-            numbers,
-            quality,
-            directory,
-        } => {
-            let videos = posts::Videos::resolve(quality.as_engine(), None)?;
-            let app = env.open_online(acting_account, max_wait, &front)?;
-            let (post, first) = posts::open_link(&app, &link).await?;
-            check_canceled(&app)?;
-            let _ = first?;
-            let selected = select_numbers(numbers, post.items.len(), |n| {
-                anyhow::anyhow!(
-                    "there is no item {n}: the post {} holds {}",
-                    post.code,
-                    match post.items.len() {
-                        1 => "one".to_string(),
-                        count => format!("{count} items"),
-                    }
-                )
-            })?;
-            let files = videos.prepare(selected.iter().map(|n| post.file(n - 1)).collect());
-            let total = files.len();
-            let dir = Path::new(&directory);
-            let (mut document, failed) = posts::save_telling(&app, &post, files, dir, mcp_bounds())
-                .await
-                .map_err(|error| media::without_dir_error(error, dir))?;
-            scrub_failed_paths(&mut document, dir);
-            Ok(told_saved(document, failed, total))
-        }
-        ContentCall::StoriesDownload {
-            target,
-            numbers,
-            quality,
-            directory,
-        } => {
-            let videos = media::Videos::resolve(quality.as_engine(), None)?;
-            let app = env.open_online(acting_account, max_wait, &front)?;
-            let typed = target_or_own(&app, target.as_deref()).await?;
-            let known = target::known_pk_of(&app, target.as_deref(), &typed)?;
-            let stories = stories::named(&app, &typed, known).await?;
-            check_canceled(&app)?;
-            let selected = select_numbers(numbers, stories.items.len(), |n| {
-                anyhow::anyhow!(
-                    "there is no story {n}: @{} has {}",
-                    printable(&stories.username),
-                    match stories.items.len() {
-                        1 => "one".to_string(),
-                        count => format!("{count} stories"),
-                    }
-                )
-            })?;
-            let files = media::told_files(
-                &stories.username,
-                "story",
-                &stories.items,
-                &selected,
-                &videos,
-            );
-            let total = files.len();
-            let dir = Path::new(&directory);
-            let (told, failed) = media::save_telling(&app, files, dir, mcp_bounds())
-                .await
-                .map_err(|error| media::without_dir_error(error, dir))?;
-            let mut document = Map::from_iter([("username".to_string(), stories.username.into())]);
-            document.extend(told);
-            let mut document = Value::Object(document);
-            scrub_failed_paths(&mut document, dir);
-            Ok(told_saved(document, failed, total))
-        }
-        ContentCall::HighlightsDownload {
-            target,
-            highlight,
-            numbers,
-            directory,
-        } => {
-            let app = env.open_online(acting_account, max_wait, &front)?;
-            let typed = target_or_own(&app, Some(&target)).await?;
-            let known = target::known_pk_of(&app, Some(&target), &typed)?;
-            let tray = match highlights::tray(&app, &typed, app.viewer().pk, known).await? {
-                highlights::Fetched::Tray(tray) => tray,
-                highlights::Fetched::Hidden { username } => {
-                    return Ok(answer::json_object(
-                        json!({ "username": username, "highlights": Value::Null }),
-                    ));
-                }
-            };
-            check_canceled(&app)?;
-            let entry = tray
-                .entries
-                .get(highlight - 1)
-                .ok_or_else(|| no_such_highlight(&tray, highlight))?;
-            let items = highlights::items(&app, &tray, entry).await?;
-            check_canceled(&app)?;
-            let selected = select_numbers(numbers, items.len(), |n| {
-                anyhow::anyhow!(
-                    "there is no item {n}: highlight {highlight} of @{} has {}",
-                    printable(&tray.username),
-                    match items.len() {
-                        1 => "one".to_string(),
-                        count => format!("{count} items"),
-                    }
-                )
-            })?;
-            let videos = media::Videos::Compat { say_how: false };
-            let files = media::told_files(&tray.username, "highlight", &items, &selected, &videos);
-            let total = files.len();
-            let dir = Path::new(&directory);
-            let (told, failed) = media::save_telling(&app, files, dir, mcp_bounds())
-                .await
-                .map_err(|error| media::without_dir_error(error, dir))?;
-            let mut document = Map::from_iter([
-                ("username".to_string(), tray.username.into()),
-                (
-                    "highlight".to_string(),
-                    json!({ "number": highlight, "id": entry.id, "title": entry.title }),
-                ),
-            ]);
-            document.extend(told);
-            let mut document = Value::Object(document);
-            scrub_failed_paths(&mut document, dir);
-            Ok(told_saved(document, failed, total))
-        }
-    }
-}
-
-async fn target_or_own(app: &App, target: Option<&str>) -> Result<String> {
-    if let Some(target) = target {
-        return Ok(target.to_string());
-    }
-    if let Some(name) = &app.viewer().username {
-        return Ok(name.clone());
-    }
-    let refused =
-        || anyhow::anyhow!("this session does not know its own username; name an account");
-    if !app.has_page() {
-        return Err(refused());
-    }
-    app.whoami_username().await?.ok_or_else(refused)
-}
-
-fn check_canceled(app: &App) -> Result<()> {
-    if app.cancel().is_canceled() {
-        return Err(IgError::Canceled.into());
-    }
-    Ok(())
-}
-
-/// What a save answers: its document, or, when any of its `total` files
-/// failed, the failure with the document as its `partial`, as the command
-/// line prints the document and then fails: what was saved, what failed and
-/// why, and what was left are kept either way.
-fn told_saved(document: Value, failed: usize, total: usize) -> Answer {
-    if failed == 0 {
-        return answer::json_object(document);
-    }
-    let error = ExitError::new(
-        ExitCode::Error,
-        format!("{failed} of {total} files could not be downloaded"),
-    )
-    .into();
-    answer::from_error(&error, &[], Some(document))
-}
-
-fn mcp_bounds() -> media::Bounds {
-    media::Bounds {
-        bytes: Some(SAVE_AT_MOST),
-        within: Some(SAVE_WITHIN),
-    }
-}
-
-/// Removes any path rooted at `dir` from each item's failure sentence so an
-/// agent never sees a path on this computer (AGENTS.md, rule 9).
-fn scrub_failed_paths(document: &mut Value, dir: &Path) {
-    if let Some(failed) = document.get_mut("failed").and_then(Value::as_array_mut) {
-        for item in failed {
-            if let Some(why) = item.get("why").and_then(Value::as_str) {
-                let scrubbed = media::without_dir(why, dir);
-                if scrubbed != why {
-                    item["why"] = Value::String(scrubbed);
-                }
-            }
-        }
-    }
-}
-
-fn select_numbers(
-    numbers: Option<Vec<usize>>,
-    len: usize,
-    no_such: impl Fn(usize) -> anyhow::Error,
-) -> Result<Vec<usize>> {
-    let chosen: Vec<usize> = match numbers {
-        None => (1..=len).collect(),
-        Some(list) => list,
-    };
-    match chosen.iter().find(|&&number| number > len) {
-        Some(&number) => Err(no_such(number)),
-        None => Ok(chosen),
-    }
-}
-
-fn no_such_highlight(tray: &Tray, number: usize) -> anyhow::Error {
-    anyhow::anyhow!(
-        "there is no highlight {number}: @{} has {}",
-        printable(&tray.username),
-        match tray.entries.len() {
-            1 => "one".to_string(),
-            n => format!("{n} highlights"),
-        }
-    )
 }

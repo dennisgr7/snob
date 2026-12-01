@@ -23,10 +23,10 @@ pub mod select;
 pub mod story;
 
 pub use save::{
-    Best, Bounds, MAX_BEST_BYTES, Named, Saved, Told, Videos, bytes_of, default_name,
+    Best, Bounds, MAX_BEST_BYTES, Named, Saved, Told, Videos, VideosAsked, bytes_of, default_name,
     download_many, download_named, extension_of, keep_story, save_file, save_file_to, save_picture,
-    save_story, save_story_to, save_telling, save_told, stable_stem, stopped_the_run, story_files,
-    stream_file, told_files, was_canceled, without_dir, without_dir_error,
+    save_story, save_story_to, save_told, stable_stem, stopped_the_run, story_files, stream_file,
+    told_files, was_canceled, without_dir, without_dir_error,
 };
 pub(crate) use save::{
     Listed, already_saved, best_weight, ends_the_run, is_a_refusal, join_best, joinable,
@@ -458,15 +458,6 @@ mod tests {
         assert_eq!(json["username"], "someone");
         assert_eq!(json["failed"][1]["item"], 2);
 
-        let files = told_files("someone", "story", &items, &[1, 2], &compat);
-        let (told, failures) = save_telling(&app, files, tmp.path(), Bounds::default())
-            .await
-            .unwrap();
-        assert_eq!(failures, 2);
-        let mut without_about = json.as_object().unwrap().clone();
-        without_about.remove("username");
-        assert_eq!(told, without_about, "the telling is the document's report");
-
         let none_fetched = Bounds {
             bytes: Some(0),
             within: None,
@@ -553,6 +544,25 @@ mod tests {
         let wrapped = anyhow::Error::new(IgError::RateLimited).context("could not save 3");
         assert!(stopped_the_run(&wrapped));
         assert!(!stopped_the_run(&anyhow::anyhow!("no space left")));
+    }
+
+    /// A dead session answers every highlight after it; a network failure
+    /// does not. Ctrl+C never reaches this: `save_highlights` hands it back
+    /// first, so it exits 130 as Ctrl+C does everywhere else.
+    #[test]
+    fn a_refusal_is_anything_not_worth_retrying() {
+        assert!(is_a_refusal(&IgError::SessionExpired.into()));
+        assert!(is_a_refusal(&IgError::RateLimited.into()));
+        assert!(is_a_refusal(
+            &anyhow::Error::new(IgError::FeedbackRequired).context("highlight 2")
+        ));
+        assert!(!is_a_refusal(&anyhow::anyhow!("a file would not write")));
+        let canceled: anyhow::Error = IgError::Canceled.into();
+        assert!(was_canceled(&canceled));
+        assert_eq!(
+            crate::runtime::exit::exit_code_for(&canceled),
+            ExitCode::Interrupted
+        );
     }
 
     /// Every highlight not saved is counted, the ones never tried included.
