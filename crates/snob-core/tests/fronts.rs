@@ -131,7 +131,6 @@ const EVERY_FRONT_MAY_NAME: [(&str, &str); 3] = [
 
 /// Today's counts: a file, a name, and the most of it the file may hold.
 const BOUNDS: &[(&str, &str, usize)] = &[
-    ("apps/desktop/src/backend/engine/auth.rs", "App::open", 1),
     (
         "crates/snob-cli/src/commands/common.rs",
         "App::open_with",

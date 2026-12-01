@@ -101,7 +101,8 @@ Left to move, in the order they depend on each other:
 1. A person's own `-d` (files named by the listing's numbers, `-o FILE`, `-o -`,
    whole highlights through `actions::highlights::save_highlights`, which keeps
    the pace between them and stops at the first refusal), a post looked into from
-   a grid, and the app's tabs, largest picture and login.
+   a grid, and the app's tabs, largest picture and login (whose readiness,
+   check and welcome are the engine's, `runtime::login`).
 2. The last seal: every bound of `crates/snob-core/tests/fronts.rs` at 0 and the
    engine's insides no longer public.
 
@@ -422,7 +423,8 @@ compile; the session is an explicit header on the one client meant to carry it.
   from the browser's tab after the app's login and its day's check of the
   session, which sends nothing (`snob_engine::runtime::viewer::look_again`). **Asked
   for once only: right after the app's login**, the account's own profile
-  (`snob_engine::runtime::viewer::read_after_login`, one request), which fills the
+  (`snob_engine::runtime::viewer::read_after_login`, one request, both
+  through `runtime::login::welcome`), which fills the
   card and the cache with its counters and downloads its small and largest
   pictures, so the welcome, the menu and its own page draw at once. The
   picture (the cache's `pictures/<pk>.jpg`) is one download from the CDN
@@ -496,6 +498,15 @@ compile; the session is an explicit header on the one client meant to carry it.
   `-shm` file that was not there before; while another process has the
   database open they stay, and nothing is folded in.
 - `snob purge` removes everything but the binary.
+
+### Signing in
+
+**Where the session goes is settled before anything is asked or captured**
+(`runtime::login::ready_store`, which every front calls first): the keyring,
+or a private file where none answers (`Ready::fell_back`, which a front
+says), and a data directory that takes a file. A browser login and a paste
+check the directory again before a window opens or the session is sent, so
+nobody finishes a two-factor login with nowhere to keep it.
 
 ### Signing out
 

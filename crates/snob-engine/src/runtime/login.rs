@@ -5,7 +5,9 @@
 //! says while it works goes out as notices (`host`); how it ended comes back
 //! as data ([`Stored`], and [`failure_of`] for an error), never as a line.
 //! Which method, which browser and which account are asked by whoever runs
-//! it, before any of this starts.
+//! it, before any of this starts, and after [`ready_store`] said there is
+//! somewhere to keep the session. **A login's check is held to the front's
+//! limits** (`OpenConfig::max_wait`), as every request is.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -13,7 +15,7 @@ use std::sync::Arc;
 use crate::store::fs_security::{is_safe_to_remove, remove_tree_patiently};
 use crate::store::paths::{AccountPaths, AppPaths};
 use crate::store::registry::Registry;
-use crate::store::secrets::SecretStore;
+use crate::store::secrets::{Backend, SecretStore};
 use anyhow::{Context, Result};
 use snob_core::session::Session;
 use snob_ig::error::IgError;
@@ -129,6 +131,79 @@ pub struct Opened<'a> {
     pub kept_at: &'a Path,
 }
 
+/// Where a login's session goes, settled before anything is asked.
+#[derive(Clone)]
+pub struct Ready {
+    /// The store to hand the login: the one asked for, or a private file in
+    /// the data directory where no keyring answers.
+    pub store: SecretStore,
+    /// The keyring was asked for and none answered, so the session goes to
+    /// that file: a front says so.
+    pub fell_back: bool,
+}
+
+/// **Settled before anything is asked or captured**, so nobody completes a
+/// two-factor login only to be told there was nowhere to put the result:
+/// the keyring, or a private file where none answers, and a data directory
+/// that takes a file, which the account's database goes under once the
+/// login says whose it is. `probe_writable` returns as soon as the keyring
+/// answers and never touches the data directory, hence the second check.
+pub fn ready_store(store: SecretStore, paths: &AppPaths) -> Result<Ready> {
+    let wanted = store.backend();
+    let usable = store.probe_writable().map_err(|e| {
+        anyhow::anyhow!(
+            "{e}\n\
+             There is nowhere to put the session: neither the system keyring nor \
+             a file in the data directory could be written."
+        )
+    })?;
+    data_dir_takes_a_file(paths)?;
+    Ok(Ready {
+        store: store.using(usable),
+        fell_back: wanted == Backend::Keyring && usable == Backend::File,
+    })
+}
+
+/// Whether the data directory takes a file, made first when it is not
+/// there: a file written and removed.
+fn data_dir_takes_a_file(paths: &AppPaths) -> Result<()> {
+    let cannot = || format!("{} cannot be written to", paths.data_dir().display());
+    paths.ensure_dirs().with_context(cannot)?;
+    let probe = paths.data_dir().join(".write-probe");
+    std::fs::write(&probe, b"probe").with_context(cannot)?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(())
+}
+
+/// What the app does once its login stored a session, and at no other time:
+/// the account looked at again in the browser its check went out from
+/// (`viewer::look_again`), then, when its name is known, its own profile
+/// read once (`viewer::read_after_login`), so a welcome, the menu and its
+/// page draw at once. Held to `config` as the login was. **Never an error**:
+/// what it could not read is drawn once it is.
+pub async fn welcome(paths: &AppPaths, secrets: &SecretStore, viewer: &Viewer, config: OpenConfig) {
+    let account = paths.account(viewer.pk);
+    let front = || host::Front {
+        notices: host::current_notices(),
+        ..host::Front::quiet()
+    };
+    match crate::runtime::app::App::open_with(
+        &secrets.session_of(&account),
+        &account,
+        front,
+        config,
+    ) {
+        Ok(Some(app)) => {
+            crate::runtime::viewer::look_again(&app, &account).await;
+            if let Some(name) = viewer.username.as_deref().filter(|name| !name.is_empty()) {
+                crate::runtime::viewer::read_after_login(&app, &account, name).await;
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::debug!(error = %e, "the account was not read after its login"),
+    }
+}
+
 /// Logs in with snob's own browser: `capture` opens it on the profile it is
 /// handed and comes back with the session's cookies and the User-Agent they
 /// belong to ([`in_a_window`], or a relay of the caller's).
@@ -139,6 +214,7 @@ pub async fn by_browser(
     store: SecretStore,
     paths: &AppPaths,
     cancel: &CancelToken,
+    config: OpenConfig,
     capture: impl AsyncFnOnce(Opened<'_>) -> Result<(BrowserCookies, String)>,
 ) -> Result<Option<Stored>> {
     by_browser_with(
@@ -146,7 +222,7 @@ pub async fn by_browser(
         store,
         paths,
         cancel,
-        OpenConfig::default(),
+        config,
         host::current_notices(),
         capture,
     )
@@ -169,6 +245,8 @@ pub async fn by_browser_with(
         renewing,
         method,
     } = login;
+    // Before the browser opens: a login done in it would have nowhere to go.
+    data_dir_takes_a_file(paths)?;
     let (profile, existed) = match &renewing {
         Some(previous) => {
             owner::release(paths, Some(previous.pk)).await;
@@ -461,6 +539,7 @@ pub async fn by_paste(
     store: SecretStore,
     paths: &AppPaths,
     cancel: &CancelToken,
+    config: OpenConfig,
 ) -> Result<Stored> {
     by_paste_with(
         sessionid,
@@ -469,7 +548,7 @@ pub async fn by_paste(
         store,
         paths,
         cancel,
-        OpenConfig::default(),
+        config,
         host::current_notices(),
     )
     .await
@@ -488,6 +567,9 @@ pub async fn by_paste_with(
     notices: Arc<dyn Notices>,
 ) -> Result<Stored> {
     let mut session = login::session_from_paste(sessionid, &agent.user_agent)?;
+    // Before the session is checked: one Instagram took would have nowhere
+    // to go.
+    data_dir_takes_a_file(paths)?;
     session.user_agent_pinned = agent.pinned;
     session.browser = agent.browser;
     // The requests go out from the browser that made the account's profile,
@@ -568,6 +650,7 @@ pub async fn finish(
     paths: &AppPaths,
     renewing: Option<&Viewer>,
     cancel: &CancelToken,
+    config: OpenConfig,
 ) -> Result<Stored> {
     finish_with(
         session,
@@ -576,7 +659,7 @@ pub async fn finish(
         paths,
         renewing,
         cancel,
-        OpenConfig::default(),
+        config,
         host::current_notices(),
     )
     .await

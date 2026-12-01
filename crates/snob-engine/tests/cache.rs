@@ -92,6 +92,7 @@ async fn signed_in(sandbox: &Sandbox, pk: u64, tag: &str) -> (App, String) {
         sandbox.secrets(),
         &sandbox.paths,
         &CancelToken::default(),
+        snob_engine::runtime::app::OpenConfig::default(),
     )
     .await
     .unwrap();

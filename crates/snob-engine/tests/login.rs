@@ -99,6 +99,7 @@ async fn paste(sandbox: &Sandbox, sessionid: &str) -> anyhow::Result<login::Stor
         sandbox.secrets(),
         &sandbox.paths,
         &CancelToken::default(),
+        snob_engine::runtime::app::OpenConfig::default(),
     )
     .await
 }
@@ -252,6 +253,7 @@ async fn the_profile_a_browser_login_happened_in_becomes_the_accounts() {
         sandbox.secrets(),
         &sandbox.paths,
         &CancelToken::default(),
+        snob_engine::runtime::app::OpenConfig::default(),
         async |opened: Opened<'_>| {
             assert!(
                 opened.profile.is_dir(),
@@ -292,6 +294,7 @@ async fn a_browser_login_canceled_stores_nothing_and_removes_its_profile() {
         sandbox.secrets(),
         &sandbox.paths,
         &cancel,
+        snob_engine::runtime::app::OpenConfig::default(),
         async |opened: Opened<'_>| {
             opened_at = Some(opened.profile.to_path_buf());
             cancel.cancel();
@@ -322,6 +325,7 @@ async fn a_window_closed_before_a_login_is_an_error_a_program_can_tell() {
         sandbox.secrets(),
         &sandbox.paths,
         &CancelToken::default(),
+        snob_engine::runtime::app::OpenConfig::default(),
         async |opened: Opened<'_>| {
             opened_at = Some(opened.profile.to_path_buf());
             Err(cdp::WindowClosed.into())
@@ -332,6 +336,65 @@ async fn a_window_closed_before_a_login_is_an_error_a_program_can_tell() {
 
     assert_eq!(login::failure_of(&error), Failure::WindowClosed);
     assert!(!opened_at.expect("the browser was opened").exists());
+}
+
+/// A data directory that takes no file refuses a login **before anything is
+/// asked or captured**: no window opens on it, and a pasted session is never
+/// sent to be checked, since one Instagram took would have nowhere to go.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_login_into_a_read_only_directory_is_refused_before_any_capture() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    world();
+    // A directory the data directory cannot be made in, which `ensure_dirs`
+    // would otherwise make private and so writable again.
+    let root = tempfile::tempdir().unwrap();
+    let locked = root.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    let mode = |mode| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode));
+    mode(0o555).unwrap();
+    // Root writes anyway, and there is nothing to refuse.
+    if std::fs::write(locked.join("root-writes"), b"").is_ok() {
+        mode(0o755).unwrap();
+        eprintln!("the directory is written to all the same; skipping");
+        return;
+    }
+    let sandbox = Sandbox::under(&locked, None, false).unwrap();
+
+    assert!(
+        login::ready_store(sandbox.secrets(), &sandbox.paths).is_err(),
+        "nowhere to keep a session"
+    );
+
+    if let Some(browser) = a_browser() {
+        let mut captured = false;
+        let refused = login::by_browser(
+            ByBrowser {
+                browser: &browser,
+                user_agent_pinned: false,
+                renewing: None,
+                method: Method::Browser,
+            },
+            sandbox.secrets(),
+            &sandbox.paths,
+            &CancelToken::default(),
+            snob_engine::runtime::app::OpenConfig::default(),
+            async |_: Opened<'_>| {
+                captured = true;
+                Err(anyhow::anyhow!("the browser opened"))
+            },
+        )
+        .await;
+        assert!(refused.is_err());
+        assert!(!captured, "no window was opened");
+    }
+
+    let session = sessionid(world::ME, "read-only");
+    assert!(paste(&sandbox, &session).await.is_err());
+    assert!(asked_with(&session).await.is_empty(), "nothing was sent");
+    mode(0o755).unwrap();
+    assert!(!sandbox.paths.data_dir().exists(), "nothing was made");
 }
 
 /// Two accounts signed in, each with a browser profile of its own.

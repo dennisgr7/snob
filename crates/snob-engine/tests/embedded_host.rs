@@ -323,6 +323,7 @@ async fn on_the_fake() -> (tempfile::TempDir, Engine) {
         engine.secrets().clone(),
         engine.paths(),
         &CancelToken::default(),
+        engine.limits(),
     )
     .await
     .expect("signed in");

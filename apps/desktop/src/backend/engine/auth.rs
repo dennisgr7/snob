@@ -10,7 +10,7 @@ use snob_engine::browser;
 use snob_engine::platform::log;
 use snob_engine::platform::system::sync::lock;
 use snob_engine::runtime::account;
-use snob_engine::runtime::app::{App, Viewer};
+use snob_engine::runtime::app::{OpenConfig, Viewer};
 use snob_engine::runtime::login::{self, Agent, ByBrowser, Failure, Opened};
 use snob_engine::runtime::logout::Leaving;
 use snob_engine::runtime::paths::AppPaths;
@@ -66,8 +66,12 @@ fn failed(paths: &AppPaths, pk: Option<Pk>, error: &anyhow::Error) -> SignIn {
 /// so the welcome, the menu and its page draw at once. **Not at any other
 /// time**: a start reads the files alone, and the day's check of the
 /// session only looks at the tab again.
-async fn done(paths: &AppPaths, secrets: &SecretStore, viewer: Viewer) -> SignIn {
-    let account = paths.account(viewer.pk);
+async fn done(
+    paths: &AppPaths,
+    secrets: &SecretStore,
+    viewer: Viewer,
+    limits: OpenConfig,
+) -> SignIn {
     // **The name the list of accounts keeps when the login's check did not
     // read one** (a push-back on it, a check skipped in a pause): what a
     // start would show, shown from the welcome on rather than once the
@@ -76,33 +80,17 @@ async fn done(paths: &AppPaths, secrets: &SecretStore, viewer: Viewer) -> SignIn
         let registry = account::load_registry(paths).ok()?;
         account::username(&registry, viewer.pk).map(str::to_string)
     });
-    let opened = App::open(&secrets.session_of(&account), &account, || host::Front {
-        notices: host::current_notices(),
-        ..host::Front::quiet()
-    });
-    match opened {
-        Ok(Some(app)) => {
-            snob_engine::runtime::viewer::look_again(&app, &account).await;
-            if let Some(name) = &username {
-                snob_engine::runtime::viewer::read_after_login(&app, &account, name).await;
-            }
-        }
-        Ok(None) => {}
-        Err(e) => tracing::debug!(error = %e, "the account's picture was not fetched"),
-    }
+    let named = Viewer {
+        pk: viewer.pk,
+        username: username.clone(),
+    };
+    login::welcome(paths, secrets, &named, limits).await;
     Prefs::change(paths, |prefs| {
         prefs.expired = prefs.expired.filter(|pk| *pk != viewer.pk);
         // A login is a check that answered.
         prefs.note_checked(viewer.pk, snob_core::clock::now());
     });
     SignIn::Done(account_of(paths, viewer.pk, username, true))
-}
-
-/// The store a login writes to: the keyring, or a private file where there
-/// is none, as `snob login` settles it before anything is asked.
-fn writable(secrets: &SecretStore) -> anyhow::Result<SecretStore> {
-    let usable = secrets.probe_writable()?;
-    Ok(secrets.clone().using(usable))
 }
 
 /// The sign-out of `pk` alone, **by name, which never widens**: with no
@@ -212,6 +200,7 @@ impl AuthBackend for EngineBackend {
     fn sign_in_with(&self, session_id: Secret, browser: Option<String>) -> Answer<SignIn> {
         lock(&self.cursors).let_go();
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let limits = self.engine.limits();
         self.runtime.run(move || async move {
             tracing::info!(method = "paste", "signing in");
             // The session is sent as the browser it was copied from, which
@@ -223,15 +212,17 @@ impl AuthBackend for EngineBackend {
             let Some(browser) = detected else {
                 return failed(&paths, None, &anyhow::Error::new(login::NoBrowser));
             };
-            let stored = match writable(&secrets) {
-                Ok(secrets) => {
+            // As `snob login` settles it, before anything is sent.
+            let stored = match login::ready_store(secrets.clone(), &paths) {
+                Ok(ready) => {
                     login::by_paste(
                         session_id.expose(),
                         Agent::of(&browser),
                         None,
-                        secrets,
+                        ready.store,
                         &paths,
                         &CancelToken::default(),
+                        limits.clone(),
                     )
                     .await
                 }
@@ -242,7 +233,7 @@ impl AuthBackend for EngineBackend {
                     Prefs::change(&paths, |prefs| {
                         prefs.browser = Some(browser.name.to_string());
                     });
-                    done(&paths, &secrets, stored.viewer).await
+                    done(&paths, &secrets, stored.viewer, limits).await
                 }
                 Err(e) => {
                     let pk = snob_core::session::Session::from_sessionid(
@@ -261,6 +252,7 @@ impl AuthBackend for EngineBackend {
     fn sign_in_in_a_window(&self, renewing: Option<Pk>, stop: CancelToken) -> Answer<SignIn> {
         lock(&self.cursors).let_go();
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let limits = self.engine.limits();
         self.runtime.run(move || async move {
             tracing::info!(method = "browser", "signing in");
             let Some(browser) = browser::detect() else {
@@ -272,8 +264,10 @@ impl AuthBackend for EngineBackend {
                     .ok()
                     .and_then(|registry| account::username(&registry, pk).map(str::to_string)),
             });
-            let stored = match writable(&secrets) {
-                Ok(secrets) => {
+            // Before the window opens: a login done in it would have
+            // nowhere to go.
+            let stored = match login::ready_store(secrets.clone(), &paths) {
+                Ok(ready) => {
                     login::by_browser(
                         ByBrowser {
                             browser: &browser,
@@ -281,9 +275,10 @@ impl AuthBackend for EngineBackend {
                             renewing: renewing.clone(),
                             method: login::Method::Browser,
                         },
-                        secrets,
+                        ready.store,
                         &paths,
                         &stop,
+                        limits.clone(),
                         async |opened: Opened<'_>| {
                             login::in_a_window(
                                 &browser,
@@ -300,7 +295,7 @@ impl AuthBackend for EngineBackend {
                 Err(e) => Err(e),
             };
             match stored {
-                Ok(Some(stored)) => done(&paths, &secrets, stored.viewer).await,
+                Ok(Some(stored)) => done(&paths, &secrets, stored.viewer, limits).await,
                 Ok(None) => SignIn::GaveUp,
                 // Closing the window is a change of mind.
                 Err(e) if login::failure_of(&e) == Failure::WindowClosed => SignIn::GaveUp,

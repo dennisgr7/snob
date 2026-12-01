@@ -5,7 +5,7 @@
 //! anything, so nobody completes a two-factor login only to be told afterwards
 //! that there was nowhere to put the result.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use snob_engine::browser;
 use snob_engine::platform::system::{interrupt, seat};
 use snob_engine::runtime::app::Viewer;
@@ -13,7 +13,7 @@ use snob_engine::runtime::exit::{self, ExitCode, ExitError};
 use snob_engine::runtime::login::{self, Agent, ByBrowser, Check, Method, Opened, Stored};
 use snob_engine::runtime::paths::AppPaths;
 use snob_engine::runtime::relay::Relay;
-use snob_engine::runtime::secrets::{Backend, SecretStore};
+use snob_engine::runtime::secrets::SecretStore;
 use snob_engine::runtime::sentences;
 
 use crate::cli::LoginArgs;
@@ -31,18 +31,10 @@ pub async fn run(
 ) -> Result<ExitCode> {
     // Before anything is asked for: if the session cannot be stored anywhere,
     // better to find out now than after two-factor authentication.
-    let wanted = store.backend();
-    let usable = match store.probe_writable() {
-        Ok(backend) => backend,
-        Err(e) => bail!(
-            "{e}\n\
-             There is nowhere to put the session: neither the system keyring nor \
-             a file in the data directory could be written."
-        ),
-    };
+    let ready = login::ready_store(store, paths)?;
 
     // Falling back is fine.
-    if wanted == Backend::Keyring && usable == Backend::File {
+    if ready.fell_back {
         ui::warn(
             "no system keyring is available here, so the session goes to a \
              protected file instead.\n\
@@ -50,12 +42,7 @@ pub async fn run(
              desktop session — and the file is readable only by you.",
         );
     }
-    let store = store.using(usable);
-
-    // Before anything is asked for, and this is the half the probe above does
-    // not cover: `probe_writable` returns as soon as the keyring answers, so it
-    // never touches the data directory at all on a machine that has one.
-    writable(paths)?;
+    let store = ready.store;
 
     let Some(method) = choose_method(&args)? else {
         ui::info("Login canceled.");
@@ -118,17 +105,6 @@ fn renew_or_add(account: &Viewer) -> Result<Option<bool>> {
         &[again.as_str(), "Add another account"],
     )?;
     Ok(chosen.map(|i| i == 0))
-}
-
-/// Whether the data directory takes a file: the account's database goes
-/// under it once the login says whose it is.
-fn writable(paths: &AppPaths) -> Result<()> {
-    paths.ensure_dirs()?;
-    let probe = paths.data_dir().join(".write-probe");
-    std::fs::write(&probe, b"probe")
-        .with_context(|| format!("{} cannot be written to", paths.data_dir().display()))?;
-    let _ = std::fs::remove_file(&probe);
-    Ok(())
 }
 
 /// Works out the method: whatever the flags say, or whatever the user picks
@@ -253,6 +229,7 @@ async fn by_browser(
         store,
         paths,
         &cancel,
+        crate::front::open_config(),
         async |opened: Opened<'_>| {
             if remote {
                 ui::info(&format!(
@@ -350,6 +327,7 @@ async fn by_paste(args: LoginArgs, store: SecretStore, paths: &AppPaths) -> Resu
         store,
         paths,
         &cancel,
+        crate::front::open_config(),
     )
     .await?;
     Ok(say(&stored))

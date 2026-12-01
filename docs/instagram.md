@@ -181,7 +181,8 @@ is left out without a browser.
 - **Slow answers lengthen waits, never shorten them** (`Pacer::slowed`). Load
   headers are recorded in `answers` and never acted on.
 - `--max-wait` refuses a wait for the budget before anything is charged; it
-  never cuts a sitting's rest.
+  never cuts a sitting's rest. A login's check is held to it too (the
+  front's `OpenConfig`, which `login::by_paste` and `by_browser` take).
 
 The persistent budget under the pace (GCRA, `store/db/rate_budget.rs`):
 
