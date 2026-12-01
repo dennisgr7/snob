@@ -21,15 +21,24 @@ use snob_engine::{Engine, EngineConfig, Helper, Layout, Opened, Transport};
 /// and that is the case that breaks something.
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> std::process::ExitCode {
+    use clap::{CommandFactory, FromArgMatches};
+    let began = std::time::Instant::now();
     // First, so even `snob` typed with no command (`no_command`) has it.
     snob_cli::front::install();
-    let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
+    let matches = match Cli::command().try_get_matches() {
+        Ok(matches) => matches,
         Err(e) if e.kind() == clap::error::ErrorKind::MissingSubcommand => {
-            return no_command();
+            return no_command(began);
         }
         Err(e) => e.exit(),
     };
+    let cli = Cli::from_arg_matches(&matches)
+        .map_err(|e| e.format(&mut Cli::command()))
+        .unwrap_or_else(|e| e.exit());
+    // What was typed, for the recorder: the command and the flags, never a
+    // value.
+    let used = snob_cli::telemetry::Used::of(&matches);
+    drop(matches);
     if let Err(refused) = cli.validate() {
         refused.exit();
     }
@@ -41,14 +50,22 @@ async fn main() -> std::process::ExitCode {
     // own, which a debug build copies from frame to frame on its way into
     // the runtime (`boxed`, below, has the numbers).
     let code = match boxed(|| {
-        snob_engine::foundations::host::with_notices(snob_cli::front::notices(), boxed(|| run(cli)))
+        snob_engine::foundations::host::with_notices(
+            snob_cli::front::notices(),
+            boxed(|| run(cli, wording)),
+        )
     })
     .await
     {
-        Ok(code) => code,
+        Ok(code) => {
+            snob_cli::telemetry::finish(used, code, began.elapsed());
+            code
+        }
         Err(e) => {
             snob_cli::report::print_error(&e, wording);
-            snob_engine::foundations::exit::exit_code_for(&e)
+            let code = snob_engine::foundations::exit::exit_code_for(&e);
+            snob_cli::telemetry::finish(used, code, began.elapsed());
+            code
         }
     };
     std::process::ExitCode::from(snob_engine::foundations::exit::code(code))
@@ -86,7 +103,7 @@ fn in_the_background(command: &Command) -> Option<(&'static str, &snob_cli::cli:
 }
 
 /// `snob` typed with no command.
-fn no_command() -> std::process::ExitCode {
+fn no_command(began: std::time::Instant) -> std::process::ExitCode {
     use clap::CommandFactory;
     use std::io::IsTerminal;
     if !std::io::stdout().is_terminal() {
@@ -105,18 +122,20 @@ fn no_command() -> std::process::ExitCode {
     let shown = trust_from(&cli)
         .and_then(|_| wiring(&cli))
         .and_then(|(paths, _, _)| {
+            snob_engine::telemetry::begin(&paths, snob_cli::telemetry::process(&cli));
             commands::start::run(&paths, cli.account.as_deref(), env.as_deref())
         });
     let code = shown.unwrap_or_else(|e| {
         snob_cli::report::print_error(&e, snob_cli::report::Wording::Prose);
         snob_engine::foundations::exit::exit_code_for(&e)
     });
+    snob_cli::telemetry::finish(snob_cli::telemetry::Used::nothing(), code, began.elapsed());
     std::process::ExitCode::from(snob_engine::foundations::exit::code(code))
 }
 
 /// Whether a failure is told in JSON: when the answer was going to be.
 fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
-    use snob_cli::cli::{AccountCommand, Format, JobsCommand, WatchCommand};
+    use snob_cli::cli::{AccountCommand, Format, JobsCommand, TelemetryCommand, WatchCommand};
     use snob_cli::output::effective_format;
     use snob_cli::report::Wording;
 
@@ -181,6 +200,16 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
         // reason.
         Command::Logout(args) => args.all && cli.stop_when_stdin_closes,
         Command::Update(args) => args.json,
+        Command::Telemetry(args) => match &args.command {
+            None => args.output.json,
+            Some(
+                TelemetryCommand::Status(output)
+                | TelemetryCommand::On(output)
+                | TelemetryCommand::Off(output)
+                | TelemetryCommand::Forget(output),
+            ) => output.json,
+            Some(TelemetryCommand::Show(show)) => show.output.json,
+        },
         // Detached, with nobody reading: their errors go to the log.
         Command::Updater(_) => false,
         // A job's own processes answer in JSON, as the server reading them
@@ -256,10 +285,13 @@ fn wiring(cli: &Cli) -> anyhow::Result<(AppPaths, bool, Option<String>)> {
     Ok((AppPaths::discover()?, cli.no_keyring, None))
 }
 
-async fn run(cli: Cli) -> anyhow::Result<Outcome> {
+async fn run(cli: Cli, wording: snob_cli::report::Wording) -> anyhow::Result<Outcome> {
     // First, so a typo in a root's path is an error before anything is done.
     let trust = trust_from(&cli)?;
     let (paths, no_keyring, keyring_namespace) = wiring(&cli)?;
+    let process = snob_cli::telemetry::process(&cli);
+    snob_engine::telemetry::begin(&paths, process.clone());
+    snob_cli::telemetry::at_start(&paths, &process, wording);
     if let Some(role) = unwatched(&cli.command) {
         snob_engine::platform::log::keep_crashes(
             &snob_engine::platform::log::dir(&paths),
@@ -371,6 +403,8 @@ async fn run(cli: Cli) -> anyhow::Result<Outcome> {
     let mcp_settings = matches!(cli.command, Command::Mcp(_));
     #[cfg(not(feature = "mcp"))]
     let mcp_settings = false;
+    // Neither does what snob recorded of itself.
+    let telemetry = matches!(cli.command, Command::Telemetry(_));
     // Its own lines carry the command line's flags; the owner of the browsers
     // is given where its files are.
     let helper = Helper::this_binary(Vec::new(), detached_globals(&cli)?)?;
@@ -383,7 +417,7 @@ async fn run(cli: Cli) -> anyhow::Result<Outcome> {
             secrets: store,
             trust,
             helper: Some(helper),
-            transport: if jobs || mcp_settings {
+            transport: if jobs || mcp_settings || telemetry {
                 Transport::Nothing
             } else {
                 Transport::from_env()
@@ -391,6 +425,7 @@ async fn run(cli: Cli) -> anyhow::Result<Outcome> {
             // `purge` removes the old layout with the rest, an import reads
             // its own file, and a fetch reads no account's files.
             layout: if mcp_settings
+                || telemetry
                 || matches!(
                     cli.command,
                     Command::Purge(_) | Command::Import(_) | Command::Fetch(_)
@@ -407,7 +442,7 @@ async fn run(cli: Cli) -> anyhow::Result<Outcome> {
             writes_a_day: snob_engine::agents::mcp_acts::WRITES_A_DAY,
             notices: snob_cli::front::notices(),
             stop,
-            process: snob_engine::telemetry::EMBEDDED,
+            process,
         })
     })
     .await?;
@@ -672,6 +707,7 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
         }
         Command::Import(command) => commands::import::run(command),
         Command::Fetch(args) => boxed(|| commands::fetch::run(args)).await,
+        Command::Telemetry(args) => boxed(|| commands::telemetry::run(args)).await,
         // Answered at the top, and in `run`.
         Command::BrowserOwner
         | Command::Job(_)

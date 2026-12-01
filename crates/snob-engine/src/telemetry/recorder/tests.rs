@@ -309,3 +309,73 @@ fn structures_are_written_once_and_fetches_as_one_sum() {
         }]
     );
 }
+
+#[test]
+fn a_recorder_off_at_its_start_records_once_read_again_on() {
+    let (_tmp, paths) = sandbox();
+    let off = setting::Stored {
+        enabled: false,
+        ..setting::Stored::default()
+    };
+    setting::keep(&paths, &off).unwrap();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    recorder.record(Event::Setting { on: true });
+    assert!(!recorder.reread(), "still off");
+
+    setting::keep(&paths, &setting::Stored::default()).unwrap();
+    assert!(recorder.reread(), "read again now, not at a write");
+    recorder.record(Event::Setting { on: true });
+    recorder.flush(Duration::from_secs(5));
+    assert_eq!(kinds(&paths), ["setting"]);
+
+    setting::keep(&paths, &off).unwrap();
+    assert!(!recorder.reread());
+    recorder.record(failure());
+    recorder.flush(Duration::from_secs(5));
+    assert_eq!(kinds(&paths), ["setting"], "turned off at once");
+
+    let by_env = Recorder::start(&paths, COMMAND, true);
+    setting::keep(&paths, &setting::Stored::default()).unwrap();
+    assert!(!by_env.reread(), "the environment wins");
+}
+
+#[test]
+fn forgetting_lets_go_of_the_file_and_recording_goes_on_in_a_new_one() {
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    recorder.record(Event::Setting { on: true });
+    recorder.flush(Duration::from_secs(5));
+    assert_eq!(kinds(&paths), ["started", "setting"]);
+
+    // Queued and not written yet: forgotten with the rest.
+    recorder.record(Event::Setting { on: false });
+    recorder.forget().unwrap();
+    assert!(!paths.telemetry_dir().exists());
+    assert!(recorder.enabled());
+
+    recorder.record(failure());
+    recorder.flush(Duration::from_secs(5));
+    assert_eq!(kinds(&paths), ["failed"]);
+    drop(recorder);
+
+    let (_tmp, paths) = sandbox();
+    let stopped = Recorder::start(&paths, COMMAND, false);
+    stopped.flush(Duration::from_secs(5));
+    stopped.stop();
+    stopped.forget().unwrap();
+    assert!(
+        !paths.telemetry_dir().exists(),
+        "removed with no writer to ask"
+    );
+}
+
+#[test]
+fn a_process_ends_once() {
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    assert!(recorder.finishing());
+    assert!(!recorder.finishing());
+    assert!(recorder.records_into(&AppPaths::rooted_at(paths.data_dir().parent().unwrap())));
+    let (_other, elsewhere) = sandbox();
+    assert!(!recorder.records_into(&elsewhere));
+}

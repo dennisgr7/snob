@@ -2,7 +2,7 @@
 //! that holds each front to the use cases it offers (`tests/parity.rs`).
 
 use super::{Spec, UseCase};
-use super::{accounts, automations, content, history, jobs, lists, mcp, media, writes};
+use super::{accounts, automations, content, history, jobs, lists, mcp, media, telemetry, writes};
 
 /// One use case, as the parity guard reads it.
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +68,8 @@ pub fn entries() -> Vec<Entry> {
         media::highlights::entry(),
         media::pfp::entry(),
         media::stories::entry(),
+        telemetry::recorded::entry(),
+        telemetry::settings::entry(),
         writes::card::entry(),
         writes::follow::entry(),
         writes::like::entry(),

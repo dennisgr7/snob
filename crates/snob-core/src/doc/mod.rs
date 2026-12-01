@@ -25,6 +25,7 @@ pub mod schema;
 pub mod sign_out;
 pub mod status;
 pub mod storage;
+pub mod telemetry;
 pub mod whoami;
 pub mod writes;
 
@@ -135,6 +136,7 @@ pub fn samples() -> Vec<Sample> {
         sign_out::samples(),
         status::samples(),
         storage::samples(),
+        telemetry::samples(),
         whoami::samples(),
         writes::samples(),
     ]

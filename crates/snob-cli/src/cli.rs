@@ -371,7 +371,9 @@ Environment:
                     is wrong: kitty, iterm, sixel, or blocks
   SNOB_CSRFTOKEN, SNOB_SIGNING_KEY
                     the two secrets a command line would otherwise carry;
-                    see \"snob login --help\" and \"snob watch --help\"",
+                    see \"snob login --help\" and \"snob watch --help\"
+  SNOB_TELEMETRY    0 records nothing of how snob runs, whatever \"snob
+                    telemetry\" was told; DO_NOT_TRACK=1 does the same",
     mcp_key_variable!()
 );
 
@@ -816,6 +818,22 @@ pub enum Command {
     )]
     Update(UpdateArgs),
 
+    /// What snob records of how it runs, on this computer only: see it, turn
+    /// it off, forget it
+    #[command(
+        args_conflicts_with_subcommands = true,
+        after_help = "snob keeps a record of how it runs: which commands and actions ran and \
+                      how they ended, how each request to Instagram went and the structure of \
+                      its answer, never a value in it. It is kept on this computer, thirty days \
+                      and at most 128 MiB, and is never sent anywhere. Nothing in it names an \
+                      account, a person, an address or a file.\n\n\
+                      With no subcommand, the same as \"status\". \"off\" records nothing more \
+                      and keeps what is there until it ages out or is forgotten; \"forget\" \
+                      removes it all and leaves the choice as it is. SNOB_TELEMETRY=0 or \
+                      DO_NOT_TRACK=1 record nothing, whatever was chosen here."
+    )]
+    Telemetry(TelemetryArgs),
+
     /// The process that runs the browsers for every command (`owner`).
     /// Started by the commands themselves; nobody types it.
     #[command(name = snob_engine::browser::owner::COMMAND, hide = true)]
@@ -830,6 +848,42 @@ pub enum Command {
     /// `snob mcp`; nobody types them.
     #[command(name = snob_engine::jobs::COMMAND, hide = true, subcommand)]
     Job(JobCommand),
+}
+
+/// `snob telemetry`.
+#[derive(Args, Debug)]
+pub struct TelemetryArgs {
+    #[command(subcommand)]
+    pub command: Option<TelemetryCommand>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TelemetryCommand {
+    /// Whether snob records, how much it keeps, and an export waiting to be
+    /// offered
+    Status(StatusOutputArgs),
+    /// The newest events recorded, oldest first
+    Show(TelemetryShowArgs),
+    /// Record again
+    On(StatusOutputArgs),
+    /// Record nothing more; what is kept stays until it ages out or is
+    /// forgotten
+    Off(StatusOutputArgs),
+    /// Remove everything recorded; whether snob records stays as it is
+    Forget(StatusOutputArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct TelemetryShowArgs {
+    /// How many of the newest events
+    #[arg(long, value_name = "N", default_value_t = 20)]
+    pub last: u32,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
 }
 
 /// `snob update`.

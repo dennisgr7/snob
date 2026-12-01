@@ -675,9 +675,11 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   bytes, which a test holds); past the size, the oldest tenth goes until it is under
   nine tenths, at most once an hour.
 - **On or off.** `<config>/telemetry.json` (`{schema, enabled, noticed}`) is read again
-  at every write, so turning it off stops a running app or server within seconds; a
-  file that does not read is off. `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` turn it off
-  whatever the file says. Off, nothing is recorded and no file is made.
+  at every write, so turning it off stops a running app or server within seconds, and
+  at once in the process that turned it (`telemetry::reread`, which also turns on a
+  process that started off); a file that does not read is off. `SNOB_TELEMETRY=0` or
+  `DO_NOT_TRACK=1` turn it off whatever the file says. Off, nothing is recorded and no
+  file is made.
   `telemetry::notice::TEXT` is the one sentence each front says once (`notice::due`,
   `notice::shown`).
 - **The offer to export** (`telemetry::offer`): a write holding a crash, or a failure
@@ -687,10 +689,31 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
 - **A panic** leaves its record and the 64 events before it in
   `telemetry/crash-<ms>-<pid>.json`, written at once; the next process to write moves it
   into the file and raises the offer.
+- **Forgetting** (`telemetry::forget`) is done on the writer's thread: what is queued
+  is dropped and the file let go of before the directory goes, which Windows needs.
+  Recording goes on into a file made again at the next write; the choice stays.
 - **Purge and sign-out.** A whole `purge` stops the recorder for good
   (`telemetry::stop`) and lets go of the file before the data directory goes, and a
   write never makes the data directory again. `purge --account`, `logout` and
   forgetting an account's history leave it: no row names an account.
+
+### Seeing and switching it
+
+- **Use cases for a person alone** (`api::telemetry`): `Settings` (`telemetry`:
+  shown, turned on or off, forgotten; the document `doc::telemetry::Telemetry`, with
+  why it is off, how much is kept, the caps and the export waiting to be offered),
+  `Recorded` (`telemetry_recorded`: the newest events, oldest first, and how many of
+  each kind are kept). Each sends nothing, acts as nobody (`Who::Nobody`) and is
+  answered in a cooldown. **MCP offers none of them**: what was recorded of a person's
+  use is theirs to read and hand over, and an agent never names a file on this
+  computer. The app's page comes with its settings section.
+- **The run number never leaves the file**: what is shown numbers each process's run
+  from 1 in the order it comes (`renumber_runs`).
+- **Each front says what it is** when it begins the recorder: the command line maps its
+  command to its role (`snob-cli/src/telemetry.rs`: a command typed, the server, the
+  browsers' owner, the updater, a job, a job's walk, the monitor, an automation's run),
+  records `Cli` (the command, the flags typed, never a value, which streams were
+  terminals, how it ended) and calls `finish`, which records `Ended` once a process.
 
 ## Costs worth knowing
 

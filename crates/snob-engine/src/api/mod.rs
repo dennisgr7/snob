@@ -17,6 +17,7 @@ pub mod lists;
 pub mod mcp;
 pub mod media;
 mod run;
+pub mod telemetry;
 pub mod writes;
 
 use snob_core::Pk;

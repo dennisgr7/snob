@@ -52,6 +52,8 @@ closed! {
         ConfirmCard = "confirm_card",
         Follow = "follow",
         Like = "like",
+        Telemetry = "telemetry",
+        TelemetryRecorded = "telemetry_recorded",
     }
 }
 
@@ -208,6 +210,12 @@ closed! {
         UpdaterApply = "updater_apply",
         JobStart = "job_start",
         JobRun = "job_run",
+        Telemetry = "telemetry",
+        TelemetryStatus = "telemetry_status",
+        TelemetryShow = "telemetry_show",
+        TelemetryOn = "telemetry_on",
+        TelemetryOff = "telemetry_off",
+        TelemetryForget = "telemetry_forget",
     }
 }
 

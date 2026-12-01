@@ -303,6 +303,22 @@ impl Telemetry {
         Ok(kept)
     }
 
+    /// How many events of each kind are kept, by the kind's token.
+    pub fn counts(&self) -> Result<Vec<(String, u64)>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT kind, count(*) FROM events GROUP BY kind ORDER BY kind")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let mut counts = Vec::new();
+        for row in rows {
+            let (kind, count) = row?;
+            counts.push((kind, u64::try_from(count).unwrap_or(0)));
+        }
+        Ok(counts)
+    }
+
     /// Every event, in the order they were written.
     #[cfg_attr(not(test), expect(dead_code, reason = "what an export reads whole"))]
     pub fn all(&self) -> Result<Vec<Kept>, StoreError> {
@@ -373,13 +389,6 @@ impl Telemetry {
     }
 
     /// How much is kept, and from when to when.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "what the telemetry page and the storage page read"
-        )
-    )]
     pub fn weigh(&self) -> Result<Weight, StoreError> {
         let (events, oldest, newest) = self.conn.query_row(
             "SELECT count(*), min(at_ms), max(at_ms) FROM events",
@@ -475,10 +484,6 @@ pub fn file(paths: &AppPaths) -> PathBuf {
 }
 
 /// Removes everything recorded, the directory with it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "what forgetting what was recorded removes")
-)]
 pub fn forget(paths: &AppPaths) -> std::io::Result<()> {
     match fs_security::remove_tree_patiently(&paths.telemetry_dir()) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

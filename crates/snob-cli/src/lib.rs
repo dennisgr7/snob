@@ -9,4 +9,5 @@ pub mod jobs;
 pub mod output;
 pub mod progress;
 pub mod report;
+pub mod telemetry;
 pub mod ui;

@@ -11,6 +11,7 @@
 
 pub mod notice;
 pub mod offer;
+pub(crate) mod read;
 mod recorder;
 pub(crate) mod requests;
 pub mod setting;
@@ -88,15 +89,51 @@ pub fn failed(error: &anyhow::Error) {
 }
 
 /// Records that the process ends with `outcome`, and waits at most
-/// [`FINISH_WAIT`] for what is queued to be written.
+/// [`FINISH_WAIT`] for what is queued to be written. Once a process: a
+/// second call records nothing.
 pub fn finish(outcome: Outcome) {
-    if let Some(recorder) = RECORDER.get() {
+    if let Some(recorder) = RECORDER.get()
+        && recorder.finishing()
+    {
         recorder.record(Event::Ended {
             outcome,
             ms: millis(recorder.age()),
         });
         recorder.flush(FINISH_WAIT);
     }
+}
+
+/// Writes what is queued now, and waits for it at most `within`: before
+/// what was recorded is read back.
+pub fn flush(within: Duration) {
+    if let Some(recorder) = RECORDER.get() {
+        recorder.flush(within);
+    }
+}
+
+/// Reads the setting again now: a process that started with it off records
+/// once it is turned on, and one turned off stops at once. Whether it
+/// records.
+pub fn reread() -> bool {
+    RECORDER.get().is_some_and(Recorder::reread)
+}
+
+/// Removes everything recorded under `paths`, and what this process has
+/// not written yet. The file is let go of first, which Windows needs before
+/// it removes it. Recording goes on when it is on.
+pub fn forget(paths: &AppPaths) -> std::io::Result<()> {
+    match RECORDER.get() {
+        Some(recorder) if recorder.records_into(paths) => recorder.forget(),
+        _ => crate::store::telemetry::forget(paths),
+    }
+}
+
+/// Whether `error`, which a process ends with, is worth offering an export
+/// for (`worth_offering`): an error with no reason, or a class that says
+/// snob misread Instagram or its browser.
+pub fn worth_offering(error: &anyhow::Error) -> bool {
+    let doc = crate::foundations::exit::Failure::read(error);
+    snob_core::telemetry::worth_offering(doc.code, doc.reason, class_of(error))
 }
 
 /// Records nothing more in this process, ever, and lets go of the file:

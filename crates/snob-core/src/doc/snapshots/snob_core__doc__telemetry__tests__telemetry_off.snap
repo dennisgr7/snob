@@ -1,0 +1,20 @@
+---
+source: crates/snob-core/src/doc/telemetry.rs
+expression: "serde_json::to_string_pretty(&told).unwrap()"
+---
+{
+  "done": "turned_off",
+  "enabled": false,
+  "keeps": {
+    "bytes": 134217728,
+    "days": 30
+  },
+  "kept": {
+    "bytes": 0,
+    "events": 0,
+    "newest": null,
+    "oldest": null
+  },
+  "off_by": "environment",
+  "offer": null
+}

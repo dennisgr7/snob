@@ -168,6 +168,10 @@ enum Wake {
     Flush(mpsc::SyncSender<()>),
     /// Write nothing more, let go of the file, and say so.
     Stop(mpsc::SyncSender<()>),
+    /// Drop what is queued, let go of the file, remove it, and say how that
+    /// went: in this thread, so no write of this process holds the file
+    /// open while it goes, which Windows refuses.
+    Forget(mpsc::SyncSender<std::io::Result<()>>),
 }
 
 /// What the recorder and its writer share.
@@ -192,6 +196,8 @@ pub struct Recorder {
     inner: Arc<Inner>,
     wake: Option<mpsc::Sender<Wake>>,
     writer: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Whether the process said it ends: `Ended` is recorded once.
+    finished: AtomicBool,
 }
 
 impl Recorder {
@@ -227,6 +233,7 @@ impl Recorder {
             inner,
             wake: writer.as_ref().map(|_| wake),
             writer: Mutex::new(writer),
+            finished: AtomicBool::new(false),
         };
         recorder.record(Event::Started {
             process,
@@ -234,6 +241,11 @@ impl Recorder {
             machine: crate::platform::system::machine::machine(),
         });
         recorder
+    }
+
+    /// Whether it writes under `paths`.
+    pub fn records_into(&self, paths: &AppPaths) -> bool {
+        self.inner.paths.telemetry_dir() == paths.telemetry_dir()
     }
 
     /// What the process was started as.
@@ -300,6 +312,39 @@ impl Recorder {
         let (done, wait) = mpsc::sync_channel(1);
         if self.wake(Wake::Flush(done)) {
             let _ = wait.recv_timeout(within);
+        }
+    }
+
+    /// Whether this is the first time the process says it ends.
+    pub fn finishing(&self) -> bool {
+        !self.finished.swap(true, Ordering::Relaxed)
+    }
+
+    /// Reads the setting again now rather than at the next write: what
+    /// turns on a process that started with it off. Whether it records.
+    pub fn reread(&self) -> bool {
+        lock(&self.inner.seen).0 = None;
+        self.inner.still_on()
+    }
+
+    /// Drops what is queued, lets go of the file and removes everything
+    /// recorded. Recording goes on, into a file made again at the next write.
+    pub fn forget(&self) -> std::io::Result<()> {
+        let (done, wait) = mpsc::sync_channel(1);
+        if self.inner.stopped.load(Ordering::Relaxed) || !self.wake(Wake::Forget(done)) {
+            return crate::store::telemetry::forget(&self.inner.paths);
+        }
+        match wait.recv_timeout(STOP_WAIT) {
+            Ok(forgotten) => forgotten,
+            // The writer went, stopped, with the request unread: nothing
+            // holds the file.
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                crate::store::telemetry::forget(&self.inner.paths)
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the telemetry file was not let go of in time",
+            )),
         }
     }
 
@@ -437,6 +482,13 @@ fn write_until_stopped(inner: &Inner, woken: &mpsc::Receiver<Wake>) {
                 writer.store = None;
                 let _ = done.send(());
                 return;
+            }
+            Some(Wake::Forget(done)) => {
+                drop(std::mem::take(&mut *lock(&inner.queue)));
+                lock(&inner.tail).clear();
+                writer.store = None;
+                due = None;
+                let _ = done.send(crate::store::telemetry::forget(&inner.paths));
             }
             None => {
                 writer.flush(inner);

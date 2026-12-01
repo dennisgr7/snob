@@ -74,6 +74,21 @@ One vocabulary for `foundations/exit.rs`, `snob_core::outcome::Outcome`,
 - **No at sign in a command handed over to be typed back**: PowerShell eats an unquoted
   one, and the command answers about the user's own account.
 
+## What snob records
+
+`snob telemetry` (the same as `status`), `status`, `show [--last N]`, `on`, `off` and
+`forget`, each with `--json` (the documents `telemetry` and `telemetry_recorded`), run
+`api::telemetry` (docs/engine.md, "Telemetry"). `forget` stops the recorder of its own
+process after it, so the command that forgot leaves nothing behind.
+
+- **The notice** (`telemetry::notice::TEXT`) is said once, on standard error, at the
+  start of a command a person typed, when standard error is a terminal and the answer
+  is in prose. Nothing is added to standard output, nor to standard error in JSON
+  wording, nor by a process nobody watches. Not said, it stays due.
+- Every run records what it is (`snob_cli::telemetry::process`), the command and flags
+  typed (`Used`), and how it ended. A command needs its `CliCommand` token
+  (`every_command_has_its_telemetry_name`).
+
 ## Terminal UI
 
 - **`ratatui` draws**; keys come through `ui/browser/input.rs`, never

@@ -41,6 +41,8 @@ Case
   confirm_card
   follow
   like
+  telemetry
+  telemetry_recorded
 Op
   profile_page
   hover_card
@@ -177,6 +179,12 @@ CliCommand
   updater_apply
   job_start
   job_run
+  telemetry
+  telemetry_status
+  telemetry_show
+  telemetry_on
+  telemetry_off
+  telemetry_forget
 CliFlag
   json
   format

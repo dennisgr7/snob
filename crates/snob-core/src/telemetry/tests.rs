@@ -311,3 +311,16 @@ proptest! {
         prop_assert_eq!(merge(vec![a.clone()]), a);
     }
 }
+
+#[test]
+fn runs_are_numbered_from_one_in_the_order_they_first_come() {
+    let mut records = samples::records();
+    let raw = [0xdead_beef_u64, 7, 0xdead_beef, 0xfeed, 7];
+    records.truncate(raw.len());
+    for (record, run) in records.iter_mut().zip(raw) {
+        record.run = run;
+    }
+    renumber_runs(&mut records);
+    let runs: Vec<u64> = records.iter().map(|record| record.run).collect();
+    assert_eq!(runs, [1, 2, 1, 3, 2]);
+}

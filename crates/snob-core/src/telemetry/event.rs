@@ -249,6 +249,17 @@ impl Event {
     }
 }
 
+/// Numbers each run of `records` from 1, in the order its first record
+/// comes: the random number a process made at its start is never shown or
+/// handed over, and nothing links two lists of records.
+pub fn renumber_runs(records: &mut [Record]) {
+    let mut seen = std::collections::HashMap::new();
+    for record in records {
+        let next = seen.len() as u64 + 1;
+        record.run = *seen.entry(record.run).or_insert(next);
+    }
+}
+
 /// Whether what came to `outcome`, for `reason`, with `error`, is worth
 /// offering the person an export for.
 ///

@@ -93,6 +93,8 @@ fn command_of(program: &Path, root: &Path, instagram: Option<&MockServer>) -> Co
         "SSH_CLIENT",
         "SSH_TTY",
         "SNOB_TEST_UPDATE_ORIGIN",
+        "SNOB_TELEMETRY",
+        "DO_NOT_TRACK",
     ] {
         command.env_remove(inherited);
     }
@@ -13121,5 +13123,222 @@ async fn the_mcp_server_takes_the_settings_kept_here() {
     assert!(
         tools.iter().any(|tool| tool == "snob_accounts"),
         "{tools:?}"
+    );
+}
+
+// What snob records of its own use (docs/engine.md, "Telemetry").
+
+/// Every event kept in the sandbox at `root`, as `snob telemetry show` hands
+/// them over, the run of the call that reads them included.
+fn recorded(root: &Path) -> Vec<serde_json::Value> {
+    let out = snob(
+        root,
+        None,
+        &["telemetry", "show", "--last", "10000", "--json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    json(&out)["events"].as_array().unwrap().clone()
+}
+
+/// The `cli` events kept, as their commands' tokens.
+fn commands_recorded(root: &Path) -> Vec<String> {
+    recorded(root)
+        .iter()
+        .filter(|record| record["event"]["kind"] == "cli")
+        .map(|record| record["event"]["command"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_command_is_recorded_and_shown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = snob(tmp.path(), None, &["whoami", "--offline", "--json"]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+
+    let events = recorded(tmp.path());
+    let first: Vec<&serde_json::Value> = events.iter().filter(|r| r["run"] == 1).collect();
+    let kinds: Vec<&str> = first
+        .iter()
+        .map(|r| r["event"]["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds.first(), Some(&"started"), "{kinds:?}");
+    assert_eq!(kinds.last(), Some(&"ended"), "{kinds:?}");
+    let cli = first
+        .iter()
+        .find(|r| r["event"]["kind"] == "cli")
+        .expect("the command is recorded");
+    assert_eq!(cli["event"]["command"], "whoami");
+    assert_eq!(
+        cli["event"]["flags"],
+        serde_json::json!(["json", "offline"])
+    );
+    assert_eq!(cli["event"]["outcome"], "no_session");
+    assert_eq!(
+        cli["event"]["tty"],
+        serde_json::json!({"stdin": false, "stdout": false, "stderr": false})
+    );
+    let started = &first[0]["event"];
+    assert_eq!(
+        started["process"],
+        serde_json::json!({"front": "cli", "role": "command"})
+    );
+
+    let out = snob(tmp.path(), None, &["telemetry", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let told = json(&out);
+    assert_eq!(told["enabled"], true);
+    assert_eq!(told["done"], "shown");
+    assert!(told["kept"]["events"].as_u64().unwrap() >= 4, "{told}");
+    let out = snob(tmp.path(), None, &["telemetry"]);
+    assert!(
+        stdout(&out).contains("Recording:     on"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn telemetry_off_records_nothing_more() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = snob(tmp.path(), None, &["telemetry", "off", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(json(&out)["off_by"], "setting");
+    let before = commands_recorded(tmp.path());
+
+    snob(tmp.path(), None, &["whoami", "--offline"]);
+    assert_eq!(commands_recorded(tmp.path()), before, "nothing more");
+
+    let out = snob(tmp.path(), None, &["telemetry", "on"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    snob(tmp.path(), None, &["whoami", "--offline"]);
+    let after = commands_recorded(tmp.path());
+    assert!(
+        after.ends_with(&["telemetry_on".into(), "whoami".into()]),
+        "{after:?}"
+    );
+
+    let out = snob(tmp.path(), None, &["telemetry", "forget"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = snob(tmp.path(), None, &["telemetry", "status", "--json"]);
+    let told = json(&out);
+    assert_eq!(
+        told["kept"]["events"], 0,
+        "forgotten, the command that forgot too"
+    );
+    assert_eq!(told["enabled"], true, "the choice stays");
+}
+
+#[test]
+fn do_not_track_records_nothing() {
+    for env in [("DO_NOT_TRACK", "1"), ("SNOB_TELEMETRY", "0")] {
+        let tmp = tempfile::tempdir().unwrap();
+        snob_with(tmp.path(), None, &[env], &["whoami", "--offline"]);
+        let out = snob_with(tmp.path(), None, &[env], &["telemetry", "--json"]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        let told = json(&out);
+        assert_eq!(told["enabled"], false, "{env:?}");
+        assert_eq!(told["off_by"], "environment", "{env:?}");
+        assert!(
+            !tmp.path().join("data").join("telemetry").exists(),
+            "{env:?} made the file"
+        );
+        let out = snob_with(tmp.path(), None, &[env], &["telemetry", "on"]);
+        assert!(stderr(&out).contains("DO_NOT_TRACK=1"), "{}", stderr(&out));
+    }
+}
+
+#[test]
+fn a_purge_leaves_no_telemetry() {
+    let tmp = tempfile::tempdir().unwrap();
+    snob(tmp.path(), None, &["whoami", "--offline"]);
+    assert!(tmp.path().join("data").join("telemetry").is_dir());
+    let out = snob(tmp.path(), None, &["purge", "--yes"]);
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    assert!(
+        !tmp.path().join("data").exists(),
+        "leaving made the data directory again"
+    );
+}
+
+/// The binary run with its standard error on a terminal of its own (a
+/// pseudo-terminal), and what it wrote there.
+#[cfg(unix)]
+fn on_a_terminal(root: &Path, env: &[(&str, &str)], args: &[&str]) -> (Output, String) {
+    use std::io::Read;
+    use std::os::fd::{FromRawFd, OwnedFd};
+
+    let (mut leader, mut follower) = (0, 0);
+    // SAFETY: the two out-pointers are to live integers, and a null name,
+    // termios and window size are what openpty takes for "none".
+    let opened = unsafe {
+        libc::openpty(
+            &mut leader,
+            &mut follower,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(opened, 0, "{}", std::io::Error::last_os_error());
+    // SAFETY: openpty opened both descriptors for this process alone, and
+    // nothing else owns them.
+    let (leader, follower) =
+        unsafe { (OwnedFd::from_raw_fd(leader), OwnedFd::from_raw_fd(follower)) };
+    let reader = std::thread::spawn(move || {
+        let mut terminal = std::fs::File::from(leader);
+        let mut said = Vec::new();
+        let mut chunk = [0u8; 4096];
+        // Ends when the last copy of the follower closes, the child's.
+        while let Ok(n) = terminal.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            said.extend_from_slice(&chunk[..n]);
+        }
+        String::from_utf8_lossy(&said).into_owned()
+    });
+    let mut command = command(root, None);
+    command
+        .args(args)
+        .envs(env.iter().copied())
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::from(follower));
+    let out = command.output().expect("the binary runs");
+    drop(command);
+    (out, reader.join().unwrap())
+}
+
+#[cfg(unix)]
+#[test]
+fn the_notice_is_said_once() {
+    const NOTICE: &str = "snob keeps a record of how it runs, on this computer only";
+    let tmp = tempfile::tempdir().unwrap();
+    let out = snob(tmp.path(), None, &["whoami", "--offline"]);
+    assert!(
+        !stderr(&out).contains(NOTICE),
+        "not a terminal: nothing said"
+    );
+
+    let (_, said) = on_a_terminal(tmp.path(), &[], &["whoami", "--offline", "--json"]);
+    assert!(
+        !said.contains(NOTICE),
+        "nothing added to a JSON answer: {said}"
+    );
+    let (_, said) = on_a_terminal(tmp.path(), &[], &["whoami", "--offline"]);
+    assert!(said.contains(NOTICE), "{said}");
+    let (_, said) = on_a_terminal(tmp.path(), &[], &["whoami", "--offline"]);
+    assert!(!said.contains(NOTICE), "said once: {said}");
+    let kept = std::fs::read_to_string(tmp.path().join("config").join("telemetry.json")).unwrap();
+    assert!(kept.contains("\"cli\""), "{kept}");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, said) = on_a_terminal(
+        tmp.path(),
+        &[("DO_NOT_TRACK", "1")],
+        &["whoami", "--offline"],
+    );
+    assert!(
+        !said.contains(NOTICE),
+        "nothing recorded, nothing to tell: {said}"
     );
 }
