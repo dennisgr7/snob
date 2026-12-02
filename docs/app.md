@@ -113,19 +113,29 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   the automation's steps in words and when it runs.
 - **An automation's page**: its runs on the left, each said in the app's language with
   what it found, and "Running" while one goes; its flow in words, a pencil to edit, and a
-  run now.
+  run now; and its library (`Backend::automation_library`, docs/engine.md,
+  "Automations"), each result opened in the system's viewer or shown in its folder, one
+  gone said so. "Next run" adds that it waits until snob is running when no scheduler
+  asked in the last 30 minutes (`Backend::scheduler_alive`).
 - **An editor on the engine's automations** (docs/engine.md, "Automations"): steps put
   from the panel (a kind of step at a time, searched on the panel's title line, and held
   at the triggers until the automation has one), moved, joined by an arrow that sticks
   to a step it may join (`state::automations::snapped`), configured in a dialog (a
-  schedule, an action's account and consent, a webhook), and disabled from a node's
-  menu. It is **kept at every change** with undo, and an unfinished one is asked about on
+  schedule, an action's account and consent and "only what changed", a webhook with its
+  token and signing key, typed hidden and kept in the keyring), and
+  disabled from a node's menu. **"Only what changed" is an action's setting**, on for a
+  new one; the panel no longer offers it as a filter, and one drawn before is still shown
+  and can be taken off. It is **kept at every change** with undo, and an unfinished one is asked about on
   leaving (discard, or back to the editor). An action's account is suggested as its name
   is typed.
 - **A schedule** is chosen by how often it repeats (a year, a month, a week, a day) or
   typed as `watch.toml` writes it (Advanced); **what the choices cannot show opens in
   Advanced and is kept as written** (`state::schedule`).
-- **The automations run in the command line's scheduler**, never in the app.
+- **The automations run in the command line's scheduler**, never in the app's process:
+  while it is open, the app starts `snob watch once --when-due` every 15 minutes
+  (`Backend::run_due_automations`, `ui::shell::SCHEDULES_ASKED_EVERY`), which decides
+  what is due, unless "Run scheduled automations" under App is off
+  (`Prefs::runs_schedules`). A test build starts nothing.
 
 ### A profile page
 

@@ -33,6 +33,9 @@ pub(super) async fn once(
     in_use: Option<Pk>,
 ) -> Result<Outcome> {
     settle_all(paths);
+    if args.when_due {
+        snob_engine::automation::automations::scheduler_asked(paths, snob_core::clock::now());
+    }
 
     if let Some(id) = args.automation.clone().filter(|id| id != WATCH_TOML) {
         return by_id(args, &secrets, paths, in_use, &id).await;

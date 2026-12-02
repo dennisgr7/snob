@@ -88,11 +88,20 @@ pub enum Step {
         /// `None` until somebody says whose.
         account: Option<Account>,
         what: Read,
+        /// Whether it tells only what came and went since the last run.
+        /// `None`, as every file written before the setting says, leaves it to
+        /// a "changes" filter after it ([`Only::Changes`]). The lists and
+        /// posts always tell what changed ([`Read::always_tells_changes`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        changes: Option<bool>,
     },
     /// A filter on the accounts an action found.
     Filter { only: Only },
     /// An output: the report, sent to an address.
     Webhook(Webhook),
+    /// An output: a notification on this computer with the run's summary,
+    /// when it found something. Braces, as a manual trigger's.
+    Notify {},
 }
 
 /// Which of the four kinds a step is, which is what may follow it.
@@ -110,7 +119,17 @@ impl Step {
             Self::Schedule { .. } | Self::Manual {} => Stage::Trigger,
             Self::Read { .. } => Stage::Action,
             Self::Filter { .. } => Stage::Filter,
-            Self::Webhook(_) => Stage::Output,
+            Self::Webhook(_) | Self::Notify {} => Stage::Output,
+        }
+    }
+
+    /// Whether a filter may follow it: a filter, or an action that finds a
+    /// set of accounts ([`Read::finds_accounts`]).
+    pub fn finds_accounts(&self) -> bool {
+        match self {
+            Self::Read { what, .. } => what.finds_accounts(),
+            Self::Filter { .. } => true,
+            _ => false,
         }
     }
 }
@@ -237,6 +256,18 @@ impl Read {
     /// Whether it finds a set of accounts, which filters act on.
     pub fn finds_accounts(&self) -> bool {
         !matches!(self, Self::Posts { .. } | Self::Picture { .. })
+    }
+
+    /// Whether what it tells is always what changed since the last run,
+    /// whatever its setting: the monitor's lists and posts.
+    pub fn always_tells_changes(&self) -> bool {
+        matches!(self, Self::Lists | Self::Posts { .. })
+    }
+
+    /// Whether "only what changed" is a setting of it: an action that finds
+    /// accounts and is not the monitor's.
+    pub fn changes_is_a_setting(&self) -> bool {
+        self.finds_accounts() && !self.always_tells_changes()
     }
 
     fn save_to(&self) -> Option<&PathBuf> {
@@ -416,6 +447,8 @@ pub enum Unjoined {
     WrongWay,
     #[error("that would make the flow go round in a circle")]
     Circle,
+    #[error("that action finds no accounts, so a filter has nothing to act on")]
+    NothingToFilter,
 }
 
 /// What keeps an automation from running, or from being kept where it is.
@@ -441,8 +474,6 @@ pub enum Problem {
     RelativeDir { node: NodeId },
     #[error("the webhook has no address it can use")]
     NoAddress { node: NodeId },
-    #[error("an automation sends to one webhook at most")]
-    TwoWebhooks { node: NodeId },
     #[error("@{name}'s {what} are already read by \"{by}\"")]
     Taken {
         node: NodeId,
@@ -452,6 +483,8 @@ pub enum Problem {
     },
     #[error("watch.toml cannot hold this step; make it in an automation of its own")]
     NotInWatchToml { node: NodeId },
+    #[error("a filter follows an action that finds no accounts, so it has nothing to act on")]
+    NothingToFilter { node: NodeId },
 }
 
 impl Problem {
@@ -466,9 +499,9 @@ impl Problem {
             | Self::OwnAccount { node }
             | Self::RelativeDir { node }
             | Self::NoAddress { node }
-            | Self::TwoWebhooks { node }
             | Self::Taken { node, .. }
-            | Self::NotInWatchToml { node } => Some(*node),
+            | Self::NotInWatchToml { node }
+            | Self::NothingToFilter { node } => Some(*node),
         }
     }
 }
@@ -482,7 +515,13 @@ pub struct Program {
     /// Every enabled action a trigger leads to, in the order of their steps:
     /// what a run by hand reads.
     pub reads: Vec<Planned>,
+    /// The first enabled webhook: `watch.toml`'s one.
     pub webhook: Option<Webhook>,
+    /// Every enabled webhook, by its step: what [`Planned::routes`] name.
+    pub outputs: Vec<(NodeId, Webhook)>,
+    /// Every enabled notification, by its step: [`Planned::routes`] name
+    /// them too.
+    pub notifies: Vec<NodeId>,
 }
 
 /// What started a run, which decides the triggers it follows.
@@ -500,10 +539,25 @@ pub struct Planned {
     pub node: NodeId,
     pub account: Account,
     pub what: Read,
-    /// The enabled filters between it and the output.
+    /// The filters every path from it goes through: what it found, kept in
+    /// its history. The widest of its paths, so each output's own
+    /// [`Route::only`] narrows it, never widens it.
     pub only: Filters,
-    /// Whether what it finds reaches the webhook.
+    /// Whether it tells only what came and went since the last run: its
+    /// setting, or for a step that has none, a "changes" filter after it.
+    pub changes: bool,
+    /// Whether what it finds reaches an output.
     pub delivered: bool,
+    /// Each enabled output it reaches, with the filters of the way there.
+    pub routes: Vec<Route>,
+}
+
+/// An output an action reaches, and what its way there lets through. Two
+/// ways to one output are one route, through the filters both share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    pub output: NodeId,
+    pub only: Filters,
 }
 
 impl Automation {
@@ -589,6 +643,9 @@ impl Automation {
         }
         if !can_join(one.step.stage(), two.step.stage()) {
             return Err(Unjoined::WrongWay);
+        }
+        if two.step.stage() == Stage::Filter && !one.step.finds_accounts() {
+            return Err(Unjoined::NothingToFilter);
         }
         if self.edges.contains(&Edge { from, to }) {
             return Err(Unjoined::Already);
@@ -688,28 +745,94 @@ impl Automation {
             .collect()
     }
 
-    /// What an action's accounts go through, and whether they reach an
-    /// enabled output, walking every path from it.
-    fn downstream(&self, action: NodeId) -> (Filters, bool) {
-        let mut only = Vec::new();
-        let mut delivered = false;
-        let mut seen = vec![action];
-        let mut at = 0;
-        while let Some(&now) = seen.get(at) {
-            for node in self.after(now) {
-                if seen.contains(&node.id) {
-                    continue;
+    /// Every path from `action` to where it ends, each with the enabled
+    /// filters on it and the enabled output it reaches, when it reaches one.
+    fn paths(&self, action: NodeId) -> Vec<(Vec<Only>, Option<NodeId>)> {
+        let mut done = Vec::new();
+        let mut going: Vec<(NodeId, Vec<Only>)> = vec![(action, Vec::new())];
+        while let Some((at, only)) = going.pop() {
+            let mut next = self.after(at).peekable();
+            if next.peek().is_none() {
+                if at != action {
+                    done.push((only, None));
                 }
-                seen.push(node.id);
+                continue;
+            }
+            for node in next {
                 match &node.step {
-                    Step::Filter { only: one } if node.enabled => only.push(*one),
-                    Step::Webhook(_) if node.enabled => delivered = true,
+                    Step::Filter { only: one } => {
+                        let mut more = only.clone();
+                        if node.enabled {
+                            more.push(*one);
+                        }
+                        going.push((node.id, more));
+                    }
+                    Step::Webhook(_) | Step::Notify {} => {
+                        done.push((only.clone(), node.enabled.then_some(node.id)));
+                    }
                     _ => {}
                 }
             }
-            at += 1;
         }
-        (Filters::new(only), delivered)
+        done
+    }
+
+    /// What an action's accounts go through: the filters every way to an
+    /// output shares (every way, when none reaches one), whether any way
+    /// has a "changes" filter, and each output with its own filters.
+    fn downstream(&self, action: NodeId) -> (Filters, bool, Vec<Route>) {
+        let paths = self.paths(action);
+        let changes = paths.iter().any(|(only, _)| only.contains(&Only::Changes));
+        let shared = |ways: &mut dyn Iterator<Item = &Vec<Only>>| -> Filters {
+            let Some(first) = ways.next() else {
+                return Filters::default();
+            };
+            let mut kept = first.clone();
+            for way in ways {
+                kept.retain(|one| way.contains(one));
+            }
+            Filters::new(kept)
+        };
+        let mut outputs: Vec<NodeId> = paths.iter().filter_map(|(_, to)| *to).collect();
+        outputs.sort_unstable();
+        outputs.dedup();
+        let routes: Vec<Route> = outputs
+            .into_iter()
+            .map(|output| Route {
+                output,
+                only: shared(
+                    &mut paths
+                        .iter()
+                        .filter(|(_, to)| *to == Some(output))
+                        .map(|(only, _)| only),
+                ),
+            })
+            .collect();
+        let only = if routes.is_empty() {
+            shared(&mut paths.iter().map(|(only, _)| only))
+        } else {
+            shared(
+                &mut paths
+                    .iter()
+                    .filter(|(_, to)| to.is_some())
+                    .map(|(only, _)| only),
+            )
+        };
+        (only, changes, routes)
+    }
+
+    /// Whether the action `node` tells only what changed: its setting, or
+    /// for a step that has none, an enabled "changes" filter after it. What
+    /// its settings show, whether or not a trigger leads to it.
+    pub fn tells_changes(&self, node: NodeId) -> bool {
+        match self.node(node).map(|node| &node.step) {
+            Some(Step::Read { what, changes, .. }) => {
+                what.always_tells_changes()
+                    || (what.changes_is_a_setting()
+                        && changes.unwrap_or_else(|| self.downstream(node).1))
+            }
+            _ => false,
+        }
     }
 
     /// Everything that keeps it from running, in the order of its steps.
@@ -719,7 +842,6 @@ impl Automation {
         if self.name.trim().is_empty() {
             problems.push(Problem::NoName);
         }
-        let mut webhooks = 0;
         for node in self.nodes.iter().filter(|node| node.enabled) {
             let id = node.id;
             match &node.step {
@@ -728,7 +850,7 @@ impl Automation {
                         problems.push(Problem::Schedule { node: id, why: e });
                     }
                 }
-                Step::Read { account, what } => {
+                Step::Read { account, what, .. } => {
                     match account {
                         None => problems.push(Problem::NoAccount { node: id }),
                         Some(account) => match account.name() {
@@ -754,17 +876,24 @@ impl Automation {
                         problems.push(Problem::RelativeDir { node: id });
                     }
                 }
-                Step::Manual {} | Step::Filter { .. } => {}
+                Step::Filter { .. } => {
+                    let fed_nothing = self.edges.iter().any(|edge| {
+                        edge.to == id
+                            && self
+                                .node(edge.from)
+                                .is_some_and(|from| !from.step.finds_accounts())
+                    });
+                    if fed_nothing {
+                        problems.push(Problem::NothingToFilter { node: id });
+                    }
+                }
+                Step::Manual {} | Step::Notify {} => {}
                 Step::Webhook(webhook) => {
-                    webhooks += 1;
                     let usable = webhook.url.split_once("://").is_some_and(|(scheme, rest)| {
                         matches!(scheme, "http" | "https") && !rest.trim().is_empty()
                     });
                     if !usable {
                         problems.push(Problem::NoAddress { node: id });
-                    }
-                    if webhooks > 1 {
-                        problems.push(Problem::TwoWebhooks { node: id });
                     }
                 }
             }
@@ -802,14 +931,19 @@ impl Automation {
                 Step::Read {
                     account: Some(account),
                     what,
+                    changes,
                 } => {
-                    let (only, delivered) = self.downstream(node.id);
+                    let (only, filtered, routes) = self.downstream(node.id);
+                    let changes = what.always_tells_changes()
+                        || (what.changes_is_a_setting() && changes.unwrap_or(filtered));
                     Some(Planned {
                         node: node.id,
                         account: account.clone(),
                         what: what.clone(),
                         only,
-                        delivered,
+                        changes,
+                        delivered: !routes.is_empty(),
+                        routes,
                     })
                 }
                 _ => None,
@@ -817,7 +951,19 @@ impl Automation {
             .collect()
     }
 
-    /// The enabled webhook, when there is one.
+    /// Every enabled webhook, by its step, in the order of their steps.
+    pub fn webhooks(&self) -> Vec<(NodeId, &Webhook)> {
+        self.nodes
+            .iter()
+            .filter(|node| node.enabled)
+            .filter_map(|node| match &node.step {
+                Step::Webhook(webhook) => Some((node.id, webhook)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The first enabled webhook, when there is one.
     pub fn webhook(&self) -> Option<&Webhook> {
         self.nodes
             .iter()
@@ -851,6 +997,17 @@ impl Automation {
             schedules: self.schedules().into_iter().cloned().collect(),
             reads: self.planned_reads(),
             webhook: self.webhook().cloned(),
+            outputs: self
+                .webhooks()
+                .into_iter()
+                .map(|(node, webhook)| (node, webhook.clone()))
+                .collect(),
+            notifies: self
+                .nodes
+                .iter()
+                .filter(|node| node.enabled && matches!(node.step, Step::Notify {}))
+                .map(|node| node.id)
+                .collect(),
         })
     }
 
@@ -913,6 +1070,18 @@ mod tests {
                 consent: name.map(|_| Epoch::new(1_700_000_000)),
             }),
             what,
+            changes: None,
+        }
+    }
+
+    fn telling(step: Step, changes: Option<bool>) -> Step {
+        match step {
+            Step::Read { account, what, .. } => Step::Read {
+                account,
+                what,
+                changes,
+            },
+            other => other,
         }
     }
 
@@ -955,6 +1124,156 @@ mod tests {
         assert_eq!(automation.connect(second, filter), Err(Unjoined::Circle));
         assert!(automation.disconnect(filter, second));
         assert!(!automation.disconnect(filter, second));
+    }
+
+    #[test]
+    fn a_filter_never_follows_an_action_that_finds_no_accounts() {
+        let mut automation = Automation::new("a9", "Posts");
+        let trigger = automation.insert(every_day(), (0, 0));
+        let posts = automation.insert(
+            reading(
+                Read::Posts {
+                    save_to: None,
+                    quality: None,
+                },
+                None,
+            ),
+            (200, 0),
+        );
+        let picture = automation.insert(reading(Read::Picture { save_to: None }, None), (200, 100));
+        let filter = automation.insert(Step::Filter { only: Only::Public }, (400, 0));
+        let output = automation.insert(hook(), (600, 0));
+        automation.connect(trigger, posts).unwrap();
+        automation.connect(trigger, picture).unwrap();
+        assert_eq!(
+            automation.connect(posts, filter),
+            Err(Unjoined::NothingToFilter)
+        );
+        assert_eq!(
+            automation.connect(picture, filter),
+            Err(Unjoined::NothingToFilter)
+        );
+        automation.connect(posts, output).unwrap();
+        automation.connect(filter, output).unwrap();
+        assert_eq!(automation.problems(), []);
+
+        // A file written before the rule still loads, and says what is wrong.
+        automation.edges.push(Edge {
+            from: posts,
+            to: filter,
+        });
+        assert_eq!(
+            automation.problems(),
+            [Problem::NothingToFilter { node: filter }]
+        );
+    }
+
+    #[test]
+    fn only_what_changed_is_the_read_s_setting_and_an_older_file_keeps_its_filter() {
+        let (mut automation, [_, action, filter, output]) = finished();
+        assert!(automation.planned_reads()[0].changes, "the filter says so");
+
+        // A file written before the setting reads as it did.
+        let text = serde_json::to_string(&automation).unwrap();
+        assert!(!text.contains("\"changes\":"), "None is not written");
+        let old = r#"{"kind":"read","account":{},"what":{"what":"fans"}}"#;
+        assert!(matches!(
+            serde_json::from_str::<Step>(old).unwrap(),
+            Step::Read { changes: None, .. }
+        ));
+
+        // The setting wins over the filter, either way.
+        automation.configure(
+            action,
+            telling(reading(Read::Unfollowers, None), Some(false)),
+        );
+        assert!(!automation.planned_reads()[0].changes);
+        automation.remove(filter);
+        automation.connect(action, output).unwrap();
+        automation.configure(
+            action,
+            telling(reading(Read::Unfollowers, None), Some(true)),
+        );
+        assert!(automation.planned_reads()[0].changes);
+
+        // The monitor's lists always tell what changed; a picture never has
+        // a set to compare.
+        automation.configure(action, telling(reading(Read::Lists, None), Some(false)));
+        assert!(automation.planned_reads()[0].changes);
+        automation.configure(
+            action,
+            telling(reading(Read::Picture { save_to: None }, None), Some(true)),
+        );
+        assert!(!automation.planned_reads()[0].changes);
+    }
+
+    #[test]
+    fn each_output_gets_what_its_own_way_lets_through() {
+        let (mut automation, [_, action, changes, output]) = finished();
+        let public = automation.insert(Step::Filter { only: Only::Public }, (400, 100));
+        let second = automation.insert(
+            Step::Webhook(Webhook {
+                url: "https://example.com/second".into(),
+                ..Webhook::default()
+            }),
+            (600, 100),
+        );
+        automation.connect(changes, public).unwrap();
+        automation.connect(public, second).unwrap();
+        assert_eq!(automation.problems(), [], "two webhooks are fine");
+
+        let program = automation.program().unwrap();
+        assert_eq!(program.outputs.len(), 2);
+        let read = &program.reads[0];
+        assert_eq!(read.node, action);
+        assert_eq!(read.only, Filters::new([Only::Changes]), "the widest way");
+        assert_eq!(
+            read.routes,
+            [
+                Route {
+                    output,
+                    only: Filters::new([Only::Changes]),
+                },
+                Route {
+                    output: second,
+                    only: Filters::new([Only::Changes, Only::Public]),
+                },
+            ]
+        );
+
+        // Two ways into one output share what both let through.
+        automation.connect(public, output).unwrap();
+        let program = automation.program().unwrap();
+        assert_eq!(
+            program.reads[0].routes[0].only,
+            Filters::new([Only::Changes])
+        );
+
+        // A disabled output is reached by no route; a disabled filter
+        // lets everything through.
+        automation.set_enabled(second, false);
+        automation.set_enabled(public, false);
+        let program = automation.program().unwrap();
+        assert_eq!(program.reads[0].routes.len(), 1);
+        assert_eq!(program.outputs.len(), 1);
+    }
+
+    #[test]
+    fn a_notification_is_an_output_reached_through_its_own_filters() {
+        let (mut automation, [_, _, changes, _]) = finished();
+        let notify = automation.insert(Step::Notify {}, (600, 200));
+        automation.connect(changes, notify).unwrap();
+        let program = automation.program().unwrap();
+        assert_eq!(program.notifies, [notify]);
+        assert!(
+            program.reads[0]
+                .routes
+                .iter()
+                .any(|route| route.output == notify)
+        );
+        let text = serde_json::to_string(&Step::Notify {}).unwrap();
+        assert_eq!(text, r#"{"kind":"notify"}"#);
+        assert!(serde_json::from_str::<Step>(r#"{"kind":"notify","to":1}"#).is_err());
     }
 
     #[test]
@@ -1022,6 +1341,7 @@ mod tests {
             Step::Read {
                 account: None,
                 what: Read::Lists,
+                changes: None,
             },
             (200, 0),
         );

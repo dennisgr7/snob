@@ -1344,20 +1344,31 @@ fn filter_body(dialog: &Dialog, look: &Look, cx: &mut Context<AutomationsPage>) 
             .child(
                 parts::segmented("filter-choice", look.tr("filter-choice"), look)
                     .flex_wrap()
-                    .children(Only::ALL.into_iter().map(|one| {
-                        parts::segment(
-                            Item::Filter(one).id(),
-                            look.tr(Item::Filter(one).id()),
-                            one == chosen,
-                            look,
-                        )
-                        .on_click(
-                            cx.listener(move |page, _, _, cx| page.choose_the_filter(one, cx)),
-                        )
-                    })),
+                    .children(
+                        Only::ALL
+                            .into_iter()
+                            .filter(|one| offered(*one, chosen))
+                            .map(|one| {
+                                parts::segment(
+                                    Item::Filter(one).id(),
+                                    look.tr(Item::Filter(one).id()),
+                                    one == chosen,
+                                    look,
+                                )
+                                .on_click(cx.listener(
+                                    move |page, _, _, cx| page.choose_the_filter(one, cx),
+                                ))
+                            }),
+                    ),
             )
             .into_any_element(),
     ]
+}
+
+/// Whether the filter dialog offers `one`: "changes" is a setting of the
+/// action now, kept here only on a step that already is one.
+fn offered(one: Only, chosen: Only) -> bool {
+    one != Only::Changes || chosen == Only::Changes
 }
 
 /// A row of the names suggested under an account's field: the account's
@@ -1590,6 +1601,24 @@ fn action_body(
                 .into_any_element(),
         );
     }
+    if form.offers_changes() {
+        let told = form.tells_changes();
+        body.push(
+            group(None, look)
+                .child(
+                    parts::checkbox("action-changes", look.tr("action-changes"), told, look)
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            page.tell_only_the_changes(!told, cx);
+                        })),
+                )
+                .child(small(
+                    "action-changes-note",
+                    look.tr("action-changes-note"),
+                    look,
+                ))
+                .into_any_element(),
+        );
+    }
     if form.saves_files() {
         let label = look.tr("action-folder");
         body.push(
@@ -1680,6 +1709,7 @@ fn webhook_body(
         format,
         heartbeat,
         headers,
+        secrets,
     } = &dialog.fields
     else {
         return Vec::new();
@@ -1805,6 +1835,48 @@ fn webhook_body(
             )
             .into_any_element(),
     );
+    if !watched {
+        let kept = secrets.kept;
+        let forget = secrets.forget;
+        body.push(labeled(
+            "webhook-token",
+            look.tr("webhook-token"),
+            &secrets.token,
+            look,
+        ));
+        body.push(labeled(
+            "webhook-signing-key",
+            look.tr("webhook-signing-key"),
+            &secrets.signing_key,
+            look,
+        ));
+        let mut said = vec![small(
+            "webhook-secrets-note",
+            look.tr("webhook-secrets-note"),
+            look,
+        )];
+        if kept.token || kept.signing_key {
+            let id = match (kept.token, kept.signing_key) {
+                (true, true) => "webhook-secrets-kept-both",
+                (true, false) => "webhook-secrets-kept-token",
+                _ => "webhook-secrets-kept-key",
+            };
+            said.push(small(id, look.tr(id), look));
+        }
+        let mut group = group(None, look).children(said);
+        if kept.token || kept.signing_key || forget {
+            group = group.child(
+                parts::checkbox(
+                    "webhook-secrets-forget",
+                    look.tr("webhook-secrets-forget"),
+                    forget,
+                    look,
+                )
+                .on_click(cx.listener(|page, _, _, cx| page.forget_the_secrets(cx))),
+            );
+        }
+        body.push(group.into_any_element());
+    }
     body
 }
 

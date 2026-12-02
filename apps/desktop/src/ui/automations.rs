@@ -85,14 +85,16 @@ impl Steps {
     /// What the panel offers of this kind.
     pub fn items(self) -> Vec<Item> {
         match self {
-            Self::Triggers => vec![Item::Schedule, Item::Manual, Item::Soon("trigger-webhook")],
+            Self::Triggers => vec![Item::Schedule, Item::Manual],
             Self::Actions => Read::all().into_iter().map(Item::Read).collect(),
-            Self::Filters => Only::ALL.into_iter().map(Item::Filter).collect(),
-            Self::Outputs => vec![
-                Item::Webhook,
-                Item::Soon("output-api"),
-                Item::Soon("output-notify"),
-            ],
+            // "Only what changed" is the action's setting: a filter of it,
+            // drawn before, is still shown and can be taken off.
+            Self::Filters => Only::ALL
+                .into_iter()
+                .filter(|only| *only != Only::Changes)
+                .map(Item::Filter)
+                .collect(),
+            Self::Outputs => vec![Item::Webhook, Item::Notify],
         }
     }
 }
@@ -105,8 +107,9 @@ pub enum Item {
     Read(Read),
     Filter(Only),
     Webhook,
-    /// Offered, and marked as coming: nothing runs behind it.
-    Soon(&'static str),
+    /// A notification on this computer: offered and marked as not available
+    /// where the system shows none snob can send (`Editor::notifies`).
+    Notify,
 }
 
 impl Item {
@@ -118,6 +121,7 @@ impl Item {
             Step::Read { what, .. } => Self::Read(what.clone()),
             Step::Filter { only } => Self::Filter(*only),
             Step::Webhook(_) => Self::Webhook,
+            Step::Notify {} => Self::Notify,
         }
     }
 
@@ -144,7 +148,7 @@ impl Item {
                 Only::Private => "filter-private",
             },
             Self::Webhook => "output-webhook",
-            Self::Soon(id) => id,
+            Self::Notify => "output-notify",
         }
     }
 
@@ -155,9 +159,8 @@ impl Item {
             Self::Read(Read::Posts { .. } | Read::Picture { .. }) => assets::PHOTO,
             Self::Read(_) => assets::FOLLOWERS,
             Self::Filter(_) => assets::CONDITION,
-            Self::Webhook | Self::Soon("trigger-webhook") => assets::WEBHOOK,
-            Self::Soon("output-api") => assets::API,
-            Self::Soon(_) => assets::NOTIFY,
+            Self::Webhook => assets::WEBHOOK,
+            Self::Notify => assets::NOTIFY,
         }
     }
 
@@ -177,10 +180,11 @@ impl Item {
             Self::Read(what) => Step::Read {
                 account: (!what.is_about_another()).then(|| Account::own(in_use)),
                 what: what.clone(),
+                changes: what.changes_is_a_setting().then_some(true),
             },
             Self::Filter(only) => Step::Filter { only: *only },
             Self::Webhook => WebhookForm::default().step(),
-            Self::Soon(_) => return None,
+            Self::Notify => Step::Notify {},
         })
     }
 }
@@ -214,6 +218,12 @@ pub(crate) struct Opened {
     pub live: Option<Task<()>>,
     /// What scrolls its history and its flow.
     pub scroll: gpui_kit::ScrollHandle,
+    /// What it kept of its runs, once read: `Some(None)` when it could not
+    /// be.
+    pub library: Option<Option<crate::backend::Library>>,
+    /// Whether anything runs the schedules now, once asked: a run due
+    /// without one waits until snob is running.
+    pub scheduler_alive: Option<bool>,
 }
 
 impl Opened {
@@ -228,6 +238,8 @@ impl Opened {
             unseen: false,
             live: None,
             scroll: gpui_kit::ScrollHandle::new(),
+            library: None,
+            scheduler_alive: None,
         }
     }
 }
@@ -256,7 +268,7 @@ impl Awaited {
 /// The section while it is shown. **Goes with the screen**: what was typed
 /// in the search and the canvas of an automation not created go with it.
 pub(crate) struct AutomationsPage {
-    backend: Arc<dyn Backend>,
+    pub(crate) backend: Arc<dyn Backend>,
     shell: WeakEntity<Shell>,
     pub search: Entity<InputState>,
     /// The automations listed, once read.
@@ -327,6 +339,9 @@ impl Grab {
 
 /// The editor's canvas and its panel of steps.
 pub(crate) struct Editor {
+    /// Whether this computer shows the notifications of "Notify me": the
+    /// panel marks it as not available where it does not.
+    pub notifies: bool,
     /// Where the canvas is, and where a button sent it from and when.
     pub glide: Glide,
     pub glide_since: Instant,
@@ -392,6 +407,7 @@ impl Editor {
             shelf_scroll: gpui_kit::ScrollHandle::new(),
             fitted: true,
             fitted_for: Cell::default(),
+            notifies: true,
         }
     }
 
@@ -509,6 +525,27 @@ impl AutomationsPage {
         .detach();
     }
 
+    /// Opens a result of the open automation's library in the system's
+    /// viewer, or with `folder` the folder that holds it.
+    pub(crate) fn open_a_result(
+        &mut self,
+        path: std::path::PathBuf,
+        folder: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let target = if folder {
+            path.parent().map(std::path::Path::to_path_buf)
+        } else {
+            Some(path)
+        };
+        let Some(target) = target else {
+            return;
+        };
+        self.shell
+            .update(cx, |shell, cx| shell.system.open_folder(&target, cx))
+            .ok();
+    }
+
     /// A press on an automation of the list: its page, its history read.
     pub(crate) fn open_an_automation(
         &mut self,
@@ -547,12 +584,16 @@ impl AutomationsPage {
     ) {
         let backend = self.backend.clone();
         let runs = backend.automation_runs(id.clone());
+        let library = backend.automation_library(id.clone());
+        let alive = backend.scheduler_alive();
         let problems = automation
             .clone()
             .map(|automation| backend.automation_problems(automation));
         let next = automation.map(|automation| backend.next_automation_run(automation));
         cx.spawn_in(window, async move |this, cx| {
             let runs = runs.await.unwrap_or_default();
+            let library = library.await.ok().flatten();
+            let alive = alive.await.ok();
             let next = match next {
                 Some(next) => Some(next.await.ok()),
                 None => None,
@@ -570,6 +611,10 @@ impl AutomationsPage {
                     return;
                 }
                 let mut changed = open.runs.as_ref() != Some(&runs);
+                changed |= open.library.as_ref() != Some(&library);
+                open.library = Some(library);
+                changed |= open.scheduler_alive != alive;
+                open.scheduler_alive = alive;
                 if let Some(next) = next {
                     changed |= open.next != next;
                     open.next = next;

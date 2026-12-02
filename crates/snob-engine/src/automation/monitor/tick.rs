@@ -144,6 +144,7 @@ pub async fn tick(app: &mut Acting, watched: &Watched) -> Result<TickReport> {
 
     // Nothing is written here.
     let mut compared = compare(app, pk, &usable, head)?;
+    filter_what_changed(&mut compared.report, watched.only());
     let (tick_posts, read_posts, posts_commit) = match looked_at_posts {
         Some(look) => {
             compared.report.posts = look.report;
@@ -172,6 +173,22 @@ pub async fn tick(app: &mut Acting, watched: &Watched) -> Result<TickReport> {
         rename_cursor: compared.rename_cursor,
         renames_sent: compared.renames_sent,
     })
+}
+
+/// Keeps of who came and went what the automation's filters let through.
+/// **The marks are not touched**: they name whole captures, so a filter
+/// changed later never makes the next run report an old arrival as new.
+fn filter_what_changed(report: &mut super::WatchReport, only: &snob_core::automation::Filters) {
+    if only.is_empty() {
+        return;
+    }
+    for list in [report.followers.as_mut(), report.following.as_mut()]
+        .into_iter()
+        .flatten()
+    {
+        list.diff.gained = only.apply(std::mem::take(&mut list.diff.gained));
+        list.diff.lost = only.apply(std::mem::take(&mut list.diff.lost));
+    }
 }
 
 /// Whether a list of this run was stopped before it ended: by Ctrl+C, or by

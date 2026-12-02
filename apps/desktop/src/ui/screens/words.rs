@@ -357,6 +357,7 @@ pub fn step_detail(step: &Step, look: &Look) -> Option<String> {
     match step {
         Step::Schedule { when } => Some(schedule_words(when, look)),
         Step::Manual {} => Some(look.tr("node-manual")),
+        Step::Notify {} => Some(look.tr("node-notify")),
         Step::Read { account, .. } => Some(match account {
             None => look.tr("node-no-account"),
             Some(account) => match account.name() {
@@ -381,6 +382,7 @@ pub fn unjoined_words(why: Unjoined, look: &Look) -> String {
         Unjoined::Already => "unjoined-already",
         Unjoined::WrongWay => "unjoined-wrong-way",
         Unjoined::Circle => "unjoined-circle",
+        Unjoined::NothingToFilter => "unjoined-nothing-to-filter",
     })
 }
 
@@ -400,7 +402,6 @@ pub fn problem_words(problem: &Problem, automation: &Automation, look: &Look) ->
         Problem::OwnAccount { .. } => look.tr("problem-own-account"),
         Problem::RelativeDir { .. } => look.tr("problem-relative-dir"),
         Problem::NoAddress { .. } => look.tr("problem-no-address"),
-        Problem::TwoWebhooks { .. } => look.tr("problem-two-webhooks"),
         Problem::Taken {
             node,
             name,
@@ -421,6 +422,7 @@ pub fn problem_words(problem: &Problem, automation: &Automation, look: &Look) ->
             look.tr_with(id, &[("name", name), ("by", &stored_name(by, look))])
         }
         Problem::NotInWatchToml { .. } => look.tr("problem-not-in-watch-toml"),
+        Problem::NothingToFilter { .. } => look.tr("problem-nothing-to-filter"),
     }
 }
 
@@ -1223,6 +1225,7 @@ mod tests {
             Step::Read {
                 account: Some(Account::own(None)),
                 what: Read::Lists,
+                changes: None,
             },
             (200, 0),
         );

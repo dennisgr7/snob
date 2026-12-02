@@ -7,7 +7,8 @@ use snob_engine::platform::log;
 
 use super::EngineBackend;
 use crate::backend::{
-    Answer, Automation, AutomationsBackend, Next, NotKept, Problem, Run, RunRefused,
+    Answer, Automation, AutomationsBackend, Library, Next, NotKept, Problem, Run, RunRefused,
+    TypedWebhookSecrets, WebhookSecrets,
 };
 use crate::state::prefs::Prefs;
 
@@ -41,11 +42,48 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn remove_automation(&self, id: String) -> Answer<bool> {
-        let paths = self.paths.clone();
+        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::remove(&paths, &id).unwrap_or_else(|e| {
-                log::failed(&e.context("an automation could not be removed"));
-                false
+            snob_engine::automation::automations::remove_with(&paths, Some(&secrets), &id)
+                .unwrap_or_else(|e| {
+                    log::failed(&e.context("an automation could not be removed"));
+                    false
+                })
+        })
+    }
+
+    fn notifications_available(&self) -> bool {
+        snob_engine::automation::automations::notify::available()
+    }
+
+    fn webhook_secrets(&self, id: String, node: u32) -> Answer<WebhookSecrets> {
+        let secrets = self.secrets.clone();
+        self.runtime.run(move || async move {
+            let (token, signing_key) =
+                snob_engine::automation::automations::webhook_secrets(&secrets, &id, node);
+            WebhookSecrets { token, signing_key }
+        })
+    }
+
+    fn keep_webhook_secrets(
+        &self,
+        id: String,
+        node: u32,
+        typed: TypedWebhookSecrets,
+    ) -> Answer<Result<(), NotKept>> {
+        let secrets = self.secrets.clone();
+        self.runtime.run(move || async move {
+            snob_engine::automation::automations::keep_webhook_secrets(
+                &secrets,
+                &id,
+                node,
+                typed.token.as_ref(),
+                typed.signing_key.as_ref(),
+                typed.forget,
+            )
+            .map_err(|e| {
+                log::failed(&e.context("a webhook's secret could not be kept"));
+                NotKept
             })
         })
     }
@@ -61,6 +99,24 @@ impl AutomationsBackend for EngineBackend {
         self.runtime.run(move || async move {
             snob_engine::automation::automations::runs(&paths, &id, 50, snob_core::clock::now())
                 .unwrap_or_default()
+        })
+    }
+
+    /// `watch library`'s use case: files alone, nothing sent.
+    fn automation_library(&self, id: String) -> Answer<Option<Library>> {
+        let (engine, paths) = (self.engine.clone(), self.paths.clone());
+        self.runtime.run(move || async move {
+            let call = Call::quiet(super::in_use(&paths).map_or(Who::Active, Who::Pk));
+            engine
+                .run::<api::automations::AutomationLibrary>(
+                    call,
+                    api::automations::library::Request { id },
+                )
+                .await
+                .inspect_err(|refused| {
+                    tracing::warn!(why = %refused.doc.message, "a library could not be read");
+                })
+                .ok()
         })
     }
 
@@ -123,6 +179,42 @@ impl AutomationsBackend for EngineBackend {
                     );
                     why
                 })
+        })
+    }
+
+    fn run_due_automations(&self) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            if !Prefs::load(&paths).runs_schedules {
+                return;
+            }
+            // A test build's files are a sandbox's: nothing is started.
+            if cfg!(feature = "testing") {
+                return;
+            }
+            if let Err(e) = snob_engine::automation::automations::run_when_due(&paths) {
+                tracing::info!(error = %e, "the schedules were not run");
+            }
+        }));
+    }
+
+    fn runs_schedules(&self) -> Answer<bool> {
+        let paths = self.paths.clone();
+        self.runtime
+            .run(move || async move { Prefs::load(&paths).runs_schedules })
+    }
+
+    fn remember_runs_schedules(&self, on: bool) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            Prefs::change(&paths, |prefs| prefs.runs_schedules = on);
+        }));
+    }
+
+    fn scheduler_alive(&self) -> Answer<bool> {
+        let paths = self.paths.clone();
+        self.runtime.run(move || async move {
+            snob_engine::automation::automations::scheduler_alive(&paths, snob_core::clock::now())
         })
     }
 

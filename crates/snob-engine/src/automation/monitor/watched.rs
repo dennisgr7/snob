@@ -36,10 +36,18 @@ pub fn watched_of_reads(reads: &[Planned], in_use: Option<Pk>) -> Vec<Watched> {
                     _ => false,
                 }
         };
+        // Who came and went is told through the filters of the lists' read;
+        // posts find no accounts, so nothing filters them.
+        let only = if lists {
+            read.only.clone()
+        } else {
+            Default::default()
+        };
         if let Some((_, _, entry)) = entries.iter_mut().find(|e| same(e)) {
+            let only = if lists { only } else { entry.only().clone() };
             let lists = lists || entry.lists();
             let posts = posts.or_else(|| entry.posts().cloned());
-            *entry = entry.clone().watching(lists, posts);
+            *entry = entry.clone().watching(lists, posts).filtered(only);
             continue;
         }
         let entry = match &name {
@@ -49,7 +57,11 @@ pub fn watched_of_reads(reads: &[Planned], in_use: Option<Pk>) -> Vec<Watched> {
             }
             Some(name) => Watched::asking(name.clone()),
         };
-        entries.push((viewer, name, entry.watching(lists, posts).read_as(viewer)));
+        entries.push((
+            viewer,
+            name,
+            entry.watching(lists, posts).filtered(only).read_as(viewer),
+        ));
     }
     entries.into_iter().map(|(_, _, entry)| entry).collect()
 }
@@ -165,7 +177,9 @@ mod tests {
             },
             what,
             only: Filters::default(),
+            changes: false,
             delivered: false,
+            routes: Vec::new(),
         }
     }
 

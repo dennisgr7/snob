@@ -25,7 +25,7 @@ use super::words::{
     automation_name, found_lines, moment_words, next_run_words, outcome_words, problem_words,
     stage_name, step_detail, step_name,
 };
-use crate::backend::{Next, Run, RunRefused};
+use crate::backend::{Kept, KeptKind, Library, Next, Run, RunRefused};
 use crate::theme::tokens::shape;
 use crate::ui::assets;
 use crate::ui::automations::{AutomationsPage, Item};
@@ -145,7 +145,8 @@ pub fn page(
     });
 
     let history = history(runs, now, look);
-    let flow = flow(automation, next, now, look);
+    let flow = flow(automation, next, open.scheduler_alive, now, look);
+    let library = library(open.library.clone(), now, look, cx);
     let body = div()
         .id("automation-body")
         .test_support()
@@ -162,7 +163,8 @@ pub fn page(
         .pt(covered)
         .pb(sp(32.))
         .child(history)
-        .child(flow);
+        .child(flow)
+        .child(library);
 
     div()
         .id("automation-page")
@@ -235,6 +237,126 @@ fn summary_of(run: &Run, now: Epoch, look: &Look) -> Vec<String> {
         .and_then(found::read)
         .and_then(|found| found_lines(&found, now, look))
         .unwrap_or_else(|| run.summary.lines().map(str::to_string).collect())
+}
+
+/// What the automation kept of its runs, newest first: each result opened
+/// in the system's viewer, or its folder shown.
+fn library(
+    library: Option<Option<Library>>,
+    now: Epoch,
+    look: &Look,
+    cx: &mut Context<AutomationsPage>,
+) -> AnyElement {
+    let palette = look.palette;
+    let card = card("automation-library", look.tr("automation-library"), look);
+    let Some(library) = library else {
+        let reading = look.tr("automation-library-reading");
+        return card
+            .child(note("automation-library-reading", reading, look))
+            .into_any_element();
+    };
+    let results = library.map(|library| library.results).unwrap_or_default();
+    if results.is_empty() {
+        let none = look.tr("automation-library-empty");
+        return card
+            .child(note("automation-library-empty", none, look))
+            .into_any_element();
+    }
+    card.child(
+        div()
+            .id("automation-results")
+            .test_support()
+            .role(Role::List)
+            .aria_label(look.tr("automation-library"))
+            .flex()
+            .flex_col()
+            .gap(sp(8.))
+            .children(results.into_iter().enumerate().map(|(at, kept)| {
+                let when = moment_words(kept.at, now, look);
+                let what = kept_words(&kept, look);
+                let said = if kept.available {
+                    format!("{when}. {what}")
+                } else {
+                    format!("{when}. {what}. {}", look.tr("automation-result-gone"))
+                };
+                let path = std::path::PathBuf::from(&kept.path);
+                let in_folder = path.clone();
+                let open = parts::small_button(
+                    ("automation-result-open", at),
+                    look.tr("automation-result-open"),
+                    kept.available,
+                    look,
+                )
+                .on_click(cx.listener(move |page, _, _, cx| {
+                    page.open_a_result(path.clone(), false, cx);
+                }));
+                let folder = parts::small_button(
+                    ("automation-result-folder", at),
+                    look.tr("automation-result-folder"),
+                    kept.available,
+                    look,
+                )
+                .on_click(cx.listener(move |page, _, _, cx| {
+                    page.open_a_result(in_folder.clone(), true, cx);
+                }));
+                div()
+                    .id(("automation-result", at))
+                    .test_support()
+                    .role(Role::ListItem)
+                    .aria_label(said)
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(sp(8.))
+                    .p(sp(10.))
+                    .rounded(px(shape::CONTROL_RADIUS))
+                    .bg(color_at(palette.text, 0.04))
+                    .when(look.settings.more_contrast, |row| {
+                        row.border_1().border_color(color(palette.line))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .text_size(sp(13.))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(color(palette.text))
+                                    .child(when),
+                            )
+                            .child(div().text_color(color(palette.secondary)).child(what).when(
+                                !kept.available,
+                                |row| {
+                                    row.child(format!(" · {}", look.tr("automation-result-gone")))
+                                },
+                            )),
+                    )
+                    .child(div().flex().gap(sp(6.)).child(open).child(folder))
+            })),
+    )
+    .into_any_element()
+}
+
+/// What a result holds, and whose.
+fn kept_words(kept: &Kept, look: &Look) -> String {
+    let whose = kept
+        .account
+        .clone()
+        .unwrap_or_else(|| look.tr("automation-result-yours"));
+    match kept.kind {
+        KeptKind::Picture => look.tr_with("automation-result-picture", &[("account", &whose)]),
+        KeptKind::Media => look.tr_with("automation-result-media", &[("account", &whose)]),
+        KeptKind::Accounts => {
+            let count = kept.count.unwrap_or(0).to_string();
+            look.tr_with(
+                "automation-result-accounts",
+                &[("count", &count), ("account", &whose)],
+            )
+        }
+    }
 }
 
 /// The runs, newest first.
@@ -414,7 +536,13 @@ fn step_row(at: usize, node: &snob_core::automation::Node, look: &Look) -> AnyEl
 
 /// The flow in words, a column of the run at a time, and when it is next
 /// due.
-fn flow(automation: &Automation, next: Option<Next>, now: Epoch, look: &Look) -> AnyElement {
+fn flow(
+    automation: &Automation,
+    next: Option<Next>,
+    alive: Option<bool>,
+    now: Epoch,
+    look: &Look,
+) -> AnyElement {
     let palette = look.palette;
     let rows: Vec<AnyElement> = automation
         .columns()
@@ -426,10 +554,12 @@ fn flow(automation: &Automation, next: Option<Next>, now: Epoch, look: &Look) ->
         .collect();
     let card = card("automation-flow", look.tr("automation-flow"), look);
     let after = next.map(|next| {
-        look.tr_with(
-            "automation-next-at",
-            &[("when", &next_run_words(&next, now, look))],
-        )
+        let mut when = next_run_words(&next, now, look);
+        // Due with nothing to run it: it waits until snob is running.
+        if matches!(next, Next::Now | Next::At(_)) && alive == Some(false) {
+            when = look.tr_with("next-run-when-running", &[("when", &when)]);
+        }
+        look.tr_with("automation-next-at", &[("when", &when)])
     });
     let card = if rows.is_empty() {
         let none = look.tr("automation-empty-flow");

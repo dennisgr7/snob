@@ -86,6 +86,7 @@ fn every_worker_line_the_engine_writes_is_a_command_snob_takes() {
             command: &own_scan,
         },
         Work::AutomationRun { id: "a1" },
+        Work::WhenDue,
         Work::UpdateFetch,
         Work::UpdateApply { exe },
     ];
@@ -127,6 +128,12 @@ fn every_worker_line_the_engine_writes_is_a_command_snob_takes() {
                         panic!("{line:?} is not watch once");
                     };
                     assert_eq!(once.automation.as_deref(), Some(id));
+                }
+                (Work::WhenDue, Command::Watch(watch)) => {
+                    let Some(WatchCommand::Once(once)) = &watch.command else {
+                        panic!("{line:?} is not watch once");
+                    };
+                    assert!(once.when_due && once.automation.is_none(), "{line:?}");
                 }
                 (Work::UpdateFetch, Command::Updater(UpdaterCommand::Fetch)) => {}
                 (Work::UpdateApply { exe }, Command::Updater(UpdaterCommand::Apply(apply))) => {

@@ -194,6 +194,7 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
             Some(WatchCommand::Setup(_)) => false,
             Some(WatchCommand::Automations(listed)) => listed.output.json,
             Some(WatchCommand::Start(start)) => start.output.json,
+            Some(WatchCommand::Library(library)) => library.output.json,
         },
         Command::Login(_) | Command::BrowserOwner => false,
         Command::Pfp(args) => args.json,
@@ -694,7 +695,8 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
         }
         Command::Watch(args) => {
             use snob_cli::cli::WatchCommand;
-            // `status`, `deliver`, `unit` and `automations` act as no account:
+            // `status`, `deliver`, `unit`, `automations` and `library` act as
+            // no account:
             // they read every account's database, or none.
             let needs_none = matches!(
                 args.command,
@@ -703,6 +705,7 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
                         | WatchCommand::Deliver(_)
                         | WatchCommand::Unit(_)
                         | WatchCommand::Automations(_)
+                        | WatchCommand::Library(_)
                 )
             );
             let account = if needs_none && !named {

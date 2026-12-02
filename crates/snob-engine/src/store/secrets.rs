@@ -119,6 +119,30 @@ impl Kind {
     }
 }
 
+/// A secret of one webhook of an automation made in the app, kept in the
+/// keyring under the automation's id and the webhook's step, never in its
+/// file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebhookSecret {
+    /// Sent as `Authorization: Bearer <token>`.
+    Token,
+    /// What the body is signed with (`X-Snob-Signature`).
+    SigningKey,
+}
+
+impl WebhookSecret {
+    pub const ALL: [Self; 2] = [Self::Token, Self::SigningKey];
+
+    /// The keyring entry's user name. Stable, as [`Kind::entry_name`] is.
+    fn entry_name(self, automation: &str, node: u32) -> String {
+        let what = match self {
+            Self::Token => "token",
+            Self::SigningKey => "signing-key",
+        };
+        format!("automation.{automation}.{node}.{what}")
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum SecretsError {
     #[error("the system keyring is unavailable: {0}")]
@@ -339,6 +363,70 @@ impl SecretStore {
             },
             Err(_) => Ok(()),
         }
+    }
+
+    /// Stores a secret of the webhook `node` of the automation `automation`.
+    /// **Keyring only**, as [`Self::save_secret`].
+    pub fn save_webhook_secret(
+        &self,
+        automation: &str,
+        node: u32,
+        which: WebhookSecret,
+        value: &Secret,
+    ) -> Result<(), SecretsError> {
+        self.entry_for(&which.entry_name(automation, node))?
+            .set_password(value.expose())
+            .map_err(|e| SecretsError::KeyringRefused(e.to_string()))
+    }
+
+    /// Reads one back, if it is there.
+    pub fn load_webhook_secret(
+        &self,
+        automation: &str,
+        node: u32,
+        which: WebhookSecret,
+    ) -> Result<Stored, SecretsError> {
+        match self.entry_for(&which.entry_name(automation, node)) {
+            Ok(entry) => match entry.get_password() {
+                Ok(value) => Ok(Stored::Found(Secret::new(value))),
+                Err(keyring_core::Error::NoEntry) => Ok(Stored::Nothing),
+                Err(e) => Err(SecretsError::KeyringRefused(e.to_string())),
+            },
+            Err(e) => {
+                tracing::debug!(error = %e, "there is no keyring to read from");
+                Ok(Stored::Unreachable)
+            }
+        }
+    }
+
+    /// Removes one. Silent about one that was not there.
+    pub fn forget_webhook_secret(
+        &self,
+        automation: &str,
+        node: u32,
+        which: WebhookSecret,
+    ) -> Result<(), SecretsError> {
+        match self.entry_for(&which.entry_name(automation, node)) {
+            Ok(entry) => match entry.delete_credential() {
+                Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+                Err(e) => Err(SecretsError::KeyringRefused(e.to_string())),
+            },
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// Removes every webhook secret of `automation` whose steps are `nodes`.
+    pub fn forget_webhook_secrets(
+        &self,
+        automation: &str,
+        nodes: impl IntoIterator<Item = u32>,
+    ) -> Result<(), SecretsError> {
+        for node in nodes {
+            for which in WebhookSecret::ALL {
+                self.forget_webhook_secret(automation, node, which)?;
+            }
+        }
+        Ok(())
     }
 
     /// Which of the secrets in [`Kind`] are on this machine, so that `purge`

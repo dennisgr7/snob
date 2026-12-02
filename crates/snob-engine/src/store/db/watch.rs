@@ -239,7 +239,7 @@ pub fn history_head(conn: &Connection) -> Result<i64, StoreError> {
 }
 
 /// Records that everything up to this capture has been reported. Runs inside
-/// the caller's transaction ([`commit_report`]); `at` is one moment for every
+/// the caller's transaction ([`commit_report_all`]); `at` is one moment for every
 /// list of a report.
 ///
 /// **Unconditional on purpose.** Two overlapping runs can put the mark back on
@@ -361,14 +361,8 @@ pub struct Queued<'a> {
     pub form: Option<&'a super::deliveries::Form>,
 }
 
-/// Commits a report in **one transaction**: queues it, then moves the marks
-/// it makes stale. The report has to be durable with the mark that retires
-/// it, or a process killed in between loses a window for good; delivery is
-/// at-least-once, deduplicated on `run_id`.
-///
-/// `marks` names only the lists the report spoke about, `posts` what it
-/// concluded about the account's posts (written nowhere else), and
-/// `rename_cursor` is `None` when no rename window was read.
+/// [`commit_report_all`] with at most one delivery.
+#[cfg(any(test, feature = "fixtures"))]
 #[expect(
     clippy::too_many_arguments,
     reason = "everything one report commits, in the one transaction that has to hold it"
@@ -383,20 +377,57 @@ pub fn commit_report(
     posts: Option<&super::watch_posts::Commit>,
     delivery: Option<Queued<'_>>,
 ) -> Result<Option<i64>, StoreError> {
+    let deliveries: Vec<Queued<'_>> = delivery.into_iter().collect();
+    Ok(commit_report_all(
+        store,
+        account_pk,
+        marks,
+        at,
+        rename_cursor,
+        renames_sent,
+        posts,
+        &deliveries,
+    )?
+    .pop())
+}
+
+/// Commits a report in **one transaction**: queues it for each of
+/// `deliveries`, then moves the marks it makes stale. The report has to be
+/// durable with the mark that retires it, or a process killed in between
+/// loses a window for good; delivery is at-least-once, deduplicated on
+/// `run_id`.
+///
+/// `marks` names only the lists the report spoke about, `posts` what it
+/// concluded about the account's posts (written nowhere else), and
+/// `rename_cursor` is `None` when no rename window was read.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "everything one report commits, in the one transaction that has to hold it"
+)]
+pub fn commit_report_all(
+    store: &mut super::Store,
+    account_pk: Pk,
+    marks: &[(ListKind, i64)],
+    at: Epoch,
+    rename_cursor: Option<i64>,
+    renames_sent: &[i64],
+    posts: Option<&super::watch_posts::Commit>,
+    deliveries: &[Queued<'_>],
+) -> Result<Vec<i64>, StoreError> {
     let tx = store.conn_mut().transaction()?;
 
-    let queued = match delivery {
-        Some(queued) => Some(super::deliveries::enqueue_as(
+    let mut queued = Vec::new();
+    for one in deliveries {
+        queued.push(super::deliveries::enqueue_as(
             &tx,
-            queued.run_id,
+            one.run_id,
             account_pk,
-            queued.body,
+            one.body,
             at,
-            queued.destination,
-            queued.form,
-        )?),
-        None => None,
-    };
+            one.destination,
+            one.form,
+        )?);
+    }
 
     for &(kind, snapshot_id) in marks {
         set_mark(&tx, account_pk, kind, snapshot_id, at)?;

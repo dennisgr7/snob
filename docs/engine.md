@@ -275,6 +275,9 @@ Inside the engine:
   JSON). Neither variable reaches a child (`jobs::NEVER_INHERITED`).
 - **The webhook's token and signing key** live in the keyring, never in `watch.toml`,
   and stay `Secret` until the request is made (`automation::monitor::webhook::Webhook`).
+  **Each webhook of an app automation has its own** (`WebhookSecret`, entries
+  `automation.<id>.<step>.token` and `.signing-key`), keyring only, never in its file;
+  they go with the automation (`automations::remove_with`) and with `purge`.
 
 ### Network clients
 
@@ -565,8 +568,17 @@ What it reads of posts, and how often, is docs/instagram.md, "The monitor's post
 ## Automations
 
 `snob watch` and the app's automations are one thing: steps on a canvas joined by arrows
-(`snob_core::automation`), triggers to actions to filters to one webhook (`can_join`),
-a disabled step left out of a run.
+(`snob_core::automation`), triggers to actions to filters to outputs (`can_join`), a
+disabled step left out of a run.
+
+- **The canvas runs what it draws**: each output an action reaches gets what the filters
+  of its own way there let through (`Planned::routes`; two ways into one output share
+  what both let through), and an automation may have several. The history keeps what
+  the widest way lets through (`Planned::only`). The monitor's reads that reach the same
+  outputs through the same filters are one tick, and each output is sent the tick
+  narrowed by its filters (`TickReport::narrowed`, `delivery::deliver_routed`), every
+  report queued with the marks in one transaction. `watch.toml` holds one webhook, so a
+  second is `NotInWatchToml` there.
 
 - **`watch.toml` is the automation `watch`** (`store::automations::from_watch`), and
   `snob watch` builds its entries from it (`automation::automations::watched`). The app
@@ -579,9 +591,20 @@ a disabled step left out of a run.
   read every list through `actions::lists::list`. **Nothing writes to Instagram.** An
   account's lists or posts are read by one automation at most (`clashes_with`), since
   what has been reported of them is kept once.
-- **Filters**: verified, unverified, public, private (`filters::Filter`), and "changes":
-  what came and went since the last report, against the mark `automation_marks` keeps in
-  the reading account's database, moved in the transaction that queues the report.
+- **Only what changed** is a read's setting (`Step::Read`'s `changes`), and "changes"
+  a filter as files drawn before it say it; a read with no setting follows that filter.
+  The lists and posts always tell what changed. **Filters**: verified, unverified,
+  public, private (`filters::Filter`), and "changes": what came and went since the last
+  report, against the mark `automation_marks` keeps in
+  the reading account's database, moved in the transaction that queues the report. **The
+  mark is every account the action found, before its filters**, and who came and went is
+  worked out over it and filtered after: under "public" an account that turns private
+  has not gone. A mark kept of a filtered set, as older runs left it, reads as it is.
+  **They act on every action that finds accounts**: behind "followers and following"
+  they narrow who came and went in the report, its summary, what the history keeps and
+  the webhook, while `watch_marks` still name the whole captures. Posts and a profile
+  picture find none, so no filter follows them (`Unjoined::NothingToFilter`, and
+  `Problem::NothingToFilter` for a file drawn before).
 - **When**: each schedule trigger is a `watch.toml` schedule (`Spec`, built in one
   place). `snob watch` (the scheduled mode) and a timer's `watch once --when-due` run
   every automation that is due, from its last start in `shared.db`'s `automation_runs`.
@@ -593,9 +616,35 @@ a disabled step left out of a run.
   schedule leads to, a run by hand what every trigger does (`Automation::reads_when`),
   and one with no schedule is `Next::ByHand`, which neither the scheduled mode nor a
   timer waits for.
-- **An app automation's webhook** gets its own headers and **never the keyring's token
-  or signing key**, set up for `watch.toml`'s address; its report is event
-  `automation.found` (`automation::automations::payload::found_payload`).
+- **An app automation's webhook** gets its own headers, and its own token and signing
+  key from the keyring (`delivery::delivery_of_step`), **never `watch.toml`'s**; its
+  report is event `automation.found` (`automation::automations::payload::found_payload`).
+- **"Notify me"** (`Step::Notify`) shows a notification on this computer with the run's
+  summary, narrowed by its way's filters, only when the run found something
+  (`automation::automations::notify`). The process that runs the automation sends it,
+  with what the system has and no dependency: `notify-send` on Linux, `osascript` on
+  macOS, each with its words as arguments, never a shell. **Windows shows a toast only
+  through WinRT, which nothing in the tree binds, so there it is not available**: the
+  app's panel says so, and a run says it in its log.
+- **Each automation keeps a library** (`automation::automations::results`): files under
+  `automations/<id>/library/` in the data directory, and those a step saved in a folder
+  the person chose, pointed at, indexed in `shared.db` (`automation_library`, migration
+  `shared/004`). **A profile picture is always kept there**, and is new when its digest
+  differs from the last one kept for the step (with or without a folder); an account
+  read leaves a JSON result with no `pfp_url`; post media with no folder is saved there.
+  **At most 500 MiB of its own files per automation**, the oldest removed first; a file
+  of the person's is never removed, and one gone is listed as unavailable. It goes with
+  its automation (`remove_with`) and with the data directory (`purge`), and Storage
+  counts it as the `automations` kind. `api::automations::AutomationLibrary` lists it
+  (`snob watch library`, the app's automation page); **no agent is offered it**, since
+  every result is a path on this computer.
+- **Whether anything runs the schedules**: every scheduler writes down when it last
+  asked (`Shared::scheduler_asked`: `watch once --when-due`, the loops of `snob watch`,
+  `run_due`), and a listing's `scheduler_alive` says one asked within 30 minutes
+  (`automations::scheduler_alive`). The app, while open, starts `watch once --when-due`
+  every 15 minutes (`exe::Work::WhenDue`, `automations::run_when_due`) unless its setting
+  is off. **Installing or removing a system timer from snob is not built**: `watch unit`
+  prints one.
 
 ## Telemetry
 

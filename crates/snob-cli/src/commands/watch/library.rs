@@ -1,5 +1,6 @@
-//! `snob watch automations` and `snob watch start`: the use cases
-//! `api::automations::AutomationsList` and `api::automations::AutomationStart`,
+//! `snob watch automations`, `snob watch start` and `snob watch library`:
+//! the use cases `api::automations::AutomationsList`,
+//! `api::automations::AutomationStart` and `api::automations::AutomationLibrary`,
 //! said for a person or printed as their documents.
 
 use anyhow::Result;
@@ -10,7 +11,7 @@ use snob_engine::api::{self, Call, Failure, UseCase, Who};
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 
-use crate::cli::{Cli, WatchAutomationsArgs, WatchStartArgs};
+use crate::cli::{Cli, WatchAutomationsArgs, WatchLibraryArgs, WatchStartArgs};
 use crate::ui;
 
 /// Runs `U` as `who`, drawing nothing.
@@ -83,6 +84,47 @@ pub async fn start(
     Ok(Outcome::Ok)
 }
 
+/// Lists what the automation `args.id` kept, as no account when none is
+/// chosen.
+pub async fn library(args: WatchLibraryArgs) -> Result<Outcome> {
+    let library = ran::<api::automations::AutomationLibrary>(
+        crate::front::who(),
+        api::automations::library::Request { id: args.id },
+    )
+    .await?;
+    if args.output.json {
+        ui::say!("{}", super::wire::json_line(&library.to_json()));
+        return Ok(Outcome::Ok);
+    }
+    if library.results.is_empty() {
+        ui::info("This automation has kept nothing yet.");
+    }
+    for kept in &library.results {
+        ui::say!("{}", kept_line(kept));
+    }
+    Ok(Outcome::Ok)
+}
+
+fn kept_line(kept: &snob_core::doc::automations::Kept) -> String {
+    use snob_core::doc::automations::KeptKind;
+    let what = match (kept.kind, kept.count) {
+        (KeptKind::Picture, _) => "picture".to_string(),
+        (KeptKind::Media, _) => "post media".to_string(),
+        (KeptKind::Accounts, Some(1)) => "1 account".to_string(),
+        (KeptKind::Accounts, count) => format!("{} accounts", count.unwrap_or(0)),
+    };
+    let whose = kept
+        .account
+        .as_deref()
+        .map_or_else(|| "yours".to_string(), str::to_string);
+    let gone = if kept.available { "" } else { " (unavailable)" };
+    format!(
+        "{}  {what} of {whose}  {}{gone}",
+        sentences::stored_on(kept.at),
+        kept.path
+    )
+}
+
 fn lines(listed: &Listed) -> Vec<String> {
     let mut lines = vec![if listed.name.is_empty() {
         listed.id.clone()
@@ -100,8 +142,14 @@ fn lines(listed: &Listed) -> Vec<String> {
     lines.push(format!(
         "  Next run: {}.",
         match (listed.next.when, listed.next.at) {
-            (When::Now, _) => "due now".to_string(),
-            (When::At, Some(at)) => sentences::stored_on(at),
+            (When::Now, _) if listed.scheduler_alive => "due now".to_string(),
+            (When::Now, _) => "due now, when snob is running".to_string(),
+            (When::At, Some(at)) if listed.scheduler_alive => sentences::stored_on(at),
+            (When::At, Some(at)) => format!(
+                "{}, when snob is running (nothing runs it on its own: \"snob watch unit\" \
+                 prints a timer that does)",
+                sentences::stored_on(at)
+            ),
             (When::ByHand, _) => "only when started by hand".to_string(),
             (When::Never | When::At, _) => "never".to_string(),
         }
@@ -144,6 +192,7 @@ mod tests {
                 at: None,
             },
             runs: Vec::new(),
+            scheduler_alive: true,
         }
     }
 

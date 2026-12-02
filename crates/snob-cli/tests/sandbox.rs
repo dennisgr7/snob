@@ -12892,6 +12892,7 @@ async fn an_automation_run_by_hand_is_never_due_and_runs_when_asked() {
         Step::Read {
             account: Some(Account::own(Some(PK))),
             what: Read::Fans,
+            changes: None,
         },
         (300, 0),
     );
@@ -12954,6 +12955,7 @@ async fn an_automation_made_in_the_app_runs_reports_and_is_remembered() {
         Step::Read {
             account: Some(Account::own(Some(PK))),
             what: Read::Fans,
+            changes: None,
         },
         (300, 0),
     );

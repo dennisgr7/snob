@@ -6,7 +6,8 @@ use snob_engine::automation::automations::problems_among;
 
 use super::{Asked, Script, Scripted};
 use crate::backend::{
-    Answer, Automation, AutomationsBackend, Next, NotKept, Problem, Run, RunRefused, answered,
+    Answer, Automation, AutomationsBackend, Next, NotKept, Problem, Run, RunRefused,
+    TypedWebhookSecrets, WebhookSecrets, answered,
 };
 
 impl Scripted {
@@ -53,9 +54,21 @@ impl Script<'_> {
         self
     }
 
+    /// What an automation kept of its runs.
+    pub fn library(&mut self, library: crate::backend::Library) -> &mut Self {
+        self.0.libraries.insert(library.automation.clone(), library);
+        self
+    }
+
     /// When the next run of any automation is said to be.
     pub fn next_run(&mut self, next: Next) -> &mut Self {
         self.0.next_run = next;
+        self
+    }
+
+    /// A scheduler said to run the automations.
+    pub fn scheduler_alive(&mut self) -> &mut Self {
+        self.0.scheduler_alive = true;
         self
     }
 
@@ -101,6 +114,31 @@ impl AutomationsBackend for Scripted {
         })
     }
 
+    fn notifications_available(&self) -> bool {
+        true
+    }
+
+    fn webhook_secrets(&self, id: String, node: u32) -> Answer<WebhookSecrets> {
+        let kept = self.state().webhook_secrets.get(&(id, node)).copied();
+        answered(kept.unwrap_or_default())
+    }
+
+    fn keep_webhook_secrets(
+        &self,
+        id: String,
+        node: u32,
+        typed: TypedWebhookSecrets,
+    ) -> Answer<Result<(), NotKept>> {
+        let mut state = self.state();
+        let kept = state.webhook_secrets.entry((id, node)).or_default();
+        if typed.forget {
+            *kept = WebhookSecrets::default();
+        }
+        kept.token |= typed.token.is_some();
+        kept.signing_key |= typed.signing_key.is_some();
+        answered(Ok(()))
+    }
+
     fn new_automation_id(&self) -> Answer<String> {
         self.answer(Asked::NewAutomationId, |state| {
             state.ids_made += 1;
@@ -119,6 +157,23 @@ impl AutomationsBackend for Scripted {
         })
     }
 
+    fn automation_library(&self, id: String) -> Answer<Option<crate::backend::Library>> {
+        self.answer(Asked::AutomationLibrary(id.clone()), move |state| {
+            Some(
+                state
+                    .libraries
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| crate::backend::Library {
+                        automation: id,
+                        results: Vec::new(),
+                        bytes: 0,
+                        most_bytes: 0,
+                    }),
+            )
+        })
+    }
+
     fn next_automation_run(&self, _: Automation) -> Answer<Next> {
         answered(self.state().next_run)
     }
@@ -133,6 +188,24 @@ impl AutomationsBackend for Scripted {
             state.runs.splice(0..0, started);
             Ok(())
         })
+    }
+
+    fn run_due_automations(&self) {
+        self.state().asked.push(Asked::RunDueAutomations);
+    }
+
+    fn runs_schedules(&self) -> Answer<bool> {
+        answered(self.state().runs_schedules)
+    }
+
+    fn remember_runs_schedules(&self, on: bool) {
+        let mut state = self.state();
+        state.asked.push(Asked::RememberRunsSchedules(on));
+        state.runs_schedules = on;
+    }
+
+    fn scheduler_alive(&self) -> Answer<bool> {
+        answered(self.state().scheduler_alive)
     }
 
     fn remember_introduced(&self, pk: Pk) {

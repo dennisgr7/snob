@@ -143,6 +143,10 @@ pub struct Prefs {
     /// remembered across visits and restarts.
     #[serde(default = "default_true")]
     pub reels_muted: bool,
+    /// Whether the app, while open, runs what is due of the automations'
+    /// schedules every 15 minutes: `true` until turned off.
+    #[serde(default = "default_true")]
+    pub runs_schedules: bool,
 }
 
 impl Default for Prefs {
@@ -158,6 +162,7 @@ impl Default for Prefs {
             introduced: Vec::new(),
             filters_open: false,
             reels_muted: true,
+            runs_schedules: true,
         }
     }
 }
@@ -316,6 +321,7 @@ mod tests {
             introduced: vec![42.into()],
             filters_open: true,
             reels_muted: false,
+            runs_schedules: false,
         };
         prefs.save(&paths);
         assert_eq!(Prefs::load(&paths), prefs);
@@ -328,6 +334,7 @@ mod tests {
         std::fs::write(file(&paths), b"{ not json").unwrap();
         assert_eq!(Prefs::load(&paths), Prefs::default());
         assert!(Prefs::load(&paths).reels_muted);
+        assert!(Prefs::load(&paths).runs_schedules, "on until turned off");
     }
 
     #[test]

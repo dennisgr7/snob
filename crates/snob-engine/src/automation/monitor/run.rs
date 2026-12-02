@@ -15,7 +15,7 @@ use snob_core::model::{ListKind, printable};
 use snob_core::{Epoch, Pk};
 use snob_ig::pace::CancelToken;
 
-use super::delivery::{Delivery, deliver, drain};
+use super::delivery::{Delivery, Route, deliver_routed, drain};
 use super::posts::PostsSkipped;
 use super::{RunTiming, Skipped, TickReport, Watched, group_by_viewer};
 use crate::foundations::exit::{ExitError, exit_code_for, from_chain};
@@ -134,15 +134,45 @@ pub async fn run_viewers(
     delivery: Option<&Delivery>,
     timing: RunTiming,
     open_config: OpenConfig,
+    make_front: impl FnMut() -> Front,
+    observer: &mut dyn RunObserver,
+) -> RunSummary {
+    let routes: Vec<Route<'_>> = delivery.map(Route::all).into_iter().collect();
+    run_viewers_routed(
+        paths,
+        secrets,
+        watched,
+        &routes,
+        timing,
+        open_config,
+        make_front,
+        observer,
+    )
+    .await
+}
+
+/// [`run_viewers`] reporting to each of `routes`, each told what its own
+/// filters let through: an automation's outputs.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what a run is handed, each from its own place"
+)]
+pub async fn run_viewers_routed(
+    paths: &AppPaths,
+    secrets: &SecretStore,
+    watched: &[Watched],
+    routes: &[Route<'_>],
+    timing: RunTiming,
+    open_config: OpenConfig,
     mut make_front: impl FnMut() -> Front,
     observer: &mut dyn RunObserver,
 ) -> RunSummary {
     started(paths, timing.began_at);
     let cancel = crate::platform::system::interrupt::root();
-    run_groups(
+    run_groups_routed(
         paths,
         watched,
-        delivery,
+        routes,
         timing,
         &cancel,
         observer,
@@ -209,6 +239,20 @@ pub async fn run_groups(
     timing: RunTiming,
     cancel: &CancelToken,
     observer: &mut dyn RunObserver,
+    open: impl FnMut(&AccountPaths) -> Result<Option<Box<Acting>>>,
+) -> RunSummary {
+    let routes: Vec<Route<'_>> = delivery.map(Route::all).into_iter().collect();
+    run_groups_routed(paths, watched, &routes, timing, cancel, observer, open).await
+}
+
+/// [`run_groups`] reporting to each of `routes`.
+pub async fn run_groups_routed(
+    paths: &AppPaths,
+    watched: &[Watched],
+    routes: &[Route<'_>],
+    timing: RunTiming,
+    cancel: &CancelToken,
+    observer: &mut dyn RunObserver,
     mut open: impl FnMut(&AccountPaths) -> Result<Option<Box<Acting>>>,
 ) -> RunSummary {
     let mut tally = Tally::default();
@@ -235,7 +279,7 @@ pub async fn run_groups(
             Ok(Some(mut app)) => {
                 observer.viewer_opened(app.viewer());
                 app.consent_comes_from_the_config();
-                run_accounts(&mut app, &entries, delivery, timing, observer, &mut tally).await;
+                run_accounts(&mut app, &entries, routes, timing, observer, &mut tally).await;
                 continue;
             }
             Ok(None) => no_session_for(viewer, &registry, as_whom.as_deref(), &entries),
@@ -252,10 +296,16 @@ pub async fn run_groups(
         );
     }
 
-    if let Some(delivery) = delivery
-        && !cancel.is_canceled()
-    {
-        drain_all(paths, cancel, delivery, false).await;
+    let mut drained: Vec<&str> = Vec::new();
+    for route in routes {
+        if cancel.is_canceled() {
+            break;
+        }
+        let destination = route.delivery.destination.as_str();
+        if !drained.contains(&destination) {
+            drained.push(destination);
+            drain_all(paths, cancel, route.delivery, false).await;
+        }
     }
     settle_all(paths);
 
@@ -475,7 +525,7 @@ impl Tally {
 async fn run_accounts(
     app: &mut Acting,
     watched: &[Watched],
-    delivery: Option<&Delivery>,
+    routes: &[Route<'_>],
     timing: RunTiming,
     observer: &mut dyn RunObserver,
     tally: &mut Tally,
@@ -493,7 +543,7 @@ async fn run_accounts(
             break;
         }
         let before = app.client().pacer().spent();
-        let outcome = tick_one(app, account, delivery, timing, observer).await;
+        let outcome = tick_one(app, account, routes, timing, observer).await;
         let charged = app.client().pacer().spent().saturating_sub(before);
         tally.spent += charged;
 
@@ -584,7 +634,7 @@ fn first_reason(so_far: Outcome, tick: Outcome) -> Outcome {
 async fn tick_one(
     app: &mut Acting,
     watched: &Watched,
-    delivery: Option<&Delivery>,
+    routes: &[Route<'_>],
     timing: RunTiming,
     observer: &mut dyn RunObserver,
 ) -> Result<(TickReport, Vec<String>)> {
@@ -611,7 +661,14 @@ async fn tick_one(
         observer.on_posts_refusal(tick.report.username.as_deref(), skipped);
     }
 
-    deliver(app, &tick, delivery, |_| lines.join("\n")).await?;
+    deliver_routed(app, &tick, routes, |told| {
+        if std::ptr::eq(told, &tick) {
+            lines.join("\n")
+        } else {
+            observer.describe_tick(told).join("\n")
+        }
+    })
+    .await?;
     Ok((tick, lines))
 }
 
@@ -656,7 +713,7 @@ mod tests {
         run_accounts(
             &mut app,
             &watched,
-            None,
+            &[],
             RunTiming::by_hand(snob_core::clock::now()),
             &mut observer,
             &mut outcome,

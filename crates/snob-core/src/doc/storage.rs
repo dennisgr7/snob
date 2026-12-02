@@ -35,6 +35,8 @@ pub enum Kind {
     Other,
     /// What snob records of its own use (docs/engine.md, "Telemetry").
     Telemetry,
+    /// What automations keep of their runs: their libraries.
+    Automations,
 }
 
 /// What one kind weighs, every account's included.
@@ -107,6 +109,7 @@ pub fn kept() -> Storage {
         (Kind::Scratch, size(0, 0)),
         (Kind::Other, size(41_984, 9)),
         (Kind::Telemetry, size(1_310_720, 3)),
+        (Kind::Automations, size(204_800, 6)),
     ];
     Storage::Kept {
         disk: Some(Volume {

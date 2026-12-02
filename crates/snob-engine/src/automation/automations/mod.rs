@@ -18,8 +18,10 @@
 
 pub mod found;
 pub mod library;
+pub mod notify;
 pub mod payload;
 pub mod read;
+pub mod results;
 pub mod run;
 
 #[deprecated(note = "renamed `library`, kept for one release")]
@@ -140,17 +142,82 @@ pub fn save(paths: &AppPaths, secrets: &SecretStore, automation: &Automation) ->
     Ok(())
 }
 
-/// Removes the automation `id` and its history. `watch.toml` is never
-/// removed here: it is the person's file.
+/// Removes the automation `id`, its history and its webhooks' secrets.
+/// `watch.toml` is never removed here: it is the person's file.
 pub fn remove(paths: &AppPaths, id: &str) -> Result<bool> {
     if id == WATCH_TOML {
         anyhow::bail!("watch.toml is removed by hand, not from here");
     }
+    remove_with(paths, None, id)
+}
+
+/// [`remove`], taking the keyring's secrets of its webhooks out of `secrets`
+/// too.
+pub fn remove_with(paths: &AppPaths, secrets: Option<&SecretStore>, id: &str) -> Result<bool> {
+    if id == WATCH_TOML {
+        anyhow::bail!("watch.toml is removed by hand, not from here");
+    }
+    if let (Some(secrets), Ok(Some(kept))) = (secrets, files::load(paths, id)) {
+        let nodes = kept
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.step, automation::Step::Webhook(_)))
+            .map(|node| node.id);
+        if let Err(e) = secrets.forget_webhook_secrets(id, nodes) {
+            tracing::warn!(error = %e, "a webhook's secret of the automation stayed in the keyring");
+        }
+    }
     let removed = files::remove(paths, id)?;
+    if let Err(e) = results::forget(paths, id) {
+        tracing::warn!(error = %e, "the automation's library was not removed");
+    }
     if let Ok(shared) = Shared::open(paths) {
         shared.forget_automation_runs(id)?;
     }
     Ok(removed)
+}
+
+/// Whether the keyring keeps a token and a signing key for the webhook
+/// `node` of the automation `id`. Never the secrets themselves.
+pub fn webhook_secrets(secrets: &SecretStore, id: &str, node: u32) -> (bool, bool) {
+    use crate::store::secrets::WebhookSecret;
+    let kept = |which| {
+        secrets
+            .load_webhook_secret(id, node, which)
+            .is_ok_and(|stored| stored.found().is_some())
+    };
+    (kept(WebhookSecret::Token), kept(WebhookSecret::SigningKey))
+}
+
+/// Keeps in the keyring what was typed for the webhook `node` of the
+/// automation `id`: both forgotten first when `forget`, then each one typed.
+/// **Keyring only**: a computer without one keeps none, and says so.
+pub fn keep_webhook_secrets(
+    secrets: &SecretStore,
+    id: &str,
+    node: u32,
+    token: Option<&snob_core::secret::Secret>,
+    signing_key: Option<&snob_core::secret::Secret>,
+    forget: bool,
+) -> Result<()> {
+    use crate::store::secrets::WebhookSecret;
+    anyhow::ensure!(
+        crate::store::automations::possible_id(id),
+        "\"{}\" cannot name an automation",
+        snob_core::model::printable(id)
+    );
+    if forget {
+        secrets.forget_webhook_secrets(id, [node])?;
+    }
+    for (which, typed) in [
+        (WebhookSecret::Token, token),
+        (WebhookSecret::SigningKey, signing_key),
+    ] {
+        if let Some(typed) = typed.filter(|typed| !typed.expose().trim().is_empty()) {
+            secrets.save_webhook_secret(id, node, which, typed)?;
+        }
+    }
+    Ok(())
 }
 
 /// An id no automation has: eight hexadecimal digits.
@@ -164,6 +231,29 @@ pub fn new_id(paths: &AppPaths) -> String {
             return id;
         }
     }
+}
+
+/// How long after a scheduler last asked it still counts as running: twice
+/// the timer's 15 minutes (`watch unit`), so one late or missed look is not
+/// taken for no scheduler.
+pub const SCHEDULER_ALIVE_FOR_SECS: i64 = 30 * 60;
+
+/// Writes down that a scheduler asked at `now` whether a run is due; a
+/// failure is said in the log only, never a reason not to run.
+pub fn scheduler_asked(paths: &AppPaths, now: Epoch) {
+    if let Err(e) = Shared::open(paths).and_then(|shared| shared.scheduler_asked(now)) {
+        tracing::debug!(error = %e, "could not write down that a scheduler asked");
+    }
+}
+
+/// Whether anything runs the automations on their schedules: a scheduler
+/// asked within [`SCHEDULER_ALIVE_FOR_SECS`] of `now`. Reads, never writes.
+pub fn scheduler_alive(paths: &AppPaths, now: Epoch) -> bool {
+    Shared::read_existing(paths)
+        .ok()
+        .flatten()
+        .and_then(|shared| shared.scheduler_last_asked().ok().flatten())
+        .is_some_and(|asked| (now - asked) <= SCHEDULER_ALIVE_FOR_SECS)
 }
 
 /// The newest `limit` runs of the automation `id`, the newest first, as they
@@ -258,6 +348,26 @@ pub fn run_now(paths: &AppPaths, id: &str, globals: &[OsString]) -> Result<()> {
     Ok(())
 }
 
+/// Runs what is due of every schedule, as a timer would: `snob watch once
+/// --when-due`, started apart from the program asking (the app, every 15
+/// minutes while it is open), its errors to the automations' log. **The run
+/// decides what is due**, so asking when nothing is costs nothing.
+pub fn run_when_due(paths: &AppPaths) -> Result<()> {
+    anyhow::ensure!(
+        crate::platform::system::exe::has_snob(),
+        "there is no snob beside this program to run it"
+    );
+    let program =
+        crate::platform::system::exe::program().context("could not find snob to start it")?;
+    let dir = paths.data_dir().join("logs");
+    crate::store::fs_security::create_private_dir(&dir)?;
+    let args =
+        crate::platform::system::exe::Work::WhenDue.argv(crate::platform::system::exe::globals());
+    crate::platform::system::detach::spawn(&program, &args, None, &dir.join("automations.log"))
+        .context("could not start the scheduled runs")?;
+    Ok(())
+}
+
 /// What [`run_now`] starts: the engine's globals (`exe::globals`), the
 /// caller's, then the run.
 fn run_now_line(id: &str, globals: &[OsString]) -> Vec<OsString> {
@@ -318,7 +428,9 @@ mod tests {
             },
             what,
             only: automation::Filters::default(),
+            changes: false,
             delivered: false,
+            routes: Vec::new(),
         }
     }
 
@@ -378,6 +490,7 @@ mod tests {
             Step::Read {
                 account: None,
                 what: Read::Fans,
+                changes: None,
             },
             (0, 0),
         );
@@ -405,6 +518,7 @@ mod tests {
             Step::Read {
                 account: Some(Account::own(None)),
                 what: Read::Lists,
+                changes: None,
             },
             (200, 0),
         );
@@ -433,6 +547,7 @@ mod tests {
             Step::Read {
                 account: Some(Account::own(None)),
                 what: Read::Lists,
+                changes: None,
             },
             (200, 0),
         );
@@ -441,5 +556,23 @@ mod tests {
         let (next, _) = next_run(&paths, &automation, Epoch::new(1_700_000_000)).unwrap();
         assert_eq!(next, Next::Now);
         assert!(!paths.shared_db_file().exists());
+    }
+
+    #[test]
+    fn a_scheduler_counts_as_running_for_thirty_minutes_after_it_asked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        assert!(!scheduler_alive(&paths, Epoch::new(10_000)));
+        assert!(!paths.shared_db_file().exists(), "asking writes nothing");
+        scheduler_asked(&paths, Epoch::new(10_000));
+        scheduler_asked(&paths, Epoch::new(9_000));
+        assert!(scheduler_alive(
+            &paths,
+            Epoch::new(10_000 + SCHEDULER_ALIVE_FOR_SECS)
+        ));
+        assert!(!scheduler_alive(
+            &paths,
+            Epoch::new(10_001 + SCHEDULER_ALIVE_FOR_SECS)
+        ));
     }
 }

@@ -80,6 +80,34 @@ pub fn delivery_of(webhook: Option<&snob_core::automation::Webhook>) -> Result<O
     built(planned)
 }
 
+/// Where the webhook `node` of an automation made in the app sends: as
+/// [`delivery_of`], with the token and signing key the keyring keeps for that
+/// step alone (`SecretStore::load_webhook_secret`).
+pub fn delivery_of_step(
+    secrets: &SecretStore,
+    automation: &str,
+    node: u32,
+    webhook: &snob_core::automation::Webhook,
+) -> Result<Option<Delivery>> {
+    use crate::store::secrets::WebhookSecret;
+    let file = WebhookConfig {
+        url: webhook.url.clone(),
+        headers: webhook.headers.clone(),
+        heartbeat: webhook.heartbeat,
+        format: webhook.format,
+    };
+    let (planned, warnings) = webhook::plan(
+        &Given::default(),
+        Some(&file),
+        secrets.load_webhook_secret(automation, node, WebhookSecret::Token)?,
+        secrets.load_webhook_secret(automation, node, WebhookSecret::SigningKey)?,
+    )?;
+    for warning in &warnings {
+        crate::foundations::host::warn(warning);
+    }
+    built(planned)
+}
+
 /// The client for what `webhook::plan` decided, once `webhook::check` lets it.
 fn built(planned: Option<Planned>) -> Result<Option<Delivery>> {
     let Some(planned) = planned else {
@@ -114,49 +142,89 @@ pub async fn deliver(
     app: &mut Acting,
     tick: &TickReport,
     delivery: Option<&Delivery>,
-    describe: impl FnOnce(&TickReport) -> String,
+    describe: impl Fn(&TickReport) -> String,
 ) -> Result<()> {
-    // Silence when nothing happened, unless somebody asked to hear it anyway.
-    let news = tick.report.has_changes();
-    let body = match delivery.and_then(|d| Some((d, event_for(news, d.heartbeat)?))) {
-        Some((delivery, event)) => {
-            let run_id = run_id(snob_core::clock::now(), tick.report.account_pk);
-            let summary = describe(tick);
-            // Made once, here, and stored as the string that goes on the wire.
-            let made = outgoing(delivery.format, payload(tick, &run_id, event), &summary);
-            Some((
-                run_id,
-                made.body,
-                deliveries::Form {
-                    event: event.to_string(),
-                    content_type: made.content_type.to_string(),
-                },
-            ))
+    let routes: Vec<Route<'_>> = delivery.map(Route::all).into_iter().collect();
+    deliver_routed(app, tick, &routes, describe).await
+}
+
+/// An output a report goes to, and what its way there lets through of who
+/// came and went: one of an automation's webhooks.
+pub struct Route<'a> {
+    pub delivery: &'a Delivery,
+    pub only: snob_core::automation::Filters,
+}
+
+impl<'a> Route<'a> {
+    /// Everything the tick found goes to `delivery`.
+    pub fn all(delivery: &'a Delivery) -> Self {
+        Self {
+            delivery,
+            only: snob_core::automation::Filters::default(),
         }
-        None => None,
-    };
+    }
+}
 
-    let queued = super::commit(
-        app,
-        tick,
-        delivery
-            .zip(body.as_ref())
-            .map(|(to, (run_id, body, form))| Queued {
-                run_id,
-                body,
-                destination: to.destination.as_str(),
-                form: Some(form),
-            }),
-    )?;
-
-    let Some(delivery) = delivery else {
-        return Ok(());
-    };
-
-    if let (Some(id), Some((run_id, body, form))) = (queued, body.as_ref()) {
-        send_one(app.db(), delivery, id, run_id, body, Some(form), 1).await;
+/// [`deliver`] to each of `routes`, each told what its filters let through:
+/// every report queued with the marks in one transaction, then each sent.
+pub async fn deliver_routed(
+    app: &mut Acting,
+    tick: &TickReport,
+    routes: &[Route<'_>],
+    describe: impl Fn(&TickReport) -> String,
+) -> Result<()> {
+    let mut made = Vec::new();
+    for (at, route) in routes.iter().enumerate() {
+        let narrowed;
+        let told = if route.only.is_empty() {
+            tick
+        } else {
+            narrowed = tick.narrowed(&route.only);
+            &narrowed
+        };
+        // Silence when nothing happened, unless somebody asked to hear it anyway.
+        let news = told.report.has_changes();
+        let Some(event) = event_for(news, route.delivery.heartbeat) else {
+            continue;
+        };
+        let run_id = run_id(snob_core::clock::now(), tick.report.account_pk);
+        let summary = describe(told);
+        // Made once, here, and stored as the string that goes on the wire.
+        let body = outgoing(
+            route.delivery.format,
+            payload(told, &run_id, event),
+            &summary,
+        );
+        let form = deliveries::Form {
+            event: event.to_string(),
+            content_type: body.content_type.to_string(),
+        };
+        made.push((at, run_id, body.body, form));
     }
 
+    let queued: Vec<Queued<'_>> = made
+        .iter()
+        .map(|(at, run_id, body, form)| Queued {
+            run_id,
+            body,
+            destination: routes[*at].delivery.destination.as_str(),
+            form: Some(form),
+        })
+        .collect();
+    let ids = super::commit_all(app, tick, &queued)?;
+
+    for (id, (at, run_id, body, form)) in ids.into_iter().zip(&made) {
+        send_one(
+            app.db(),
+            routes[*at].delivery,
+            id,
+            run_id,
+            body,
+            Some(form),
+            1,
+        )
+        .await;
+    }
     Ok(())
 }
 
@@ -334,6 +402,7 @@ mod tests {
     use crate::automation::monitor::test_fixtures::{
         app_posting_to, list, post, posts_report, report_with, user,
     };
+    use snob_core::model::User;
     use snob_core::secret::Secret;
     use snob_core::watch::{Basis, ListDiff};
 
@@ -416,6 +485,66 @@ mod tests {
             )
             .unwrap();
         }
+    }
+
+    /// Two outputs of one automation: each is told what its own way there
+    /// lets through, and nothing at all when that is nothing.
+    #[tokio::test]
+    async fn each_output_is_told_what_its_own_filters_let_through() {
+        use snob_core::automation::{Filters, Only};
+        let server = wiremock::MockServer::start().await;
+        accepting(&server).await;
+        let (mut app, everything) = app_posting_to(&server);
+        let verified = crate::automation::monitor::test_fixtures::delivery_to(&server);
+        let private = crate::automation::monitor::test_fixtures::delivery_to(&server);
+        let flagged = |pk: u64, name: &str, is_verified: bool| User {
+            is_verified: Some(is_verified),
+            is_private: Some(false),
+            ..user(Pk::new(pk), name)
+        };
+        let tick = TickReport::for_test(
+            report_with(
+                Some(list(
+                    Basis::Compare {
+                        before: 1,
+                        after: 2,
+                    },
+                    ListDiff {
+                        gained: vec![flagged(7, "checked", true), flagged(8, "plain", false)],
+                        lost: vec![],
+                    },
+                    Some(Epoch::new(1_000)),
+                )),
+                vec![],
+            ),
+            1,
+            Epoch::new(2_000),
+        );
+        let routes = [
+            Route::all(&everything),
+            Route {
+                delivery: &verified,
+                only: Filters::new([Only::Verified]),
+            },
+            Route {
+                delivery: &private,
+                only: Filters::new([Only::Private]),
+            },
+        ];
+        deliver_routed(&mut app, &tick, &routes, |_| String::new())
+            .await
+            .unwrap();
+
+        let bodies: Vec<String> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| String::from_utf8_lossy(&request.body).to_string())
+            .collect();
+        assert_eq!(bodies.len(), 2, "the private way has nothing to tell");
+        assert!(bodies[0].contains("checked") && bodies[0].contains("plain"));
+        assert!(bodies[1].contains("checked") && !bodies[1].contains("plain"));
     }
 
     #[tokio::test]

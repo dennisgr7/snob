@@ -10,8 +10,8 @@ The one `--account` or `SNOB_ACCOUNT` names, else the active one, else the only 
 **Several signed in, none active and none named refuses a command that acts as an
 account** (exit 1, "none is active"), `watch start` among them, as the run it would start
 (`watch once`) refuses. What acts as no account goes on: `watch automations`, `watch
-status`, `watch deliver`, `watch unit` and `account list` (a use case says so with
-`UseCase::who`; docs/engine.md, "A use case").
+status`, `watch deliver`, `watch unit`, `watch library` and `account list` (a use case
+says so with `UseCase::who`; docs/engine.md, "A use case").
 
 ## Output contract
 

@@ -221,6 +221,74 @@ async fn a_counter_that_moved_is_walked_and_the_arrival_is_reported() {
     );
 }
 
+/// A list whose members say whether they are verified.
+async fn mount_verified(server: &MockServer, kind: &str, users: &[(u64, bool)]) {
+    let users: Vec<String> = users
+        .iter()
+        .map(|(i, verified)| format!(r#"{{"pk":{i},"username":"u{i}","is_verified":{verified}}}"#))
+        .collect();
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v1/friendships/42/{kind}/")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(format!(r#"{{"users":[{}]}}"#, users.join(","))),
+        )
+        .mount(server)
+        .await;
+}
+
+/// An automation's filter behind "Followers and following" tells only who
+/// of those who came passes it, and the next run is not fooled by it.
+#[tokio::test]
+async fn a_filter_behind_the_lists_tells_only_the_arrivals_it_lets_through() {
+    use snob_core::automation::{Account, Filters, Only, Planned, Read};
+    let tmp = tempfile::tempdir().unwrap();
+    let planned = Planned {
+        node: 2,
+        account: Account::own(None),
+        what: Read::Lists,
+        only: Filters::new([Only::Verified]),
+        changes: false,
+        delivered: true,
+        routes: Vec::new(),
+    };
+    let watched = monitor::watched::watched_of_reads(&[planned], None)
+        .pop()
+        .unwrap();
+
+    {
+        let server = MockServer::start().await;
+        mount_profile(&server, 1, 2).await;
+        mount_verified(&server, "followers", &[(1, false)]).await;
+        mount_list(&server, "following", &[8, 9]).await;
+        let mut app = app(&server, tmp.path());
+        run(&mut app, &watched).await;
+    }
+
+    a_day_passes(tmp.path());
+
+    let server = MockServer::start().await;
+    mount_profile(&server, 3, 2).await;
+    mount_verified(&server, "followers", &[(1, false), (3, true), (4, false)]).await;
+    mount_list(&server, "following", &[8, 9]).await;
+    let mut app = app(&server, tmp.path());
+    let tick = run(&mut app, &watched).await;
+    let gained: Vec<String> = tick
+        .report
+        .changes()
+        .followers
+        .gained
+        .iter()
+        .map(|user| user.username.clone())
+        .collect();
+    assert_eq!(gained, ["u3"], "u4 is not verified");
+    assert_eq!(
+        tick.report.followers.as_ref().unwrap().total,
+        3,
+        "the list itself is whole"
+    );
+}
+
 /// Within a day of the last walk, a counter that moved waits for a later run
 /// rather than costing the whole list again — and says so, without moving the
 /// monitor on, so the change is reported by the walk that does read it.

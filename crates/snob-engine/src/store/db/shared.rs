@@ -18,10 +18,11 @@ use crate::store::paths::AppPaths;
 
 /// Every migration of `shared.db`, in the order they are applied. The rules at
 /// the top of [`super::migrations`] hold here too.
-const CHAIN: [&str; 3] = [
+const CHAIN: [&str; 4] = [
     include_str!("sql/shared/001_pushbacks.sql"),
     include_str!("sql/shared/002_automation_runs.sql"),
     include_str!("sql/shared/003_automation_found.sql"),
+    include_str!("sql/shared/004_automation_library.sql"),
 ];
 
 static MIGRATIONS: LazyLock<Migrations<'static>> =
@@ -38,6 +39,10 @@ const INTERVAL_SEED: &str = "interval_seeded_at";
 /// due: what a calendar that never ran counts its owed moments from
 /// (`schedule::due_asked_since`).
 const ASKED_SINCE: &str = "monitor_asked_since";
+
+/// When a scheduler last asked whether a run is due: a timer's `snob watch
+/// once --when-due`, `snob watch` going, or the app open.
+const SCHEDULER_ASKED: &str = "scheduler_asked_at";
 
 /// When the monitor last started a run, written before its work: a run that
 /// fails on every account may write no row in any `watch_runs`, and would be
@@ -125,6 +130,12 @@ impl Shared {
         }
     }
 
+    /// The connection, for the automations' library
+    /// (`automation::automations::results`), whose table is here.
+    pub(crate) fn library(&self) -> &Connection {
+        &self.conn
+    }
+
     /// The connection, for a test that moves a moment kept here by hand, as
     /// tests move the account database's ([`super::Store::conn`]).
     #[cfg(any(test, feature = "fixtures"))]
@@ -206,6 +217,22 @@ impl Shared {
     /// answers with the moment kept.
     pub fn ask_since(&self, at: Epoch) -> Result<Epoch, StoreError> {
         self.keep_first(ASKED_SINCE, at)
+    }
+
+    /// When a scheduler last asked whether a run is due, if one ever did.
+    pub fn scheduler_last_asked(&self) -> Result<Option<Epoch>, StoreError> {
+        self.moment(SCHEDULER_ASKED)
+    }
+
+    /// Writes down that a scheduler asked at `at`. Never moved back.
+    pub fn scheduler_asked(&self, at: Epoch) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value
+             WHERE CAST(meta.value AS INTEGER) < CAST(excluded.value AS INTEGER)",
+            params![SCHEDULER_ASKED, at.get().to_string()],
+        )?;
+        Ok(())
     }
 
     /// Writes down that a run of `automation` starts, before any of its work

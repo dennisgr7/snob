@@ -1001,6 +1001,9 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
                     },
                     "type": "array"
                   },
+                  "scheduler_alive": {
+                    "type": "boolean"
+                  },
                   "schedules": {
                     "items": {
                       "properties": {
@@ -1071,7 +1074,8 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
                   "schedules",
                   "problems",
                   "next",
-                  "runs"
+                  "runs",
+                  "scheduler_alive"
                 ],
                 "type": "object"
               },

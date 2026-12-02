@@ -48,6 +48,9 @@ pub enum Work<'a> {
     },
     /// An automation's run now: `watch once --automation <id>`.
     AutomationRun { id: &'a str },
+    /// What is due of every schedule, as a timer asks it: `watch once
+    /// --when-due`.
+    WhenDue,
     /// The updater's daily check: `__update fetch`.
     UpdateFetch,
     /// A package manager's upgrade, for the binary it is for: `__update apply
@@ -88,6 +91,7 @@ impl Work<'_> {
             Self::AutomationRun { id } => {
                 args.extend(words(&["watch", "once", "--automation", id]));
             }
+            Self::WhenDue => args.extend(words(&["watch", "once", "--when-due"])),
             Self::UpdateFetch => args.extend(words(&[UPDATE, "fetch"])),
             Self::UpdateApply { exe } => {
                 args.extend(words(&[UPDATE, "apply", "--for"]));

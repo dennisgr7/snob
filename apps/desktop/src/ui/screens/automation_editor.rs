@@ -1325,7 +1325,16 @@ fn steps_of(
             .pb(sp(6.))
             .children(found.into_iter().enumerate().map(|(shown, (at, item))| {
                 let presence = coming_in(since, shown + 1, moved.lasts, reduce, window);
-                item_row(item, steps, (id, at), presence, travels, look, cx)
+                let unavailable = item == Item::Notify && !editor.notifies;
+                item_row(
+                    item,
+                    steps,
+                    (id, at),
+                    (presence, travels),
+                    unavailable,
+                    look,
+                    cx,
+                )
             }))
             .into_any_element()
     };
@@ -1337,22 +1346,21 @@ fn steps_of(
 }
 
 /// One step the panel offers: a button that puts it on the canvas, or, for
-/// what is not there yet, a line that says so.
+/// what this computer cannot do, a line that says so.
 fn item_row(
     item: Item,
     steps: Steps,
     id: (&'static str, usize),
-    presence: f32,
-    travels: f32,
+    (presence, travels): (f32, f32),
+    soon: bool,
     look: &Look,
     cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     let palette = look.palette;
-    let soon = matches!(item, Item::Soon(_));
     let name = look.tr(item.id());
     let note = look.tr(&format!("{}-note", item.id()));
     let said = if soon {
-        look.tr_with("editor-item-soon", &[("name", &name)])
+        look.tr_with("editor-item-unavailable", &[("name", &name)])
     } else {
         look.tr_with("editor-item-add", &[("name", &name)])
     };
@@ -1419,7 +1427,7 @@ fn item_row(
                                 .border_color(color(palette.control_line))
                                 .text_size(sp(11.))
                                 .text_color(color(palette.secondary))
-                                .child(look.tr("editor-soon"))
+                                .child(look.tr("editor-unavailable"))
                         })),
                 )
                 .child(

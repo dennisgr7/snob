@@ -247,8 +247,10 @@ async fn create_opens_a_canvas_whose_zoom_has_bounds_and_escape_comes_back(
             window.find(("trigger-manual", 1usize)).label(),
             Some("Add: Manually")
         );
-        let soon = window.find(("trigger-webhook", 2usize));
-        assert_eq!(soon.disabled(), Some(true), "nothing runs behind it");
+        assert!(
+            window.try_find(("trigger-webhook", 2usize)).is_none(),
+            "only what runs is offered"
+        );
     });
 
     app.click(cx, "editor-zoom-in");
@@ -313,9 +315,10 @@ async fn the_panel_goes_into_a_kind_and_back_once_there_is_a_trigger(cx: &mut Te
     settle(&app, cx);
     app.in_window(cx, |window, _| {
         assert_eq!(window.find("editor-steps-title").label(), Some("Outputs"));
-        let soon = window.find(("output-api", 1usize));
-        assert_eq!(soon.label(), Some("Call an API, coming soon"));
-        assert_eq!(soon.disabled(), Some(true), "nothing runs behind it");
+        let notify = window.find(("output-notify", 1usize));
+        assert_eq!(notify.label(), Some("Add: Notify me"));
+        assert_ne!(notify.disabled(), Some(true), "this system shows them");
+        assert!(window.try_find(("output-api", 1usize)).is_none());
     });
     assert!(focused(&app, cx, "editor-shelf-back"));
     app.click(cx, "editor-shelf-back");

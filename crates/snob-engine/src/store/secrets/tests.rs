@@ -778,3 +778,42 @@ fn a_stored_session_is_found_where_purge_will_look() {
     assert!(store.sessions_stored(&[]));
     store.delete_all(&[]).unwrap();
 }
+
+/// A webhook's secrets are its step's alone, and go with its automation.
+#[test]
+fn a_webhook_s_secrets_are_kept_by_its_step_and_forgotten_with_it() {
+    let (_tmp, store, _keyring) = file_store();
+    if store
+        .save_webhook_secret("ab12cd34", 4, WebhookSecret::Token, &Secret::new("t"))
+        .is_err()
+    {
+        return;
+    }
+    store
+        .save_webhook_secret("ab12cd34", 4, WebhookSecret::SigningKey, &Secret::new("k"))
+        .unwrap();
+    let token = store
+        .load_webhook_secret("ab12cd34", 4, WebhookSecret::Token)
+        .unwrap()
+        .found()
+        .unwrap();
+    assert_eq!(token.expose(), "t");
+    assert!(
+        store
+            .load_webhook_secret("ab12cd34", 5, WebhookSecret::Token)
+            .unwrap()
+            .found()
+            .is_none(),
+        "another step's"
+    );
+    store.forget_webhook_secrets("ab12cd34", [4]).unwrap();
+    for which in WebhookSecret::ALL {
+        assert!(
+            store
+                .load_webhook_secret("ab12cd34", 4, which)
+                .unwrap()
+                .found()
+                .is_none()
+        );
+    }
+}

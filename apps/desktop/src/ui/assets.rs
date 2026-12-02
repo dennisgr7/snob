@@ -57,7 +57,6 @@ icons! {
     WEBHOOK = "webhook.svg";
     CONDITION = "condition.svg";
     BRANCH = "branch.svg";
-    API = "api.svg";
     NOTIFY = "notify.svg";
     PROFILE = "profile.svg";
     GRID = "grid.svg";
@@ -126,7 +125,7 @@ mod tests {
 
     #[test]
     fn every_drawing_named_is_built_in_and_is_a_drawing() {
-        assert_eq!(ALL.len(), 67);
+        assert_eq!(ALL.len(), 66);
         for (name, bytes) in ALL {
             let loaded = Assets.load(name).unwrap().expect("built in");
             assert_eq!(&*loaded, *bytes);
