@@ -396,7 +396,8 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 15] = [
     // Operating system plumbing, files, ffmpeg, logging, and updates.
     ("platform::system", &["foundations::host", "store"]),
     ("platform::files", &["foundations::host"]),
-    ("platform::ffmpeg", &["platform::system"]),
+    // Recording which ffmpeg was found, and when one failed.
+    ("platform::ffmpeg", &["platform::system", "telemetry"]),
     ("platform::log", &["platform::system", "store", "telemetry"]),
     (
         "platform::update",
@@ -406,6 +407,8 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 15] = [
             "foundations::exit",
             "foundations::host",
             "store",
+            // What came of a check, a download and an update.
+            "telemetry",
         ],
     ),
     // The words: of what a run knows and stored write/claim facts, never of
@@ -415,7 +418,8 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 15] = [
         "foundations::sentences",
         &["foundations::exit", "foundations::facts", "store"],
     ),
-    // The browser: the system, storage and what it says.
+    // The browser: the system, storage and what it says, and what it records
+    // of itself (found, started, lost, pushed back).
     (
         "browser",
         &[
@@ -423,6 +427,7 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 15] = [
             "foundations::host",
             "foundations::sentences",
             "store",
+            "telemetry",
         ],
     ),
     // The lists: never the monitor, an automation, a post, media or a profile.

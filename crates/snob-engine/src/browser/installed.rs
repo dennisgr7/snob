@@ -18,6 +18,18 @@ pub struct Browser {
 }
 
 impl Browser {
+    /// Which browser it is, as what snob records says it: never its path.
+    pub fn kind(&self) -> snob_core::telemetry::BrowserKind {
+        use snob_core::telemetry::BrowserKind;
+        match self.name {
+            "Chrome" => BrowserKind::Chrome,
+            "Edge" => BrowserKind::Edge,
+            "Brave" => BrowserKind::Brave,
+            "Chromium" => BrowserKind::Chromium,
+            _ => BrowserKind::Other,
+        }
+    }
+
     /// Rebuilds the User-Agent this browser sends.
     pub fn user_agent(&self) -> String {
         self.user_agent_at(self.major_version)

@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
+use snob_core::telemetry::{Event, EventKind, FfmpegEvent};
 use snob_ig::error::IgError;
 use snob_ig::pace::CancelToken;
 
@@ -44,6 +45,12 @@ impl Ffmpeg {
     /// beside the running binary (the desktop edition's), else the first on
     /// the `PATH`.
     pub fn find(named: Option<&Path>) -> Option<Self> {
+        let found = Self::look_for(named);
+        told(found.as_ref());
+        found
+    }
+
+    fn look_for(named: Option<&Path>) -> Option<Self> {
         let given = named
             .map(Path::to_path_buf)
             .or_else(|| std::env::var_os(ENV).map(PathBuf::from));
@@ -101,6 +108,79 @@ impl Ffmpeg {
             .await
             .map_err(|e| anyhow!("ffmpeg could not be waited for: {e}"))?
     }
+}
+
+/// How long the version of the ffmpeg found is waited for, once a process:
+/// `-version` answers at once, and one that does not is recorded without.
+const VERSION_WITHIN: Duration = Duration::from_secs(1);
+
+/// Records, once a process, the ffmpeg `found` with its version, or that
+/// none was: never its path.
+fn told(found: Option<&Ffmpeg>) {
+    if !crate::telemetry::first(EventKind::Ffmpeg) {
+        return;
+    }
+    let (what, version) = match found {
+        Some(ffmpeg) => (FfmpegEvent::Found, version_of(&ffmpeg.path)),
+        None => (FfmpegEvent::Missing, None),
+    };
+    crate::telemetry::record(Event::Ffmpeg {
+        what,
+        major: version.map(|(major, _)| major),
+        minor: version.map(|(_, minor)| minor),
+    });
+}
+
+/// Records that an ffmpeg of snob's failed.
+pub(crate) fn failed() {
+    crate::telemetry::record(Event::Ffmpeg {
+        what: FfmpegEvent::Failed,
+        major: None,
+        minor: None,
+    });
+}
+
+/// The major and minor version `ffmpeg -version` at `path` says, within
+/// [`VERSION_WITHIN`].
+fn version_of(path: &Path) -> Option<(u16, u16)> {
+    let mut command = Command::new(path);
+    command
+        .args(["-hide_banner", "-version"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let (said, heard) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("ffmpeg-version".into())
+        .spawn(move || {
+            let output = {
+                let _starting = crate::platform::system::pipe::one_start_at_a_time();
+                command.spawn()
+            }
+            .and_then(std::process::Child::wait_with_output);
+            if let Ok(output) = output {
+                let _ = said.send(String::from_utf8_lossy(&output.stdout).into_owned());
+            }
+        })
+        .ok()?;
+    version_in(&heard.recv_timeout(VERSION_WITHIN).ok()?)
+}
+
+/// The version the first line of `-version` names: `ffmpeg version 7.1.1`,
+/// `n7.0`; none for a build of the day (`N-112345-g...`).
+fn version_in(said: &str) -> Option<(u16, u16)> {
+    let rest = said.lines().next()?.strip_prefix("ffmpeg version ")?;
+    let rest = rest.strip_prefix('n').unwrap_or(rest);
+    let mut numbers = rest
+        .split(|c: char| !c.is_ascii_digit())
+        .map(str::parse::<u16>);
+    let major = numbers.next()?.ok()?;
+    let minor = if rest[major.to_string().len()..].starts_with('.') {
+        numbers.next()?.ok()?
+    } else {
+        0
+    };
+    Some((major, minor))
 }
 
 /// The `ffmpeg` in the directory of `exe`, the running binary.
@@ -164,10 +244,15 @@ fn run(mut command: Command, cancel: &CancelToken, within: Duration) -> Result<(
         .and_then(|reader| reader.join().ok())
         .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
         .unwrap_or_default();
-    let status = status?;
+    let status = status.inspect_err(|e| {
+        if !matches!(e.downcast_ref::<IgError>(), Some(IgError::Canceled)) {
+            failed();
+        }
+    })?;
     if status.success() {
         return Ok(());
     }
+    failed();
     let why = snob_core::model::printable(said.lines().last().unwrap_or("no reason given"));
     Err(anyhow!(
         "ffmpeg could not join the tracks ({status}): {why}"
@@ -200,6 +285,19 @@ pub fn install_command() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_version_is_read_off_the_first_line_and_a_build_of_the_day_has_none() {
+        assert_eq!(
+            version_in("ffmpeg version 7.1.1-1ubuntu1 Copyright (c) 2000-2025\nbuilt with gcc"),
+            Some((7, 1))
+        );
+        assert_eq!(version_in("ffmpeg version n6.0 Copyright"), Some((6, 0)));
+        assert_eq!(version_in("ffmpeg version 8 Copyright"), Some((8, 0)));
+        assert_eq!(version_in("ffmpeg version N-112345-gabcdef"), None);
+        assert_eq!(version_in("not ffmpeg at all"), None);
+        assert_eq!(version_in(""), None);
+    }
 
     #[test]
     fn ffmpeg_is_found_on_an_absolute_path_entry_only() {

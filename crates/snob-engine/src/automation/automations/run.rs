@@ -119,6 +119,7 @@ impl Recorded {
     }
 
     fn beating_every(paths: &AppPaths, id: &str, at: Epoch, every: Duration) -> Option<Self> {
+        crate::automation::monitor::run::told(snob_core::telemetry::MonitorEvent::RunStarted, None);
         let started = Shared::open(paths).and_then(|shared| {
             let row = shared.record_automation_run(id, at)?;
             Ok(Self {
@@ -171,6 +172,10 @@ impl Recorded {
     }
 
     fn write_finish(mut self, outcome: Outcome, spent: u32, said: &str, found_items: &[Said]) {
+        crate::automation::monitor::run::told(
+            snob_core::telemetry::MonitorEvent::RunEnded,
+            Some(outcome),
+        );
         if let Some((stop, beating)) = self.beat.take() {
             drop(stop);
             if beating.join().is_err() {

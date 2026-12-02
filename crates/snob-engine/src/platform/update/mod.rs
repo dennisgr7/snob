@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 use crate::platform::system::exe::Work;
 use crate::store::paths::AppPaths;
 use serde_json::{Value, json};
+use snob_core::telemetry::{Event, UpdateEvent};
 
 use self::edition::Edition;
 use self::how::{Applies, Method};
@@ -241,6 +242,9 @@ fn apply_when_alone(files: &Files, state: &State, globals: &[OsString]) {
                     note_applied(files, &staged.version);
                     #[cfg(unix)]
                     {
+                        // This process becomes the new one: what it recorded
+                        // is written first.
+                        crate::telemetry::flush(crate::telemetry::FINISH_WAIT);
                         let failed = apply::run_again(&exe);
                         note_failure(files, &format!("snob could not start again: {failed}"));
                     }
@@ -248,6 +252,7 @@ fn apply_when_alone(files: &Files, state: &State, globals: &[OsString]) {
                 Err(e) => {
                     let _ = state::change(files, |s| s.staged = None);
                     note_failure(files, &format!("{e:#}"));
+                    crate::telemetry::failed(&e);
                 }
             }
         }
@@ -319,6 +324,7 @@ pub fn put_in_place(exe: &Path, staged: &state::Staged) -> anyhow::Result<()> {
 }
 
 pub fn note_applied(files: &Files, to: &str) {
+    stepped(UpdateEvent::Applied);
     let from = env!("CARGO_PKG_VERSION").to_string();
     let to = to.to_string();
     let _ = state::change(files, |s| {
@@ -335,6 +341,7 @@ pub fn note_applied(files: &Files, to: &str) {
 }
 
 pub fn note_failure(files: &Files, message: &str) {
+    stepped(UpdateEvent::Failed);
     let message = message.to_string();
     let _ = state::change(files, |s| {
         s.error = Some(state::Failure {
@@ -342,6 +349,11 @@ pub fn note_failure(files: &Files, message: &str) {
             message,
         });
     });
+}
+
+/// Records what came of a step of the updater: never a version or a message.
+fn stepped(what: UpdateEvent) {
+    crate::telemetry::record(Event::Update { what });
 }
 
 /// Says, once each and on a terminal only, what was applied and what is
@@ -431,6 +443,7 @@ pub async fn fetch(paths: &AppPaths) -> anyhow::Result<()> {
         Ok(Some(latest)) if state.auto != Auto::Notify => {
             if let Err(e) = stage(&files, &origin(), latest, &how::this_binary()).await {
                 note_failure(&files, &format!("{e:#}"));
+                crate::telemetry::failed(&e);
             }
         }
         Ok(_) => {}
@@ -464,7 +477,13 @@ pub async fn check(files: &Files, origin: &github::Origin) -> anyhow::Result<Opt
             seen.as_deref().and_then(Version::parse)
         }
     };
-    Ok(named.filter(|named| Some(*named) > Version::current()))
+    let newer = named.filter(|named| Some(*named) > Version::current());
+    stepped(if newer.is_some() {
+        UpdateEvent::Checked
+    } else {
+        UpdateEvent::UpToDate
+    });
+    Ok(newer)
 }
 
 /// Fetches `version` ahead of applying it, as `method` allows, and writes it
@@ -551,6 +570,7 @@ pub async fn stage_telling(
         });
         s.error = None;
     })?;
+    stepped(UpdateEvent::Staged);
     Ok(())
 }
 
@@ -624,6 +644,7 @@ pub fn apply_detached(paths: &AppPaths, exe: &Path) -> anyhow::Result<()> {
         Err(e) => {
             let _ = state::change(&files, |s| s.staged = None);
             note_failure(&files, &format!("{e:#} (see {})", files.log().display()));
+            crate::telemetry::failed(&e);
         }
     }
     Ok(())

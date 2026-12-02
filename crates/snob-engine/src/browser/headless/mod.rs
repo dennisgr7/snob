@@ -55,7 +55,7 @@ use crate::platform::system::sync::lock;
 mod answer;
 mod guard;
 mod identity;
-mod launch;
+pub(crate) mod launch;
 mod listen;
 mod live;
 pub mod profile;
@@ -809,6 +809,7 @@ impl Headless {
     /// A start given up on, as [`broken`] reports it, and said in the log
     /// first ([`Headless::say_why_not_started`]).
     fn not_started(&self, session: &Session, error: anyhow::Error) -> PageError {
+        launch::told(snob_core::telemetry::BrowserEvent::Failed, None, None);
         let said = format!("{error:#}");
         self.say_why_not_started(session, &said, false);
         PageError::Browser(said)

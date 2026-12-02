@@ -28,6 +28,7 @@ use anyhow::Result;
 
 use super::{GRACE, HEARTBEAT, Job, SCHEMA, State, Status, file, read, show, write};
 use snob_core::outcome::Outcome;
+use snob_core::telemetry::{Event, JobEvent};
 
 /// How often it asks whether it should stop, and whether the walk ended.
 const POLL: Duration = Duration::from_secs(1);
@@ -149,6 +150,7 @@ pub async fn run(
     // Its copies of the files, so the output can be renamed once the walk is
     // done with it: Windows renames no file a handle is open on.
     drop(command);
+    told(JobEvent::Started, None);
     state.child_pid = Some(child.id());
     write(&dir, "state.json", &state)?;
 
@@ -170,6 +172,9 @@ pub async fn run(
         }
         if asked.is_some_and(|at| at.elapsed() > GRACE) {
             killed = child.kill().is_ok();
+            if killed {
+                told(JobEvent::Killed, Some(Outcome::Interrupted));
+            }
             break child.wait()?.code();
         }
         if beat.elapsed() >= HEARTBEAT {
@@ -212,6 +217,13 @@ fn end(
     exit_number: Option<i32>,
     failure: Option<&str>,
 ) -> Result<Outcome> {
+    match status {
+        Status::Succeeded => told(JobEvent::Finished, Some(Outcome::Ok)),
+        Status::Failed => told(JobEvent::Finished, Some(Outcome::Error)),
+        Status::Stopped => told(JobEvent::Finished, Some(Outcome::Interrupted)),
+        Status::Canceled => told(JobEvent::Canceled, Some(Outcome::Interrupted)),
+        Status::Queued | Status::Running | Status::Lost => {}
+    }
     let now = now();
     state.status = status;
     state.updated_at = now;
@@ -224,6 +236,12 @@ fn end(
 
 fn now() -> i64 {
     snob_core::clock::now_ms().get()
+}
+
+/// Records what came of the job: its walk is a process of its own, which
+/// records its own failure.
+fn told(what: JobEvent, outcome: Option<Outcome>) {
+    crate::telemetry::record(Event::Job { what, outcome });
 }
 
 /// Whether the job, not over, is one every reader already takes as lost

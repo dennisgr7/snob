@@ -663,6 +663,20 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   write and a purpose (`reel` for the Reels viewer's files, `other` for the rest), with
   how many, how many failed, their bytes and their time, never one event a file and
   never an address.
+- **What runs unattended records as it runs**, for the person to be offered what failed
+  when nobody was watching: the monitor (`Monitor`: a run's start and its end with its
+  outcome, a run that began late, each account's tick with its outcome, each delivery
+  attempt by its number), a job (`Job`, by its supervisor: its walk started, finished
+  with its outcome, canceled, killed past its grace; the walk records its own failure),
+  the updater (`Update`: a newer version named or none, staged, applied, failed), the
+  browser (`Browser`: the owner listening, none found, one launched with its kind, major
+  version and time, one that would not start, a tab lost, a push-back heard, cookies
+  written back) and ffmpeg (`Ffmpeg`: found, with the version its `-version` says within
+  a second, read once a process; missing; one that failed). A tick that fails and an
+  update that cannot be staged or applied go through `telemetry::failed`, which raises
+  the offer (`unattended`) that the next command a person types, or the app, makes.
+  **The same error told again as it goes up** (a tick's, then the process's) is one
+  failure. Never a version string, a message, a path, an address or a profile.
 - **Batches, one thread.** The queue holds at most 4,096 events, the oldest normal ones
   dropped first and counted (`Dropped`); the thread `snob-telemetry` writes it in one
   transaction every 2 s while something is queued, at 256 queued, at once on a failure,
@@ -732,6 +746,8 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   browsers' owner, the updater, a job, a job's walk, the monitor, an automation's run),
   records `Cli` (the command, the flags typed, never a value, which streams were
   terminals, how it ended) and calls `finish`, which records `Ended` once a process.
+  The MCP server begins as `mcp` or `mcp_http` itself, whatever its host said, and
+  records each call (docs/mcp.md, "What is recorded").
 
 ## Costs worth knowing
 

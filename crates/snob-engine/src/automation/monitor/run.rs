@@ -22,6 +22,7 @@ use crate::foundations::exit::{ExitError, exit_code_for, from_chain};
 use crate::foundations::host::Front;
 use crate::session::app::{Acting, OpenConfig, Viewer};
 use snob_core::outcome::Outcome;
+use snob_core::telemetry::{Event, MonitorEvent};
 
 /// Said when a scheduled or timer-started run holds back for a critical battery.
 pub const BATTERY_CRITICAL_HOLD: &str =
@@ -212,6 +213,9 @@ pub async fn run_groups(
 ) -> RunSummary {
     let mut tally = Tally::default();
     let registry = Registry::load(paths).unwrap_or_default();
+    if timing.late() {
+        told(MonitorEvent::Late, None);
+    }
 
     for (viewer, entries) in group_by_viewer(watched) {
         if cancel.is_canceled() {
@@ -393,8 +397,22 @@ fn skip(
             record_failed_run(db, *viewer_pk, entry, &why, 0, at, timing);
         }
         observer.on_failed_tick(viewer, entry, &why, at, 0);
+        told(
+            MonitorEvent::Tick,
+            Some(from_chain(&why).unwrap_or(Outcome::Error)),
+        );
     }
+    crate::telemetry::failed(&why);
     tally.failures.push((viewer.cloned(), why));
+}
+
+/// Records what the monitor did, and what it came to.
+pub(crate) fn told(what: MonitorEvent, outcome: Option<Outcome>) {
+    crate::telemetry::record(Event::Monitor {
+        what,
+        outcome,
+        attempt: None,
+    });
 }
 
 /// A run's summary while it is being added up, across every viewer.
@@ -481,11 +499,17 @@ async fn run_accounts(
 
         match outcome {
             Ok((tick, lines)) => {
+                told(MonitorEvent::Tick, Some(tick.outcome()));
                 tally.code = first_reason(tally.code, tick.outcome());
                 tally.said.extend(lines);
                 tally.outcomes.push(RunItem::Tick(Box::new(tick)));
             }
             Err(e) => {
+                told(
+                    MonitorEvent::Tick,
+                    Some(from_chain(&e).unwrap_or(Outcome::Error)),
+                );
+                crate::telemetry::failed(&e);
                 let at = snob_core::clock::now();
                 record_failed_run(app.db(), app.viewer().pk, account, &e, charged, at, timing);
                 observer.on_failed_tick(Some(app.viewer()), account, &e, at, charged);

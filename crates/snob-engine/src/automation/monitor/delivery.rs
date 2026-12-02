@@ -183,6 +183,14 @@ pub async fn send_one(
         .client
         .post(body, content_type, event, run_id, attempt)
         .await;
+    crate::telemetry::record(snob_core::telemetry::Event::Monitor {
+        what: match &outcome {
+            Attempt::Delivered { .. } => snob_core::telemetry::MonitorEvent::Delivered,
+            _ => snob_core::telemetry::MonitorEvent::DeliveryFailed,
+        },
+        outcome: None,
+        attempt: Some(u16::try_from(attempt).unwrap_or(u16::MAX)),
+    });
 
     let recorded = match &outcome {
         Attempt::Delivered { status } => {

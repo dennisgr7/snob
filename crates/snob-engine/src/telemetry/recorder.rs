@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use snob_core::EpochMs;
 use snob_core::clock::now_ms;
 use snob_core::telemetry::{
-    Event, FetchPurpose, Grade, OfferAfter, Op, Process, Record, Role, ShapeId, Skeleton, SourceId,
-    worth_offering,
+    Event, EventKind, FetchPurpose, Grade, OfferAfter, Op, Process, Record, Role, ShapeId,
+    Skeleton, SourceId, worth_offering,
 };
 
 use super::setting;
@@ -198,6 +198,11 @@ pub struct Recorder {
     writer: Mutex<Option<std::thread::JoinHandle<()>>>,
     /// Whether the process said it ends: `Ended` is recorded once.
     finished: AtomicBool,
+    /// Where the last error recorded as `Failed` lives: the same error told
+    /// again as it goes up is one failure.
+    last_failed: AtomicUsize,
+    /// The kinds of what is recorded once a process, recorded already.
+    once: Mutex<Vec<EventKind>>,
 }
 
 impl Recorder {
@@ -234,6 +239,8 @@ impl Recorder {
             wake: writer.as_ref().map(|_| wake),
             writer: Mutex::new(writer),
             finished: AtomicBool::new(false),
+            last_failed: AtomicUsize::new(0),
+            once: Mutex::new(Vec::new()),
         };
         recorder.record(Event::Started {
             process,
@@ -318,6 +325,23 @@ impl Recorder {
         if self.wake(Wake::Flush(done)) {
             let _ = wait.recv_timeout(within);
         }
+    }
+
+    /// Whether the error at `address` is not the one last recorded as
+    /// failed, and is now.
+    pub fn failed_anew(&self, address: usize) -> bool {
+        self.last_failed.swap(address, Ordering::Relaxed) != address
+    }
+
+    /// Whether this process has yet to record what is recorded of `kind`
+    /// once a process, and from now on has.
+    pub fn first(&self, kind: EventKind) -> bool {
+        let mut once = lock(&self.once);
+        if once.contains(&kind) {
+            return false;
+        }
+        once.push(kind);
+        true
     }
 
     /// Whether this is the first time the process says it ends.

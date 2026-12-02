@@ -62,6 +62,11 @@ pub fn keep(secrets: &SecretStore, paths: &AppPaths, rotated: Vec<Rotated>) {
             continue;
         }
         tracing::debug!("stored the cookies the browser rotated");
+        super::launch::told(
+            snob_core::telemetry::BrowserEvent::CookiesWritten,
+            None,
+            None,
+        );
         // A new `sessionid` is a new fingerprint: the mark follows, so the next
         // run does not take the stored copy for a login since and write it over
         // the browser's.

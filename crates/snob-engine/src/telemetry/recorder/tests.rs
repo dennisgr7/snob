@@ -379,3 +379,34 @@ fn a_process_ends_once() {
     let (_other, elsewhere) = sandbox();
     assert!(!recorder.records_into(&elsewhere));
 }
+
+#[test]
+fn the_same_error_told_twice_in_a_row_is_one_failure() {
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    let error = anyhow::anyhow!("a run failed");
+    let address = std::ptr::from_ref::<dyn std::error::Error + Send + Sync>(&*error)
+        .cast::<()>()
+        .addr();
+    assert!(recorder.failed_anew(address));
+    let moved = error;
+    let again = std::ptr::from_ref::<dyn std::error::Error + Send + Sync>(&*moved)
+        .cast::<()>()
+        .addr();
+    assert_eq!(address, again, "an error moved up keeps where it lives");
+    assert!(!recorder.failed_anew(again));
+    let other = anyhow::anyhow!("another");
+    let elsewhere = std::ptr::from_ref::<dyn std::error::Error + Send + Sync>(&*other)
+        .cast::<()>()
+        .addr();
+    assert!(recorder.failed_anew(elsewhere));
+}
+
+#[test]
+fn what_is_recorded_once_a_process_is_recorded_once() {
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    assert!(recorder.first(EventKind::Ffmpeg));
+    assert!(!recorder.first(EventKind::Ffmpeg));
+    assert!(recorder.first(EventKind::Browser));
+}

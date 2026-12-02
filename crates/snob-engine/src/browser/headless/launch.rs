@@ -14,6 +14,7 @@ use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 use snob_core::Pk;
 use snob_core::session::Session;
+use snob_core::telemetry::{BrowserEvent, Event};
 use snob_ig::client::page::PushedBack;
 use snob_ig::pace::CancelToken;
 
@@ -67,6 +68,7 @@ pub(super) async fn for_requests(
         })
         .or_else(crate::browser::detect)
         .ok_or_else(|| {
+            told(BrowserEvent::Missing, None, None);
             anyhow!(
                 "snob sends its requests from a browser, and no Chrome, Edge, Brave or \
                  Chromium was found on this machine.\n\
@@ -90,6 +92,7 @@ pub(super) async fn for_requests(
 
     let flags = windowless_flags(&user_agent);
     let cancel = CancelToken::default();
+    let began = std::time::Instant::now();
     let launched = crate::browser::cdp::launch_headless(&browser, &profile, &flags)
         .with_context(|| format!("could not start {} without a window", browser.name))?;
     let cdp = Cdp::connect(launched, &cancel).await?;
@@ -128,6 +131,11 @@ pub(super) async fn for_requests(
         }
     };
 
+    told(
+        BrowserEvent::Launched,
+        Some(&browser),
+        Some(crate::telemetry::millis(began.elapsed())),
+    );
     attentive(&cdp, &tab).await?;
     cdp.browser_call(
         "Target.setDiscoverTargets",
@@ -146,6 +154,7 @@ pub(super) async fn for_requests(
             Err(_) => return,
         };
         if let Some(cause) = cause {
+            told(BrowserEvent::PushBack, None, None);
             let _ = tell.send((pk, cause));
         }
     });
@@ -172,6 +181,17 @@ pub(super) async fn for_requests(
         dress,
         reels: None,
     })
+}
+
+/// Records what came of a browser: which it is and its major version,
+/// never its path or its profile.
+pub(crate) fn told(what: BrowserEvent, browser: Option<&Browser>, ms: Option<u32>) {
+    crate::telemetry::record(Event::Browser {
+        what,
+        browser: browser.map(Browser::kind),
+        major: browser.and_then(|browser| u16::try_from(browser.major_version).ok()),
+        ms,
+    });
 }
 
 /// What a tab requests are sent from is asked for, once it is dressed.

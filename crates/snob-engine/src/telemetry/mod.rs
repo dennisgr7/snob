@@ -76,8 +76,18 @@ pub fn record(event: Event) {
 /// Records that `error` failed what was being done (`platform::log::failed`
 /// says it): its class, outcome and reason, never its words. Written at
 /// once, and offered for export when it is worth it.
+///
+/// **The same error told again as it goes up** (a monitor's run, then the
+/// process that ran it) is one failure: told twice in a row, it is recorded
+/// once.
 pub fn failed(error: &anyhow::Error) {
-    if !enabled() {
+    let Some(recorder) = RECORDER.get().filter(|recorder| recorder.enabled()) else {
+        return;
+    };
+    let address = std::ptr::from_ref::<dyn std::error::Error + Send + Sync>(&**error)
+        .cast::<()>()
+        .addr();
+    if !recorder.failed_anew(address) {
         return;
     }
     let doc = crate::foundations::exit::Failure::read(error);
@@ -148,6 +158,14 @@ pub fn stop() {
 /// Where this process records, once begun.
 pub(crate) fn recording_into() -> Option<AppPaths> {
     RECORDER.get().map(Recorder::paths)
+}
+
+/// Whether this process records, and has yet to record what it records of
+/// `kind` once a process (an ffmpeg found): from now on it has.
+pub(crate) fn first(kind: snob_core::telemetry::EventKind) -> bool {
+    RECORDER
+        .get()
+        .is_some_and(|recorder| recorder.enabled() && recorder.first(kind))
 }
 
 /// Whether this process records.
@@ -260,7 +278,7 @@ fn version() -> Version {
 }
 
 /// `took` in whole milliseconds, the most a `u32` holds past 49 days.
-fn millis(took: Duration) -> u32 {
+pub(crate) fn millis(took: Duration) -> u32 {
     u32::try_from(took.as_millis()).unwrap_or(u32::MAX)
 }
 

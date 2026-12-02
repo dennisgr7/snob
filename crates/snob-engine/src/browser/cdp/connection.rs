@@ -463,6 +463,12 @@ impl Shared {
             "Inspector.targetCrashed" => {
                 if let Some(crashed) = &message.session {
                     tracing::debug!("a tab crashed");
+                    crate::telemetry::record(snob_core::telemetry::Event::Browser {
+                        what: snob_core::telemetry::BrowserEvent::TabLost,
+                        browser: None,
+                        major: None,
+                        ms: None,
+                    });
                     self.gone(crashed);
                 }
             }

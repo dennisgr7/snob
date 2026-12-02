@@ -145,6 +145,11 @@ pub(super) async fn run_on(
         pid = std::process::id(),
         "the owner of the browsers is listening"
     );
+    crate::browser::headless::launch::told(
+        snob_core::telemetry::BrowserEvent::OwnerStarted,
+        None,
+        None,
+    );
     let state = Arc::new(State {
         build,
         paths: paths.clone(),

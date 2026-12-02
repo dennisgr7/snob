@@ -13660,3 +13660,113 @@ async fn a_failure_under_the_mcp_server_is_offered_by_the_next_command() {
     assert_eq!(tools.len(), 1, "{tools:?}");
     assert_eq!(tools[0]["outcome"], "failed");
 }
+
+/// The `kind` events kept under `root`, each with the role of the process
+/// that recorded it, in the order they were recorded.
+fn events_of(root: &Path, kind: &str) -> Vec<(String, serde_json::Value)> {
+    let mut roles = std::collections::HashMap::new();
+    let mut found = Vec::new();
+    for record in recorded(root) {
+        let run = record["run"].as_u64().unwrap();
+        if record["event"]["kind"] == "started" {
+            let role = record["event"]["process"]["role"].as_str().unwrap();
+            roles.insert(run, role.to_string());
+        }
+        if record["event"]["kind"] == kind {
+            let role = roles.get(&run).cloned().unwrap_or_default();
+            found.push((role, record["event"].clone()));
+        }
+    }
+    found
+}
+
+/// A monitor's run is recorded from its start to its end, each account's
+/// tick with how it came out, and each delivery attempt by its number.
+#[tokio::test]
+async fn a_watch_run_is_recorded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let n8n = receiver(200).await;
+    let first = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &first);
+    configure_webhook(tmp.path(), &n8n);
+    let out = snob(tmp.path(), Some(&first), &["watch", "once"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    a_day_passes(tmp.path());
+    let second = fake_instagram(2, 2).await;
+    let out = snob(tmp.path(), Some(&second), &["watch", "once"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(posted(&n8n).await.len(), 1);
+
+    let monitor: Vec<(String, String)> = events_of(tmp.path(), "monitor")
+        .into_iter()
+        .map(|(_, event)| {
+            let what = event["what"].as_str().unwrap().to_string();
+            let came = match (&event["outcome"], &event["attempt"]) {
+                (serde_json::Value::String(outcome), _) => outcome.clone(),
+                (_, serde_json::Value::Number(attempt)) => attempt.to_string(),
+                _ => String::new(),
+            };
+            (what, came)
+        })
+        .collect();
+    let said = |what: &str, came: &str| (what.to_string(), came.to_string());
+    assert_eq!(
+        monitor,
+        [
+            said("run_started", ""),
+            said("tick", "ok"),
+            said("run_ended", "ok"),
+            said("run_started", ""),
+            // Delivered by the tick that found it, before it ends.
+            said("delivered", "1"),
+            said("tick", "ok"),
+            said("run_ended", "ok"),
+        ]
+    );
+}
+
+/// A job is recorded by the process that supervises it, from its walk's
+/// start to its end, and its walk records as a walk.
+#[tokio::test]
+async fn a_job_is_recorded_from_start_to_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    let jobs = Jobs {
+        root: tmp.path(),
+        instagram: &instagram,
+    };
+    let told = jobs.started("60s", &FOLLOWERS_JOB);
+    assert_eq!(told["status"], "succeeded", "{told}");
+    drop(jobs);
+
+    let job: Vec<(String, String, serde_json::Value)> = events_of(tmp.path(), "job")
+        .into_iter()
+        .map(|(role, event)| {
+            let what = event["what"].as_str().unwrap().to_string();
+            (role, what, event["outcome"].clone())
+        })
+        .collect();
+    assert_eq!(
+        job,
+        [
+            (
+                "job_run".to_string(),
+                "started".to_string(),
+                serde_json::Value::Null
+            ),
+            (
+                "job_run".to_string(),
+                "finished".to_string(),
+                serde_json::json!("ok")
+            ),
+        ]
+    );
+    let roles: Vec<String> = events_of(tmp.path(), "started")
+        .into_iter()
+        .map(|(role, _)| role)
+        .collect();
+    for role in ["job_start", "job_run", "walk"] {
+        assert!(roles.iter().any(|r| r == role), "{role} in {roles:?}");
+    }
+}

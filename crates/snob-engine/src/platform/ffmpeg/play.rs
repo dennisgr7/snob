@@ -232,7 +232,10 @@ impl Ffmpeg {
         let mut command = self.command(args);
         command.stderr(Stdio::piped());
         let (mut process, pipe) = child::start_into_a_pipe(command, picture.frame_bytes())
-            .map_err(|e| anyhow!("ffmpeg would not start: {e}"))?;
+            .map_err(|e| {
+                super::failed();
+                anyhow!("ffmpeg would not start: {e}")
+            })?;
         listen(&mut process, "video");
         Ok(Video {
             picture,
@@ -250,8 +253,10 @@ impl Ffmpeg {
         let args = audio_args(source, from, rate)?;
         let mut command = self.command(args);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut process =
-            child::start(command).map_err(|e| anyhow!("ffmpeg would not start: {e}"))?;
+        let mut process = child::start(command).map_err(|e| {
+            super::failed();
+            anyhow!("ffmpeg would not start: {e}")
+        })?;
         let out = process
             .take_stdout()
             .ok_or_else(|| anyhow!("ffmpeg's sound has no pipe"))?;
