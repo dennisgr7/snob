@@ -2,7 +2,8 @@
 //! `--json` of `snob watch automations` and `snob watch start`, and what an
 //! agent is handed for `snob_automations` and `snob_automation_run`.
 //! **What a run found is its data as it kept it** (`found`), read by a front
-//! in its own words.
+//! in its own words. An automation's library (`snob watch library`) names
+//! files on this computer, so it is a person's alone.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -88,6 +89,100 @@ impl Document for Started {
     const NAME: &'static str = "automation_started";
     fn to_json(&self) -> Value {
         json(self)
+    }
+}
+
+/// What an automation kept of its runs: its library, the newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Library {
+    pub automation: String,
+    pub results: Vec<Kept>,
+    /// What the library's own files weigh, and the most they may.
+    pub bytes: u64,
+    pub most_bytes: u64,
+}
+
+/// One result of a library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Kept {
+    pub id: i64,
+    /// The step that kept it.
+    pub node: u32,
+    pub kind: KeptKind,
+    /// The account it is about, `null` for the viewer's own.
+    pub account: Option<String>,
+    pub at: Epoch,
+    pub path: String,
+    /// Whether the file is the library's own; one in a folder of the
+    /// person's is never removed by it.
+    pub owned: bool,
+    pub bytes: u64,
+    /// How many accounts a result of accounts holds.
+    pub count: Option<u64>,
+    /// Whether the file is still there.
+    pub available: bool,
+}
+
+/// A profile picture, a post's photo or video, or the accounts a step found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeptKind {
+    Picture,
+    Media,
+    Accounts,
+}
+
+impl Document for Library {
+    const NAME: &'static str = "automation_library";
+    fn to_json(&self) -> Value {
+        json(self)
+    }
+}
+
+impl Described for Library {
+    fn schema() -> Value {
+        let _: fn(&Library) = |Library {
+                                   automation: _,
+                                   results: _,
+                                   bytes: _,
+                                   most_bytes: _,
+                               }| {};
+        let _: fn(&Kept) = |Kept {
+                                id: _,
+                                node: _,
+                                kind: _,
+                                account: _,
+                                at: _,
+                                path: _,
+                                owned: _,
+                                bytes: _,
+                                count: _,
+                                available: _,
+                            }| {};
+        let _: fn(KeptKind) = |kind| match kind {
+            KeptKind::Picture | KeptKind::Media | KeptKind::Accounts => {}
+        };
+        let kept = object(&[
+            ("id", integer()),
+            ("node", integer()),
+            (
+                "kind",
+                tokens(&[KeptKind::Picture, KeptKind::Media, KeptKind::Accounts]),
+            ),
+            ("account", nullable(string())),
+            ("at", integer()),
+            ("path", string()),
+            ("owned", boolean()),
+            ("bytes", integer()),
+            ("count", nullable(integer())),
+            ("available", boolean()),
+        ]);
+        object(&[
+            ("automation", string()),
+            ("results", array(kept)),
+            ("bytes", integer()),
+            ("most_bytes", integer()),
+        ])
     }
 }
 
@@ -253,11 +348,61 @@ pub fn started() -> Started {
     }
 }
 
+/// A library with a picture, a result of accounts and a post's video gone
+/// from the person's folder.
+#[cfg(any(test, feature = "samples"))]
+pub fn library() -> Library {
+    Library {
+        automation: "abcd0000".into(),
+        results: vec![
+            Kept {
+                id: 3,
+                node: 2,
+                kind: KeptKind::Picture,
+                account: Some("someone".into()),
+                at: Epoch::new(1_773_590_400),
+                path: "/home/me/.local/share/snob-ig/automations/abcd0000/library/pictures/someone-0a1b2c3d4e5f.jpg".into(),
+                owned: true,
+                bytes: 48_213,
+                count: None,
+                available: true,
+            },
+            Kept {
+                id: 2,
+                node: 3,
+                kind: KeptKind::Accounts,
+                account: None,
+                at: Epoch::new(1_773_590_400),
+                path: "/home/me/.local/share/snob-ig/automations/abcd0000/library/results/3-1773590400.json".into(),
+                owned: true,
+                bytes: 912,
+                count: Some(4),
+                available: true,
+            },
+            Kept {
+                id: 1,
+                node: 4,
+                kind: KeptKind::Media,
+                account: Some("someone".into()),
+                at: Epoch::new(1_773_500_000),
+                path: "/home/me/Videos/someone-C1a2B3-1.mp4".into(),
+                owned: false,
+                bytes: 2_097_152,
+                count: None,
+                available: false,
+            },
+        ],
+        bytes: 49_125,
+        most_bytes: 524_288_000,
+    }
+}
+
 #[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
         (Automations::NAME, json(&listed())),
         (Started::NAME, json(&started())),
+        (Library::NAME, json(&library())),
     ]
 }
 
@@ -283,10 +428,20 @@ mod tests {
     }
 
     #[test]
+    fn a_library_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            Library::NAME,
+            serde_json::to_string_pretty(&library().to_json()).unwrap()
+        );
+    }
+
+    #[test]
     fn their_schemas_take_every_sample() {
         for (name, sample) in samples() {
             let schema = if name == Started::NAME {
                 Started::schema()
+            } else if name == Library::NAME {
+                Library::schema()
             } else {
                 Automations::schema()
             };

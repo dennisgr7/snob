@@ -41,10 +41,13 @@ pub enum Kind {
     /// What snob records of its own use (`store::telemetry`): never
     /// cleared with the cache, and forgotten on its own.
     Telemetry,
+    /// What automations keep of their runs (`automations::results`): never
+    /// cleared with the cache, removed with their automation.
+    Automations,
 }
 
 impl Kind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Databases,
         Self::Cache,
         Self::BrowserProfiles,
@@ -54,6 +57,7 @@ impl Kind {
         Self::Scratch,
         Self::Other,
         Self::Telemetry,
+        Self::Automations,
     ];
 
     /// Whether [`clear_cache`] removes this kind.
@@ -140,6 +144,7 @@ pub fn measure(paths: &AppPaths) -> Usage {
     let browsers = paths.browser_profile();
     let logs = crate::platform::log::dir(paths);
     let telemetry = paths.telemetry_dir();
+    let automations = data.join("automations");
     let shared = paths.shared_db_file();
     let shared = shared.file_name().unwrap_or_default().to_string_lossy();
     for (path, name) in entries(data) {
@@ -157,6 +162,8 @@ pub fn measure(paths: &AppPaths) -> Usage {
             usage.add(None, Kind::Logs, disk::tree(&path));
         } else if path == telemetry {
             usage.add(None, Kind::Telemetry, disk::tree(&path));
+        } else if path == automations {
+            usage.add(None, Kind::Automations, disk::tree(&path));
         } else if name.starts_with("update") {
             // `update/`, `update.json` and the updater's locks (`update::state`).
             usage.add(None, Kind::Update, disk::tree(&path));
@@ -515,6 +522,7 @@ impl Kind {
             Self::Scratch => K::Scratch,
             Self::Other => K::Other,
             Self::Telemetry => K::Telemetry,
+            Self::Automations => K::Automations,
         }
     }
 }
@@ -542,6 +550,7 @@ pub fn samples() -> Vec<snob_core::doc::Sample> {
         (Kind::Logs, size(2_097_152, 5)),
         (Kind::Other, size(41_984, 9)),
         (Kind::Telemetry, size(1_310_720, 3)),
+        (Kind::Automations, size(204_800, 6)),
     ] {
         kinds.add(kind, weighs);
     }

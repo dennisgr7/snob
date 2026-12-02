@@ -218,6 +218,9 @@ pub(crate) struct Opened {
     pub live: Option<Task<()>>,
     /// What scrolls its history and its flow.
     pub scroll: gpui_kit::ScrollHandle,
+    /// What it kept of its runs, once read: `Some(None)` when it could not
+    /// be.
+    pub library: Option<Option<crate::backend::Library>>,
 }
 
 impl Opened {
@@ -232,6 +235,7 @@ impl Opened {
             unseen: false,
             live: None,
             scroll: gpui_kit::ScrollHandle::new(),
+            library: None,
         }
     }
 }
@@ -517,6 +521,27 @@ impl AutomationsPage {
         .detach();
     }
 
+    /// Opens a result of the open automation's library in the system's
+    /// viewer, or with `folder` the folder that holds it.
+    pub(crate) fn open_a_result(
+        &mut self,
+        path: std::path::PathBuf,
+        folder: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let target = if folder {
+            path.parent().map(std::path::Path::to_path_buf)
+        } else {
+            Some(path)
+        };
+        let Some(target) = target else {
+            return;
+        };
+        self.shell
+            .update(cx, |shell, cx| shell.system.open_folder(&target, cx))
+            .ok();
+    }
+
     /// A press on an automation of the list: its page, its history read.
     pub(crate) fn open_an_automation(
         &mut self,
@@ -555,12 +580,14 @@ impl AutomationsPage {
     ) {
         let backend = self.backend.clone();
         let runs = backend.automation_runs(id.clone());
+        let library = backend.automation_library(id.clone());
         let problems = automation
             .clone()
             .map(|automation| backend.automation_problems(automation));
         let next = automation.map(|automation| backend.next_automation_run(automation));
         cx.spawn_in(window, async move |this, cx| {
             let runs = runs.await.unwrap_or_default();
+            let library = library.await.ok().flatten();
             let next = match next {
                 Some(next) => Some(next.await.ok()),
                 None => None,
@@ -578,6 +605,8 @@ impl AutomationsPage {
                     return;
                 }
                 let mut changed = open.runs.as_ref() != Some(&runs);
+                changed |= open.library.as_ref() != Some(&library);
+                open.library = Some(library);
                 if let Some(next) = next {
                     changed |= open.next != next;
                     open.next = next;

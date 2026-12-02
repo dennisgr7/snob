@@ -99,6 +99,13 @@ expression: "serde_json::to_string_pretty(&storage.to_json()).unwrap()"
         "bytes": 1310720,
         "files": 3
       }
+    },
+    {
+      "kind": "automations",
+      "size": {
+        "bytes": 204800,
+        "files": 6
+      }
     }
   ]
 }

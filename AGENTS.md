@@ -111,7 +111,7 @@ workspace of its own with its own `Cargo.lock`, links `snob-engine` and `snob-co
   lists them (its test `agents_md_lists_every_use_case_there_is` holds this list to it):
   <!-- api::entries() -->
   `accounts::{Accounts, Purge, SignOut, Status, Storage, UseAccount, Whoami}`,
-  `automations::{AutomationStart, AutomationsList}`,
+  `automations::{AutomationLibrary, AutomationStart, AutomationsList}`,
   `content::{Likers, Post, Posts, Profile, ProfilePage}`,
   `history::{Changes, Scans, Snapshots}`, `jobs::{JobCancel, JobList, JobShow}`,
   `lists::{DryRun, List, Scan, StoredList, StoredScan}`,

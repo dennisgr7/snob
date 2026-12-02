@@ -159,6 +159,19 @@ automation-unfinished = It cannot run until it is finished. { $why }
 automation-history = History
 automation-reading = Reading the history…
 automation-no-runs = It has not run yet.
+automation-library = Library
+automation-library-reading = Reading the library…
+automation-library-empty = Nothing kept yet. Pictures, post media and the accounts each run finds are kept here.
+automation-result-open = Open
+automation-result-folder = Show in folder
+automation-result-gone = No longer there
+automation-result-yours = yours
+automation-result-picture = Profile picture of { $account }
+automation-result-media = Post media of { $account }
+automation-result-accounts = { $count ->
+    [one] 1 account
+   *[other] { $count } accounts
+} found for { $account }
 automation-flow = Flow
 automation-empty-flow = Nothing is on its canvas yet. Edit it to add steps.
 automation-next-at = Next run: { $when }
@@ -389,6 +402,8 @@ storage-other = Other
 storage-other-note = Sessions kept in files, settings and locks.
 storage-telemetry = Usage record
 storage-telemetry-note = How snob ran, kept on this computer only.
+storage-automations = Automations
+storage-automations-note = What your automations kept of their runs: pictures, media and results.
 storage-account-note = Signed in here
 storage-account-signed-out = Not signed in: its data is still here
 storage-account-sizes = History { $history } · Cache { $cache }

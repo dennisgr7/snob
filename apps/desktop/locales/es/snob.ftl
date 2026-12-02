@@ -158,6 +158,19 @@ automation-unfinished = No puede ejecutarse hasta que esté terminada. { $why }
 automation-history = Historial
 automation-reading = Leyendo el historial…
 automation-no-runs = Todavía no se ha ejecutado.
+automation-library = Biblioteca
+automation-library-reading = Leyendo la biblioteca…
+automation-library-empty = Todavía no hay nada guardado. Aquí se guardan las fotos de perfil, el contenido de las publicaciones y las cuentas que encuentra cada ejecución.
+automation-result-open = Abrir
+automation-result-folder = Mostrar en la carpeta
+automation-result-gone = Ya no está
+automation-result-yours = tu cuenta
+automation-result-picture = Foto de perfil de { $account }
+automation-result-media = Contenido de publicaciones de { $account }
+automation-result-accounts = { $count ->
+    [one] 1 cuenta encontrada
+   *[other] { $count } cuentas encontradas
+} para { $account }
 automation-flow = Flujo
 automation-empty-flow = Su lienzo está vacío. Edítala para añadir pasos.
 automation-next-at = Próxima ejecución: { $when }
@@ -388,6 +401,8 @@ storage-other = Otros
 storage-other-note = Sesiones guardadas en archivos, ajustes y bloqueos.
 storage-telemetry = Registro de uso
 storage-telemetry-note = Cómo ha funcionado snob, guardado solo en este equipo.
+storage-automations = Automatizaciones
+storage-automations-note = Lo que tus automatizaciones guardaron de sus ejecuciones: fotos, contenido y resultados.
 storage-account-note = Con la sesión iniciada aquí
 storage-account-signed-out = Sin sesión iniciada: sus datos siguen aquí
 storage-account-sizes = Historial { $history } · Caché { $cache }

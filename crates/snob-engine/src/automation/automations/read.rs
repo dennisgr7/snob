@@ -26,6 +26,7 @@ use snob_core::{Epoch, Pk, sets};
 
 use crate::actions::lists::{self, ListOutcome, ListQuery, Provenance};
 use crate::session::app::Acting;
+use crate::store::paths::AppPaths;
 
 /// What one action found.
 #[derive(Debug, Clone)]
@@ -72,7 +73,7 @@ impl Changes {
 /// A profile picture, saved or not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedPicture {
-    /// Where it is, when the action saves pictures.
+    /// Where it is: the step's folder, or the automation's library.
     pub path: Option<PathBuf>,
     /// Whether it was not there before: a new picture, or the first run.
     pub new: bool,
@@ -125,7 +126,12 @@ fn query(target: Option<String>, yes: bool) -> ListQuery {
 /// Reads what `planned` asks for, as `app`'s viewer, for the automation
 /// `automation`. Lists and posts are the monitor's (`monitor::tick`),
 /// refused here.
-pub async fn read(app: &mut Acting, automation: &str, planned: &Planned) -> Result<Found> {
+pub async fn read(
+    app: &mut Acting,
+    paths: &AppPaths,
+    automation: &str,
+    planned: &Planned,
+) -> Result<Found> {
     let username = planned
         .account
         .name()
@@ -173,7 +179,15 @@ pub async fn read(app: &mut Acting, automation: &str, planned: &Planned) -> Resu
             known_followers(app, &name).await?
         }
         Read::Picture { save_to } => {
-            picture = Some(save_picture(app, username.as_deref(), save_to.as_ref()).await?);
+            picture = Some(
+                save_picture(
+                    app,
+                    (paths, automation, planned.node),
+                    username.as_deref(),
+                    save_to.as_ref(),
+                )
+                .await?,
+            );
             Vec::new()
         }
     };
@@ -271,10 +285,12 @@ async fn known_followers(app: &mut Acting, name: &str) -> Result<Vec<User>> {
     Ok(mutual.people)
 }
 
-/// The account's profile picture, at the best size the web serves, saved in
-/// `save_to` as `<name>-<digest>`: a picture already there is not new.
+/// The account's profile picture, at the best size the web serves, kept in
+/// the automation's library and in `save_to` when the step names a folder
+/// (`results::keep_picture`): new when its digest is not the last one kept.
 async fn save_picture(
     app: &mut Acting,
+    library: (&AppPaths, &str, u32),
     name: Option<&str>,
     save_to: Option<&PathBuf>,
 ) -> Result<SavedPicture> {
@@ -300,32 +316,20 @@ async fn save_picture(
     };
     let info = app.profile_named(&typed, known).await?;
     let picture = crate::actions::profile::picture_of(app, info).await?;
-    let Some(dir) = save_to else {
-        return Ok(SavedPicture {
-            path: None,
-            new: false,
-        });
-    };
-    let stem = format!(
-        "{}-{}",
-        snob_core::model::printable(&picture.username),
-        crate::actions::media::short_digest(&picture.bytes)
-    );
-    crate::platform::files::usable_stem(&stem)?;
-    let path = dir.join(format!("{stem}.{}", picture.extension()));
-    if path.exists() {
-        return Ok(SavedPicture {
-            path: Some(path),
-            new: false,
-        });
-    }
-    std::fs::create_dir_all(dir)?;
-    let mut file = crate::platform::files::create_new(&path)?;
-    std::io::Write::write_all(&mut file, &picture.bytes)?;
-    file.sync_all()?;
+    let (paths, automation, node) = library;
+    let (path, new) = super::results::keep_picture(
+        paths,
+        automation,
+        node,
+        name,
+        &snob_core::model::printable(&picture.username),
+        picture.extension(),
+        &picture.bytes,
+        save_to.map(PathBuf::as_path),
+    )?;
     Ok(SavedPicture {
         path: Some(path),
-        new: true,
+        new,
     })
 }
 

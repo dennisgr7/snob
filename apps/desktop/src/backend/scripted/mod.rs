@@ -76,6 +76,7 @@ pub enum Asked {
     RemoveAutomation(String),
     NewAutomationId,
     AutomationRuns(String),
+    AutomationLibrary(String),
     RunAutomation(String),
     ScanCost(Pk),
     StartScan(Pk),
@@ -197,6 +198,8 @@ struct State {
     save_fails: bool,
     /// Which secrets each webhook of an automation has in the keyring.
     webhook_secrets: HashMap<(String, u32), crate::backend::WebhookSecrets>,
+    /// What each automation kept of its runs.
+    libraries: HashMap<String, crate::backend::Library>,
     /// What a scan of each account costs, when not the default.
     scan_costs: HashMap<Pk, Cost>,
     /// The scans stored, by whose they are.
@@ -328,6 +331,7 @@ impl Scripted {
             ids_made: 0,
             save_fails: false,
             webhook_secrets: HashMap::new(),
+            libraries: HashMap::new(),
             scan_costs: HashMap::new(),
             kept_scans: HashMap::new(),
             scan_steps: HashMap::new(),

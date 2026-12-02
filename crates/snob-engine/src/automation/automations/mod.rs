@@ -21,6 +21,7 @@ pub mod library;
 pub mod notify;
 pub mod payload;
 pub mod read;
+pub mod results;
 pub mod run;
 
 #[deprecated(note = "renamed `library`, kept for one release")]
@@ -167,6 +168,9 @@ pub fn remove_with(paths: &AppPaths, secrets: Option<&SecretStore>, id: &str) ->
         }
     }
     let removed = files::remove(paths, id)?;
+    if let Err(e) = results::forget(paths, id) {
+        tracing::warn!(error = %e, "the automation's library was not removed");
+    }
     if let Ok(shared) = Shared::open(paths) {
         shared.forget_automation_runs(id)?;
     }

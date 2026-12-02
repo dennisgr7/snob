@@ -40,6 +40,7 @@ pub fn entries() -> Vec<Entry> {
         accounts::storage::entry(),
         accounts::use_account::entry(),
         accounts::whoami::entry(),
+        automations::library::entry(),
         automations::list::entry(),
         automations::start::entry(),
         content::likers::entry(),

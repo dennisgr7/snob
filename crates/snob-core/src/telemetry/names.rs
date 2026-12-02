@@ -55,6 +55,7 @@ closed! {
         Telemetry = "telemetry",
         TelemetryRecorded = "telemetry_recorded",
         TelemetryExport = "telemetry_export",
+        AutomationLibrary = "automation_library",
     }
 }
 
@@ -218,6 +219,7 @@ closed! {
         TelemetryOff = "telemetry_off",
         TelemetryForget = "telemetry_forget",
         TelemetryExport = "telemetry_export",
+        WatchLibrary = "watch_library",
     }
 }
 

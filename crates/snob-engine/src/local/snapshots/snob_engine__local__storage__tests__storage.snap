@@ -1,5 +1,5 @@
 ---
-source: crates/snob-engine/src/runtime/storage.rs
+source: crates/snob-engine/src/local/storage.rs
 expression: "serde_json::to_string_pretty(&samples()[0].1).unwrap()"
 ---
 {
@@ -98,6 +98,13 @@ expression: "serde_json::to_string_pretty(&samples()[0].1).unwrap()"
       "size": {
         "bytes": 1310720,
         "files": 3
+      }
+    },
+    {
+      "kind": "automations",
+      "size": {
+        "bytes": 204800,
+        "files": 6
       }
     }
   ]

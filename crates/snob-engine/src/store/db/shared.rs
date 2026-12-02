@@ -18,10 +18,11 @@ use crate::store::paths::AppPaths;
 
 /// Every migration of `shared.db`, in the order they are applied. The rules at
 /// the top of [`super::migrations`] hold here too.
-const CHAIN: [&str; 3] = [
+const CHAIN: [&str; 4] = [
     include_str!("sql/shared/001_pushbacks.sql"),
     include_str!("sql/shared/002_automation_runs.sql"),
     include_str!("sql/shared/003_automation_found.sql"),
+    include_str!("sql/shared/004_automation_library.sql"),
 ];
 
 static MIGRATIONS: LazyLock<Migrations<'static>> =

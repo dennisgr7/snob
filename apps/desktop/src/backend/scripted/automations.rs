@@ -54,6 +54,14 @@ impl Script<'_> {
         self
     }
 
+    /// What an automation kept of its runs.
+    pub fn library(&mut self, library: crate::backend::Library) -> &mut Self {
+        self.0
+            .libraries
+            .insert(library.automation.clone(), library);
+        self
+    }
+
     /// When the next run of any automation is said to be.
     pub fn next_run(&mut self, next: Next) -> &mut Self {
         self.0.next_run = next;
@@ -142,6 +150,19 @@ impl AutomationsBackend for Scripted {
                 .filter(|run| run.automation == id)
                 .cloned()
                 .collect()
+        })
+    }
+
+    fn automation_library(&self, id: String) -> Answer<Option<crate::backend::Library>> {
+        self.answer(Asked::AutomationLibrary(id.clone()), move |state| {
+            Some(state.libraries.get(&id).cloned().unwrap_or_else(|| {
+                crate::backend::Library {
+                    automation: id,
+                    results: Vec::new(),
+                    bytes: 0,
+                    most_bytes: 0,
+                }
+            }))
         })
     }
 

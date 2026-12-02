@@ -44,6 +44,7 @@ Case
   telemetry
   telemetry_recorded
   telemetry_export
+  automation_library
 Op
   profile_page
   hover_card
@@ -187,6 +188,7 @@ CliCommand
   telemetry_off
   telemetry_forget
   telemetry_export
+  watch_library
 CliFlag
   json
   format

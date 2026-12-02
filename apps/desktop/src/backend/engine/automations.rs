@@ -7,7 +7,7 @@ use snob_engine::platform::log;
 
 use super::EngineBackend;
 use crate::backend::{
-    Answer, Automation, AutomationsBackend, Next, NotKept, Problem, Run, RunRefused,
+    Answer, Automation, AutomationsBackend, Library, Next, NotKept, Problem, Run, RunRefused,
     TypedWebhookSecrets, WebhookSecrets,
 };
 use crate::state::prefs::Prefs;
@@ -99,6 +99,24 @@ impl AutomationsBackend for EngineBackend {
         self.runtime.run(move || async move {
             snob_engine::automation::automations::runs(&paths, &id, 50, snob_core::clock::now())
                 .unwrap_or_default()
+        })
+    }
+
+    /// `watch library`'s use case: files alone, nothing sent.
+    fn automation_library(&self, id: String) -> Answer<Option<Library>> {
+        let (engine, paths) = (self.engine.clone(), self.paths.clone());
+        self.runtime.run(move || async move {
+            let call = Call::quiet(super::in_use(&paths).map_or(Who::Active, Who::Pk));
+            engine
+                .run::<api::automations::AutomationLibrary>(
+                    call,
+                    api::automations::library::Request { id },
+                )
+                .await
+                .inspect_err(|refused| {
+                    tracing::warn!(why = %refused.doc.message, "a library could not be read");
+                })
+                .ok()
         })
     }
 

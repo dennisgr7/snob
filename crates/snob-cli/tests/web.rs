@@ -3570,7 +3570,14 @@ async fn an_automations_unfollowers_are_told_as_what_changed_since_the_last_repo
     };
 
     let mut app = app_on(&server, &world, tmp.path());
-    let first = read::read(&mut app, "a1", &planned).await.unwrap();
+    let first = read::read(
+        &mut app,
+        &snob_engine::local::paths::AppPaths::rooted_at(tmp.path()),
+        "a1",
+        &planned,
+    )
+    .await
+    .unwrap();
     let names = |users: &[snob_core::model::User]| -> Vec<String> {
         users.iter().map(|u| u.username.clone()).collect()
     };
@@ -3592,7 +3599,14 @@ async fn an_automations_unfollowers_are_told_as_what_changed_since_the_last_repo
         &[Pk::new(1005), Pk::new(1006), Pk::new(1010)],
     )
     .unwrap();
-    let second = read::read(&mut app, "a1", &planned).await.unwrap();
+    let second = read::read(
+        &mut app,
+        &snob_engine::local::paths::AppPaths::rooted_at(tmp.path()),
+        "a1",
+        &planned,
+    )
+    .await
+    .unwrap();
     let Some(Changes::Since { added, removed, .. }) = &second.changes else {
         panic!("compared against the mark: {:?}", second.changes);
     };
@@ -3602,6 +3616,59 @@ async fn an_automations_unfollowers_are_told_as_what_changed_since_the_last_repo
         [Pk::new(1010)]
     );
     assert!(second.has_news());
+}
+
+/// An automation's picture with no folder to save to is still kept, in the
+/// automation's library, and is new the first time and whenever its digest
+/// changes: with no folder, it was never new before.
+#[tokio::test]
+async fn an_automations_picture_with_no_folder_is_new_when_it_changes() {
+    use snob_core::automation::{Account, Filters, Planned, Read};
+    use snob_engine::automation::automations::read;
+    use snob_engine::local::paths::AppPaths;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::rooted_at(tmp.path());
+    let planned = Planned {
+        node: 3,
+        account: Account {
+            username: Some("someone".into()),
+            ..Account::own(None)
+        },
+        what: Read::Picture { save_to: None },
+        only: Filters::default(),
+        changes: false,
+        delivered: false,
+        routes: Vec::new(),
+    };
+
+    let mut app = app_on(&server, &world, tmp.path());
+    let first = read::read(&mut app, &paths, "a1", &planned).await.unwrap();
+    let picture = first.picture.clone().expect("a picture");
+    assert!(picture.new, "the first one is new");
+    let kept = picture.path.expect("kept in the library");
+    assert!(kept.starts_with(paths.data_dir().join("automations").join("a1")));
+    assert!(kept.is_file());
+    assert!(first.has_news());
+
+    let again = read::read(&mut app, &paths, "a1", &planned).await.unwrap();
+    assert!(!again.picture.unwrap().new, "the same digest is not new");
+
+    Mock::given(method("GET"))
+        .and(path("/media/9001-full.jpg"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(b"\xff\xd8\xff\xe0 changed".to_vec(), "image/jpeg"),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let changed = read::read(&mut app, &paths, "a1", &planned).await.unwrap();
+    assert!(changed.picture.unwrap().new, "another digest is new");
 }
 
 /// `someone` (9001) followed by `n` accounts: the twenty-five the world

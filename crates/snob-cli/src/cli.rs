@@ -2036,6 +2036,27 @@ pub enum WatchCommand {
                       An automation that cannot run is refused here, with nothing started."
     )]
     Start(WatchStartArgs),
+
+    /// What one automation kept of its runs: pictures, post media and the
+    /// accounts its steps found, the newest first
+    #[command(
+        after_help = "Each result is a file on this computer: the automation's own, under snob's \
+                      data directory, or one saved in a folder a step names. The library keeps \
+                      at most 500 MB of its own files, removing the oldest first, and never \
+                      removes a file of yours; one no longer there is listed as unavailable. \
+                      Reads what is kept on this computer and sends nothing to Instagram."
+    )]
+    Library(WatchLibraryArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct WatchLibraryArgs {
+    /// The automation's id, as "snob watch automations" lists it
+    #[arg(value_parser = automation_id)]
+    pub id: String,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
 }
 
 #[derive(Args, Debug)]

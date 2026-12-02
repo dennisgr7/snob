@@ -328,7 +328,18 @@ async fn run_program(
             })
             .collect()
     };
-    let reads = automation.reads_when(started);
+    let mut reads = automation.reads_when(started);
+    // Post media with no folder to go to is saved in the library.
+    for read in &mut reads {
+        if let Read::Posts { save_to, .. } = &mut read.what
+            && save_to.is_none()
+        {
+            match super::results::media_dir(paths, &automation.id, read.node) {
+                Ok(dir) => *save_to = Some(dir),
+                Err(e) => tracing::warn!(error = %e, "the library has no folder for the media"),
+            }
+        }
+    }
     let mut summary = RunSummary {
         spent: 0,
         code: Outcome::Ok,
@@ -373,6 +384,7 @@ async fn run_program(
             observer,
         )
         .await;
+        keep_saved_media(paths, automation, group, &ran.outcomes);
         for route in group[0]
             .routes
             .iter()
@@ -420,6 +432,55 @@ async fn run_program(
         notify_of(automation, &notes);
     }
     summary
+}
+
+/// Points the library at the post media each tick of `group` saved.
+fn keep_saved_media(
+    paths: &AppPaths,
+    automation: &Automation,
+    group: &[Planned],
+    outcomes: &[RunItem],
+) {
+    let at = snob_core::clock::now();
+    for item in outcomes {
+        let RunItem::Tick(tick) = item else {
+            continue;
+        };
+        let Some(posts) = &tick.report.posts else {
+            continue;
+        };
+        let name = tick.report.username.as_deref();
+        let Some(read) = group.iter().find(|read| {
+            matches!(read.what, Read::Posts { .. })
+                && match (read.account.name(), name) {
+                    (None, _) => tick.report.is_self,
+                    (Some(one), Some(two)) => one.eq_ignore_ascii_case(two),
+                    (Some(_), None) => false,
+                }
+        }) else {
+            continue;
+        };
+        let files: Vec<std::path::PathBuf> = posts
+            .saved
+            .iter()
+            .flat_map(|saved| {
+                saved
+                    .files
+                    .iter()
+                    .map(|file| std::path::Path::new(&saved.directory).join(file))
+            })
+            .collect();
+        if let Err(e) = super::results::keep_media(
+            paths,
+            &automation.id,
+            read.node,
+            read.account.name(),
+            &files,
+            at,
+        ) {
+            tracing::warn!(error = %e, "the library did not keep the media");
+        }
+    }
 }
 
 /// Shows what a run found on this computer, or says in the log why not:
@@ -548,6 +609,7 @@ async fn read_others(
             let before = app.client().pacer().spent();
             let part = read_one(
                 &mut app,
+                paths,
                 automation,
                 read,
                 (outputs, notifies),
@@ -594,18 +656,24 @@ fn refusal(e: anyhow::Error, found: Said) -> RunSummary {
 /// One action: read, told, delivered.
 async fn read_one(
     app: &mut Acting,
+    paths: &AppPaths,
     automation: &Automation,
     read: &Planned,
     (outputs, notifies): (&[(NodeId, Delivery)], &[NodeId]),
     notes: &mut Vec<String>,
     observer: &mut dyn AutomationObserver,
 ) -> RunSummary {
-    let found = read::read(app, &automation.id, read).await;
+    let found = read::read(app, paths, &automation.id, read).await;
     app.progress().finish();
     let found = match found {
         Ok(found) => found,
         Err(e) => return failed(e),
     };
+    if let Err(e) =
+        super::results::keep_accounts(paths, &automation.id, &found, snob_core::clock::now())
+    {
+        tracing::warn!(error = %e, "the library did not keep what the step found");
+    }
     let lines = observer.describe_found(&found);
     observer.on_found(automation, &found, app.viewer(), &lines);
     for route in read

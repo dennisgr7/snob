@@ -31,6 +31,7 @@ use crate::state::prefs::{Appearance, Placement};
 use crate::state::profile::{Side, Tab};
 
 pub use snob_core::automation::{Automation, Problem};
+pub use snob_core::doc::automations::{Kept, KeptKind, Library};
 pub use snob_core::doc::mcp::{ChatYes, McpClient, McpClientConfig, McpSettings};
 pub use snob_core::doc::telemetry::{Exported, Recorded, Telemetry};
 pub use snob_core::filters::Narrow;
@@ -432,6 +433,10 @@ pub trait AutomationsBackend: Send + Sync + 'static {
 
     /// The newest runs of the automation `id`, the newest first.
     fn automation_runs(&self, id: String) -> Answer<Vec<Run>>;
+
+    /// What the automation `id` kept of its runs, the newest first; none
+    /// when it cannot be read.
+    fn automation_library(&self, id: String) -> Answer<Option<Library>>;
 
     /// When `automation` is next due, from its schedules and its last run.
     fn next_automation_run(&self, automation: Automation) -> Answer<Next>;
