@@ -2,7 +2,8 @@
 //! system: navigation, playback, play/pause, mute persistence, keyboard table,
 //! held-key suppression, focus precedence, wheel accumulator, pausing on
 //! visibility/sleep/shutdown/leave, reduce-motion first-frame pause, no-ffmpeg,
-//! error, push-back, and end-of-feed states.
+//! error, push-back, and end-of-feed states. And what is recorded of it: how
+//! each reel played, once, and never which reel.
 
 #![cfg(feature = "testing")]
 
@@ -15,8 +16,9 @@ use gpui_kit::{
     TestAppContext, TouchPhase, point, px,
 };
 use snob_core::Epoch;
+use snob_core::telemetry::{Event as Recorded, ReelEnd, ReelEvent, StartKind};
 use snob_desktop::backend::reels::ReelsError;
-use snob_desktop::backend::scripted::reels::ReelsAsked;
+use snob_desktop::backend::scripted::reels::{ReelsAsked, invented};
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
 use snob_desktop::state::flow::Screen;
 use snob_desktop::state::reels::KEYS;
@@ -857,4 +859,127 @@ async fn share_menu_copies_clean_link_saves_and_handles_missing_downloads(cx: &m
             .any(|(_, dir)| dir == &chosen)
     })
     .await;
+}
+
+/// The reels played recorded so far: how each ended and started, its frames
+/// and whether it was muted.
+fn reels_played(backend: &Scripted) -> Vec<(ReelEnd, StartKind, u32, bool)> {
+    backend
+        .recorded()
+        .into_iter()
+        .filter_map(|event| match event {
+            Recorded::ReelPlayed {
+                ended,
+                start,
+                frames,
+                muted,
+                ..
+            } => Some((ended, start, frames, muted)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn reels_seen(backend: &Scripted, what: ReelEvent) -> usize {
+    backend
+        .recorded()
+        .iter()
+        .filter(|event| **event == Recorded::Reel { what })
+        .count()
+}
+
+#[gpui_kit::test]
+async fn a_reel_played_is_recorded_once_with_how_it_started_and_ended(cx: &mut TestAppContext) {
+    let backend = with_reels(12);
+    let app = open_reels(cx, backend, Settings::default()).await;
+    wait_for_reel_author(&app, cx, "@creator_0").await;
+    wait_for_play_reports(&app, cx, 1).await;
+    assert!(
+        reels_played(&app.backend).is_empty(),
+        "nothing while it plays"
+    );
+
+    app.press(cx, "j");
+    wait_for_reel_author(&app, cx, "@creator_1").await;
+    wait_for_play_reports(&app, cx, 2).await;
+    app.until(cx, |_, _| !reels_played(&app.backend).is_empty())
+        .await;
+    let played = reels_played(&app.backend);
+    assert_eq!(played.len(), 1, "{played:?}");
+    let (ended, start, frames, muted) = played[0];
+    assert_eq!(ended, ReelEnd::Next);
+    assert_eq!(
+        start,
+        StartKind::Cold,
+        "the first reel is started on demand"
+    );
+    assert!(frames >= 1);
+    assert!(muted, "every reel starts muted");
+
+    app.click(cx, "rail-home");
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |_, _| reels_played(&app.backend).len() >= 2)
+        .await;
+    let played = reels_played(&app.backend);
+    assert_eq!(played.len(), 2, "{played:?}");
+    assert_eq!(played[1].0, ReelEnd::Left);
+    assert_eq!(reels_seen(&app.backend, ReelEvent::Shown), 2);
+}
+
+#[gpui_kit::test]
+async fn moving_through_reels_records_no_id_of_them(cx: &mut TestAppContext) {
+    let backend = with_reels(12);
+    let app = open_reels(cx, backend, Settings::default()).await;
+    wait_for_reel_author(&app, cx, "@creator_0").await;
+    wait_for_play_reports(&app, cx, 1).await;
+    for (n, author) in ["@creator_1", "@creator_2", "@creator_3"]
+        .iter()
+        .enumerate()
+    {
+        app.press(cx, "j");
+        wait_for_reel_author(&app, cx, author).await;
+        wait_for_play_reports(&app, cx, n + 2).await;
+    }
+    app.press(cx, "k");
+    wait_for_reel_author(&app, cx, "@creator_2").await;
+    wait_for_play_reports(&app, cx, 5).await;
+    app.press(cx, "c");
+    app.until(cx, |_, _| {
+        reels_seen(&app.backend, ReelEvent::CommentsOpened) == 1
+    })
+    .await;
+    app.click(cx, "rail-home");
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |_, _| reels_played(&app.backend).len() >= 5)
+        .await;
+
+    let ended: Vec<ReelEnd> = reels_played(&app.backend)
+        .into_iter()
+        .map(|(ended, ..)| ended)
+        .collect();
+    assert_eq!(
+        ended,
+        [
+            ReelEnd::Next,
+            ReelEnd::Next,
+            ReelEnd::Next,
+            ReelEnd::Previous,
+            ReelEnd::Left
+        ]
+    );
+    let recorded = serde_json::to_string(&app.backend.recorded()).unwrap();
+    for item in invented(12) {
+        for told in [
+            item.id.get().to_string(),
+            item.code.clone(),
+            item.author.clone(),
+            item.caption.clone().unwrap_or_default(),
+        ] {
+            assert!(
+                !recorded.contains(&told),
+                "{told} is in what was recorded: {recorded}"
+            );
+        }
+    }
+    assert!(!recorded.contains("creator"), "{recorded}");
 }

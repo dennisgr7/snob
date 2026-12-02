@@ -1,7 +1,7 @@
 //! A profile page and the lists it opens, driven in process on the scripted
 //! backend: what a person or a screen reader finds, and **what was asked of
 //! the backend, and when**: another account's list only after a yes, and
-//! nothing of a story ever.
+//! nothing of a story ever. A list's scrolling is recorded once a gesture.
 
 #![cfg(feature = "testing")]
 
@@ -2213,4 +2213,65 @@ async fn the_row_at_the_top_stays_there_when_the_read_brings_rows_above_it(
     until_said(&app, cx, |said| said.starts_with("40 accounts.")).await;
     frames(&app, cx, 2);
     assert_eq!(top_row(&app, cx), (at + 10, said));
+}
+
+/// The scrolls recorded so far.
+fn scrolls_recorded(backend: &Scripted) -> Vec<snob_core::telemetry::Event> {
+    backend
+        .recorded()
+        .into_iter()
+        .filter(|event| matches!(event, snob_core::telemetry::Event::Scrolled { .. }))
+        .collect()
+}
+
+#[gpui_kit::test]
+async fn scrolling_a_list_is_recorded_once_a_gesture(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.list_size(200);
+    });
+    let app = own_followers(cx, backend.clone()).await;
+    until_said(&app, cx, |said| said.starts_with("200 accounts.")).await;
+    cx.executor().advance_clock(Duration::from_secs(2));
+    frames(&app, cx, 2);
+    assert!(
+        scrolls_recorded(&backend).is_empty(),
+        "a list shown is no scroll"
+    );
+
+    for _ in 0..5 {
+        app.in_window(cx, |window, cx| {
+            let seen = window.viewport_size();
+            window.dispatch_event(
+                PlatformInput::Scroll(ScrollEvent {
+                    position: point(seen.width * 0.5, seen.height * 0.7),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-300.))),
+                    ..ScrollEvent::default()
+                }),
+                cx,
+            );
+        });
+        frames(&app, cx, 1);
+        cx.executor().advance_clock(Duration::from_millis(50));
+    }
+    frames(&app, cx, 2);
+    assert!(
+        scrolls_recorded(&backend).is_empty(),
+        "nothing while the wheel turns"
+    );
+    cx.executor()
+        .advance_clock(snob_desktop::state::telemetry::RESTED + Duration::from_millis(100));
+    frames(&app, cx, 2);
+    let scrolled = scrolls_recorded(&backend);
+    assert!(
+        matches!(
+            scrolled.as_slice(),
+            [snob_core::telemetry::Event::Scrolled {
+                screen: snob_core::telemetry::Screen::People,
+                pages: 1..,
+                down: true,
+            }]
+        ),
+        "one gesture, down the list: {scrolled:?}"
+    );
 }

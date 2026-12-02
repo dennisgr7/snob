@@ -1,17 +1,22 @@
 //! What the app tells the recorder of itself (docs/engine.md, "Telemetry"):
 //! the screen shown, the step of the flow, the window's displays and its
-//! GPU, each as numbers and closed tokens of `snob_core::telemetry`. **No
-//! name, account, path or string the system handed over is kept**: a GPU's
-//! name is read for its maker and the first number in it, and let go. The
-//! one file of the app that maps its words to the recorder's; a control's
-//! press is recorded with its log line by `ui::input::act!`.
+//! GPU, how each reel played and what troubled the player, the frames drawn
+//! and the scrolling, each as numbers and closed tokens of
+//! `snob_core::telemetry`. **No name, account, path, reel or string the
+//! system handed over is kept**: a GPU's name is read for its maker and the
+//! first number in it, and let go. Frames and scrolls are sums
+//! ([`FramesSum`], [`Scrolling`]), never a frame or a wheel's tick. The one
+//! file of the app that maps its words to the recorder's; a control's press
+//! is recorded with its log line by `ui::input::act!`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use snob_core::telemetry::{self as recorded, FlowEvent, GpuVendor};
+use snob_core::telemetry::{self as recorded, FlowEvent, GpuVendor, PlayerProblem, ReelEnd};
 
 use super::flow::{Event, Screen};
+use super::frames::Cadence;
 use super::settings::Section;
+use crate::player::{Ended, Played, PlayerEvent, StartKind};
 
 /// The app as the recorder knows it.
 pub const APP: recorded::Process = recorded::Process {
@@ -89,6 +94,208 @@ pub fn displays(count: usize, scale: f32, refresh: Option<Duration>) -> recorded
             .round()
             .clamp(0.0, f64::from(u16::MAX)) as u16,
         refresh_hz: hz.round().clamp(0.0, f64::from(u16::MAX)) as u16,
+    }
+}
+
+/// How a reel played, without which reel it was.
+pub fn played(played: &Played) -> recorded::Event {
+    recorded::Event::ReelPlayed {
+        start: match played.start {
+            StartKind::Ready => recorded::StartKind::Ready,
+            StartKind::Spawned => recorded::StartKind::Spawned,
+            StartKind::Waited => recorded::StartKind::Waited,
+            StartKind::Cold => recorded::StartKind::Cold,
+            StartKind::Loop => recorded::StartKind::Loop,
+            StartKind::Resume => recorded::StartKind::Resume,
+        },
+        start_ms: played.start_ms,
+        watched_ms: played.watched_ms,
+        frames: played.frames,
+        late: played.late,
+        worst_ms: played.worst_ms,
+        stalls: played.stalls,
+        underruns: played.underruns,
+        loops: played.loops,
+        muted: played.muted,
+        ended: match played.ended {
+            Ended::Next => ReelEnd::Next,
+            Ended::Previous => ReelEnd::Previous,
+            Ended::Left => ReelEnd::Left,
+            Ended::Failed => ReelEnd::Failed,
+            Ended::Closed => ReelEnd::Closed,
+        },
+    }
+}
+
+/// What troubled the player, when `event` says something did.
+pub fn trouble(event: &PlayerEvent) -> Option<PlayerProblem> {
+    match event {
+        PlayerEvent::AudioFailed => Some(PlayerProblem::AudioFailed),
+        PlayerEvent::AudioReopened { .. } => Some(PlayerProblem::AudioReopened),
+        PlayerEvent::Silent => Some(PlayerProblem::AudioSilent),
+        PlayerEvent::Failed { .. } => Some(PlayerProblem::DecodeFailed),
+        PlayerEvent::Released { .. } => Some(PlayerProblem::Released),
+        PlayerEvent::Frame(_) | PlayerEvent::State { .. } | PlayerEvent::Played(_) => None,
+    }
+}
+
+/// The longest a run of frames is summed before it is recorded: a reel that
+/// plays on is a run for as long as it plays, summed by the frame meter
+/// every 2 s (`frames::REPORTED_EVERY`), which recorded as it comes would
+/// be some 30 events a minute of reels against a handful for everything
+/// else of a reel.
+pub const FRAMES_SUMMED_FOR: Duration = Duration::from_secs(60);
+
+/// The frame meter's summaries of one run, summed into one event when the
+/// run ends or has gone on for [`FRAMES_SUMMED_FOR`].
+#[derive(Debug, Clone, Default)]
+pub struct FramesSum {
+    label: Option<&'static str>,
+    frames: u64,
+    /// The intervals summed, in milliseconds.
+    span_ms: f64,
+    /// The largest of the parts' 95th percentiles: at least 95 of 100
+    /// frames of the whole came within it, as they did within each part's.
+    p95_ms: f32,
+    worst_ms: f32,
+}
+
+impl FramesSum {
+    /// One summary of the frame meter: the run's event, once it is whole.
+    pub fn add(&mut self, cadence: &Cadence) -> Option<recorded::Event> {
+        if self.frames > 0 && self.label != cadence.label {
+            let done = self.take();
+            self.add(cadence);
+            return done;
+        }
+        self.label = cadence.label;
+        self.frames += cadence.frames as u64;
+        self.span_ms += f64::from(cadence.mean_ms) * cadence.frames as f64;
+        self.p95_ms = self.p95_ms.max(cadence.p95_ms);
+        self.worst_ms = self.worst_ms.max(cadence.worst_ms);
+        if cadence.ended.is_some() || self.span_ms >= FRAMES_SUMMED_FOR.as_secs_f64() * 1000.0 {
+            return self.take();
+        }
+        None
+    }
+
+    fn take(&mut self) -> Option<recorded::Event> {
+        let summed = std::mem::take(self);
+        if summed.frames == 0 {
+            return None;
+        }
+        let mean = summed.span_ms / summed.frames as f64;
+        // Saturating casts: intervals and rates are small and never negative.
+        let ms = |value: f64| value.round().clamp(0.0, f64::from(u16::MAX)) as u16;
+        Some(recorded::Event::Frames {
+            label: match summed.label {
+                Some("video") => recorded::FrameLabel::Reels,
+                _ => recorded::FrameLabel::Other,
+            },
+            frames: u32::try_from(summed.frames).unwrap_or(u32::MAX),
+            mean_ms: ms(mean),
+            p95_ms: ms(f64::from(summed.p95_ms)),
+            worst_ms: ms(f64::from(summed.worst_ms)),
+            hz: ms(if mean > 0.0 { 1000.0 / mean } else { 0.0 }),
+        })
+    }
+}
+
+/// How long a scroll holds still before its gesture is recorded.
+pub const RESTED: Duration = Duration::from_secs(1);
+
+/// The scrolling of the area in sight, read at each frame, recorded once a
+/// gesture rests: how many of its own heights it went, and which way.
+#[derive(Debug, Clone, Default)]
+pub struct Scrolling {
+    /// The screen watched and how far down it stood last.
+    at: Option<(recorded::Screen, f32)>,
+    gesture: Option<Gesture>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Gesture {
+    screen: recorded::Screen,
+    from: f32,
+    to: f32,
+    page: f32,
+    last: Instant,
+}
+
+impl Scrolling {
+    /// Where the area in sight stands at `now`: on `screen`, `down` pixels
+    /// from its top, `page` pixels high; none when nothing watched is in
+    /// sight. A gesture left for another screen is recorded at once.
+    pub fn stands(
+        &mut self,
+        watched: Option<(recorded::Screen, f32, f32)>,
+        now: Instant,
+    ) -> Option<recorded::Event> {
+        let Some((screen, down, page)) = watched else {
+            self.at = None;
+            return self.gesture.take().map(Gesture::event);
+        };
+        match self.at {
+            Some((was, before)) if was == screen => {
+                // Less than a pixel is a layout settling, not a scroll.
+                if (down - before).abs() >= 1.0 {
+                    let gesture = self.gesture.get_or_insert(Gesture {
+                        screen,
+                        from: before,
+                        to: down,
+                        page,
+                        last: now,
+                    });
+                    gesture.to = down;
+                    gesture.page = page;
+                    gesture.last = now;
+                    self.at = Some((screen, down));
+                }
+                None
+            }
+            _ => {
+                self.at = Some((screen, down));
+                self.gesture.take().map(Gesture::event)
+            }
+        }
+    }
+
+    /// Whether a gesture is going, to be looked at again after [`RESTED`].
+    pub fn going(&self) -> bool {
+        self.gesture.is_some()
+    }
+
+    /// How long until the gesture going rests, if it holds still from `now`.
+    pub fn rests_in(&self, now: Instant) -> Option<Duration> {
+        self.gesture.map(|gesture| {
+            RESTED
+                .saturating_sub(now.saturating_duration_since(gesture.last))
+                .max(Duration::from_millis(1))
+        })
+    }
+
+    /// The gesture, once it has held still for [`RESTED`] at `now`.
+    pub fn rested(&mut self, now: Instant) -> Option<recorded::Event> {
+        let rested = self
+            .gesture
+            .is_some_and(|gesture| now.saturating_duration_since(gesture.last) >= RESTED);
+        if rested {
+            self.gesture.take().map(Gesture::event)
+        } else {
+            None
+        }
+    }
+}
+
+impl Gesture {
+    fn event(self) -> recorded::Event {
+        let pages = ((self.to - self.from).abs() / self.page.max(1.0)).ceil();
+        recorded::Event::Scrolled {
+            screen: self.screen,
+            // A saturating cast: a count of heights, at least one.
+            pages: pages.clamp(1.0, f32::from(u16::MAX)) as u16,
+            down: self.to > self.from,
+        }
     }
 }
 
@@ -249,6 +456,100 @@ mod tests {
             (GpuVendor::Other, None),
             "past a u16"
         );
+    }
+
+    fn cadence(label: Option<&'static str>, frames: usize, mean_ms: f32, ended: bool) -> Cadence {
+        Cadence {
+            label,
+            frames,
+            mean_ms,
+            p95_ms: mean_ms * 1.5,
+            worst_ms: mean_ms * 3.0,
+            hz: 1000.0 / mean_ms,
+            ended: ended.then_some(Duration::from_millis(500)),
+        }
+    }
+
+    #[test]
+    fn a_run_of_frames_is_recorded_once_whole_not_at_each_summary() {
+        let mut sum = FramesSum::default();
+        // A reel playing at 60 Hz, summed by the meter every 2 s.
+        assert_eq!(sum.add(&cadence(Some("video"), 120, 16.0, false)), None);
+        assert_eq!(sum.add(&cadence(Some("video"), 120, 18.0, false)), None);
+        let whole = sum.add(&cadence(Some("video"), 60, 20.0, true));
+        assert_eq!(
+            whole,
+            Some(recorded::Event::Frames {
+                label: recorded::FrameLabel::Reels,
+                frames: 300,
+                mean_ms: 18,
+                p95_ms: 30,
+                worst_ms: 60,
+                hz: 57,
+            })
+        );
+        assert_eq!(
+            sum.add(&cadence(None, 30, 7.0, true))
+                .map(|event| event.kind()),
+            Some(recorded::EventKind::Frames)
+        );
+    }
+
+    #[test]
+    fn a_run_that_goes_on_is_recorded_each_minute() {
+        let mut sum = FramesSum::default();
+        let recorded: Vec<_> = (0..100)
+            .filter_map(|_| sum.add(&cadence(Some("video"), 120, 16.667, false)))
+            .collect();
+        // 100 summaries of 2 s are 200 s of a reel: three whole minutes.
+        assert_eq!(recorded.len(), 3, "{recorded:?}");
+    }
+
+    #[test]
+    fn a_scroll_is_recorded_once_a_gesture_once_it_rests() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let list = Some((recorded::Screen::People, 0.0, 500.0));
+        let mut scrolling = Scrolling::default();
+        assert_eq!(scrolling.stands(list, at(0)), None);
+        assert!(!scrolling.going(), "seen standing is no gesture");
+        for (step, ms) in (1..=30).zip((16..).step_by(16)) {
+            let down = Some((recorded::Screen::People, step as f32 * 40.0, 500.0));
+            assert_eq!(
+                scrolling.stands(down, at(ms)),
+                None,
+                "a wheel's tick is no event"
+            );
+        }
+        assert!(scrolling.going());
+        assert_eq!(
+            scrolling.rests_in(at(480 + 900)),
+            Some(Duration::from_millis(100))
+        );
+        assert_eq!(scrolling.rested(at(480 + 900)), None, "not rested yet");
+        assert_eq!(
+            scrolling.rested(at(480 + 1000)),
+            Some(recorded::Event::Scrolled {
+                screen: recorded::Screen::People,
+                pages: 3,
+                down: true,
+            })
+        );
+        assert!(!scrolling.going());
+        assert_eq!(scrolling.rested(at(5000)), None);
+
+        // Back up a little, then away to another screen before it rests.
+        let up = Some((recorded::Screen::People, 1100.0, 500.0));
+        assert_eq!(scrolling.stands(up, at(6000)), None);
+        assert_eq!(
+            scrolling.stands(Some((recorded::Screen::Home, 0.0, 700.0)), at(6100)),
+            Some(recorded::Event::Scrolled {
+                screen: recorded::Screen::People,
+                pages: 1,
+                down: false,
+            })
+        );
+        assert_eq!(scrolling.stands(None, at(6200)), None);
     }
 
     #[test]

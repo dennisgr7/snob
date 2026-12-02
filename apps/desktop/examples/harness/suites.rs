@@ -2089,7 +2089,11 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
                 found.push(no_test_mode_in_a_release());
                 found
             }
-            "performance" => crate::report::measured(&lab, &asked).await,
+            "performance" => {
+                let mut found = crate::report::measured(&lab, &asked).await;
+                found.extend(reels_recorded(&lab, &asked).await);
+                found
+            }
             "endurance" => endurance(&lab, &asked).await,
             _ => Vec::new(),
         };
@@ -2210,6 +2214,206 @@ async fn endurance(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
         Ok(_) => outcome.noted("memory could not be read on this system"),
         Err(e) => outcome.failed(format!("{e:#}")),
     }]
+}
+
+/// How many moves from one reel to the next the performance suite makes.
+const REELS_MOVED: usize = 200;
+
+/// How a run through [`REELS_MOVED`] reels went.
+struct Watched {
+    took: Duration,
+    /// How many times the usage record's file was seen changed.
+    writes: usize,
+    /// The video's frames the app logged drawn, and the 95th percentile of
+    /// their intervals, weighted by frames.
+    frames: f64,
+    p95_ms: f64,
+}
+
+/// What recording costs the Reels viewer: moving through [`REELS_MOVED`]
+/// reels writes the usage record at most once every 2 s (the recorder's
+/// batches), and draws no frame over budget against the same run with
+/// nothing recorded (`SNOB_TELEMETRY=0`).
+async fn reels_recorded(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
+    let since = Instant::now();
+    let watched = async {
+        let off = watch_reels(lab, asked, true).await?;
+        let on = watch_reels(lab, asked, false).await?;
+        anyhow::Ok((off, on))
+    }
+    .await;
+    let (off, on) = match watched {
+        Ok(both) => both,
+        Err(e) => {
+            return vec![
+                Outcome::of(
+                    "performance",
+                    format!("{REELS_MOVED} reels recorded"),
+                    since,
+                )
+                .failed(format!("{e:#}")),
+            ];
+        }
+    };
+    // A write every 2 s while something is queued; two more for a write
+    // seen across two looks and the one as the app leaves.
+    let most = (on.took.as_secs_f64() / 2.0).ceil() as usize + 2;
+    let writes = Outcome::of(
+        "performance",
+        format!("{REELS_MOVED} reels write the usage record at most once every 2 s"),
+        since,
+    );
+    let said = format!(
+        "{} writes in {:.0} s recorded (at most {most}), {} with nothing recorded",
+        on.writes,
+        on.took.as_secs_f64(),
+        off.writes
+    );
+    let writes = if on.writes <= most && off.writes == 0 && on.writes > 0 {
+        writes.noted(said)
+    } else {
+        writes.failed(said)
+    };
+    let frames = Outcome::of(
+        "performance",
+        format!("recording {REELS_MOVED} reels draws no frame over budget"),
+        since,
+    );
+    let budget = off.p95_ms * 1.10 + 2.0;
+    let said = format!(
+        "95% of the video's frames within {:.1} ms recorded ({:.0} frames), {:.1} ms with nothing recorded ({:.0} frames); at most {budget:.1} ms",
+        on.p95_ms, on.frames, off.p95_ms, off.frames
+    );
+    let frames = if on.p95_ms <= budget {
+        frames.noted(said)
+    } else {
+        frames.failed(said)
+    };
+    vec![writes, frames]
+}
+
+/// Moves through [`REELS_MOVED`] reels of the fake feed, forth and back,
+/// each played a moment, recording or not, and reads the video's frames
+/// off the app's log.
+async fn watch_reels(lab: &Lab, asked: &Asked, unrecorded: bool) -> anyhow::Result<Watched> {
+    use snob_fake_ig::clips::REELS_IN_THE_FEED;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let start = Start {
+        reduce_motion: false,
+        still_reels: true,
+        through_the_browser: true,
+        unrecorded,
+        log: Some("warn,snob_desktop::frames=debug"),
+        ..lab.start()
+    };
+    let name = if unrecorded {
+        "performance reels unrecorded"
+    } else {
+        "performance reels recorded"
+    };
+    let mut stage = stage(lab, &asked.out, name, start)?;
+    stage.open().await?;
+    stage.sign_in(world::ME, "reels-measured").await?;
+    let app = stage.app()?;
+    let paths = app.paths.clone();
+    app.until("rail visible", |seen| {
+        node(seen, "rail-reels").is_ok_and(|n| n.visible)
+    })
+    .await?;
+    app.click("rail-reels").await?;
+    app.until_screen("reels").await?;
+    let playing = |seen: &Answer, n: usize| {
+        label(seen, "reels-viewer").is_ok_and(|said| said.contains(&format!(" {n} of ")))
+            && label(seen, "reels-play-pause").is_ok_and(|said| said == "Pause")
+    };
+    app.until("the first reel playing", |seen| playing(seen, 1))
+        .await?;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let looking = {
+        let stop = Arc::clone(&stop);
+        let dir = paths.telemetry_dir();
+        tokio::spawn(async move {
+            let seen = || {
+                ["telemetry.db", "telemetry.db-wal"].map(|file| {
+                    std::fs::metadata(dir.join(file))
+                        .ok()
+                        .map(|kept| (kept.len(), kept.modified().ok()))
+                })
+            };
+            let mut last = seen();
+            let mut changes = 0;
+            while !stop.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let now = seen();
+                if now != last {
+                    changes += 1;
+                    last = now;
+                }
+            }
+            changes
+        })
+    };
+    let since = Instant::now();
+    let (mut at, mut forth) = (0, true);
+    for moved in 0..REELS_MOVED {
+        if at + 1 == REELS_IN_THE_FEED {
+            forth = false;
+        } else if at == 0 {
+            forth = true;
+        }
+        if forth {
+            app.press("j").await?;
+            at += 1;
+        } else {
+            app.press("k").await?;
+            at -= 1;
+        }
+        app.until("the next reel playing", |seen| playing(seen, at + 1))
+            .await?;
+        // Played a moment, untouched: its play reported. Every fifth
+        // longer, its frames drawn as runs the frame meter sums up: at
+        // least `state::frames::FEWEST` (10) asked for in a row, which a
+        // window drawn by the processor under Xvfb gives at some 9 a
+        // second.
+        let played = if moved % 5 == 4 { 2000 } else { 250 };
+        tokio::time::sleep(Duration::from_millis(played)).await;
+    }
+    let took = since.elapsed();
+    stop.store(true, Ordering::Relaxed);
+    let writes = looking.await?;
+    stage.close().await?;
+
+    let (mut frames, mut weighed) = (0.0, 0.0);
+    let logs = snob_engine::platform::log::dir(&paths);
+    for entry in std::fs::read_dir(&logs)?.flatten() {
+        let Ok(text) = std::fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        for line in text.lines() {
+            let Ok(said) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            if said["msg"] != "frames drawn" || said["label"] != "video" {
+                continue;
+            }
+            if let (Some(count), Some(p95)) = (said["frames"].as_f64(), said["p95_ms"].as_f64()) {
+                frames += count;
+                weighed += count * p95;
+            }
+        }
+    }
+    if frames == 0.0 {
+        bail!("no video frame was logged drawn in {}", logs.display());
+    }
+    Ok(Watched {
+        took,
+        writes,
+        frames,
+        p95_ms: weighed / frames,
+    })
 }
 
 #[cfg(test)]

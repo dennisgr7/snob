@@ -50,7 +50,7 @@ pub const SUITES: [(&str, &str, bool); 7] = [
     ),
     (
         "performance",
-        "start, screen changes and idle cost against the baseline",
+        "start, screen changes and idle cost against the baseline, and what recording costs the reels",
         false,
     ),
     (

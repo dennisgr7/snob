@@ -67,7 +67,17 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
 - it shares through `reels-share-menu`: a clean `https://www.instagram.com/reel/<code>/`
   link copied (`system::reel_address`), or the reel saved to Downloads or a chosen folder
   without overwriting (`reels::save`);
-- it clears its scratch directory on exit.
+- it clears its scratch directory on exit;
+- it counts how each reel played on the player's own thread, as sums
+  (`player::pace`, `Played`): how its pair was started and how long the first
+  frame took from the play asked for, how long it played less its pauses,
+  frames shown, late (past their time by more than a frame's interval) or
+  skipped, the longest wait between two, stalls (the frames' channel empty
+  `STALL_AFTER`, 250 ms, past a frame's time), the sound output's underruns,
+  loops, and whether it stayed muted. They are handed over once, when the
+  reel stops being the one shown (`Player::close`, saying next, previous,
+  left, failed or closed), and recorded without which reel it was; nothing
+  of it reaches the play report.
 
 ### Automations
 
@@ -218,8 +228,8 @@ with what the app shows instead:
   (`reels.rs`, with its wheel accumulator and key table), how wide a panel at a view's
   right is and when a list's is a sheet (`panel.rs`), how often the window is drawn
   while something moves (`frames.rs`), and what the recorder is told of the screens,
-  the flow, the displays and the GPU (`telemetry.rs`). No window, clock or network
-  there.
+  the flow, the displays, the GPU, how a reel played, the frames and the scrolling
+  (`telemetry.rs`). No window, clock or network there.
 - **What the app records of its use** (docs/engine.md, "Telemetry") is begun in
   `main.rs` as `app`/`app`, ended as the app quits, and pushed straight onto the
   process's recorder (`TelemetryBackend::record`): each screen entered (`Shell::enter`)
@@ -228,7 +238,15 @@ with what the app shows instead:
   each step of the flow (`Shell::happened`), the window opened, looked at or away from,
   resized, maximized or full screen, and closed, the displays (how many, the scale, the
   refresh rate) and the GPU (its maker, the number its name gives first, whether a CPU
-  stands in), read once a window opens. **Every control's press is logged and recorded
+  stands in), read once a window opens. The Reels viewer records each reel shown, how
+  it played (one `ReelPlayed` of the player's sums), what troubled the player (the sound
+  failing, opened again or silent, a reel that would not play, one let go of after a
+  long pause, at most 64 a visit), a like or its undo once settled, comments opened, a
+  save, a link copied, a retry and the feed's end; **never which reel**. The frames
+  drawn are one `Frames` a run (`state::telemetry::FramesSum`, a minute at most, from
+  the frame meter's summaries), and the scrolling of the area in sight (the panel's, a
+  list's, a profile's in the split layout) one `Scrolled` a gesture, once it has held
+  still a second (`Scrolling`), never a wheel's tick. **Every control's press is logged and recorded
   in one place**, `ui::input::act!`, with the same `action` tokens the log always had
   and how it was reached (a click, a key, the wheel, the palette, the account's menu,
   heard by `ui::input` before the control acts); `every_screen_and_action_has_its_telemetry_name`
@@ -355,7 +373,7 @@ steps as pictures, one of the window when it failed, and the app's log.
 | `visual` | a picture of every screen in six looks (light, dark, both with more contrast, twice the text, 800 by 600), against `tests/approved/<os>/` |
 | `accessibility` | a name, a role and 24 by 24 on every control; one title a screen; every control reached with Tab |
 | `privacy` | no secret in the log, the report or the files; nothing recorded holds the secret or a name or number of the fake world; no test mode in a build without the feature |
-| `performance` (nightly) | start, memory and processor at rest, size, against this machine's `tests/baseline/<os>.json`, or `<os>.hidden.json` for a hidden window; fails on 10% worse |
+| `performance` (nightly) | start, memory and processor at rest, size, against this machine's `tests/baseline/<os>.json`, or `<os>.hidden.json` for a hidden window; fails on 10% worse. And 200 reels moved through, recording and with `SNOB_TELEMETRY=0`: the usage record's file is written at most once every 2 s, and 95 of 100 of the video's frames are drawn within 10% and 2 ms of the run that records nothing |
 | `endurance` (nightly) | 200 sleeps and 60 changes of account in one run, which must still answer and not have grown |
 
 - **`logic` links three test binaries**, run by `cargo test` (one process a binary, its

@@ -5,6 +5,13 @@
 //! clock with `LOOP_LEAD` 2.5 s, swaps resize streams only after the new
 //! first frame arrives, draws nothing while paused and lets go of pairs
 //! after 30 s, and reopens sound on device changes and stream errors.
+//!
+//! **It counts how each reel played** ([`Played`]) with the facts it already
+//! has as it paces: frames shown, late or skipped, the longest wait between
+//! two, stalls, the sound output's underruns, loops. Sums, handed over once
+//! when the view says the reel stopped being the one shown ([`Command::Close`])
+//! or the player stops; never a frame or a chunk at a time, and never its id
+//! past the view.
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -55,6 +62,14 @@ const NO_DEVICE_POLL: Duration = Duration::from_secs(5);
 /// silent this long plays nothing, and its clock would hold the picture.
 const OUTPUT_SILENT_AFTER: Duration = Duration::from_millis(500);
 
+/// How long the frames' channel may stay empty past a frame's time before
+/// the picture counts as stalled. The reader keeps `FRAMES_AHEAD` (2) frames
+/// ready, 67 ms at 30 a second: a frame slow to decode once empties it for a
+/// frame or two, which shows as one late frame, not a freeze. A quarter of a
+/// second is some 7 frames still on screen, which a person sees as the
+/// picture stopping.
+pub const STALL_AFTER: Duration = Duration::from_millis(250);
+
 /// Maximum time an unmuted first frame waits for the audio stream's first
 /// playback timestamp before falling back to showing immediately.
 const UNMUTED_FIRST_WAIT_CAP: Duration = Duration::from_millis(250);
@@ -74,6 +89,165 @@ pub enum StartKind {
     Loop,
     /// Resumed from the paused position after the player let go of its pair.
     Resume,
+}
+
+/// How a reel stopped being the one shown, as the view says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Next,
+    Previous,
+    /// The section was left.
+    Left,
+    /// It could not go on.
+    Failed,
+    /// The player stopped with it still shown: the window closed.
+    Closed,
+}
+
+/// How one reel played, from its play asked for to its end: sums the pacing
+/// thread kept, never a frame at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Played {
+    pub reel: u64,
+    /// How its first pair was started.
+    pub start: StartKind,
+    /// From the play asked for to its first frame shown, or to its end when
+    /// none was.
+    pub start_ms: u32,
+    /// How long it played with a frame shown, pauses left out.
+    pub watched_ms: u32,
+    pub frames: u32,
+    /// Frames shown more than a frame's interval after their time, and
+    /// frames skipped for being later still.
+    pub late: u32,
+    /// The longest wait between two frames shown while it played.
+    pub worst_ms: u16,
+    /// Times the frames' channel stayed empty [`STALL_AFTER`] past a frame's
+    /// time.
+    pub stalls: u16,
+    /// Times the sound output asked for more than there was.
+    pub underruns: u32,
+    pub loops: u16,
+    /// Muted all the while it played.
+    pub muted: bool,
+    pub ended: Ended,
+}
+
+/// What the pacing thread counts of the play going.
+struct Tally {
+    reel: u64,
+    start: StartKind,
+    asked: Instant,
+    first: Option<Instant>,
+    /// Since when it plays with a frame shown and not paused.
+    watching: Option<Instant>,
+    watched: Duration,
+    frames: u32,
+    late: u32,
+    worst: Duration,
+    last_shown: Option<Instant>,
+    last_index: Option<u64>,
+    /// Since when a frame was due and the channel held none, and whether
+    /// that wait was already counted as a stall.
+    starved: Option<(Instant, bool)>,
+    stalls: u16,
+    underruns: u64,
+    /// The sink's underruns when last added.
+    underruns_from: u64,
+    muted: bool,
+}
+
+impl Tally {
+    fn new(reel: u64, start: StartKind, asked: Instant, muted: bool, underruns: u64) -> Self {
+        Self {
+            reel,
+            start,
+            asked,
+            first: None,
+            watching: None,
+            watched: Duration::ZERO,
+            frames: 0,
+            late: 0,
+            worst: Duration::ZERO,
+            last_shown: None,
+            last_index: None,
+            starved: None,
+            stalls: 0,
+            underruns: 0,
+            underruns_from: underruns,
+            muted,
+        }
+    }
+
+    fn shown(&mut self, index: u64, late: bool, skipped: u32, paused: bool, now: Instant) {
+        self.frames = self.frames.saturating_add(1);
+        self.late = self
+            .late
+            .saturating_add(skipped)
+            .saturating_add(u32::from(late));
+        if let Some(last) = self.last_shown {
+            self.worst = self.worst.max(now.saturating_duration_since(last));
+        }
+        if self.first.is_none() {
+            self.first = Some(now);
+        }
+        if self.watching.is_none() && !paused {
+            self.watching = Some(now);
+        }
+        self.last_shown = Some(now);
+        self.last_index = Some(index);
+        self.starved = None;
+    }
+
+    /// The frames' channel held nothing at `now`, when the frame after the
+    /// last shown was due.
+    fn starving(&mut self, now: Instant) {
+        match &mut self.starved {
+            None => self.starved = Some((now, false)),
+            Some((since, counted)) => {
+                if !*counted && now.saturating_duration_since(*since) >= STALL_AFTER {
+                    *counted = true;
+                    self.stalls = self.stalls.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    fn paused(&mut self, now: Instant) {
+        if let Some(since) = self.watching.take() {
+            self.watched += now.saturating_duration_since(since);
+        }
+        self.last_shown = None;
+        self.starved = None;
+    }
+
+    fn resumed(&mut self, now: Instant) {
+        if self.first.is_some() && self.watching.is_none() {
+            self.watching = Some(now);
+        }
+    }
+
+    fn ended(mut self, loops: u32, ended: Ended, now: Instant) -> Played {
+        self.paused(now);
+        let ms = |took: Duration| u32::try_from(took.as_millis()).unwrap_or(u32::MAX);
+        Played {
+            reel: self.reel,
+            start: self.start,
+            start_ms: ms(self
+                .first
+                .unwrap_or(now)
+                .saturating_duration_since(self.asked)),
+            watched_ms: ms(self.watched),
+            frames: self.frames,
+            late: self.late,
+            worst_ms: u16::try_from(self.worst.as_millis()).unwrap_or(u16::MAX),
+            stalls: self.stalls,
+            underruns: u32::try_from(self.underruns).unwrap_or(u32::MAX),
+            loops: u16::try_from(loops).unwrap_or(u16::MAX),
+            muted: self.muted,
+            ended,
+        }
+    }
 }
 
 /// Configuration for starting a player thread.
@@ -104,11 +278,19 @@ impl Default for Config {
 
 /// Commands sent from the app to the pacing thread.
 pub enum Command {
-    Play { reel: u64, next: Option<u64> },
+    Play {
+        reel: u64,
+        next: Option<u64>,
+    },
     Prestart(Option<u64>),
     SetPaused(bool),
     SetMuted(bool),
-    Resize { column: (u32, u32) },
+    Resize {
+        column: (u32, u32),
+    },
+    /// The reel playing stopped being the one shown: its [`Played`] is
+    /// handed over, and nothing more of it is counted.
+    Close(Ended),
     Shutdown(Sender<()>),
 }
 
@@ -128,10 +310,27 @@ pub struct PresentedFrame {
 /// Events emitted by the pacing thread to the view.
 pub enum PlayerEvent {
     Frame(PresentedFrame),
-    State { paused: bool, muted: bool },
-    Released { reel: u64, at_frame: u64 },
-    AudioReopened { rate: Option<u32> },
-    Failed { reel: u64, message: String },
+    State {
+        paused: bool,
+        muted: bool,
+    },
+    Released {
+        reel: u64,
+        at_frame: u64,
+    },
+    AudioReopened {
+        rate: Option<u32>,
+    },
+    /// The sound output failed, or the reel's sound did not start again.
+    AudioFailed,
+    /// The open output stopped asking for sound: reels go on silently.
+    Silent,
+    Failed {
+        reel: u64,
+        message: String,
+    },
+    /// How a reel played, once it stopped being the one shown.
+    Played(Played),
 }
 
 /// High-resolution waitable timer for frame pacing. On Windows uses
@@ -312,6 +511,7 @@ struct Pacer {
     start_kind: StartKind,
     loop_no: u32,
     wall: WallClock,
+    tally: Option<Tally>,
 
     want_tx: Option<Sender<SpawnWant>>,
     spawned: Receiver<(SpawnKind, u64, anyhow::Result<Pair>)>,
@@ -397,6 +597,7 @@ impl Pacer {
             start_kind: StartKind::Cold,
             loop_no: 0,
             wall: WallClock::reset(0.0),
+            tally: None,
             want_tx: Some(want_tx),
             spawned,
             reap: Some(reap),
@@ -418,6 +619,10 @@ impl Pacer {
     fn open_audio_stream(&mut self) -> Option<u32> {
         // Drop previous stream before opening the replacement so the device is
         // cleanly released first.
+        self.count_underruns();
+        if let Some(tally) = self.tally.as_mut() {
+            tally.underruns_from = 0;
+        }
         self.output = None;
         self.sink = None;
         let placeholder = AudioSink::new(48_000, self.muted);
@@ -504,6 +709,7 @@ impl Pacer {
             return;
         }
         tracing::warn!("the sound output asks for nothing: reels play on without sound");
+        self.count_underruns();
         let at = self.clock(now);
         self.silent = true;
         sink.set_track(None);
@@ -530,7 +736,7 @@ impl Pacer {
         self.next_asked = None;
         self.loop_wanted = true;
         self.want_next();
-        let _ = self.events.send(PlayerEvent::AudioReopened { rate: None });
+        let _ = self.events.send(PlayerEvent::Silent);
     }
 
     fn current_info(&self) -> Option<&StreamInfo> {
@@ -544,6 +750,12 @@ impl Pacer {
             loop {
                 match self.cmds.try_recv() {
                     Ok(Command::Shutdown(ack)) => {
+                        // A play closed just before is closed as it was said.
+                        for cmd in batch.drain(..) {
+                            if let Command::Close(ended) = cmd {
+                                self.close(ended);
+                            }
+                        }
                         self.shutdown();
                         let _ = ack.send(());
                         return;
@@ -639,6 +851,9 @@ impl Pacer {
             Command::SetMuted(muted) => {
                 if self.muted != muted {
                     self.muted = muted;
+                    if !muted && let Some(tally) = self.tally.as_mut() {
+                        tally.muted = false;
+                    }
                     if let Some(sink) = &self.sink {
                         sink.set_muted(muted);
                     }
@@ -655,7 +870,27 @@ impl Pacer {
                     self.pending_column = None;
                 }
             }
+            Command::Close(ended) => self.close(ended),
             Command::Play { .. } | Command::Shutdown(_) => {}
+        }
+    }
+
+    /// Adds the sink's underruns since last counted to the play going.
+    fn count_underruns(&mut self) {
+        let (Some(tally), Some(sink)) = (self.tally.as_mut(), self.sink.as_ref()) else {
+            return;
+        };
+        let now = sink.underruns();
+        tally.underruns += now.saturating_sub(tally.underruns_from);
+        tally.underruns_from = now;
+    }
+
+    /// Hands over how the play going went, and counts no more of it.
+    fn close(&mut self, ended: Ended) {
+        self.count_underruns();
+        if let Some(tally) = self.tally.take() {
+            let played = tally.ended(self.loop_no, ended, Instant::now());
+            let _ = self.events.send(PlayerEvent::Played(played));
         }
     }
 
@@ -677,6 +912,9 @@ impl Pacer {
     }
 
     fn play_reel(&mut self, reel: u64, next: Option<u64>) {
+        let asked = Instant::now();
+        // A play the view did not close ends where the next begins.
+        self.close(Ended::Closed);
         self.current_reel = Some(reel);
         self.next_reel = next;
         self.released = None;
@@ -763,6 +1001,8 @@ impl Pacer {
 
         self.start_kind = kind;
         self.make_current(pair);
+        let underruns = self.sink.as_ref().map_or(0, |sink| sink.underruns());
+        self.tally = Some(Tally::new(reel, kind, asked, self.muted, underruns));
         self.want_next();
         let _ = self.events.send(PlayerEvent::State {
             paused: self.paused,
@@ -968,6 +1208,17 @@ impl Pacer {
             (cur.meta.rate, cur.meta.duration.as_secs_f64(), cur.track())
         };
         let fps = rate.per_second();
+        if self.pending.is_none()
+            && !self.video_done
+            && self.shown_any
+            && let Some(tally) = self.tally.as_mut()
+            && let Some(last) = tally.last_index
+        {
+            let due = rate.seconds_at(last + 1);
+            if clock >= due && due < duration {
+                tally.starving(now);
+            }
+        }
 
         if self.loop_wanted
             && self.shown_any
@@ -1005,6 +1256,7 @@ impl Pacer {
                     return;
                 }
                 let frame = self.pending.take().expect("pending frame");
+                self.count_shown(frame.index, false, 0, now);
                 self.present(frame, now);
                 return;
             }
@@ -1012,15 +1264,19 @@ impl Pacer {
             let due = rate.seconds_at(frame.index);
             if clock >= due - SLACK {
                 let mut frame = self.pending.take().expect("pending frame");
+                let mut skipped = 0;
                 if clock - rate.seconds_at(frame.index) > 1.5 / fps {
                     let cur = self.cur.as_ref().expect("active pair");
                     while let Ok(newer) = cur.video.frames.try_recv() {
                         frame = newer;
+                        skipped += 1;
                         if clock - rate.seconds_at(frame.index) <= 1.5 / fps {
                             break;
                         }
                     }
                 }
+                let late = clock - rate.seconds_at(frame.index) > 1.0 / fps;
+                self.count_shown(frame.index, late, skipped, now);
                 self.present(frame, now);
                 return;
             }
@@ -1030,6 +1286,14 @@ impl Pacer {
             return;
         }
         self.timer.sleep(Duration::from_millis(1));
+    }
+
+    /// Counts frame `index` shown at `now` on the play going.
+    fn count_shown(&mut self, index: u64, late: bool, skipped: u32, now: Instant) {
+        let paused = self.paused;
+        if let Some(tally) = self.tally.as_mut() {
+            tally.shown(index, late, skipped, paused, now);
+        }
     }
 
     fn present(&mut self, frame: DecodedFrame, now: Instant) {
@@ -1071,6 +1335,13 @@ impl Pacer {
         }
         self.paused = paused;
         self.paused_since = paused.then_some(now);
+        if let Some(tally) = self.tally.as_mut() {
+            if paused {
+                tally.paused(now);
+            } else {
+                tally.resumed(now);
+            }
+        }
         if let Some(output) = &self.output {
             if paused {
                 output.pause();
@@ -1139,6 +1410,7 @@ impl Pacer {
                 self.want_next();
             }
             Err(err) => {
+                self.close(Ended::Failed);
                 let _ = self.events.send(PlayerEvent::Failed {
                     reel,
                     message: err.to_string(),
@@ -1310,6 +1582,9 @@ impl Pacer {
             return;
         }
 
+        if errored {
+            let _ = self.events.send(PlayerEvent::AudioFailed);
+        }
         let now = Instant::now();
         let at = self.clock(now);
         let old_rate = self.current_rate();
@@ -1366,6 +1641,7 @@ impl Pacer {
                     }
                     Err(err) => {
                         tracing::warn!(error = %err, "the reel's sound failed to start again");
+                        let _ = self.events.send(PlayerEvent::AudioFailed);
                         let old = cur.replace_audio(None, start_secs);
                         if let Some(old) = old {
                             self.send_reap(ReapItem::Audio(old));
@@ -1399,6 +1675,7 @@ impl Pacer {
     }
 
     fn shutdown(&mut self) {
+        self.close(Ended::Closed);
         // Stop the spawner first so no new decoder starts after shutdown.
         self.want_tx = None;
         if let Some(spawner) = self.spawner.take() {
@@ -1734,6 +2011,75 @@ mod tests {
         );
         assert_eq!(audio.opened_count(), 1, "the device was opened again");
         assert!(after > before, "the reel stopped at frame {before}");
+    }
+
+    #[test]
+    fn a_tally_sums_what_it_was_told_and_leaves_pauses_out() {
+        let asked = Instant::now();
+        let at = |ms: u64| asked + Duration::from_millis(ms);
+        let mut tally = Tally::new(7, StartKind::Ready, asked, true, 5);
+        tally.shown(0, false, 0, false, at(40));
+        tally.shown(1, false, 0, false, at(73));
+        tally.shown(4, true, 2, false, at(200));
+        tally.paused(at(300));
+        tally.resumed(at(1300));
+        tally.shown(5, false, 0, false, at(1333));
+        tally.underruns = 3;
+        let played = tally.ended(2, Ended::Next, at(1400));
+        assert_eq!(
+            played,
+            Played {
+                reel: 7,
+                start: StartKind::Ready,
+                start_ms: 40,
+                watched_ms: 360,
+                frames: 4,
+                late: 3,
+                worst_ms: 127,
+                stalls: 0,
+                underruns: 3,
+                loops: 2,
+                muted: true,
+                ended: Ended::Next,
+            },
+            "the wait across the pause is no frame's"
+        );
+    }
+
+    #[test]
+    fn a_stall_is_counted_once_however_long_it_lasts_and_not_at_all_when_short() {
+        let asked = Instant::now();
+        let at = |ms: u64| asked + Duration::from_millis(ms);
+        let mut tally = Tally::new(7, StartKind::Cold, asked, true, 0);
+        tally.shown(0, false, 0, false, at(0));
+        // Empty for less than `STALL_AFTER`: a late frame, not a stall.
+        tally.starving(at(40));
+        tally.starving(at(40 + 200));
+        tally.shown(1, true, 0, false, at(250));
+        assert_eq!(tally.stalls, 0);
+        tally.starving(at(300));
+        for ms in (300..2000).step_by(10) {
+            tally.starving(at(ms));
+        }
+        assert_eq!(tally.stalls, 1);
+        tally.shown(2, true, 0, false, at(2000));
+        tally.starving(at(2040));
+        tally.starving(at(2040 + 250));
+        assert_eq!(tally.stalls, 2);
+        let played = tally.ended(0, Ended::Left, at(2300));
+        assert_eq!((played.stalls, played.ended), (2, Ended::Left));
+        assert_eq!(played.start_ms, 0);
+    }
+
+    #[test]
+    fn a_play_that_never_showed_a_frame_says_how_long_it_waited() {
+        let asked = Instant::now();
+        let tally = Tally::new(7, StartKind::Cold, asked, false, 0);
+        let played = tally.ended(0, Ended::Next, asked + Duration::from_millis(900));
+        assert_eq!(
+            (played.frames, played.start_ms, played.watched_ms),
+            (0, 900, 0)
+        );
     }
 
     #[test]

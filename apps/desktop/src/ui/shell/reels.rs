@@ -2,6 +2,12 @@
 //! feed, driving the [`Player`], presenting video frames through
 //! `ui::frames::present`, reporting play starts, pausing on every
 //! focus/visibility/sleep/rest/leave cause, and clearing scratch on exit.
+//!
+//! It tells the recorder what the person saw and did (`Reel`), how each reel
+//! played once it stops being the one shown (the player's [`Played`], said
+//! [`Player::close`] with how it ended) and what troubled the player, **never
+//! which reel**: no id, code, author or caption reaches it, and nothing here
+//! adds to or moves the play report.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -21,7 +27,7 @@ use crate::backend::Backend;
 use crate::backend::reels::{
     CommentId, CommentsPage, FeedUpdate, Liked, ReelId, ReelsError, RepliesPage, Saved,
 };
-use crate::player::{Config, Player, PlayerEvent, RESIZE_SETTLE, fit_column};
+use crate::player::{Config, Ended, Player, PlayerEvent, RESIZE_SETTLE, fit_column};
 use crate::state::flow::Screen;
 use crate::state::reels::{
     KeyAction, LikeOutcome, PauseCause, Phase, ReelStatus, ReelsState, Step, WheelDelta,
@@ -31,7 +37,12 @@ use crate::system::System;
 use crate::ui::frame::clock;
 use crate::ui::input::act;
 use crate::ui::look::Look;
-use snob_core::telemetry::AppAction;
+use snob_core::telemetry::{AppAction, Event as Recorded, ReelEvent};
+
+/// The most troubles of the player recorded in one visit: a sound device
+/// that fails again at every look (each 250 ms) would otherwise record four
+/// a second.
+const TROUBLES_A_VISIT: u16 = 64;
 
 /// Outcome of starting a Reels visit so [`Shell`] can update its status band
 /// and announcement without `ReelsPage` re-borrowing `Shell` synchronously.
@@ -66,6 +77,8 @@ pub(crate) struct ReelsPage {
     system: Rc<dyn System>,
     shell: WeakEntity<Shell>,
     alive: bool,
+    /// The player's troubles recorded this visit.
+    troubles: u16,
 }
 
 impl ReelsPage {
@@ -113,6 +126,18 @@ impl ReelsPage {
             system,
             shell,
             alive: true,
+            troubles: 0,
+        }
+    }
+
+    fn record(&self, what: ReelEvent) {
+        self.backend.record(Recorded::Reel { what });
+    }
+
+    /// The reel playing stopped being the one shown, as `ended` says.
+    fn close_the_play(&self, ended: Ended) {
+        if let Some(player) = &self.player {
+            player.close(ended);
         }
     }
 
@@ -192,6 +217,7 @@ impl ReelsPage {
         if !self.alive {
             return;
         }
+        self.record(ReelEvent::Retried);
         self.state.phase = Phase::Showing(ReelStatus::Loading);
         if let Some(prev) = self.frame.take() {
             window.drop_image(prev).ok();
@@ -206,6 +232,7 @@ impl ReelsPage {
     fn leave(&mut self, cause: PauseCause, window: &mut Window) {
         self.alive = false;
         self.state.pause(cause);
+        self.close_the_play(Ended::Left);
         self.shutdown_player();
         if let Some(prev) = self.frame.take() {
             window.drop_image(prev).ok();
@@ -269,14 +296,24 @@ impl ReelsPage {
             Player::start(config, reels_backend.opener(), self.system.audio());
         self.player = Some(player);
 
+        // How a reel played is recorded here, not through the page: the last
+        // comes as the page is left, when it no longer takes events.
+        let backend = self.backend.clone();
         cx.spawn_in(window, async move |this, cx| {
+            let mut page_gone = false;
             while let Some(event) = events.recv().await {
+                if let PlayerEvent::Played(played) = &event {
+                    backend.record(crate::state::telemetry::played(played));
+                    continue;
+                }
+                if page_gone {
+                    continue;
+                }
                 let kept = this.update_in(cx, |page, window, cx| {
                     page.on_player_event(visit, event, window, cx)
                 });
-                if !matches!(kept, Ok(true)) {
-                    break;
-                }
+                // The stream ends once the player has stopped.
+                page_gone = !matches!(kept, Ok(true));
             }
         })
         .detach();
@@ -363,6 +400,7 @@ impl ReelsPage {
                 self.activate_current_reel(window, cx);
             }
             Phase::End => {
+                self.record(ReelEvent::EndOfFeed);
                 let said = Look::now(cx).tr("reels-end");
                 self.announce_on_shell(said, cx);
             }
@@ -389,6 +427,7 @@ impl ReelsPage {
         let current_label = self.current_announcement(cx);
         let visit = self.visit;
         let at = self.state.at;
+        self.record(ReelEvent::Shown);
         if let Some(prev) = self.frame.take() {
             window.drop_image(prev).ok();
         }
@@ -471,6 +510,7 @@ impl ReelsPage {
                 self.say_on_shell(Status::Paused { until }, cx);
             }
             Phase::Showing(ReelStatus::Failed { .. }) => {
+                self.record(ReelEvent::Failed);
                 let said = Look::now(cx).tr("reels-failed");
                 self.announce_on_shell(said, cx);
             }
@@ -545,6 +585,12 @@ impl ReelsPage {
         if !self.alive || self.visit != visit {
             return false;
         }
+        if let Some(what) = crate::state::telemetry::trouble(&event)
+            && self.troubles < TROUBLES_A_VISIT
+        {
+            self.troubles += 1;
+            self.backend.record(Recorded::Player { what });
+        }
         match event {
             PlayerEvent::Frame(frame) => {
                 let id = ReelId(frame.reel);
@@ -574,6 +620,9 @@ impl ReelsPage {
             PlayerEvent::Failed { reel, message } => {
                 tracing::warn!(reel, %message, "reel player failed");
                 let id = ReelId(reel);
+                if self.state.current_id() == Some(id) {
+                    self.record(ReelEvent::Failed);
+                }
                 self.state.on_player_failed(id);
                 let said = Look::now(cx).tr("reels-failed");
                 self.announce_on_shell(said, cx);
@@ -581,7 +630,10 @@ impl ReelsPage {
             }
             PlayerEvent::State { .. }
             | PlayerEvent::Released { .. }
-            | PlayerEvent::AudioReopened { .. } => {}
+            | PlayerEvent::AudioReopened { .. }
+            | PlayerEvent::AudioFailed
+            | PlayerEvent::Silent
+            | PlayerEvent::Played(_) => {}
         }
         true
     }
@@ -628,7 +680,12 @@ impl ReelsPage {
             return;
         }
         act!(cx, self.backend, AppAction::ReelsStep, ?dir);
+        self.close_the_play(match dir {
+            Step::Next => Ended::Next,
+            Step::Previous => Ended::Previous,
+        });
         if matches!(self.state.phase, Phase::End) {
+            self.record(ReelEvent::EndOfFeed);
             if let Some(player) = &self.player {
                 player.set_paused(true);
             }
@@ -651,6 +708,7 @@ impl ReelsPage {
             return;
         }
         act!(cx, self.backend, AppAction::ReelsBackToFirst);
+        self.close_the_play(Ended::Previous);
         self.activate_current_reel(window, cx);
         cx.notify();
     }
@@ -805,6 +863,11 @@ impl ReelsPage {
                 if let Some(next_wanted) = next {
                     self.dispatch_like(visit, id, next_wanted, window, cx);
                 } else {
+                    self.record(if liked {
+                        ReelEvent::Liked
+                    } else {
+                        ReelEvent::Unliked
+                    });
                     let key = if liked {
                         "reels-liked"
                     } else {
@@ -853,9 +916,10 @@ impl ReelsPage {
             let close_focus = self.comments_close.clone();
             window.focus(&close_focus, cx);
             act!(cx, self.backend, AppAction::ReelsOpenComments);
-            self.backend.record(snob_core::telemetry::Event::Screen {
+            self.backend.record(Recorded::Screen {
                 screen: snob_core::telemetry::Screen::Comments,
             });
+            self.record(ReelEvent::CommentsOpened);
         } else if was_open {
             let back = self.comments_button.clone();
             window.focus(&back, cx);
@@ -1024,7 +1088,7 @@ impl ReelsPage {
             let focus = self.share_menu_focus.clone();
             window.focus(&focus, cx);
             act!(cx, self.backend, AppAction::ReelsOpenShare);
-            self.backend.record(snob_core::telemetry::Event::Screen {
+            self.backend.record(Recorded::Screen {
                 screen: snob_core::telemetry::Screen::Share,
             });
         } else {
@@ -1059,6 +1123,7 @@ impl ReelsPage {
             return;
         };
         act!(cx, self.backend, AppAction::ReelsCopyLink);
+        self.record(ReelEvent::LinkCopied);
         self.system.copy(&url, cx);
         self.close_share(window, cx);
         let said = Look::now(cx).tr("reels-link-copied");
@@ -1139,6 +1204,9 @@ impl ReelsPage {
         }
         self.state.saving = false;
         let look = Look::now(cx).clone();
+        if result.is_ok() {
+            self.record(ReelEvent::Saved);
+        }
         match result {
             Ok(Saved::Saved { name }) => {
                 self.announce_on_shell(look.tr_with("reels-saved", &[("name", &name)]), cx);

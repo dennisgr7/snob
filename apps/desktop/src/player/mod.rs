@@ -5,7 +5,7 @@
 //! BGRA converter ([`yuv`]). The engine (`snob_engine::ffmpeg::play`) starts
 //! the two ffmpeg processes on local files and hands back their readers;
 //! everything about timing, audio devices, looping, resizing, pausing and
-//! presenting lives here.
+//! presenting lives here, and what it counts of how each reel played.
 
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -19,8 +19,8 @@ pub mod read;
 pub mod yuv;
 
 pub use pace::{
-    Command, Config, LOOP_LEAD, PlayerEvent, PresentedFrame, RELEASE_AFTER, RESIZE_SETTLE,
-    StartKind,
+    Command, Config, Ended, LOOP_LEAD, Played, PlayerEvent, PresentedFrame, RELEASE_AFTER,
+    RESIZE_SETTLE, STALL_AFTER, StartKind,
 };
 pub use read::{
     AudioStream, DecodedFrame, FfmpegOpener, FfmpegReel, FrameReader, MediaOpener, OpenRequest,
@@ -65,6 +65,12 @@ impl Player {
 
     pub fn resize(&self, column: (u32, u32)) {
         let _ = self.cmds.send(Command::Resize { column });
+    }
+
+    /// The reel playing stopped being the one shown, as `ended` says: its
+    /// [`Played`] comes on the event stream.
+    pub fn close(&self, ended: Ended) {
+        let _ = self.cmds.send(Command::Close(ended));
     }
 
     /// Stops the pacing thread synchronously, ensuring every backing process

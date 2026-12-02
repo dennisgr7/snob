@@ -635,6 +635,7 @@ StartKind
   waited
   cold
   loop
+  resume
 ReelEnd
   next
   previous

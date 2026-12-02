@@ -690,6 +690,7 @@ closed! {
         Waited = "waited",
         Cold = "cold",
         Loop = "loop",
+        Resume = "resume",
     }
 }
 

@@ -5,6 +5,8 @@
 //! looping on one clock, pausing and letting go after 30 s then resuming at the
 //! paused frame, resizing while keeping old frames until the new first frame
 //! arrives, and reopening sound on a device change and on a stream error.
+//! And what it counts of how each reel played: handed over once, with its
+//! stalls, late frames and the sound's underruns.
 
 #![cfg(feature = "testing")]
 
@@ -19,9 +21,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow};
 use gpui_kit::{Context, IntoElement, Render, TestAppContext, Window, div};
 use snob_desktop::player::{
-    AudioStream, Config, FfmpegOpener, FfmpegReel, FrameReader, LOOP_LEAD, MediaOpener,
-    OpenRequest, OpenedPair, OpenedVideo, Player, PlayerEvent, PresentedFrame, RELEASE_AFTER,
-    RESIZE_SETTLE, ReelMeta, StartKind, render_image,
+    AudioStream, Config, Ended, FfmpegOpener, FfmpegReel, FrameReader, LOOP_LEAD, MediaOpener,
+    OpenRequest, OpenedPair, OpenedVideo, Played, Player, PlayerEvent, PresentedFrame,
+    RELEASE_AFTER, RESIZE_SETTLE, ReelMeta, STALL_AFTER, StartKind, render_image,
 };
 use snob_desktop::system::audio::SimulatedAudio;
 use snob_desktop::ui::frames;
@@ -1315,5 +1317,245 @@ fn shutdown_waits_for_every_stream_and_reaped_pair_to_be_dropped_before_returnin
         live_guards.load(Ordering::SeqCst),
         0,
         "every backing process guard (including reaped pairs) must be dropped before shutdown returns"
+    );
+}
+
+/// The next [`Played`] on `rx` within `timeout`.
+fn wait_played(rx: &mut UnboundedReceiver<PlayerEvent>, timeout: Duration) -> Option<Played> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Some(PlayerEvent::Played(played)) =
+            recv_event(rx, deadline.saturating_duration_since(Instant::now()))
+        {
+            return Some(played);
+        }
+    }
+    None
+}
+
+/// Every [`Played`] left on `rx` once the player has stopped.
+fn played_left(rx: &mut UnboundedReceiver<PlayerEvent>) -> Vec<Played> {
+    let mut left = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let PlayerEvent::Played(played) = event {
+            left.push(played);
+        }
+    }
+    left
+}
+
+/// Frames at 30 a second that stop coming for `hitch` once, at frame `at`.
+struct Hitching {
+    picture: Picture,
+    next: u64,
+    at: u64,
+    hitch: Duration,
+}
+
+impl FrameReader for Hitching {
+    fn picture(&self) -> Picture {
+        self.picture
+    }
+
+    fn read_into(&mut self, buf: &mut Vec<u8>) -> io::Result<Option<u64>> {
+        if self.next >= 90 {
+            return Ok(None);
+        }
+        if self.next == self.at {
+            std::thread::sleep(self.hitch);
+        }
+        buf.resize(self.picture.frame_bytes(), 128);
+        self.next += 1;
+        Ok(Some(self.next - 1))
+    }
+}
+
+/// Silence of three seconds that stops coming for `hitch` once, a tenth of
+/// a second in.
+struct HitchingSound {
+    left: usize,
+    hitch: Option<(usize, Duration)>,
+}
+
+impl Read for HitchingSound {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some((after, hitch)) = self.hitch
+            && self.left <= after
+        {
+            std::thread::sleep(hitch);
+            self.hitch = None;
+        }
+        let take = buf.len().min(self.left).min(4096) / 8 * 8;
+        buf[..take].fill(0);
+        self.left -= take;
+        Ok(take)
+    }
+}
+
+/// Reel 1's picture stops coming for 600 ms at frame 10; reel 2's sound
+/// stops coming for 800 ms a tenth of a second in.
+struct Hitches;
+
+impl Hitches {
+    fn picture(decode: (u32, u32)) -> Picture {
+        Picture {
+            width: decode.0,
+            height: decode.1,
+            layout: Layout::I420,
+            rate: FrameRate::new(30, 1).unwrap(),
+        }
+    }
+}
+
+impl MediaOpener for Hitches {
+    fn meta(&self, _: u64) -> Option<ReelMeta> {
+        Some(meta(32, 64, 30, Duration::from_secs(3)))
+    }
+
+    fn open_pair(&self, req: OpenRequest) -> Result<OpenedPair> {
+        let video = Hitching {
+            picture: Self::picture(req.decode),
+            next: req.from,
+            at: if req.reel == 1 { 10 } else { u64::MAX },
+            hitch: Duration::from_millis(600),
+        };
+        let audio = req.sound.map(|rate| {
+            let bytes = rate as usize * 3 * 8;
+            let hitch = (req.reel == 2)
+                .then(|| (bytes - rate as usize * 8 / 10, Duration::from_millis(800)));
+            AudioStream::from_reader(rate, Box::new(HitchingSound { left: bytes, hitch }))
+        });
+        Ok(OpenedPair {
+            video: OpenedVideo::from_reader(Box::new(video), true),
+            audio,
+            meta: meta(32, 64, 30, Duration::from_secs(3)),
+        })
+    }
+
+    fn open_video(&self, reel: u64, from: u64, decode: (u32, u32), _: When) -> Result<OpenedVideo> {
+        let video = Hitching {
+            picture: Self::picture(decode),
+            next: from,
+            at: if reel == 1 { 10 } else { u64::MAX },
+            hitch: Duration::from_millis(600),
+        };
+        Ok(OpenedVideo::from_reader(Box::new(video), true))
+    }
+
+    fn open_audio(&self, _: u64, _: u64, rate: u32) -> Result<AudioStream> {
+        Ok(AudioStream::from_reader(
+            rate,
+            Box::new(HitchingSound {
+                left: rate as usize * 3 * 8,
+                hitch: None,
+            }),
+        ))
+    }
+}
+
+#[test]
+fn a_stall_and_an_underrun_are_counted() {
+    assert_eq!(STALL_AFTER, Duration::from_millis(250));
+    let sink = SimulatedAudio::new(48_000, Duration::from_millis(20));
+    let config = Config {
+        column: (32, 64),
+        muted: true,
+        ..Config::default()
+    };
+    let (player, mut events) = Player::start(config, Arc::new(Hitches), Arc::new(sink));
+
+    player.play(1, None);
+    wait_frame(&mut events, Duration::from_secs(5), |f| {
+        f.reel == 1 && f.index >= 40
+    })
+    .expect("reel 1 played past its hitch");
+    player.close(Ended::Next);
+    let first = wait_played(&mut events, Duration::from_secs(3)).expect("reel 1's play");
+    assert_eq!(first.reel, 1);
+    assert!(first.stalls >= 1, "{first:?}");
+    assert!(
+        first.late >= 1,
+        "frames after the stall came late: {first:?}"
+    );
+    assert!(first.worst_ms >= 400, "{first:?}");
+    assert_eq!(first.ended, Ended::Next);
+
+    player.play(2, None);
+    wait_frame(&mut events, Duration::from_secs(5), |f| {
+        f.reel == 2 && f.index >= 30
+    })
+    .expect("reel 2 played past its sound's hitch");
+    player.close(Ended::Next);
+    let second = wait_played(&mut events, Duration::from_secs(3)).expect("reel 2's play");
+    assert_eq!(second.reel, 2);
+    assert!(second.underruns >= 1, "{second:?}");
+    assert!(second.muted);
+
+    player.shutdown();
+    assert!(
+        played_left(&mut events).is_empty(),
+        "a play closed is handed over once"
+    );
+}
+
+#[test]
+fn a_play_is_handed_over_once_with_how_it_started_and_ended() {
+    let sink = SimulatedAudio::new(48_000, Duration::from_millis(20));
+    let opener = ScriptedOpener::new([
+        (1, meta(32, 64, 30, Duration::from_millis(500))),
+        (2, meta(32, 64, 30, Duration::from_secs(3))),
+    ]);
+    let config = Config {
+        column: (32, 64),
+        muted: true,
+        loop_lead: Duration::from_millis(250),
+        ..Config::default()
+    };
+    let (player, mut events) = Player::start(config, opener, Arc::new(sink));
+    let asked = Instant::now();
+    player.play(1, None);
+    wait_frame(&mut events, Duration::from_secs(4), |f| {
+        f.reel == 1 && f.loop_no == 1
+    })
+    .expect("reel 1 looped");
+    player.set_muted(false);
+    player.close(Ended::Previous);
+    player.close(Ended::Next);
+    let first = wait_played(&mut events, Duration::from_secs(3)).expect("reel 1's play");
+    assert_eq!(first.start, StartKind::Cold);
+    assert_eq!(
+        first.ended,
+        Ended::Previous,
+        "the first close is the one said"
+    );
+    assert!(first.loops >= 1, "{first:?}");
+    assert!(!first.muted, "unmuted while it played");
+    assert!(first.frames >= 15, "{first:?}");
+    assert!(
+        u128::from(first.start_ms) <= asked.elapsed().as_millis(),
+        "{first:?}"
+    );
+    assert!(first.watched_ms >= 400, "{first:?}");
+
+    player.play(2, None);
+    wait_frame(&mut events, Duration::from_secs(3), |f| {
+        f.reel == 2 && f.first
+    })
+    .expect("reel 2 shown");
+    player.set_paused(true);
+    std::thread::sleep(Duration::from_millis(300));
+    player.shutdown();
+    let left = played_left(&mut events);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].reel, 2);
+    assert_eq!(
+        left[0].ended,
+        Ended::Closed,
+        "a play still shown when the player stops"
+    );
+    assert!(
+        left[0].watched_ms < 300,
+        "a pause is left out of what was watched: {:?}",
+        left[0]
     );
 }

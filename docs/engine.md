@@ -756,7 +756,10 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   The MCP server begins as `mcp` or `mcp_http` itself, whatever its host said, and
   records each call (docs/mcp.md, "What is recorded"). The app begins as `app`/`app`
   and records its screens, its flow, its controls, its window, its displays and its
-  GPU (docs/app.md, "How it is put together").
+  GPU, its Reels viewer (each reel shown, how it played as one `ReelPlayed` of the
+  player's sums, the player's troubles), its frames as one `Frames` a run and its
+  scrolling as one `Scrolled` a gesture; nothing of it names a reel (docs/app.md, "How
+  it is put together", "Reels").
 
 ## Costs worth knowing
 

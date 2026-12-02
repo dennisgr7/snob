@@ -272,6 +272,12 @@ pub struct Shell {
     /// and what the last one was drawn in.
     frames: FrameMeter,
     drawn_in: Option<DrawnIn>,
+    /// The meter's summaries summed for the recorder, a run at a time.
+    frames_sum: crate::state::telemetry::FramesSum,
+    /// The area in sight's scrolling, and whether a look at its gesture
+    /// resting is on its way.
+    scrolling: crate::state::telemetry::Scrolling,
+    scroll_looking: bool,
     /// Whether a look at the rest is already on its way.
     looking: bool,
     /// Every account picture asked for, and how far each has come in on
@@ -485,6 +491,9 @@ impl Shell {
             stirred: cx.background_executor().now(),
             frames: FrameMeter::default(),
             drawn_in: None,
+            frames_sum: Default::default(),
+            scrolling: Default::default(),
+            scroll_looking: false,
             looking: false,
             pictures: HashMap::new(),
             pictures_in: crate::ui::parts::Shown::new(),
@@ -714,6 +723,65 @@ impl Shell {
                 rest::Next::Stay => break,
             }
         }
+    }
+
+    /// Where the area in sight is scrolled to, on the screen it is: the
+    /// panel's own scroll, or a list's or a profile's that scrolls itself.
+    fn scroll_in_sight(&self, cx: &App) -> Option<(recorded::Screen, f32, f32)> {
+        let handle = match &self.shown {
+            Screen::People { .. } | Screen::Scan { .. } => self
+                .people_list()?
+                .read(cx)
+                .scroll
+                .0
+                .borrow()
+                .base_handle
+                .clone(),
+            Screen::Profile(_) if self.a_page_scrolls_itself() => {
+                self.profile_page()?.read(cx).scroll.clone()
+            }
+            _ if self.scrolls_itself() => return None,
+            _ => self.scroll.clone(),
+        };
+        Some((
+            crate::state::telemetry::screen(&self.shown),
+            -f32::from(handle.offset().y),
+            f32::from(handle.bounds().size.height),
+        ))
+    }
+
+    /// Reads where the area in sight is scrolled to, at a frame: a gesture
+    /// is recorded once it rests, looked at again after `RESTED` while it
+    /// goes and never at rest.
+    fn watch_the_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let watched = self.scroll_in_sight(cx);
+        if let Some(gesture) = self.scrolling.stands(watched, self.stirred) {
+            self.backend.record(gesture);
+        }
+        if !self.scrolling.going() || self.scroll_looking {
+            return;
+        }
+        self.scroll_looking = true;
+        cx.spawn_in(window, async move |this, cx| {
+            let mut wait = crate::state::telemetry::RESTED;
+            loop {
+                cx.background_executor().timer(wait).await;
+                let next = this.update(cx, |this, cx| {
+                    let now = cx.background_executor().now();
+                    if let Some(gesture) = this.scrolling.rested(now) {
+                        this.backend.record(gesture);
+                    }
+                    let next = this.scrolling.rests_in(now);
+                    this.scroll_looking = next.is_some();
+                    next
+                });
+                match next {
+                    Ok(Some(after)) => wait = after,
+                    _ => break,
+                }
+            }
+        })
+        .detach();
     }
 
     /// Judges the rest again `after` this long, unless a look is already on
@@ -2291,8 +2359,12 @@ impl Render for Shell {
                 thermal = ?cx.thermal_state(),
                 "frames drawn"
             );
+            if let Some(summed) = self.frames_sum.add(&run) {
+                self.backend.record(summed);
+            }
         }
         self.drawn_in = Some(drawn_in);
+        self.watch_the_scroll(window, cx);
         self.judge_the_rest(window, cx);
         self.see_the_pictures(window, cx);
         let phase = self.phase(window, cx);

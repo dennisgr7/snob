@@ -45,6 +45,11 @@ pub struct Start {
     /// Hide `ffmpeg` from the app via `SNOB_FFMPEG=missing` to test the
     /// no-ffmpeg screen.
     pub no_ffmpeg: bool,
+    /// Records nothing of its use (`SNOB_TELEMETRY=0`): the run another is
+    /// measured against.
+    pub unrecorded: bool,
+    /// What the app logs (`SNOB_LOG`), when not its usual.
+    pub log: Option<&'static str>,
 }
 
 /// The app, running.
@@ -110,6 +115,12 @@ pub fn spawn(exe: &Path, root: &Path, start: &Start) -> anyhow::Result<Child> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if start.unrecorded {
+        cmd.env("SNOB_TELEMETRY", "0");
+    }
+    if let Some(log) = start.log {
+        cmd.env("SNOB_LOG", log);
+    }
     if start.no_ffmpeg {
         cmd.env("SNOB_FFMPEG", "missing");
     } else {
