@@ -186,6 +186,80 @@ async fn the_list_opens_a_page_with_its_history_its_flow_in_words_and_a_pencil(
     );
 }
 
+/// The page lists what the automation kept, each opened in the system's
+/// viewer or shown in its folder, one gone said so and offered neither; a
+/// run due with nothing to run it waits until snob is running.
+#[gpui_kit::test]
+async fn the_page_lists_what_was_kept_and_says_a_run_waits_for_snob(cx: &mut TestAppContext) {
+    use snob_desktop::backend::{Kept, KeptKind, Library};
+    let backend = scripted(vec![daily()]);
+    let kept = |id: i64, path: &str, available: bool| Kept {
+        id,
+        node: 2,
+        kind: KeptKind::Picture,
+        account: Some("someone".into()),
+        at: Epoch::new(1_790_000_000),
+        path: path.into(),
+        owned: true,
+        bytes: 10,
+        count: None,
+        available,
+    };
+    backend.script(|script| {
+        script.next_run(Next::At(Epoch::new(1_790_003_600)));
+        script.library(Library {
+            automation: "a1".into(),
+            results: vec![
+                kept(2, "/kept/someone-ab.jpg", true),
+                kept(1, "/kept/someone-cd.jpg", false),
+            ],
+            bytes: 20,
+            most_bytes: 500,
+        });
+    });
+    let app = in_list(cx, backend.clone()).await;
+    click(&app, cx, ("automation", 0usize));
+    settle(&app, cx);
+    app.in_window(cx, |window, _| {
+        let first = window.find(("automation-result", 0usize));
+        assert_eq!(first.role(), Some(Role::ListItem));
+        assert!(
+            first
+                .label()
+                .unwrap_or_default()
+                .contains("Profile picture of someone")
+        );
+        let second = window.find(("automation-result", 1usize));
+        assert!(
+            second
+                .label()
+                .unwrap_or_default()
+                .contains("No longer there")
+        );
+        let next = window.find("automation-next");
+        assert!(
+            next.label().unwrap_or_default().contains("when snob is running"),
+            "{:?}",
+            next.label()
+        );
+    });
+    app.in_window(cx, |window, _| {
+        let gone = window.find(("automation-result-open", 1usize));
+        assert_eq!(gone.disabled(), Some(true));
+    });
+
+    click(&app, cx, ("automation-result-open", 0usize));
+    click(&app, cx, ("automation-result-folder", 0usize));
+    settle(&app, cx);
+    assert_eq!(
+        app.system.opened(),
+        [
+            std::path::PathBuf::from("/kept/someone-ab.jpg"),
+            std::path::PathBuf::from("/kept"),
+        ]
+    );
+}
+
 #[gpui_kit::test]
 async fn a_step_added_is_kept_at_once_and_undo_takes_it_back(cx: &mut TestAppContext) {
     let backend = scripted(vec![daily()]);

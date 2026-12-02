@@ -140,6 +140,9 @@ pub(crate) struct SettingsPage {
     pub recorded: Option<RecordedView>,
     /// The section to bring into sight at the next frame.
     pub bring: Option<crate::state::settings::Section>,
+    /// Whether the app runs the automations' schedules while it is open,
+    /// once read.
+    pub runs_schedules: Option<bool>,
     _watching: Subscription,
 }
 
@@ -187,12 +190,35 @@ impl SettingsPage {
             telemetry_said: None,
             recorded: None,
             bring: None,
+            runs_schedules: None,
             _watching: watching,
         };
         page.measure(window, cx);
         page.read_mcp(window, cx);
         page.read_telemetry(window, cx);
+        page.read_runs_schedules(window, cx);
         page
+    }
+
+    /// Reads whether the app runs the schedules while it is open.
+    fn read_runs_schedules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let reading = self.backend.runs_schedules();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await.ok();
+            this.update(cx, |this, cx| {
+                this.runs_schedules = read;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Turns the app's runs of the schedules on or off.
+    pub(crate) fn run_schedules(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.backend.remember_runs_schedules(on);
+        self.runs_schedules = Some(on);
+        cx.notify();
     }
 
     /// Reads whether snob records and how much it keeps.

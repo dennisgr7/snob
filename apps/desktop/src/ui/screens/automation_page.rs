@@ -142,7 +142,7 @@ pub fn page(
     });
 
     let history = history(runs, now, look);
-    let flow = flow(automation, next, now, look);
+    let flow = flow(automation, next, open.scheduler_alive, now, look);
     let library = library(open.library.clone(), now, look, cx);
     let body = div()
         .id("automation-body")
@@ -532,7 +532,13 @@ fn step_row(at: usize, node: &snob_core::automation::Node, look: &Look) -> AnyEl
 
 /// The flow in words, a column of the run at a time, and when it is next
 /// due.
-fn flow(automation: &Automation, next: Option<Next>, now: Epoch, look: &Look) -> AnyElement {
+fn flow(
+    automation: &Automation,
+    next: Option<Next>,
+    alive: Option<bool>,
+    now: Epoch,
+    look: &Look,
+) -> AnyElement {
     let palette = look.palette;
     let rows: Vec<AnyElement> = automation
         .columns()
@@ -544,10 +550,12 @@ fn flow(automation: &Automation, next: Option<Next>, now: Epoch, look: &Look) ->
         .collect();
     let card = card("automation-flow", look.tr("automation-flow"), look);
     let after = next.map(|next| {
-        look.tr_with(
-            "automation-next-at",
-            &[("when", &next_run_words(&next, now, look))],
-        )
+        let mut when = next_run_words(&next, now, look);
+        // Due with nothing to run it: it waits until snob is running.
+        if matches!(next, Next::Now | Next::At(_)) && alive == Some(false) {
+            when = look.tr_with("next-run-when-running", &[("when", &when)]);
+        }
+        look.tr_with("automation-next-at", &[("when", &when)])
     });
     let card = if rows.is_empty() {
         let none = look.tr("automation-empty-flow");

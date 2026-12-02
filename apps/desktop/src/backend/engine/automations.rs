@@ -182,6 +182,45 @@ impl AutomationsBackend for EngineBackend {
         })
     }
 
+    fn run_due_automations(&self) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            if !Prefs::load(&paths).runs_schedules {
+                return;
+            }
+            // A test build's files are a sandbox's: nothing is started.
+            if cfg!(feature = "testing") {
+                return;
+            }
+            if let Err(e) = snob_engine::automation::automations::run_when_due(&paths) {
+                tracing::info!(error = %e, "the schedules were not run");
+            }
+        }));
+    }
+
+    fn runs_schedules(&self) -> Answer<bool> {
+        let paths = self.paths.clone();
+        self.runtime
+            .run(move || async move { Prefs::load(&paths).runs_schedules })
+    }
+
+    fn remember_runs_schedules(&self, on: bool) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            Prefs::change(&paths, |prefs| prefs.runs_schedules = on);
+        }));
+    }
+
+    fn scheduler_alive(&self) -> Answer<bool> {
+        let paths = self.paths.clone();
+        self.runtime.run(move || async move {
+            snob_engine::automation::automations::scheduler_alive(
+                &paths,
+                snob_core::clock::now(),
+            )
+        })
+    }
+
     fn remember_introduced(&self, pk: Pk) {
         let paths = self.paths.clone();
         drop(self.runtime.run(move || async move {

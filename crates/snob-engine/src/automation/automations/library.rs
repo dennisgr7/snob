@@ -40,6 +40,9 @@ pub struct Listed {
     pub problems: Vec<String>,
     pub next: Next,
     pub runs: Vec<AutomationRun>,
+    /// Whether anything runs it on its schedules now
+    /// (`automations::scheduler_alive`).
+    pub scheduler_alive: bool,
 }
 
 /// Reads every stored automation, its next due time, problems, and newest runs.
@@ -184,6 +187,7 @@ impl Listed {
             problems,
             next,
             runs: runs(paths, &automation.id, NEWEST_RUNS, now)?,
+            scheduler_alive: super::scheduler_alive(paths, now),
         })
     }
 
@@ -201,6 +205,7 @@ impl Listed {
             schedules: self.schedules.clone(),
             problems: self.problems.clone(),
             next: doc::Next { when, at },
+            scheduler_alive: self.scheduler_alive,
             runs: self
                 .runs
                 .iter()
@@ -251,6 +256,7 @@ mod tests {
             problems: Vec::new(),
             next: Next::ByHand,
             runs: Vec::new(),
+            scheduler_alive: false,
         }
     }
 

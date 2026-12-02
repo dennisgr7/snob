@@ -27,6 +27,7 @@ expression: "serde_json::to_string_pretty(&listed().to_json()).unwrap()"
           "summary": "@someone: 2 new followers."
         }
       ],
+      "scheduler_alive": true,
       "schedules": [
         {
           "at": [
@@ -67,6 +68,7 @@ expression: "serde_json::to_string_pretty(&listed().to_json()).unwrap()"
           "summary": ""
         }
       ],
+      "scheduler_alive": false,
       "schedules": []
     }
   ],

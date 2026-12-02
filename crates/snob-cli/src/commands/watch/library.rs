@@ -142,8 +142,14 @@ fn lines(listed: &Listed) -> Vec<String> {
     lines.push(format!(
         "  Next run: {}.",
         match (listed.next.when, listed.next.at) {
-            (When::Now, _) => "due now".to_string(),
-            (When::At, Some(at)) => sentences::stored_on(at),
+            (When::Now, _) if listed.scheduler_alive => "due now".to_string(),
+            (When::Now, _) => "due now, when snob is running".to_string(),
+            (When::At, Some(at)) if listed.scheduler_alive => sentences::stored_on(at),
+            (When::At, Some(at)) => format!(
+                "{}, when snob is running (nothing runs it on its own: \"snob watch unit\" \
+                 prints a timer that does)",
+                sentences::stored_on(at)
+            ),
             (When::ByHand, _) => "only when started by hand".to_string(),
             (When::Never | When::At, _) => "never".to_string(),
         }
@@ -186,6 +192,7 @@ mod tests {
                 at: None,
             },
             runs: Vec::new(),
+            scheduler_alive: true,
         }
     }
 

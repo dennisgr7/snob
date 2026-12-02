@@ -27,6 +27,8 @@ pub enum Row {
     /// The log's folder and the diagnostic report, and under them the
     /// switch of the detailed level.
     Logs,
+    /// Whether the app runs the automations' schedules while it is open.
+    Schedules,
     /// The disk snob is on: what everything else, snob and nothing take.
     StorageDisk,
     StorageKind(Kind),
@@ -85,7 +87,10 @@ pub fn every(storage: Vec<Row>) -> Vec<(Section, Vec<Row>)> {
     let mut kept = vec![Row::StorageDisk];
     kept.extend(storage);
     vec![
-        (Section::App, vec![Row::Theme, Row::Language, Row::Logs]),
+        (
+            Section::App,
+            vec![Row::Theme, Row::Language, Row::Logs, Row::Schedules],
+        ),
         (Section::Mcp, MCP.to_vec()),
         (Section::Telemetry, TELEMETRY.to_vec()),
         (Section::Storage, kept),
@@ -147,6 +152,7 @@ mod tests {
             Row::Theme => "Theme appearance dark light mode",
             Row::Language => "Language English Espa\u{f1}ol",
             Row::Logs => "Open the logs folder Copy the diagnostic report Detailed logging",
+            Row::Schedules => "Run scheduled automations while snob is open",
             Row::StorageDisk => "snob keeps 18.4 MB on this computer",
             Row::StorageKind(Kind::Cache) => "Cache What a view shows at once",
             Row::StorageKind(_) => "Databases Lists and walks",

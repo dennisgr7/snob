@@ -68,6 +68,12 @@ impl Script<'_> {
         self
     }
 
+    /// A scheduler said to run the automations.
+    pub fn scheduler_alive(&mut self) -> &mut Self {
+        self.0.scheduler_alive = true;
+        self
+    }
+
     /// From now on no automation can be kept.
     pub fn save_fails(&mut self) -> &mut Self {
         self.0.save_fails = true;
@@ -180,6 +186,24 @@ impl AutomationsBackend for Scripted {
             state.runs.splice(0..0, started);
             Ok(())
         })
+    }
+
+    fn run_due_automations(&self) {
+        self.state().asked.push(Asked::RunDueAutomations);
+    }
+
+    fn runs_schedules(&self) -> Answer<bool> {
+        answered(self.state().runs_schedules)
+    }
+
+    fn remember_runs_schedules(&self, on: bool) {
+        let mut state = self.state();
+        state.asked.push(Asked::RememberRunsSchedules(on));
+        state.runs_schedules = on;
+    }
+
+    fn scheduler_alive(&self) -> Answer<bool> {
+        answered(self.state().scheduler_alive)
     }
 
     fn remember_introduced(&self, pk: Pk) {

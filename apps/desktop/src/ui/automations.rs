@@ -221,6 +221,9 @@ pub(crate) struct Opened {
     /// What it kept of its runs, once read: `Some(None)` when it could not
     /// be.
     pub library: Option<Option<crate::backend::Library>>,
+    /// Whether anything runs the schedules now, once asked: a run due
+    /// without one waits until snob is running.
+    pub scheduler_alive: Option<bool>,
 }
 
 impl Opened {
@@ -236,6 +239,7 @@ impl Opened {
             live: None,
             scroll: gpui_kit::ScrollHandle::new(),
             library: None,
+            scheduler_alive: None,
         }
     }
 }
@@ -581,6 +585,7 @@ impl AutomationsPage {
         let backend = self.backend.clone();
         let runs = backend.automation_runs(id.clone());
         let library = backend.automation_library(id.clone());
+        let alive = backend.scheduler_alive();
         let problems = automation
             .clone()
             .map(|automation| backend.automation_problems(automation));
@@ -588,6 +593,7 @@ impl AutomationsPage {
         cx.spawn_in(window, async move |this, cx| {
             let runs = runs.await.unwrap_or_default();
             let library = library.await.ok().flatten();
+            let alive = alive.await.ok();
             let next = match next {
                 Some(next) => Some(next.await.ok()),
                 None => None,
@@ -607,6 +613,8 @@ impl AutomationsPage {
                 let mut changed = open.runs.as_ref() != Some(&runs);
                 changed |= open.library.as_ref() != Some(&library);
                 open.library = Some(library);
+                changed |= open.scheduler_alive != alive;
+                open.scheduler_alive = alive;
                 if let Some(next) = next {
                     changed |= open.next != next;
                     open.next = next;

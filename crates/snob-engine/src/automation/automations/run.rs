@@ -797,6 +797,7 @@ pub async fn run_due(
     make_front: &mut dyn FnMut() -> Front,
     observer: &mut dyn AutomationObserver,
 ) -> Vec<RunSummary> {
+    super::scheduler_asked(paths, snob_core::clock::now());
     let kept = all(paths);
     for unreadable in &kept.unreadable {
         crate::foundations::host::warn(unreadable);

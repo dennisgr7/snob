@@ -233,6 +233,29 @@ pub fn new_id(paths: &AppPaths) -> String {
     }
 }
 
+/// How long after a scheduler last asked it still counts as running: twice
+/// the timer's 15 minutes (`watch unit`), so one late or missed look is not
+/// taken for no scheduler.
+pub const SCHEDULER_ALIVE_FOR_SECS: i64 = 30 * 60;
+
+/// Writes down that a scheduler asked at `now` whether a run is due; a
+/// failure is said in the log only, never a reason not to run.
+pub fn scheduler_asked(paths: &AppPaths, now: Epoch) {
+    if let Err(e) = Shared::open(paths).and_then(|shared| shared.scheduler_asked(now)) {
+        tracing::debug!(error = %e, "could not write down that a scheduler asked");
+    }
+}
+
+/// Whether anything runs the automations on their schedules: a scheduler
+/// asked within [`SCHEDULER_ALIVE_FOR_SECS`] of `now`. Reads, never writes.
+pub fn scheduler_alive(paths: &AppPaths, now: Epoch) -> bool {
+    Shared::read_existing(paths)
+        .ok()
+        .flatten()
+        .and_then(|shared| shared.scheduler_last_asked().ok().flatten())
+        .is_some_and(|asked| (now - asked) <= SCHEDULER_ALIVE_FOR_SECS)
+}
+
 /// The newest `limit` runs of the automation `id`, the newest first, as they
 /// stand at `now`: whether each is still going is told from its last sign of
 /// life ([`AutomationRun::running`]).
@@ -322,6 +345,26 @@ pub fn run_now(paths: &AppPaths, id: &str, globals: &[OsString]) -> Result<()> {
     let args = run_now_line(id, globals);
     crate::platform::system::detach::spawn(&program, &args, None, &dir.join("automations.log"))
         .context("could not start the run")?;
+    Ok(())
+}
+
+/// Runs what is due of every schedule, as a timer would: `snob watch once
+/// --when-due`, started apart from the program asking (the app, every 15
+/// minutes while it is open), its errors to the automations' log. **The run
+/// decides what is due**, so asking when nothing is costs nothing.
+pub fn run_when_due(paths: &AppPaths) -> Result<()> {
+    anyhow::ensure!(
+        crate::platform::system::exe::has_snob(),
+        "there is no snob beside this program to run it"
+    );
+    let program =
+        crate::platform::system::exe::program().context("could not find snob to start it")?;
+    let dir = paths.data_dir().join("logs");
+    crate::store::fs_security::create_private_dir(&dir)?;
+    let args =
+        crate::platform::system::exe::Work::WhenDue.argv(crate::platform::system::exe::globals());
+    crate::platform::system::detach::spawn(&program, &args, None, &dir.join("automations.log"))
+        .context("could not start the scheduled runs")?;
     Ok(())
 }
 
@@ -513,5 +556,23 @@ mod tests {
         let (next, _) = next_run(&paths, &automation, Epoch::new(1_700_000_000)).unwrap();
         assert_eq!(next, Next::Now);
         assert!(!paths.shared_db_file().exists());
+    }
+
+    #[test]
+    fn a_scheduler_counts_as_running_for_thirty_minutes_after_it_asked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        assert!(!scheduler_alive(&paths, Epoch::new(10_000)));
+        assert!(!paths.shared_db_file().exists(), "asking writes nothing");
+        scheduler_asked(&paths, Epoch::new(10_000));
+        scheduler_asked(&paths, Epoch::new(9_000));
+        assert!(scheduler_alive(
+            &paths,
+            Epoch::new(10_000 + SCHEDULER_ALIVE_FOR_SECS)
+        ));
+        assert!(!scheduler_alive(
+            &paths,
+            Epoch::new(10_001 + SCHEDULER_ALIVE_FOR_SECS)
+        ));
     }
 }

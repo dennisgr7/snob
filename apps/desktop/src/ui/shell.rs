@@ -63,6 +63,10 @@ const SETTLED_AFTER: Duration = Duration::from_millis(500);
 /// asks Instagram once a day at most (`prefs::CHECKED_FOR_SECS`).
 const SESSION_ASKED_EVERY: Duration = Duration::from_secs(60 * 60);
 
+/// How often an app left open runs what is due of the automations'
+/// schedules: what `snob watch unit`'s timers ask, every 15 minutes.
+const SCHEDULES_ASKED_EVERY: Duration = Duration::from_secs(15 * 60);
+
 /// Where the screen shown is in its coming and going.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Phase {
@@ -374,6 +378,17 @@ impl Shell {
                     this.system_said(event, window, cx);
                 });
                 if told.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SCHEDULES_ASKED_EVERY).await;
+                let asked = this.update(cx, |this, _| this.backend.run_due_automations());
+                if asked.is_err() {
                     break;
                 }
             }

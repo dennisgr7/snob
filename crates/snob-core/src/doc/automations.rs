@@ -35,6 +35,10 @@ pub struct Listed {
     pub next: Next,
     /// Its newest runs, the newest first.
     pub runs: Vec<Run>,
+    /// Whether anything runs it on its schedules now: a timer, `snob watch`
+    /// or the app asked within the last 30 minutes. Without one, a run due
+    /// waits until snob is running.
+    pub scheduler_alive: bool,
 }
 
 /// When it runs next.
@@ -227,6 +231,7 @@ impl Described for Automations {
                                   problems: _,
                                   next: Next { when: _, at: _ },
                                   runs: _,
+                                  scheduler_alive: _,
                               }| {};
         let _: fn(&Run) = |Run {
                                started_at: _,
@@ -268,6 +273,7 @@ impl Described for Automations {
                 ]),
             ),
             ("runs", array(run)),
+            ("scheduler_alive", boolean()),
         ]);
         object(&[
             ("automations", array(listed)),
@@ -315,6 +321,7 @@ pub fn listed() -> Automations {
                     running: false,
                     found: Some(serde_json::json!([{ "kind": "cannot_run" }])),
                 }],
+                scheduler_alive: true,
             },
             Listed {
                 id: "abcd0000".into(),
@@ -334,6 +341,7 @@ pub fn listed() -> Automations {
                     running: true,
                     found: None,
                 }],
+                scheduler_alive: false,
             },
         ],
         unreadable: vec!["automations/bad.json: expected value at line 1 column 1".into()],

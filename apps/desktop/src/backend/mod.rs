@@ -448,6 +448,21 @@ pub trait AutomationsBackend: Send + Sync + 'static {
     /// Remembers that `pk` went past the automations' introduction, which
     /// is not shown to it again.
     fn remember_introduced(&self, pk: Pk);
+
+    /// Runs what is due of every schedule, as a timer would (`snob watch
+    /// once --when-due`), unless the person turned that off: what the app
+    /// does every 15 minutes while it is open. Nothing in a test build.
+    fn run_due_automations(&self);
+
+    /// Whether the app runs the schedules while it is open.
+    fn runs_schedules(&self) -> Answer<bool>;
+
+    /// Remembers whether the app runs the schedules while it is open.
+    fn remember_runs_schedules(&self, on: bool);
+
+    /// Whether anything runs the automations on their schedules now: a
+    /// timer, `snob watch`, or this app, asked within 30 minutes.
+    fn scheduler_alive(&self) -> Answer<bool>;
 }
 
 /// Local storage, preferences, updates, logging and diagnostic reports.

@@ -219,6 +219,11 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "settings-detailed-note",
             "settings-logs-keywords",
         ]),
+        Row::Schedules => all(&[
+            "settings-schedules",
+            "settings-schedules-note",
+            "settings-schedules-keywords",
+        ]),
         Row::StorageDisk => {
             let said = storage.map(|storage| {
                 format!(
@@ -975,6 +980,25 @@ fn row(
                         )
                     },
                 )),
+            )
+            .into_any_element()
+        }
+        Row::Schedules => {
+            let on = page_entity.read(cx).runs_schedules.unwrap_or(true);
+            let page = page_entity.clone();
+            line(
+                "settings-schedules-label",
+                look.tr("settings-schedules"),
+                Some(look.tr("settings-schedules-note")),
+                first,
+                look,
+            )
+            .child(
+                toggle("settings-schedules", look.tr("settings-schedules"), on, look).on_click(
+                    move |_, _, cx| {
+                        page.update(cx, |page, cx| page.run_schedules(!on, cx));
+                    },
+                ),
             )
             .into_any_element()
         }

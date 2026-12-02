@@ -59,6 +59,8 @@ pub enum Asked {
     RememberIntroduced(Pk),
     RememberFiltersOpen(bool),
     RememberReelsMuted(bool),
+    RunDueAutomations,
+    RememberRunsSchedules(bool),
     Profile(Pk),
     Tiles(Pk, Tab),
     /// A page past the first, by its number: the second is 2.
@@ -152,6 +154,10 @@ struct State {
     filters_open: bool,
     /// Whether the Reels section starts muted.
     reels_muted: bool,
+    /// Whether the app runs the schedules while it is open.
+    runs_schedules: bool,
+    /// Whether a scheduler is said to run the automations.
+    scheduler_alive: bool,
     /// Scripted Reels backend shared with views.
     reels: Arc<reels::ScriptedReels>,
     /// How many accounts each list holds; the people are invented.
@@ -307,6 +313,8 @@ impl Scripted {
             introduced: Vec::new(),
             filters_open: false,
             reels_muted: true,
+            runs_schedules: true,
+            scheduler_alive: false,
             reels: Arc::new(reels::ScriptedReels::default()),
             list_size: 30,
             private: None,
