@@ -828,6 +828,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("band-back").await?;
             app.until("the own profile read", scenarios::profile_read)
                 .await?;
+            // The scan stored is read after the page is: its counters open
+            // its sets once its crossings show.
+            app.until("the pair's crossings", |seen| {
+                node(seen, "profile-friends").is_ok()
+            })
+            .await?;
             app.click("profile-followers").await?;
             app.until("the scan's followers", scenarios::results_shown)
                 .await?;
