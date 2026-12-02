@@ -332,6 +332,7 @@ mod tests {
                 Step::Read {
                     account: Some(Account::own(None)),
                     what: Read::Lists,
+                    changes: None,
                 },
                 (260, 0),
             )
@@ -439,6 +440,7 @@ mod tests {
         let without_account = Step::Read {
             account: None,
             what: Read::Fans,
+            changes: None,
         };
         editing.insert(without_account, (0, 0));
         editing.connect(1, 3).unwrap();

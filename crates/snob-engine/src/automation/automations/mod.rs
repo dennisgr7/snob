@@ -318,6 +318,7 @@ mod tests {
             },
             what,
             only: automation::Filters::default(),
+            changes: false,
             delivered: false,
         }
     }
@@ -378,6 +379,7 @@ mod tests {
             Step::Read {
                 account: None,
                 what: Read::Fans,
+                changes: None,
             },
             (0, 0),
         );
@@ -405,6 +407,7 @@ mod tests {
             Step::Read {
                 account: Some(Account::own(None)),
                 what: Read::Lists,
+                changes: None,
             },
             (200, 0),
         );
@@ -433,6 +436,7 @@ mod tests {
             Step::Read {
                 account: Some(Account::own(None)),
                 what: Read::Lists,
+                changes: None,
             },
             (200, 0),
         );

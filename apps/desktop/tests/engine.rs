@@ -890,6 +890,7 @@ fn an_automation_that_cannot_run_is_refused_as_the_command_line_refuses_it() {
         Step::Read {
             account: Some(Whose::own(Some(Pk::new(world::ME)))),
             what: Read::Lists,
+            changes: None,
         },
         (0, 0),
     );
@@ -940,6 +941,7 @@ fn an_automation_another_already_reads_for_is_refused_and_none_is_started() {
             Step::Read {
                 account: Some(Whose::own(Some(Pk::new(world::ME)))),
                 what: Read::Lists,
+                changes: None,
             },
             (260, 0),
         );

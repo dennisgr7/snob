@@ -88,6 +88,12 @@ pub enum Step {
         /// `None` until somebody says whose.
         account: Option<Account>,
         what: Read,
+        /// Whether it tells only what came and went since the last run.
+        /// `None`, as every file written before the setting says, leaves it to
+        /// a "changes" filter after it ([`Only::Changes`]). The lists and
+        /// posts always tell what changed ([`Read::always_tells_changes`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        changes: Option<bool>,
     },
     /// A filter on the accounts an action found.
     Filter { only: Only },
@@ -247,6 +253,18 @@ impl Read {
     /// Whether it finds a set of accounts, which filters act on.
     pub fn finds_accounts(&self) -> bool {
         !matches!(self, Self::Posts { .. } | Self::Picture { .. })
+    }
+
+    /// Whether what it tells is always what changed since the last run,
+    /// whatever its setting: the monitor's lists and posts.
+    pub fn always_tells_changes(&self) -> bool {
+        matches!(self, Self::Lists | Self::Posts { .. })
+    }
+
+    /// Whether "only what changed" is a setting of it: an action that finds
+    /// accounts and is not the monitor's.
+    pub fn changes_is_a_setting(&self) -> bool {
+        self.finds_accounts() && !self.always_tells_changes()
     }
 
     fn save_to(&self) -> Option<&PathBuf> {
@@ -517,6 +535,9 @@ pub struct Planned {
     pub what: Read,
     /// The enabled filters between it and the output.
     pub only: Filters,
+    /// Whether it tells only what came and went since the last run: its
+    /// setting, or for a step that has none, a "changes" filter after it.
+    pub changes: bool,
     /// Whether what it finds reaches the webhook.
     pub delivered: bool,
 }
@@ -730,6 +751,20 @@ impl Automation {
         (Filters::new(only), delivered)
     }
 
+    /// Whether the action `node` tells only what changed: its setting, or
+    /// for a step that has none, an enabled "changes" filter after it. What
+    /// its settings show, whether or not a trigger leads to it.
+    pub fn tells_changes(&self, node: NodeId) -> bool {
+        match self.node(node).map(|node| &node.step) {
+            Some(Step::Read { what, changes, .. }) => {
+                what.always_tells_changes()
+                    || (what.changes_is_a_setting()
+                        && changes.unwrap_or_else(|| self.downstream(node).0.changes()))
+            }
+            _ => false,
+        }
+    }
+
     /// Everything that keeps it from running, in the order of its steps.
     /// Nothing, for one that is finished.
     pub fn problems(&self) -> Vec<Problem> {
@@ -746,7 +781,7 @@ impl Automation {
                         problems.push(Problem::Schedule { node: id, why: e });
                     }
                 }
-                Step::Read { account, what } => {
+                Step::Read { account, what, .. } => {
                     match account {
                         None => problems.push(Problem::NoAccount { node: id }),
                         Some(account) => match account.name() {
@@ -831,13 +866,17 @@ impl Automation {
                 Step::Read {
                     account: Some(account),
                     what,
+                    changes,
                 } => {
                     let (only, delivered) = self.downstream(node.id);
+                    let changes = what.always_tells_changes()
+                        || (what.changes_is_a_setting() && changes.unwrap_or(only.changes()));
                     Some(Planned {
                         node: node.id,
                         account: account.clone(),
                         what: what.clone(),
                         only,
+                        changes,
                         delivered,
                     })
                 }
@@ -942,6 +981,18 @@ mod tests {
                 consent: name.map(|_| Epoch::new(1_700_000_000)),
             }),
             what,
+            changes: None,
+        }
+    }
+
+    fn telling(step: Step, changes: Option<bool>) -> Step {
+        match step {
+            Step::Read { account, what, .. } => Step::Read {
+                account,
+                what,
+                changes,
+            },
+            other => other,
         }
     }
 
@@ -1029,6 +1080,45 @@ mod tests {
     }
 
     #[test]
+    fn only_what_changed_is_the_read_s_setting_and_an_older_file_keeps_its_filter() {
+        let (mut automation, [_, action, filter, output]) = finished();
+        assert!(automation.planned_reads()[0].changes, "the filter says so");
+
+        // A file written before the setting reads as it did.
+        let text = serde_json::to_string(&automation).unwrap();
+        assert!(!text.contains("\"changes\":"), "None is not written");
+        let old = r#"{"kind":"read","account":{},"what":{"what":"fans"}}"#;
+        assert!(matches!(
+            serde_json::from_str::<Step>(old).unwrap(),
+            Step::Read { changes: None, .. }
+        ));
+
+        // The setting wins over the filter, either way.
+        automation.configure(
+            action,
+            telling(reading(Read::Unfollowers, None), Some(false)),
+        );
+        assert!(!automation.planned_reads()[0].changes);
+        automation.remove(filter);
+        automation.connect(action, output).unwrap();
+        automation.configure(
+            action,
+            telling(reading(Read::Unfollowers, None), Some(true)),
+        );
+        assert!(automation.planned_reads()[0].changes);
+
+        // The monitor's lists always tell what changed; a picture never has
+        // a set to compare.
+        automation.configure(action, telling(reading(Read::Lists, None), Some(false)));
+        assert!(automation.planned_reads()[0].changes);
+        automation.configure(
+            action,
+            telling(reading(Read::Picture { save_to: None }, None), Some(true)),
+        );
+        assert!(!automation.planned_reads()[0].changes);
+    }
+
+    #[test]
     fn an_id_is_never_given_twice_and_a_removed_step_takes_its_arrows() {
         let (mut automation, [_, action, filter, _]) = finished();
         assert!(automation.remove(filter));
@@ -1093,6 +1183,7 @@ mod tests {
             Step::Read {
                 account: None,
                 what: Read::Lists,
+                changes: None,
             },
             (200, 0),
         );

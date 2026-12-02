@@ -3564,6 +3564,7 @@ async fn an_automations_unfollowers_are_told_as_what_changed_since_the_last_repo
         account: Account::own(None),
         what: Read::Unfollowers,
         only: Filters::new([Only::Changes]),
+        changes: true,
         delivered: false,
     };
 

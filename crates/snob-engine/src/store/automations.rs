@@ -212,6 +212,7 @@ pub fn from_watch(config: &WatchConfig) -> Automation {
                 Step::Read {
                     account: Some(account.clone()),
                     what,
+                    changes: None,
                 },
                 (COLUMN, row.saturating_mul(ROW)),
             );
@@ -299,7 +300,7 @@ pub fn to_watch(automation: &Automation) -> Result<WatchConfig, Vec<Problem>> {
 
     let joined = |from: NodeId, to: NodeId| automation.edges.contains(&Edge { from, to });
     for node in automation.nodes.iter().filter(|node| node.enabled) {
-        let Step::Read { account, what } = &node.step else {
+        let Step::Read { account, what, .. } = &node.step else {
             continue;
         };
         let fits = matches!(what, Read::Lists | Read::Posts { .. })
@@ -454,6 +455,7 @@ mod tests {
             Step::Read {
                 account: Some(Account::own(None)),
                 what: Read::Lists,
+                changes: None,
             },
             (200, 100),
         );

@@ -1343,20 +1343,31 @@ fn filter_body(dialog: &Dialog, look: &Look, cx: &mut Context<AutomationsPage>) 
             .child(
                 parts::segmented("filter-choice", look.tr("filter-choice"), look)
                     .flex_wrap()
-                    .children(Only::ALL.into_iter().map(|one| {
-                        parts::segment(
-                            Item::Filter(one).id(),
-                            look.tr(Item::Filter(one).id()),
-                            one == chosen,
-                            look,
-                        )
-                        .on_click(
-                            cx.listener(move |page, _, _, cx| page.choose_the_filter(one, cx)),
-                        )
-                    })),
+                    .children(
+                        Only::ALL
+                            .into_iter()
+                            .filter(|one| offered(*one, chosen))
+                            .map(|one| {
+                                parts::segment(
+                                    Item::Filter(one).id(),
+                                    look.tr(Item::Filter(one).id()),
+                                    one == chosen,
+                                    look,
+                                )
+                                .on_click(cx.listener(
+                                    move |page, _, _, cx| page.choose_the_filter(one, cx),
+                                ))
+                            }),
+                    ),
             )
             .into_any_element(),
     ]
+}
+
+/// Whether the filter dialog offers `one`: "changes" is a setting of the
+/// action now, kept here only on a step that already is one.
+fn offered(one: Only, chosen: Only) -> bool {
+    one != Only::Changes || chosen == Only::Changes
 }
 
 /// A row of the names suggested under an account's field: the account's
@@ -1584,6 +1595,24 @@ fn action_body(
                 .child(small(
                     "action-consent-note",
                     look.tr("action-consent-note"),
+                    look,
+                ))
+                .into_any_element(),
+        );
+    }
+    if form.offers_changes() {
+        let told = form.tells_changes();
+        body.push(
+            group(None, look)
+                .child(
+                    parts::checkbox("action-changes", look.tr("action-changes"), told, look)
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            page.tell_only_the_changes(!told, cx);
+                        })),
+                )
+                .child(small(
+                    "action-changes-note",
+                    look.tr("action-changes-note"),
                     look,
                 ))
                 .into_any_element(),

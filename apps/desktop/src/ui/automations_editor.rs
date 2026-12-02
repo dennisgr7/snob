@@ -872,11 +872,11 @@ impl AutomationsPage {
         };
         self.close_the_node_menu(window, cx);
         let look = Look::now(cx).clone();
-        let Some(step) = self.edit_mut().and_then(|edit| {
-            edit.state
-                .automation()
+        let Some((step, told)) = self.edit_mut().and_then(|edit| {
+            let automation = edit.state.automation();
+            automation
                 .node(id)
-                .map(|node| node.step.clone())
+                .map(|node| (node.step.clone(), automation.tells_changes(id)))
         }) else {
             return;
         };
@@ -894,8 +894,12 @@ impl AutomationsPage {
                 let (fields, first) = schedule_fields(ScheduleForm::of(when), &look, window, cx);
                 (Fields::Schedule(Box::new(fields)), Some(first))
             }
-            Step::Read { account, what } => {
-                let form = ActionForm::of(account.as_ref(), what);
+            Step::Read {
+                account,
+                what,
+                changes,
+            } => {
+                let form = ActionForm::of(account.as_ref(), what, *changes, told);
                 let save_to = text(&form.save_to, "action-folder-hint", window, cx);
                 let username = cx.new(|cx| {
                     InputState::new(window, cx)
@@ -1377,6 +1381,13 @@ impl AutomationsPage {
     ) {
         if let Some(Fields::Action { form, .. }) = self.fields_mut() {
             form.quality = quality;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn tell_only_the_changes(&mut self, yes: bool, cx: &mut Context<Self>) {
+        if let Some(Fields::Action { form, .. }) = self.fields_mut() {
+            form.tell_changes(yes);
             cx.notify();
         }
     }

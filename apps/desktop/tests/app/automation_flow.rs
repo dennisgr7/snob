@@ -52,6 +52,7 @@ fn daily() -> Automation {
         Step::Read {
             account: Some(Account::own(Some(42.into()))),
             what: Read::Lists,
+            changes: None,
         },
         (260, 0),
     );
@@ -272,6 +273,7 @@ fn two_lists() -> Automation {
                 ..Account::own(Some(42.into()))
             }),
             what: Read::Lists,
+            changes: None,
         },
         (260, 120),
     );
@@ -1039,6 +1041,7 @@ fn by_hand() -> Automation {
                 consent: None,
             }),
             what: Read::Fans,
+            changes: None,
         },
         (260, 0),
     );
@@ -1360,6 +1363,7 @@ async fn an_unfinished_automation_offers_no_run_now_and_says_why(cx: &mut TestAp
         Step::Read {
             account: Some(Account::own(Some(42.into()))),
             what: Read::Lists,
+            changes: None,
         },
         (0, 0),
     );
@@ -1639,6 +1643,7 @@ fn on_another(username: &str, consent: Option<i64>) -> Automation {
             consent: consent.map(Epoch::new),
         }),
         what: Read::Lists,
+        changes: None,
     };
     automation
 }

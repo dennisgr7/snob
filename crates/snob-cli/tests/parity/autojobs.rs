@@ -283,6 +283,7 @@ async fn the_automations_are_listed_with_no_account_chosen_and_a_run_is_refused(
         Step::Read {
             account: Some(Account::own(Some(PK))),
             what: Read::Fans,
+            changes: None,
         },
         (300, 0),
     );
@@ -368,6 +369,7 @@ async fn the_automations_are_one_document_on_both_fronts() {
         Step::Read {
             account: Some(Account::own(Some(PK))),
             what: Read::Fans,
+            changes: None,
         },
         (300, 0),
     );

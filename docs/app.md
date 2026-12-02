@@ -90,8 +90,10 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   from the panel (a kind of step at a time, searched on the panel's title line, and held
   at the triggers until the automation has one), moved, joined by an arrow that sticks
   to a step it may join (`state::automations::snapped`), configured in a dialog (a
-  schedule, an action's account and consent, a webhook), and disabled from a node's
-  menu. It is **kept at every change** with undo, and an unfinished one is asked about on
+  schedule, an action's account and consent and "only what changed", a webhook), and
+  disabled from a node's menu. **"Only what changed" is an action's setting**, on for a
+  new one; the panel no longer offers it as a filter, and one drawn before is still shown
+  and can be taken off. It is **kept at every change** with undo, and an unfinished one is asked about on
   leaving (discard, or back to the editor). An action's account is suggested as its name
   is typed.
 - **A schedule** is chosen by how often it repeats (a year, a month, a week, a day) or

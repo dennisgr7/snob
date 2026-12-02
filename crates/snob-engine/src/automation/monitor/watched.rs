@@ -177,6 +177,7 @@ mod tests {
             },
             what,
             only: Filters::default(),
+            changes: false,
             delivered: false,
         }
     }

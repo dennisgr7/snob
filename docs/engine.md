@@ -579,8 +579,11 @@ a disabled step left out of a run.
   read every list through `actions::lists::list`. **Nothing writes to Instagram.** An
   account's lists or posts are read by one automation at most (`clashes_with`), since
   what has been reported of them is kept once.
-- **Filters**: verified, unverified, public, private (`filters::Filter`), and "changes":
-  what came and went since the last report, against the mark `automation_marks` keeps in
+- **Only what changed** is a read's setting (`Step::Read`'s `changes`), and "changes"
+  a filter as files drawn before it say it; a read with no setting follows that filter.
+  The lists and posts always tell what changed. **Filters**: verified, unverified,
+  public, private (`filters::Filter`), and "changes": what came and went since the last
+  report, against the mark `automation_marks` keeps in
   the reading account's database, moved in the transaction that queues the report. **The
   mark is every account the action found, before its filters**, and who came and went is
   worked out over it and filtered after: under "public" an account that turns private

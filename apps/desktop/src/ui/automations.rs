@@ -87,7 +87,13 @@ impl Steps {
         match self {
             Self::Triggers => vec![Item::Schedule, Item::Manual, Item::Soon("trigger-webhook")],
             Self::Actions => Read::all().into_iter().map(Item::Read).collect(),
-            Self::Filters => Only::ALL.into_iter().map(Item::Filter).collect(),
+            // "Only what changed" is the action's setting: a filter of it,
+            // drawn before, is still shown and can be taken off.
+            Self::Filters => Only::ALL
+                .into_iter()
+                .filter(|only| *only != Only::Changes)
+                .map(Item::Filter)
+                .collect(),
             Self::Outputs => vec![
                 Item::Webhook,
                 Item::Soon("output-api"),
@@ -177,6 +183,7 @@ impl Item {
             Self::Read(what) => Step::Read {
                 account: (!what.is_about_another()).then(|| Account::own(in_use)),
                 what: what.clone(),
+                changes: what.changes_is_a_setting().then_some(true),
             },
             Self::Filter(only) => Step::Filter { only: *only },
             Self::Webhook => WebhookForm::default().step(),

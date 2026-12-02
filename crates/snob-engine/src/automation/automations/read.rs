@@ -9,7 +9,7 @@
 //! and a cooldown hold as for any command, and a list crossed against
 //! another is refused when it was not read whole, or not at the same moment.
 //!
-//! **What a "changes" filter compares against is every account the last run
+//! **What "only what changed" compares against is every account the last run
 //! found, before its filters** (`store::db::automation_marks`), moved only by
 //! [`commit`], once the report is made: who came and went is worked out over
 //! the whole set and filtered after, so an account that turns private under
@@ -163,7 +163,7 @@ pub async fn read(app: &mut Acting, automation: &str, planned: &Planned) -> Resu
     };
     let total = found.len();
     let members: Vec<Pk> = found.iter().map(|user| user.pk).collect();
-    let changes = if planned.only.changes() && planned.what.finds_accounts() {
+    let changes = if planned.changes && planned.what.finds_accounts() {
         Some(changes_since(
             app,
             automation,

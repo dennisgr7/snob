@@ -1235,6 +1235,7 @@ mod tests {
             Step::Read {
                 account: Some(Account::own(None)),
                 what: Read::Fans,
+                changes: None,
             },
             (200, 0),
         );

@@ -2035,6 +2035,7 @@ pub fn seed_automations(root: &Path) -> anyhow::Result<()> {
         Step::Read {
             account: Some(Account::own(None)),
             what: Read::Lists,
+            changes: None,
         },
         (-140, -40),
     );

@@ -48,11 +48,18 @@ pub struct ActionForm {
     pub consent: Option<String>,
     pub save_to: String,
     pub quality: Option<VideoQuality>,
+    /// "Only what changed", as the step says it; `None` for a step drawn
+    /// before the setting, which a "changes" filter after it decides.
+    pub changes: Option<bool>,
+    /// What a step with no setting tells, from the filters after it.
+    changes_before: bool,
     what: Read,
 }
 
 impl ActionForm {
-    pub fn of(account: Option<&Account>, what: &Read) -> Self {
+    /// `changes` is the step's setting, and `told` what it tells now
+    /// (`Automation::tells_changes`).
+    pub fn of(account: Option<&Account>, what: &Read, changes: Option<bool>, told: bool) -> Self {
         let username = account
             .and_then(|account| account.name())
             .unwrap_or_default()
@@ -72,8 +79,26 @@ impl ActionForm {
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
             quality,
+            changes,
+            changes_before: told,
             what: what.clone(),
         }
+    }
+
+    /// Whether "only what changed" is offered: an action that finds
+    /// accounts and is not the monitor's, which always tells what changed.
+    pub fn offers_changes(&self) -> bool {
+        self.what.changes_is_a_setting()
+    }
+
+    /// Whether it tells only what changed, as the box shows it.
+    pub fn tells_changes(&self) -> bool {
+        self.changes.unwrap_or(self.changes_before)
+    }
+
+    /// The box ticked or not: from then on, the step's own setting.
+    pub fn tell_changes(&mut self, yes: bool) {
+        self.changes = Some(yes);
     }
 
     /// The same choices with what was typed in the two fields.
@@ -163,6 +188,7 @@ impl ActionForm {
                 consent,
             }),
             what,
+            changes: self.changes,
         }
     }
 }
@@ -286,7 +312,7 @@ mod tests {
 
     #[test]
     fn an_action_on_another_accounts_lists_asks_a_yes_and_keeps_the_moment_it_was_given() {
-        let mut form = ActionForm::of(None, &Read::Lists);
+        let mut form = ActionForm::of(None, &Read::Lists, None, false);
         assert!(form.mine && !form.needs_consent());
         form.mine = false;
         assert!(!form.needs_consent(), "no name yet");
@@ -312,7 +338,7 @@ mod tests {
 
     #[test]
     fn the_yes_belongs_to_the_name_it_was_given_for_and_goes_when_another_is_typed() {
-        let mut form = ActionForm::of(None, &Read::Lists);
+        let mut form = ActionForm::of(None, &Read::Lists, None, false);
         form.mine = false;
         form.rename("anna");
         assert_eq!(form.consent, None, "nothing is ticked before it is asked");
@@ -337,7 +363,7 @@ mod tests {
             viewer: None,
             consent: Some(Epoch::new(1)),
         };
-        let opened = ActionForm::of(Some(&kept), &Read::Lists);
+        let opened = ActionForm::of(Some(&kept), &Read::Lists, None, false);
         assert!(opened.given(), "a yes kept is the name's it was kept with");
         assert!(!opened.typed("bob".to_string(), String::new()).given());
     }
@@ -407,7 +433,7 @@ mod tests {
             save_to: None,
             quality: None,
         };
-        let mut form = ActionForm::of(None, &posts);
+        let mut form = ActionForm::of(None, &posts, None, false);
         assert!(form.saves_files() && form.saves_videos());
         form.save_to = "/home/me/posts".to_string();
         form.quality = Some(VideoQuality::Compat);
@@ -419,15 +445,38 @@ mod tests {
             quality: Some(VideoQuality::Compat),
         };
         assert_eq!(what, saved);
-        let picture = ActionForm::of(None, &Read::Picture { save_to: None });
+        let picture = ActionForm::of(None, &Read::Picture { save_to: None }, None, false);
         assert!(picture.saves_files() && !picture.saves_videos());
-        assert!(!ActionForm::of(None, &Read::Fans).saves_files());
+        assert!(!ActionForm::of(None, &Read::Fans, None, false).saves_files());
     }
 
     #[test]
     fn an_action_about_another_account_never_starts_as_the_viewers_own() {
-        assert!(!ActionForm::of(None, &Read::KnownFollowers).mine);
-        assert!(ActionForm::of(None, &Read::Friends).mine);
+        assert!(!ActionForm::of(None, &Read::KnownFollowers, None, false).mine);
+        assert!(ActionForm::of(None, &Read::Friends, None, false).mine);
+    }
+
+    #[test]
+    fn only_what_changed_shows_an_older_filter_and_becomes_the_step_s_own_when_ticked() {
+        let older = ActionForm::of(None, &Read::Fans, None, true);
+        assert!(older.offers_changes() && older.tells_changes());
+        let Step::Read { changes, .. } = older.step(None, None, Epoch::new(1)) else {
+            panic!("an action");
+        };
+        assert_eq!(changes, None, "left as the file had it until ticked");
+
+        let mut form = older;
+        form.tell_changes(false);
+        assert!(!form.tells_changes());
+        let Step::Read { changes, .. } = form.step(None, None, Epoch::new(1)) else {
+            panic!("an action");
+        };
+        assert_eq!(changes, Some(false));
+
+        assert!(!ActionForm::of(None, &Read::Lists, None, false).offers_changes());
+        assert!(
+            !ActionForm::of(None, &Read::Picture { save_to: None }, None, false).offers_changes()
+        );
     }
 
     #[test]
