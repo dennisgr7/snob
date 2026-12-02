@@ -319,7 +319,7 @@ pub fn group_by_viewer(watched: &[Watched]) -> Vec<(Option<Pk>, Vec<Watched>)> {
 }
 
 /// One list, as this run found it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TickList {
     pub kind: ListKind,
     /// Why this list could not be compared, when it could not.
@@ -435,11 +435,22 @@ pub fn commit(
     tick: &TickReport,
     delivery: Option<store::Queued<'_>>,
 ) -> Result<Option<i64>> {
+    let queued: Vec<store::Queued<'_>> = delivery.into_iter().collect();
+    Ok(commit_all(app, tick, &queued)?.pop())
+}
+
+/// [`commit`] with a report queued for each output the run reaches: every
+/// one durable with the marks that retire them, in one transaction.
+pub fn commit_all(
+    app: &mut Acting,
+    tick: &TickReport,
+    deliveries: &[store::Queued<'_>],
+) -> Result<Vec<i64>> {
     let pk = tick.report.account_pk;
     let at = tick.at;
     let (_, db, _) = app.parts();
 
-    let queued = store::commit_report(
+    let queued = store::commit_report_all(
         db,
         pk,
         &tick.committable,
@@ -449,7 +460,7 @@ pub fn commit(
         tick.posts_commit.as_ref(),
         // The store's own type, not a copy mapped across: the compiler would
         // say nothing about a field added here that a mapper drops.
-        delivery,
+        deliveries,
     )?;
 
     // Recorded whatever came of it, including a run that concluded nothing.
@@ -477,6 +488,35 @@ pub fn commit(
 }
 
 impl TickReport {
+    /// The same report telling only who of those who came and went passes
+    /// `only`: what one output of an automation is sent. It carries nothing
+    /// to commit; the whole tick commits.
+    #[must_use]
+    pub fn narrowed(&self, only: &snob_core::automation::Filters) -> Self {
+        let mut report = self.report.clone();
+        for list in [report.followers.as_mut(), report.following.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            list.diff.gained = only.apply(std::mem::take(&mut list.diff.gained));
+            list.diff.lost = only.apply(std::mem::take(&mut list.diff.lost));
+        }
+        Self {
+            viewer: self.viewer.clone(),
+            report,
+            requests: self.requests,
+            lists: self.lists.clone(),
+            posts: self.posts,
+            timing: self.timing,
+            read_posts: Vec::new(),
+            posts_commit: None,
+            committable: Vec::new(),
+            at: self.at,
+            rename_cursor: None,
+            renames_sent: Vec::new(),
+        }
+    }
+
     /// A report that never ran, for a test that only cares what it looks like,
     /// read as the account it reports on.
     #[cfg(any(test, feature = "fixtures"))]

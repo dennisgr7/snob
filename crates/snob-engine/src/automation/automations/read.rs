@@ -79,6 +79,22 @@ pub struct SavedPicture {
 }
 
 impl Found {
+    /// What `only` lets through of it: what one output whose way there
+    /// filters more is sent. Its counts before the filters stay.
+    #[must_use]
+    pub fn narrowed(&self, only: &Filters) -> Self {
+        let mut narrowed = self.clone();
+        if only.is_empty() {
+            return narrowed;
+        }
+        narrowed.accounts = only.apply(narrowed.accounts);
+        if let Some(Changes::Since { added, removed, .. }) = narrowed.changes.as_mut() {
+            *added = only.apply(std::mem::take(added));
+            *removed = only.apply(std::mem::take(removed));
+        }
+        narrowed
+    }
+
     /// Whether it has news to report: a change, a new picture, or, without a
     /// "changes" filter, any account at all.
     pub fn has_news(&self) -> bool {
@@ -393,5 +409,34 @@ mod tests {
             [3]
         );
         assert!(removed.is_empty(), "2 is still there, only private now");
+    }
+
+    #[test]
+    fn an_output_whose_way_filters_more_is_told_less() {
+        let found = Found {
+            node: 2,
+            what: Read::Fans,
+            username: None,
+            accounts: vec![user(1, false), user(2, true)],
+            total: 2,
+            members: vec![Pk::new(1), Pk::new(2)],
+            changes: Some(Changes::Since {
+                since: Epoch::new(1),
+                added: vec![user(1, false), user(2, true)],
+                removed: vec![user(3, true)],
+            }),
+            stored_since: None,
+            picture: None,
+        };
+        let private = found.narrowed(&Filters::new([Only::Private]));
+        assert_eq!(private.accounts.len(), 1);
+        assert_eq!(private.total, 2, "what it found before the filters");
+        let Some(Changes::Since { added, removed, .. }) = &private.changes else {
+            panic!("changes");
+        };
+        assert_eq!((added.len(), removed.len()), (1, 1));
+        let public = found.narrowed(&Filters::new([Only::Public]));
+        assert!(public.has_news());
+        assert!(!found.narrowed(&Filters::new([Only::Verified])).has_news());
     }
 }

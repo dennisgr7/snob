@@ -208,7 +208,6 @@ problem-no-consent = Leer las listas de @{ $name } necesita tu sí, que se da en
 problem-own-account = Esta acción trata de otra cuenta: di cuál.
 problem-relative-dir = La carpeta donde guardar no es una ruta completa.
 problem-no-address = El webhook no tiene una dirección que se pueda usar.
-problem-two-webhooks = Una automatización envía a un webhook como máximo.
 problem-taken-lists = «{ $by }» ya lee las listas de @{ $name }.
 problem-taken-posts = «{ $by }» ya lee las publicaciones de @{ $name }.
 problem-taken-own-lists = «{ $by }» ya lee tus listas.

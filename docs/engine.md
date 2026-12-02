@@ -565,8 +565,17 @@ What it reads of posts, and how often, is docs/instagram.md, "The monitor's post
 ## Automations
 
 `snob watch` and the app's automations are one thing: steps on a canvas joined by arrows
-(`snob_core::automation`), triggers to actions to filters to one webhook (`can_join`),
-a disabled step left out of a run.
+(`snob_core::automation`), triggers to actions to filters to outputs (`can_join`), a
+disabled step left out of a run.
+
+- **The canvas runs what it draws**: each output an action reaches gets what the filters
+  of its own way there let through (`Planned::routes`; two ways into one output share
+  what both let through), and an automation may have several. The history keeps what
+  the widest way lets through (`Planned::only`). The monitor's reads that reach the same
+  outputs through the same filters are one tick, and each output is sent the tick
+  narrowed by its filters (`TickReport::narrowed`, `delivery::deliver_routed`), every
+  report queued with the marks in one transaction. `watch.toml` holds one webhook, so a
+  second is `NotInWatchToml` there.
 
 - **`watch.toml` is the automation `watch`** (`store::automations::from_watch`), and
   `snob watch` builds its entries from it (`automation::automations::watched`). The app

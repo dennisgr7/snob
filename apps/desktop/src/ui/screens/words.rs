@@ -401,7 +401,6 @@ pub fn problem_words(problem: &Problem, automation: &Automation, look: &Look) ->
         Problem::OwnAccount { .. } => look.tr("problem-own-account"),
         Problem::RelativeDir { .. } => look.tr("problem-relative-dir"),
         Problem::NoAddress { .. } => look.tr("problem-no-address"),
-        Problem::TwoWebhooks { .. } => look.tr("problem-two-webhooks"),
         Problem::Taken {
             node,
             name,

@@ -320,6 +320,7 @@ mod tests {
             only: automation::Filters::default(),
             changes: false,
             delivered: false,
+            routes: Vec::new(),
         }
     }
 

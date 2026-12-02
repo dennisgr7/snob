@@ -12,7 +12,7 @@ use crate::store::db::shared::{RUN_BEAT, Shared};
 use crate::store::paths::AppPaths;
 use crate::store::secrets::SecretStore;
 use anyhow::Result;
-use snob_core::automation::{Automation, Planned, Read, Started, Step, WATCH_TOML};
+use snob_core::automation::{self, Automation, NodeId, Planned, Read, Started, Step, WATCH_TOML};
 use snob_core::model::printable;
 use snob_core::{Epoch, Pk};
 
@@ -21,10 +21,10 @@ use super::payload::{found_event, found_payload};
 use super::read::{self, Found};
 use super::{Next, all, find, next_run, problems, watched};
 use crate::automation::monitor::RunTiming;
-use crate::automation::monitor::delivery::{Delivery, delivery_of, run_id, send_one};
+use crate::automation::monitor::delivery::{Delivery, Route, delivery_of, run_id, send_one};
 use crate::automation::monitor::payload::outgoing;
 use crate::automation::monitor::posts::refuse_what_cannot_be_saved;
-use crate::automation::monitor::run::{RunItem, RunObserver, drain_all, run_viewers};
+use crate::automation::monitor::run::{RunItem, RunObserver, drain_all, run_viewers_routed};
 use crate::foundations::exit::{ExitError, exit_code_for, from_chain};
 use crate::foundations::host::Front;
 use crate::session::app::{Acting, OpenConfig, Viewer};
@@ -299,19 +299,29 @@ async fn run_program(
             .into(),
         );
     }
-    let delivery = match delivery_of(automation.webhook()) {
-        Ok(delivery) => delivery,
-        Err(e) => return failed(e),
-    };
-    let reads = automation.reads_when(started);
-    let monitor = |delivered: bool| -> Vec<Planned> {
-        reads
+    let mut outputs: Vec<(NodeId, Delivery)> = Vec::new();
+    for (node, webhook) in automation.webhooks() {
+        match delivery_of(Some(webhook)) {
+            Ok(Some(delivery)) => outputs.push((node, delivery)),
+            Ok(None) => {}
+            Err(e) => return failed(e),
+        }
+    }
+    let routes_of = |read: &Planned| -> Vec<Route<'_>> {
+        read.routes
             .iter()
-            .filter(|read| matches!(read.what, Read::Lists | Read::Posts { .. }))
-            .filter(|read| read.delivered == delivered)
-            .cloned()
+            .filter_map(|route| {
+                outputs
+                    .iter()
+                    .find(|(node, _)| *node == route.output)
+                    .map(|(_, delivery)| Route {
+                        delivery,
+                        only: route.only.clone(),
+                    })
+            })
             .collect()
     };
+    let reads = automation.reads_when(started);
     let mut summary = RunSummary {
         spent: 0,
         code: Outcome::Ok,
@@ -320,8 +330,23 @@ async fn run_program(
         said: Vec::new(),
         found: Vec::new(),
     };
-    for (delivered, to) in [(true, delivery.as_ref()), (false, None)] {
-        let entries = watched(&monitor(delivered), in_use);
+    // The monitor's reads go together when they reach the same outputs
+    // through the same filters: one tick of an account tells them all.
+    let mut groups: Vec<(&[automation::Route], Vec<Planned>)> = Vec::new();
+    for read in reads
+        .iter()
+        .filter(|read| matches!(read.what, Read::Lists | Read::Posts { .. }))
+    {
+        match groups
+            .iter_mut()
+            .find(|(routes, _)| *routes == read.routes.as_slice())
+        {
+            Some((_, group)) => group.push(read.clone()),
+            None => groups.push((read.routes.as_slice(), vec![read.clone()])),
+        }
+    }
+    for (_, group) in &groups {
+        let entries = watched(group, in_use);
         if entries.is_empty() {
             continue;
         }
@@ -329,11 +354,12 @@ async fn run_program(
             fold(&mut summary, failed(e), observer);
             continue;
         }
-        let ran = run_viewers(
+        let to = routes_of(&group[0]);
+        let ran = run_viewers_routed(
             paths,
             secrets,
             &entries,
-            to.filter(|_| delivered),
+            &to,
             timing,
             open_config.clone(),
             &mut *make_front,
@@ -353,7 +379,7 @@ async fn run_program(
             secrets,
             automation,
             &others,
-            delivery.as_ref(),
+            &outputs,
             in_use,
             open_config,
             make_front,
@@ -361,8 +387,8 @@ async fn run_program(
         )
         .await;
         fold(&mut summary, found, observer);
-        if let Some(delivery) = delivery.as_ref() {
-            let cancel = crate::platform::system::interrupt::root();
+        let cancel = crate::platform::system::interrupt::root();
+        for (_, delivery) in &outputs {
             drain_all(paths, &cancel, delivery, false).await;
         }
     }
@@ -396,7 +422,7 @@ async fn read_others(
     secrets: &SecretStore,
     automation: &Automation,
     reads: &[&Planned],
-    delivery: Option<&Delivery>,
+    outputs: &[(NodeId, Delivery)],
     in_use: Option<Pk>,
     open_config: OpenConfig,
     make_front: &mut dyn FnMut() -> Front,
@@ -478,7 +504,7 @@ async fn read_others(
                 break;
             }
             let before = app.client().pacer().spent();
-            let part = read_one(&mut app, automation, read, delivery, observer).await;
+            let part = read_one(&mut app, automation, read, outputs, observer).await;
             let spent = app.client().pacer().spent().saturating_sub(before);
             fold(
                 &mut summary,
@@ -520,7 +546,7 @@ async fn read_one(
     app: &mut Acting,
     automation: &Automation,
     read: &Planned,
-    delivery: Option<&Delivery>,
+    outputs: &[(NodeId, Delivery)],
     observer: &mut dyn AutomationObserver,
 ) -> RunSummary {
     let found = read::read(app, &automation.id, read).await;
@@ -531,9 +557,25 @@ async fn read_one(
     };
     let lines = observer.describe_found(&found);
     observer.on_found(automation, &found, app.viewer(), &lines);
-    let to = delivery.filter(|_| read.delivered);
-    let summary = lines.join("\n");
-    if let Err(e) = deliver_found(app, automation, &found, to, &summary).await {
+    let routes: Vec<FoundRoute<'_>> = read
+        .routes
+        .iter()
+        .filter_map(|route| {
+            let (_, delivery) = outputs.iter().find(|(node, _)| *node == route.output)?;
+            let narrowed = found.narrowed(&route.only);
+            let summary = if route.only.is_empty() {
+                lines.join("\n")
+            } else {
+                observer.describe_found(&narrowed).join("\n")
+            };
+            Some(FoundRoute {
+                delivery,
+                found: narrowed,
+                summary,
+            })
+        })
+        .collect();
+    if let Err(e) = deliver_found(app, automation, &found, &routes).await {
         return failed(e);
     }
     RunSummary {
@@ -546,58 +588,70 @@ async fn read_one(
     }
 }
 
-/// Queues what an automation's action found, moves its mark in the same
-/// transaction (`automations::read::commit`), and only then sends it: silence
-/// when nothing is new, unless the webhook asks for a heartbeat.
+/// What one output of an action is sent: what its own filters let through
+/// of what the action found, and the summary of that.
+pub struct FoundRoute<'a> {
+    pub delivery: &'a Delivery,
+    pub found: Found,
+    pub summary: String,
+}
+
+/// Queues what an automation's action found for each of `routes`, moves
+/// its mark in the same transaction (`automations::read::commit`), and only
+/// then sends them: silence when nothing is new, unless the webhook asks for
+/// a heartbeat.
 pub async fn deliver_found(
     app: &mut Acting,
     automation: &Automation,
     found: &Found,
-    delivery: Option<&Delivery>,
-    summary: &str,
+    routes: &[FoundRoute<'_>],
 ) -> Result<()> {
     let at = snob_core::clock::now();
-    let news = found.has_news();
-    let made = delivery
-        .filter(|delivery| news || delivery.heartbeat)
-        .map(|delivery| {
+    let made: Vec<_> = routes
+        .iter()
+        .filter_map(|route| {
+            let news = route.found.has_news();
+            if !news && !route.delivery.heartbeat {
+                return None;
+            }
             let event = found_event(news);
             let run_id = run_id(at, app.viewer().pk);
-            let body = found_payload(automation, found, app.viewer(), &run_id, event, at);
-            let made = outgoing(delivery.format, body, summary);
+            let body = found_payload(automation, &route.found, app.viewer(), &run_id, event, at);
+            let made = outgoing(route.delivery.format, body, &route.summary);
             let form = deliveries::Form {
                 event: event.to_string(),
                 content_type: made.content_type.to_string(),
             };
-            (delivery, run_id, made.body, form)
-        });
+            Some((route.delivery, run_id, made.body, form))
+        })
+        .collect();
 
     let queued = {
         let conn = app.db().conn();
         let transaction = conn.unchecked_transaction()?;
-        let queued = match &made {
-            Some((delivery, run_id, body, form)) => {
-                let viewer = app.viewer().pk;
-                crate::store::db::users::ensure(&transaction, viewer)?;
-                crate::store::db::accounts::upsert(&transaction, viewer, true)?;
-                Some(deliveries::enqueue_as(
-                    &transaction,
-                    run_id,
-                    viewer,
-                    body,
-                    at,
-                    &delivery.destination,
-                    Some(form),
-                )?)
-            }
-            None => None,
-        };
+        let mut queued = Vec::new();
+        if !made.is_empty() {
+            let viewer = app.viewer().pk;
+            crate::store::db::users::ensure(&transaction, viewer)?;
+            crate::store::db::accounts::upsert(&transaction, viewer, true)?;
+        }
+        for (delivery, run_id, body, form) in &made {
+            queued.push(deliveries::enqueue_as(
+                &transaction,
+                run_id,
+                app.viewer().pk,
+                body,
+                at,
+                &delivery.destination,
+                Some(form),
+            )?);
+        }
         read::commit(app, &automation.id, found, at)?;
         transaction.commit()?;
         queued
     };
 
-    if let (Some(id), Some((delivery, run_id, body, form))) = (queued, made.as_ref()) {
+    for (id, (delivery, run_id, body, form)) in queued.into_iter().zip(&made) {
         send_one(app.db(), delivery, id, run_id, body, Some(form), 1).await;
     }
     Ok(())

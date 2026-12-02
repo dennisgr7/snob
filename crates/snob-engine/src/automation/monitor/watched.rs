@@ -179,6 +179,7 @@ mod tests {
             only: Filters::default(),
             changes: false,
             delivered: false,
+            routes: Vec::new(),
         }
     }
 

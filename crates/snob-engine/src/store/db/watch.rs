@@ -383,20 +383,50 @@ pub fn commit_report(
     posts: Option<&super::watch_posts::Commit>,
     delivery: Option<Queued<'_>>,
 ) -> Result<Option<i64>, StoreError> {
+    let deliveries: Vec<Queued<'_>> = delivery.into_iter().collect();
+    Ok(commit_report_all(
+        store,
+        account_pk,
+        marks,
+        at,
+        rename_cursor,
+        renames_sent,
+        posts,
+        &deliveries,
+    )?
+    .pop())
+}
+
+/// [`commit_report`] queuing a report for each of `deliveries`, in the one
+/// transaction that moves the marks.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "everything one report commits, in the one transaction that has to hold it"
+)]
+pub fn commit_report_all(
+    store: &mut super::Store,
+    account_pk: Pk,
+    marks: &[(ListKind, i64)],
+    at: Epoch,
+    rename_cursor: Option<i64>,
+    renames_sent: &[i64],
+    posts: Option<&super::watch_posts::Commit>,
+    deliveries: &[Queued<'_>],
+) -> Result<Vec<i64>, StoreError> {
     let tx = store.conn_mut().transaction()?;
 
-    let queued = match delivery {
-        Some(queued) => Some(super::deliveries::enqueue_as(
+    let mut queued = Vec::new();
+    for one in deliveries {
+        queued.push(super::deliveries::enqueue_as(
             &tx,
-            queued.run_id,
+            one.run_id,
             account_pk,
-            queued.body,
+            one.body,
             at,
-            queued.destination,
-            queued.form,
-        )?),
-        None => None,
-    };
+            one.destination,
+            one.form,
+        )?);
+    }
 
     for &(kind, snapshot_id) in marks {
         set_mark(&tx, account_pk, kind, snapshot_id, at)?;

@@ -250,6 +250,7 @@ async fn a_filter_behind_the_lists_tells_only_the_arrivals_it_lets_through() {
         only: Filters::new([Only::Verified]),
         changes: false,
         delivered: true,
+        routes: Vec::new(),
     };
     let watched = monitor::watched::watched_of_reads(&[planned], None)
         .pop()

@@ -471,8 +471,6 @@ pub enum Problem {
     RelativeDir { node: NodeId },
     #[error("the webhook has no address it can use")]
     NoAddress { node: NodeId },
-    #[error("an automation sends to one webhook at most")]
-    TwoWebhooks { node: NodeId },
     #[error("@{name}'s {what} are already read by \"{by}\"")]
     Taken {
         node: NodeId,
@@ -498,7 +496,6 @@ impl Problem {
             | Self::OwnAccount { node }
             | Self::RelativeDir { node }
             | Self::NoAddress { node }
-            | Self::TwoWebhooks { node }
             | Self::Taken { node, .. }
             | Self::NotInWatchToml { node }
             | Self::NothingToFilter { node } => Some(*node),
@@ -515,7 +512,10 @@ pub struct Program {
     /// Every enabled action a trigger leads to, in the order of their steps:
     /// what a run by hand reads.
     pub reads: Vec<Planned>,
+    /// The first enabled webhook: `watch.toml`'s one.
     pub webhook: Option<Webhook>,
+    /// Every enabled webhook, by its step: what [`Planned::routes`] name.
+    pub outputs: Vec<(NodeId, Webhook)>,
 }
 
 /// What started a run, which decides the triggers it follows.
@@ -533,13 +533,25 @@ pub struct Planned {
     pub node: NodeId,
     pub account: Account,
     pub what: Read,
-    /// The enabled filters between it and the output.
+    /// The filters every path from it goes through: what it found, kept in
+    /// its history. The widest of its paths, so each output's own
+    /// [`Route::only`] narrows it, never widens it.
     pub only: Filters,
     /// Whether it tells only what came and went since the last run: its
     /// setting, or for a step that has none, a "changes" filter after it.
     pub changes: bool,
-    /// Whether what it finds reaches the webhook.
+    /// Whether what it finds reaches an output.
     pub delivered: bool,
+    /// Each enabled output it reaches, with the filters of the way there.
+    pub routes: Vec<Route>,
+}
+
+/// An output an action reaches, and what its way there lets through. Two
+/// ways to one output are one route, through the filters both share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    pub output: NodeId,
+    pub only: Filters,
 }
 
 impl Automation {
@@ -727,28 +739,80 @@ impl Automation {
             .collect()
     }
 
-    /// What an action's accounts go through, and whether they reach an
-    /// enabled output, walking every path from it.
-    fn downstream(&self, action: NodeId) -> (Filters, bool) {
-        let mut only = Vec::new();
-        let mut delivered = false;
-        let mut seen = vec![action];
-        let mut at = 0;
-        while let Some(&now) = seen.get(at) {
-            for node in self.after(now) {
-                if seen.contains(&node.id) {
-                    continue;
+    /// Every path from `action` to where it ends, each with the enabled
+    /// filters on it and the enabled output it reaches, when it reaches one.
+    fn paths(&self, action: NodeId) -> Vec<(Vec<Only>, Option<NodeId>)> {
+        let mut done = Vec::new();
+        let mut going: Vec<(NodeId, Vec<Only>)> = vec![(action, Vec::new())];
+        while let Some((at, only)) = going.pop() {
+            let mut next = self.after(at).peekable();
+            if next.peek().is_none() {
+                if at != action {
+                    done.push((only, None));
                 }
-                seen.push(node.id);
+                continue;
+            }
+            for node in next {
                 match &node.step {
-                    Step::Filter { only: one } if node.enabled => only.push(*one),
-                    Step::Webhook(_) if node.enabled => delivered = true,
+                    Step::Filter { only: one } => {
+                        let mut more = only.clone();
+                        if node.enabled {
+                            more.push(*one);
+                        }
+                        going.push((node.id, more));
+                    }
+                    Step::Webhook(_) => {
+                        done.push((only.clone(), node.enabled.then_some(node.id)));
+                    }
                     _ => {}
                 }
             }
-            at += 1;
         }
-        (Filters::new(only), delivered)
+        done
+    }
+
+    /// What an action's accounts go through: the filters every way to an
+    /// output shares (every way, when none reaches one), whether any way
+    /// has a "changes" filter, and each output with its own filters.
+    fn downstream(&self, action: NodeId) -> (Filters, bool, Vec<Route>) {
+        let paths = self.paths(action);
+        let changes = paths.iter().any(|(only, _)| only.contains(&Only::Changes));
+        let shared = |ways: &mut dyn Iterator<Item = &Vec<Only>>| -> Filters {
+            let Some(first) = ways.next() else {
+                return Filters::default();
+            };
+            let mut kept = first.clone();
+            for way in ways {
+                kept.retain(|one| way.contains(one));
+            }
+            Filters::new(kept)
+        };
+        let mut outputs: Vec<NodeId> = paths.iter().filter_map(|(_, to)| *to).collect();
+        outputs.sort_unstable();
+        outputs.dedup();
+        let routes: Vec<Route> = outputs
+            .into_iter()
+            .map(|output| Route {
+                output,
+                only: shared(
+                    &mut paths
+                        .iter()
+                        .filter(|(_, to)| *to == Some(output))
+                        .map(|(only, _)| only),
+                ),
+            })
+            .collect();
+        let only = if routes.is_empty() {
+            shared(&mut paths.iter().map(|(only, _)| only))
+        } else {
+            shared(
+                &mut paths
+                    .iter()
+                    .filter(|(_, to)| to.is_some())
+                    .map(|(only, _)| only),
+            )
+        };
+        (only, changes, routes)
     }
 
     /// Whether the action `node` tells only what changed: its setting, or
@@ -759,7 +823,7 @@ impl Automation {
             Some(Step::Read { what, changes, .. }) => {
                 what.always_tells_changes()
                     || (what.changes_is_a_setting()
-                        && changes.unwrap_or_else(|| self.downstream(node).0.changes()))
+                        && changes.unwrap_or_else(|| self.downstream(node).1))
             }
             _ => false,
         }
@@ -772,7 +836,6 @@ impl Automation {
         if self.name.trim().is_empty() {
             problems.push(Problem::NoName);
         }
-        let mut webhooks = 0;
         for node in self.nodes.iter().filter(|node| node.enabled) {
             let id = node.id;
             match &node.step {
@@ -820,15 +883,11 @@ impl Automation {
                 }
                 Step::Manual {} => {}
                 Step::Webhook(webhook) => {
-                    webhooks += 1;
                     let usable = webhook.url.split_once("://").is_some_and(|(scheme, rest)| {
                         matches!(scheme, "http" | "https") && !rest.trim().is_empty()
                     });
                     if !usable {
                         problems.push(Problem::NoAddress { node: id });
-                    }
-                    if webhooks > 1 {
-                        problems.push(Problem::TwoWebhooks { node: id });
                     }
                 }
             }
@@ -868,16 +927,17 @@ impl Automation {
                     what,
                     changes,
                 } => {
-                    let (only, delivered) = self.downstream(node.id);
+                    let (only, filtered, routes) = self.downstream(node.id);
                     let changes = what.always_tells_changes()
-                        || (what.changes_is_a_setting() && changes.unwrap_or(only.changes()));
+                        || (what.changes_is_a_setting() && changes.unwrap_or(filtered));
                     Some(Planned {
                         node: node.id,
                         account: account.clone(),
                         what: what.clone(),
                         only,
                         changes,
-                        delivered,
+                        delivered: !routes.is_empty(),
+                        routes,
                     })
                 }
                 _ => None,
@@ -885,7 +945,19 @@ impl Automation {
             .collect()
     }
 
-    /// The enabled webhook, when there is one.
+    /// Every enabled webhook, by its step, in the order of their steps.
+    pub fn webhooks(&self) -> Vec<(NodeId, &Webhook)> {
+        self.nodes
+            .iter()
+            .filter(|node| node.enabled)
+            .filter_map(|node| match &node.step {
+                Step::Webhook(webhook) => Some((node.id, webhook)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The first enabled webhook, when there is one.
     pub fn webhook(&self) -> Option<&Webhook> {
         self.nodes
             .iter()
@@ -919,6 +991,11 @@ impl Automation {
             schedules: self.schedules().into_iter().cloned().collect(),
             reads: self.planned_reads(),
             webhook: self.webhook().cloned(),
+            outputs: self
+                .webhooks()
+                .into_iter()
+                .map(|(node, webhook)| (node, webhook.clone()))
+                .collect(),
         })
     }
 
@@ -1116,6 +1193,57 @@ mod tests {
             telling(reading(Read::Picture { save_to: None }, None), Some(true)),
         );
         assert!(!automation.planned_reads()[0].changes);
+    }
+
+    #[test]
+    fn each_output_gets_what_its_own_way_lets_through() {
+        let (mut automation, [_, action, changes, output]) = finished();
+        let public = automation.insert(Step::Filter { only: Only::Public }, (400, 100));
+        let second = automation.insert(
+            Step::Webhook(Webhook {
+                url: "https://example.com/second".into(),
+                ..Webhook::default()
+            }),
+            (600, 100),
+        );
+        automation.connect(changes, public).unwrap();
+        automation.connect(public, second).unwrap();
+        assert_eq!(automation.problems(), [], "two webhooks are fine");
+
+        let program = automation.program().unwrap();
+        assert_eq!(program.outputs.len(), 2);
+        let read = &program.reads[0];
+        assert_eq!(read.node, action);
+        assert_eq!(read.only, Filters::new([Only::Changes]), "the widest way");
+        assert_eq!(
+            read.routes,
+            [
+                Route {
+                    output,
+                    only: Filters::new([Only::Changes]),
+                },
+                Route {
+                    output: second,
+                    only: Filters::new([Only::Changes, Only::Public]),
+                },
+            ]
+        );
+
+        // Two ways into one output share what both let through.
+        automation.connect(public, output).unwrap();
+        let program = automation.program().unwrap();
+        assert_eq!(
+            program.reads[0].routes[0].only,
+            Filters::new([Only::Changes])
+        );
+
+        // A disabled output is reached by no route; a disabled filter
+        // lets everything through.
+        automation.set_enabled(second, false);
+        automation.set_enabled(public, false);
+        let program = automation.program().unwrap();
+        assert_eq!(program.reads[0].routes.len(), 1);
+        assert_eq!(program.outputs.len(), 1);
     }
 
     #[test]

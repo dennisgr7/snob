@@ -3566,6 +3566,7 @@ async fn an_automations_unfollowers_are_told_as_what_changed_since_the_last_repo
         only: Filters::new([Only::Changes]),
         changes: true,
         delivered: false,
+        routes: Vec::new(),
     };
 
     let mut app = app_on(&server, &world, tmp.path());
