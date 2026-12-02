@@ -626,6 +626,25 @@ disabled step left out of a run.
   macOS, each with its words as arguments, never a shell. **Windows shows a toast only
   through WinRT, which nothing in the tree binds, so there it is not available**: the
   app's panel says so, and a run says it in its log.
+- **Each automation keeps a library** (`automation::automations::results`): files under
+  `automations/<id>/library/` in the data directory, and those a step saved in a folder
+  the person chose, pointed at, indexed in `shared.db` (`automation_library`, migration
+  `shared/004`). **A profile picture is always kept there**, and is new when its digest
+  differs from the last one kept for the step (with or without a folder); an account
+  read leaves a JSON result with no `pfp_url`; post media with no folder is saved there.
+  **At most 500 MiB of its own files per automation**, the oldest removed first; a file
+  of the person's is never removed, and one gone is listed as unavailable. It goes with
+  its automation (`remove_with`) and with the data directory (`purge`), and Storage
+  counts it as the `automations` kind. `api::automations::AutomationLibrary` lists it
+  (`snob watch library`, the app's automation page); **no agent is offered it**, since
+  every result is a path on this computer.
+- **Whether anything runs the schedules**: every scheduler writes down when it last
+  asked (`Shared::scheduler_asked`: `watch once --when-due`, the loops of `snob watch`,
+  `run_due`), and a listing's `scheduler_alive` says one asked within 30 minutes
+  (`automations::scheduler_alive`). The app, while open, starts `watch once --when-due`
+  every 15 minutes (`exe::Work::WhenDue`, `automations::run_when_due`) unless its setting
+  is off. **Installing or removing a system timer from snob is not built**: `watch unit`
+  prints one.
 
 ## Telemetry
 

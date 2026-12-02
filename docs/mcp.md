@@ -195,6 +195,7 @@ from for want of one as old as `since` asked, and `alone`, the one whole capture
 nothing to compare with and which side is missing (`later`, `earlier`).
 
 **Never offered**: `login`, `import dyi`, `update`, setting up or changing an automation,
+an automation's library (`snob watch library`: every result is a path on this computer),
 and **a path or file name as an argument** (docs/engine.md, "One engine, every front",
 says why). The list depends on the server's flags alone.
 
