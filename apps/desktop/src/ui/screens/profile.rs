@@ -33,6 +33,7 @@ use crate::theme::motion;
 use crate::theme::tokens::{frame, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
+use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Tone, icon};
 use crate::ui::shell::{
@@ -1225,9 +1226,7 @@ fn count_button(
         .rounded(px(shape::CONTROL_RADIUS))
         .focus_visible(parts::focus_ring(&palette))
         .when(enabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(move |style| style.bg(color(palette.frame)))
+            button.cursor_pointer().child(Lively::on_panel(&palette))
         })
         .children(number.map(|number| {
             div()

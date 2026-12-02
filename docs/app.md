@@ -35,6 +35,11 @@ whether or not it is enabled.
   its room above the screen and covers nothing; it waits while a menu, a question or a
   sheet is over the screen. The crash card on Home stays: it is the report; the strip is
   the record.
+- **A control answers the pointer** (`ui::lively`, `state::touch`): a wash that comes
+  and goes under it, a flash as it is pressed, and, where the control is a drawing
+  alone, the drawing dipping under the press and popping as what it stands for turns
+  on. Under less motion the wash is at once and nothing changes size. Rows of a list
+  and the window's own buttons keep the plain wash.
 - **Search** is a title until what it shows comes next.
 
 ### Home

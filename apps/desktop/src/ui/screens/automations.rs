@@ -28,6 +28,7 @@ use crate::theme::motion;
 use crate::theme::tokens::{Scheme, shape};
 use crate::ui::assets;
 use crate::ui::automations::{AutomationsPage, Item};
+use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, Tone, icon};
 use crate::ui::shell::{Phase, Shell};
@@ -607,10 +608,7 @@ pub(super) fn tool_button(
         .rounded(px(shape::CONTROL_RADIUS))
         .focus_visible(parts::focus_ring(&palette))
         .when(enabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(move |style| style.bg(color_at(palette.text, 0.07)))
-                .active(move |style| style.bg(color_at(palette.text, 0.12)))
+            button.cursor_pointer().child(Lively::tint(&palette, 0.07))
         })
         .tooltip(parts::tip(tip))
         .child(icon(drawing, 16.).text_color(color(if enabled {

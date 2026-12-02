@@ -25,6 +25,7 @@ use gpui_kit::{
 };
 
 use super::assets;
+use super::lively::Lively;
 use super::look::{Look, color, color_at, sp};
 use crate::backend::Account;
 use crate::theme::fonts::SANS;
@@ -258,12 +259,18 @@ pub fn icon_button(
         look.palette.disabled_text
     };
     let label = label.into();
-    plain_button(id, label.clone(), Kind::Secondary, enabled, look)
+    still_button(id, label.clone(), Kind::Secondary, enabled, look)
         .w(sp(FIELD_HEIGHT))
         .h(sp(FIELD_HEIGHT))
         .px(px(0.))
         .tooltip(tip(label))
-        .child(icon(drawing, 18.).text_color(color(ink)))
+        .map(|button| {
+            if enabled {
+                button.child(Lively::on_panel(&look.palette).glyph(drawing, 18., color(ink)))
+            } else {
+                button.child(icon(drawing, 18.).text_color(color(ink)))
+            }
+        })
 }
 
 /// A button for a row of the settings or a card: lower and narrower than
@@ -363,7 +370,7 @@ pub fn segment(
                 segment
                     .border_color(gpui_kit::transparent_black())
                     .text_color(color(palette.secondary))
-                    .hover(move |style| style.bg(color_at(palette.text, 0.06)))
+                    .child(Lively::tint(&palette, 0.06))
             }
         })
         .child(label)
@@ -410,15 +417,35 @@ pub fn icon_segment(
             } else {
                 segment
                     .border_color(gpui_kit::transparent_black())
-                    .hover(move |style| style.bg(color_at(palette.text, 0.06)))
+                    .child(Lively::tint(&palette, 0.06))
             }
         })
         .child(icon(drawing, 16.).text_color(color(ink)))
 }
 
 /// A button's shape and states, with nothing in it yet: what a button that
-/// shows a drawing beside its words is built from.
+/// shows a drawing beside its words is built from. **It answers the
+/// pointer** ([`Lively`]): a wash under it, a flash as it is pressed.
 pub fn plain_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    kind: Kind,
+    enabled: bool,
+    look: &Look,
+) -> Button {
+    let button = still_button(id, label, kind, enabled, look);
+    if !enabled {
+        return button;
+    }
+    button.child(match kind {
+        Kind::Primary => Lively::on_accent(&look.palette),
+        Kind::Secondary => Lively::on_panel(&look.palette),
+    })
+}
+
+/// [`plain_button`] without what answers the pointer, for a button that
+/// brings its own.
+fn still_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     kind: Kind,
@@ -450,13 +477,11 @@ pub fn plain_button(
                 .bg(color(palette.accent))
                 .border_color(color(palette.accent))
                 .text_color(color(palette.on_accent))
-                .hover(move |style| style.bg(color_at(palette.accent, 0.88)))
                 .cursor_pointer(),
             Kind::Secondary => button
                 .bg(color(palette.panel))
                 .border_color(color(palette.control_line))
                 .text_color(color(palette.text))
-                .hover(move |style| style.bg(color(palette.frame)))
                 .cursor_pointer(),
         }
     }
@@ -571,7 +596,7 @@ pub fn chip(
                 chip.bg(color(palette.panel))
                     .border_color(color(palette.control_line))
                     .text_color(color(palette.secondary))
-                    .hover(move |style| style.bg(color_at(palette.text, 0.06)))
+                    .child(Lively::tint(&palette, 0.06).round())
             }
         })
         .child(shown.into())
@@ -655,9 +680,9 @@ pub fn menu_item(
         .rounded(px(shape::CONTROL_RADIUS))
         .text_size(sp(14.))
         .text_color(color(palette.text))
-        .hover(move |style| style.bg(color(palette.frame)))
         .focus_visible(focus_ring(&palette))
         .cursor_pointer()
+        .child(Lively::on_panel(&palette))
         .child(icon(drawing, 16.).text_color(color(palette.text)))
         .child(label)
 }

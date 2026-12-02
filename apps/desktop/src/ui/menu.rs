@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, FontWeight, MouseButton, Role, Window, div, px};
 
 use super::assets;
+use super::lively::Lively;
 use super::look::{Look, color, color_at, sp};
 use super::parts::{self, Kind, icon};
 use super::screens::handle;
@@ -53,9 +54,9 @@ fn item(id: &'static str, label: String, look: &Look) -> Button {
         .rounded(px(shape::CONTROL_RADIUS))
         .text_size(sp(14.))
         .text_color(color(palette.text))
-        .hover(move |style| style.bg(color(palette.frame)))
         .focus_visible(parts::focus_ring(&palette))
         .cursor_pointer()
+        .child(Lively::on_panel(&palette))
 }
 
 /// Who the menu is about: the picture a little larger, centered beside the
@@ -233,9 +234,9 @@ pub fn render(
                     .justify_start()
                     .rounded(px(shape::CONTROL_RADIUS))
                     .text_color(color(palette.text))
-                    .hover(move |style| style.bg(color(palette.frame)))
                     .focus_visible(parts::focus_ring(&palette))
                     .cursor_pointer()
+                    .child(Lively::on_panel(&palette))
                     .child(
                         div()
                             .relative()

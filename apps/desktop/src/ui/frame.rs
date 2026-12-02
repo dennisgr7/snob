@@ -30,6 +30,7 @@ use gpui_kit::{
 };
 
 use super::assets;
+use super::lively::Lively;
 use super::look::{Look, color, color_at, sp};
 use super::parts::{self, icon};
 use super::shell::Shell;
@@ -486,10 +487,7 @@ fn back(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<AnyElemen
             .rounded(px(shape::CONTROL_RADIUS))
             .focus_visible(parts::focus_ring(&palette))
             .when(can, |button| {
-                button
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(color_at(palette.text, 0.07)))
-                    .active(move |style| style.bg(color_at(palette.text, 0.12)))
+                button.cursor_pointer().child(Lively::tint(&palette, 0.07))
             })
             .tooltip(parts::tip(tip))
             // The frame's, as the rail's drawings are: not the text's size.

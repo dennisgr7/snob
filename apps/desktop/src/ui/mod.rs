@@ -6,8 +6,8 @@
 //! profile ([`overlays`]) and a list moved out to a window of its own
 //! ([`detached`]); and the one way a view asks for its next frame
 //! ([`frames`]); the moment a screen's words are said against ([`now`]);
-//! and how the person last acted, which a control's press is recorded with
-//! ([`input`]).
+//! how the person last acted, which a control's press is recorded with
+//! ([`input`]); and what a control shows of the pointer on it ([`lively`]).
 //!
 //! **A view draws what the state says and says what the person did.** What
 //! follows from it is decided in `state` and done by the shell, so a screen
@@ -22,6 +22,7 @@ pub mod detached;
 pub mod frame;
 pub mod frames;
 pub mod input;
+pub mod lively;
 pub mod look;
 pub mod menu;
 pub mod now;

@@ -45,6 +45,7 @@ use crate::state::scan::{self as scan_state, Line};
 use crate::theme::motion;
 use crate::theme::tokens::shape;
 use crate::ui::assets;
+use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Tone};
 use crate::ui::screens::profile::{as_account, grouped, unread_words};
@@ -1012,7 +1013,7 @@ fn choice_row(
         .rounded(px(shape::CONTROL_RADIUS))
         .focus_visible(parts::focus_ring(&palette))
         .cursor_pointer()
-        .hover(move |style| style.bg(color(palette.frame)))
+        .child(Lively::on_panel(&palette))
         .child(mark)
         .child(
             div()
