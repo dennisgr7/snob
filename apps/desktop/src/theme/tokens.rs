@@ -204,12 +204,13 @@ pub mod frame {
     /// what scrolls, lay over what goes under them. **No blur**: GPUI draws
     /// nothing through a filter, so what is under shows through this much
     /// of a plain color, kept high enough for the words over it to hold
-    /// their contrast.
-    pub const VEIL: f32 = 0.8;
+    /// their contrast and for rows passing under a heading not to be read
+    /// through it (at 0.8 they were).
+    pub const VEIL: f32 = 0.88;
     /// How tall the fade is at an edge content is scrolled past: under the
     /// band or a heading it goes on from their veil, at the bottom it is
     /// the frame's color.
-    pub const FADE: f32 = 20.0;
+    pub const FADE: f32 = 28.0;
     /// How much of the frame's color a fade starts from.
     pub const FADE_ALPHA: f32 = 0.9;
     /// The shadow inside the panel's sides, in the frame's color.
