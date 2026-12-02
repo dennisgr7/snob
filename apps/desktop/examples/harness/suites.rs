@@ -390,7 +390,6 @@ const SCREENS: [&str; 63] = [
     "automation-schedule-month",
     "automation-schedule-advanced",
     "automation-leave",
-    "failure-offer",
     "profile",
     "profile-scrolled",
     "profile-split",
@@ -414,6 +413,7 @@ const SCREENS: [&str; 63] = [
     "people-incomplete",
     "home-scans",
     "automation-suggestions",
+    "failure-offer",
     "paste-browsers",
     "reels-paused",
     "reels",
@@ -653,8 +653,10 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         "failure-offer" => {
             // A failure worth an export kept from the run before, as one
             // leaves it, so the question offering one comes at this start,
-            // over everything (`ui/offer.rs`). What the editor asked goes
-            // with the closed window.
+            // over everything (`ui/offer.rs`). Taken where the next screen
+            // starts the app again anyway, so that no screen after it
+            // starts from another state. It is shown once: the next start
+            // does not ask again.
             stage.close().await?;
             seed_an_offer(&stage.root)?;
             let app = stage.open().await?;
@@ -665,21 +667,17 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             pictures_settled(stage).await;
         }
         "profile" => {
-            // "Not now": the run asks no more. The account in use is
-            // `someone`. **One page of posts**: a test build has no browser,
-            // and the engine reads a profile's posts past their first page
-            // from the browser alone, so what is said while it reads on,
-            // rests or has read them all is not pictured here
+            // The account in use is `someone`. What the editor asked is
+            // answered first. **One page of posts**: a test build has no
+            // browser, and the engine reads a profile's posts past their
+            // first page from the browser alone, so what is said while it
+            // reads on, rests or has read them all is not pictured here
             // (`tests/app/profile.rs` has each, on the script).
             let app = stage.app()?;
-            app.click("offer-not-now").await?;
-            app.until("the offer answered", |seen| {
-                scenarios::bounds(seen, "offer").is_err()
-            })
-            .await?;
-            // From the section the editor was in, as the pictures were
-            // first taken.
-            app.click("rail-automations").await?;
+            let seen = app.look().await?;
+            if scenarios::bounds(&seen, "leave-discard").is_ok() {
+                app.click("leave-discard").await?;
+            }
             app.click("account").await?;
             app.click("menu-profile").await?;
             app.until_screen("profile").await?;
