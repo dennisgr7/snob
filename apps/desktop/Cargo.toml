@@ -91,6 +91,10 @@ wiremock = "0.6"
 # The harness compares a screenshot with the approved one, pixel by pixel:
 # PNG read and written, nothing else of it.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# The harness looks for the test seams' words in the app's binary of some
+# 450 MB, which a window-by-window comparison took a minute over in a debug
+# build: the version GPUI already locks here.
+memchr = { version = "2", default-features = false, features = ["std"] }
 # The harness reads what the app's process costs at rest: its memory and
 # its share of a processor, the same call on the three systems.
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }

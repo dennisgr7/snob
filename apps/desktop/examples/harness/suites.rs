@@ -2032,15 +2032,13 @@ fn no_test_mode_in_a_release() -> Outcome {
             return outcome.failed(format!("the default build links {seam}"));
         }
     }
-    // And what is in the binary of a build without the feature.
-    let plain = crate::target_dir().join("plain");
-    let built = cargo(&[
-        "build",
-        "--bin",
-        "snob-desktop",
-        "--target-dir",
-        &plain.display().to_string(),
-    ]);
+    // And what is in the binary of a build without the feature, built in
+    // the test build's own target directory: every crate the feature leaves
+    // alone is shared, where a directory of its own built the whole app
+    // again (3.4 min and 4.5 GiB, measured 2026-12-02 on a 4-core Linux
+    // container). It takes the test build's place there, which is built
+    // again (a link, nothing compiled) once it has been read.
+    let built = cargo(&["build", "--bin", "snob-desktop"]);
     match built {
         Ok(built) if built.status.success() => {}
         Ok(built) => {
@@ -2048,10 +2046,14 @@ fn no_test_mode_in_a_release() -> Outcome {
         }
         Err(e) => return outcome.failed(format!("cargo did not run: {e}")),
     }
-    let exe = plain
+    let exe = crate::target_dir()
         .join("debug")
         .join(format!("snob-desktop{}", std::env::consts::EXE_SUFFIX));
-    let bytes = match std::fs::read(&exe) {
+    let read = std::fs::read(&exe);
+    if let Err(e) = test_build() {
+        return outcome.failed(format!("{e:#}"));
+    }
+    let bytes = match read {
         Ok(bytes) => bytes,
         Err(e) => return outcome.failed(format!("{}: {e}", exe.display())),
     };
@@ -2069,10 +2071,7 @@ fn no_test_mode_in_a_release() -> Outcome {
         "--sandbox-root",
         "--ig-base-url",
     ] {
-        if bytes
-            .windows(seam.len())
-            .any(|window| window == seam.as_bytes())
-        {
+        if memchr::memmem::find(&bytes, seam.as_bytes()).is_some() {
             return outcome.failed(format!("the binary without the feature holds \"{seam}\""));
         }
     }

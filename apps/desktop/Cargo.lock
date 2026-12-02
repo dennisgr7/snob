@@ -7468,6 +7468,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "jiff",
+ "memchr",
  "proptest",
  "raw-window-handle",
  "serde",
