@@ -148,6 +148,7 @@ closed! {
         InvalidUrl = "invalid_url",
         Login = "login",
         Other = "other",
+        BrowserOnly = "browser_only",
     }
 }
 

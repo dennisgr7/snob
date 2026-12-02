@@ -33,9 +33,9 @@ impl IgClient {
     /// by `IgClient::answer_from_page`; what it says is the caller's to decode.
     pub(crate) async fn ask_page(&self, ask: Ask, referrer: &str) -> Result<Told, IgError> {
         let Some(page) = self.page.as_deref() else {
-            return Err(IgError::Browser(
-                "this client sends without a browser, which has no page to ask".into(),
-            ));
+            return Err(IgError::BrowserOnly {
+                what: "the answers of Instagram's page",
+            });
         };
         // Before paying: a refused intent costs nothing, and a push-back the
         // browser heard stops this with its cause, not written down again.
@@ -995,7 +995,7 @@ mod tests {
         let client = crate::client::harness::client_with(&server, Pacer::unlimited());
         assert!(!client.has_page());
         let error = client.ask_page(Ask::Viewer, "/").await.unwrap_err();
-        assert!(matches!(error, IgError::Browser(_)), "{error:?}");
+        assert!(matches!(error, IgError::BrowserOnly { .. }), "{error:?}");
         assert!(server.received_requests().await.unwrap().is_empty());
     }
 
