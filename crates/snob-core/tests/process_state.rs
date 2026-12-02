@@ -66,6 +66,11 @@ const PROCESS_STATE: &[(&str, &str, &str)] = &[
         "what the first Engine::open set for the process, which a second open is held to (engine_open)",
     ),
     (
+        "crates/snob-engine/src/platform/system/crash.rs",
+        "INSTALLED",
+        "what a native crash's handler reads, installed once a process by telemetry::begin",
+    ),
+    (
         "crates/snob-engine/src/platform/system/exe.rs",
         "PROGRAM",
         "the binary the engine starts for its own processes; set at start-up; Engine::open's alone from wave 1 (DESIGN 1.3)",

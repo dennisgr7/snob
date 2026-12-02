@@ -201,6 +201,11 @@ document for the same action).
   `SNOB_TEST_REQUIRE_FFMPEG=1`, which CI sets on the runners it installs one on (Linux,
   and `tools/ci/`); on Windows and macOS they skip on purpose until a pinned build is
   installed there. Every other ffmpeg test uses `common::fake_ffmpeg`.
+- **The test that crashes on purpose** (`crates/snob-engine/tests/crash.rs`, a native
+  crash's record) crashes a child process of itself, recording into a temporary
+  directory; the child keeps no core and, on Windows, shows no error box
+  (`SEM_NOGPFAULTERRORBOX`), so no window opens. It is skipped under Miri or a
+  sanitizer, which take faults for themselves.
 - **A test listens on loopback only**: Windows Firewall asks about any program listening
   elsewhere, and a test binary is a new program every build. The one test that must hold
   a wildcard (`snob-mcp`'s `http.rs`) runs on CI or with `SNOB_TEST_WILDCARD=1`.

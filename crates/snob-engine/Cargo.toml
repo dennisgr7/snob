@@ -103,9 +103,13 @@ base64.workspace = true
 # `RtlGetVersion` and `GlobalMemoryStatusEx`, the system's version and its
 # memory for what snob records of the machine (`platform::system::machine`):
 # `Wdk_System_SystemServices` declares the first, and both name types of
-# `Win32_System_SystemInformation`. No crate is added.
+# `Win32_System_SystemInformation`. A native crash's record
+# (`platform::system::crash`): `SetUnhandledExceptionFilter` needs
+# `Diagnostics_Debug` and `Kernel` (its `EXCEPTION_POINTERS`), the image's size
+# `ProcessStatus` (`K32GetModuleInformation`), and `WriteFile` `IO`. No crate
+# is added.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_System_SystemInformation"] }
+windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_ProcessStatus", "Win32_System_SystemInformation"] }
 # Native Windows Credential Manager store.
 windows-native-keyring-store.workspace = true
 

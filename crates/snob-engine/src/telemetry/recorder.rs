@@ -9,7 +9,8 @@
 //! (`Event::Dropped`). A write that fails drops its batch; a data directory
 //! that is gone (a purge) is never made again. The setting is read again at
 //! every write, so turning it off stops a running app or server within
-//! seconds.
+//! seconds. What a panic or a native crash of another process left in the
+//! directory is written at this process's first write.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ use snob_core::telemetry::{
 };
 
 use super::setting;
+use crate::platform::system::crash;
 use crate::platform::system::sync::lock;
 use crate::store::fs_security;
 use crate::store::paths::AppPaths;
@@ -62,6 +64,10 @@ const STOP_WAIT: Duration = Duration::from_secs(2);
 
 /// What a panic leaves for the next process (`telemetry/crash-*.json`).
 const CRASH_PREFIX: &str = "crash-";
+
+/// Where a native crash's event is placed in its run: last, since the
+/// process ended there, and the handler cannot read the run's count.
+const CRASHED_SEQ: u32 = u32::MAX;
 
 /// The events waiting to be written, and how many were dropped since the
 /// last write.
@@ -258,6 +264,12 @@ impl Recorder {
     /// Whether it writes under `paths`.
     pub fn records_into(&self, paths: &AppPaths) -> bool {
         self.inner.paths.telemetry_dir() == paths.telemetry_dir()
+    }
+
+    /// The number of this process's run, which a native crash's record
+    /// carries.
+    pub fn run(&self) -> u64 {
+        self.inner.run
     }
 
     /// What the process was started as.
@@ -645,34 +657,46 @@ pub(super) fn unattended(role: Role) -> bool {
     !matches!(role, Role::Command | Role::App | Role::Embedded)
 }
 
-/// Writes what panics left in `dir` and removes their files. Whether any
-/// was found.
+/// Writes what panics and native crashes left in `dir` and removes their
+/// files. Whether any was found.
 fn adopt_crashes(store: &mut Telemetry, dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
-    let left: Vec<PathBuf> = entries
+    let left: Vec<(PathBuf, bool)> = entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(CRASH_PREFIX) && name.ends_with(".json"))
+        .filter_map(|path| {
+            let name = path.file_name().and_then(|name| name.to_str())?;
+            if name.starts_with(CRASH_PREFIX) && name.ends_with(".json") {
+                Some((path, false))
+            } else if crash::is_left(name) {
+                Some((path, true))
+            } else {
+                None
+            }
         })
         .collect();
     let mut found = None;
-    for file in left {
-        let read = std::fs::read(&file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Left>(&bytes).ok());
-        if let Some(Left { record, mut tail }) = read {
-            let at = record.at;
-            tail.push(record);
-            if let Err(e) = store.write(&tail) {
-                tracing::debug!(error = %e, "a panic's record could not be written");
+    for (file, native) in left {
+        let read = if native {
+            native_crash(&file).map(|record| vec![record])
+        } else {
+            std::fs::read(&file)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Left>(&bytes).ok())
+                .map(|Left { record, mut tail }| {
+                    tail.push(record);
+                    tail
+                })
+        };
+        if let Some(records) = read {
+            let at = records.last().map(|record| record.at);
+            if let Err(e) = store.write(&records) {
+                tracing::debug!(error = %e, "a crash's record could not be written");
                 continue;
             }
-            found = found.max(Some(at));
+            found = found.max(at);
         }
         let _ = std::fs::remove_file(&file);
     }
@@ -680,6 +704,32 @@ fn adopt_crashes(store: &mut Telemetry, dir: &Path) -> bool {
         super::offer::raise(store, OfferAfter::Crash, at);
     }
     found.is_some()
+}
+
+/// The event a native crash's record in `file` says: the last of its run,
+/// at the moment it happened (now, when it did not say).
+fn native_crash(file: &Path) -> Option<Record> {
+    let mut bytes = Vec::with_capacity(crash::SIZE);
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(std::fs::File::open(file).ok()?, crash::SIZE as u64 + 1),
+        &mut bytes,
+    )
+    .ok()?;
+    let left = crash::Left::read(&bytes)?;
+    Some(Record {
+        at: if left.at_ms > 0 {
+            EpochMs::new(left.at_ms)
+        } else {
+            now_ms()
+        },
+        run: left.run,
+        seq: CRASHED_SEQ,
+        event: Event::Crashed {
+            code: left.code,
+            in_snob: left.offset.is_some(),
+            offset: left.offset,
+        },
+    })
 }
 
 /// A file's modification time and length: what tells it changed.

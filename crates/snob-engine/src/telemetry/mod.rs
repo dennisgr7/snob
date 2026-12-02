@@ -47,22 +47,38 @@ static RECORDER: OnceLock<Recorder> = OnceLock::new();
 
 /// Begins recording for this process as `process`, under `paths`: the first
 /// call wins, and later ones change nothing. Reads the setting and the
-/// environment, records `Started`, and from now on keeps a panic's record.
+/// environment, records `Started`, and from now on keeps a panic's record
+/// and, unless the environment turns recording off for good, a native
+/// crash's (`platform::system::crash`).
 pub fn begin(paths: &AppPaths, process: Process) {
     let mut began = false;
-    RECORDER.get_or_init(|| {
+    let off_by_env = setting::off_by_env();
+    let recorder = RECORDER.get_or_init(|| {
         began = true;
-        Recorder::start(paths, process, setting::off_by_env())
+        Recorder::start(paths, process, off_by_env)
     });
     if began {
+        if !off_by_env {
+            crate::platform::system::crash::install(&paths.telemetry_dir(), recorder.run(), armed);
+        }
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             if let (Some(recorder), Some(at)) = (RECORDER.get(), info.location()) {
                 recorder.panicked(at.file(), at.line());
             }
+            // The abort that follows is this panic's, recorded already.
+            if cfg!(panic = "abort") {
+                crate::platform::system::crash::forgo();
+            }
             previous(info);
         }));
     }
+}
+
+/// Whether a native crash now leaves its record: while the process records.
+/// Called in a signal handler, so it only loads atomics.
+fn armed() -> bool {
+    RECORDER.get().is_some_and(Recorder::enabled)
 }
 
 /// Records `event`. Never blocks and never fails; nothing when off or

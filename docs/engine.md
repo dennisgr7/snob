@@ -516,7 +516,16 @@ as not known.
 - **Crash reports**: every process nobody watches keeps one in the log's directory, sent
   nowhere (`log::keep_crashes`): the app, which offers it at the next start, `snob mcp`,
   and the processes the commands, the app and a timer start (`unwatched` in `main.rs`).
-  A command a person typed shows its panic on the terminal.
+  A command a person typed shows its panic on the terminal. **A native crash** (a
+  signal on Unix, an exception nothing handled on Windows) leaves a record of 40 bytes
+  while the process records (`platform::system::crash`, installed by
+  `telemetry::begin`): the signal or the exception's code, and the faulting
+  instruction's distance from the start of snob's executable in memory when it lies
+  there, which the release's symbols turn into a line. No minidump: one carries stack
+  memory, which may hold a name or a token. The handler allocates nothing, takes no
+  lock and formats nothing, runs on the thread's alternate stack, and hands the fault on
+  to what was installed before it (Rust's stack-overflow guard, the default action), so
+  the process dies as it would have; a panic's abort is not recorded twice.
 - **`tokio` with exactly two workers** (`main.rs`), so a blocked task cannot starve the
   Ctrl+C handler.
 - **Every future `main`, `run` and `dispatch` awaits goes through `boxed`** (`main.rs`),
@@ -712,7 +721,12 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   "Settings"). MCP shows none: no person reads its standard error.
 - **A panic** leaves its record and the 64 events before it in
   `telemetry/crash-<ms>-<pid>.json`, written at once; the next process to write moves it
-  into the file and raises the offer.
+  into the file and raises the offer. **A native crash** leaves
+  `telemetry/native-<run>.crash` (Rust section, "Crash reports"), which the next process
+  to write turns into `Crashed`, the last event of the run that crashed, and offers the
+  same way. What was queued and not written yet, at most the last 2 s, is lost with the
+  process. The native handler is not even installed when the environment turns
+  recording off.
 - **Forgetting** (`telemetry::forget`) is done on the writer's thread: what is queued
   is dropped and the file let go of before the directory goes, which Windows needs.
   Recording goes on into a file made again at the next write; the choice stays.

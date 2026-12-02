@@ -25,6 +25,7 @@ Platform code compiles only on that OS's CI job. The engine's is under
 | `platform/system/local_socket.rs` | named pipe, user DACL (`store/windows_user.rs`) | `0600` socket, `peer_cred` |
 | `browser/owner/end_of_session.rs` | hidden window hearing the session end | |
 | `platform/system/parent.rs` | ToolHelp, `OpenProcess`, `WaitForSingleObject` | `pidfd` (Linux), `kqueue` (macOS), `getppid` |
+| `platform/system/crash/` | `SetUnhandledExceptionFilter`, the image from `GetModuleHandleW` and `K32GetModuleInformation` | `sigaction` on an alternate stack, the faulting instruction from `ucontext_t` (x86-64 and ARM64), the image from `dl_iterate_phdr` (Linux) or `dladdr` and the Mach-O header (macOS) |
 | `browser/headless/`, `browser/cdp/` | | `kill(pid, 0)`, `gethostname`, refusing root |
 | `accounts/relay/`, `snob-mcp`'s `http/socket.rs` | | `peer_cred` against `geteuid` |
 | `platform/system/power/` | power requests, EcoQoS | logind inhibitor, `SCHED_BATCH` (Linux); `caffeinate` (macOS) |

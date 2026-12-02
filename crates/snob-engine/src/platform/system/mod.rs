@@ -1,7 +1,7 @@
 //! What snob asks of the operating system: starting a process and tying its
 //! life to this one, hearing that this one should stop, a place two of
-//! snob's processes meet, power, chance, where the person sits, and what
-//! the machine is.
+//! snob's processes meet, power, chance, where the person sits, what the
+//! machine is, and a record of a native crash.
 //!
 //! **Nothing here knows Instagram, an account or a walk.** A module of this
 //! directory names the rest of the engine only through `host`, to say a
@@ -10,6 +10,7 @@
 //! The per-platform halves are in docs/release.md, "Platforms".
 
 pub mod child;
+pub mod crash;
 pub mod detach;
 pub mod env;
 pub mod exe;

@@ -251,6 +251,71 @@ fn a_panic_is_written_by_the_next_process() {
     );
 }
 
+/// What a native crash left is written by the next process as the last
+/// event of the crashed run, at the moment it happened, and offered.
+#[test]
+fn a_native_crash_is_written_by_the_next_process_as_the_end_of_its_run() {
+    let (_tmp, paths) = sandbox();
+    let first = Recorder::start(&paths, COMMAND, false);
+    first.record(Event::Setting { on: true });
+    first.flush(Duration::from_secs(5));
+    let run = first.run();
+    let at = now_ms().get() - 1_000;
+    let left = crash::Left {
+        code: 11,
+        offset: Some(0x4_2a10),
+        at_ms: at,
+        run,
+    };
+    std::fs::write(
+        paths.telemetry_dir().join(crash::file_name(run)),
+        left.bytes(),
+    )
+    .unwrap();
+    std::fs::write(
+        paths.telemetry_dir().join("native-0000000000000001.crash"),
+        b"not one",
+    )
+    .unwrap();
+    std::mem::forget(first);
+
+    let next = Recorder::start(&paths, COMMAND, false);
+    next.flush(Duration::from_secs(5));
+    let records = super::super::recorded(&paths, 100).unwrap();
+    let crashed: Vec<&Record> = records
+        .iter()
+        .filter(|record| matches!(record.event, Event::Crashed { .. }))
+        .collect();
+    assert_eq!(
+        crashed,
+        [&Record {
+            at: EpochMs::new(at),
+            run,
+            seq: CRASHED_SEQ,
+            event: Event::Crashed {
+                code: 11,
+                in_snob: true,
+                offset: Some(0x4_2a10),
+            },
+        }],
+        "{records:#?}"
+    );
+    assert_eq!(
+        super::super::offer::pending(&paths),
+        Some(OfferAfter::Crash)
+    );
+    let left: Vec<String> = std::fs::read_dir(paths.telemetry_dir())
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| crash::is_left(name))
+        .collect();
+    assert!(
+        left.is_empty(),
+        "both files are gone, the unreadable one too: {left:?}"
+    );
+}
+
 #[test]
 fn an_answered_offer_is_cleared_and_a_shown_one_is_not() {
     use super::super::offer;
