@@ -390,3 +390,28 @@ takes no permit and is not counted.
 | Sessions (revisions before 2026-07-28) | 8 (the idlest without a call closes for a new one); 30 min idle |
 | Connections | 32, counted against those that have shown the key |
 | First request; headers and idle | 2 s; 10 s, 16 KiB buffer |
+
+## What is recorded
+
+The server records its use as every front does (docs/engine.md, "Telemetry"),
+through `telemetry.rs`, the one file that maps its words to the vocabulary:
+
+- **A call**: its tool, the names of the arguments it carried (each a token of
+  `McpArg`, and how many names no tool declares), never a value or a length; the
+  transport; what it came to, read off its answer (`ok`, `asked`, `refused`,
+  `failed`, `busy`, ...); and how long it took. A name a client made up for a
+  tool is not recorded.
+- **The yes**: how it was asked (a form, `elicitation/create`, the chat, a card)
+  and what came of it (given, declined, pending, used, expired, ...).
+- **A limit** that refused a call (`limits.rs`), and the day's cap on an agent's
+  writes (`mcp_write_cap`).
+- **The process**: begun as `mcp` or `mcp_http` before the first call, so a host
+  that links `snob-mcp` alone records as the server too; the notice
+  (`telemetry::notice::TEXT`) is said once on standard error, which nobody may
+  read, so the command line and the app say it too.
+
+**The server never shows, exports or forgets what was recorded**, and no tool,
+argument or instruction says anything of it: what was recorded of a person's
+use is theirs to read and hand over, and an agent never names a file on this
+computer. A failure under the server is offered for export by the next command
+a person types, or the app (`unattended`).

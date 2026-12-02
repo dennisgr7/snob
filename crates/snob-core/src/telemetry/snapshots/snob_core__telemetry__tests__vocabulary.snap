@@ -567,6 +567,8 @@ YesAnswer
   nobody_to_ask
   used
   expired
+  canceled
+  crowded
 McpLimit
   calls
   spending

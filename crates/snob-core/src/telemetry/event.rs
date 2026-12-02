@@ -597,6 +597,10 @@ closed! {
         NobodyToAsk = "nobody_to_ask",
         Used = "used",
         Expired = "expired",
+        /// The call was canceled, or the server stopped, while it was asked.
+        Canceled = "canceled",
+        /// Too many answers were outstanding to take one more.
+        Crowded = "crowded",
     }
 }
 

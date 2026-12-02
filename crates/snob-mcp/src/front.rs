@@ -58,6 +58,8 @@ pub struct ServerEnv {
     writes_a_day: u32,
     /// The server's stop, which every call's cancel is a child of.
     stop: CancelToken,
+    /// What this process is, as its recorder was begun with.
+    process: snob_core::telemetry::Process,
     engine: OnceCell<Engine>,
 }
 
@@ -82,6 +84,7 @@ impl ServerEnv {
             trust: config.trust,
             helper: config.helper,
             transport: config.transport,
+            process: config.process,
             max_wait: crate::MAX_WAIT,
             writes_a_day: snob_engine::agents::mcp_acts::WRITES_A_DAY,
             stop: CancelToken::default(),
@@ -132,7 +135,7 @@ impl ServerEnv {
             writes_a_day: self.writes_a_day,
             notices: Arc::new(TracingNotices),
             stop: self.stop.clone(),
-            process: snob_engine::telemetry::EMBEDDED,
+            process: self.process.clone(),
         })
     }
 

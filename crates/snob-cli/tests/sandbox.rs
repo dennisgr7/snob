@@ -13487,3 +13487,176 @@ fn a_failure_nobody_watched_is_said_once_at_the_next_command() {
     let out = snob(tmp.path(), None, &["telemetry", "--json"]);
     assert_eq!(json(&out)["offer"], serde_json::Value::Null);
 }
+
+/// Ends the server `client` talks to as its client does, by closing its
+/// input, and waits for it to leave.
+#[cfg(feature = "mcp")]
+async fn closed(client: McpClient) {
+    let McpClient {
+        mut child, stdin, ..
+    } = client;
+    drop(stdin);
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(60), child.wait())
+        .await
+        .expect("the server stops when its input closes")
+        .unwrap();
+    assert!(ended.success(), "{ended:?}");
+}
+
+/// The bytes of every file the recorder keeps under `root`.
+fn telemetry_bytes(root: &Path) -> Vec<u8> {
+    fn walk(dir: &Path, into: &mut Vec<u8>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, into);
+            } else if path
+                .ancestors()
+                .any(|above| above.file_name().is_some_and(|name| name == "telemetry"))
+            {
+                into.extend(std::fs::read(&path).unwrap_or_default());
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    walk(root, &mut bytes);
+    bytes
+}
+
+/// A call is recorded by its tool, the names of the arguments it carried and
+/// how it came out; the yes it needed by how it was asked and answered; and
+/// nothing it passed is in any file the recorder keeps.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn a_tool_call_and_its_yes_are_recorded_never_what_they_passed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    let _jobs = Jobs {
+        root: tmp.path(),
+        instagram: &instagram,
+    };
+    let mut client = McpClient::start_with(
+        tmp.path(),
+        &instagram,
+        &[],
+        serde_json::json!({ "elicitation": {} }),
+    )
+    .await;
+    let theirs = serde_json::json!({ "list": "followers", "account": "someone" });
+    client.answer = Some(serde_json::json!({ "action": "decline" }));
+    let declined = client.call("snob_list", theirs.clone()).await;
+    assert_eq!(
+        declined["structuredContent"]["error"]["code"],
+        "not_confirmed"
+    );
+    client.answer = Some(serde_json::json!({ "action": "accept", "content": { "confirm": true } }));
+    let accepted = client.call("snob_list", theirs).await;
+    assert_eq!(accepted["isError"], false, "{accepted}");
+    let made_up = client
+        .call(
+            "snob_status",
+            serde_json::json!({ "a_secret_word": "hunter2" }),
+        )
+        .await;
+    assert!(made_up.is_object(), "{made_up}");
+    closed(client).await;
+
+    let events = recorded(tmp.path());
+    let of = |kind: &str| -> Vec<serde_json::Value> {
+        events
+            .iter()
+            .filter(|record| record["event"]["kind"] == kind)
+            .map(|record| record["event"].clone())
+            .collect()
+    };
+    let lists: Vec<_> = of("tool")
+        .into_iter()
+        .filter(|tool| tool["tool"] == "snob_list")
+        .collect();
+    assert_eq!(lists.len(), 2, "{lists:?}");
+    assert_eq!(lists[0]["args"], serde_json::json!(["account", "list"]));
+    assert_eq!(lists[0]["outcome"], "refused");
+    assert_eq!(lists[1]["outcome"], "ok");
+    assert_eq!(lists[0]["transport"], "stdio");
+    let status = of("tool")
+        .into_iter()
+        .find(|tool| tool["tool"] == "snob_status")
+        .expect("the status call is recorded");
+    assert_eq!(status["unknown_args"], 1, "{status}");
+    let yes: Vec<(String, String)> = of("yes")
+        .iter()
+        .map(|yes| {
+            (
+                yes["asked"].as_str().unwrap().to_string(),
+                yes["answer"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        yes,
+        [
+            ("elicitation".to_string(), "declined".to_string()),
+            ("elicitation".to_string(), "given".to_string())
+        ]
+    );
+    let started = of("started");
+    assert!(
+        started
+            .iter()
+            .any(|started| started["process"]["front"] == "mcp"
+                && started["process"]["role"] == "mcp"),
+        "{started:?}"
+    );
+
+    let kept = telemetry_bytes(tmp.path());
+    assert!(!kept.is_empty());
+    for passed in ["someone", "hunter2", "a_secret_word", "user0", "user1"] {
+        assert!(
+            !kept
+                .windows(passed.len())
+                .any(|window| window == passed.as_bytes()),
+            "{passed} is in a file the recorder keeps"
+        );
+    }
+}
+
+/// A failure under the MCP server, which nobody watches, is offered once by
+/// the next command a person types; the server itself says nothing of it to
+/// the agent and offers no export.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn a_failure_under_the_mcp_server_is_offered_by_the_next_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    // An answer that does not read as a profile: snob misread Instagram.
+    Mock::given(method("GET"))
+        .and(url_path("/api/v1/users/web_profile_info/"))
+        .and(query_param("username", "broken"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"data":{"user":42}}"#))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let failed = client
+        .call("snob_profile", serde_json::json!({ "account": "broken" }))
+        .await;
+    assert_eq!(failed["isError"], true, "{failed}");
+    let listed = client.ask("tools/list", serde_json::json!({})).await;
+    assert!(
+        !listed.to_string().contains("telemetry"),
+        "no tool hands over what was recorded"
+    );
+    closed(client).await;
+
+    let out = snob(tmp.path(), None, &["telemetry", "--json"]);
+    assert_eq!(json(&out)["offer"], "unattended", "{}", stdout(&out));
+    let tools: Vec<serde_json::Value> = recorded(tmp.path())
+        .into_iter()
+        .filter(|record| record["event"]["kind"] == "tool")
+        .map(|record| record["event"].clone())
+        .collect();
+    assert_eq!(tools.len(), 1, "{tools:?}");
+    assert_eq!(tools[0]["outcome"], "failed");
+}

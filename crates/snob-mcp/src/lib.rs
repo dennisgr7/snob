@@ -37,6 +37,7 @@ pub(crate) mod limits;
 pub(crate) mod pages;
 pub(crate) mod seal;
 pub(crate) mod tasks;
+pub(crate) mod telemetry;
 pub mod tools;
 mod ui;
 
@@ -63,6 +64,7 @@ use snob_engine::api::{AgentYes, Ahead, By, Call, Who, Yes};
 use crate::args::{ConfirmInChat, ConfirmedVia};
 use child::Launch;
 use snob_core::outcome::Outcome;
+use snob_core::telemetry::{YesAnswer, YesVia};
 use tools::{About, Run};
 
 /// How often a running call tells the client it is alive.
@@ -194,6 +196,8 @@ pub async fn serve(
     launch: Launch,
     settings: Settings,
 ) -> anyhow::Result<Outcome> {
+    let mut config = config;
+    telemetry::serving(&mut config, snob_core::telemetry::Role::Mcp);
     let in_chat = settings.in_chat.unwrap_or(ConfirmInChat::All);
     // Nothing stops this server but its client: the token is never
     // canceled, and each call is stopped by its own.
@@ -206,6 +210,9 @@ pub async fn serve(
         .settled(child::GRACE + Duration::from_secs(5))
         .await;
     env.shutdown().await;
+    // Written, and the process's end left to its host, which records how it
+    // ended (`telemetry::finish`, once a process).
+    snob_engine::telemetry::flush(snob_engine::telemetry::FINISH_WAIT);
     Ok(Outcome::Ok)
 }
 
@@ -404,15 +411,30 @@ enum Consent {
     /// Asked on a card the client draws: the call answers with the question
     /// and the card's id, which the yes on the card makes good.
     OnCard(CallToolResult),
-    /// Nothing is run; `code` is the refusal's, for the agent to tell apart.
-    Refused { code: &'static str, why: String },
+    /// Nothing is run; `code` is the refusal's, for the agent to tell apart,
+    /// and `answer` what came of the asking, as it is recorded.
+    Refused {
+        code: &'static str,
+        why: String,
+        answer: YesAnswer,
+    },
 }
 
 impl Consent {
-    fn refused(code: &'static str, why: impl Into<String>) -> Self {
+    fn refused(answer: YesAnswer, code: &'static str, why: impl Into<String>) -> Self {
         Self::Refused {
             code,
             why: why.into(),
+            answer,
+        }
+    }
+
+    /// What came of the asking, as it is recorded.
+    fn answer(&self) -> YesAnswer {
+        match self {
+            Self::Given(_) => YesAnswer::Given,
+            Self::Pending(_) | Self::InChat(_) | Self::OnCard(_) => YesAnswer::Pending,
+            Self::Refused { answer, .. } => *answer,
         }
     }
 }
@@ -611,7 +633,63 @@ impl ServerHandler for Server {
         }
     }
 
+    /// A call, recorded by its tool, the names of its arguments, how it came
+    /// out and how long it took (`telemetry.rs`), never what it passed.
     async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let began = std::time::Instant::now();
+        let tool = telemetry::tool(&request.name);
+        let args = telemetry::args(request.arguments.as_ref());
+        let transport = telemetry::transport(&context);
+        let answered = self.answer_call(request, context).await;
+        telemetry::record_call(tool, args, transport, &answered, began.elapsed());
+        answered
+    }
+
+    async fn get_task(
+        &self,
+        request: GetTaskParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<GetTaskResult, McpError> {
+        let doc = self.task(&request.task_id, false, &context).await?;
+        // Held as `snob_job` for that id would hold it: a task is read as
+        // the account whose job it is, and so are the pages asked of it.
+        let held_as = tools::job_held_as(&request.task_id);
+        Ok(GetTaskResult::new(tasks::detailed(&doc, |walk| {
+            self.handed_back(&doc, walk, 0, "snob_job", Some(&held_as))
+        })))
+    }
+
+    /// No task of ours waits on the client (`tasks.rs`: nothing is asked
+    /// inside one), so there is nothing to answer; the id is still checked,
+    /// so an update for a task that is not this account's is told so.
+    async fn update_task(
+        &self,
+        request: UpdateTaskParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<(), McpError> {
+        self.task(&request.task_id, false, &context).await?;
+        Ok(())
+    }
+
+    /// Stops the job as `snob_job_cancel` does, keeping what it read; the
+    /// next `tasks/get` says when it has stopped.
+    async fn cancel_task(
+        &self,
+        request: CancelTaskParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<(), McpError> {
+        self.task(&request.task_id, true, &context).await?;
+        Ok(())
+    }
+}
+
+impl Server {
+    /// What a call is answered with: [`ServerHandler::call_tool`]'s work.
+    async fn answer_call(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
@@ -736,7 +814,7 @@ impl ServerHandler for Server {
                 Consent::Given(how) => via = Some(how),
                 Consent::Pending(asking) => return Ok(asking.into()),
                 Consent::InChat(asking) | Consent::OnCard(asking) => return Ok(asking.into()),
-                Consent::Refused { code, why } => return Ok(refusal(code, &why).into()),
+                Consent::Refused { code, why, .. } => return Ok(refusal(code, &why).into()),
             }
         }
 
@@ -867,45 +945,6 @@ impl ServerHandler for Server {
         Ok(response)
     }
 
-    async fn get_task(
-        &self,
-        request: GetTaskParams,
-        context: RequestContext<RoleServer>,
-    ) -> Result<GetTaskResult, McpError> {
-        let doc = self.task(&request.task_id, false, &context).await?;
-        // Held as `snob_job` for that id would hold it: a task is read as
-        // the account whose job it is, and so are the pages asked of it.
-        let held_as = tools::job_held_as(&request.task_id);
-        Ok(GetTaskResult::new(tasks::detailed(&doc, |walk| {
-            self.handed_back(&doc, walk, 0, "snob_job", Some(&held_as))
-        })))
-    }
-
-    /// No task of ours waits on the client (`tasks.rs`: nothing is asked
-    /// inside one), so there is nothing to answer; the id is still checked,
-    /// so an update for a task that is not this account's is told so.
-    async fn update_task(
-        &self,
-        request: UpdateTaskParams,
-        context: RequestContext<RoleServer>,
-    ) -> Result<(), McpError> {
-        self.task(&request.task_id, false, &context).await?;
-        Ok(())
-    }
-
-    /// Stops the job as `snob_job_cancel` does, keeping what it read; the
-    /// next `tasks/get` says when it has stopped.
-    async fn cancel_task(
-        &self,
-        request: CancelTaskParams,
-        context: RequestContext<RoleServer>,
-    ) -> Result<(), McpError> {
-        self.task(&request.task_id, true, &context).await?;
-        Ok(())
-    }
-}
-
-impl Server {
     /// A walk started as a job (`snob __job start`) and waited for as long
     /// as the call says, its answer handed back: the walk's own when it
     /// ended, else how the job stands, or the task it is to a client that
@@ -1362,7 +1401,7 @@ impl Server {
                 Consent::Given(via) => given = Some((via, bound_to)),
                 Consent::Pending(asking) => return Ok(asking.into()),
                 Consent::InChat(asking) | Consent::OnCard(asking) => return Ok(asking.into()),
-                Consent::Refused { code, why } => return Ok(refusal(code, &why).into()),
+                Consent::Refused { code, why, .. } => return Ok(refusal(code, &why).into()),
             }
         }
         let canceled = context.ct.is_cancelled(); // spelling-allow: the SDK's name
@@ -1478,12 +1517,30 @@ impl Server {
     /// order: the card's id or the token a yes in the chat came back with,
     /// then a form, then a card, then the chat. **Never two questions**: a
     /// client that shows a form is drawn the card as a preview alone.
+    ///
+    /// **Recorded**: how it was asked and what came of it (`telemetry.rs`).
     async fn consent(
         &self,
         asked: &Asked<'_>,
         request: &CallToolRequestParams,
         context: &RequestContext<RoleServer>,
     ) -> Result<Consent, McpError> {
+        let (asked_via, consent) = self.ask_for_consent(asked, request, context).await?;
+        let via = match &consent {
+            Consent::Given(how) => telemetry::via(*how),
+            _ => asked_via,
+        };
+        telemetry::yes(asked.tool, via, consent.answer());
+        Ok(consent)
+    }
+
+    /// [`Self::consent`], and the way it was asked.
+    async fn ask_for_consent(
+        &self,
+        asked: &Asked<'_>,
+        request: &CallToolRequestParams,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<(YesVia, Consent), McpError> {
         let in_chat = may_confirm_in_chat(self.in_chat, asked.question.about);
         let chat_binding = chat_binding(&asked.binding, asked.session);
 
@@ -1493,7 +1550,7 @@ impl Server {
                 .offered
                 .filter(|token| token.starts_with(card::PENDING))
         {
-            return Ok(self.on_card(id, &chat_binding, context).await);
+            return Ok((YesVia::Card, self.on_card(id, &chat_binding, context).await));
         }
 
         // A yes given in the chat, coming back.
@@ -1505,12 +1562,18 @@ impl Server {
                 previous = Some(NOT_FOR_THIS_CALL);
             } else {
                 match self.sealer.redeem(seal::Kind::Chat, token, &chat_binding) {
-                    Ok(()) => return Ok(Consent::Given(ConfirmedVia::Chat)),
+                    Ok(()) => return Ok((YesVia::Chat, Consent::Given(ConfirmedVia::Chat))),
                     Err(seal::Spoiled::Used) => {
-                        return Ok(Consent::refused("confirmation_used", USED));
+                        return Ok((
+                            YesVia::Chat,
+                            Consent::refused(YesAnswer::Used, "confirmation_used", USED),
+                        ));
                     }
                     Err(seal::Spoiled::Crowded) => {
-                        return Ok(Consent::refused("not_confirmed", CROWDED));
+                        return Ok((
+                            YesVia::Chat,
+                            Consent::refused(YesAnswer::Crowded, "not_confirmed", CROWDED),
+                        ));
                     }
                     Err(seal::Spoiled::Expired) => previous = Some(EXPIRED),
                     Err(seal::Spoiled::NotThisCall) => previous = Some(NOT_FOR_THIS_CALL),
@@ -1525,7 +1588,12 @@ impl Server {
         if can_show_a_form {
             // `None`: it could not show one after all, so the chat.
             if let Some(consent) = self.in_a_form(asked, request, context).await? {
-                return Ok(consent);
+                let via = if stateless(context.protocol_version()) {
+                    YesVia::Form
+                } else {
+                    YesVia::Elicitation
+                };
+                return Ok((via, consent));
             }
         }
 
@@ -1546,29 +1614,35 @@ impl Server {
                 .cards
                 .open(about, ANSWER_WITHIN)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-            return Ok(Consent::OnCard(card::asked(
-                asked.tool,
-                &asked.question.text,
-                &id,
-            )));
+            return Ok((
+                YesVia::Card,
+                Consent::OnCard(card::asked(asked.tool, &asked.question.text, &id)),
+            ));
         }
 
         if !in_chat {
-            return Ok(Consent::refused(
-                "cannot_confirm",
-                cannot_confirm(asked.question.about),
+            return Ok((
+                YesVia::Chat,
+                Consent::refused(
+                    YesAnswer::NobodyToAsk,
+                    "cannot_confirm",
+                    cannot_confirm(asked.question.about),
+                ),
             ));
         }
         let ticket = self
             .sealer
             .issue(seal::Kind::Chat, &chat_binding, ANSWER_WITHIN)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-        Ok(Consent::InChat(in_the_chat(
-            asked.tool,
-            &asked.question.text,
-            &ticket,
-            previous,
-        )))
+        Ok((
+            YesVia::Chat,
+            Consent::InChat(in_the_chat(
+                asked.tool,
+                &asked.question.text,
+                &ticket,
+                previous,
+            )),
+        ))
     }
 
     /// Waits for the person's answer on the card `id`, raced against the
@@ -1584,6 +1658,7 @@ impl Server {
             answered = self.cards.wait(id, binding) => answered,
             () = self.stopped(context) => {
                 return Consent::refused(
+                    YesAnswer::Canceled,
                     "not_confirmed",
                     "the call was canceled, or the server is stopping, before the card was \
                      answered; nothing was done",
@@ -1592,17 +1667,21 @@ impl Server {
         };
         match answered {
             Ok(()) => Consent::Given(ConfirmedVia::Card),
-            Err(card::NoYes::Declined) => Consent::refused("not_confirmed", NOT_CONFIRMED),
+            Err(card::NoYes::Declined) => {
+                Consent::refused(YesAnswer::Declined, "not_confirmed", NOT_CONFIRMED)
+            }
             Err(card::NoYes::Expired) => Consent::refused(
+                YesAnswer::Expired,
                 "not_confirmed",
                 "the card was not answered in time, so nothing was done; call again without \
                  a confirmation to be asked again",
             ),
-            Err(card::NoYes::NotThisCall | card::NoYes::Answered) => Consent::refused(
-                "not_confirmed",
-                "this confirmation is not this call's, or was used already, so nothing was \
-                 done; call again without a confirmation to be asked again",
-            ),
+            Err(card::NoYes::NotThisCall) => {
+                Consent::refused(YesAnswer::NotForThisCall, "not_confirmed", NOT_THIS_CARD)
+            }
+            Err(card::NoYes::Answered) => {
+                Consent::refused(YesAnswer::Used, "not_confirmed", NOT_THIS_CARD)
+            }
         }
     }
 
@@ -1676,6 +1755,7 @@ impl Server {
             answer = asking => answer,
             () = stopped => {
                 return Ok(Some(Consent::refused(
+                    YesAnswer::Canceled,
                     "not_confirmed",
                     "the call was canceled, or the server is stopping, before anybody \
                      answered; nothing was done",
@@ -1697,12 +1777,13 @@ impl Server {
             // A decline, a dismissal and a timeout are the person's (or the
             // client's) answer, and stay one: only a client that has no
             // such method is asked another way.
-            Ok(_) => Consent::refused("not_confirmed", NOT_CONFIRMED),
+            Ok(_) => Consent::refused(YesAnswer::Declined, "not_confirmed", NOT_CONFIRMED),
             Err(ServiceError::McpError(e)) if e.code == ErrorCode::METHOD_NOT_FOUND => {
                 return Ok(None);
             }
             // The error is the client's own words, of any length.
             Err(e) => Consent::refused(
+                YesAnswer::NobodyToAsk,
                 "not_confirmed",
                 format!(
                     "the confirmation could not be asked: {}",
@@ -1713,12 +1794,21 @@ impl Server {
     }
 }
 
+/// A card's answer that is not this call's, or was used already.
+const NOT_THIS_CARD: &str = "this confirmation is not this call's, or was used already, so \
+                             nothing was done; call again without a confirmation to be asked \
+                             again";
+
 /// What the person is told when they did not say yes.
 const NOT_CONFIRMED: &str = "you did not confirm it, so nothing was done";
 
 /// A ticket brought back a second time.
 const USED: &str = "this answer was already used for one call, so nothing was done this time; \
                     a new call asks again";
+
+/// An answer that is not this call's, or came too late.
+const NOT_THIS_ANSWER: &str =
+    "the answer does not belong to this call, or came too late; ask again";
 
 /// Too many tickets spent and still in time to keep one more (`seal.rs`).
 const CROWDED: &str =
@@ -1822,15 +1912,19 @@ fn shown_time(at: std::time::SystemTime) -> String {
 fn redeemed(spent: Result<(), seal::Spoiled>, yes: bool) -> Consent {
     match spent {
         Ok(()) if yes => Consent::Given(ConfirmedVia::Form),
-        Ok(()) => Consent::refused("not_confirmed", NOT_CONFIRMED),
+        Ok(()) => Consent::refused(YesAnswer::Declined, "not_confirmed", NOT_CONFIRMED),
         // The same answered call sent again, as a client that retries a
         // request it heard nothing back from would: it ran once already.
-        Err(seal::Spoiled::Used) => Consent::refused("confirmation_used", USED),
-        Err(seal::Spoiled::NotThisCall | seal::Spoiled::Expired) => Consent::refused(
-            "not_confirmed",
-            "the answer does not belong to this call, or came too late; ask again",
-        ),
-        Err(seal::Spoiled::Crowded) => Consent::refused("not_confirmed", CROWDED),
+        Err(seal::Spoiled::Used) => Consent::refused(YesAnswer::Used, "confirmation_used", USED),
+        Err(seal::Spoiled::NotThisCall) => {
+            Consent::refused(YesAnswer::NotForThisCall, "not_confirmed", NOT_THIS_ANSWER)
+        }
+        Err(seal::Spoiled::Expired) => {
+            Consent::refused(YesAnswer::Expired, "not_confirmed", NOT_THIS_ANSWER)
+        }
+        Err(seal::Spoiled::Crowded) => {
+            Consent::refused(YesAnswer::Crowded, "not_confirmed", CROWDED)
+        }
     }
 }
 

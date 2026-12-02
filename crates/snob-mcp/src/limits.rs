@@ -95,8 +95,13 @@ impl Default for Limits {
 impl Limits {
     /// The permits a call that `spends` as said needs, or the limit that
     /// refuses it. Nothing is waited for.
+    /// A refusal is recorded by the limit that made it.
     pub fn take(&self, spends: Spends) -> Result<Permits, Busy> {
-        self.take_at(spends, Instant::now())
+        let taken = self.take_at(spends, Instant::now());
+        if let Err(busy) = taken {
+            crate::telemetry::limited(crate::telemetry::limit(busy));
+        }
+        taken
     }
 
     /// [`Limits::take`] at `now`. **The rate is counted last**, once every

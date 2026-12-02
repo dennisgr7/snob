@@ -159,7 +159,7 @@ fn allowed(bound: IpAddr, public: Option<&Url>) -> (Vec<String>, Vec<String>) {
 /// system, or standard input closing under `--stop-when-stdin-closes`), then
 /// gives the calls still running their grace and exits 130.
 pub async fn serve(
-    engine: snob_engine::EngineConfig,
+    mut engine: snob_engine::EngineConfig,
     launch: child::Launch,
     settings: Settings,
     listen: Listen,
@@ -179,6 +179,7 @@ pub async fn serve(
     // confirm a write whatever this says, which [`writes_warning`] tells.
     let in_chat = settings.in_chat.unwrap_or(ConfirmInChat::Lists);
     let closing = snob_engine::platform::system::interrupt::install();
+    crate::telemetry::serving(&mut engine, snob_core::telemetry::Role::McpHttp);
     let server = Server::new(engine, launch, &settings, in_chat, closing.clone())?;
     let in_flight = Arc::clone(&server.in_flight);
     let env = Arc::clone(&server.env);
@@ -246,6 +247,8 @@ pub async fn serve(
         .settled(child::GRACE + Duration::from_secs(5))
         .await;
     env.shutdown().await;
+    // Written; the process's end is its host's to record.
+    snob_engine::telemetry::flush(snob_engine::telemetry::FINISH_WAIT);
     front.answering.settled(CLOSING_WITHIN).await;
     stopping.cancel();
     let ended = async { while connections.join_next().await.is_some() {} };
