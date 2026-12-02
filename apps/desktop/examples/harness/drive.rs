@@ -246,6 +246,19 @@ impl Driven {
         .await
     }
 
+    /// Waits for the question offering an export, which is answered before
+    /// anything else, and answers it "Not now" (`ui/offer.rs`). It comes
+    /// at the first failure worth it in a run: **in a test build that is
+    /// the first profile opened**, whose posts past the first page the
+    /// engine reads from a browser it has none of.
+    pub async fn answer_the_offer(&mut self) -> anyhow::Result<Answer> {
+        self.until("the export offered", |seen| node(seen, "offer").is_ok())
+            .await?;
+        self.click("offer-not-now").await?;
+        self.until("the offer answered", |seen| node(seen, "offer").is_err())
+            .await
+    }
+
     pub async fn click(&mut self, id: &str) -> anyhow::Result<Answer> {
         self.ask(Request::Click { id: id.to_string() }).await
     }

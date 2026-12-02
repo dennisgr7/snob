@@ -242,8 +242,15 @@ pub struct Shell {
     bring_settings: Option<crate::state::settings::Section>,
     /// The export offered after a failure or a crash, while it is.
     pub(crate) export_offer: Option<recorded::OfferAfter>,
+    /// What keeps focus inside the question offering it, and the answer
+    /// focus starts on: "Not now", which writes nothing.
+    pub(crate) offer_trap: FocusHandle,
+    pub(crate) offer_not_now: FocusHandle,
     /// Whether the offered export is being written.
     pub(crate) exporting_after_failure: bool,
+    /// Whether the person answered an offer in this run: one raised later
+    /// is taken as shown.
+    offer_answered: bool,
     /// Whether the offers raised in this process are listened to.
     watching_offers: bool,
     pub(crate) paste: Option<PasteForm>,
@@ -475,7 +482,10 @@ impl Shell {
             telemetry_notice: false,
             bring_settings: None,
             export_offer: None,
+            offer_trap: cx.focus_handle(),
+            offer_not_now: cx.focus_handle(),
             exporting_after_failure: false,
+            offer_answered: false,
             watching_offers: false,
             paste: None,
             settings: None,
@@ -963,6 +973,7 @@ impl Shell {
         });
         if !settled
             || self.signing_out.is_some()
+            || self.offer_is_asked(cx)
             || asking
             || self.a_page_overlay_is_open(cx)
             || commands::offered(self.flow.screen(), &[]).is_empty()
@@ -1057,6 +1068,10 @@ impl Shell {
     /// Closes whatever is open over the screen: the palette or the question
     /// first, then the menu.
     pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.offer_is_asked(cx) {
+            self.dismiss_export_offer(window, cx);
+            return;
+        }
         if self.palette.is_none() && self.dismiss_a_page_overlay(window, cx) {
             return;
         }
@@ -1369,8 +1384,20 @@ impl Shell {
             || self.a_page_overlay_is_open(cx)
     }
 
-    /// Shows the export offered after `after`: once on this front.
+    /// Whether the export offered is the question over the screen: it is
+    /// asked once nothing else is.
+    pub(crate) fn offer_is_asked(&self, cx: &App) -> bool {
+        self.export_offer.is_some() && !self.something_covers_the_screen(cx)
+    }
+
+    /// Shows the export offered after `after`: once on this front. One
+    /// raised after the person answered one in this run is taken as shown
+    /// and asks nothing: the same failure, met again, would ask each time.
     fn offer_an_export(&mut self, after: recorded::OfferAfter, cx: &mut Context<Self>) {
+        if self.offer_answered {
+            self.backend.offer_shown();
+            return;
+        }
         self.export_offer = Some(after);
         self.backend.offer_shown();
         let said = Look::now(cx).tr(super::offer::words_id(after));
@@ -1399,12 +1426,14 @@ impl Shell {
             let written = backend
                 .export_recorded(recorded::Depth::Failures, folder)
                 .await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.exporting_after_failure = false;
                 let look = Look::now(cx).clone();
                 let said = match written {
                     Ok(Ok(exported)) => {
                         this.export_offer = None;
+                        this.offer_answered = true;
+                        window.focus(&this.title, cx);
                         look.tr_with("telemetry-exported", &[("file", &exported.file)])
                     }
                     _ => look.tr("telemetry-not-exported"),
@@ -1421,6 +1450,7 @@ impl Shell {
     pub(crate) fn dismiss_export_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         act!(cx, self.backend, AppAction::DismissExportOffer);
         self.export_offer = None;
+        self.offer_answered = true;
         self.backend.offer_dismissed();
         window.focus(&self.title, cx);
         cx.notify();

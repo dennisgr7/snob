@@ -361,7 +361,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 62] = [
+const SCREENS: [&str; 63] = [
     "start",
     "paste",
     "failed",
@@ -390,6 +390,7 @@ const SCREENS: [&str; 62] = [
     "automation-schedule-month",
     "automation-schedule-advanced",
     "automation-leave",
+    "failure-offer",
     "profile",
     "profile-scrolled",
     "profile-split",
@@ -649,13 +650,15 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             })
             .await?;
         }
-        "profile" => {
+        "failure-offer" => {
             // The account in use is `someone`. What the editor asked is
             // answered first. **One page of posts**: a test build has no
             // browser, and the engine reads a profile's posts past their
             // first page from the browser alone, so what is said while it
             // reads on, rests or has read them all is not pictured here
-            // (`tests/app/profile.rs` has each, on the script).
+            // (`tests/app/profile.rs` has each, on the script). That read
+            // failing is the run's first failure worth an export, so the
+            // question offering one comes over the profile.
             let app = stage.app()?;
             let seen = app.look().await?;
             if scenarios::bounds(&seen, "leave-discard").is_ok() {
@@ -666,6 +669,20 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until_screen("profile").await?;
             app.until("the profile read", scenarios::profile_read)
                 .await?;
+            app.until("the export offered", |seen| {
+                scenarios::bounds(seen, "offer").is_ok()
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
+        "profile" => {
+            // "Not now": the run asks no more (`ui/offer.rs`).
+            let app = stage.app()?;
+            app.click("offer-not-now").await?;
+            app.until("the offer answered", |seen| {
+                scenarios::bounds(seen, "offer").is_err()
+            })
+            .await?;
             pictures_settled(stage).await;
         }
         "profile-scrolled" => {
@@ -1077,6 +1094,9 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             };
             let app = stage.open_with(start).await?;
             app.until_screen("home").await?;
+            // The scan of another account's list the run before left failed
+            // with nobody watching: asked about at this start.
+            app.answer_the_offer().await?;
             app.click("account").await?;
             app.click("menu-switch").await?;
             app.click("menu-add").await?;
@@ -1212,6 +1232,9 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 node(seen, "reels-feed-failed-text").is_ok() && node(seen, "reels-retry").is_ok()
             })
             .await?;
+            // A failure worth an export, the first of this run: its question
+            // is answered, so the screen under it is what is pictured.
+            app.answer_the_offer().await?;
         }
         "reels-paused-until" => {
             // Seed a deterministic future cooldown (2030-01-01 12:10 UTC) in

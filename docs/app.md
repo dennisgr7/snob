@@ -27,14 +27,16 @@ whether or not it is enabled.
   trail, at most `MOST_STEPS_BACK`; also Alt+Left and the pointer's back button), out of
   the editor and an automation's page first.
 - **After a failure worth it, or at the next start after a crash or a failure nobody
-  watched, a strip across the top of the panel offers an export** of what led to it
+  watched, a question over the screen offers an export** of what led to it
   (`ui/offer.rs`, `telemetry::offer`): "Export…" writes the failures' file into a folder
-  the person chooses, "Not now" puts it away for every front. The shell asks for the
+  the person chooses, "Not now" puts it away for every front. **It is answered before
+  anything else**: a press outside does nothing, focus starts on "Not now" and stays in
+  it, Escape is "Not now", and the palette does not open over it. The shell asks for the
   offer waiting when it loads and again each time this process raises one
-  (`TelemetryBackend::offers`), and the app shows a given offer once. The strip takes
-  its room above the screen and covers nothing; it waits while a menu, a question or a
-  sheet is over the screen. The crash card on Home stays: it is the report; the strip is
-  the record.
+  (`TelemetryBackend::offers`), and the app shows a given offer once, and once a run:
+  one raised after the person answered one is taken as shown. It waits while a
+  menu, a question or a sheet is over the screen. The crash card on Home stays: it is
+  the report; the question is the record.
 - **What scrolls shows through what stays over it.** The band is the frame's color at
   `frame::VEIL`, and a screen's heading stays over its list in the panel's color at the
   same (`ui::scroll::Stays`: Settings, a list of people, Automations and an
