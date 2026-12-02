@@ -143,6 +143,7 @@ fn fault() {
 }
 
 /// Goes deeper until the stack runs out.
+#[cfg(unix)]
 #[inline(never)]
 fn overflow(depth: u64) -> u64 {
     if depth == u64::MAX {
