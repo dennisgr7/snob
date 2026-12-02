@@ -133,6 +133,8 @@ fn an_export_is_offered_for_what_snob_got_wrong_and_nothing_else() {
         ErrorClass::RateLimited,
         ErrorClass::Challenge,
         ErrorClass::Canceled,
+        ErrorClass::NoBrowser,
+        ErrorClass::BrowserOnly,
         ErrorClass::Login,
     ] {
         assert!(

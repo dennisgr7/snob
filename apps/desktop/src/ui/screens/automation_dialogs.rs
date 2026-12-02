@@ -35,6 +35,7 @@ use crate::theme::tokens::{frame, shape};
 use crate::ui::assets;
 use crate::ui::automations::{AutomationsPage, Item};
 use crate::ui::automations_editor::{Dialog, Fields, ScheduleFields, Suggesting};
+use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, icon};
 use crate::ui::shell::Shell;
@@ -79,9 +80,9 @@ fn item(
         .rounded(px(shape::CONTROL_RADIUS))
         .text_size(sp(13.5))
         .text_color(color(palette.text))
-        .hover(move |style| style.bg(color(palette.frame)))
         .focus_visible(parts::focus_ring(&palette))
         .cursor_pointer()
+        .child(Lively::on_panel(&palette))
         .child(
             icon(drawing, 16.)
                 .flex_none()

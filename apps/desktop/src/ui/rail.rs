@@ -15,6 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Role, div, px};
 
 use super::assets;
+use super::lively::Lively;
 use super::look::{Look, color, color_at};
 use super::parts;
 use super::shell::{FrameNow, Shell};
@@ -101,9 +102,7 @@ pub(crate) fn render(now: &FrameNow, look: &Look, cx: &mut Context<Shell>) -> Op
             .justify_center()
             .rounded(px(shape::CONTROL_RADIUS))
             .opacity(icon.presence)
-            .when(!chosen, |button| {
-                button.hover(move |style| style.bg(color_at(palette.text, 0.05)))
-            })
+            .when(!chosen, |button| button.child(Lively::tint(&palette, 0.05)))
             .focus_visible(parts::focus_ring(&palette))
             .cursor_pointer()
             .tooltip(parts::tip(tip))

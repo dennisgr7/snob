@@ -27,14 +27,29 @@ whether or not it is enabled.
   trail, at most `MOST_STEPS_BACK`; also Alt+Left and the pointer's back button), out of
   the editor and an automation's page first.
 - **After a failure worth it, or at the next start after a crash or a failure nobody
-  watched, a strip across the top of the panel offers an export** of what led to it
+  watched, a question over the screen offers an export** of what led to it
   (`ui/offer.rs`, `telemetry::offer`): "Export…" writes the failures' file into a folder
-  the person chooses, "Not now" puts it away for every front. The shell asks for the
+  the person chooses, "Not now" puts it away for every front. **It is answered before
+  anything else**: a press outside does nothing, focus starts on "Not now" and stays in
+  it, Escape is "Not now", and the palette does not open over it. The shell asks for the
   offer waiting when it loads and again each time this process raises one
-  (`TelemetryBackend::offers`), and the app shows a given offer once. The strip takes
-  its room above the screen and covers nothing; it waits while a menu, a question or a
-  sheet is over the screen. The crash card on Home stays: it is the report; the strip is
-  the record.
+  (`TelemetryBackend::offers`), and the app shows a given offer once, and once a run:
+  one raised after the person answered one is taken as shown. It waits while a
+  menu, a question or a sheet is over the screen. The crash card on Home stays: it is
+  the report; the question is the record.
+- **What scrolls shows through what stays over it.** The band is the frame's color at
+  `frame::VEIL`, and a screen's heading stays over its list in the panel's color at the
+  same (`ui::scroll::Stays`: Settings, a list of people, Automations and an
+  automation's page, a profile's tools in the split layout, a reel's comments), the
+  list fading into it. **GPUI has no blur of what is behind**, so this is a veil of
+  plain color, and it is opaque where the system asks for more contrast or less
+  transparency. A heading that stays is drawn after its list, so a screen reader meets
+  it after the list; Tab still reaches it first (the list is a tab group).
+- **A control answers the pointer** (`ui::lively`, `state::touch`): a wash that comes
+  and goes under it, a flash as it is pressed, and, where the control is a drawing
+  alone, the drawing dipping under the press and popping as what it stands for turns
+  on. Under less motion the wash is at once and nothing changes size. Rows of a list
+  and the window's own buttons keep the plain wash.
 - **Search** is a title until what it shows comes next.
 
 ### Home
@@ -58,12 +73,25 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   the one there asks for no sound for 500 ms (`player::pace`);
 - it steps by keys (`j`/`k`, arrows, `PageUp`/`PageDown`, `Space`, `m`, `l`, `c`, `s`)
   and by wheel or touchpad;
+- **the reel before and the one after show at the column's top and bottom**
+  (`state::reels::column_room`, `PEEK`): dimmed cards the panel cuts, each a still and
+  its author, and a click on one steps to it. The one before is the last frame it
+  showed; the one after is the first frame of the reel the player already started
+  ahead (`PlayerEvent::Peek`), so a peek asks Instagram for nothing. On a step the
+  column slides from where the peek was (`state::reels::slide`, `motion::REEL_STEP`);
+  under less motion it does not move. A peek is for the pointer alone: the arrows
+  beside the reel and the keys are how everything else steps. The reel shown starts
+  under the title at any size of text (`TITLE_REACH`), and the title is drawn after
+  the column on a veil of the panel, so where a narrow window brings the column under
+  it, a peek passes under the title;
 - it reports one play start when frame 0 plays visibly, and pauses without resuming by
   itself on focus loss, hide, sleep, shutdown, rest, or leaving;
 - it likes and unlikes through `Heart`, which coalesces presses, on its own task so
   leaving does not abandon a like in flight, and disabled in a cooldown;
 - it reads comments and first-page reply threads in a focus-trapped `SnobComments` side
-  panel with no text field;
+  panel with no text field: the reel's own words whole at the top, then each comment
+  with its author's initial in a circle (a comment brings no picture), its likes as a
+  heart and a count, and its replies opening under it;
 - it shares through `reels-share-menu`: a clean `https://www.instagram.com/reel/<code>/`
   link copied (`system::reel_address`), or the reel saved to Downloads or a chosen folder
   without overwriting (`reels::save`);

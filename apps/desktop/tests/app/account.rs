@@ -1409,13 +1409,16 @@ async fn looking_again_changes_nothing_while_an_account_is_being_added(cx: &mut 
 
 /// Sends the window one event of the pointer's, on the settings' scrollbar
 /// near its top, where its thumb is while the list is turned a little
-/// however long the list is.
+/// however long the list is. The bar starts under the heading that stays
+/// over the list, which the search is the last line of.
 fn pointer(app: &App, cx: &mut TestAppContext, event: impl FnOnce(Point<Pixels>) -> PlatformInput) {
     app.in_window(cx, |window, cx| {
         let bounds = window.find("settings-list").bounds();
+        let search = window.find("settings-search").bounds();
+        let top = search.origin.y + search.size.height + px(16.);
         let at = point(
             bounds.origin.x + bounds.size.width - px(13.),
-            bounds.origin.y + bounds.size.height * 0.1,
+            top + (bounds.origin.y + bounds.size.height - top) * 0.1,
         );
         window.dispatch_event(event(at), cx);
     });

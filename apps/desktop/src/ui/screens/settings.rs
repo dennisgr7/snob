@@ -1967,6 +1967,7 @@ fn outline(
     first: usize,
     list: &scroll::OutlinedScroll,
     presence: f32,
+    covered: f32,
     look: &Look,
 ) -> Option<AnyElement> {
     if presence <= 0.0 {
@@ -1984,8 +1985,11 @@ fn outline(
                 .map_or(0.0, |item| f32::from(item.origin.y - viewport.origin.y))
         })
         .collect();
-    let track = f32::from(viewport.size.height);
-    let whole = f32::from(list.handle.max_offset().y) + track;
+    // The track is the scrollbar's, which starts under the heading that
+    // stays over the list.
+    let seen = f32::from(viewport.size.height);
+    let track = (seen - covered).max(0.0);
+    let whole = f32::from(list.handle.max_offset().y) + seen;
     let (at, read) = scroll::outline(&tops, scrolled, whole, track);
     // The pill's height and a gap below it, in pixels at this text size.
     let pill = 28.0 * look.settings.text_scale();
@@ -2096,8 +2100,9 @@ pub fn render(
 
     // The search in the middle while the title leaves room for it; under
     // the title when it does not.
+    let stays = scroll::stays("settings-heading", window, cx);
+    let covered = stays.tall(sp(84.).to_pixels(window.rem_size()));
     let header = div()
-        .flex_none()
         .flex()
         .flex_wrap()
         .items_center()
@@ -2132,6 +2137,11 @@ pub fn render(
                 .flex()
                 .flex_col()
                 .gap(sp(10.))
+                // Its top is the heading's height above what it shows, so
+                // a section brought to the list's top stops under the
+                // heading that stays over it, not behind it.
+                .mt(-covered)
+                .pt(covered)
                 .pb(sp(28.))
                 .child(
                     div()
@@ -2169,8 +2179,8 @@ pub fn render(
         scroll.handle.scroll_to_top_of_item(first + at);
     }
     let presence = page_entity.update(cx, |page, cx| outline_presence(page, &look, window, cx));
-    let outline = outline(&shown, first, &scroll, presence, &look);
-    let bar = Scrollbar::vertical(&scroll)
+    let outline = outline(&shown, first, &scroll, presence, f32::from(covered), &look);
+    let bar = Scrollbar::vertical(&stays.under(&scroll))
         .id("settings-scrollbar")
         // Shown while there is more than is in sight, never only while
         // scrolled: what is out of sight is never cut off without a sign.
@@ -2208,12 +2218,12 @@ pub fn render(
         .relative()
         .top(px(phase.rise))
         .opacity(phase.presence)
-        .child(header)
         .child(
             div()
                 .flex_1()
                 .min_h_0()
                 .relative()
+                .tab_group()
                 .child(
                     div()
                         .id("settings-list")
@@ -2233,22 +2243,18 @@ pub fn render(
                         .flex_col()
                         .items_center()
                         .px(sp(32.))
-                        .pt(sp(8.))
+                        .pt(covered + sp(8.).to_pixels(window.rem_size()))
                         .children(home::crash(shell, &look, cx).map(|card| card.mb(sp(24.))))
                         .children(sections)
                         .children(none),
                 )
-                .children(crate::ui::scroll::edges(
-                    &scroll.handle,
-                    gpui_kit::Edges::default(),
-                    &look,
-                ))
+                .children(stays.edges(&scroll.handle, &look))
                 // Over the list, its track kept off the window's edge, where
                 // a resize strip may lie.
                 .child(
                     div()
                         .absolute()
-                        .top_0()
+                        .top(covered)
                         .bottom_0()
                         .left_0()
                         .right(px(6.))
@@ -2256,5 +2262,6 @@ pub fn render(
                         .children(outline),
                 ),
         )
+        .child(stays.over(header, &look))
         .into_any_element()
 }

@@ -290,6 +290,7 @@ pub fn worth_offering(outcome: Outcome, reason: Option<Reason>, error: Option<Er
             | ErrorClass::WaitTooLong
             | ErrorClass::Canceled
             | ErrorClass::NoBrowser
+            | ErrorClass::BrowserOnly
             | ErrorClass::Login,
         ) => return false,
         _ => {}

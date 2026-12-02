@@ -1162,6 +1162,7 @@ notice-ok = Got it
 notice-settings = Settings
 
 ## The export offered after a failure or a crash
+offer-title = Export what led to it?
 offer-failure = Something failed. snob recorded what led to it, on this computer only.
 offer-crash = snob closed unexpectedly last time. It recorded what led to it, on this computer only.
 offer-unattended = Something failed while nobody was watching. snob recorded what led to it, on this computer only.

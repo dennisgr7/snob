@@ -32,6 +32,7 @@ use crate::theme::motion;
 use crate::theme::tokens::shape;
 use crate::ui::assets;
 use crate::ui::automations::{AutomationsPage, Edit, Editor, Item, Said, Steps};
+use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts;
 use crate::ui::shell::Phase;
@@ -919,7 +920,7 @@ fn zoom_bar(
                 .rounded(px(shape::CONTROL_RADIUS))
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
-                .hover(move |style| style.bg(color_at(palette.text, 0.07)))
+                .child(Lively::tint(&palette, 0.07))
                 .text_size(sp(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color(palette.text))

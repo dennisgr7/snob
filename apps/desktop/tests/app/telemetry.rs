@@ -341,9 +341,9 @@ fn focused_close(app: &App, cx: &mut TestAppContext) -> bool {
     crate::common::focused(app, cx, "recorded-close")
 }
 
-/// A failure worth it raised while the app runs is offered at once, on the
-/// screen shown; the export writes the failures' file where chosen and puts
-/// the strip away.
+/// A failure worth it raised while the app runs is asked about at once,
+/// over the screen shown, with focus on "Not now"; the export writes the
+/// failures' file where chosen and puts the question away.
 #[gpui_kit::test]
 async fn a_failure_offers_an_export_at_once(cx: &mut TestAppContext) {
     let app = at_home(cx, me()).await;
@@ -354,14 +354,18 @@ async fn a_failure_offers_an_export_at_once(cx: &mut TestAppContext) {
     app.until(cx, |window, _| window.try_find("offer").is_some())
         .await;
     app.in_window(cx, |window, _| {
-        let strip = window.find("offer");
-        assert_eq!(strip.role(), Some(Role::Region));
+        let question = window.find("offer");
+        assert_eq!(question.role(), Some(Role::AlertDialog));
         assert_eq!(
-            strip.label(),
+            question.label(),
             Some("Something failed. snob recorded what led to it, on this computer only.")
         );
     });
     assert!(app.backend.asked().contains(&Asked::OfferShown));
+    app.until(cx, |window, _| {
+        window.find("offer-not-now").focused() == Some(true)
+    })
+    .await;
 
     let chosen = tempfile::tempdir().expect("a folder");
     app.system
@@ -381,6 +385,29 @@ async fn a_failure_offers_an_export_at_once(cx: &mut TestAppContext) {
     assert!(
         app.shell
             .read_with(cx, |shell, _| shell.announced.starts_with("Written to "))
+    );
+}
+
+/// Choosing no folder writes nothing, and the question can be answered
+/// again: the export is busy only while a folder is chosen or written to.
+#[gpui_kit::test]
+async fn an_export_with_no_folder_chosen_leaves_the_question_asked(cx: &mut TestAppContext) {
+    let app = at_home(cx, me()).await;
+    app.backend.raise_an_offer(OfferAfter::Failure);
+    app.until(cx, |window, _| window.try_find("offer").is_some())
+        .await;
+    app.system.set_chosen_folder(None);
+    app.click(cx, "offer-export");
+    cx.run_until_parked();
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("offer").is_some(), "still asked");
+        assert_ne!(window.find("offer-export").disabled(), Some(true));
+    });
+    assert!(
+        !app.backend
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::ExportRecorded(..)))
     );
 }
 
@@ -425,6 +452,56 @@ async fn a_crash_is_offered_at_the_next_start(cx: &mut TestAppContext) {
         .await;
     again.in_window(cx, |window, _| {
         assert!(window.try_find("offer").is_none());
+    });
+}
+
+/// The question is answered before anything else: Escape is "Not now", and
+/// the palette does not open over it.
+#[gpui_kit::test]
+async fn escape_answers_the_offer_not_now(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.offer_waiting(OfferAfter::Failure);
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.until(cx, |window, _| window.try_find("offer").is_some())
+        .await;
+    app.press(cx, "ctrl-k");
+    app.in_window(cx, |window, _| {
+        assert!(
+            window.try_find("palette").is_none(),
+            "nothing opens over it"
+        );
+    });
+    app.press(cx, "escape");
+    app.until(cx, |window, _| window.try_find("offer").is_none())
+        .await;
+    assert!(backend.asked().contains(&Asked::OfferDismissed));
+}
+
+/// Once the person answered, an offer raised later in the same run asks
+/// nothing and is taken as shown.
+#[gpui_kit::test]
+async fn an_answered_run_is_not_asked_again(cx: &mut TestAppContext) {
+    let app = at_home(cx, me()).await;
+    app.backend.raise_an_offer(OfferAfter::Failure);
+    app.until(cx, |window, _| window.try_find("offer").is_some())
+        .await;
+    app.click(cx, "offer-not-now");
+    app.until(cx, |window, _| window.try_find("offer").is_none())
+        .await;
+    let shown = |app: &App| {
+        app.backend
+            .asked()
+            .iter()
+            .filter(|asked| **asked == Asked::OfferShown)
+            .count()
+    };
+    assert_eq!(shown(&app), 1);
+    app.backend.raise_an_offer(OfferAfter::Failure);
+    app.until(cx, |_, _| shown(&app) == 2).await;
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("offer").is_none(), "asked once a run");
     });
 }
 

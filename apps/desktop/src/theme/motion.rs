@@ -12,6 +12,17 @@ use std::time::Duration;
 /// A change that answers a pointer or a key: a hover, a press, a focus.
 pub const INTERACTION: Duration = Duration::from_millis(180);
 
+/// A press, from the pointer going down to the control back as it was:
+/// in quickly, back slowly (`state::touch::press`).
+pub const PRESS: Duration = Duration::from_millis(280);
+
+/// The pop of a drawing that turns on, as a reel's heart: up past its size
+/// and back (`state::touch::pop`).
+pub const POP: Duration = Duration::from_millis(420);
+
+/// One reel giving way to the next in the Reels column.
+pub const REEL_STEP: Duration = Duration::from_millis(340);
+
 /// Something coming into view.
 pub const ENTER: Duration = Duration::from_millis(300);
 

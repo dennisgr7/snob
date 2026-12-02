@@ -29,8 +29,8 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Edges, Entity, FocusHandle, FontWeight, MouseButton, Role,
-    Stateful, Toggled, Window, anchored, deferred, div, point, px, relative, uniform_list,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, MouseButton, Role, Stateful,
+    Toggled, Window, anchored, deferred, div, point, px, relative, uniform_list,
 };
 use snob_core::Epoch;
 
@@ -45,6 +45,7 @@ use crate::state::scan::{self as scan_state, Line};
 use crate::theme::motion;
 use crate::theme::tokens::shape;
 use crate::ui::assets;
+use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Tone};
 use crate::ui::screens::profile::{as_account, grouped, unread_words};
@@ -394,7 +395,8 @@ pub fn render(
         detach: Some(detach),
         filters,
     };
-    body(&list, acts, &shell.title, &look, window, cx)
+    let stays = crate::ui::scroll::stays("people-heading", window, cx);
+    body(&list, acts, &shell.title, stays, &look, window, cx)
         .relative()
         .top(px(phase.rise))
         .opacity(phase.presence)
@@ -403,11 +405,13 @@ pub fn render(
 
 /// The list's title and its options, where it stands, the rows chosen while
 /// choosing, and its rows: what the panel and a window of its own both
-/// draw.
+/// draw. The title and what is with it stay over the rows (`stays`), which
+/// show through them as they scroll under.
 pub fn body(
     list: &Entity<PeopleList>,
     acts: Acts,
     title_focus: &FocusHandle,
+    stays: crate::ui::scroll::Stays,
     look: &Look,
     window: &mut Window,
     cx: &App,
@@ -475,8 +479,9 @@ pub fn body(
         )
         .child(options(list, &acts, look, window, cx));
 
+    // Over the rows, which show through it as they scroll under.
+    let covered = stays.tall(sp(104.).to_pixels(window.rem_size()));
     let header = div()
-        .flex_none()
         .flex()
         .flex_col()
         .gap(sp(10.))
@@ -565,11 +570,12 @@ pub fn body(
         .size_full()
         .track_scroll(&handle)
         .px(sp(24.))
-        // Room for the first row's focus ring, which the list clips.
-        .pt(px(shape::FOCUS_ROOM))
+        // Under the heading that stays over the rows, with room for the
+        // first row's focus ring.
+        .pt(covered + px(shape::FOCUS_ROOM))
         .pb(sp(24.))
     };
-    let bar = Scrollbar::vertical(&handle)
+    let bar = Scrollbar::vertical(&stays.under(&handle))
         .id("people-scrollbar")
         // Shown while there is more than is in sight, never only while
         // scrolled: what is out of sight is never cut off without a sign.
@@ -582,7 +588,7 @@ pub fn body(
                 .thumb_active(move |thumb| thumb.bg(color(palette.secondary)))
         });
 
-    let edges = crate::ui::scroll::edges(&handle.0.borrow().base_handle, Edges::default(), look);
+    let edges = stays.edges(&handle.0.borrow().base_handle, look);
 
     // The filters, when open: beside the rows while they keep room enough,
     // else a sheet over them.
@@ -623,32 +629,31 @@ pub fn body(
         .min_w_0()
         .h_full()
         .min_h_0()
-        .flex()
-        .flex_col()
-        .child(header)
+        .relative()
         .child(
             div()
                 .id("people-list")
                 .test_support()
                 .role(Role::List)
                 .aria_label(look.tr("people-list"))
-                .flex_1()
-                .min_h_0()
+                .size_full()
                 .flex()
                 .flex_col()
                 .relative()
+                .tab_group()
                 .child(rows)
                 .children(edges)
                 .child(
                     div()
                         .absolute()
-                        .top_0()
+                        .top(covered)
                         .bottom_0()
                         .left_0()
                         .right(px(6.))
                         .child(bar),
                 ),
-        );
+        )
+        .child(stays.over(header, look));
 
     div()
         .id("people")
@@ -1012,7 +1017,7 @@ fn choice_row(
         .rounded(px(shape::CONTROL_RADIUS))
         .focus_visible(parts::focus_ring(&palette))
         .cursor_pointer()
-        .hover(move |style| style.bg(color(palette.frame)))
+        .child(Lively::on_panel(&palette))
         .child(mark)
         .child(
             div()

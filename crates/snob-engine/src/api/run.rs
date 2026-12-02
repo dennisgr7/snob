@@ -10,7 +10,9 @@ use super::{
     About, Ahead, AskAt, Before, By, Call, Cx, Document, Engine, Failure, Question, UseCase,
     Viewer, Yes,
 };
+use crate::actions::lists::cross::Incomplete;
 use crate::foundations::exit::ExitError;
+use snob_core::doc::error::Reason;
 use snob_core::outcome::Outcome;
 use snob_core::telemetry::{self, YesAnswer};
 
@@ -55,7 +57,14 @@ impl Engine {
                     outcome = out.outcome().as_str(),
                     "ran"
                 );
-                crate::telemetry::use_case(U::SPEC.name, agent, out.outcome(), None, None, took);
+                crate::telemetry::use_case(
+                    U::SPEC.name,
+                    agent,
+                    out.outcome(),
+                    out.reason(),
+                    None,
+                    took,
+                );
             }
             Err(failure) => {
                 tracing::debug!(
@@ -65,11 +74,12 @@ impl Engine {
                     reason = failure.reason().map(|reason| reason.as_str()),
                     "ran"
                 );
+                let (outcome, reason) = recorded(failure);
                 crate::telemetry::use_case(
                     U::SPEC.name,
                     agent,
-                    failure.kind(),
-                    failure.reason(),
+                    outcome,
+                    reason,
                     Some(failure.error()),
                     took,
                 );
@@ -158,6 +168,23 @@ async fn given(
                 Err(consent_required(name))
             }
         },
+    }
+}
+
+/// What `failure` came to, as it is recorded: a list read short
+/// ([`Incomplete`]), which a front words, as the refusal every front makes of
+/// it, stopped or limited, not as an error nobody named.
+fn recorded(failure: &Failure) -> (Outcome, Option<Reason>) {
+    let short = failure
+        .error()
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<Incomplete>());
+    match short {
+        Some(incomplete) => {
+            let refused = Failure::read(&incomplete.outcome.refusal(incomplete.to_string()).into());
+            (refused.code, refused.reason)
+        }
+        None => (failure.kind(), failure.reason()),
     }
 }
 
@@ -648,5 +675,39 @@ mod tests {
                 .map(|viewer| viewer.pk),
             Some(ME)
         );
+    }
+
+    /// A list read short is recorded as the refusal it is, stopped or
+    /// limited: neither is worth offering an export for.
+    #[test]
+    fn a_list_read_short_is_recorded_as_refused() {
+        use super::{Incomplete, recorded};
+        use crate::actions::lists::{ListOutcome, Provenance};
+        use snob_core::model::{ListKind, StopReason};
+        let short = |outcome| {
+            recorded(&Failure::of(
+                Incomplete {
+                    crossing: None,
+                    kind: ListKind::Followers,
+                    outcome,
+                }
+                .into(),
+            ))
+        };
+        assert_eq!(
+            short(ListOutcome::for_test(
+                Provenance::Walked,
+                StopReason::Canceled
+            )),
+            (Outcome::Interrupted, None)
+        );
+        let limited = ListOutcome {
+            limited: Some(snob_ig::pager::Limited {
+                shown: 49,
+                declared: Some(600),
+            }),
+            ..ListOutcome::for_test(Provenance::Walked, StopReason::Truncated)
+        };
+        assert_eq!(short(limited), (Outcome::Error, Some(Reason::ListLimited)));
     }
 }

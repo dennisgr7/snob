@@ -13,7 +13,8 @@
 use gpui_kit::base::{ObservedElement, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, FocusHandle, FontWeight, Role, SharedString, Stateful, div, px,
+    AnyElement, Context, Div, FocusHandle, FontWeight, Role, SharedString, Stateful, Window, div,
+    px,
 };
 use snob_core::Epoch;
 use snob_core::automation::Automation;
@@ -37,6 +38,7 @@ pub fn page(
     title: &FocusHandle,
     phase: Phase,
     look: &Look,
+    window: &mut Window,
     cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     let palette = look.palette;
@@ -88,8 +90,9 @@ pub fn page(
     )
     .on_click(cx.listener(|page, _, window, cx| page.close_the_automation(window, cx)));
 
+    let stays = crate::ui::scroll::stays("automation-heading", window, cx);
+    let covered = stays.tall(sp(84.).to_pixels(window.rem_size()));
     let header = div()
-        .flex_none()
         .flex()
         .flex_wrap()
         .items_center()
@@ -146,6 +149,7 @@ pub fn page(
     let library = library(open.library.clone(), now, look, cx);
     let body = div()
         .id("automation-body")
+        .test_support()
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -155,6 +159,8 @@ pub fn page(
         .items_start()
         .gap(sp(24.))
         .px(sp(32.))
+        // Under the heading that stays over it.
+        .pt(covered)
         .pb(sp(32.))
         .child(history)
         .child(flow)
@@ -169,14 +175,17 @@ pub fn page(
         .relative()
         .top(px(phase.rise))
         .opacity(phase.presence)
-        .child(header)
-        .children(said)
-        .child(body)
-        .children(crate::ui::scroll::edges(
-            &scroll,
-            gpui_kit::Edges::default(),
-            look,
-        ))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .tab_group()
+                .child(body),
+        )
+        .children(stays.edges(&scroll, look))
+        .child(stays.over(div().flex().flex_col().child(header).children(said), look))
         .into_any_element()
 }
 

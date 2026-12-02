@@ -4,8 +4,16 @@
 //! `End`), wheel scroll isolation (never stepping the reel behind it), more
 //! pages as the person nears the end, and expandable first-page reply threads.
 //!
+//! Its title stays over the list, which shows through it (`scroll::Stays`).
+//! The list starts with the reel's own words, whole, since the video shows
+//! two lines of them; each comment then has its author's initial in a
+//! circle (**no picture**: a comment brings none), its words, and under
+//! them its likes and the way to its replies.
+//!
 //! **No text field**: snob never comments. Every user-authored string comes
 //! already sanitized through `snob_core::model::printable`.
+
+use std::time::Instant;
 
 use gpui_kit::base::{Button, FocusTrapElement as _, TestSupportExt as _};
 use gpui_kit::prelude::*;
@@ -16,13 +24,20 @@ use gpui_kit::{
 
 use crate::backend::reels::CommentItem;
 use crate::state::reels::{CommentsPanel, compact_count};
+use crate::theme::motion;
 use crate::theme::tokens::shape;
 use crate::ui::assets;
-use crate::ui::look::{Look, color, sp};
+use crate::ui::lively::Lively;
+use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::now;
 use crate::ui::parts::{self, icon};
 use crate::ui::screens::words;
-use crate::ui::shell::ReelsPage;
+use crate::ui::scroll;
+use crate::ui::shell::{ReelsPage, eased};
+
+/// The circle a comment's author is known by, and a reply's.
+const AUTHOR: f32 = 30.0;
+const REPLY_AUTHOR: f32 = 22.0;
 
 /// Renders the comments panel beside the Reels column.
 pub fn render(
@@ -31,12 +46,22 @@ pub fn render(
     height: f32,
     look: &Look,
     window: &mut Window,
-    cx: &App,
+    cx: &mut App,
 ) -> Option<AnyElement> {
-    let page = page_entity.read(cx);
-    if !page.state.comments.open {
+    if !page_entity.read(cx).state.comments.open {
         return None;
     }
+    // Kept for as long as the panel is drawn: when it came, and how tall
+    // its title is.
+    let came = *window
+        .use_keyed_state("reels-comments-came", cx, |_, _| Instant::now())
+        .read(cx);
+    let stays = scroll::stays("reels-comments-heading", window, cx);
+    let covered = stays.tall(sp(52.).to_pixels(window.rem_size()));
+    let moved = look.moved(motion::ENTER, 14.0, 1.0);
+    let here = eased(came, moved.lasts, window);
+
+    let page = page_entity.read(cx);
     let palette = look.palette;
     let panel = &page.state.comments;
     let trap = page.comments_focus.clone();
@@ -50,18 +75,26 @@ pub fn render(
         None => look.tr("reels-comments-button"),
     };
 
+    let listed = !panel.comments.is_empty() && !panel.disabled;
     let body = body_content(page_entity, panel, current_now, look, window);
+    // The reel's own words, whole, before what was said of it.
+    let about = page
+        .state
+        .current()
+        .filter(|reel| panel.reel == Some(reel.id))
+        .and_then(|reel| {
+            let words = reel.caption.as_deref().filter(|words| !words.is_empty())?;
+            Some(said_by(&reel.author, words, look))
+        });
 
     let header = div()
-        .flex_none()
         .flex()
         .items_center()
         .justify_between()
         .gap(sp(8.))
-        .px(sp(14.))
+        .pl(sp(16.))
+        .pr(sp(10.))
         .py(sp(10.))
-        .border_b_1()
-        .border_color(color(palette.line))
         .child(
             div()
                 .id("reels-comments-title")
@@ -82,14 +115,16 @@ pub fn render(
                 .aria_label(look.tr("reels-comments-close"))
                 .tooltip(parts::tip(look.tr("reels-comments-close")))
                 .size(px(32.))
+                .flex_none()
                 .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(move |s| s.bg(color(palette.frame)))
+                .relative()
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
-                .child(icon(assets::CLOSE, 14.).text_color(color(palette.text)))
+                .child(Lively::tint(&palette, 0.08).round().glyph(
+                    assets::CLOSE,
+                    14.,
+                    color(palette.text),
+                ))
                 .on_click({
                     let page = page_entity.clone();
                     move |_, window, cx| {
@@ -100,11 +135,10 @@ pub fn render(
 
     let scroll_area = div()
         .relative()
-        .flex_1()
-        .min_h_0()
-        .w_full()
+        .size_full()
         .flex()
         .flex_col()
+        .tab_group()
         .child(
             div()
                 .id("reels-comments-scroll")
@@ -116,20 +150,40 @@ pub fn render(
                 .w_full()
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
-                .px(sp(14.))
-                .py(sp(10.))
+                .pl(sp(16.))
                 .pr(sp(18.))
+                // Under the title that stays over the list.
+                .pt(covered + sp(4.).to_pixels(window.rem_size()))
+                .pb(sp(16.))
                 .flex()
                 .flex_col()
-                .gap(sp(12.))
-                .child(body),
+                .gap(sp(14.))
+                .children(about.map(|about| {
+                    about.pb(sp(14.)).when(listed, |about| {
+                        about.border_b_1().border_color(color(palette.line))
+                    })
+                }))
+                // What stands in for the comments is in the middle of the
+                // room the list has.
+                .when(!listed, |list| list.child(div().flex_1()))
+                .child(body)
+                .when(!listed, |list| list.child(div().flex_1())),
         )
-        .child(parts::scrollbar(
-            "reels-comments-scrollbar",
-            &scroll,
-            sp(4.),
-            look,
-        ));
+        .children(stays.edges(&scroll, look))
+        .child(
+            div()
+                .absolute()
+                .top(covered)
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .child(parts::scrollbar(
+                    "reels-comments-scrollbar",
+                    &stays.under(&scroll),
+                    sp(4.),
+                    look,
+                )),
+        );
 
     Some(
         div()
@@ -145,9 +199,13 @@ pub fn render(
             .flex_col()
             .bg(color(palette.panel))
             .border_1()
-            .border_color(color(palette.control_line))
+            .border_color(color(palette.line))
             .rounded(px(shape::CARD_RADIUS))
             .overflow_hidden()
+            // It comes in from the side of the reel it is about.
+            .relative()
+            .left(px(-moved.travels * (1.0 - here)))
+            .opacity(here)
             .on_scroll({
                 let page = page_entity.clone();
                 move |_: &ScrollEvent, window, cx| {
@@ -196,10 +254,9 @@ pub fn render(
                 div()
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(header)
+                    .relative()
                     .child(scroll_area)
+                    .child(stays.over(header, look))
                     .focus_trap("reels-comments-items", &trap),
             )
             .into_any_element(),
@@ -215,6 +272,38 @@ fn label_node(id: &'static str, text: impl Into<String>) -> AnyElement {
         .aria_label(text.clone())
         .child(text)
         .into_any_element()
+}
+
+/// What stands in for the comments while there are none to show: a
+/// drawing in a quiet circle, and the words under it.
+fn note(id: &'static str, drawing: &'static str, words: String, look: &Look) -> Div {
+    let palette = look.palette;
+    div()
+        .flex_none()
+        .py(sp(24.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(sp(12.))
+        .child(
+            div()
+                .size(sp(44.))
+                .rounded_full()
+                .bg(color_at(palette.text, 0.06))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(drawing, 20.).text_color(color(palette.secondary))),
+        )
+        .child(
+            div()
+                .max_w(sp(240.))
+                .text_center()
+                .text_size(sp(14.))
+                .line_height(sp(20.))
+                .text_color(color(palette.secondary))
+                .child(label_node(id, words)),
+        )
 }
 
 fn body_content(
@@ -245,43 +334,31 @@ fn body_content(
             );
     }
     if panel.disabled {
-        return div()
-            .flex_none()
-            .py(sp(24.))
-            .text_size(sp(14.))
-            .line_height(sp(20.))
-            .text_color(color(palette.secondary))
-            .child(label_node(
-                "reels-comments-off",
-                look.tr("reels-comments-off"),
-            ));
+        return note(
+            "reels-comments-off",
+            assets::COMMENT,
+            look.tr("reels-comments-off"),
+            look,
+        );
     }
     if panel.failed && panel.comments.is_empty() {
-        return div()
-            .flex_none()
-            .py(sp(24.))
-            .text_size(sp(14.))
-            .line_height(sp(20.))
-            .text_color(color(palette.secondary))
-            .child(label_node(
-                "reels-comments-failed",
-                look.tr("reels-comments-failed"),
-            ));
+        return note(
+            "reels-comments-failed",
+            assets::ERROR,
+            look.tr("reels-comments-failed"),
+            look,
+        );
     }
     if panel.comments.is_empty() {
-        return div()
-            .flex_none()
-            .py(sp(24.))
-            .text_size(sp(14.))
-            .line_height(sp(20.))
-            .text_color(color(palette.secondary))
-            .child(label_node(
-                "reels-comments-empty",
-                look.tr("reels-comments-empty"),
-            ));
+        return note(
+            "reels-comments-empty",
+            assets::COMMENT,
+            look.tr("reels-comments-empty"),
+            look,
+        );
     }
 
-    let mut list = div().flex_none().flex().flex_col().gap(sp(12.));
+    let mut list = div().flex_none().flex().flex_col().gap(sp(16.));
     for (idx, comment) in panel.comments.iter().enumerate() {
         list = list.child(comment_row(
             page_entity,
@@ -318,18 +395,10 @@ fn comment_row(
     let loading_this = panel.loading_replies == Some(comment.id);
     let cid = comment.id;
     let number = (idx + 1).to_string();
+    let expanded = thread.is_some_and(|t| t.expanded);
 
-    let mut row = div()
-        .id(("reels-comment", idx))
-        .test_support()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(sp(4.))
-        .child(comment_body(comment, current_now, look));
-
-    if comment.replies > 0 {
-        let expanded = thread.is_some_and(|t| t.expanded);
+    // Its replies open and close under its words, beside its likes.
+    let replies = (comment.replies > 0).then(|| {
         let text = if expanded {
             look.tr("reels-replies-hide")
         } else {
@@ -344,48 +413,57 @@ fn comment_row(
                 &[("number", &number)],
             )
         };
-        row = row.child(
-            div().flex().items_center().child(
-                Button::new(("reels-comment-replies", idx))
-                    .aria_label(aria)
-                    .aria_expanded(expanded)
-                    .disabled(loading_this)
-                    .min_h(px(shape::MIN_TARGET))
-                    .px(sp(6.))
-                    .rounded(px(shape::CONTROL_RADIUS))
-                    .text_size(sp(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(color(palette.secondary))
-                    .hover(move |s| s.bg(color(palette.frame)))
-                    .focus_visible(parts::focus_ring(&palette))
-                    .cursor_pointer()
-                    .child(text)
-                    .on_click({
-                        let page = page_entity.clone();
-                        move |_, window, cx| {
-                            page.update(cx, |page, cx| page.toggle_replies(cid, window, cx));
-                        }
-                    }),
-            ),
-        );
-    }
+        Button::new(("reels-comment-replies", idx))
+            .aria_label(aria)
+            .aria_expanded(expanded)
+            .disabled(loading_this)
+            .relative()
+            .min_h(px(shape::MIN_TARGET))
+            .pl(sp(8.))
+            .pr(sp(6.))
+            .gap(sp(4.))
+            .rounded_full()
+            .text_size(sp(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color(palette.secondary))
+            .focus_visible(parts::focus_ring(&palette))
+            .cursor_pointer()
+            .when(!loading_this, |button| {
+                button.child(Lively::tint(&palette, 0.07).round())
+            })
+            .child(text)
+            .child(chevron(expanded, look))
+            .on_click({
+                let page = page_entity.clone();
+                move |_, window, cx| {
+                    page.update(cx, |page, cx| page.toggle_replies(cid, window, cx));
+                }
+            })
+    });
+
+    let mut said = comment_body(comment, current_now, replies, look);
 
     if let Some(thread) = thread
         && thread.expanded
     {
         let mut replies_box = div()
-            .pl(sp(14.))
+            .mt(sp(6.))
+            .pl(sp(12.))
             .border_l_2()
             .border_color(color(palette.line))
             .flex()
             .flex_col()
-            .gap(sp(8.));
+            .gap(sp(12.));
         for (r_idx, reply) in thread.replies.iter().enumerate() {
             replies_box = replies_box.child(
                 div()
                     .id(("reels-reply", idx * 100 + r_idx))
                     .test_support()
-                    .child(comment_body(reply, current_now, look)),
+                    .flex()
+                    .items_start()
+                    .gap(sp(8.))
+                    .child(author(reply.username.as_deref(), REPLY_AUTHOR, look))
+                    .child(comment_body(reply, current_now, None, look)),
             );
         }
         if thread.more {
@@ -396,13 +474,101 @@ fn comment_row(
                     .child(look.tr("reels-replies-more")),
             );
         }
-        row = row.child(replies_box);
+        said = said.child(replies_box);
     }
 
-    row.into_any_element()
+    div()
+        .id(("reels-comment", idx))
+        .test_support()
+        .flex_none()
+        .flex()
+        .items_start()
+        .gap(sp(10.))
+        .child(author(comment.username.as_deref(), AUTHOR, look))
+        .child(said)
+        .into_any_element()
 }
 
-fn comment_body(comment: &CommentItem, current_now: snob_core::Epoch, look: &Look) -> Div {
+/// The chevron of a comment's replies: down while they are closed, up
+/// while they are open.
+fn chevron(open: bool, look: &Look) -> gpui_kit::Svg {
+    let drawn = icon(assets::CHEVRON, 12.).text_color(color(look.palette.secondary));
+    if open {
+        drawn.with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
+            std::f32::consts::PI,
+        )))
+    } else {
+        drawn
+    }
+}
+
+/// The circle a comment's author is known by: the initial of the name, on
+/// a quiet tint. Not named: the name is beside it.
+fn author(username: Option<&str>, size: f32, look: &Look) -> Div {
+    let palette = look.palette;
+    let initial = username
+        .and_then(|name| name.chars().find(|c| c.is_alphanumeric()))
+        .map_or_else(|| "?".to_string(), |c| c.to_uppercase().collect());
+    div()
+        .size(sp(size))
+        .flex_none()
+        .rounded_full()
+        .bg(color_at(palette.text, 0.08))
+        .border_1()
+        .border_color(color(palette.line))
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_weight(FontWeight::BOLD)
+        .text_size(sp(size * 0.42))
+        .text_color(color(palette.secondary))
+        .child(initial)
+}
+
+/// The reel's own words, with whose they are, as a comment is written.
+fn said_by(username: &str, words: &str, look: &Look) -> Div {
+    let palette = look.palette;
+    div()
+        .flex_none()
+        .flex()
+        .items_start()
+        .gap(sp(10.))
+        .child(author(Some(username), AUTHOR, look))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(sp(2.))
+                .when(!username.is_empty(), |said| {
+                    said.child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(sp(13.))
+                            .line_height(sp(18.))
+                            .text_color(color(palette.text))
+                            .child(format!("@{username}")),
+                    )
+                })
+                .child(
+                    div()
+                        .text_size(sp(13.))
+                        .line_height(sp(19.))
+                        .text_color(color(palette.text))
+                        .child(words.to_string()),
+                ),
+        )
+}
+
+/// A comment's words: who and when, what was said, and under it its likes
+/// and `replies`, the way to what was answered.
+fn comment_body(
+    comment: &CommentItem,
+    current_now: snob_core::Epoch,
+    replies: Option<Button>,
+    look: &Look,
+) -> Div {
     let palette = look.palette;
     let author = comment
         .username
@@ -413,10 +579,12 @@ fn comment_body(comment: &CommentItem, current_now: snob_core::Epoch, look: &Loo
     let when = comment
         .created_at
         .map(|at| words::moment_words(at, current_now, look));
-    let likes = comment
-        .likes
-        .filter(|&n| n > 0)
-        .map(|n| look.tr_count("reels-comment-likes", n, &[]));
+    let likes = comment.likes.filter(|&n| n > 0).map(|n| {
+        (
+            compact_count(n),
+            look.tr_count("reels-comment-likes", n, &[]),
+        )
+    });
 
     let mut meta = div()
         .flex()
@@ -467,7 +635,36 @@ fn comment_body(comment: &CommentItem, current_now: snob_core::Epoch, look: &Loo
         );
     }
 
+    let under = (likes.is_some() || replies.is_some()).then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(sp(10.))
+            .min_h(sp(22.))
+            .when_some(likes, |under, (count, said)| {
+                // A heart and the count; a screen reader hears the words.
+                under.child(
+                    div()
+                        .id("likes")
+                        .role(Role::Label)
+                        .aria_label(said)
+                        .flex()
+                        .items_center()
+                        .gap(sp(4.))
+                        .text_size(sp(12.))
+                        .line_height(sp(16.))
+                        .text_color(color(palette.secondary))
+                        .child(icon(assets::HEART, 12.).text_color(color(palette.secondary)))
+                        .child(count),
+                )
+            })
+            .children(replies)
+    });
+
     div()
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(sp(2.))
@@ -475,17 +672,9 @@ fn comment_body(comment: &CommentItem, current_now: snob_core::Epoch, look: &Loo
         .child(
             div()
                 .text_size(sp(13.))
-                .line_height(sp(18.))
+                .line_height(sp(19.))
                 .text_color(color(palette.text))
                 .child(comment.text.clone()),
         )
-        .when_some(likes, |col, likes_text| {
-            col.child(
-                div()
-                    .text_size(sp(12.))
-                    .line_height(sp(16.))
-                    .text_color(color(palette.secondary))
-                    .child(likes_text),
-            )
-        })
+        .children(under)
 }

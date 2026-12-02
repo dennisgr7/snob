@@ -70,6 +70,7 @@ impl Render for Detached {
             filters: None,
         };
         let list = self.list.clone();
+        let stays = super::scroll::stays("people-heading", window, cx);
         div()
             .id("detached")
             .key_context("Snob")
@@ -87,6 +88,7 @@ impl Render for Detached {
                 &self.list,
                 acts,
                 &self.title,
+                stays,
                 &look,
                 window,
                 cx,

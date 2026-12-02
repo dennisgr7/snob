@@ -92,9 +92,9 @@ impl IgClient {
         after: Option<&str>,
     ) -> Result<PostsPage, IgError> {
         if !self.has_page() {
-            return Err(IgError::Browser(
-                "a profile's posts are read from the browser, and SNOB_NO_BROWSER has none".into(),
-            ));
+            return Err(IgError::BrowserOnly {
+                what: "a profile's posts",
+            });
         }
         let (operation, variables) = match after {
             None => (
@@ -133,9 +133,9 @@ impl IgClient {
         after: Option<&str>,
     ) -> Result<PostsPage, IgError> {
         if !self.has_page() {
-            return Err(IgError::Browser(
-                "a profile's tabs are read from the browser, and SNOB_NO_BROWSER has none".into(),
-            ));
+            return Err(IgError::BrowserOnly {
+                what: "a profile's tabs",
+            });
         }
         if after.is_some_and(|after| !tab.takes(after)) {
             return Err(IgError::NotAllowed(
@@ -699,7 +699,10 @@ mod tests {
         let server = wiremock::MockServer::start().await;
         let client = crate::client::harness::client_with(&server, crate::pace::Pacer::unlimited());
         let refused = client.profile_posts("someone", None).await.unwrap_err();
-        assert!(matches!(refused, IgError::Browser(_)), "{refused:?}");
+        assert!(
+            matches!(refused, IgError::BrowserOnly { .. }),
+            "{refused:?}"
+        );
         assert!(
             server
                 .received_requests()
