@@ -1,13 +1,20 @@
 //! The Reels screen (E.2): one 9:16 video column fitted in whole physical
-//! pixels, quiet caption and non-interactive progress bar, mute toggle in the
-//! video's top-right corner, play/pause, like, comments and share controls
-//! beside the video, previous and next buttons at the right edge, an optional
-//! comments side panel (`reels_comments`), a share menu (`reels-share-menu`),
-//! and dedicated states for loading, error, push-back, end-of-feed, and
-//! missing ffmpeg.
+//! pixels in the middle of the panel, **with the reel before and the one
+//! after showing above and below it** (`state::reels::PEEK`): what is kept
+//! of each (`ReelsPage::peek`), dimmed, and a press on one goes to it. A
+//! step slides the column from where the peek was (`state::reels::slide`);
+//! under "reduce motion" it does not move.
+//!
+//! Over the video: the mute toggle in its top-right corner, and at its
+//! bottom the author, a quiet caption and a progress bar nothing is sought
+//! with. Beside it: the way to the reel before and to the next one, and
+//! play/pause, like, comments and share. An optional comments side panel
+//! (`reels_comments`), a share menu (`reels-share-menu`), and dedicated
+//! states for loading, error, push-back, end-of-feed, and missing ffmpeg.
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::base::{
@@ -15,20 +22,22 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    MouseDownEvent, ObjectFit, Pixels, Role, ScrollDelta, ScrollEvent, Toggled, TouchPhase,
-    Transformation, Window, deferred, div, img, px, radians, relative, svg,
+    AnyElement, Bounds, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    MouseDownEvent, ObjectFit, Pixels, RenderImage, Role, ScrollDelta, ScrollEvent, Toggled,
+    TouchPhase, Window, deferred, div, img, linear_color_stop, linear_gradient, px, relative, svg,
 };
 
 use super::reels_comments;
 use crate::player::fit_column;
 use crate::state::reels::{
-    Phase as ReelsPhase, ReelStatus, ScrollPhase, Step, WheelDelta, compact_count, key_action,
+    BETWEEN, Phase as ReelsPhase, ReelStatus, ScrollPhase, Step, WheelDelta, column_room,
+    compact_count, key_action, slide,
 };
 use crate::theme::motion;
-use crate::theme::tokens::{Rgb, shape};
+use crate::theme::tokens::{Rgb, frame, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
+use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, icon};
 use crate::ui::shell::{Phase, ReelsPage, Shell, eased};
@@ -42,6 +51,23 @@ const VIDEO_SURFACE: Rgb = Rgb(0x14, 0x14, 0x18);
 const VIDEO_INK: Rgb = Rgb(0xff, 0xff, 0xff);
 /// Subtle secondary ink on dark video overlays.
 const VIDEO_SUBTLE: Rgb = Rgb(0xd8, 0xd8, 0xe0);
+
+/// A round control beside the video, and the room it is given.
+const CONTROL: f32 = 40.0;
+const CONTROLS: f32 = 52.0;
+/// Between the video and the controls beside it.
+const BESIDE_VIDEO: f32 = 12.0;
+/// How much of itself a reel beside the one shown is drawn with, and with
+/// the pointer on it.
+const PEEK_DIMMED: f32 = 0.45;
+const PEEK_POINTED: f32 = 0.8;
+
+/// What shows of a reel beside the one shown: the picture kept of it, if
+/// any, and whose it is.
+struct Beside {
+    picture: Option<Arc<RenderImage>>,
+    author: String,
+}
 
 pub fn render(
     shell: &mut Shell,
@@ -83,16 +109,9 @@ pub fn render(
     } else {
         0.0
     };
-    // Reserve room for right-side action column + right-edge arrows + optional comments panel.
-    let reserve_w = if comments_open {
-        176.0 + comments_w + 16.0
-    } else {
-        176.0
-    };
-    let stage_w = (panel_w - reserve_w).max(160.0);
-    // Reserve room for band (44) + compact title bar & vertical padding (scaled with text_scale).
-    let chrome_h = 60.0 + 64.0 * look.settings.text_scale;
-    let stage_h = (f32::from(vp.height) - chrome_h).max(200.0);
+    // The room the column is fitted in: the panel less the controls beside
+    // the reel, the comments, and a peek of the reels before and after.
+    let (stage_w, stage_h) = column_room(panel_w, f32::from(vp.height) - frame::BAND, comments_w);
     let (_, _, col_w_phys, col_h_phys) = fit_column((
         (stage_w * scale).round().max(2.0) as u32,
         (stage_h * scale).round().max(2.0) as u32,
@@ -132,6 +151,9 @@ pub fn render(
         like_count,
         comment_count,
         frame,
+        before,
+        after,
+        stepped,
     ) = {
         let page = page_entity.read(cx);
         let current = page.state.current().cloned();
@@ -158,6 +180,14 @@ pub fn render(
         } else {
             page.state.progress()
         };
+        let beside = |at: Option<usize>| {
+            at.and_then(|at| page.state.items.get(at))
+                .map(|item| Beside {
+                    picture: page.peek(item.id),
+                    author: item.author.clone(),
+                })
+        };
+        let at = page.state.at;
         (
             page.focus.clone(),
             page.like_button.clone(),
@@ -181,6 +211,9 @@ pub fn render(
             like_count,
             comment_count,
             frame,
+            beside(at.checked_sub(1)),
+            beside(at.checked_add(1)),
+            page.stepped,
         )
     };
 
@@ -239,6 +272,8 @@ pub fn render(
                 can_prev,
                 can_next,
                 show_edge_next,
+                (before, after),
+                stepped,
                 &look,
                 window,
                 cx,
@@ -307,45 +342,36 @@ pub fn render(
         })
         .flex_1()
         .size_full()
-        .flex()
-        .flex_col()
-        .px(sp(24.))
-        .pt(sp(12.))
-        .pb(sp(16.))
         .relative()
+        // What shows of the reels before and after ends at the panel's
+        // edges.
+        .overflow_hidden()
         .top(px(phase.rise))
         .opacity(phase.presence)
         .child(
-            // Compact top title bar: always one H1 heading ("title").
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .pb(sp(10.))
-                .child(
-                    div()
-                        .id("title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(1)
-                        .aria_label(title_text.clone())
-                        .track_focus(&shell.title)
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(sp(20.))
-                        .line_height(sp(26.))
-                        .text_color(color(palette.text))
-                        .child(title_text),
-                ),
+            // The screen's one H1, in the corner the column leaves free.
+            div().absolute().top(sp(14.)).left(sp(24.)).child(
+                div()
+                    .id("title")
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_level(1)
+                    .aria_label(title_text.clone())
+                    .track_focus(&shell.title)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(sp(20.))
+                    .line_height(sp(26.))
+                    .text_color(color(palette.text))
+                    .child(title_text),
+            ),
         )
         .child(
             div()
-                .flex_1()
-                .w_full()
+                .size_full()
+                .px(sp(24.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .relative()
                 .child(body),
         )
         .children(share_popup)
@@ -377,12 +403,27 @@ fn showing_stage(
     can_prev: bool,
     can_next: bool,
     show_edge_next: bool,
+    beside: (Option<Beside>, Option<Beside>),
+    stepped: Option<(Step, Instant)>,
     look: &Look,
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let palette = look.palette;
     let is_ready = matches!(status, ReelStatus::Ready { .. });
+    // A step slides the column in from where the peek of this reel was;
+    // under "reduce motion" it comes in place, out of a short fade.
+    let travel = col_h + BETWEEN;
+    let moved = look.moved(motion::REEL_STEP, travel, 1.0);
+    let (slid, came) = stepped.map_or((0.0, 1.0), |(dir, since)| {
+        let through = eased(since, moved.lasts, window);
+        (slide(dir, through, moved.travels), through)
+    });
+    let presence = if moved.travels == 0.0 {
+        motion::THROUGH + (1.0 - motion::THROUGH) * came
+    } else {
+        1.0
+    };
 
     // The 9:16 video box.
     let mut video_box = div()
@@ -402,12 +443,30 @@ fn showing_stage(
 
     match status {
         ReelStatus::Loading => {
+            // What is kept of this reel, while its video opens.
+            let kept = frame.is_some();
+            if let Some(image) = frame {
+                video_box = video_box.child(
+                    img(image)
+                        .absolute()
+                        .size_full()
+                        .rounded(px(shape::CARD_RADIUS))
+                        .object_fit(ObjectFit::Contain),
+                );
+            }
             video_box = video_box.child(
                 div()
                     .flex()
                     .flex_col()
                     .items_center()
                     .gap(sp(12.))
+                    .when(kept, |waiting| {
+                        waiting
+                            .px(sp(16.))
+                            .py(sp(12.))
+                            .rounded(px(shape::CARD_RADIUS))
+                            .bg(color_at(VIDEO_SURFACE, 0.6))
+                    })
                     .child(parts::ring(28.0, look, window))
                     .child(
                         div()
@@ -537,16 +596,12 @@ fn showing_stage(
                 .bg(color_at(VIDEO_SURFACE, 0.72))
                 .border_1()
                 .border_color(color_at(VIDEO_INK, 0.22))
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(|s| s.bg(color_at(VIDEO_SURFACE, 0.9)))
+                .relative()
                 .focus_visible(parts::focus_ring(&palette))
                 .child(
-                    svg()
-                        .path(mute_icon)
-                        .size(px(16.))
-                        .text_color(color(VIDEO_INK)),
+                    Lively::over(VIDEO_INK)
+                        .round()
+                        .glyph(mute_icon, 16., color(VIDEO_INK)),
                 )
                 .on_click({
                     let page = page_entity.clone();
@@ -581,12 +636,18 @@ fn showing_stage(
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .bg(color_at(VIDEO_SURFACE, 0.62))
+                // Dark where the words are, and gone into the video above
+                // them.
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(color_at(VIDEO_SURFACE, 0.), 0.),
+                    linear_color_stop(color_at(VIDEO_SURFACE, 0.82), 0.55),
+                ))
                 .child(
                     div()
-                        .px(px(12.))
-                        .pt(px(10.))
-                        .pb(px(10.))
+                        .px(px(14.))
+                        .pt(px(30.))
+                        .pb(px(12.))
                         .flex()
                         .flex_col()
                         .gap(px(4.))
@@ -662,6 +723,7 @@ fn showing_stage(
         false,
         can_like,
         Some("l"),
+        Some(liked),
         look,
     )
     .track_focus(&like_focus)
@@ -711,41 +773,13 @@ fn showing_stage(
         }
     });
 
-    let action_col = div()
-        .w(px(52.))
-        .flex_none()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_end()
-        .h(px(col_h))
-        .pb(px(8.))
-        .gap(px(8.))
-        .child(
-            round_control(
-                "reels-play-pause",
-                play_pause_label,
-                play_pause_icon,
-                false,
-                is_ready,
-                Some("Space"),
-                look,
-            )
-            .on_click({
-                let page = page_entity.clone();
-                move |_, window, cx| {
-                    page.update(cx, |page, cx| page.toggle_pause(window, cx));
-                }
-            }),
-        )
-        .child(action_with_count(like_btn, like_count, look))
-        .child(action_with_count(comments_btn, comment_count, look))
-        .child(parts::drawn_at(&share_drawn, share_open, share_btn));
-
-    // Previous / Next arrows at the right edge of the stage.
-    let edge_nav = div()
+    // The way to the reel before and to the next one, in the middle of the
+    // column's height while the controls under them leave it room.
+    let ways = div()
         .absolute()
-        .right(px(0.))
+        .left_0()
+        .right_0()
+        .top(px(ways_top(col_h, look.settings.text_scale)))
         .flex()
         .flex_col()
         .items_center()
@@ -787,25 +821,137 @@ fn showing_stage(
             )
         });
 
+    let action_col = div()
+        .w(px(CONTROLS))
+        .flex_none()
+        .relative()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_end()
+        .h(px(col_h))
+        .pb(px(8.))
+        .gap(px(8.))
+        .child(
+            round_control(
+                "reels-play-pause",
+                play_pause_label,
+                play_pause_icon,
+                false,
+                is_ready,
+                Some("Space"),
+                look,
+            )
+            .on_click({
+                let page = page_entity.clone();
+                move |_, window, cx| {
+                    page.update(cx, |page, cx| page.toggle_pause(window, cx));
+                }
+            }),
+        )
+        .child(action_with_count(like_btn, like_count, look))
+        .child(action_with_count(comments_btn, comment_count, look))
+        .child(parts::drawn_at(&share_drawn, share_open, share_btn))
+        .child(ways);
+
+    // The column: the reel shown, and what shows of the reel before it and
+    // of the one after, each a column's height and a gap away.
+    let (before, after) = beside;
+    let step_to = |dir: Step| {
+        let page = page_entity.clone();
+        move |_: &MouseDownEvent, window: &mut Window, cx: &mut gpui_kit::App| {
+            page.update(cx, |page, cx| page.step(dir, window, cx));
+        }
+    };
+    let column = div()
+        .w(px(col_w))
+        .h(px(col_h))
+        .flex_none()
+        .relative()
+        .top(px(slid))
+        .children(before.map(|reel| {
+            peek("reels-peek-previous", reel, (col_w, col_h), -travel, look)
+                .on_mouse_down(MouseButton::Left, step_to(Step::Previous))
+        }))
+        .child(video_box.opacity(presence))
+        .children(after.filter(|_| show_edge_next).map(|reel| {
+            peek("reels-peek-next", reel, (col_w, col_h), travel, look)
+                .on_mouse_down(MouseButton::Left, step_to(Step::Next))
+        }));
+
     div()
-        .w_full()
-        .h_full()
         .flex()
         .items_center()
-        .justify_center()
-        .relative()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .when(comments_open, |row| row.pr(px(52.)))
-                .child(video_box)
-                .child(action_col)
-                .children(comments_panel),
-        )
-        .child(edge_nav)
+        .gap(px(BESIDE_VIDEO))
+        // As much at the reel's left as its controls take at its right,
+        // so the reel is in the middle; the comments take that room.
+        .when(!comments_open, |row| {
+            row.child(div().w(px(CONTROLS)).flex_none())
+        })
+        .child(column)
+        .child(action_col)
+        .children(comments_panel)
         .into_any_element()
+}
+
+/// Where the ways to the reel before and to the next one start in a column
+/// `tall`: its middle, or as high as the controls under them need.
+fn ways_top(tall: f32, text_scale: f32) -> f32 {
+    let ways = 2.0 * CONTROL + 10.0;
+    // Four controls, two of them with a count under, and the gaps.
+    let under = 4.0 * CONTROL + 2.0 * 17.0 * text_scale + 4.0 * 8.0 + 16.0;
+    ((tall - ways) / 2.0).min(tall - under - ways).max(0.0)
+}
+
+/// What shows of a reel beside the one shown, `at` from the column's top:
+/// the picture kept of it, or its surface alone with whose it is, dimmed
+/// until the pointer is on it. **No control of its own**: the ways beside
+/// the column are what a key and a screen reader go by.
+fn peek(id: &'static str, reel: Beside, column: (f32, f32), at: f32, look: &Look) -> Div {
+    let below = at > 0.0;
+    let named = (!reel.author.is_empty()).then(|| format!("@{}", reel.author));
+    div()
+        .absolute()
+        .left_0()
+        .top(px(at))
+        .w(px(column.0))
+        .h(px(column.1))
+        .rounded(px(shape::CARD_RADIUS))
+        .bg(color(VIDEO_SURFACE))
+        .border_1()
+        .border_color(color(look.palette.line))
+        .overflow_hidden()
+        .opacity(PEEK_DIMMED)
+        .hover(|peek| peek.opacity(PEEK_POINTED))
+        .cursor_pointer()
+        .flex()
+        .flex_col()
+        .when(below, |peek| peek.justify_start())
+        .when(!below, |peek| peek.justify_end())
+        .when_some(reel.picture, |peek, image| {
+            peek.child(
+                div().id(id).test_support().absolute().size_full().child(
+                    img(image)
+                        .size_full()
+                        .rounded(px(shape::CARD_RADIUS))
+                        .object_fit(ObjectFit::Contain),
+                ),
+            )
+        })
+        // At the edge that shows.
+        .when_some(named, |peek, named| {
+            peek.child(
+                div()
+                    .px(px(14.))
+                    .py(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(sp(13.))
+                    .line_height(sp(17.))
+                    .text_color(color(VIDEO_INK))
+                    .truncate()
+                    .child(named),
+            )
+        })
 }
 
 fn action_with_count(button: Button, count: Option<u64>, look: &Look) -> gpui_kit::Div {
@@ -864,8 +1010,7 @@ fn share_menu(
             .text_size(sp(14.))
             .text_color(color(ink))
             .when(enabled, |btn| {
-                btn.hover(move |style| style.bg(color(palette.frame)))
-                    .cursor_pointer()
+                btn.cursor_pointer().child(Lively::on_panel(&palette))
             })
             .focus_visible(parts::focus_ring(&palette))
             .child(icon(drawing, 16.).flex_none().text_color(color(ink)))
@@ -990,9 +1135,13 @@ fn round_control(
     } else {
         look.palette.disabled_text
     };
-    round_control_ink(id, label, drawing, ink, flip_y, enabled, shortcut, look)
+    round_control_ink(
+        id, label, drawing, ink, flip_y, enabled, shortcut, None, look,
+    )
 }
 
+/// A round control beside the video, its drawing in `ink`: the drawing
+/// dips as it is pressed, and pops as `on` turns true (`ui::lively`).
 #[allow(clippy::too_many_arguments)]
 fn round_control_ink(
     id: &'static str,
@@ -1002,6 +1151,7 @@ fn round_control_ink(
     flip_y: bool,
     enabled: bool,
     shortcut: Option<&'static str>,
+    on: Option<bool>,
     look: &Look,
 ) -> Button {
     let palette = look.palette;
@@ -1015,37 +1165,47 @@ fn round_control_ink(
     } else {
         palette.line
     };
-    let glyph = if flip_y {
-        svg()
-            .path(drawing)
-            .size(px(16.0))
-            .text_color(color(ink))
-            .with_transformation(Transformation::rotate(radians(std::f32::consts::PI)))
-    } else {
-        icon(drawing, 16.0).text_color(color(ink))
-    };
     let mut btn = Button::new(id)
         .disabled(!enabled)
         .aria_label(label.clone())
         .tooltip(parts::tip(label))
-        .size(px(40.))
+        .size(px(CONTROL))
         .rounded_full()
         .bg(color(bg))
         .border_1()
         .border_color(color(border))
+        .relative()
         .flex()
         .items_center()
         .justify_center()
-        .focus_visible(parts::focus_ring(&palette))
-        .child(glyph);
+        .focus_visible(parts::focus_ring(&palette));
     if let Some(keys) = shortcut {
         btn = btn.aria_keyshortcuts(keys);
     }
     if enabled {
-        let hover_bg = palette.frame;
-        btn = btn.hover(move |s| s.bg(color(hover_bg)));
+        let mut lively = Lively::on_panel(&palette)
+            .round()
+            .glyph(drawing, 16., color(ink));
+        if flip_y {
+            lively = lively.turned();
+        }
+        if let Some(on) = on {
+            lively = lively.on(on);
+        }
+        btn.child(lively)
+    } else if flip_y {
+        btn.child(
+            svg()
+                .path(drawing)
+                .size(sp(16.))
+                .text_color(color(ink))
+                .with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
+                    std::f32::consts::PI,
+                ))),
+        )
+    } else {
+        btn.child(icon(drawing, 16.0).text_color(color(ink)))
     }
-    btn
 }
 
 fn loading_stage(col_w: f32, col_h: f32, look: &Look, window: &mut Window) -> AnyElement {

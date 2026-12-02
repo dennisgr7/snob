@@ -71,6 +71,14 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   the one there asks for no sound for 500 ms (`player::pace`);
 - it steps by keys (`j`/`k`, arrows, `PageUp`/`PageDown`, `Space`, `m`, `l`, `c`, `s`)
   and by wheel or touchpad;
+- **the reel before and the one after show at the column's top and bottom**
+  (`state::reels::column_room`, `PEEK`): dimmed cards the panel cuts, each a still and
+  its author, and a click on one steps to it. The one before is the last frame it
+  showed; the one after is the first frame of the reel the player already started
+  ahead (`PlayerEvent::Peek`), so a peek asks Instagram for nothing. On a step the
+  column slides from where the peek was (`state::reels::slide`, `motion::REEL_STEP`);
+  under less motion it does not move. A peek is for the pointer alone: the arrows
+  beside the reel and the keys are how everything else steps;
 - it reports one play start when frame 0 plays visibly, and pauses without resuming by
   itself on focus loss, hide, sleep, shutdown, rest, or leaving;
 - it likes and unlikes through `Heart`, which coalesces presses, on its own task so

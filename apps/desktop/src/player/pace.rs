@@ -310,6 +310,13 @@ pub struct PresentedFrame {
 /// Events emitted by the pacing thread to the view.
 pub enum PlayerEvent {
     Frame(PresentedFrame),
+    /// The first frame of the reel started ahead, as soon as it is decoded
+    /// and once for each start: what the view shows of that reel before it
+    /// plays. No frame of a play: nothing is counted of it.
+    Peek {
+        reel: u64,
+        image: Arc<RenderImage>,
+    },
     State {
         paused: bool,
         muted: bool,
@@ -500,6 +507,8 @@ struct Pacer {
     loop_next: Option<Pair>,
     next_pair: Option<Pair>,
     next_asked: Option<u64>,
+    /// The pair started ahead whose first frame the view was handed.
+    peeked: Option<u64>,
     loop_wanted: bool,
     resize: Option<PendingResize>,
 
@@ -586,6 +595,7 @@ impl Pacer {
             cur: None,
             loop_next: None,
             next_pair: None,
+            peeked: None,
             next_asked: None,
             loop_wanted: false,
             resize: None,
@@ -776,6 +786,7 @@ impl Pacer {
             while let Ok((kind, reel, res)) = self.spawned.try_recv() {
                 self.adopt(kind, reel, res);
             }
+            self.peek_next();
             for (idx, cmd) in batch.into_iter().enumerate() {
                 match cmd {
                     Command::Play { reel, next } if last_play == Some(idx) => {
@@ -1077,6 +1088,27 @@ impl Pacer {
             let _ = want_tx.send(SpawnWant {
                 kind: SpawnKind::Loop,
                 req,
+            });
+        }
+    }
+
+    /// Hands the view the first frame of the pair started ahead, once it
+    /// is decoded and once for that pair.
+    fn peek_next(&mut self) {
+        let Some(pair) = self.next_pair.as_ref() else {
+            return;
+        };
+        if self.peeked == Some(pair.id) || self.next_reel != Some(pair.reel) {
+            return;
+        }
+        let Some(frame) = lock(&pair.video.first_frame).take() else {
+            return;
+        };
+        self.peeked = Some(pair.id);
+        if let Some(image) = super::render_image(frame.width, frame.height, frame.bgra) {
+            let _ = self.events.send(PlayerEvent::Peek {
+                reel: pair.reel,
+                image,
             });
         }
     }

@@ -1122,7 +1122,9 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             // With what shows of the next reel under it, which comes once
             // that reel's first frame is decoded.
             app.until("first reel frame paused", |seen| {
-                node(seen, "reels-author").is_ok() && node(seen, "reels-paused-glyph").is_ok()
+                node(seen, "reels-author").is_ok()
+                    && node(seen, "reels-paused-glyph").is_ok()
+                    && node(seen, "reels-peek-next").is_ok()
             })
             .await?;
         }

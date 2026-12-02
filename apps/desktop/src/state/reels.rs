@@ -33,6 +33,50 @@ pub enum Step {
     Previous,
 }
 
+/// How much of the reel before and of the one after shows above and below
+/// the reel shown, in logical pixels: enough to say there is one and what
+/// it looks like, not enough to watch it.
+pub const PEEK: f32 = 40.0;
+
+/// Between two reels of the column, in logical pixels.
+pub const BETWEEN: f32 = 12.0;
+
+/// What the stage keeps free beside the column, both sides together: the
+/// controls at the reel's right and as much at its left, which is what
+/// leaves the reel in the middle.
+pub const BESIDE: f32 = 176.0;
+
+/// Between the column's controls and the comments open beside them.
+pub const BEFORE_COMMENTS: f32 = 16.0;
+
+/// The room the reel shown is fitted in, in logical pixels: a stage `wide`
+/// and `tall`, less what is kept beside the column, the comments when they
+/// are open (`comments` wide, zero when closed), and a peek of the reel
+/// before and of the one after.
+pub fn column_room(wide: f32, tall: f32, comments: f32) -> (f32, f32) {
+    let beside = if comments > 0.0 {
+        BESIDE + comments + BEFORE_COMMENTS
+    } else {
+        BESIDE
+    };
+    (
+        (wide - beside).max(160.0),
+        (tall - 2.0 * (PEEK + BETWEEN)).max(200.0),
+    )
+}
+
+/// How far below its place the column is drawn after a step `dir`, `through`
+/// of the way into it (0 to 1, eased by whoever asks): a step to the next
+/// reel starts with it where its peek was, `travel` below, and ends in
+/// place; one to the reel before starts as far above.
+pub fn slide(dir: Step, through: f32, travel: f32) -> f32 {
+    let from = match dir {
+        Step::Next => travel,
+        Step::Previous => -travel,
+    };
+    from * (1.0 - through.clamp(0.0, 1.0))
+}
+
 /// Actions bound to keys inside `"SnobReels"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
@@ -979,6 +1023,30 @@ impl ReelsState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_column_leaves_a_peek_above_and_below_and_room_beside() {
+        let (wide, tall) = column_room(1000.0, 718.0, 0.0);
+        assert_eq!(wide, 1000.0 - BESIDE);
+        assert_eq!(tall, 718.0 - 2.0 * (PEEK + BETWEEN));
+        let (narrower, same) = column_room(1000.0, 718.0, 320.0);
+        assert_eq!(narrower, wide - 320.0 - BEFORE_COMMENTS);
+        assert_eq!(same, tall, "the comments take width alone");
+        assert_eq!(column_room(100.0, 100.0, 0.0), (160.0, 200.0), "never less");
+    }
+
+    #[test]
+    fn a_step_slides_the_column_in_from_where_the_peek_was() {
+        assert_eq!(slide(Step::Next, 0.0, 600.0), 600.0);
+        assert_eq!(slide(Step::Previous, 0.0, 600.0), -600.0);
+        assert_eq!(slide(Step::Next, 0.5, 600.0), 300.0);
+        assert_eq!(slide(Step::Next, 1.0, 600.0), 0.0);
+        assert_eq!(
+            slide(Step::Previous, 2.0, 600.0),
+            0.0,
+            "never past its place"
+        );
+    }
 
     fn item(n: u64) -> ReelItem {
         ReelItem {

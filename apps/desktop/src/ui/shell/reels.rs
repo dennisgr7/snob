@@ -34,6 +34,7 @@ use crate::state::reels::{
 };
 use crate::state::status::Status;
 use crate::system::System;
+use crate::theme::tokens::frame;
 use crate::ui::frame::clock;
 use crate::ui::input::act;
 use crate::ui::look::Look;
@@ -67,6 +68,12 @@ pub(crate) struct ReelsPage {
     pub comments_scroll: ScrollHandle,
     pub frame: Option<Arc<RenderImage>>,
     pub frame_reel: Option<ReelId>,
+    /// A picture of each reel beside the one shown, for what shows of them
+    /// above and below it: the last frame drawn of one that was shown, or
+    /// the first of the one started ahead. None of any other reel.
+    peeks: Vec<(ReelId, Arc<RenderImage>)>,
+    /// The step last taken and when: the column slides from where it was.
+    pub stepped: Option<(Step, Instant)>,
     /// Last fitted 9:16 column size in whole even physical pixels.
     pub column: (u32, u32),
     player: Option<Player>,
@@ -117,6 +124,8 @@ impl ReelsPage {
             comments_scroll: ScrollHandle::new(),
             frame: None,
             frame_reel: None,
+            peeks: Vec::new(),
+            stepped: None,
             column,
             player: None,
             visit,
@@ -135,6 +144,64 @@ impl ReelsPage {
     }
 
     /// The reel playing stopped being the one shown, as `ended` says.
+    /// The picture kept of `id`, a reel beside the one shown.
+    pub(crate) fn peek(&self, id: ReelId) -> Option<Arc<RenderImage>> {
+        self.peeks
+            .iter()
+            .find(|(each, _)| *each == id)
+            .map(|(_, image)| Arc::clone(image))
+    }
+
+    fn keep_peek(&mut self, id: ReelId, image: Arc<RenderImage>, window: &mut Window) {
+        self.forget_peek(id, window);
+        self.peeks.push((id, image));
+    }
+
+    fn forget_peek(&mut self, id: ReelId, window: &mut Window) {
+        if let Some(at) = self.peeks.iter().position(|(each, _)| *each == id) {
+            let (_, old) = self.peeks.swap_remove(at);
+            window.drop_image(old).ok();
+        }
+    }
+
+    fn forget_peeks(&mut self, window: &mut Window) {
+        for (_, old) in self.peeks.drain(..) {
+            window.drop_image(old).ok();
+        }
+    }
+
+    /// The reel shown changed: what was drawn of the one before is kept as
+    /// its peek, what is kept of the new one stands in until its first
+    /// frame, and nothing is kept of a reel that is no longer beside it.
+    fn turn_the_frame(&mut self, window: &mut Window) {
+        match (self.frame.take(), self.frame_reel.take()) {
+            (Some(image), Some(id)) => self.keep_peek(id, image, window),
+            (Some(image), None) => {
+                window.drop_image(image).ok();
+            }
+            _ => {}
+        }
+        if let Some(id) = self.state.current_id()
+            && let Some(at) = self.peeks.iter().position(|(each, _)| *each == id)
+        {
+            let (_, image) = self.peeks.swap_remove(at);
+            self.frame = Some(image);
+            self.frame_reel = Some(id);
+        }
+        let at = self.state.at;
+        let beside = [at.checked_sub(1), at.checked_add(1)].map(|at| {
+            at.and_then(|at| self.state.items.get(at))
+                .map(|item| item.id)
+        });
+        let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.peeks)
+            .into_iter()
+            .partition(|(id, _)| beside.contains(&Some(*id)));
+        self.peeks = kept;
+        for (_, old) in gone {
+            window.drop_image(old).ok();
+        }
+    }
+
     fn close_the_play(&self, ended: Ended) {
         if let Some(player) = &self.player {
             player.close(ended);
@@ -238,6 +305,8 @@ impl ReelsPage {
             window.drop_image(prev).ok();
         }
         self.frame_reel = None;
+        self.forget_peeks(window);
+        self.stepped = None;
         self.backend.reels().leave();
     }
 
@@ -428,10 +497,7 @@ impl ReelsPage {
         let visit = self.visit;
         let at = self.state.at;
         self.record(ReelEvent::Shown);
-        if let Some(prev) = self.frame.take() {
-            window.drop_image(prev).ok();
-        }
-        self.frame_reel = None;
+        self.turn_the_frame(window);
 
         // Tell the engine which reel is current (mints ShownReel, trims
         // scratch, and pages automatically when <= 2 reels remain).
@@ -617,6 +683,13 @@ impl ReelsPage {
                 crate::ui::frames::present(window, prev, cx);
                 self.maybe_report_play_start(id, window, cx);
             }
+            PlayerEvent::Peek { reel, image } => {
+                let id = ReelId(reel);
+                if self.state.next_reel().map(|next| next.id) == Some(id) {
+                    self.keep_peek(id, image, window);
+                    cx.notify();
+                }
+            }
             PlayerEvent::Failed { reel, message } => {
                 tracing::warn!(reel, %message, "reel player failed");
                 let id = ReelId(reel);
@@ -693,11 +766,14 @@ impl ReelsPage {
                 window.drop_image(prev).ok();
             }
             self.frame_reel = None;
+            self.forget_peeks(window);
+            self.stepped = None;
             let said = Look::now(cx).tr("reels-end");
             self.announce_on_shell(said, cx);
             cx.notify();
             return;
         }
+        self.stepped = Some((dir, Instant::now()));
         self.activate_current_reel(window, cx);
         cx.notify();
     }
@@ -709,6 +785,7 @@ impl ReelsPage {
         }
         act!(cx, self.backend, AppAction::ReelsBackToFirst);
         self.close_the_play(Ended::Previous);
+        self.stepped = None;
         self.activate_current_reel(window, cx);
         cx.notify();
     }
@@ -1266,9 +1343,13 @@ impl Drop for ReelsPage {
 pub(crate) fn initial_column(window: &Window) -> (u32, u32) {
     let vp = window.viewport_size();
     let scale = window.scale_factor();
-    // Leave room for the rail, top band, screen header, action rail, and edge arrows.
-    let avail_w = (f32::from(vp.width) - 220.0).max(180.0);
-    let avail_h = (f32::from(vp.height) - 132.0).max(240.0);
+    // What the screen fits it in once drawn, so the first reel is decoded
+    // at the size it is shown at.
+    let (avail_w, avail_h) = crate::state::reels::column_room(
+        f32::from(vp.width) - frame::RAIL,
+        f32::from(vp.height) - frame::BAND,
+        0.0,
+    );
     let (_, _, w, h) = fit_column((
         (avail_w * scale).round().max(2.0) as u32,
         (avail_h * scale).round().max(2.0) as u32,
