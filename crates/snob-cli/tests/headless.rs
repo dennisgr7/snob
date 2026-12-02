@@ -1271,7 +1271,9 @@ async fn a_route_to_the_challenge_stops_the_run() {
         .and(url_path("/"))
         .respond_with(page_running(
             &world,
-            "setTimeout(() => history.pushState({}, '', '/challenge/abc/'), 200);",
+            // As the app boots: a test's own server gives it no time to
+            // settle after the load.
+            "history.pushState({}, '', '/challenge/abc/');",
         ))
         .with_priority(1)
         .mount(&instagram)
