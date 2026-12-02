@@ -26,6 +26,15 @@ whether or not it is enabled.
   reels, automations). The band holds a way back over every step taken (`state::flow`'s
   trail, at most `MOST_STEPS_BACK`; also Alt+Left and the pointer's back button), out of
   the editor and an automation's page first.
+- **After a failure worth it, or at the next start after a crash or a failure nobody
+  watched, a strip across the top of the panel offers an export** of what led to it
+  (`ui/offer.rs`, `telemetry::offer`): "Export…" writes the failures' file into a folder
+  the person chooses, "Not now" puts it away for every front. The shell asks for the
+  offer waiting when it loads and again each time this process raises one
+  (`TelemetryBackend::offers`), and the app shows a given offer once. The strip takes
+  its room above the screen and covers nothing; it waits while a menu, a question or a
+  sheet is over the screen. The crash card on Home stays: it is the report; the strip is
+  the record.
 - **Search** is a title until what it shows comes next.
 
 ### Home

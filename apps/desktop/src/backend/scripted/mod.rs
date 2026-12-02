@@ -97,6 +97,9 @@ pub enum Asked {
     ExportRecorded(snob_core::telemetry::Depth, PathBuf),
     NoticeDue,
     NoticeShown,
+    OfferDue,
+    OfferShown,
+    OfferDismissed,
 }
 
 type Held = Box<dyn FnOnce() + Send>;
@@ -226,6 +229,11 @@ struct State {
     notice_due: bool,
     /// Whether every export fails.
     export_fails: bool,
+    /// The export waiting to be offered, and whether the app offered it.
+    offer: Option<snob_core::telemetry::OfferAfter>,
+    offer_shown: bool,
+    /// A new value each time an offer is raised.
+    offers: tokio::sync::watch::Sender<u64>,
 }
 
 impl State {
@@ -334,6 +342,9 @@ impl Scripted {
             telemetry_env_off: false,
             notice_due: false,
             export_fails: false,
+            offer: None,
+            offer_shown: false,
+            offers: tokio::sync::watch::Sender::new(0),
         })))
     }
 

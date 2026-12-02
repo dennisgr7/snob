@@ -141,6 +141,19 @@ pub fn render(
     let [top_left, top_right, bottom_right, bottom_left] = geometry.radii;
     let open = now.openness >= 1.0;
     let itself = shell.scrolls_itself();
+    // Above the screen, taking its room: the screen is put under it in a
+    // column only while it is there.
+    let screen = match super::offer::render(shell, &look, cx) {
+        Some(offer) => div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(offer)
+            .child(div().flex_1().min_h_0().flex().flex_col().child(screen))
+            .into_any_element(),
+        None => screen,
+    };
 
     div()
         .id("window")

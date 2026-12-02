@@ -25,6 +25,7 @@ pub mod input;
 pub mod look;
 pub mod menu;
 pub mod now;
+pub mod offer;
 pub mod overlays;
 pub mod palette;
 pub mod parts;

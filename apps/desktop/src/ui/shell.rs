@@ -240,6 +240,12 @@ pub struct Shell {
     pub(crate) telemetry_notice: bool,
     /// The section of the settings to bring into sight when they open.
     bring_settings: Option<crate::state::settings::Section>,
+    /// The export offered after a failure or a crash, while it is.
+    pub(crate) export_offer: Option<recorded::OfferAfter>,
+    /// Whether the offered export is being written.
+    pub(crate) exporting_after_failure: bool,
+    /// Whether the offers raised in this process are listened to.
+    watching_offers: bool,
     pub(crate) paste: Option<PasteForm>,
     pub(crate) settings: Option<Entity<settings::SettingsPage>>,
     _settings_obs: Option<Subscription>,
@@ -462,6 +468,9 @@ impl Shell {
             crash: None,
             telemetry_notice: false,
             bring_settings: None,
+            export_offer: None,
+            exporting_after_failure: false,
+            watching_offers: false,
             paste: None,
             settings: None,
             _settings_obs: None,
@@ -1253,6 +1262,102 @@ impl Shell {
         self.happened(Event::OpenSettings, window, cx);
     }
 
+    /// Asks for the export waiting to be offered here, and again each time
+    /// this process raises one: what a run before left (a crash, a failure
+    /// nobody watched) is offered at the start, a failure now at once.
+    fn watch_the_offers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.watching_offers, true) {
+            return;
+        }
+        let mut raised = self.backend.offers();
+        let backend = Arc::clone(&self.backend);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                if let Ok(Some(after)) = backend.offer_due().await {
+                    let shown = this.update(cx, |this, cx| this.offer_an_export(after, cx));
+                    if shown.is_err() {
+                        return;
+                    }
+                }
+                if raised.changed().await.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Whether something is over the screen: a menu, the palette, a
+    /// question, a sheet. The export offered waits under none of them.
+    pub(crate) fn something_covers_the_screen(&self, cx: &App) -> bool {
+        self.palette.is_some()
+            || self.menu.is_some()
+            || self.signing_out.is_some()
+            || self.paste.as_ref().is_some_and(|form| form.choosing)
+            || self.settings.as_ref().is_some_and(|page| {
+                let page = page.read(cx);
+                page.forgetting.is_some() || page.recorded.is_some() || page.choosing_language
+            })
+            || self.a_page_overlay_is_open(cx)
+    }
+
+    /// Shows the export offered after `after`: once on this front.
+    fn offer_an_export(&mut self, after: recorded::OfferAfter, cx: &mut Context<Self>) {
+        self.export_offer = Some(after);
+        self.backend.offer_shown();
+        let said = Look::now(cx).tr(super::offer::words_id(after));
+        self.announce(said, cx);
+        cx.notify();
+    }
+
+    /// Writes what led to the failure into a folder the person chooses:
+    /// the failures' depth, the file said where it was written.
+    pub(crate) fn export_after_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.exporting_after_failure {
+            return;
+        }
+        act!(cx, self.backend, AppAction::ExportAfterFailure);
+        let folder = self.system.choose_folder(cx);
+        let backend = Arc::clone(&self.backend);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Some(folder)) = folder.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.exporting_after_failure = true;
+                cx.notify();
+            })
+            .ok();
+            let written = backend
+                .export_recorded(recorded::Depth::Failures, folder)
+                .await;
+            this.update(cx, |this, cx| {
+                this.exporting_after_failure = false;
+                let look = Look::now(cx).clone();
+                let said = match written {
+                    Ok(Ok(exported)) => {
+                        this.export_offer = None;
+                        look.tr_with("telemetry-exported", &[("file", &exported.file)])
+                    }
+                    _ => look.tr("telemetry-not-exported"),
+                };
+                this.announce(said, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// "Not now": the export is offered nowhere again.
+    pub(crate) fn dismiss_export_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        act!(cx, self.backend, AppAction::DismissExportOffer);
+        self.export_offer = None;
+        self.backend.offer_dismissed();
+        window.focus(&self.title, cx);
+        cx.notify();
+    }
+
     fn loaded(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
         self.introduced.merge(&loaded.introduced);
         self.pages.filters_open.set(loaded.filters_open);
@@ -1262,6 +1367,7 @@ impl Shell {
         self.decode_the_pictures(cx);
         self.crash = loaded.crash;
         self.ask_for_the_notice(window, cx);
+        self.watch_the_offers(window, cx);
         let signed_in = matches!(loaded.found, Found::SignedIn(_));
         if signed_in {
             self.read_the_pause(window, cx);

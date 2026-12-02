@@ -467,5 +467,7 @@ closed! {
         ForgetRecorded = "forget_recorded",
         DismissTelemetryNotice = "dismiss_telemetry_notice",
         OpenTelemetrySettings = "open_telemetry_settings",
+        ExportAfterFailure = "export_after_failure",
+        DismissExportOffer = "dismiss_export_offer",
     }
 }

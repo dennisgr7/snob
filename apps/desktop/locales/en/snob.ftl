@@ -1132,3 +1132,10 @@ notice-title = What snob records
 notice-body = snob keeps a record of how it runs, on this computer only: it is never sent and holds no name; you can read it, export it or turn it off.
 notice-ok = Got it
 notice-settings = Settings
+
+## The export offered after a failure or a crash
+offer-failure = Something failed. snob recorded what led to it, on this computer only.
+offer-crash = snob closed unexpectedly last time. It recorded what led to it, on this computer only.
+offer-unattended = Something failed while nobody was watching. snob recorded what led to it, on this computer only.
+offer-export = Export…
+offer-not-now = Not now

@@ -708,7 +708,8 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   raised it has left the file. A front that suggests an export after a failure it saw
   does so at most once a day (`offer::suggest_after`, kept as `suggested_ms`), and that
   counts as showing it. On the command line, docs/cli.md, "What snob records"; in the
-  app, docs/app.md, "Settings".
+  app, a strip on every screen (docs/app.md, "The frame") and the settings (docs/app.md,
+  "Settings"). MCP shows none: no person reads its standard error.
 - **A panic** leaves its record and the 64 events before it in
   `telemetry/crash-<ms>-<pid>.json`, written at once; the next process to write moves it
   into the file and raises the offer.

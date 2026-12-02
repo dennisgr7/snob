@@ -1,15 +1,17 @@
 //! What snob records of its own use, on the engine (`api::telemetry`): seen,
 //! switched, forgotten and exported as `snob telemetry` does, and the
-//! notice said once on this front (`telemetry::notice`). **None of it sends anything.** Recording an event
+//! notice and the export offered once on this front (`telemetry::notice`,
+//! `telemetry::offer`). **None of it sends anything.** Recording an event
 //! is a push onto the process's recorder, straight from the window's
 //! thread: it never waits.
 
 use std::path::PathBuf;
 
 use snob_core::doc::telemetry::{Exported, Recorded, Telemetry};
-use snob_core::telemetry::{Depth, Event, Front};
+use snob_core::telemetry::{Depth, Event, Front, OfferAfter, OfferAnswer};
 use snob_engine::api::{self, Call, Who};
 use snob_engine::platform::log;
+use tokio::sync::watch;
 
 use super::EngineBackend;
 use crate::backend::{Answer, NotKept, TelemetryBackend};
@@ -117,5 +119,29 @@ impl TelemetryBackend for EngineBackend {
         drop(self.runtime.run(move || async move {
             snob_engine::telemetry::notice::shown(&paths, Front::App);
         }));
+    }
+
+    fn offer_due(&self) -> Answer<Option<OfferAfter>> {
+        let paths = self.paths.clone();
+        self.runtime
+            .run(move || async move { snob_engine::telemetry::offer::due(&paths, Front::App) })
+    }
+
+    fn offer_shown(&self) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            snob_engine::telemetry::offer::shown(&paths, Front::App);
+        }));
+    }
+
+    fn offer_dismissed(&self) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            snob_engine::telemetry::offer::answered(&paths, OfferAnswer::Dismissed);
+        }));
+    }
+
+    fn offers(&self) -> watch::Receiver<u64> {
+        snob_engine::telemetry::offer::changes()
     }
 }

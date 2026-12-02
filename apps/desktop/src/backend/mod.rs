@@ -494,7 +494,8 @@ pub trait McpBackend: Send + Sync + 'static {
 /// `api::telemetry`): **an event is a value of `snob_core::telemetry`, which
 /// holds no name, path or free text**, pushed onto the process's recorder
 /// without waiting; seen, switched, forgotten and exported as
-/// `snob telemetry` does; and the notice this front says once.
+/// `snob telemetry` does; and the notice and the export offered once on
+/// this front.
 pub trait TelemetryBackend: Send + Sync + 'static {
     /// Records `event`; nothing when recording is off.
     fn record(&self, event: snob_core::telemetry::Event);
@@ -525,6 +526,19 @@ pub trait TelemetryBackend: Send + Sync + 'static {
 
     /// The app said it: never again.
     fn notice_shown(&self);
+
+    /// The export waiting to be offered here, after what; none when there
+    /// is none or the app offered it already.
+    fn offer_due(&self) -> Answer<Option<snob_core::telemetry::OfferAfter>>;
+
+    /// The app offered it: not here again.
+    fn offer_shown(&self);
+
+    /// The person said "Not now": it is offered nowhere again.
+    fn offer_dismissed(&self);
+
+    /// A new value each time this process raises an offer.
+    fn offers(&self) -> watch::Receiver<u64>;
 }
 
 pub trait Backend:

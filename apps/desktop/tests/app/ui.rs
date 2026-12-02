@@ -54,8 +54,9 @@ async fn the_splash_gives_way_to_the_start_screen_when_nobody_is_signed_in(
         );
         assert!(window.try_find("account").is_none(), "nobody is signed in");
     });
-    // Nothing but reading what is here, the update check and whether the
-    // notice of what snob records is still to be read was asked for.
+    // Nothing but reading what is here, the update check, and whether the
+    // notice of what snob records and an export after a failure are still
+    // to be shown was asked for.
     let asked: Vec<Asked> = app
         .backend
         .asked()
@@ -64,7 +65,12 @@ async fn the_splash_gives_way_to_the_start_screen_when_nobody_is_signed_in(
         .collect();
     assert_eq!(
         asked,
-        [Asked::Load, Asked::CheckForUpdate, Asked::NoticeDue]
+        [
+            Asked::Load,
+            Asked::CheckForUpdate,
+            Asked::NoticeDue,
+            Asked::OfferDue
+        ]
     );
 }
 

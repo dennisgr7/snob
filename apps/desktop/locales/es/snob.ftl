@@ -1130,3 +1130,10 @@ notice-title = Lo que registra snob
 notice-body = snob guarda un registro de cómo funciona, solo en este ordenador: nunca se envía y no contiene ningún nombre; puedes leerlo, exportarlo o desactivarlo.
 notice-ok = Entendido
 notice-settings = Ajustes
+
+## The export offered after a failure or a crash
+offer-failure = Algo falló. snob registró lo que llevó a ello, solo en este ordenador.
+offer-crash = snob se cerró de forma inesperada la última vez. Registró lo que llevó a ello, solo en este ordenador.
+offer-unattended = Algo falló mientras nadie miraba. snob registró lo que llevó a ello, solo en este ordenador.
+offer-export = Exportar…
+offer-not-now = Ahora no

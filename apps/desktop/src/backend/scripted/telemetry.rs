@@ -1,14 +1,16 @@
 //! Scripted telemetry: what the app recorded is kept, in order, for a test
 //! to read back ([`Scripted::recorded`]); the setting, the notice and an
 //! export are answered from memory, and an export writes a small file into
-//! the folder chosen, as the engine's would.
+//! the folder chosen, as the engine's would. An offer is scripted as one
+//! left by a run before ([`Script::offer_waiting`]) or raised now
+//! ([`Scripted::raise_an_offer`]).
 
 use std::path::PathBuf;
 
 use snob_core::EpochMs;
 use snob_core::doc::telemetry::{Done, Exported, Keeps, Kept, OffBy, Recorded, Telemetry};
 use snob_core::telemetry::summary::KindCount;
-use snob_core::telemetry::{Depth, Event, Record};
+use snob_core::telemetry::{Depth, Event, OfferAfter, Record};
 
 use super::{Asked, Script, Scripted, State};
 use crate::backend::{Answer, NotKept, TelemetryBackend};
@@ -30,6 +32,25 @@ impl Script<'_> {
     pub fn export_fails(&mut self) -> &mut Self {
         self.0.export_fails = true;
         self
+    }
+
+    /// An export is waiting to be offered, after `after`, as one left by a
+    /// run before this one.
+    pub fn offer_waiting(&mut self, after: OfferAfter) -> &mut Self {
+        self.0.offer = Some(after);
+        self.0.offer_shown = false;
+        self
+    }
+}
+
+impl Scripted {
+    /// This process raises an offer after `after`, as the engine's writer
+    /// does on a failure worth it.
+    pub fn raise_an_offer(&self, after: OfferAfter) {
+        let mut state = self.state();
+        state.offer = Some(after);
+        state.offer_shown = false;
+        state.offers.send_modify(|raised| *raised += 1);
     }
 }
 
@@ -129,6 +150,7 @@ impl TelemetryBackend for Scripted {
             let file = folder.join(format!("snob-telemetry-{}.json", depth.as_str()));
             let text = format!("{{\"schema\":1,\"depth\":\"{}\"}}\n", depth.as_str());
             std::fs::write(&file, &text).map_err(|_| NotKept)?;
+            state.offer = None;
             Ok(Exported {
                 depth,
                 events: state.recorded.len() as u64,
@@ -148,5 +170,27 @@ impl TelemetryBackend for Scripted {
         let mut state = self.state();
         state.notice_due = false;
         state.asked.push(Asked::NoticeShown);
+    }
+
+    fn offer_due(&self) -> Answer<Option<OfferAfter>> {
+        self.answer(Asked::OfferDue, |state| {
+            state.offer.filter(|_| !state.offer_shown)
+        })
+    }
+
+    fn offer_shown(&self) {
+        let mut state = self.state();
+        state.offer_shown = true;
+        state.asked.push(Asked::OfferShown);
+    }
+
+    fn offer_dismissed(&self) {
+        let mut state = self.state();
+        state.offer = None;
+        state.asked.push(Asked::OfferDismissed);
+    }
+
+    fn offers(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.state().offers.subscribe()
     }
 }

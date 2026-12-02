@@ -1,7 +1,9 @@
 //! What the app records of its own use, driven in process on the scripted
 //! backend, which keeps what it is handed: the screens entered, the steps of
 //! the flow, the controls pressed and how, the window and what it is shown
-//! on. **Never a name**: an account's username is nowhere in it.
+//! on. **Never a name**: an account's username is nowhere in it. And what
+//! the person is offered and does with it: the usage record's section, the
+//! notice, the export offered after a failure or a crash.
 
 #![cfg(feature = "testing")]
 
@@ -9,7 +11,7 @@ use crate::common::{App, open};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Role, TestAppContext};
 use snob_core::telemetry::{
-    AppAction, Depth, Event, FlowEvent, How, Screen as Recorded, WindowEvent,
+    AppAction, Depth, Event, FlowEvent, How, OfferAfter, Screen as Recorded, WindowEvent,
 };
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
 use snob_desktop::state::flow::Screen;
@@ -337,4 +339,121 @@ async fn what_is_recorded_is_seen_and_closed(cx: &mut TestAppContext) {
 
 fn focused_close(app: &App, cx: &mut TestAppContext) -> bool {
     crate::common::focused(app, cx, "recorded-close")
+}
+
+/// A failure worth it raised while the app runs is offered at once, on the
+/// screen shown; the export writes the failures' file where chosen and puts
+/// the strip away.
+#[gpui_kit::test]
+async fn a_failure_offers_an_export_at_once(cx: &mut TestAppContext) {
+    let app = at_home(cx, me()).await;
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("offer").is_none(), "nothing failed yet");
+    });
+    app.backend.raise_an_offer(OfferAfter::Failure);
+    app.until(cx, |window, _| window.try_find("offer").is_some())
+        .await;
+    app.in_window(cx, |window, _| {
+        let strip = window.find("offer");
+        assert_eq!(strip.role(), Some(Role::Region));
+        assert_eq!(
+            strip.label(),
+            Some("Something failed. snob recorded what led to it, on this computer only.")
+        );
+    });
+    assert!(app.backend.asked().contains(&Asked::OfferShown));
+
+    let chosen = tempfile::tempdir().expect("a folder");
+    app.system
+        .set_chosen_folder(Some(chosen.path().to_path_buf()));
+    app.click(cx, "offer-export");
+    app.until(cx, |window, _| window.try_find("offer").is_none())
+        .await;
+    assert!(app.backend.asked().contains(&Asked::ExportRecorded(
+        Depth::Failures,
+        chosen.path().to_path_buf()
+    )));
+    assert!(chosen.path().join("snob-telemetry-failures.json").is_file());
+    assert_eq!(
+        actions(&app.backend).last(),
+        Some(&(AppAction::ExportAfterFailure, How::Click))
+    );
+    assert!(
+        app.shell
+            .read_with(cx, |shell, _| shell.announced.starts_with("Written to "))
+    );
+}
+
+/// What a run before left (a crash) is offered at the next start, beside
+/// whatever screen it opens on; "Not now" puts it away for good.
+#[gpui_kit::test]
+async fn a_crash_is_offered_at_the_next_start(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.offer_waiting(OfferAfter::Crash);
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.until(cx, |window, _| window.try_find("offer").is_some())
+        .await;
+    assert_eq!(
+        app.label_of(cx, "offer"),
+        "snob closed unexpectedly last time. It recorded what led to it, on this computer only."
+    );
+    app.click(cx, "offer-not-now");
+    app.until(cx, |window, _| window.try_find("offer").is_none())
+        .await;
+    assert!(backend.asked().contains(&Asked::OfferDismissed));
+    assert_eq!(
+        actions(&backend).last(),
+        Some(&(AppAction::DismissExportOffer, How::Click))
+    );
+
+    // Opened again, nothing is offered.
+    let again = open(cx, backend.clone());
+    again
+        .until_screen(cx, |screen| *screen == Screen::Home)
+        .await;
+    again
+        .until(cx, |_, _| {
+            backend
+                .asked()
+                .iter()
+                .filter(|asked| **asked == Asked::OfferDue)
+                .count()
+                >= 2
+        })
+        .await;
+    again.in_window(cx, |window, _| {
+        assert!(window.try_find("offer").is_none());
+    });
+}
+
+/// An offer the app showed is not shown by the app again, answered or not.
+#[gpui_kit::test]
+async fn an_offer_is_shown_once_by_the_app(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.offer_waiting(OfferAfter::Unattended);
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.until(cx, |window, _| window.try_find("offer").is_some())
+        .await;
+    drop(app);
+    let again = open(cx, backend.clone());
+    again
+        .until_screen(cx, |screen| *screen == Screen::Home)
+        .await;
+    again
+        .until(cx, |_, _| {
+            backend
+                .asked()
+                .iter()
+                .filter(|asked| **asked == Asked::OfferDue)
+                .count()
+                >= 2
+        })
+        .await;
+    again.in_window(cx, |window, _| {
+        assert!(window.try_find("offer").is_none());
+    });
 }

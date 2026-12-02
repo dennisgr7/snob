@@ -405,6 +405,8 @@ AppAction
   forget_recorded
   dismiss_telemetry_notice
   open_telemetry_settings
+  export_after_failure
+  dismiss_export_offer
 EventKind
   started
   ended
