@@ -630,7 +630,8 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   `KEYS`); `VOCABULARY` lists every closed set.
 - **What is offered for export** is `worth_offering`: an error with no reason, or a class
   that says snob misread Instagram or its browser; never no session, a cooldown, an
-  interruption or a decline. A panic is kept by where it happened (`SourceId`, a hash of
+  interruption, a decline, or a run without a browser refusing what only the browser
+  reads (`browser_only`). A panic is kept by where it happened (`SourceId`, a hash of
   the file's path inside the repository, and the line), never its message.
 - **Summaries** (`telemetry::summary`) count records per kind, use case, call, command,
   tool and screen, with latencies in powers of two from 1 ms; `merge` is associative, for

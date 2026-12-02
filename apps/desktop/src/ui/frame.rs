@@ -8,12 +8,13 @@
 //! opens (`state::frame`): the panel meets the window's right and bottom and
 //! the frame left of it is the rail.
 //!
-//! **The band stays and the panel scrolls under it.** The band is opaque:
-//! GPUI blurs nothing behind an element, so what scrolls under it fades
-//! into the frame's color at the band's edge instead (`scroll::edges`), and
-//! the panel's sides are shaded inside with the same color. Neither where
-//! the system asks for more contrast or less transparency, where the lines
-//! that outline the panel are what set it apart.
+//! **The band stays and the panel scrolls under it**, showing through: the
+//! band is a veil of the frame's color (`frame::VEIL`), which goes on under
+//! its edge as a fade (`scroll::edges`), and the panel's sides are shaded
+//! inside with the same color. GPUI blurs nothing behind an element, so
+//! what is under is seen sharp and dimmed. Where the system asks for more
+//! contrast or less transparency the band is opaque and nothing fades: the
+//! lines that outline the panel are what set it apart.
 //!
 //! **The brand never leaves the middle**: the status and what is right of
 //! the brand each get half of what the brand leaves. The status sits at the
@@ -30,6 +31,7 @@ use gpui_kit::{
 };
 
 use super::assets;
+use super::lively::Lively;
 use super::look::{Look, color, color_at, sp};
 use super::parts::{self, icon};
 use super::shell::Shell;
@@ -141,19 +143,6 @@ pub fn render(
     let [top_left, top_right, bottom_right, bottom_left] = geometry.radii;
     let open = now.openness >= 1.0;
     let itself = shell.scrolls_itself();
-    // Above the screen, taking its room: the screen is put under it in a
-    // column only while it is there.
-    let screen = match super::offer::render(shell, &look, cx) {
-        Some(offer) => div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(offer)
-            .child(div().flex_1().min_h_0().flex().flex_col().child(screen))
-            .into_any_element(),
-        None => screen,
-    };
 
     div()
         .id("window")
@@ -260,6 +249,7 @@ pub fn render(
         .child(band(shell, &look, window, cx))
         .children(super::menu::render(shell, &look, window, cx))
         .children(super::menu::sign_out_question(shell, &look, cx))
+        .children(super::offer::render(shell, &look, window, cx))
         .children(super::screens::settings::forget_question(shell, &look, cx))
         .children(super::screens::settings::recorded_view(shell, &look, cx))
         .children(super::overlays::render(shell, &look, window, cx))
@@ -424,7 +414,10 @@ fn band(
         .left_0()
         .right_0()
         .h(px(frame::BAND))
-        .bg(color(palette.frame))
+        .bg(color_at(
+            palette.frame,
+            if look.translucent() { frame::VEIL } else { 1.0 },
+        ))
         .when(look.settings.more_contrast, |band| {
             band.border_b_1().border_color(color(palette.line))
         })
@@ -486,10 +479,7 @@ fn back(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<AnyElemen
             .rounded(px(shape::CONTROL_RADIUS))
             .focus_visible(parts::focus_ring(&palette))
             .when(can, |button| {
-                button
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(color_at(palette.text, 0.07)))
-                    .active(move |style| style.bg(color_at(palette.text, 0.12)))
+                button.cursor_pointer().child(Lively::tint(&palette, 0.07))
             })
             .tooltip(parts::tip(tip))
             // The frame's, as the rail's drawings are: not the text's size.

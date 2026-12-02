@@ -361,7 +361,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 62] = [
+const SCREENS: [&str; 63] = [
     "start",
     "paste",
     "failed",
@@ -413,6 +413,7 @@ const SCREENS: [&str; 62] = [
     "people-incomplete",
     "home-scans",
     "automation-suggestions",
+    "failure-offer",
     "paste-browsers",
     "reels-paused",
     "reels",
@@ -492,10 +493,16 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until_screen("home").await?;
             app.press(SETTINGS_KEYS).await?;
             app.until_screen("settings").await?;
-            turned_to(app, "settings-list", "settings-mcp").await?;
+            turned_to(app, "settings-list", "settings-mcp", "settings-search").await?;
         }
         "settings-storage" => {
-            turned_to(stage.app()?, "settings-list", "settings-storage").await?;
+            turned_to(
+                stage.app()?,
+                "settings-list",
+                "settings-storage",
+                "settings-search",
+            )
+            .await?;
         }
         "settings-accounts" => {
             // Turned down to the end: the accounts and what they hold.
@@ -642,6 +649,22 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 scenarios::bounds(seen, "leave-question").is_ok()
             })
             .await?;
+        }
+        "failure-offer" => {
+            // A failure worth an export kept from the run before, as one
+            // leaves it, so the question offering one comes at this start,
+            // over everything (`ui/offer.rs`). Taken where the next screen
+            // starts the app again anyway, so that no screen after it
+            // starts from another state. It is shown once: the next start
+            // does not ask again.
+            stage.close().await?;
+            seed_an_offer(&stage.root)?;
+            let app = stage.open().await?;
+            app.until("the export offered", |seen| {
+                scenarios::bounds(seen, "offer").is_ok()
+            })
+            .await?;
+            pictures_settled(stage).await;
         }
         "profile" => {
             // The account in use is `someone`. What the editor asked is
@@ -822,6 +845,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("band-back").await?;
             app.until("the own profile read", scenarios::profile_read)
                 .await?;
+            // The scan stored is read after the page is: its counters open
+            // its sets once its crossings show.
+            app.until("the pair's crossings", |seen| {
+                node(seen, "profile-friends").is_ok()
+            })
+            .await?;
             app.click("profile-followers").await?;
             app.until("the scan's followers", scenarios::results_shown)
                 .await?;
@@ -1113,8 +1142,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until_screen("home").await?;
             app.click("rail-reels").await?;
             app.until_screen("reels").await?;
+            // With what shows of the next reel under it, which comes once
+            // that reel's first frame is decoded.
             app.until("first reel frame paused", |seen| {
-                node(seen, "reels-author").is_ok() && node(seen, "reels-paused-glyph").is_ok()
+                node(seen, "reels-author").is_ok()
+                    && node(seen, "reels-paused-glyph").is_ok()
+                    && node(seen, "reels-peek-next").is_ok()
             })
             .await?;
         }
@@ -1281,6 +1314,11 @@ fn seed_reels_cooldown(root: &Path, until_secs: i64) -> anyhow::Result<()> {
         "rate_limited",
         1,
     )
+}
+
+fn seed_an_offer(root: &Path) -> anyhow::Result<()> {
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(root);
+    snob_engine::telemetry::offer::seed_for_test(&paths, snob_core::telemetry::OfferAfter::Failure)
 }
 
 fn clear_reels_cooldown(root: &Path) -> anyhow::Result<()> {
@@ -1561,7 +1599,7 @@ const PEOPLE_TURN: f32 = 300.0;
 async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Result<()> {
     let (over, by) = match screen {
         "settings-mcp" | "settings-storage" => {
-            return turned_to(app, "settings-list", screen).await;
+            return turned_to(app, "settings-list", screen, "settings-search").await;
         }
         "settings-accounts" => ("settings-list", 100_000.0),
         "profile-scrolled" => ("panel", PROFILE_TURN * looks.text_scale),
@@ -1571,10 +1609,11 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
     turned(app, over, by).await
 }
 
-/// What `over` holds, turned from its top down until the heading `to` is at
-/// its top, once the scrollbar the turn showed has gone again: where a
-/// section starts depends on the text's size and on what is kept.
-async fn turned_to(app: &mut Driven, over: &str, to: &str) -> anyhow::Result<()> {
+/// What `over` holds, turned from its top down until the heading `to` is
+/// just under `under`, which stays over its top, once the scrollbar the
+/// turn showed has gone again: where a section starts depends on the text's
+/// size and on what is kept.
+async fn turned_to(app: &mut Driven, over: &str, to: &str, under: &str) -> anyhow::Result<()> {
     let seen = app.look().await?;
     let (left, top, width, height) = crate::scenarios::bounds(&seen, over)?;
     let (x, y) = (left + width / 2.0, top + height / 2.0);
@@ -1582,13 +1621,18 @@ async fn turned_to(app: &mut Driven, over: &str, to: &str) -> anyhow::Result<()>
         .await?;
     let seen = app.look().await?;
     let (_, at, _, _) = crate::scenarios::bounds(&seen, to)?;
-    app.point(x, y, snob_desktop::control::Pointing::Wheel(at - top))
+    let (_, stays, _, tall) = crate::scenarios::bounds(&seen, under)?;
+    let clear = stays + tall + UNDER_WHAT_STAYS;
+    app.point(x, y, snob_desktop::control::Pointing::Wheel(at - clear))
         .await?;
     // A picture taken while the scrollbar fades would never be the same
     // twice.
     tokio::time::sleep(Duration::from_millis(2300)).await;
     Ok(())
 }
+
+/// How far under what stays over a list a heading turned to is left.
+const UNDER_WHAT_STAYS: f32 = 24.0;
 
 /// What `over` holds, turned from its top down by `by`, once the scrollbar
 /// the turn showed has gone again. The wheel is over its middle, or low in
@@ -1763,7 +1807,15 @@ fn audit(seen: &Answer, whole_window: bool) -> Vec<String> {
                 control.id
             ));
         }
-        if whole_window && (left < -0.5 || top < -0.5 || left + width > seen.window[0] + 0.5) {
+        // Turned up past the window's top under a heading that stays, a
+        // control is scrolled away, not cut.
+        let under = control
+            .inside
+            .iter()
+            .any(|above| UNDER_A_HEADING.contains(&above.as_str()));
+        if whole_window
+            && (left < -0.5 || (top < -0.5 && !under) || left + width > seen.window[0] + 0.5)
+        {
             wrong.push(format!("{} is cut by the window's edge", control.id));
         }
     }
@@ -1830,6 +1882,18 @@ fn audit(seen: &Answer, whole_window: bool) -> Vec<String> {
     }
     wrong
 }
+
+/// What scrolls under a heading that stays over its top
+/// (`ui::scroll::Stays`): it starts at the panel's top, so what it holds
+/// shows under the heading on its way out.
+const UNDER_A_HEADING: [&str; 6] = [
+    "settings-list",
+    "people-list",
+    "profile-posts",
+    "automations-list",
+    "automation-body",
+    "reels-comments-scroll",
+];
 
 /// Every screen audited, at the default size, at twice the text and in the
 /// smallest window; and every control reached with Tab alone.

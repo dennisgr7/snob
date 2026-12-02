@@ -38,7 +38,10 @@ documented reason in the same place.
   `Acting::open` and a login's check), so a program running it, the desktop app
   included, has nothing to remember; **a client pointed at Instagram without
   a page refuses to send** unless `SNOB_NO_BROWSER` chose that
-  (`IgError::NoBrowser`, `client/transport.rs`).
+  (`IgError::NoBrowser`, `client/transport.rs`). Under `SNOB_NO_BROWSER`, what
+  only the page answers (a profile's posts and tabs, the reels) is refused with
+  nothing sent (`IgError::BrowserOnly`): that choice working, never offered for
+  export.
 - One browser per account, run by the owner process (`browser::owner`, hidden
   `__browser-owner`), closed `headless::IDLE` (5 min) after its last request;
   a browser that shows no tab within `launch::TAB_WAIT` (5 s) is started once

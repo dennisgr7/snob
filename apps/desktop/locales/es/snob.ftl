@@ -1132,6 +1132,7 @@ notice-ok = Entendido
 notice-settings = Ajustes
 
 ## The export offered after a failure or a crash
+offer-title = ¿Exportar lo que llevó a ello?
 offer-failure = Algo falló. snob registró lo que llevó a ello, solo en este ordenador.
 offer-crash = snob se cerró de forma inesperada la última vez. Registró lo que llevó a ello, solo en este ordenador.
 offer-unattended = Algo falló mientras nadie miraba. snob registró lo que llevó a ello, solo en este ordenador.

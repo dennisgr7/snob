@@ -101,6 +101,17 @@ pub(super) fn raise(store: &Telemetry, after: OfferAfter, at: EpochMs) {
     }
 }
 
+/// Keeps `after` as the export to offer, as a failure worth one would:
+/// for the pictures of the question that offers it.
+#[cfg(any(test, feature = "fixtures"))]
+#[doc(hidden)]
+pub fn seed_for_test(paths: &AppPaths, after: OfferAfter) -> anyhow::Result<()> {
+    if let Some(store) = Telemetry::open(paths)? {
+        raise(&store, after, now_ms());
+    }
+    Ok(())
+}
+
 /// Whether `front` is to suggest an export after `error` ended what a
 /// person watched: this process records, what it recorded is in the file,
 /// `error` is worth it (`super::worth_offering`), and none was suggested in

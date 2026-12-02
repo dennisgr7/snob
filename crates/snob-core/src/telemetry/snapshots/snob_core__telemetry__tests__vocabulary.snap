@@ -123,6 +123,7 @@ ErrorClass
   invalid_url
   login
   other
+  browser_only
 CliCommand
   no_command
   login

@@ -19,6 +19,7 @@ use gpui_kit::{
 
 use super::assets;
 use super::frames;
+use super::lively::Lively;
 use super::look::{Look, color, color_at, sp};
 use super::parts::{self, Kind, icon};
 use super::screens::handle;
@@ -867,9 +868,9 @@ fn viewer(
                 .rounded(px(shape::CONTROL_RADIUS))
                 .text_size(sp(14.))
                 .text_color(color(palette.text))
-                .hover(move |style| style.bg(color(palette.frame)))
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
+                .child(Lively::on_panel(&palette))
                 .child(label)
         };
         let menu_width = 220.0 * look.settings.text_scale();

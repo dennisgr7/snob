@@ -559,7 +559,7 @@ mod tests {
         assert!(
             matches!(
                 error.downcast_ref::<snob_ig::error::IgError>(),
-                Some(snob_ig::error::IgError::Browser(_))
+                Some(snob_ig::error::IgError::BrowserOnly { .. })
             ),
             "read again: {error:?}"
         );

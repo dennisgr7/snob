@@ -135,7 +135,10 @@ pub fn trouble(event: &PlayerEvent) -> Option<PlayerProblem> {
         PlayerEvent::Silent => Some(PlayerProblem::AudioSilent),
         PlayerEvent::Failed { .. } => Some(PlayerProblem::DecodeFailed),
         PlayerEvent::Released { .. } => Some(PlayerProblem::Released),
-        PlayerEvent::Frame(_) | PlayerEvent::State { .. } | PlayerEvent::Played(_) => None,
+        PlayerEvent::Frame(_)
+        | PlayerEvent::Peek { .. }
+        | PlayerEvent::State { .. }
+        | PlayerEvent::Played(_) => None,
     }
 }
 

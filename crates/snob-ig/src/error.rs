@@ -116,6 +116,14 @@ pub enum IgError {
     #[error("snob refused to send a request to Instagram without its browser; nothing was sent")]
     NoBrowser,
 
+    /// A read Instagram's page alone answers, asked of a client the process
+    /// chose to run without a browser (`SNOB_NO_BROWSER`): refused before it
+    /// left. That choice working, not a failure.
+    #[error(
+        "{what} are read only through snob's browser, and this run goes without one; nothing was sent"
+    )]
+    BrowserOnly { what: &'static str },
+
     #[error("canceled")]
     Canceled,
 
@@ -242,6 +250,7 @@ impl IgError {
             Self::NotAllowed(_) => ErrorClass::NotAllowed,
             Self::PageNotReady(_) => ErrorClass::PageNotReady,
             Self::NoBrowser => ErrorClass::NoBrowser,
+            Self::BrowserOnly { .. } => ErrorClass::BrowserOnly,
             Self::Canceled => ErrorClass::Canceled,
             Self::WaitTooLong { .. } => ErrorClass::WaitTooLong,
             Self::Network(_) => ErrorClass::Network,
@@ -598,6 +607,7 @@ mod tests {
             IgError::NotAllowed(String::new()),
             IgError::PageNotReady(String::new()),
             IgError::NoBrowser,
+            IgError::BrowserOnly { what: "x" },
             IgError::Canceled,
             IgError::WaitTooLong {
                 wait: std::time::Duration::ZERO,

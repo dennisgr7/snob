@@ -11,12 +11,13 @@ use std::collections::HashMap;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use snob_engine::platform::ffmpeg::Ffmpeg;
 use snob_engine::platform::ffmpeg::play::{Audio, FrameRate, Frames, Picture, Source, Video, When};
+use snob_engine::platform::system::sync::lock;
 
 use super::clock::AudioTrack;
 use super::yuv::{self, Matrix};
@@ -277,28 +278,41 @@ pub struct VideoReader {
     pub frames: Receiver<DecodedFrame>,
     /// Set as soon as the first decoded BGRA frame is ready.
     pub first_ready: Arc<OnceLock<Instant>>,
+    /// A copy of that first frame, where the stream was started ahead of
+    /// its play: what the view shows of the reel before it plays. Taken
+    /// once, by whoever hands it over.
+    pub first_frame: Arc<Mutex<Option<DecodedFrame>>>,
     pub started: Instant,
     _guard: Option<Box<dyn Send>>,
 }
 
 impl VideoReader {
     pub fn spawn(opened: OpenedVideo) -> Result<Self> {
+        Self::spawn_keeping(opened, false)
+    }
+
+    /// [`Self::spawn`], keeping a copy of the first frame when
+    /// `keep_first`: one frame's bytes, for a stream started ahead alone.
+    pub fn spawn_keeping(opened: OpenedVideo, keep_first: bool) -> Result<Self> {
         let picture = opened.reader.picture();
         let (tx, frames) = sync_channel(FRAMES_AHEAD);
         let first_ready = Arc::new(OnceLock::new());
         let ready = Arc::clone(&first_ready);
+        let first_frame = Arc::new(Mutex::new(None));
+        let kept = keep_first.then(|| Arc::clone(&first_frame));
         let matrix = Matrix::of(opened.bt709);
         let started = Instant::now();
         let guard = opened.guard;
         let reader = opened.reader;
         std::thread::Builder::new()
             .name("player-video".into())
-            .spawn(move || read_video_loop(reader, picture, matrix, tx, ready))
+            .spawn(move || read_video_loop(reader, picture, matrix, tx, ready, kept))
             .map_err(|e| anyhow!("video reader thread failed to start: {e}"))?;
         Ok(Self {
             picture,
             frames,
             first_ready,
+            first_frame,
             started,
             _guard: guard,
         })
@@ -311,6 +325,7 @@ fn read_video_loop(
     matrix: Matrix,
     tx: SyncSender<DecodedFrame>,
     ready: Arc<OnceLock<Instant>>,
+    mut kept: Option<Arc<Mutex<Option<DecodedFrame>>>>,
 ) {
     let (width, height) = (picture.width as usize, picture.height as usize);
     // One reused 4:2:0 buffer kept for the stream's life, never re-zeroed per frame.
@@ -320,6 +335,14 @@ fn read_video_loop(
             return;
         }
         let bgra = yuv::convert(picture.layout, &matrix, &wire, width, height);
+        if let Some(kept) = kept.take() {
+            *lock(&kept) = Some(DecodedFrame {
+                index,
+                width: picture.width,
+                height: picture.height,
+                bgra: bgra.clone(),
+            });
+        }
         let _ = ready.set(Instant::now());
         let frame = DecodedFrame {
             index,
@@ -390,7 +413,7 @@ impl Pair {
         let started = Instant::now();
         let opened = opener.open_pair(req)?;
         let start_secs = opened.meta.rate.seconds_at(req.from);
-        let video = VideoReader::spawn(opened.video)?;
+        let video = VideoReader::spawn_keeping(opened.video, matches!(req.when, When::Ahead))?;
         let audio = opened.audio.map(AudioReader::spawn).transpose()?;
         Ok(Self {
             id: NEXT_PAIR.fetch_add(1, Ordering::Relaxed),
