@@ -4,6 +4,8 @@
 #
 #     packaging/package.sh cli     VERSION TARGET path/to/snob
 #     packaging/package.sh desktop VERSION TARGET path/to/snob path/to/snob-desktop path/to/ffmpeg
+#     packaging/package.sh cli-symbols     VERSION TARGET path/to/symbols...
+#     packaging/package.sh desktop-symbols VERSION TARGET path/to/symbols...
 #
 # **This is the one definition of what an edition's archive holds**; the
 # release workflow runs it and nothing else writes an archive.
@@ -13,7 +15,10 @@
 #
 # both with README.md and LICENSE, and the desktop edition with ffmpeg's
 # COPYING.LGPLv2.1 and FFMPEG-SOURCE.txt, under one directory named as the
-# archive.
+# archive. The debug symbols of each edition's own program are an archive
+# of their own beside it, `<edition's name>.symbols`, holding the files
+# handed in under their names (docs/release.md, "Debug symbols"); nothing
+# installs or updates from them, and no install or update reads that name.
 # The command line's archive keeps the name every released snob updates from
 # and Homebrew, Scoop and WinGet install from. The desktop edition's `snob`
 # is the very file the command line's archive holds, handed over, never
@@ -30,7 +35,7 @@
 
 set -euo pipefail
 
-usage="usage: package.sh cli|desktop VERSION TARGET SNOB [APP FFMPEG]"
+usage="usage: package.sh cli|desktop VERSION TARGET SNOB [APP FFMPEG], or cli-symbols|desktop-symbols VERSION TARGET FILE..."
 edition="${1:?$usage}"
 version="${2:?$usage}"
 target="${3:?$usage}"
@@ -51,6 +56,12 @@ case "$edition" in
     ffmpeg="${6:?the desktop edition needs ffmpeg too: $usage}"
     name="snob-desktop-v$version-$target"
     ;;
+  cli-symbols)
+    name="snob-v$version-$target.symbols"
+    ;;
+  desktop-symbols)
+    name="snob-desktop-v$version-$target.symbols"
+    ;;
   *)
     echo "$usage" >&2
     exit 2
@@ -61,10 +72,22 @@ epoch="${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct)}"
 
 rm -rf "staging/$name"
 mkdir -p "staging/$name"
-cp "$root/README.md" "$root/LICENSE" "staging/$name/"
-# Under the names an install looks for, whatever the files handed in are
-# called.
-cp "$snob" "staging/$name/snob$exe"
+case "$edition" in
+  *-symbols)
+    # Under their own names: a reader of symbols looks for the name the
+    # build gave them (a `.pdb` is found by the name the executable holds).
+    shift 3
+    for symbols in "$@"; do
+      cp -R "$symbols" "staging/$name/"
+    done
+    ;;
+  *)
+    cp "$root/README.md" "$root/LICENSE" "staging/$name/"
+    # Under the names an install looks for, whatever the files handed in
+    # are called.
+    cp "$snob" "staging/$name/snob$exe"
+    ;;
+esac
 if [ "$edition" = desktop ]; then
   cp "$app" "staging/$name/snob-desktop$exe"
   cp "$ffmpeg" "staging/$name/ffmpeg$exe"
@@ -92,9 +115,11 @@ else
   # The modes are part of the bytes: said here rather than left to whatever
   # the files arrived with (a binary handed from one job to another loses
   # its executable bit).
-  chmod 755 "staging/$name"
-  chmod 644 "staging/$name"/*
-  chmod 755 "staging/$name/snob"
+  find "staging/$name" -type d -exec chmod 755 {} +
+  find "staging/$name" -type f -exec chmod 644 {} +
+  if [ -e "staging/$name/snob" ]; then
+    chmod 755 "staging/$name/snob"
+  fi
   if [ "$edition" = desktop ]; then
     chmod 755 "staging/$name/snob-desktop" "staging/$name/ffmpeg"
   fi

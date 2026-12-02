@@ -85,6 +85,45 @@ definition of what each holds; it rebuilds 0.9.0's archives byte for byte):
 Workflows pin every action to a commit SHA with its version in a comment, and start from
 `permissions: contents: read`.
 
+### Debug symbols
+
+**Each release keeps the debug symbols of what it ships, attached to it** as one archive
+per program and target, beside the archives, in `SHA256SUMS` and attested like them:
+`snob-v<version>-<target>.symbols` and, when the app ships,
+`snob-desktop-v<version>-<target>.symbols` (`.zip` on Windows, `.tar.gz` elsewhere,
+written by `packaging/package.sh cli-symbols|desktop-symbols`). No install, update or
+manifest reads them, and none of their names matches what those look for. They are
+line tables only (`debug = "line-tables-only"`), set by `release.yml` in the second
+config file, never in the manifest, and **the binaries ship as stripped as before**:
+
+| System | In the archive | How it is made |
+|---|---|---|
+| Linux | `snob.debug`, `snob-desktop.debug` | linked into the binary (`strip = false` for that build), copied out with `objcopy --only-keep-debug`, then `objcopy --strip-all` (`snob`, as `strip = true`) or `--strip-debug` (the app, as cargo's default for its profile) |
+| macOS | `snob.dSYM` | `split-debuginfo = "packed"`: `dsymutil` before the binary is stripped |
+| Windows | `snob.pdb`, `snob_desktop.pdb` | the linker's `.pdb`; the executable holds only its name |
+
+**Reading a native crash's address** (`offset` of a `crashed` event: the distance from
+the start of the executable's image in memory; `cargo xtask telemetry` prints these
+commands ready to run, docs/engine.md, "Reading what people handed over"). Take the
+symbols of the exact version and target the crash names; the app's `snob` on Linux is
+the static one, so its symbols are the musl target's.
+
+- **Linux** (position-independent, its first segment at 0, so the offset is the ELF
+  address): `addr2line -C -f -i -e snob.debug 0x<offset>`.
+- **macOS**: add `__TEXT`'s address, `0x100000000`: `atos -o
+  snob.dSYM/Contents/Resources/DWARF/snob -arch arm64 -l 0x100000000 0x<0x100000000 +
+  offset>`.
+- **Windows** (the offset is the relative virtual address): beside the release's
+  `snob.exe` (or `snob-desktop.exe`) and its `.pdb`, `llvm-symbolizer --obj=snob.exe
+  --relative-address 0x<offset>`.
+
+The paths in them start at `/snob/`, the checkout as `--remap-path-prefix` names it.
+**Not `split-debuginfo = "packed"` on Linux**: its `.dwp` holds no line table (those stay
+in the binary, which `strip` empties), so `addr2line` reads `??:0` from it. Measured on
+`aarch64-unknown-linux-gnu`, `snob-cli` (2026-12-02): the stripped binary grows from
+15,553,688 to 15,581,152 bytes (+0.18%: debug information moves a little code under
+fat LTO), answers the same, and `snob.debug` is 71 MB, 18 MB gzipped.
+
 ## Git
 
 - **Work goes to `dev`; `main` takes only what `dev` has.** Topic branches are named by

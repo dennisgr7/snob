@@ -161,6 +161,26 @@ jobs:
           rustflags = ['--remap-path-prefix=${{ github.workspace }}=/snob']
           EOF
 
+      # **Each release's debug symbols, kept apart from what ships** and
+      # attached to the release (docs/release.md, "Debug symbols"): line
+      # tables only, which is what turns a native crash's address into a file
+      # and a line. Added to the same second config file, which overrides the
+      # manifest's profile. macOS writes them into a `.dSYM` before the binary
+      # is stripped, Windows into a `.pdb` beside an executable that carries
+      # none; Linux links them into the binary, which is not stripped at link
+      # time here, so they can be copied out and the binary stripped after.
+      - name: Keep the debug symbols apart
+        shell: bash
+        run: |
+          {
+            echo '[profile.release]'
+            echo 'debug = "line-tables-only"'
+            case "$RUNNER_OS" in
+              Linux) echo 'strip = false' ;;
+              macOS) echo 'split-debuginfo = "packed"' ;;
+            esac
+          } >> "$CARGO_HOME/config.toml"
+
       # rusqlite compiles SQLite from C, which a musl target cannot do without
       # a musl C compiler.
       - name: musl toolchain
@@ -169,10 +189,43 @@ jobs:
 
       - run: cargo build --release --locked --target ${{ matrix.target }} -p snob-cli
 
+      # Their own archive, `snob-v<version>-<target>.symbols`, which no
+      # install and no update reads. On Linux the binary is stripped here as
+      # the manifest's `strip = true` would have at link time.
+      - name: Take the debug symbols out
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          dir="target/$TARGET/release"
+          case "$RUNNER_OS" in
+            Linux)
+              objcopy --only-keep-debug "$dir/snob" "$dir/snob.debug"
+              objcopy --strip-all "$dir/snob"
+              symbols="$dir/snob.debug"
+              ;;
+            macOS) symbols="$dir/snob.dSYM" ;;
+            Windows) symbols="$dir/snob.pdb" ;;
+          esac
+          if [ ! -e "$symbols" ]; then
+            echo "::error::no debug symbols at $symbols"
+            ls -la "$dir"
+            exit 1
+          fi
+          bash packaging/package.sh cli-symbols "$VERSION" "$TARGET" "$symbols"
+
       # Every runner here is native, so this really runs the binary being
-      # shipped rather than checking that a file exists.
+      # shipped rather than checking that a file exists. The file itself, not
+      # `cargo run`, since on Linux it was stripped after the build.
       - name: Check the binary runs
-        run: cargo run --release --locked --target ${{ matrix.target }} -p snob-cli -- --version
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          "target/$TARGET/release/snob$exe" --version
 
       # The command line's archive, as `packaging/package.sh` defines it (the
       # one definition of what each edition's archive holds, and how it is
@@ -278,9 +331,42 @@ jobs:
             packages+=(nasm)
           fi
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      # As in `build`: the app's debug symbols apart, in their own archive.
+      - name: Keep the debug symbols apart
+        shell: bash
+        run: |
+          {
+            echo '[profile.release]'
+            echo 'debug = "line-tables-only"'
+            if [ "$RUNNER_OS" = Linux ]; then echo 'strip = false'; fi
+          } >> "$CARGO_HOME/config.toml"
       - name: Build the app
         working-directory: apps/desktop
         run: cargo build --release --locked --target ${{ matrix.target }}
+      # On Linux the app keeps its symbol table and loses its debug sections,
+      # as cargo's default for its manifest's profile (`strip = "debuginfo"`
+      # without debug information) would have left it.
+      - name: Take the app's debug symbols out
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          dir="apps/desktop/target/$TARGET/release"
+          if [ "$RUNNER_OS" = Windows ]; then
+            symbols="$dir/snob_desktop.pdb"
+          else
+            objcopy --only-keep-debug "$dir/snob-desktop" "$dir/snob-desktop.debug"
+            objcopy --strip-debug "$dir/snob-desktop"
+            symbols="$dir/snob-desktop.debug"
+          fi
+          if [ ! -e "$symbols" ]; then
+            echo "::error::no debug symbols at $symbols"
+            ls -la "$dir"
+            exit 1
+          fi
+          bash packaging/package.sh desktop-symbols "$VERSION" "$TARGET" "$symbols"
       # Minimal LGPL ffmpeg from the source archive pinned in
       # `packaging/ffmpeg/source.env`, verified by SHA-256.
       - name: Build ffmpeg (Linux)
@@ -419,6 +505,10 @@ jobs:
           is the desktop app with the same `snob` and `ffmpeg` beside it: keep
           them in one directory. `snob-v...` is the command line and the MCP
           server alone, for a server or a container.
+
+          The `.symbols` archives hold each build's debug symbols, which
+          turn the address of a crash into a line of the source; nothing
+          needs them to run snob.
 
           Verify a download with `sha256sum -c SHA256SUMS --ignore-missing` on
           Linux or macOS, or `Get-FileHash` on Windows, and where it was built
