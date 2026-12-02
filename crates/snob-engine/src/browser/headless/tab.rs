@@ -9,15 +9,18 @@ use snob_ig::page_values::{self, PageValues};
 
 use super::listen;
 use super::live::TabState;
-use super::site::origin_of;
+use super::site::{a_tests_own_server, origin_of};
 use super::{COMMAND_TIMEOUT, LOAD_TIMEOUT, PAGE_WIRE_CAP, SETTLE, broken};
 use crate::browser::cdp::Cdp;
 
 /// Sends the tab somewhere, waits for it to finish loading, and gives the
-/// app the moment it takes to start.
+/// app the moment it takes to start: on Instagram, as every wait of the pace
+/// is, never on a test's own server (docs/testing.md, "Tests").
 pub(super) async fn navigate(cdp: &Cdp, tab: &str, url: &str) -> Result<(), PageError> {
     navigate_tab(cdp, tab, url).await?;
-    tokio::time::sleep(SETTLE).await;
+    if !origin_of(url).is_ok_and(|origin| a_tests_own_server(&origin)) {
+        tokio::time::sleep(SETTLE).await;
+    }
     Ok(())
 }
 
