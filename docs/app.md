@@ -178,10 +178,10 @@ with what the app shows instead:
   pair, crossed and filtered there (`actions::lists::cross::kept_in`, `Scanned::set`,
   `tallies`, `actions::lists::people::followed_by`).
 - **A view never waits on the engine**, which runs on a tokio runtime of two threads of
-  the app's own (`runtime.rs`). A view asks through `backend::Backend`, made of seven
+  the app's own (`runtime.rs`). A view asks through `backend::Backend`, made of eight
   traits by area (`AuthBackend`, `ProfileBackend`, `ScansBackend`, `AutomationsBackend`,
-  `StorageBackend`, `ReelsBackend`, `McpBackend`, in `backend/mod.rs`), and is answered
-  on a channel. Two implementations stand side by side: the engine (`backend/engine/`)
+  `StorageBackend`, `ReelsBackend`, `McpBackend`, `TelemetryBackend`, in
+  `backend/mod.rs`), and is answered on a channel. Two implementations stand side by side: the engine (`backend/engine/`)
   and, in a test build, a script (`backend/scripted/`).
 - **`Shell` (`ui/shell.rs`) holds a GPUI `Entity<T>` per section**: `ReelsPage`
   (`ui/shell/reels.rs`), `ScanTracker` (`ui/shell/scanning.rs`), `SettingsPage`
@@ -200,8 +200,24 @@ with what the app shows instead:
   (`people.rs`), a scan's button, question, progress and end (`scan.rs`), the filters of
   its results (`filters.rs`) and its row on Home (`home.rs`), the Reels viewer
   (`reels.rs`, with its wheel accumulator and key table), how wide a panel at a view's
-  right is and when a list's is a sheet (`panel.rs`), and how often the window is drawn
-  while something moves (`frames.rs`). No window, clock or network there.
+  right is and when a list's is a sheet (`panel.rs`), how often the window is drawn
+  while something moves (`frames.rs`), and what the recorder is told of the screens,
+  the flow, the displays and the GPU (`telemetry.rs`). No window, clock or network
+  there.
+- **What the app records of its use** (docs/engine.md, "Telemetry") is begun in
+  `main.rs` as `app`/`app`, ended as the app quits, and pushed straight onto the
+  process's recorder (`TelemetryBackend::record`): each screen entered (`Shell::enter`)
+  and overlay opened (the palette, the account's menu, the filters, a reel's comments
+  and share menu, the automation editor, a settings section a search leaves alone),
+  each step of the flow (`Shell::happened`), the window opened, looked at or away from,
+  resized, maximized or full screen, and closed, the displays (how many, the scale, the
+  refresh rate) and the GPU (its maker, the number its name gives first, whether a CPU
+  stands in), read once a window opens. **Every control's press is logged and recorded
+  in one place**, `ui::input::act!`, with the same `action` tokens the log always had
+  and how it was reached (a click, a key, the wheel, the palette, the account's menu,
+  heard by `ui::input` before the control acts); `every_screen_and_action_has_its_telemetry_name`
+  holds the tokens to the controls both ways and refuses an `action` line written by
+  hand.
 - **A scan going is the shell's**, read from its job's files every 2 s while the app does
   not rest (`state::scan::READ_EVERY`), at once when it wakes, and of the account in use
   alone: another's is let go of and goes on, and is found again when that account is
@@ -246,6 +262,10 @@ with what the app shows instead:
   cooldown** (`AuthBackend::expired_session`); a login counts.
 - **Nothing is sent to find a network**: the app follows what the system says, and where
   it does not say, assumes one.
+- **Nothing it records leaves the computer or names anybody**: a screen, a control, the
+  window, a display or a GPU is recorded as numbers and closed tokens of
+  `snob_core::telemetry`, never an account, a name, a path or a string the system
+  handed over (a GPU's name is read for its maker and a number, and let go).
 - **No secret reaches the log, the diagnostic report or a file of the app's.** The report
   makes accounts anonymous and is copied by the person, never sent. **The MCP key reaches
   the clipboard alone**, on the person's press, and the screen names it by its

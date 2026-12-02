@@ -27,6 +27,7 @@ mod profile;
 pub mod reels;
 mod scans;
 mod storage;
+mod telemetry;
 
 pub use profile::profile_of;
 
@@ -209,6 +210,8 @@ struct State {
     mcp: snob_engine::agents::mcp_server::Stored,
     /// Whether there is an MCP key.
     mcp_key: bool,
+    /// What the app recorded, in order.
+    recorded: Vec<snob_core::telemetry::Event>,
 }
 
 impl State {
@@ -312,6 +315,7 @@ impl Scripted {
             scan_reads_failing: 0,
             mcp: snob_engine::agents::mcp_server::Stored::default(),
             mcp_key: false,
+            recorded: Vec::new(),
         })))
     }
 

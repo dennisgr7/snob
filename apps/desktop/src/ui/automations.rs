@@ -39,6 +39,8 @@ use crate::state::shelf::Shelf;
 use crate::state::steps::WebhookForm;
 
 use super::automations_editor::{Dialog, Leave, NodeMenu, Wire};
+use crate::ui::input::act;
+use snob_core::telemetry::AppAction;
 
 /// The editor's four kinds of steps, in the order its panel lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -514,7 +516,7 @@ impl AutomationsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        tracing::info!(action = "automation_open", "action");
+        act!(cx, self.backend, AppAction::AutomationOpen);
         self.open = Some(Opened::new(id.clone()));
         let automation = self.automations.iter().find(|one| one.id == id).cloned();
         self.shell
@@ -703,7 +705,7 @@ impl AutomationsPage {
         let Some(id) = self.open.as_ref().map(|open| open.id.clone()) else {
             return;
         };
-        tracing::info!(action = "automation_run", "action");
+        act!(cx, self.backend, AppAction::AutomationRun);
         let runs = self.open.as_ref().and_then(|open| open.runs.as_ref());
         let awaited = Awaited {
             after: runs.and_then(|runs| runs.iter().map(|run| run.id).max()),
@@ -739,7 +741,7 @@ impl AutomationsPage {
     /// an empty canvas at its own size. **Nothing is kept until something
     /// is done to it.**
     pub(crate) fn create_an_automation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::info!(action = "automation_create", "action");
+        act!(cx, self.backend, AppAction::AutomationCreate);
         let asking = self.backend.new_automation_id();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(id) = asking.await else {
@@ -764,7 +766,7 @@ impl AutomationsPage {
         else {
             return;
         };
-        tracing::info!(action = "automation_edit", "action");
+        act!(cx, self.backend, AppAction::AutomationEdit);
         self.open_the_editor(automation, false, window, cx);
     }
 
@@ -1103,7 +1105,7 @@ impl Shell {
         let Some(pk) = self.active().map(|account| account.named.pk) else {
             return;
         };
-        tracing::info!(action = "automations_begin", "action");
+        act!(cx, self.backend(), AppAction::AutomationsBegin);
         if self.introduced.begun(pk) {
             self.backend().remember_introduced(pk);
         }

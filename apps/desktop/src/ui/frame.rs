@@ -38,6 +38,7 @@ use crate::state::status::Status;
 use crate::system::System;
 use crate::theme::fonts::{MONO, SANS};
 use crate::theme::tokens::{Rgb, frame, shape};
+use snob_core::telemetry::How;
 
 /// How wide each of the window's buttons is where the app draws them:
 /// Windows 11's own caption buttons.
@@ -173,6 +174,10 @@ pub fn render(
         .font_family(SANS)
         .text_size(sp(15.))
         .text_color(color(palette.text))
+        // How the person acts, for the control it reaches to be recorded
+        // with, heard before anything else: what was pressed or typed is
+        // not kept.
+        .child(super::input::heard(How::Click, true))
         // Before the panel, so Tab comes to the sections first.
         .children(super::rail::render(&now, &look, cx))
         .child(

@@ -60,6 +60,7 @@ mod profile;
 mod reels;
 mod scans;
 mod storage;
+mod telemetry;
 
 /// The name the other files of this backend still give it.
 type Engine = EngineBackend;
@@ -220,6 +221,7 @@ pub fn open(
         limits: OpenConfig::default(),
         notices: Arc::new(ToTheLog),
         stop: stop.clone(),
+        process: crate::state::telemetry::APP,
         ..EngineConfig::new(paths.clone(), secrets.clone())
     };
     let opened = match runtime.block_on(snob_engine::Engine::open(config(Layout::Settle))) {

@@ -39,7 +39,6 @@ impl McpBackend for EngineBackend {
     fn change_mcp(&self, change: McpChange) -> Answer<Result<McpSettings, NotKept>> {
         let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            tracing::info!(action = "change_mcp_settings", "action");
             engine
                 .run::<api::mcp::Settings>(
                     Call::quiet(Who::Nobody),

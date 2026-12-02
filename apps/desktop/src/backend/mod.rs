@@ -489,6 +489,14 @@ pub trait McpBackend: Send + Sync + 'static {
     fn mcp_key(&self) -> Answer<Option<Secret>>;
 }
 
+/// What snob records of its own use (`snob_engine::telemetry`): **a value of
+/// `snob_core::telemetry`, which holds no name, path or free text**, pushed
+/// onto the process's recorder without waiting.
+pub trait TelemetryBackend: Send + Sync + 'static {
+    /// Records `event`; nothing when recording is off.
+    fn record(&self, event: snob_core::telemetry::Event);
+}
+
 pub trait Backend:
     AuthBackend
     + ProfileBackend
@@ -497,6 +505,7 @@ pub trait Backend:
     + StorageBackend
     + ReelsBackend
     + McpBackend
+    + TelemetryBackend
 {
 }
 
@@ -507,7 +516,8 @@ impl<
         + AutomationsBackend
         + StorageBackend
         + ReelsBackend
-        + McpBackend,
+        + McpBackend
+        + TelemetryBackend,
 > Backend for T
 {
 }

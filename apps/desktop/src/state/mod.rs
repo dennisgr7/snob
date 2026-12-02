@@ -13,8 +13,9 @@
 //! ([`profile`]), what a list of followers asks for and copies
 //! ([`people`]), a scan's button, question, progress and end ([`scan`]),
 //! the filters of its results ([`filters`]) and its row on Home
-//! ([`home`]), how wide a panel at a view's right is ([`panel`]), and how
-//! often the window is drawn while something moves ([`frames`]).
+//! ([`home`]), how wide a panel at a view's right is ([`panel`]), how
+//! often the window is drawn while something moves ([`frames`]), and what
+//! the recorder is told of it ([`telemetry`]).
 //! No window, no clock and no network in any of it.
 
 pub mod automations;
@@ -39,3 +40,4 @@ pub mod shelf;
 pub mod status;
 pub mod steps;
 pub mod storage;
+pub mod telemetry;

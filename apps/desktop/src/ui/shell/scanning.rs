@@ -21,8 +21,10 @@ use crate::state::flow::{Event, Named, Screen};
 use crate::state::profile::Side;
 use crate::state::scan::{self, Button, Facts, Question, Told};
 use crate::state::status::{Band, Status};
+use crate::ui::input::act;
 use crate::ui::look::Look;
 use crate::ui::screens::words;
+use snob_core::telemetry::AppAction;
 
 /// How long a scan's start waits for the app's own walks of its lists to
 /// end once told to stop: a page on its way is answered first.
@@ -247,7 +249,7 @@ impl ScanTracker {
         if !row.button.starts() {
             return;
         }
-        tracing::info!(action = "scan", "action");
+        act!(cx, self.backend, AppAction::Scan);
         self.counting = Some(owner.pk);
         self.refused = None;
         let costing = self.backend.scan_cost(owner.clone(), viewer);
@@ -311,7 +313,7 @@ impl ScanTracker {
     /// The answer was no: **nothing is sent**.
     pub(crate) fn keep_from_scanning(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(asked) = self.asking.take() {
-            tracing::info!(action = "decline_scan", "action");
+            act!(cx, self.backend, AppAction::DeclineScan);
             if let Some(from) = asked.from {
                 window.focus(&from, cx);
             }
@@ -335,7 +337,12 @@ impl ScanTracker {
             return;
         }
         let (owner, viewer) = (asked.question.owner, asked.question.viewer);
-        tracing::info!(action = "start_scan", own = asked.question.own, "action");
+        act!(
+            cx,
+            self.backend,
+            AppAction::StartScan,
+            own = asked.question.own
+        );
         self.stop_takes_focus = asked.from.as_ref() == Some(&self.focus.button);
         self.starting = Some(owner.pk);
         self.refused = None;
@@ -455,7 +462,7 @@ impl ScanTracker {
         let Some(work) = self.work.as_ref().filter(|work| !work.ended()) else {
             return;
         };
-        tracing::info!(action = "stop_scan", "action");
+        act!(cx, self.backend, AppAction::StopScan);
         let stopping = self.backend.stop_scan(work.scanning.clone());
         cx.spawn_in(window, async move |this, cx| {
             let _ = stopping.await;
@@ -884,7 +891,7 @@ impl Shell {
         }) else {
             return;
         };
-        tracing::info!(action = "open_set", set = set.as_str(), "action");
+        act!(cx, self.backend, AppAction::OpenSet, set = set.as_str());
         self.happened(Event::OpenSet { owner, set }, window, cx);
     }
 }

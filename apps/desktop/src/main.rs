@@ -2,8 +2,8 @@
 //! in process.
 //!
 //! What `main` does is the order things start in: where the data is, the
-//! log, the one instance, the engine's runtime and its start, and then the
-//! window. **A
+//! log, what the app records of its use, the one instance, the engine's
+//! runtime and its start, and then the window. **A
 //! `testing` build never uses the real data directory or the real keyring**,
 //! whatever it is started with.
 
@@ -254,6 +254,8 @@ fn main() -> anyhow::Result<()> {
     let (detail, files) = (started.detail, started.layer.files());
     tracing_subscriber::registry().with(started.layer).init();
     log::keep_crashes(&log::dir(&paths), about());
+    // What the app records of its own use, from here on: a panic too.
+    snob_engine::telemetry::begin(&paths, snob_desktop::state::telemetry::APP);
 
     let runtime = Arc::new(Runtime::start()?);
     let listener = match runtime.block_on(instance::claim(&paths))? {
@@ -413,6 +415,15 @@ fn main() -> anyhow::Result<()> {
             async move {
                 let finished = runtime.handle().spawn(async move { engine.close().await });
                 let _ = finished.await;
+                // What was recorded is written as it leaves, half a second
+                // at most, off the window's thread.
+                let written = runtime.handle().spawn_blocking(|| {
+                    snob_engine::telemetry::record(snob_core::telemetry::Event::Window {
+                        what: snob_core::telemetry::WindowEvent::Closed,
+                    });
+                    snob_engine::telemetry::finish(snob_core::outcome::Outcome::Ok);
+                });
+                let _ = written.await;
                 tracing::info!("the app stopped");
             }
         })

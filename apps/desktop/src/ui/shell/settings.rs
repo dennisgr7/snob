@@ -23,9 +23,11 @@ use snob_engine::local::storage::Kind;
 use super::Shell;
 use crate::backend::{Backend, Cleared, Forgotten, McpChange, McpClient, McpSettings, Storage};
 use crate::state::prefs::{Appearance, ThemeChoice};
+use crate::ui::input::act;
 use crate::ui::look::Look;
 use crate::ui::screens;
 use crate::ui::scroll::OutlinedScroll;
+use snob_core::telemetry::AppAction;
 
 /// What clearing or deleting what is kept did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +95,9 @@ pub(crate) struct SettingsPage {
     pub mcp: Option<Option<McpSettings>>,
     /// What the agents' section last said, until the screen is left.
     pub mcp_said: Option<McpSaid>,
+    /// The one section a search last narrowed the page to: recorded as the
+    /// screen gone to when it changes.
+    pub searched: Option<crate::state::settings::Section>,
     _watching: Subscription,
 }
 
@@ -134,6 +139,7 @@ impl SettingsPage {
             report_copied: false,
             mcp: None,
             mcp_said: None,
+            searched: None,
             _watching: watching,
         };
         page.measure(window, cx);
@@ -158,7 +164,7 @@ impl SettingsPage {
     /// Changes the MCP server's settings as `change` says, and shows them
     /// as kept after, or why not.
     pub(crate) fn change_mcp(&mut self, change: McpChange, cx: &mut Context<Self>) {
-        tracing::info!(action = "change_mcp_settings", "action");
+        act!(cx, self.backend, AppAction::ChangeMcpSettings);
         let changing = self.backend.change_mcp(change);
         cx.spawn(async move |this, cx| {
             let Ok(changed) = changing.await else {
@@ -182,10 +188,11 @@ impl SettingsPage {
     /// Copies what `client` adds to its configuration, and says where it
     /// goes.
     pub(crate) fn copy_the_config(&mut self, client: McpClient, cx: &mut Context<Self>) {
-        tracing::info!(
-            action = "copy_mcp_config",
-            client = client.as_str(),
-            "action"
+        act!(
+            cx,
+            self.backend,
+            AppAction::CopyMcpConfig,
+            client = client.as_str()
         );
         let making = self.backend.mcp_client_config(client);
         cx.spawn(async move |this, cx| {
@@ -216,7 +223,7 @@ impl SettingsPage {
         else {
             return;
         };
-        tracing::info!(action = "copy_mcp_address", "action");
+        act!(cx, self.backend, AppAction::CopyMcpAddress);
         self.system.copy(&address, cx);
         self.mcp_said = Some(McpSaid::AddressCopied);
         self.say_mcp(cx);
@@ -225,7 +232,7 @@ impl SettingsPage {
     /// Copies the key, which goes nowhere else: not to the log, the screen
     /// or a file.
     pub(crate) fn copy_the_key(&mut self, cx: &mut Context<Self>) {
-        tracing::info!(action = "copy_mcp_key", "action");
+        act!(cx, self.backend, AppAction::CopyMcpKey);
         let reading = self.backend.mcp_key();
         cx.spawn(async move |this, cx| {
             let Ok(Some(key)) = reading.await else {
@@ -380,7 +387,7 @@ impl SettingsPage {
         if look.chosen.theme == theme {
             return;
         }
-        tracing::info!(action = "choose_theme", ?theme, "action");
+        act!(cx, self.backend, AppAction::ChooseTheme, ?theme);
         self.choose(
             Appearance {
                 theme,
@@ -405,10 +412,11 @@ impl SettingsPage {
             cx.notify();
             return;
         }
-        tracing::info!(
-            action = "choose_language",
-            language = language.as_deref().unwrap_or("system"),
-            "action"
+        act!(
+            cx,
+            self.backend,
+            AppAction::ChooseLanguage,
+            language = language.as_deref().unwrap_or("system")
         );
         self.choose(
             Appearance {
@@ -464,14 +472,14 @@ impl SettingsPage {
 
     /// Turns the log's detailed level on or off.
     pub(crate) fn set_detailed(&mut self, on: bool, cx: &mut Context<Self>) {
-        tracing::info!(action = "set_detailed_logging", on, "action");
+        act!(cx, self.backend, AppAction::SetDetailedLogging, on);
         self.backend.set_detailed(on);
         cx.notify();
     }
 
     /// Opens the logs folder in the system file manager.
     pub(crate) fn open_the_logs(&mut self, cx: &mut Context<Self>) {
-        tracing::info!(action = "open_logs_folder", "action");
+        act!(cx, self.backend, AppAction::OpenLogsFolder);
         let folder = self.backend.logs_dir();
         self.system.open_folder(&folder, cx);
     }
@@ -513,7 +521,12 @@ impl Shell {
         if self.storage_work.is_some() {
             return;
         }
-        tracing::info!(action = "clear_cache", all = only.is_none(), "action");
+        act!(
+            cx,
+            self.backend,
+            AppAction::ClearCache,
+            all = only.is_none()
+        );
         self.storage_work = Some(only);
         self.storage_done = None;
         let clearing = self.backend.clear_cache(only);
@@ -538,7 +551,12 @@ impl Shell {
         if self.storage_work.is_some() {
             return;
         }
-        tracing::info!(action = "forget_history", all = only.is_none(), "action");
+        act!(
+            cx,
+            self.backend,
+            AppAction::ForgetHistory,
+            all = only.is_none()
+        );
         self.storage_work = Some(only);
         self.storage_done = None;
         let forgetting = self.backend.forget_history(only);
@@ -582,14 +600,14 @@ impl Shell {
     }
 
     pub(crate) fn open_the_logs(&mut self, cx: &mut Context<Self>) {
-        tracing::info!(action = "open_logs_folder", "action");
+        act!(cx, self.backend, AppAction::OpenLogsFolder);
         let folder = self.backend.logs_dir();
         self.system.open_folder(&folder, cx);
     }
 
     /// Copies the diagnostic report, and says so.
     pub(crate) fn copy_the_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::info!(action = "copy_diagnostic_report", "action");
+        act!(cx, self.backend, AppAction::CopyDiagnosticReport);
         let writing = self.backend.diagnostic_report();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(report) = writing.await else {

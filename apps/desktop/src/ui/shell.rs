@@ -19,6 +19,7 @@ use gpui_kit::{
     ScrollHandle, SharedString, Subscription, Window, point, px,
 };
 use snob_core::secret::Secret;
+use snob_core::telemetry as recorded;
 use snob_core::{Epoch, Pk};
 use snob_engine::accounts::login::Failure;
 use snob_engine::api::CancelToken;
@@ -37,6 +38,8 @@ use crate::state::rest::{self, Rest};
 use crate::state::status::{self, Band, Status};
 use crate::system::{self, System};
 use crate::theme::motion;
+use crate::ui::input::act;
+use snob_core::telemetry::AppAction;
 
 mod pages;
 mod reels;
@@ -296,6 +299,8 @@ pub struct Shell {
     reels_muted: bool,
     /// Whether the window is currently visible (`system::Event::Visible`).
     window_visible: bool,
+    /// What hears the keys typed, for how a control was reached.
+    _keys: Subscription,
 }
 
 impl Shell {
@@ -375,6 +380,13 @@ impl Shell {
         // Looked at again: the command line may have signed somebody in or
         // out meanwhile.
         cx.observe_window_activation(window, |this, window, cx| {
+            this.backend.record(recorded::Event::Window {
+                what: if window.is_window_active() {
+                    recorded::WindowEvent::Focused
+                } else {
+                    recorded::WindowEvent::Unfocused
+                },
+            });
             this.stirred = cx.background_executor().now();
             this.judge_the_rest(window, cx);
             if window.is_window_active() {
@@ -408,6 +420,7 @@ impl Shell {
                     if this.moved == moved {
                         this.backend
                             .remember_window(super::window::placement(window));
+                        this.record_the_window(window);
                     }
                 })
                 .ok();
@@ -421,6 +434,7 @@ impl Shell {
         let _scans_obs = cx.observe(&scans, |_, _, cx| cx.notify());
 
         tracing::info!(screen = "splash", "screen");
+        record_what_the_window_is_on(&*backend, window, cx);
         Self {
             backend,
             system,
@@ -476,6 +490,7 @@ impl Shell {
             reels_visit: 0,
             reels_muted: true,
             window_visible: true,
+            _keys: super::input::keys(cx),
         }
     }
 
@@ -771,7 +786,10 @@ impl Shell {
         if !self.has_a_menu() {
             return;
         }
-        tracing::info!(action = "open_account_menu", "action");
+        act!(cx, self.backend, AppAction::OpenAccountMenu);
+        self.backend.record(recorded::Event::Screen {
+            screen: recorded::Screen::AccountMenu,
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.menu = Some(AccountMenu {
@@ -868,7 +886,10 @@ impl Shell {
         {
             return;
         }
-        tracing::info!(action = "open_command_palette", "action");
+        act!(cx, self.backend, AppAction::OpenCommandPalette);
+        self.backend.record(recorded::Event::Screen {
+            screen: recorded::Screen::Palette,
+        });
         self.close_the_menu(window, cx);
         self.reels_close_share_quiet(cx);
         let placeholder = Look::now(cx).tr("palette-placeholder");
@@ -935,6 +956,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.close_the_palette(window, cx);
+        super::input::acted_by(recorded::How::Palette, cx);
         match command {
             Command::SignInBrowser => self.chose(Method::Browser, window, cx),
             Command::SignInPaste => self.chose(Method::Paste, window, cx),
@@ -1019,7 +1041,7 @@ impl Shell {
 
     /// Makes `pk` the account in use.
     pub(crate) fn switch_to(&mut self, pk: Pk, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::info!(action = "switch_account", "action");
+        act!(cx, self.backend, AppAction::SwitchAccount);
         self.close_the_menu(window, cx);
         self.forget_reading_on(cx);
         self.leave_reels(crate::state::reels::PauseCause::SwitchAccount, window, cx);
@@ -1050,7 +1072,7 @@ impl Shell {
 
     /// On to signing another account in.
     pub(crate) fn add_an_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::info!(action = "add_account", "action");
+        act!(cx, self.backend, AppAction::AddAccount);
         self.close_the_menu(window, cx);
         self.happened(Event::AddAccount, window, cx);
     }
@@ -1060,7 +1082,7 @@ impl Shell {
         if !self.is_signed_in() {
             return;
         }
-        tracing::info!(action = "go", "action");
+        act!(cx, self.backend, AppAction::Go);
         self.menu = None;
         self.happened(Event::Go(place), window, cx);
     }
@@ -1069,7 +1091,7 @@ impl Shell {
         if !self.has_a_menu() {
             return;
         }
-        tracing::info!(action = "open_settings", "action");
+        act!(cx, self.backend, AppAction::OpenSettings);
         self.menu = None;
         if let Some(page) = &self.settings {
             page.update(cx, |page, cx| {
@@ -1111,7 +1133,7 @@ impl Shell {
         let Some(asked) = self.signing_out.take() else {
             return;
         };
-        tracing::info!(action = "sign_out", "action");
+        act!(cx, self.backend, AppAction::SignOut);
         self.leave_reels(crate::state::reels::PauseCause::SignOut, window, cx);
         let signing_out = self.backend.sign_out(asked.account.pk);
         cx.spawn_in(window, async move |this, cx| {
@@ -1163,7 +1185,7 @@ impl Shell {
 
     /// Copies the report of the last crash.
     pub(crate) fn copy_the_crash(&mut self, cx: &mut Context<Self>) {
-        tracing::info!(action = "copy_crash_report", "action");
+        act!(cx, self.backend, AppAction::CopyCrashReport);
         if let Some(report) = self.crash.clone() {
             self.system.copy(&report, cx);
             let said = Look::now(cx).tr("crash-copied");
@@ -1173,7 +1195,7 @@ impl Shell {
 
     /// The crash was seen: it is not offered again.
     pub(crate) fn dismiss_the_crash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::info!(action = "dismiss_crash_report", "action");
+        act!(cx, self.backend, AppAction::DismissCrashReport);
         self.crash = None;
         self.crash_open = false;
         self.backend.crash_shown();
@@ -1330,6 +1352,9 @@ impl Shell {
             return;
         }
         tracing::info!(event = event_name(&event), "event");
+        self.backend.record(recorded::Event::Flow {
+            event: crate::state::telemetry::flow(&event),
+        });
         let before = self.flow.update();
         for effect in self.flow.on(event) {
             self.run(effect, window, cx);
@@ -1513,7 +1538,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if let Some(form) = &mut self.paste {
-            tracing::info!(action = "choose_browser", "action");
+            act!(cx, self.backend, AppAction::ChooseBrowser);
             form.browser = at;
             form.choosing = false;
             window.focus(&form.browser_field, cx);
@@ -1717,6 +1742,9 @@ impl Shell {
         self.entered.set(None);
         self.scroll.set_offset(point(px(0.), px(0.)));
         tracing::info!(screen = name(&self.shown), "screen");
+        self.backend.record(recorded::Event::Screen {
+            screen: crate::state::telemetry::screen(&self.shown),
+        });
         window.focus(&self.title, cx);
         self.paste = match self.shown {
             Screen::Paste => Some(self.paste_form(window, cx)),
@@ -2007,6 +2035,42 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+}
+
+/// Records the window opened, the displays it is shown on and the GPU it
+/// is drawn with, **as numbers and closed tokens**: a GPU's names are read
+/// and let go (`state::telemetry::gpu`).
+fn record_what_the_window_is_on(backend: &dyn Backend, window: &Window, cx: &App) {
+    backend.record(recorded::Event::Window {
+        what: recorded::WindowEvent::Opened,
+    });
+    backend.record(crate::state::telemetry::displays(
+        cx.displays().len(),
+        window.scale_factor(),
+        window.refresh_interval(cx),
+    ));
+    if let Some(gpu) = window.gpu_specs() {
+        backend.record(crate::state::telemetry::gpu(
+            &gpu.device_name,
+            &gpu.driver_name,
+            gpu.is_software_emulated,
+        ));
+    }
+}
+
+impl Shell {
+    /// Records the window resized once it has stopped moving, and whether
+    /// it now fills the screen.
+    fn record_the_window(&mut self, window: &Window) {
+        let what = if window.is_fullscreen() {
+            recorded::WindowEvent::Fullscreen
+        } else if window.is_maximized() {
+            recorded::WindowEvent::Maximized
+        } else {
+            recorded::WindowEvent::Resized
+        };
+        self.backend.record(recorded::Event::Window { what });
     }
 }
 

@@ -753,7 +753,9 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   records `Cli` (the command, the flags typed, never a value, which streams were
   terminals, how it ended) and calls `finish`, which records `Ended` once a process.
   The MCP server begins as `mcp` or `mcp_http` itself, whatever its host said, and
-  records each call (docs/mcp.md, "What is recorded").
+  records each call (docs/mcp.md, "What is recorded"). The app begins as `app`/`app`
+  and records its screens, its flow, its controls, its window, its displays and its
+  GPU (docs/app.md, "How it is put together").
 
 ## Costs worth knowing
 

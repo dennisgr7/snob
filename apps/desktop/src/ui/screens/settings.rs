@@ -1670,6 +1670,22 @@ pub fn render(
         |row| words(row, storage.as_ref(), &look),
         |section| heading(section, &look),
     );
+    // A search that leaves one section is going to it.
+    let alone = match shown.as_slice() {
+        [(section, _)] if !typed.trim().is_empty() => Some(*section),
+        _ => None,
+    };
+    let backend = shell.backend().clone();
+    page_entity.update(cx, |page, _| {
+        if page.searched != alone {
+            page.searched = alone;
+            if let Some(section) = alone {
+                backend.record(snob_core::telemetry::Event::Screen {
+                    screen: crate::state::telemetry::section(section),
+                });
+            }
+        }
+    });
 
     // The search in the middle while the title leaves room for it; under
     // the title when it does not.

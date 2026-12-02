@@ -18,6 +18,7 @@ use super::shell::Shell;
 use crate::backend::Account;
 use crate::theme::motion;
 use crate::theme::tokens::{frame, shape};
+use snob_core::telemetry::How;
 
 /// How wide the menu is, at the default text size.
 const WIDTH: f32 = 320.0;
@@ -292,6 +293,9 @@ pub fn render(
         .role(Role::Menu)
         .aria_label(look.tr("account-menu"))
         .key_context("SnobMenu")
+        // After the window has heard it: a key typed in the menu is the
+        // menu's.
+        .capture_key_down(|_, _, cx| super::input::acted_by(How::Menu, cx))
         .on_action(cx.listener(|shell, _: &super::MenuUp, window, cx| {
             shell.move_in_the_menu(false, window, cx);
         }))
@@ -367,7 +371,8 @@ pub fn render(
     .flex_col()
     .child(content)
     .focus_trap("account-menu-items", &trap);
-    let menu = menu.child(
+    // Heard after the window's root: what is done in it is the menu's.
+    let menu = menu.child(super::input::heard(How::Menu, false)).child(
         div()
             .relative()
             .min_h_0()

@@ -29,7 +29,9 @@ use crate::state::reels::{
 use crate::state::status::Status;
 use crate::system::System;
 use crate::ui::frame::clock;
+use crate::ui::input::act;
 use crate::ui::look::Look;
+use snob_core::telemetry::AppAction;
 
 /// Outcome of starting a Reels visit so [`Shell`] can update its status band
 /// and announcement without `ReelsPage` re-borrowing `Shell` synchronously.
@@ -625,7 +627,7 @@ impl ReelsPage {
         if !self.alive || !self.state.step(dir) {
             return;
         }
-        tracing::info!(action = "reels_step", ?dir, "action");
+        act!(cx, self.backend, AppAction::ReelsStep, ?dir);
         if matches!(self.state.phase, Phase::End) {
             if let Some(player) = &self.player {
                 player.set_paused(true);
@@ -648,7 +650,7 @@ impl ReelsPage {
         if !self.alive || !self.state.back_to_first() {
             return;
         }
-        tracing::info!(action = "reels_back_to_first", "action");
+        act!(cx, self.backend, AppAction::ReelsBackToFirst);
         self.activate_current_reel(window, cx);
         cx.notify();
     }
@@ -660,7 +662,7 @@ impl ReelsPage {
         }
         let paused = self.state.paused;
         let current_id = self.state.current_id();
-        tracing::info!(action = "reels_toggle_pause", paused, "action");
+        act!(cx, self.backend, AppAction::ReelsTogglePause, paused);
         if let Some(player) = &self.player {
             player.set_paused(paused);
         }
@@ -683,7 +685,7 @@ impl ReelsPage {
             return;
         }
         let muted = self.state.toggle_mute();
-        tracing::info!(action = "reels_toggle_mute", muted, "action");
+        act!(cx, self.backend, AppAction::ReelsToggleMute, muted);
         if let Some(player) = &self.player {
             player.set_muted(muted);
         }
@@ -710,6 +712,7 @@ impl ReelsPage {
         }
         let now = cx.background_executor().now();
         if let Some(dir) = self.state.wheel.on_scroll(delta, now) {
+            crate::ui::input::acted_by(snob_core::telemetry::How::Wheel, cx);
             self.step(dir, window, cx);
         }
     }
@@ -758,7 +761,7 @@ impl ReelsPage {
         }
         let visit = self.visit;
         let send = self.state.press_like();
-        tracing::info!(action = "reels_toggle_like", "action");
+        act!(cx, self.backend, AppAction::ReelsToggleLike);
         if let Some((id, wanted)) = send {
             self.dispatch_like(visit, id, wanted, window, cx);
         }
@@ -849,11 +852,14 @@ impl ReelsPage {
             self.comments_scroll.set_offset(point(px(0.), px(0.)));
             let close_focus = self.comments_close.clone();
             window.focus(&close_focus, cx);
-            tracing::info!(action = "reels_open_comments", "action");
+            act!(cx, self.backend, AppAction::ReelsOpenComments);
+            self.backend.record(snob_core::telemetry::Event::Screen {
+                screen: snob_core::telemetry::Screen::Comments,
+            });
         } else if was_open {
             let back = self.comments_button.clone();
             window.focus(&back, cx);
-            tracing::info!(action = "reels_close_comments", "action");
+            act!(cx, self.backend, AppAction::ReelsCloseComments);
         }
         if let Some(id) = fetch_id {
             let loading = self.backend.reels().comments(id);
@@ -1017,12 +1023,15 @@ impl ReelsPage {
             self.share_menu_since = Some(Instant::now());
             let focus = self.share_menu_focus.clone();
             window.focus(&focus, cx);
-            tracing::info!(action = "reels_open_share", "action");
+            act!(cx, self.backend, AppAction::ReelsOpenShare);
+            self.backend.record(snob_core::telemetry::Event::Screen {
+                screen: snob_core::telemetry::Screen::Share,
+            });
         } else {
             self.share_menu_since = None;
             let back = self.share_button.clone();
             window.focus(&back, cx);
-            tracing::info!(action = "reels_close_share", "action");
+            act!(cx, self.backend, AppAction::ReelsCloseShare);
         }
         cx.notify();
     }
@@ -1049,7 +1058,7 @@ impl ReelsPage {
         let Some(url) = crate::system::reel_address(&code) else {
             return;
         };
-        tracing::info!(action = "reels_copy_link", "action");
+        act!(cx, self.backend, AppAction::ReelsCopyLink);
         self.system.copy(&url, cx);
         self.close_share(window, cx);
         let said = Look::now(cx).tr("reels-link-copied");
@@ -1107,7 +1116,7 @@ impl ReelsPage {
         }
         self.state.saving = true;
         let visit = self.visit;
-        tracing::info!(action = "reels_save", "action");
+        act!(cx, self.backend, AppAction::ReelsSave);
         let saving_msg = Look::now(cx).tr("reels-saving");
         self.announce_on_shell(saving_msg, cx);
         let saving = self.backend.reels().save(id, folder);
@@ -1243,14 +1252,14 @@ impl Shell {
             )
         });
         if is_reel_error {
-            tracing::info!(action = "reels_retry_item", "action");
+            act!(cx, self.backend, AppAction::ReelsRetryItem);
             if let Some(page) = &self.reels {
                 page.update(cx, |page, cx| page.retry_item(window, cx));
             }
             cx.notify();
             return;
         }
-        tracing::info!(action = "reels_retry", "action");
+        act!(cx, self.backend, AppAction::ReelsRetry);
         self.reels_visit += 1;
         let visit = self.reels_visit;
         let reduce = Look::now(cx).settings.reduce_motion;

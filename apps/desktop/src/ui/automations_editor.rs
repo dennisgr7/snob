@@ -27,8 +27,10 @@ use crate::state::schedule::{Advanced, Choices, MOST_COUNT, ScheduleForm};
 use crate::state::steps::{
     ActionForm, MOST_SUGGESTED, SUGGESTED_AFTER, Suggestion, WebhookForm, suggested, wanted,
 };
+use crate::ui::input::act;
 use crate::ui::parts::Select;
 use snob_core::automation::VideoQuality;
+use snob_core::telemetry::AppAction;
 
 /// An arrow being drawn: from which step, to where the pointer is, in the
 /// canvas's own units, and the input it sticks to
@@ -489,6 +491,9 @@ impl AutomationsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.backend().record(snob_core::telemetry::Event::Screen {
+            screen: snob_core::telemetry::Screen::AutomationEditor,
+        });
         let has_a_trigger = crate::state::shelf::has_a_trigger(&automation);
         let name = {
             let said = super::screens::words::stored_name(&automation.name, Look::now(cx));
@@ -615,13 +620,14 @@ impl AutomationsPage {
         if gone {
             edit.selected = None;
         }
-        tracing::info!(
-            action = if undo {
-                "automation_undo"
+        act!(
+            cx,
+            self.backend(),
+            if undo {
+                AppAction::AutomationUndo
             } else {
-                "automation_redo"
-            },
-            "action"
+                AppAction::AutomationRedo
+            }
         );
         self.show_the_name(window, cx);
         self.keep_the_copy(cx);
@@ -661,7 +667,7 @@ impl AutomationsPage {
             editor.search = None;
             window.focus(&editor.kinds[0], cx);
         }
-        tracing::info!(action = "automation_insert", "action");
+        act!(cx, self.backend(), AppAction::AutomationInsert);
         self.keep_the_copy(cx);
         cx.notify();
     }
@@ -982,7 +988,7 @@ impl AutomationsPage {
         let Some(step) = dialog.step(&before, in_use, now, cx) else {
             return;
         };
-        tracing::info!(action = "automation_configure", "action");
+        act!(cx, self.backend(), AppAction::AutomationConfigure);
         self.close_the_configuration(window, cx);
         self.change_the_automation(|state| state.configure(id, step), cx);
     }
@@ -1575,7 +1581,7 @@ impl AutomationsPage {
         };
         let then = edit.leaving.take().and_then(|leave| leave.then);
         let discarding = edit.state.discarding();
-        tracing::info!(action = "automation_discard", "action");
+        act!(cx, self.backend(), AppAction::AutomationDiscard);
         let (order, kept) = match discarding {
             Discard::Remove(id) => (Order::Forget(id), None),
             Discard::Restore(before) => (Order::Keep(before.clone()), Some(before)),

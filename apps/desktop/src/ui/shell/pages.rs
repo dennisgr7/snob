@@ -40,7 +40,9 @@ use crate::state::profile::{self, Layout, PictureClick, Rect, Run, Showing, Side
 use crate::state::status::Status;
 use crate::theme::motion;
 use crate::theme::tokens::frame;
+use crate::ui::input::act;
 use crate::ui::look::Look;
+use snob_core::telemetry::AppAction;
 
 /// How a tab's first page stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -567,7 +569,7 @@ impl ProfilePage {
     /// The button under a page that could not be read: the same page is
     /// asked for again, from where it was, once it is due.
     pub(crate) fn read_more_again(&mut self, held_back: bool, cx: &mut Context<Self>) {
-        tracing::info!(action = "read_more_posts_again", "action");
+        act!(cx, self.backend, AppAction::ReadMorePostsAgain);
         // In a pause or with no network the failure stays, and its button
         // waits.
         if held_back {
@@ -589,7 +591,7 @@ impl ProfilePage {
         if self.tab == tab {
             return false;
         }
-        tracing::info!(action = "choose_profile_tab", "action");
+        act!(cx, self.backend, AppAction::ChooseProfileTab);
         if let Some(left) = self.further.get_mut(&self.tab) {
             left.stop();
         }
@@ -968,7 +970,7 @@ impl PeopleList {
         if !results.panel.choose(set, kept) {
             return false;
         }
-        tracing::info!(action = "choose_set", set = set.as_str(), "action");
+        act!(cx, self.backend, AppAction::ChooseSet, set = set.as_str());
         let sheet = results.is_a_sheet();
         if was != set {
             results.narrows_since = Instant::now();
@@ -993,10 +995,11 @@ impl PeopleList {
         let Some(results) = &mut self.results else {
             return;
         };
-        tracing::info!(
-            action = "narrow_set",
-            narrow = narrow.map_or("all", Narrow::as_str),
-            "action"
+        act!(
+            cx,
+            self.backend,
+            AppAction::NarrowSet,
+            narrow = narrow.map_or("all", Narrow::as_str)
         );
         let sheet = results.is_a_sheet();
         if results.panel.chosen.narrow != narrow {
@@ -1019,7 +1022,10 @@ impl PeopleList {
             self.close_the_filters(window, cx);
             return;
         }
-        tracing::info!(action = "open_filters", "action");
+        act!(cx, self.backend, AppAction::OpenFilters);
+        self.backend.record(snob_core::telemetry::Event::Screen {
+            screen: snob_core::telemetry::Screen::Filters,
+        });
         results.panel.toggle();
         // From their top, where the set chosen is in sight.
         results
@@ -1393,7 +1399,7 @@ impl PeopleList {
 
     /// Starts choosing rows, from its options: **nothing is sent for it**.
     pub fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::info!(action = "choose_in_list", "action");
+        act!(cx, self.backend, AppAction::ChooseInList);
         self.close_the_menu(window, cx);
         self.selection.start();
         self.copied = None;
@@ -1634,7 +1640,7 @@ impl Shell {
         if !self.flow.screen().signed_in() {
             return;
         }
-        tracing::info!(action = "open_profile", "action");
+        act!(cx, self.backend, AppAction::OpenProfile);
         self.pages.popup = None;
         self.happened(Event::OpenProfile(who), window, cx);
     }
@@ -1656,7 +1662,7 @@ impl Shell {
         } else if self.has_an_automation_open() {
             self.close_the_automation(window, cx);
         } else if self.flow.can_go_back() {
-            tracing::info!(action = "back", "action");
+            act!(cx, self.backend, AppAction::Back);
             self.menu = None;
             self.happened(Event::Back, window, cx);
         }
@@ -1887,7 +1893,7 @@ impl Shell {
         if self.pages.showing == showing {
             return;
         }
-        tracing::info!(action = "show_posts_as", ?showing, "action");
+        act!(cx, self.backend, AppAction::ShowPostsAs, ?showing);
         self.pages.showing_from = Some((self.pages.showing, Instant::now()));
         self.pages.showing = showing;
         cx.notify();
@@ -1896,7 +1902,7 @@ impl Shell {
     /// The other layout.
     pub(crate) fn change_the_layout(&mut self, cx: &mut Context<Self>) {
         self.pages.layout = self.pages.layout.other();
-        tracing::info!(action = "change_profile_layout", layout = ?self.pages.layout, "action");
+        act!(cx, self.backend, AppAction::ChangeProfileLayout, layout = ?self.pages.layout);
         self.pages.laid_out_at = Some(Instant::now());
         cx.notify();
     }
@@ -1967,7 +1973,7 @@ impl Shell {
     /// The story's way in: **not opened yet, and nothing of it is read or
     /// marked as seen**. Says so.
     pub(crate) fn open_the_story(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::info!(action = "open_story", "action");
+        act!(cx, self.backend, AppAction::OpenStory);
         self.close_the_popup(window, cx);
         let said = Look::now(cx).tr("profile-story-later");
         self.announce(said, cx);
@@ -1999,7 +2005,7 @@ impl Shell {
             }
             _ => (profile.named.pk.to_string(), "profile-copied-id"),
         };
-        tracing::info!(action = "copy_from_profile", what, "action");
+        act!(cx, self.backend, AppAction::CopyFromProfile, what);
         self.system.copy(&text, cx);
         self.close_the_popup(window, cx);
         let said = Look::now(cx).tr(said);
@@ -2026,7 +2032,7 @@ impl Shell {
             tracing::warn!("a name that cannot be a username was not opened in the browser");
             return;
         };
-        tracing::info!(action = "open_profile_in_browser", "action");
+        act!(cx, self.backend, AppAction::OpenProfileInBrowser);
         self.system.open_url(&address, cx);
         let said = Look::now(cx).tr("profile-opened-browser");
         self.announce(said, cx);
@@ -2041,7 +2047,7 @@ impl Shell {
         else {
             return;
         };
-        tracing::info!(action = "open_about_account", "action");
+        act!(cx, self.backend, AppAction::OpenAboutAccount);
         self.pages.popup = None;
         let (focus, close) = (cx.focus_handle(), cx.focus_handle());
         window.focus(&close, cx);
@@ -2088,7 +2094,7 @@ impl Shell {
                 page.picture_clip.clone(),
             )
         };
-        tracing::info!(action = "open_profile_picture", "action");
+        act!(cx, self.backend, AppAction::OpenProfilePicture);
         self.pages.popup = None;
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -2312,7 +2318,7 @@ impl Shell {
         viewer.menu = None;
         let (who, seen_as) = (viewer.who.clone(), viewer.seen_as);
         window.focus(&viewer.focus.clone(), cx);
-        tracing::info!(action = "save_profile_picture", ask, "action");
+        act!(cx, self.backend, AppAction::SaveProfilePicture, ask);
         let folder = if ask {
             self.system.choose_folder(cx)
         } else {
@@ -2356,7 +2362,7 @@ impl Shell {
         };
         viewer.menu = None;
         window.focus(&viewer.focus.clone(), cx);
-        tracing::info!(action = "copy_profile_picture", "action");
+        act!(cx, self.backend, AppAction::CopyProfilePicture);
         let reading = self
             .backend
             .picture_bytes(viewer.who.clone(), viewer.seen_as);
@@ -2447,7 +2453,7 @@ impl Shell {
     pub(crate) fn keep_the_list_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pages.consented = None;
         if let Some(asked) = self.pages.asking.take() {
-            tracing::info!(action = "decline_list", "action");
+            act!(cx, self.backend, AppAction::DeclineList);
             if let Some(from) = asked.from {
                 window.focus(&from, cx);
             }
@@ -2458,7 +2464,7 @@ impl Shell {
     /// The answer was yes: the list opens and is read.
     pub(crate) fn read_the_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(asked) = self.pages.asking.take() {
-            tracing::info!(action = "consent_to_list", "action");
+            act!(cx, self.backend, AppAction::ConsentToList);
             self.pages.consented = Some((asked.owner.pk, asked.side, asked.viewer));
             self.happened(
                 Event::OpenList {
@@ -2640,7 +2646,7 @@ impl Shell {
         if count == 0 {
             return;
         }
-        tracing::info!(action = "copy_usernames", count, "action");
+        act!(cx, self.backend, AppAction::CopyUsernames, count);
         self.system.copy(&text, cx);
         list.update(cx, |list, cx| {
             list.copied = Some(count);
@@ -2752,7 +2758,7 @@ impl Shell {
         let Some(list) = self.people_list() else {
             return;
         };
-        tracing::info!(action = "detach_list", "action");
+        act!(cx, self.backend, AppAction::DetachList);
         list.update(cx, |list, _| list.menu = None);
         let main = window.window_handle();
         let shell = cx.entity().downgrade();
