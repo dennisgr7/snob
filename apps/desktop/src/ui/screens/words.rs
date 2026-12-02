@@ -381,6 +381,7 @@ pub fn unjoined_words(why: Unjoined, look: &Look) -> String {
         Unjoined::Already => "unjoined-already",
         Unjoined::WrongWay => "unjoined-wrong-way",
         Unjoined::Circle => "unjoined-circle",
+        Unjoined::NothingToFilter => "unjoined-nothing-to-filter",
     })
 }
 
@@ -421,6 +422,7 @@ pub fn problem_words(problem: &Problem, automation: &Automation, look: &Look) ->
             look.tr_with(id, &[("name", name), ("by", &stored_name(by, look))])
         }
         Problem::NotInWatchToml { .. } => look.tr("problem-not-in-watch-toml"),
+        Problem::NothingToFilter { .. } => look.tr("problem-nothing-to-filter"),
     }
 }
 

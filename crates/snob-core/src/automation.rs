@@ -113,6 +113,16 @@ impl Step {
             Self::Webhook(_) => Stage::Output,
         }
     }
+
+    /// Whether a filter may follow it: a filter, or an action that finds a
+    /// set of accounts ([`Read::finds_accounts`]).
+    pub fn finds_accounts(&self) -> bool {
+        match self {
+            Self::Read { what, .. } => what.finds_accounts(),
+            Self::Filter { .. } => true,
+            _ => false,
+        }
+    }
 }
 
 /// Whose account an action reads, read as which signed-in account, and the
@@ -416,6 +426,8 @@ pub enum Unjoined {
     WrongWay,
     #[error("that would make the flow go round in a circle")]
     Circle,
+    #[error("that action finds no accounts, so a filter has nothing to act on")]
+    NothingToFilter,
 }
 
 /// What keeps an automation from running, or from being kept where it is.
@@ -452,6 +464,8 @@ pub enum Problem {
     },
     #[error("watch.toml cannot hold this step; make it in an automation of its own")]
     NotInWatchToml { node: NodeId },
+    #[error("a filter follows an action that finds no accounts, so it has nothing to act on")]
+    NothingToFilter { node: NodeId },
 }
 
 impl Problem {
@@ -468,7 +482,8 @@ impl Problem {
             | Self::NoAddress { node }
             | Self::TwoWebhooks { node }
             | Self::Taken { node, .. }
-            | Self::NotInWatchToml { node } => Some(*node),
+            | Self::NotInWatchToml { node }
+            | Self::NothingToFilter { node } => Some(*node),
         }
     }
 }
@@ -589,6 +604,9 @@ impl Automation {
         }
         if !can_join(one.step.stage(), two.step.stage()) {
             return Err(Unjoined::WrongWay);
+        }
+        if two.step.stage() == Stage::Filter && !one.step.finds_accounts() {
+            return Err(Unjoined::NothingToFilter);
         }
         if self.edges.contains(&Edge { from, to }) {
             return Err(Unjoined::Already);
@@ -754,7 +772,18 @@ impl Automation {
                         problems.push(Problem::RelativeDir { node: id });
                     }
                 }
-                Step::Manual {} | Step::Filter { .. } => {}
+                Step::Filter { .. } => {
+                    let fed_nothing = self.edges.iter().any(|edge| {
+                        edge.to == id
+                            && self
+                                .node(edge.from)
+                                .is_some_and(|from| !from.step.finds_accounts())
+                    });
+                    if fed_nothing {
+                        problems.push(Problem::NothingToFilter { node: id });
+                    }
+                }
+                Step::Manual {} => {}
                 Step::Webhook(webhook) => {
                     webhooks += 1;
                     let usable = webhook.url.split_once("://").is_some_and(|(scheme, rest)| {
@@ -955,6 +984,48 @@ mod tests {
         assert_eq!(automation.connect(second, filter), Err(Unjoined::Circle));
         assert!(automation.disconnect(filter, second));
         assert!(!automation.disconnect(filter, second));
+    }
+
+    #[test]
+    fn a_filter_never_follows_an_action_that_finds_no_accounts() {
+        let mut automation = Automation::new("a9", "Posts");
+        let trigger = automation.insert(every_day(), (0, 0));
+        let posts = automation.insert(
+            reading(
+                Read::Posts {
+                    save_to: None,
+                    quality: None,
+                },
+                None,
+            ),
+            (200, 0),
+        );
+        let picture = automation.insert(reading(Read::Picture { save_to: None }, None), (200, 100));
+        let filter = automation.insert(Step::Filter { only: Only::Public }, (400, 0));
+        let output = automation.insert(hook(), (600, 0));
+        automation.connect(trigger, posts).unwrap();
+        automation.connect(trigger, picture).unwrap();
+        assert_eq!(
+            automation.connect(posts, filter),
+            Err(Unjoined::NothingToFilter)
+        );
+        assert_eq!(
+            automation.connect(picture, filter),
+            Err(Unjoined::NothingToFilter)
+        );
+        automation.connect(posts, output).unwrap();
+        automation.connect(filter, output).unwrap();
+        assert_eq!(automation.problems(), []);
+
+        // A file written before the rule still loads, and says what is wrong.
+        automation.edges.push(Edge {
+            from: posts,
+            to: filter,
+        });
+        assert_eq!(
+            automation.problems(),
+            [Problem::NothingToFilter { node: filter }]
+        );
     }
 
     #[test]

@@ -167,6 +167,9 @@ pub struct Watched {
     lists: bool,
     /// Whether its new posts are, and what is done with them.
     posts: Option<PostsWatch>,
+    /// What an automation's filters let through of who came and went. The
+    /// marks still move over the whole lists.
+    only: snob_core::automation::Filters,
 }
 
 /// What is done with an account's new posts: `[account.posts]` in
@@ -192,6 +195,7 @@ impl Watched {
             consent: None,
             lists: true,
             posts: None,
+            only: snob_core::automation::Filters::default(),
         }
     }
 
@@ -203,6 +207,7 @@ impl Watched {
             consent: None,
             lists: true,
             posts: None,
+            only: snob_core::automation::Filters::default(),
         }
     }
 
@@ -214,6 +219,7 @@ impl Watched {
             consent: Some(consent),
             lists: true,
             posts: None,
+            only: snob_core::automation::Filters::default(),
         }
     }
 
@@ -232,6 +238,18 @@ impl Watched {
             posts,
             ..self
         }
+    }
+
+    /// The same entry, telling only who of those who came and went passes
+    /// `only`.
+    #[must_use]
+    pub fn filtered(self, only: snob_core::automation::Filters) -> Self {
+        Self { only, ..self }
+    }
+
+    /// What its filters let through of who came and went.
+    pub fn only(&self) -> &snob_core::automation::Filters {
+        &self.only
     }
 
     /// Whether its followers and following are watched.

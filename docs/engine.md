@@ -582,6 +582,11 @@ a disabled step left out of a run.
 - **Filters**: verified, unverified, public, private (`filters::Filter`), and "changes":
   what came and went since the last report, against the mark `automation_marks` keeps in
   the reading account's database, moved in the transaction that queues the report.
+  **They act on every action that finds accounts**: behind "followers and following"
+  they narrow who came and went in the report, its summary, what the history keeps and
+  the webhook, while `watch_marks` still name the whole captures. Posts and a profile
+  picture find none, so no filter follows them (`Unjoined::NothingToFilter`, and
+  `Problem::NothingToFilter` for a file drawn before).
 - **When**: each schedule trigger is a `watch.toml` schedule (`Spec`, built in one
   place). `snob watch` (the scheduled mode) and a timer's `watch once --when-due` run
   every automation that is due, from its last start in `shared.db`'s `automation_runs`.
