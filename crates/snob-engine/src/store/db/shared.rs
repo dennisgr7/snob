@@ -126,6 +126,12 @@ impl Shared {
         }
     }
 
+    /// The connection, for the automations' library
+    /// (`automation::automations::results`), whose table is here.
+    pub(crate) fn library(&self) -> &Connection {
+        &self.conn
+    }
+
     /// The connection, for a test that moves a moment kept here by hand, as
     /// tests move the account database's ([`super::Store::conn`]).
     #[cfg(any(test, feature = "fixtures"))]

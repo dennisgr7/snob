@@ -109,7 +109,7 @@ struct Row<'a> {
 }
 
 fn insert(shared: &Shared, row: &Row<'_>) -> Result<()> {
-    shared.conn().execute(
+    shared.library().execute(
         "INSERT INTO automation_library
              (automation, node, kind, account, at, path, owned, bytes, digest, count)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -148,7 +148,7 @@ pub fn keep_picture(
     let digest = crate::actions::media::short_digest(bytes);
     let shared = Shared::open(paths)?;
     let last: Option<String> = shared
-        .conn()
+        .library()
         .query_row(
             "SELECT digest FROM automation_library
              WHERE automation = ?1 AND node = ?2 AND kind = 'picture'
@@ -300,7 +300,7 @@ pub fn keep_media(
 /// Removes the oldest of the library's own files until they are at most
 /// [`MOST_BYTES`]. A file of the person's is never removed.
 fn trim(shared: &Shared, automation: &str) -> Result<()> {
-    let total: i64 = shared.conn().query_row(
+    let total: i64 = shared.library().query_row(
         "SELECT COALESCE(SUM(bytes), 0) FROM automation_library
          WHERE automation = ?1 AND owned = 1",
         params![automation],
@@ -311,7 +311,7 @@ fn trim(shared: &Shared, automation: &str) -> Result<()> {
         return Ok(());
     }
     let oldest: Vec<(i64, String, i64)> = {
-        let mut statement = shared.conn().prepare(
+        let mut statement = shared.library().prepare(
             "SELECT id, path, bytes FROM automation_library
              WHERE automation = ?1 AND owned = 1 ORDER BY at, id",
         )?;
@@ -327,7 +327,7 @@ fn trim(shared: &Shared, automation: &str) -> Result<()> {
         }
         let _ = std::fs::remove_file(&path);
         shared
-            .conn()
+            .library()
             .execute("DELETE FROM automation_library WHERE id = ?1", params![id])?;
         over = over.saturating_sub(u64::try_from(bytes).unwrap_or(0));
     }
@@ -339,7 +339,7 @@ pub fn list(paths: &AppPaths, id: &str) -> Result<Vec<Kept>> {
     let Some(shared) = Shared::read_existing(paths)? else {
         return Ok(Vec::new());
     };
-    let mut statement = shared.conn().prepare(
+    let mut statement = shared.library().prepare(
         "SELECT id, node, kind, account, at, path, owned, bytes, count
          FROM automation_library WHERE automation = ?1 ORDER BY at DESC, id DESC",
     )?;
@@ -385,7 +385,7 @@ pub fn forget(paths: &AppPaths, id: &str) -> Result<()> {
         std::fs::remove_dir_all(&root)?;
     }
     if paths.shared_db_file().exists() {
-        Shared::open(paths)?.conn().execute(
+        Shared::open(paths)?.library().execute(
             "DELETE FROM automation_library WHERE automation = ?1",
             params![id],
         )?;
