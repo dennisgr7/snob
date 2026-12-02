@@ -357,6 +357,7 @@ closed! {
         AccountMenu = "account_menu",
         AutomationEditor = "automation_editor",
         RecordedView = "recorded_view",
+        SettingsTelemetry = "settings_telemetry",
     }
 }
 
@@ -459,5 +460,12 @@ closed! {
         StartScan = "start_scan",
         StopScan = "stop_scan",
         SwitchAccount = "switch_account",
+        SetTelemetry = "set_telemetry",
+        SeeRecorded = "see_recorded",
+        ChooseExportDepth = "choose_export_depth",
+        ExportRecorded = "export_recorded",
+        ForgetRecorded = "forget_recorded",
+        DismissTelemetryNotice = "dismiss_telemetry_notice",
+        OpenTelemetrySettings = "open_telemetry_settings",
     }
 }

@@ -199,6 +199,7 @@ fn stage<'a>(lab: &'a Lab, out: &Path, name: &str, start: Start) -> anyhow::Resu
         std::fs::remove_dir_all(&root)?;
     }
     std::fs::create_dir_all(&root)?;
+    read_the_notice(&root)?;
     Ok(Stage {
         lab,
         root,
@@ -206,6 +207,18 @@ fn stage<'a>(lab: &'a Lab, out: &Path, name: &str, start: Start) -> anyhow::Resu
         start,
         film: None,
     })
+}
+
+/// The app has said what snob records, here: its card is not on every
+/// picture of Home. The scenario that reads it removes the file.
+pub fn read_the_notice(root: &Path) -> anyhow::Result<()> {
+    let config = root.join("config");
+    std::fs::create_dir_all(&config)?;
+    std::fs::write(
+        config.join("telemetry.json"),
+        "{\"schema\":1,\"enabled\":true,\"noticed\":[\"app\"]}\n",
+    )?;
+    Ok(())
 }
 
 /// Runs `scenario`, and keeps a picture and the log when it fails.

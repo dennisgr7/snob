@@ -46,6 +46,7 @@ pub fn section(section: Section) -> recorded::Screen {
         Section::App => recorded::Screen::SettingsApp,
         Section::Storage => recorded::Screen::SettingsStorage,
         Section::Mcp => recorded::Screen::SettingsMcp,
+        Section::Telemetry => recorded::Screen::SettingsTelemetry,
     }
 }
 
@@ -178,12 +179,6 @@ mod tests {
             .collect()
     }
 
-    /// Screens the app does not record yet, and why.
-    const NOT_YET: [&str; 1] = [
-        // The view of what was recorded comes with its settings section.
-        "recorded_view",
-    ];
-
     /// Every control the app logs is recorded through `act!` with a token
     /// of `AppAction`, and every token is a control's: **no `action` line is
     /// written by hand**, so a saved log and what was recorded say the same.
@@ -211,7 +206,6 @@ mod tests {
         let this = include_str!("telemetry.rs");
         let unrecorded: Vec<_> = recorded::Screen::ALL
             .iter()
-            .filter(|screen| !NOT_YET.contains(&screen.as_str()))
             .filter(|screen| {
                 let named = format!("Screen::{}", variant(screen.as_str()));
                 let mapped = format!("recorded::{named}");

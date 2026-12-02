@@ -32,6 +32,7 @@ use crate::state::profile::{Side, Tab};
 
 pub use snob_core::automation::{Automation, Problem};
 pub use snob_core::doc::mcp::{ChatYes, McpClient, McpClientConfig, McpSettings};
+pub use snob_core::doc::telemetry::{Exported, Recorded, Telemetry};
 pub use snob_core::filters::Narrow;
 pub use snob_core::sets::ScanSet;
 pub use snob_engine::agents::mcp_server::Change as McpChange;
@@ -489,12 +490,41 @@ pub trait McpBackend: Send + Sync + 'static {
     fn mcp_key(&self) -> Answer<Option<Secret>>;
 }
 
-/// What snob records of its own use (`snob_engine::telemetry`): **a value of
-/// `snob_core::telemetry`, which holds no name, path or free text**, pushed
-/// onto the process's recorder without waiting.
+/// What snob records of its own use (`snob_engine::telemetry`,
+/// `api::telemetry`): **an event is a value of `snob_core::telemetry`, which
+/// holds no name, path or free text**, pushed onto the process's recorder
+/// without waiting; seen, switched, forgotten and exported as
+/// `snob telemetry` does; and the notice this front says once.
 pub trait TelemetryBackend: Send + Sync + 'static {
     /// Records `event`; nothing when recording is off.
     fn record(&self, event: snob_core::telemetry::Event);
+
+    /// Whether snob records, why not, and how much is kept; `None` when it
+    /// could not be read.
+    fn telemetry(&self) -> Answer<Option<Telemetry>>;
+
+    /// Turns recording on or off, answering as [`Self::telemetry`] after.
+    fn turn_telemetry(&self, on: bool) -> Answer<Option<Telemetry>>;
+
+    /// Removes everything recorded, answering as [`Self::telemetry`] after.
+    fn forget_recorded(&self) -> Answer<Option<Telemetry>>;
+
+    /// The newest `last` events recorded, oldest first.
+    fn recorded(&self, last: u32) -> Answer<Option<Recorded>>;
+
+    /// Writes what was recorded at `depth` into `folder`, under a name of
+    /// the engine's own, never over a file: the file, or that it was not.
+    fn export_recorded(
+        &self,
+        depth: snob_core::telemetry::Depth,
+        folder: PathBuf,
+    ) -> Answer<Result<Exported, NotKept>>;
+
+    /// Whether the app has yet to say that snob records how it runs.
+    fn notice_due(&self) -> Answer<bool>;
+
+    /// The app said it: never again.
+    fn notice_shown(&self);
 }
 
 pub trait Backend:

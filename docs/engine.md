@@ -732,7 +732,7 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   with `doc::telemetry::Exported`, whose `file` no agent is handed). Each sends nothing, acts as nobody (`Who::Nobody`) and is
   answered in a cooldown. **MCP offers none of them**: what was recorded of a person's
   use is theirs to read and hand over, and an agent never names a file on this
-  computer. The app's page comes with its settings section.
+  computer. The app offers all three in its settings (docs/app.md, "Settings").
 - **The export** (`snob_core::telemetry::export::build`, pure; its shape `Export` is
   the contract `telemetry_export`, pinned at each depth) holds the schema, the depth,
   snob's version, the days it covers, the machine (system, its major version,

@@ -53,7 +53,7 @@ pub(crate) use pages::{
 pub use pages::{PeopleList, Results, moving};
 pub(crate) use reels::ReelsPage;
 pub(crate) use scanning::not_started_words;
-pub(crate) use settings::{Done, McpSaid, SettingsPage};
+pub(crate) use settings::{Done, McpSaid, SettingsPage, TelemetrySaid};
 
 /// How long the window rests before where it is gets remembered: a drag
 /// says it moved many times a second.
@@ -236,6 +236,10 @@ pub struct Shell {
     pub(crate) notice: Option<SharedString>,
     /// The report of a crash nobody has been shown yet.
     pub(crate) crash: Option<String>,
+    /// Whether the notice of what snob records is still to be read here.
+    pub(crate) telemetry_notice: bool,
+    /// The section of the settings to bring into sight when they open.
+    bring_settings: Option<crate::state::settings::Section>,
     pub(crate) paste: Option<PasteForm>,
     pub(crate) settings: Option<Entity<settings::SettingsPage>>,
     _settings_obs: Option<Subscription>,
@@ -456,6 +460,8 @@ impl Shell {
             announced: SharedString::default(),
             notice: None,
             crash: None,
+            telemetry_notice: false,
+            bring_settings: None,
             paste: None,
             settings: None,
             _settings_obs: None,
@@ -874,10 +880,10 @@ impl Shell {
             return;
         }
         let settled = name(&self.shown) == name(self.flow.screen());
-        let asking = self
-            .settings
-            .as_ref()
-            .is_some_and(|page| page.read(cx).forgetting.is_some());
+        let asking = self.settings.as_ref().is_some_and(|page| {
+            let page = page.read(cx);
+            page.forgetting.is_some() || page.recorded.is_some()
+        });
         if !settled
             || self.signing_out.is_some()
             || asking
@@ -984,6 +990,14 @@ impl Shell {
             self.close_the_palette(window, cx);
         } else if self.paste.as_ref().is_some_and(|form| form.choosing) {
             self.toggle_the_browsers(window, cx);
+        } else if self
+            .settings
+            .as_ref()
+            .is_some_and(|page| page.read(cx).recorded.is_some())
+        {
+            if let Some(page) = self.settings.clone() {
+                page.update(cx, |page, cx| page.close_recorded(window, cx));
+            }
         } else if self
             .settings
             .as_ref()
@@ -1203,6 +1217,42 @@ impl Shell {
         cx.notify();
     }
 
+    /// Asks whether the notice of what snob records is still to be read here.
+    fn ask_for_the_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asking = self.backend.notice_due();
+        cx.spawn_in(window, async move |this, cx| {
+            let due = asking.await.unwrap_or(false);
+            this.update(cx, |this, cx| {
+                this.telemetry_notice = due;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The notice is read: it is not shown here again.
+    pub(crate) fn dismiss_the_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        act!(cx, self.backend, AppAction::DismissTelemetryNotice);
+        self.telemetry_notice = false;
+        self.backend.notice_shown();
+        window.focus(&self.title, cx);
+        cx.notify();
+    }
+
+    /// The notice is read, and its section of the settings opened.
+    pub(crate) fn notice_to_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_a_menu() {
+            return;
+        }
+        act!(cx, self.backend, AppAction::OpenTelemetrySettings);
+        self.telemetry_notice = false;
+        self.backend.notice_shown();
+        self.menu = None;
+        self.bring_settings = Some(crate::state::settings::Section::Telemetry);
+        self.happened(Event::OpenSettings, window, cx);
+    }
+
     fn loaded(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
         self.introduced.merge(&loaded.introduced);
         self.pages.filters_open.set(loaded.filters_open);
@@ -1211,6 +1261,7 @@ impl Shell {
         // Under the splash's way out, so home's first frame has them.
         self.decode_the_pictures(cx);
         self.crash = loaded.crash;
+        self.ask_for_the_notice(window, cx);
         let signed_in = matches!(loaded.found, Found::SignedIn(_));
         if signed_in {
             self.read_the_pause(window, cx);

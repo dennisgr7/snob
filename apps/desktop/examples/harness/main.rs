@@ -45,7 +45,7 @@ pub const SUITES: [(&str, &str, bool); 7] = [
     ),
     (
         "privacy",
-        "no secret written, no test mode in a release build",
+        "no secret written, nothing recorded names anybody, no test mode in a release build",
         true,
     ),
     (

@@ -33,7 +33,10 @@ whether or not it is enabled.
 Home lists the scans stored (`api::history::Scans`, as `snob scans`): the account in use's
 own first, with its counts and what moved since the scan before, then other accounts'
 newest first, each row opening its profile. A scan going is said on its row with how far
-it is and a Stop; with none, Home says how to make the first.
+it is and a Stop; with none, Home says how to make the first. Until it is read here, a
+card says what snob records of its use (`telemetry::notice::TEXT`, the words the
+command line says once), with "Got it" and "Settings", which opens the usage record's
+section; either marks it read for the app (`notice::shown`, `Front::App`).
 
 ### Reels
 
@@ -140,8 +143,12 @@ MCP server's settings as the engine keeps them (`api::mcp`, the same `snob mcp s
 changes): the writes and how many a day, what a yes in the chat confirms, any account,
 the card, where downloads go and the HTTP address (shown, changed from the command
 line), the key named by its fingerprint, and a client's configuration, the address and
-the key copied on a press. Last, so what deletes ends the page, what snob keeps on the
-computer: the disk it is on, and each account's, signed in or not, with its cache to
+the key copied on a press. The usage record (`api::telemetry`, as `snob telemetry`):
+the switch, off and not pressed while `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` is set;
+how much is kept and since when, with the newest 200 events read as lines in a view
+over the page that Escape closes; the export, at the depth chosen, into a folder the
+person chooses, the file said where it was written; and forgetting it all. Last, so what
+deletes ends the page, what snob keeps on the computer: the disk it is on, and each account's, signed in or not, with its cache to
 clear and its history to delete after a question. A clearing or a deletion is the
 shell's and runs on in the engine whatever screen is shown.
 
@@ -338,7 +345,7 @@ steps as pictures, one of the window when it failed, and the app's log.
 | `behavior` | the real binary, driven through its control channel, from a first start to signing out with the keyboard alone |
 | `visual` | a picture of every screen in six looks (light, dark, both with more contrast, twice the text, 800 by 600), against `tests/approved/<os>/` |
 | `accessibility` | a name, a role and 24 by 24 on every control; one title a screen; every control reached with Tab |
-| `privacy` | no secret in the log, the report or the files; no test mode in a build without the feature |
+| `privacy` | no secret in the log, the report or the files; nothing recorded holds the secret or a name or number of the fake world; no test mode in a build without the feature |
 | `performance` (nightly) | start, memory and processor at rest, size, against this machine's `tests/baseline/<os>.json`, or `<os>.hidden.json` for a hidden window; fails on 10% worse |
 | `endurance` (nightly) | 200 sleeps and 60 changes of account in one run, which must still answer and not have grown |
 
@@ -377,6 +384,10 @@ steps as pictures, one of the window when it failed, and the app's log.
   through the headless browser's tab (which `/reels/` needs against `testing/fake-ig`);
   the control channel's `Said::Front` and `Said::Visible` drive the window's activation
   and visibility.
+- **Every scenario starts with the notice read** (`suites::read_the_notice` writes the
+  setting's file into its root), so the card is on no picture of Home but the one
+  scenario that reads it; `Said::ChosenFolder` answers the next choice of a folder, and
+  the harness starts the app without `SNOB_TELEMETRY` and `DO_NOT_TRACK`.
 - **On Windows the harness hides the app's windows**, whatever the suite: `--window
   shown` (or `SNOB_HARNESS_WINDOW=shown`) shows them, `demo` is always shown, elsewhere
   the choice changes nothing, and the report says which ran. A test build started with

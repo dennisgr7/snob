@@ -54,14 +54,18 @@ async fn the_splash_gives_way_to_the_start_screen_when_nobody_is_signed_in(
         );
         assert!(window.try_find("account").is_none(), "nobody is signed in");
     });
-    // Nothing but reading what is here and the update check was asked for.
+    // Nothing but reading what is here, the update check and whether the
+    // notice of what snob records is still to be read was asked for.
     let asked: Vec<Asked> = app
         .backend
         .asked()
         .into_iter()
         .filter(|asked| *asked != Asked::RememberWindow)
         .collect();
-    assert_eq!(asked, [Asked::Load, Asked::CheckForUpdate]);
+    assert_eq!(
+        asked,
+        [Asked::Load, Asked::CheckForUpdate, Asked::NoticeDue]
+    );
 }
 
 /// A test window minimized or maximized panics (GPUI's test platform has

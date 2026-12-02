@@ -15,6 +15,8 @@ pub enum Section {
     Storage,
     /// The MCP server agents reach snob through.
     Mcp,
+    /// What snob records of its own use (`snob_engine::telemetry`).
+    Telemetry,
 }
 
 /// One setting, or one line of what is kept.
@@ -46,6 +48,14 @@ pub enum Row {
     McpKey,
     /// What each client adds to its configuration.
     McpClients,
+    /// Whether snob records how it runs.
+    TelemetryOn,
+    /// How much is recorded, since when, and the view of the newest events.
+    TelemetryKept,
+    /// How much an export holds, and the export into a folder chosen.
+    TelemetryExport,
+    /// Removing everything recorded.
+    TelemetryForget,
 }
 
 /// The rows of the MCP section, in their order.
@@ -59,6 +69,15 @@ pub const MCP: [Row; 7] = [
     Row::McpClients,
 ];
 
+/// The rows of the usage record's section, in their order: what removes
+/// last.
+pub const TELEMETRY: [Row; 4] = [
+    Row::TelemetryOn,
+    Row::TelemetryKept,
+    Row::TelemetryExport,
+    Row::TelemetryForget,
+];
+
 /// The sections as they read before a search: `storage`, the rows of what is
 /// kept, once it was measured. What is kept comes last, so the controls that
 /// delete are at the end of the page.
@@ -68,6 +87,7 @@ pub fn every(storage: Vec<Row>) -> Vec<(Section, Vec<Row>)> {
     vec![
         (Section::App, vec![Row::Theme, Row::Language, Row::Logs]),
         (Section::Mcp, MCP.to_vec()),
+        (Section::Telemetry, TELEMETRY.to_vec()),
         (Section::Storage, kept),
     ]
 }
@@ -139,6 +159,10 @@ mod tests {
             Row::McpPlaces => "Downloads and HTTP Copy address",
             Row::McpKey => "Key for HTTP clients Copy key",
             Row::McpClients => "Client configuration Claude Code Codex Cursor",
+            Row::TelemetryOn => "Record how snob runs Kept on this computer only",
+            Row::TelemetryKept => "What is recorded See what is recorded",
+            Row::TelemetryExport => "Export Counts Failures Everything",
+            Row::TelemetryForget => "Forget what is recorded",
         }
         .to_string()
     }
@@ -148,6 +172,7 @@ mod tests {
             Section::App => "Application",
             Section::Storage => "Storage",
             Section::Mcp => "Agents (MCP)",
+            Section::Telemetry => "Usage record",
         }
         .to_string()
     }
@@ -167,7 +192,8 @@ mod tests {
         assert_eq!(shown, all());
         assert_eq!(shown[0].1[0], Row::Theme);
         assert_eq!(shown[1], (Section::Mcp, MCP.to_vec()));
-        assert_eq!(shown[2].1[0], Row::StorageDisk);
+        assert_eq!(shown[2], (Section::Telemetry, TELEMETRY.to_vec()));
+        assert_eq!(shown[3].1[0], Row::StorageDisk);
     }
 
     #[test]
@@ -205,6 +231,14 @@ mod tests {
         assert_eq!(
             shown(all(), "codex", words, named),
             [(Section::Mcp, vec![Row::McpClients])]
+        );
+    }
+
+    #[test]
+    fn the_usage_record_is_found_by_its_name() {
+        assert_eq!(
+            shown(all(), "usage", words, named),
+            [(Section::Telemetry, TELEMETRY.to_vec())]
         );
     }
 

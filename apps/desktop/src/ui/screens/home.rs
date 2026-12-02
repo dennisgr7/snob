@@ -3,9 +3,10 @@
 //! counts, what moved since the scan before and why it is not crossed, and
 //! the scan going said with how far it is and its Stop; the search still to
 //! come; each with its title at the top left as the settings have theirs;
-//! and the report of the last crash, which home and the settings show until
-//! the person has dealt with it. **Nothing of it is sent anywhere**: the
-//! scans are read from files, and the report can be read and copied here.
+//! the report of the last crash, which home and the settings show until
+//! the person has dealt with it; and, once, the notice of what snob records
+//! of its own use. **Nothing of it is sent anywhere**: the scans are read
+//! from files, and the report can be read and copied here.
 
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -121,6 +122,60 @@ pub(super) fn crash(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> 
     )
 }
 
+/// What snob records of its own use, said once: read, or read with its
+/// section of the settings opened.
+fn notice(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<Div> {
+    if !shell.telemetry_notice {
+        return None;
+    }
+    let palette = look.palette;
+    Some(
+        card(look)
+            .child(
+                div()
+                    .id("notice-title")
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .aria_label(look.tr("notice-title"))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(sp(14.))
+                    .text_color(color(palette.text))
+                    .child(look.tr("notice-title")),
+            )
+            .child(
+                div()
+                    .text_size(sp(13.5))
+                    .line_height(sp(20.))
+                    .text_color(color(palette.secondary))
+                    .child(parts::said("notice-body", look.tr("notice-body"))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(sp(10.))
+                    .child(
+                        parts::small_button("notice-ok", look.tr("notice-ok"), true, look)
+                            .on_click(cx.listener(|shell, _, window, cx| {
+                                shell.dismiss_the_notice(window, cx);
+                            })),
+                    )
+                    .child(
+                        parts::small_button(
+                            "notice-settings",
+                            look.tr("notice-settings"),
+                            true,
+                            look,
+                        )
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            shell.notice_to_settings(window, cx);
+                        })),
+                    ),
+            ),
+    )
+}
+
 /// A section's page: its title at the top left, where the settings have
 /// theirs, and what it holds under it, at the place its coming or going has
 /// it.
@@ -145,6 +200,7 @@ pub fn home(shell: &mut Shell, phase: Phase, cx: &mut Context<Shell>) -> AnyElem
     let scans = scans(shell, &look, cx);
     page(shell, look.tr("home-title"), phase, &look)
         .children(crash(shell, &look, cx))
+        .children(notice(shell, &look, cx))
         .children(scans)
         .into_any_element()
 }

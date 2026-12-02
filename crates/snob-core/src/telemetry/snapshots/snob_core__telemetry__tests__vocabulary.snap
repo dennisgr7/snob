@@ -305,6 +305,7 @@ Screen
   account_menu
   automation_editor
   recorded_view
+  settings_telemetry
 FlowEvent
   loaded
   chose
@@ -397,6 +398,13 @@ AppAction
   start_scan
   stop_scan
   switch_account
+  set_telemetry
+  see_recorded
+  choose_export_depth
+  export_recorded
+  forget_recorded
+  dismiss_telemetry_notice
+  open_telemetry_settings
 EventKind
   started
   ended

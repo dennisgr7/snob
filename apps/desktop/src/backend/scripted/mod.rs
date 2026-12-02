@@ -90,6 +90,13 @@ pub enum Asked {
     ChangeMcp(super::McpChange),
     McpClientConfig(super::McpClient),
     McpKey,
+    Telemetry,
+    TurnTelemetry(bool),
+    ForgetRecorded,
+    Recorded(u32),
+    ExportRecorded(snob_core::telemetry::Depth, PathBuf),
+    NoticeDue,
+    NoticeShown,
 }
 
 type Held = Box<dyn FnOnce() + Send>;
@@ -210,8 +217,15 @@ struct State {
     mcp: snob_engine::agents::mcp_server::Stored,
     /// Whether there is an MCP key.
     mcp_key: bool,
-    /// What the app recorded, in order.
+    /// What the app recorded, in order, while it records.
     recorded: Vec<snob_core::telemetry::Event>,
+    /// Whether the setting records, and whether the environment says not.
+    telemetry_on: bool,
+    telemetry_env_off: bool,
+    /// Whether the app has yet to say that snob records.
+    notice_due: bool,
+    /// Whether every export fails.
+    export_fails: bool,
 }
 
 impl State {
@@ -316,6 +330,10 @@ impl Scripted {
             mcp: snob_engine::agents::mcp_server::Stored::default(),
             mcp_key: false,
             recorded: Vec::new(),
+            telemetry_on: true,
+            telemetry_env_off: false,
+            notice_due: false,
+            export_fails: false,
         })))
     }
 

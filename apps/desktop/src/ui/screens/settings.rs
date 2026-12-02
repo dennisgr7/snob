@@ -1,8 +1,9 @@
 //! The settings: a header that stays, with the title and a search, over a
 //! list that scrolls on its own, in sections (`state::settings`). The
-//! app's theme, language and log; what snob keeps on this computer, the
-//! disk it is on, and what can be cleared or deleted here: each account's
-//! cache, and its history.
+//! app's theme, language and log; the agents' section; the usage record,
+//! with the view of what it holds over the page; what snob keeps on this
+//! computer, the disk it is on, and what can be cleared or deleted here:
+//! each account's cache, and its history.
 //!
 //! **What is kept is measured from the files' sizes**, no database opened
 //! (`snob_engine::storage::measure`). **Clearing removes the cache and
@@ -24,6 +25,7 @@ use snob_core::Pk;
 use snob_engine::local::storage::Kind;
 
 use super::home;
+use crate::backend::Telemetry;
 use crate::backend::{AccountStorage, ChatYes, McpChange, McpClient, McpSettings, Storage};
 use crate::state::prefs::ThemeChoice;
 use crate::state::settings::{self as listed, Row, Section};
@@ -35,8 +37,10 @@ use crate::ui::frame::clock;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind as ButtonKind, icon};
 use crate::ui::scroll;
-use crate::ui::shell::{Done, McpSaid, Phase, SettingsPage, Shell};
+use crate::ui::shell::{Done, McpSaid, Phase, SettingsPage, Shell, TelemetrySaid};
 use snob_core::doc::mcp::KeyHeld;
+use snob_core::doc::telemetry::OffBy;
+use snob_core::telemetry::Depth;
 
 /// How wide the sections are at most.
 const WIDTH: f32 = 680.0;
@@ -79,6 +83,7 @@ fn heading(section: Section, look: &Look) -> String {
         Section::App => look.tr("settings-app"),
         Section::Storage => look.tr("settings-storage"),
         Section::Mcp => look.tr("settings-mcp"),
+        Section::Telemetry => look.tr("settings-telemetry"),
     }
 }
 
@@ -88,6 +93,7 @@ fn heading_id(section: Section) -> &'static str {
         Section::App => "settings-app",
         Section::Storage => "settings-storage",
         Section::Mcp => "settings-mcp",
+        Section::Telemetry => "settings-telemetry",
     }
 }
 
@@ -287,6 +293,29 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "settings-mcp-copy-key",
             "settings-mcp-keywords",
         ]),
+        Row::TelemetryOn => all(&[
+            "telemetry-on",
+            "telemetry-on-note",
+            "settings-telemetry-keywords",
+        ]),
+        Row::TelemetryKept => all(&[
+            "telemetry-kept",
+            "telemetry-see",
+            "settings-telemetry-keywords",
+        ]),
+        Row::TelemetryExport => all(&[
+            "telemetry-export",
+            "telemetry-export-note",
+            "telemetry-depth-stats",
+            "telemetry-depth-failures",
+            "telemetry-depth-full",
+            "settings-telemetry-keywords",
+        ]),
+        Row::TelemetryForget => all(&[
+            "telemetry-forget",
+            "telemetry-forget-note",
+            "settings-telemetry-keywords",
+        ]),
         Row::McpClients => {
             let names: Vec<&str> = McpClient::ALL.into_iter().map(client_id).collect();
             format!(
@@ -354,6 +383,89 @@ fn mcp_unread(reading: bool, first: bool, look: &Look) -> AnyElement {
             "settings-mcp-reading"
         } else {
             "settings-mcp-unread"
+        }),
+        None,
+        first,
+        look,
+    )
+    .into_any_element()
+}
+
+/// What the usage record's section did, in words.
+pub(crate) fn telemetry_said_words(said: &TelemetrySaid, look: &Look) -> String {
+    match said {
+        TelemetrySaid::Exported(file) => look.tr_with("telemetry-exported", &[("file", file)]),
+        TelemetrySaid::NotExported => look.tr("telemetry-not-exported"),
+        TelemetrySaid::Forgotten => look.tr("telemetry-forgotten"),
+        TelemetrySaid::NotChanged => look.tr("telemetry-not-changed"),
+    }
+}
+
+/// A depth's option: its id, which is also its message's.
+fn depth_id(depth: Depth) -> &'static str {
+    match depth {
+        Depth::Stats => "telemetry-depth-stats",
+        Depth::Failures => "telemetry-depth-failures",
+        Depth::Full => "telemetry-depth-full",
+    }
+}
+
+/// How much is recorded, in words: how many events, the oldest when, what
+/// the file weighs, and what is kept at most.
+fn kept_words(told: &Telemetry, look: &Look, cx: &App) -> String {
+    let days = told.keeps.days.to_string();
+    let most = sized(told.keeps.bytes, look);
+    match told.kept.oldest {
+        Some(oldest) if told.kept.events > 0 => {
+            let when = crate::ui::screens::words::when_words(
+                oldest.to_epoch(),
+                crate::ui::now::of(cx),
+                look,
+            );
+            look.tr_count(
+                "telemetry-kept-note",
+                told.kept.events,
+                &[
+                    ("when", &when),
+                    ("size", &sized(told.kept.bytes, look)),
+                    ("days", &days),
+                    ("most", &most),
+                ],
+            )
+        }
+        _ => look.tr_with("telemetry-kept-none", &[("days", &days), ("most", &most)]),
+    }
+}
+
+/// One event recorded, as a line: its time, its kind and what it holds, as
+/// recorded. Tokens and numbers alone: nothing in it names anybody.
+fn recorded_line(record: &snob_core::telemetry::Record) -> String {
+    let time = crate::ui::now::on_the_clock(record.at.to_epoch()).strftime("%Y-%m-%d %H:%M:%S");
+    let mut held = serde_json::to_value(&record.event).unwrap_or_default();
+    if let Some(fields) = held.as_object_mut() {
+        fields.remove("kind");
+    }
+    let held = match &held {
+        serde_json::Value::Object(fields) if fields.is_empty() => String::new(),
+        held => held.to_string(),
+    };
+    format!(
+        "{time}  #{}  {}  {held}",
+        record.run,
+        record.event.kind().as_str()
+    )
+    .trim_end()
+    .to_string()
+}
+
+/// The usage record's line while it is read, or once it could not be.
+fn telemetry_unread(reading: bool, first: bool, look: &Look) -> AnyElement {
+    line(
+        "settings-telemetry-unread",
+        look.tr(if reading {
+            "telemetry-reading"
+        } else {
+            "telemetry-unread"
         }),
         None,
         first,
@@ -824,6 +936,16 @@ fn row(
             page.mcp_said.clone(),
         )
     };
+    let (telemetry_read, depth, telemetry_said) = {
+        let page = page_entity.read(cx);
+        (
+            page.telemetry.clone(),
+            page.depth,
+            page.telemetry_said.clone(),
+        )
+    };
+    let telemetry_reading = telemetry_read.is_none();
+    let telemetry = telemetry_read.flatten();
     let mcp_reading = mcp_read.is_none();
     let mcp = mcp_read.flatten();
     let mcp = mcp.as_ref();
@@ -1322,6 +1444,142 @@ fn row(
             )
             .into_any_element()
         }
+        Row::TelemetryOn => {
+            let Some(told) = &telemetry else {
+                return telemetry_unread(telemetry_reading, first, look);
+            };
+            let by_env = told.off_by == Some(OffBy::Environment);
+            let note = match (&telemetry_said, by_env) {
+                (_, true) => look.tr("telemetry-off-env"),
+                (Some(said @ TelemetrySaid::NotChanged), _) => telemetry_said_words(said, look),
+                _ => look.tr("telemetry-on-note"),
+            };
+            let (on, page) = (told.enabled, page_entity.clone());
+            line(
+                "settings-telemetry-on-label",
+                look.tr("telemetry-on"),
+                Some(note),
+                first,
+                look,
+            )
+            .child(
+                toggle("settings-telemetry-on", look.tr("telemetry-on"), on, look).when(
+                    !by_env,
+                    |switch| {
+                        switch.on_click(move |_, _, cx| {
+                            page.update(cx, |page, cx| page.turn_telemetry(!on, cx));
+                        })
+                    },
+                ),
+            )
+            .into_any_element()
+        }
+        Row::TelemetryKept => {
+            let Some(told) = &telemetry else {
+                return telemetry_unread(telemetry_reading, first, look);
+            };
+            let note = match &telemetry_said {
+                Some(said @ TelemetrySaid::Forgotten) => telemetry_said_words(said, look),
+                _ => kept_words(told, look, cx),
+            };
+            let page = page_entity.clone();
+            line(
+                "settings-telemetry-kept-label",
+                look.tr("telemetry-kept"),
+                Some(note),
+                first,
+                look,
+            )
+            .child(
+                parts::small_button(
+                    "settings-telemetry-see",
+                    look.tr("telemetry-see"),
+                    true,
+                    look,
+                )
+                .on_click(move |_, window, cx| {
+                    page.update(cx, |page, cx| page.see_recorded(window, cx));
+                }),
+            )
+            .into_any_element()
+        }
+        Row::TelemetryExport => {
+            let note = match &telemetry_said {
+                Some(said @ (TelemetrySaid::Exported(_) | TelemetrySaid::NotExported)) => {
+                    telemetry_said_words(said, look)
+                }
+                _ => look.tr("telemetry-export-note"),
+            };
+            let page = page_entity.clone();
+            line(
+                "settings-telemetry-export-label",
+                look.tr("telemetry-export"),
+                Some(note),
+                first,
+                look,
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(sp(8.))
+                    .child(
+                        parts::segmented(
+                            "settings-telemetry-depth",
+                            look.tr("telemetry-depth"),
+                            look,
+                        )
+                        .children(Depth::ALL.iter().map(|each| {
+                            let (each, id) = (*each, depth_id(*each));
+                            let page = page_entity.clone();
+                            parts::segment(id, look.tr(id), each == depth, look).on_click(
+                                move |_, _, cx| {
+                                    page.update(cx, |page, cx| page.choose_depth(each, cx));
+                                },
+                            )
+                        })),
+                    )
+                    .child(
+                        parts::small_button(
+                            "settings-telemetry-export",
+                            look.tr("telemetry-export-button"),
+                            true,
+                            look,
+                        )
+                        .on_click(move |_, window, cx| {
+                            page.update(cx, |page, cx| page.export_recorded(window, cx));
+                        }),
+                    ),
+            )
+            .into_any_element()
+        }
+        Row::TelemetryForget => {
+            let page = page_entity.clone();
+            let anything = telemetry.as_ref().is_some_and(|told| told.kept.events > 0);
+            line(
+                "settings-telemetry-forget-label",
+                look.tr("telemetry-forget"),
+                Some(match &telemetry_said {
+                    Some(said @ TelemetrySaid::Forgotten) => telemetry_said_words(said, look),
+                    _ => look.tr("telemetry-forget-note"),
+                }),
+                first,
+                look,
+            )
+            .child(
+                parts::small_button(
+                    "settings-telemetry-forget",
+                    look.tr("telemetry-forget-button"),
+                    anything,
+                    look,
+                )
+                .on_click(move |_, _, cx| {
+                    page.update(cx, |page, cx| page.forget_recorded(cx));
+                }),
+            )
+            .into_any_element()
+        }
         Row::Account(pk) => {
             let Some(held) = held(storage, pk) else {
                 return div().into_any_element();
@@ -1508,6 +1766,126 @@ pub fn forget_question(shell: &Shell, look: &Look, cx: &App) -> Option<AnyElemen
     Some(
         div()
             .id("forget-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(frame::SIDE * 2.))
+            .bg(color_at(palette.frame, 0.72))
+            .child(dialog)
+            .into_any_element(),
+    )
+}
+
+/// The view of what snob recorded, over the settings while it is open: the
+/// newest events, a line each, as the file keeps them.
+pub fn recorded_view(shell: &Shell, look: &Look, cx: &App) -> Option<AnyElement> {
+    let palette = look.palette;
+    let page_entity = shell.settings.as_ref()?;
+    let view = page_entity.read(cx).recorded.as_ref()?;
+    let title = look.tr("recorded-title");
+    let (note, lines): (String, Vec<String>) = match &view.recorded {
+        None => (look.tr("telemetry-reading"), Vec::new()),
+        Some(None) => (look.tr("telemetry-unread"), Vec::new()),
+        Some(Some(recorded)) if recorded.events.is_empty() => {
+            (look.tr("recorded-none"), Vec::new())
+        }
+        Some(Some(recorded)) => (
+            look.tr_count(
+                "recorded-note",
+                recorded.events.len() as u64,
+                &[("count", &recorded.events.len().to_string())],
+            ),
+            recorded.events.iter().map(recorded_line).collect(),
+        ),
+    };
+    let (trap, close): (FocusHandle, FocusHandle) = (view.focus.clone(), view.close.clone());
+    let page_close = page_entity.clone();
+    let dialog = div()
+        .id("recorded")
+        .test_support()
+        .role(Role::Dialog)
+        .aria_label(title.clone())
+        .aria_description(note.clone())
+        .occlude()
+        .w(sp(720.))
+        .max_w_full()
+        .max_h(relative(0.85))
+        .flex()
+        .flex_col()
+        .gap(sp(14.))
+        .p(sp(24.))
+        .bg(color(palette.panel))
+        .border_1()
+        .border_color(color(palette.control_line))
+        .rounded(px(shape::CARD_RADIUS))
+        .shadow_lg()
+        .child(
+            div()
+                .id("recorded-title")
+                .test_support()
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(title.clone())
+                .font_weight(FontWeight::BOLD)
+                .text_size(sp(18.))
+                .line_height(sp(26.))
+                .text_color(color(palette.text))
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(sp(14.))
+                .line_height(sp(21.))
+                .text_color(color(palette.secondary))
+                .child(said("recorded-note".into(), note)),
+        )
+        .when(!lines.is_empty(), |dialog| {
+            dialog.child(
+                div()
+                    .id("recorded-lines")
+                    .test_support()
+                    .role(Role::List)
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .font_family(crate::theme::fonts::MONO)
+                    .text_size(sp(12.))
+                    .line_height(sp(18.))
+                    .text_color(color(palette.text))
+                    .children(lines.into_iter().enumerate().map(|(at, line)| {
+                        div()
+                            .id(("recorded-line", at))
+                            .test_support()
+                            .role(Role::ListItem)
+                            .aria_label(line.clone())
+                            .py(px(2.))
+                            .child(line)
+                    })),
+            )
+        })
+        .child(
+            div().flex().justify_end().pt(sp(6.)).child(
+                parts::button(
+                    "recorded-close",
+                    look.tr("recorded-close"),
+                    ButtonKind::Secondary,
+                    true,
+                    look,
+                )
+                .track_focus(&close)
+                .on_click(move |_, window, cx| {
+                    page_close.update(cx, |page, cx| page.close_recorded(window, cx));
+                }),
+            ),
+        )
+        .focus_trap("recorded-answers", &trap);
+    Some(
+        div()
+            .id("recorded-backdrop")
             .absolute()
             .inset_0()
             .occlude()
@@ -1755,6 +2133,12 @@ pub fn render(
         .collect();
 
     let first = usize::from(shell.crash.is_some());
+    // A section asked for from elsewhere is brought to the top once.
+    let bring = page_entity.update(cx, |page, _| page.bring.take());
+    if let Some(at) = bring.and_then(|section| shown.iter().position(|(each, _)| *each == section))
+    {
+        scroll.handle.scroll_to_top_of_item(first + at);
+    }
     let presence = page_entity.update(cx, |page, cx| outline_presence(page, &look, window, cx));
     let outline = outline(&shown, first, &scroll, presence, &look);
     let bar = Scrollbar::vertical(&scroll)

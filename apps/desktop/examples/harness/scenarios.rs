@@ -273,6 +273,11 @@ pub fn all() -> Vec<Scenario> {
             "E.6 F",
             reels_privacy_and_scratch
         ),
+        scenario!(
+            "the keyboard alone reads the notice, switches the usage record and exports it",
+            "8 9",
+            telemetry_settings_by_keys
+        ),
     ]
 }
 
@@ -1764,7 +1769,140 @@ async fn no_secret_is_written(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     })?;
     // Signing in starts no process here: the scan's scenario is where one
     // is started, and where at least one is required.
-    started_in_the_sandbox(&log, &stage.root, 0, 0)
+    started_in_the_sandbox(&log, &stage.root, 0, 0)?;
+    no_secret_or_name_is_recorded(stage).await
+}
+
+/// After the secret sign-in, the usage record holds something, and neither
+/// the secret nor a name or number of the fake world.
+async fn no_secret_or_name_is_recorded(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    stage.close().await?;
+    let telemetry = stage.root.join("data").join("telemetry");
+    let held: u64 = std::fs::read_dir(&telemetry)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.metadata().ok())
+        .map(|meta| meta.len())
+        .sum();
+    expect(held > 0, || "nothing was recorded".to_string())?;
+    let named = recorded_names(&stage.root);
+    expect(named.is_empty(), || {
+        format!("the usage record names somebody: {named:?}")
+    })
+}
+
+/// What nothing snob records may hold: the secret pasted, and the names
+/// and numbers of the accounts of the fake world.
+const NEVER_RECORDED: [&str; 5] = ["PrivateTokenZq", "\"me\"", "someone", "Lena Hart", "9001"];
+
+/// The files of the usage record under `root` that hold one of
+/// [`NEVER_RECORDED`], each with what it holds.
+fn recorded_names(root: &Path) -> Vec<(PathBuf, &'static str)> {
+    let telemetry = root.join("data").join("telemetry");
+    NEVER_RECORDED
+        .iter()
+        .flat_map(|needle| {
+            files_holding(&telemetry, needle, "")
+                .into_iter()
+                .map(move |file| (file, *needle))
+        })
+        .collect()
+}
+
+/// The notice is read and its section of the settings opened, the usage
+/// record switched off and on and exported, all by keys, every control
+/// named as a screen reader says it; neither the file kept nor the one
+/// exported names anybody.
+async fn telemetry_settings_by_keys(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    // Nothing said yet: the notice is due.
+    std::fs::remove_file(stage.root.join("config").join("telemetry.json"))?;
+    stage.open().await?;
+    stage.sign_in(world::SOMEONE, "usage").await?;
+    let app = stage.app()?;
+    let seen = app
+        .until("the notice on Home", |seen| {
+            node(seen, "notice-title").is_ok()
+        })
+        .await?;
+    expect_eq(
+        label(&seen, "notice-title")?.as_str(),
+        "What snob records",
+        "the notice's heading",
+    )?;
+    tab_to(app, "notice-settings").await?;
+    app.press("enter").await?;
+    app.until_screen("settings").await?;
+    let seen = app
+        .until("the usage record's section", |seen| {
+            node(seen, "settings-telemetry-on").is_ok()
+        })
+        .await?;
+    let switch = node(&seen, "settings-telemetry-on")?;
+    expect_eq(switch.role.as_deref(), Some("Switch"), "the switch's role")?;
+    expect_eq(
+        switch.label.as_deref(),
+        Some("Record how snob runs"),
+        "the switch's name",
+    )?;
+    expect_eq(switch.checked, Some(true), "on at first")?;
+    let setting = stage.root.join("config").join("telemetry.json");
+    let noticed = std::fs::read_to_string(&setting)?;
+    expect(noticed.contains("\"app\""), || {
+        format!("the notice is not kept as read: {noticed}")
+    })?;
+
+    let app = stage.app()?;
+    tab_to(app, "settings-telemetry-on").await?;
+    app.press("enter").await?;
+    app.until("the usage record off", |seen| {
+        node(seen, "settings-telemetry-on").is_ok_and(|switch| switch.checked == Some(false))
+    })
+    .await?;
+    let kept = std::fs::read_to_string(&setting)?;
+    expect(
+        kept.contains("\"enabled\": false") || kept.contains("\"enabled\":false"),
+        || format!("off is not kept: {kept}"),
+    )?;
+    app.press("enter").await?;
+    app.until("the usage record on again", |seen| {
+        node(seen, "settings-telemetry-on").is_ok_and(|switch| switch.checked == Some(true))
+    })
+    .await?;
+
+    let folder = stage.root.join("handed-over");
+    std::fs::create_dir_all(&folder)?;
+    let app = stage.app()?;
+    app.say(Said::ChosenFolder(Some(folder.clone()))).await?;
+    tab_to(app, "telemetry-depth-full").await?;
+    app.press("enter").await?;
+    tab_to(app, "settings-telemetry-export").await?;
+    app.press("enter").await?;
+    app.until("the export written", |seen| {
+        label(seen, "settings-telemetry-export-label-note")
+            .is_ok_and(|note| note.starts_with("Written to "))
+    })
+    .await?;
+    let exported: Vec<PathBuf> = std::fs::read_dir(&folder)?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    expect_eq(exported.len(), 1, "one file exported")?;
+    let text = std::fs::read_to_string(&exported[0])?;
+    expect(
+        text.contains("\"depth\": \"full\"") || text.contains("\"depth\":\"full\""),
+        || "the file is not of the depth chosen".to_string(),
+    )?;
+    for needle in NEVER_RECORDED {
+        expect(!text.contains(needle), || {
+            format!("the file exported holds {needle}")
+        })?;
+    }
+    stage.close().await?;
+    let named = recorded_names(&stage.root);
+    expect(named.is_empty(), || {
+        format!("the usage record names somebody: {named:?}")
+    })
 }
 
 /// Every process the test app started (the engine logs each in a test

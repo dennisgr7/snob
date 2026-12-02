@@ -1,6 +1,8 @@
 //! Settings screen state and actions on [`SettingsPage`]: search,
 //! language picker, section outline, theme and language selection, log
-//! controls, and cache/history storage actions.
+//! controls, the agents' and the usage record's sections (seen, switched,
+//! exported into a folder chosen, forgotten, all through the engine's
+//! `api::telemetry`), and cache/history storage actions.
 //!
 //! Clearing cache or deleting history runs on in the engine even if the
 //! person leaves [`Screen::Settings`](crate::state::flow::Screen::Settings)
@@ -19,6 +21,8 @@ use gpui_kit::{
 };
 use snob_core::Pk;
 use snob_engine::local::storage::Kind;
+
+use snob_core::telemetry::Depth;
 
 use super::Shell;
 use crate::backend::{Backend, Cleared, Forgotten, McpChange, McpClient, McpSettings, Storage};
@@ -50,6 +54,33 @@ pub(crate) enum McpSaid {
     /// A change was refused or not kept: why is in the log.
     Refused,
 }
+
+/// What the usage record's section last said of what was done there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TelemetrySaid {
+    /// An export was written, to this file.
+    Exported(String),
+    /// An export was not: why is in the log.
+    NotExported,
+    /// Everything recorded was removed.
+    Forgotten,
+    /// A change was not made: why is in the log.
+    NotChanged,
+}
+
+/// The newest events recorded, shown over the settings while open.
+pub(crate) struct RecordedView {
+    /// What was read; `None` while it is, `Some(None)` when it could not be.
+    pub recorded: Option<Option<crate::backend::Recorded>>,
+    pub focus: FocusHandle,
+    /// Its one answer, where focus starts.
+    pub close: FocusHandle,
+    /// What had focus when it opened, where focus goes back.
+    pub from: Option<FocusHandle>,
+}
+
+/// How many of the newest events the view shows.
+pub(crate) const RECORDED_SHOWN: u32 = 200;
 
 /// The question deleting history asks first.
 pub(crate) struct Forgetting {
@@ -98,6 +129,17 @@ pub(crate) struct SettingsPage {
     /// The one section a search last narrowed the page to: recorded as the
     /// screen gone to when it changes.
     pub searched: Option<crate::state::settings::Section>,
+    /// Whether snob records and how much it keeps, once read; `Some(None)`
+    /// when it could not be.
+    pub telemetry: Option<Option<crate::backend::Telemetry>>,
+    /// How much an export holds.
+    pub depth: Depth,
+    /// What the usage record's section last said, until the screen is left.
+    pub telemetry_said: Option<TelemetrySaid>,
+    /// The newest events, while they are shown.
+    pub recorded: Option<RecordedView>,
+    /// The section to bring into sight at the next frame.
+    pub bring: Option<crate::state::settings::Section>,
     _watching: Subscription,
 }
 
@@ -140,11 +182,174 @@ impl SettingsPage {
             mcp: None,
             mcp_said: None,
             searched: None,
+            telemetry: None,
+            depth: Depth::Failures,
+            telemetry_said: None,
+            recorded: None,
+            bring: None,
             _watching: watching,
         };
         page.measure(window, cx);
         page.read_mcp(window, cx);
+        page.read_telemetry(window, cx);
         page
+    }
+
+    /// Reads whether snob records and how much it keeps.
+    pub(crate) fn read_telemetry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let reading = self.backend.telemetry();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await.ok().flatten();
+            this.update(cx, |this, cx| {
+                this.telemetry = Some(read);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Takes what a change of the setting answered: the setting as kept
+    /// after, or that it was not changed.
+    fn told_telemetry(
+        &mut self,
+        told: Option<crate::backend::Telemetry>,
+        said: Option<TelemetrySaid>,
+        cx: &mut Context<Self>,
+    ) {
+        match told {
+            Some(told) => {
+                self.telemetry = Some(Some(told));
+                self.telemetry_said = said;
+            }
+            None => self.telemetry_said = Some(TelemetrySaid::NotChanged),
+        }
+        self.say_telemetry(cx);
+    }
+
+    /// Turns recording on or off.
+    pub(crate) fn turn_telemetry(&mut self, on: bool, cx: &mut Context<Self>) {
+        act!(cx, self.backend, AppAction::SetTelemetry, on);
+        let turning = self.backend.turn_telemetry(on);
+        cx.spawn(async move |this, cx| {
+            let Ok(told) = turning.await else {
+                return;
+            };
+            this.update(cx, |this, cx| this.told_telemetry(told, None, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Chooses how much an export holds.
+    pub(crate) fn choose_depth(&mut self, depth: Depth, cx: &mut Context<Self>) {
+        act!(
+            cx,
+            self.backend,
+            AppAction::ChooseExportDepth,
+            depth = depth.as_str()
+        );
+        self.depth = depth;
+        cx.notify();
+    }
+
+    /// Asks the person for a folder, and writes what was recorded there.
+    pub(crate) fn export_recorded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        act!(
+            cx,
+            self.backend,
+            AppAction::ExportRecorded,
+            depth = self.depth.as_str()
+        );
+        let folder = self.system.choose_folder(cx);
+        let (backend, depth) = (Arc::clone(&self.backend), self.depth);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Some(folder)) = folder.await else {
+                return;
+            };
+            let Ok(written) = backend.export_recorded(depth, folder).await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.telemetry_said = Some(match written {
+                    Ok(exported) => TelemetrySaid::Exported(exported.file),
+                    Err(_) => TelemetrySaid::NotExported,
+                });
+                this.say_telemetry(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Removes everything recorded; recording goes on while it is on.
+    pub(crate) fn forget_recorded(&mut self, cx: &mut Context<Self>) {
+        act!(cx, self.backend, AppAction::ForgetRecorded);
+        let forgetting = self.backend.forget_recorded();
+        cx.spawn(async move |this, cx| {
+            let Ok(told) = forgetting.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.told_telemetry(told, Some(TelemetrySaid::Forgotten), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Shows the newest events recorded over the settings.
+    pub(crate) fn see_recorded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        act!(cx, self.backend, AppAction::SeeRecorded);
+        self.backend.record(snob_core::telemetry::Event::Screen {
+            screen: snob_core::telemetry::Screen::RecordedView,
+        });
+        let from = window.focused(cx);
+        self.choosing_language = false;
+        let (focus, close) = (cx.focus_handle(), cx.focus_handle());
+        window.focus(&close, cx);
+        self.recorded = Some(RecordedView {
+            recorded: None,
+            focus,
+            close,
+            from,
+        });
+        let reading = self.backend.recorded(RECORDED_SHOWN);
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await.ok().flatten();
+            this.update(cx, |this, cx| {
+                if let Some(view) = &mut this.recorded {
+                    view.recorded = Some(read);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Closes the view of what was recorded, focus back where it was.
+    pub(crate) fn close_recorded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.recorded.take() else {
+            return;
+        };
+        if let Some(from) = view.from {
+            window.focus(&from, cx);
+        }
+        cx.notify();
+    }
+
+    /// Says what the usage record's section did, for a screen reader too.
+    fn say_telemetry(&mut self, cx: &mut Context<Self>) {
+        if let Some(said) = &self.telemetry_said {
+            let look = Look::now(cx).clone();
+            let said = screens::settings::telemetry_said_words(said, &look);
+            self.shell
+                .update(cx, |shell, cx| shell.announce(said, cx))
+                .ok();
+        }
+        cx.notify();
     }
 
     /// Reads the MCP server's settings, for the agents' section.
@@ -499,6 +704,12 @@ impl Shell {
         let system = Rc::clone(&self.system);
         let shell = cx.entity().downgrade();
         let page = cx.new(|cx| SettingsPage::new(backend, system, shell, window, cx));
+        if let Some(section) = self.bring_settings.take() {
+            page.update(cx, |page, _| page.bring = Some(section));
+            self.backend.record(snob_core::telemetry::Event::Screen {
+                screen: crate::state::telemetry::section(section),
+            });
+        }
         self._settings_obs = Some(cx.observe(&page, |_, _, cx| cx.notify()));
         self.settings = Some(page);
     }

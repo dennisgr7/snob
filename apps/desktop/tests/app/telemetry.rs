@@ -6,14 +6,32 @@
 #![cfg(feature = "testing")]
 
 use crate::common::{App, open};
-use gpui_kit::TestAppContext;
-use snob_core::telemetry::{AppAction, Event, FlowEvent, How, Screen as Recorded, WindowEvent};
-use snob_desktop::backend::scripted::{Scripted, account};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Role, TestAppContext};
+use snob_core::telemetry::{
+    AppAction, Depth, Event, FlowEvent, How, Screen as Recorded, WindowEvent,
+};
+use snob_desktop::backend::scripted::{Asked, Scripted, account};
 use snob_desktop::state::flow::Screen;
+use snob_desktop::ui::look::Look;
 
 async fn at_home(cx: &mut TestAppContext, backend: Scripted) -> App {
     let app = open(cx, backend);
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app
+}
+
+async fn at_the_usage_record(cx: &mut TestAppContext, backend: Scripted) -> App {
+    let app = at_home(cx, backend).await;
+    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.until_screen(cx, |screen| *screen == Screen::Settings)
+        .await;
+    app.click(cx, "settings-search");
+    app.in_window(cx, |window, cx| window.input("usage record", cx));
+    app.until(cx, |window, _| {
+        window.try_find("settings-telemetry-on").is_some()
+    })
+    .await;
     app
 }
 
@@ -89,4 +107,234 @@ async fn entering_a_screen_and_pressing_a_control_are_recorded(cx: &mut TestAppC
     );
     let said = format!("{:?}", app.backend.recorded());
     assert!(!said.contains("\"me\""), "{said}");
+}
+
+/// The switch turns recording off where the engine keeps it, and nothing the
+/// app does after is recorded; on again, it records again.
+#[gpui_kit::test]
+async fn the_switch_turns_it_off(cx: &mut TestAppContext) {
+    let app = at_the_usage_record(cx, me()).await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("settings-telemetry").role(),
+            Some(Role::Heading)
+        );
+        let switch = window.find("settings-telemetry-on");
+        assert_eq!(switch.role(), Some(Role::Switch));
+        assert_eq!(switch.checked(), Some(true));
+    });
+    assert_eq!(
+        screens(&app.backend).last(),
+        Some(&Recorded::SettingsTelemetry),
+        "a search that leaves the section alone is going to it"
+    );
+
+    app.click(cx, "settings-telemetry-on");
+    app.until(cx, |window, _| {
+        window.find("settings-telemetry-on").checked() == Some(false)
+    })
+    .await;
+    assert!(app.backend.asked().contains(&Asked::TurnTelemetry(false)));
+    let before = app.backend.recorded().len();
+    app.press(cx, "alt-left");
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    assert_eq!(app.backend.recorded().len(), before, "off records nothing");
+
+    let app = {
+        app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+        app.until_screen(cx, |screen| *screen == Screen::Settings)
+            .await;
+        app.click(cx, "settings-search");
+        app.in_window(cx, |window, cx| window.input("usage record", cx));
+        app.until(cx, |window, _| {
+            window.try_find("settings-telemetry-on").is_some()
+        })
+        .await;
+        app
+    };
+    app.click(cx, "settings-telemetry-on");
+    app.until(cx, |window, _| {
+        window.find("settings-telemetry-on").checked() == Some(true)
+    })
+    .await;
+    app.click(cx, "settings-telemetry-see");
+    assert!(app.backend.recorded().contains(&Event::Action {
+        action: AppAction::SeeRecorded,
+        how: How::Click,
+    }));
+}
+
+/// When the environment turns recording off the switch says so and is not
+/// pressed.
+#[gpui_kit::test]
+async fn the_environment_wins_over_the_switch(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.telemetry_off_by_the_environment();
+    });
+    let app = at_the_usage_record(cx, backend).await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("settings-telemetry-on").checked(), Some(false));
+        let note = window
+            .find("settings-telemetry-on-label-note")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(note.contains("SNOB_TELEMETRY"), "{note}");
+    });
+    app.click(cx, "settings-telemetry-on");
+    assert!(
+        !app.backend
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::TurnTelemetry(_)))
+    );
+}
+
+/// The notice is a card on Home until it is read, then never again; its
+/// "Settings" opens the usage record's section.
+#[gpui_kit::test]
+async fn the_notice_is_shown_once(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.notice_due();
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.until(cx, |window, _| window.try_find("notice-title").is_some())
+        .await;
+    let said = app.in_window(cx, |_, cx| Look::now(cx).tr("notice-body"));
+    assert_eq!(
+        said,
+        snob_engine::telemetry::notice::TEXT,
+        "the engine's words, one home for them"
+    );
+    app.click(cx, "notice-settings");
+    app.until_screen(cx, |screen| *screen == Screen::Settings)
+        .await;
+    assert!(backend.asked().contains(&Asked::NoticeShown));
+    assert_eq!(
+        actions(&backend).last(),
+        Some(&(AppAction::OpenTelemetrySettings, How::Click))
+    );
+    assert_eq!(screens(&backend).last(), Some(&Recorded::SettingsTelemetry));
+    app.until(cx, |window, _| {
+        window.try_find("settings-telemetry-on").is_some()
+    })
+    .await;
+
+    app.press(cx, "alt-left");
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("notice-title").is_none());
+    });
+
+    // Opened again, the app finds it read.
+    let again = open(cx, backend.clone());
+    again
+        .until_screen(cx, |screen| *screen == Screen::Home)
+        .await;
+    again
+        .until(cx, |_, _| {
+            backend
+                .asked()
+                .iter()
+                .filter(|asked| **asked == Asked::NoticeDue)
+                .count()
+                >= 2
+        })
+        .await;
+    again.in_window(cx, |window, _| {
+        assert!(window.try_find("notice-title").is_none());
+    });
+}
+
+/// "Got it" puts the notice away.
+#[gpui_kit::test]
+async fn the_notice_is_put_away_when_read(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.notice_due();
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.until(cx, |window, _| window.try_find("notice-ok").is_some())
+        .await;
+    app.click(cx, "notice-ok");
+    app.until(cx, |window, _| window.try_find("notice-ok").is_none())
+        .await;
+    assert!(backend.asked().contains(&Asked::NoticeShown));
+    assert_eq!(
+        actions(&backend).last(),
+        Some(&(AppAction::DismissTelemetryNotice, How::Click))
+    );
+}
+
+/// The export asks for a folder, writes the file there at the depth chosen,
+/// and says where.
+#[gpui_kit::test]
+async fn an_export_writes_the_file_where_chosen(cx: &mut TestAppContext) {
+    let app = at_the_usage_record(cx, me()).await;
+    let chosen = tempfile::tempdir().expect("a folder");
+    app.system
+        .set_chosen_folder(Some(chosen.path().to_path_buf()));
+    app.click(cx, "telemetry-depth-full");
+    assert_eq!(
+        actions(&app.backend).last(),
+        Some(&(AppAction::ChooseExportDepth, How::Click))
+    );
+    app.click(cx, "settings-telemetry-export");
+    let file = chosen.path().join("snob-telemetry-full.json");
+    app.until(cx, |window, _| {
+        window
+            .find("settings-telemetry-export-label-note")
+            .label()
+            .is_some_and(|said| said.contains("snob-telemetry-full.json"))
+    })
+    .await;
+    assert!(file.is_file());
+    assert!(app.backend.asked().contains(&Asked::ExportRecorded(
+        Depth::Full,
+        chosen.path().to_path_buf()
+    )));
+
+    // No folder chosen: nothing is asked of the engine.
+    app.system.set_chosen_folder(None);
+    let asked = app.backend.asked().len();
+    app.click(cx, "settings-telemetry-export");
+    app.in_window(cx, |_, _| {});
+    assert!(
+        !app.backend.asked()[asked..]
+            .iter()
+            .any(|asked| matches!(asked, Asked::ExportRecorded(..)))
+    );
+}
+
+/// What is recorded is read as lines in a view over the settings, which
+/// Escape closes; none of it names the account.
+#[gpui_kit::test]
+async fn what_is_recorded_is_seen_and_closed(cx: &mut TestAppContext) {
+    let app = at_the_usage_record(cx, me()).await;
+    app.click(cx, "settings-telemetry-see");
+    app.until(cx, |window, _| window.try_find("recorded-lines").is_some())
+        .await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("recorded-title").role(), Some(Role::Heading));
+    });
+    assert!(focused_close(&app, cx));
+    let said = app.in_window(cx, |window, _| {
+        (0..)
+            .map_while(|at: usize| window.try_find(("recorded-line", at)))
+            .filter_map(|line| line.label().map(str::to_string))
+            .collect::<Vec<_>>()
+    });
+    assert!(said.iter().any(|line| line.contains("screen")), "{said:?}");
+    assert!(!said.iter().any(|line| line.contains("\"me\"")), "{said:?}");
+    app.press(cx, "escape");
+    app.until(cx, |window, _| window.try_find("recorded-title").is_none())
+        .await;
+    app.until_screen(cx, |screen| *screen == Screen::Settings)
+        .await;
+}
+
+fn focused_close(app: &App, cx: &mut TestAppContext) -> bool {
+    crate::common::focused(app, cx, "recorded-close")
 }

@@ -33,7 +33,7 @@ impl UseCase for Settings {
         fronts: Fronts {
             cli: Offer::Yes,
             mcp: Offer::No(super::NOT_AN_AGENTS),
-            app: Offer::No(super::NOT_IN_THE_APP_YET),
+            app: Offer::Yes,
         },
     };
     type Request = Request;

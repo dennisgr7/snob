@@ -104,6 +104,9 @@ pub enum Said {
     Front(bool),
     /// Whether the window is visible (shown vs minimized/occluded).
     Visible(bool),
+    /// The folder the next choice of a folder answers, or that none is
+    /// chosen.
+    ChosenFolder(Option<PathBuf>),
 }
 
 /// A control, as a screen reader is told it.
@@ -403,6 +406,7 @@ impl Driven {
                         Said::AudioDeviceChanged(rate) => system.change_audio_device(rate),
                         Said::AudioStreamError => system.fail_audio_stream(),
                         Said::Visible(visible) => system.say(Event::Visible(visible)),
+                        Said::ChosenFolder(folder) => system.set_chosen_folder(folder),
                         Said::Front(front) => {
                             #[cfg(windows)]
                             {
