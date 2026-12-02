@@ -77,6 +77,10 @@ fn language_and_region(locale: &str) -> (Tag, Tag) {
 
 /// The leading numbers of a version (`6.18.60+rpt`, `14.1-RELEASE`,
 /// `14.5`), each zero when it is not there.
+#[cfg_attr(
+    windows,
+    allow(dead_code, reason = "Windows gives its version as numbers")
+)]
 fn numbers_of(version: &str) -> (u16, u16, u32) {
     let mut parts = version.split(['.', '-', '+', '_', ' ']).map(|part| {
         let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
