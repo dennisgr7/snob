@@ -171,7 +171,6 @@ async fn given(
     }
 }
 
-/// What a yes was asked for, in what snob records.
 /// What `failure` came to, as it is recorded: a list read short
 /// ([`Incomplete`]), which a front words, as the refusal every front makes of
 /// it, stopped or limited, not as an error nobody named.
@@ -189,6 +188,7 @@ fn recorded(failure: &Failure) -> (Outcome, Option<Reason>) {
     }
 }
 
+/// What a yes was asked for, in what snob records.
 fn about(about: About) -> telemetry::About {
     match about {
         About::Walk => telemetry::About::Walk,
