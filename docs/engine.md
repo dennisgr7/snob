@@ -581,7 +581,10 @@ a disabled step left out of a run.
   what has been reported of them is kept once.
 - **Filters**: verified, unverified, public, private (`filters::Filter`), and "changes":
   what came and went since the last report, against the mark `automation_marks` keeps in
-  the reading account's database, moved in the transaction that queues the report.
+  the reading account's database, moved in the transaction that queues the report. **The
+  mark is every account the action found, before its filters**, and who came and went is
+  worked out over it and filtered after: under "public" an account that turns private
+  has not gone. A mark kept of a filtered set, as older runs left it, reads as it is.
   **They act on every action that finds accounts**: behind "followers and following"
   they narrow who came and went in the report, its summary, what the history keeps and
   the webhook, while `watch_marks` still name the whole captures. Posts and a profile

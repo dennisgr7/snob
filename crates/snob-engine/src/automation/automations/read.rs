@@ -9,16 +9,18 @@
 //! and a cooldown hold as for any command, and a list crossed against
 //! another is refused when it was not read whole, or not at the same moment.
 //!
-//! **What a "changes" filter compares against is the accounts the last run
-//! reported** (`store::db::automation_marks`), moved only by [`commit`], once
-//! the report is made.
+//! **What a "changes" filter compares against is every account the last run
+//! found, before its filters** (`store::db::automation_marks`), moved only by
+//! [`commit`], once the report is made: who came and went is worked out over
+//! the whole set and filtered after, so an account that turns private under
+//! "public" has not gone. A mark kept of a filtered set reads as it is.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 
 use crate::store::db::{automation_marks, users};
 use anyhow::{Result, anyhow};
-use snob_core::automation::{Planned, Read};
+use snob_core::automation::{Filters, Planned, Read};
 use snob_core::model::{ListKind, User};
 use snob_core::{Epoch, Pk, sets};
 
@@ -36,6 +38,8 @@ pub struct Found {
     pub accounts: Vec<User>,
     /// How many it found before the filters.
     pub total: usize,
+    /// Every account it found before the filters: what the mark is kept of.
+    pub members: Vec<Pk>,
     /// What changed since the last run, when a filter asks for it.
     pub changes: Option<Changes>,
     /// When the lists it was worked out from were read, when that was not in
@@ -158,18 +162,26 @@ pub async fn read(app: &mut Acting, automation: &str, planned: &Planned) -> Resu
         }
     };
     let total = found.len();
-    let accounts = planned.only.apply(found);
+    let members: Vec<Pk> = found.iter().map(|user| user.pk).collect();
     let changes = if planned.only.changes() && planned.what.finds_accounts() {
-        Some(changes_since(app, automation, planned.node, &accounts)?)
+        Some(changes_since(
+            app,
+            automation,
+            planned.node,
+            &found,
+            &planned.only,
+        )?)
     } else {
         None
     };
+    let accounts = planned.only.apply(found);
     Ok(Found {
         node: planned.node,
         what: planned.what.clone(),
         username,
         accounts,
         total,
+        members,
         changes,
         stored_since,
         picture,
@@ -301,33 +313,48 @@ async fn save_picture(
     })
 }
 
-/// What came and went among `accounts` since the mark the last run left.
-fn changes_since(app: &Acting, automation: &str, node: u32, accounts: &[User]) -> Result<Changes> {
+/// What came and went among everything an action found since the mark the
+/// last run left, then what `only` lets through of it.
+fn changes_since(
+    app: &Acting,
+    automation: &str,
+    node: u32,
+    found: &[User],
+    only: &Filters,
+) -> Result<Changes> {
     let conn = app.db().conn();
     let Some(mark) = automation_marks::get(conn, automation, node)? else {
         return Ok(Changes::Baseline);
     };
-    let marked: HashSet<Pk> = mark.members.iter().copied().collect();
-    let current: HashSet<Pk> = accounts.iter().map(|user| user.pk).collect();
-    let added = accounts
-        .iter()
-        .filter(|user| !marked.contains(&user.pk))
-        .cloned()
-        .collect();
-    let removed = mark
-        .members
-        .iter()
-        .filter(|pk| !current.contains(pk))
+    let (added, removed) = came_and_went(&mark.members, found);
+    let removed = removed
+        .into_iter()
         .map(|pk| -> Result<User> {
-            let name = users::name(conn, *pk)?.unwrap_or_default();
-            Ok(User::named(*pk, name))
+            Ok(users::find(conn, pk)?.unwrap_or_else(|| User::named(pk, String::new())))
         })
-        .collect::<Result<_>>()?;
+        .collect::<Result<Vec<_>>>()?;
     Ok(Changes::Since {
         since: mark.taken_at,
-        added,
-        removed,
+        added: only.apply(added),
+        removed: only.apply(removed),
     })
+}
+
+/// Who of `found` is not in `marked`, and who of `marked` is not in `found`.
+fn came_and_went(marked: &[Pk], found: &[User]) -> (Vec<User>, Vec<Pk>) {
+    let before: HashSet<Pk> = marked.iter().copied().collect();
+    let now: HashSet<Pk> = found.iter().map(|user| user.pk).collect();
+    let added = found
+        .iter()
+        .filter(|user| !before.contains(&user.pk))
+        .cloned()
+        .collect();
+    let removed = marked
+        .iter()
+        .filter(|pk| !now.contains(pk))
+        .copied()
+        .collect();
+    (added, removed)
 }
 
 /// Moves the mark of what `found` found to now, once its report is made:
@@ -337,7 +364,34 @@ pub fn commit(app: &Acting, automation: &str, found: &Found, at: Epoch) -> Resul
     if found.changes.is_none() {
         return Ok(());
     }
-    let members: Vec<Pk> = found.accounts.iter().map(|user| user.pk).collect();
-    automation_marks::set(app.db().conn(), automation, found.node, at, &members)?;
+    automation_marks::set(app.db().conn(), automation, found.node, at, &found.members)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use snob_core::automation::Only;
+
+    fn user(pk: u64, private: bool) -> User {
+        User {
+            is_private: Some(private),
+            ..User::named(Pk::new(pk), format!("u{pk}"))
+        }
+    }
+
+    /// Under "public", an account that turns private has not gone: who came
+    /// and went is worked out over everything found, filtered after.
+    #[test]
+    fn an_account_a_filter_now_hides_has_not_gone() {
+        let marked = [Pk::new(1), Pk::new(2)];
+        let found = [user(1, false), user(2, true), user(3, false)];
+        let (added, removed) = came_and_went(&marked, &found);
+        let added = Filters::new([Only::Changes, Only::Public]).apply(added);
+        assert_eq!(
+            added.iter().map(|user| user.pk.get()).collect::<Vec<_>>(),
+            [3]
+        );
+        assert!(removed.is_empty(), "2 is still there, only private now");
+    }
 }

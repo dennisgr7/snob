@@ -288,6 +288,7 @@ mod tests {
             total: accounts.len() + 1,
             what,
             username: Some("friend\u{200b}".to_string()),
+            members: accounts.iter().map(|user| user.pk).collect(),
             accounts,
             changes,
             stored_since: Some(Epoch::new(1_000)),
