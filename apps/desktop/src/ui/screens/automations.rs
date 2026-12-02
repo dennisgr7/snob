@@ -149,7 +149,7 @@ fn render_page(
     let body = match stage {
         Stage::Intro => intro(title, phase, off_center, look, cx),
         Stage::List => list(page, title, panel_width, phase, look, window, cx),
-        Stage::Page => super::automation_page::page(page, title, phase, look, cx),
+        Stage::Page => super::automation_page::page(page, title, phase, look, window, cx),
         Stage::Editor => super::automation_editor::editor(page, title, phase, look, window, cx),
     };
     div()
@@ -347,9 +347,11 @@ fn list(
     .on_click(cx.listener(|page, _, window, cx| page.create_an_automation(window, cx)));
 
     // The search in the middle while the title and "Create" leave room for
-    // it; under them when they do not.
+    // it; under them when they do not. Over the cards, which show through
+    // it as they scroll under.
+    let stays = crate::ui::scroll::stays("automations-heading", window, cx);
+    let covered = stays.tall(sp(84.).to_pixels(rem));
     let header = div()
-        .flex_none()
         .flex()
         .flex_wrap()
         .items_center()
@@ -383,6 +385,8 @@ fn list(
     let body = if !loaded {
         div().flex_1().into_any_element()
     } else if found.is_empty() {
+        // Under the heading, in the middle of what it leaves.
+        let said = div().pt(covered).flex_1().min_h_0().flex().flex_col();
         let (id, heading, note) = if none_at_all && typed.trim().is_empty() {
             (
                 "automations-empty",
@@ -393,63 +397,65 @@ fn list(
             let said = look.tr_with("automations-none", &[("typed", typed.trim())]);
             ("automations-none", said, None)
         };
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(sp(10.))
-            .px(sp(32.))
-            .pb(sp(56.))
-            .child(
-                // A wash of the pink that still shows on the dark panel,
-                // and an outline where the system asks for more contrast.
-                div()
-                    .size(sp(52.))
-                    .mb(sp(6.))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(color_at(
-                        palette.accent,
-                        if look.scheme == Scheme::Dark {
-                            0.24
+        said.child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(sp(10.))
+                .px(sp(32.))
+                .pb(sp(56.))
+                .child(
+                    // A wash of the pink that still shows on the dark panel,
+                    // and an outline where the system asks for more contrast.
+                    div()
+                        .size(sp(52.))
+                        .mb(sp(6.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(color_at(
+                            palette.accent,
+                            if look.scheme == Scheme::Dark {
+                                0.24
+                            } else {
+                                0.12
+                            },
+                        ))
+                        .when(look.settings.more_contrast, |circle| {
+                            circle.border_1().border_color(color(palette.line))
+                        })
+                        .child(icon(assets::AUTOMATIONS, 22.).text_color(color(palette.text))),
+                )
+                .child(
+                    div()
+                        .id(id)
+                        .test_support()
+                        .role(if note.is_some() {
+                            Role::Heading
                         } else {
-                            0.12
-                        },
-                    ))
-                    .when(look.settings.more_contrast, |circle| {
-                        circle.border_1().border_color(color(palette.line))
-                    })
-                    .child(icon(assets::AUTOMATIONS, 22.).text_color(color(palette.text))),
-            )
-            .child(
-                div()
-                    .id(id)
-                    .test_support()
-                    .role(if note.is_some() {
-                        Role::Heading
-                    } else {
-                        Role::Status
-                    })
-                    .when(note.is_some(), |heading| heading.aria_level(2))
-                    .aria_label(heading.clone())
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(sp(16.))
-                    .text_color(color(palette.text))
-                    .text_center()
-                    .child(heading),
-            )
-            .children(note.map(|note| {
-                parts::paragraph("automations-empty-note", note, look)
-                    .w_full()
-                    .max_w(sp(400.))
-                    .text_size(sp(14.))
-            }))
-            .into_any_element()
+                            Role::Status
+                        })
+                        .when(note.is_some(), |heading| heading.aria_level(2))
+                        .aria_label(heading.clone())
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(sp(16.))
+                        .text_color(color(palette.text))
+                        .text_center()
+                        .child(heading),
+                )
+                .children(note.map(|note| {
+                    parts::paragraph("automations-empty-note", note, look)
+                        .w_full()
+                        .max_w(sp(400.))
+                        .text_size(sp(14.))
+                })),
+        )
+        .into_any_element()
     } else {
         let cards = found
             .into_iter()
@@ -472,11 +478,10 @@ fn list(
                     .gap(sp(CARD_GAP))
                     .children(cards),
             );
-        edges = crate::ui::scroll::edges(&scroll, gpui_kit::Edges::default(), look);
-        // Room below the last row, so its focus ring is whole.
-        parts::room_above_and_below_for_focus(list)
-            .pb(sp(32.))
-            .into_any_element()
+        edges = stays.edges(&scroll, look);
+        // Room under the heading that stays over the cards, and below the
+        // last row, so its focus ring is whole.
+        list.pt(covered).pb(sp(32.)).into_any_element()
     };
 
     div()
@@ -488,9 +493,17 @@ fn list(
         .relative()
         .top(px(phase.rise))
         .opacity(phase.presence)
-        .child(header)
-        .child(body)
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .tab_group()
+                .child(body),
+        )
         .children(edges)
+        .child(stays.over(header, look))
         .into_any_element()
 }
 

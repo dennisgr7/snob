@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use gpui_kit::base::{
     Align, Button, ElementExt as _, ObservedElement, POPUP_PRIORITY, Placement, Positioner,
-    Scrollbar, ScrollbarMode, TestSupportExt as _,
+    Scrollbar, ScrollbarHandle, ScrollbarMode, TestSupportExt as _,
 };
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::Tooltip;
@@ -89,7 +89,12 @@ pub fn room_above_and_below_for_focus<E: Styled>(e: E) -> E {
 /// long as the box has more than it shows: **what is out of sight is never
 /// cut off without a sign**. `right` moves it out into the padding round
 /// the box.
-pub fn scrollbar(id: &'static str, handle: &ScrollHandle, right: Rems, look: &Look) -> Div {
+pub fn scrollbar<H: ScrollbarHandle + Clone>(
+    id: &'static str,
+    handle: &H,
+    right: Rems,
+    look: &Look,
+) -> Div {
     scrollbar_over(id, handle, right, 0.0, look)
 }
 
@@ -105,9 +110,9 @@ pub fn scrollbar_round_room(
     scrollbar_over(id, handle, right, shape::FOCUS_ROOM, look)
 }
 
-fn scrollbar_over(
+fn scrollbar_over<H: ScrollbarHandle + Clone>(
     id: &'static str,
-    handle: &ScrollHandle,
+    handle: &H,
     right: Rems,
     room: f32,
     look: &Look,

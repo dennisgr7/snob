@@ -35,6 +35,14 @@ whether or not it is enabled.
   its room above the screen and covers nothing; it waits while a menu, a question or a
   sheet is over the screen. The crash card on Home stays: it is the report; the strip is
   the record.
+- **What scrolls shows through what stays over it.** The band is the frame's color at
+  `frame::VEIL`, and a screen's heading stays over its list in the panel's color at the
+  same (`ui::scroll::Stays`: Settings, a list of people, Automations and an
+  automation's page, a profile's tools in the split layout, a reel's comments), the
+  list fading into it. **GPUI has no blur of what is behind**, so this is a veil of
+  plain color, and it is opaque where the system asks for more contrast or less
+  transparency. A heading that stays is drawn after its list, so a screen reader meets
+  it after the list; Tab still reaches it first (the list is a tab group).
 - **A control answers the pointer** (`ui::lively`, `state::touch`): a wash that comes
   and goes under it, a flash as it is pressed, and, where the control is a drawing
   alone, the drawing dipping under the press and popping as what it stands for turns

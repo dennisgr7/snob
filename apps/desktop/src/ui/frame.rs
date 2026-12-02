@@ -8,12 +8,13 @@
 //! opens (`state::frame`): the panel meets the window's right and bottom and
 //! the frame left of it is the rail.
 //!
-//! **The band stays and the panel scrolls under it.** The band is opaque:
-//! GPUI blurs nothing behind an element, so what scrolls under it fades
-//! into the frame's color at the band's edge instead (`scroll::edges`), and
-//! the panel's sides are shaded inside with the same color. Neither where
-//! the system asks for more contrast or less transparency, where the lines
-//! that outline the panel are what set it apart.
+//! **The band stays and the panel scrolls under it**, showing through: the
+//! band is a veil of the frame's color (`frame::VEIL`), which goes on under
+//! its edge as a fade (`scroll::edges`), and the panel's sides are shaded
+//! inside with the same color. GPUI blurs nothing behind an element, so
+//! what is under is seen sharp and dimmed. Where the system asks for more
+//! contrast or less transparency the band is opaque and nothing fades: the
+//! lines that outline the panel are what set it apart.
 //!
 //! **The brand never leaves the middle**: the status and what is right of
 //! the brand each get half of what the brand leaves. The status sits at the
@@ -425,7 +426,10 @@ fn band(
         .left_0()
         .right_0()
         .h(px(frame::BAND))
-        .bg(color(palette.frame))
+        .bg(color_at(
+            palette.frame,
+            if look.translucent() { frame::VEIL } else { 1.0 },
+        ))
         .when(look.settings.more_contrast, |band| {
             band.border_b_1().border_color(color(palette.line))
         })

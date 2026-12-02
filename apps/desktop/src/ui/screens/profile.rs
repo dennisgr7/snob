@@ -310,7 +310,8 @@ pub fn render(
                     .child(posts),
             ),
         Layout::Split => {
-            let bar = Scrollbar::vertical(&shown.scroll)
+            let stays = crate::ui::scroll::stays("profile-tools", window, cx);
+            let bar = Scrollbar::vertical(&stays.under(&shown.scroll))
                 .id("profile-scrollbar")
                 // Shown while there is more than is in sight, never only while
                 // scrolled: what is out of sight is never cut off without a sign.
@@ -323,6 +324,7 @@ pub fn render(
                         .thumb_hover(move |thumb| thumb.bg(color(palette.secondary)))
                         .thumb_active(move |thumb| thumb.bg(color(palette.secondary)))
                 });
+            let covered = stays.tall(sp(64.).to_pixels(window.rem_size()));
             // The bar is the posts' alone, over them, so the card starts
             // at the top of the page and the bar ends where the posts do.
             div()
@@ -373,27 +375,20 @@ pub fn render(
                                 )),
                         )
                         .child(
+                            // The tools stay over the posts, which show
+                            // through them as they scroll under.
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .h_full()
-                                .flex()
-                                .flex_col()
+                                .relative()
                                 .child(
                                     div()
-                                        .flex_none()
-                                        .px(sp(24.))
-                                        .pt(sp(18.))
-                                        .pb(sp(12.))
-                                        .child(tools),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_h_0()
+                                        .size_full()
                                         .relative()
                                         .flex()
                                         .flex_col()
+                                        .tab_group()
                                         .child(
                                             div()
                                                 .id("profile-posts")
@@ -402,29 +397,26 @@ pub fn render(
                                                 .min_h_0()
                                                 .overflow_y_scroll()
                                                 .track_scroll(&shown.scroll)
-                                                .pt(px(shape::FOCUS_ROOM))
-                                                .mt(px(-shape::FOCUS_ROOM))
+                                                .pt(covered)
                                                 .px(sp(24.))
                                                 .pb(sp(40.))
                                                 .child(posts),
                                         )
-                                        .children(crate::ui::scroll::edges(
-                                            &shown.scroll,
-                                            gpui_kit::Edges::default(),
-                                            &look,
-                                        ))
+                                        .children(stays.edges(&shown.scroll, &look))
                                         .child(
-                                            // Over the posts' box as it is
-                                            // drawn, its room above included.
                                             div()
                                                 .absolute()
-                                                .top(px(-shape::FOCUS_ROOM))
+                                                .top(covered)
                                                 .bottom_0()
                                                 .left_0()
                                                 .right(px(6.))
                                                 .child(bar),
                                         ),
-                                ),
+                                )
+                                .child(stays.over(
+                                    div().px(sp(24.)).pt(sp(18.)).pb(sp(12.)).child(tools),
+                                    &look,
+                                )),
                         ),
                 )
         }
