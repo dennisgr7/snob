@@ -315,7 +315,6 @@ async fn on_the_own_profile<'a>(
     app.click("account").await?;
     app.click("menu-profile").await?;
     app.until("the own profile read", profile_read).await?;
-    app.answer_the_offer().await?;
     Ok(app)
 }
 
@@ -652,8 +651,7 @@ async fn profile_and_lists(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     let app = stage.app()?;
     app.click("account").await?;
     app.click("menu-profile").await?;
-    app.until("the own profile read", profile_read).await?;
-    let seen = app.answer_the_offer().await?;
+    let seen = app.until("the own profile read", profile_read).await?;
     let title = label(&seen, "title")?;
     expect(title.contains("@someone"), || {
         format!("the page's title is {title:?}")
@@ -1293,9 +1291,6 @@ async fn frame_and_sections(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     app.click("rail-reels").await?;
     let reels = app.until_screen("reels").await?;
     expect_eq(label(&reels, "title")?.as_str(), "Reels", "the reels title")?;
-    // With no browser the feed fails, and the export it offers is asked
-    // over the screen first.
-    app.answer_the_offer().await?;
     let mut pressed = 0;
     loop {
         let seen = app.press("tab").await?;

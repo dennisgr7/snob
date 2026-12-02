@@ -651,24 +651,13 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             .await?;
         }
         "failure-offer" => {
-            // The account in use is `someone`. What the editor asked is
-            // answered first. **One page of posts**: a test build has no
-            // browser, and the engine reads a profile's posts past their
-            // first page from the browser alone, so what is said while it
-            // reads on, rests or has read them all is not pictured here
-            // (`tests/app/profile.rs` has each, on the script). That read
-            // failing is the run's first failure worth an export, so the
-            // question offering one comes over the profile.
-            let app = stage.app()?;
-            let seen = app.look().await?;
-            if scenarios::bounds(&seen, "leave-discard").is_ok() {
-                app.click("leave-discard").await?;
-            }
-            app.click("account").await?;
-            app.click("menu-profile").await?;
-            app.until_screen("profile").await?;
-            app.until("the profile read", scenarios::profile_read)
-                .await?;
+            // A failure worth an export kept from the run before, as one
+            // leaves it, so the question offering one comes at this start,
+            // over everything (`ui/offer.rs`). What the editor asked goes
+            // with the closed window.
+            stage.close().await?;
+            seed_an_offer(&stage.root)?;
+            let app = stage.open().await?;
             app.until("the export offered", |seen| {
                 scenarios::bounds(seen, "offer").is_ok()
             })
@@ -676,13 +665,26 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             pictures_settled(stage).await;
         }
         "profile" => {
-            // "Not now": the run asks no more (`ui/offer.rs`).
+            // "Not now": the run asks no more. The account in use is
+            // `someone`. **One page of posts**: a test build has no browser,
+            // and the engine reads a profile's posts past their first page
+            // from the browser alone, so what is said while it reads on,
+            // rests or has read them all is not pictured here
+            // (`tests/app/profile.rs` has each, on the script).
             let app = stage.app()?;
             app.click("offer-not-now").await?;
             app.until("the offer answered", |seen| {
                 scenarios::bounds(seen, "offer").is_err()
             })
             .await?;
+            // From the section the editor was in, as the pictures were
+            // first taken.
+            app.click("rail-automations").await?;
+            app.click("account").await?;
+            app.click("menu-profile").await?;
+            app.until_screen("profile").await?;
+            app.until("the profile read", scenarios::profile_read)
+                .await?;
             pictures_settled(stage).await;
         }
         "profile-scrolled" => {
@@ -1094,9 +1096,6 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             };
             let app = stage.open_with(start).await?;
             app.until_screen("home").await?;
-            // The scan of another account's list the run before left failed
-            // with nobody watching: asked about at this start.
-            app.answer_the_offer().await?;
             app.click("account").await?;
             app.click("menu-switch").await?;
             app.click("menu-add").await?;
@@ -1232,9 +1231,6 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 node(seen, "reels-feed-failed-text").is_ok() && node(seen, "reels-retry").is_ok()
             })
             .await?;
-            // A failure worth an export, the first of this run: its question
-            // is answered, so the screen under it is what is pictured.
-            app.answer_the_offer().await?;
         }
         "reels-paused-until" => {
             // Seed a deterministic future cooldown (2030-01-01 12:10 UTC) in
@@ -1320,6 +1316,11 @@ fn seed_reels_cooldown(root: &Path, until_secs: i64) -> anyhow::Result<()> {
         "rate_limited",
         1,
     )
+}
+
+fn seed_an_offer(root: &Path) -> anyhow::Result<()> {
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(root);
+    snob_engine::telemetry::offer::seed_for_test(&paths, snob_core::telemetry::OfferAfter::Failure)
 }
 
 fn clear_reels_cooldown(root: &Path) -> anyhow::Result<()> {
