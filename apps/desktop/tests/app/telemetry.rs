@@ -388,6 +388,29 @@ async fn a_failure_offers_an_export_at_once(cx: &mut TestAppContext) {
     );
 }
 
+/// Choosing no folder writes nothing, and the question can be answered
+/// again: the export is busy only while a folder is chosen or written to.
+#[gpui_kit::test]
+async fn an_export_with_no_folder_chosen_leaves_the_question_asked(cx: &mut TestAppContext) {
+    let app = at_home(cx, me()).await;
+    app.backend.raise_an_offer(OfferAfter::Failure);
+    app.until(cx, |window, _| window.try_find("offer").is_some())
+        .await;
+    app.system.set_chosen_folder(None);
+    app.click(cx, "offer-export");
+    cx.run_until_parked();
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("offer").is_some(), "still asked");
+        assert_ne!(window.find("offer-export").disabled(), Some(true));
+    });
+    assert!(
+        !app.backend
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::ExportRecorded(..)))
+    );
+}
+
 /// What a run before left (a crash) is offered at the next start, beside
 /// whatever screen it opens on; "Not now" puts it away for good.
 #[gpui_kit::test]

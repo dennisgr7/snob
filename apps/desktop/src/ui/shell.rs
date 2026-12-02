@@ -1412,17 +1412,21 @@ impl Shell {
             return;
         }
         act!(cx, self.backend, AppAction::ExportAfterFailure);
+        // From the press: a second one while the folder is being chosen
+        // opens no second chooser.
+        self.exporting_after_failure = true;
+        cx.notify();
         let folder = self.system.choose_folder(cx);
         let backend = Arc::clone(&self.backend);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Some(folder)) = folder.await else {
+                this.update(cx, |this, cx| {
+                    this.exporting_after_failure = false;
+                    cx.notify();
+                })
+                .ok();
                 return;
             };
-            this.update(cx, |this, cx| {
-                this.exporting_after_failure = true;
-                cx.notify();
-            })
-            .ok();
             let written = backend
                 .export_recorded(recorded::Depth::Failures, folder)
                 .await;
@@ -1431,9 +1435,12 @@ impl Shell {
                 let look = Look::now(cx).clone();
                 let said = match written {
                     Ok(Ok(exported)) => {
-                        this.export_offer = None;
+                        // Focus leaves a question still asked, never one
+                        // answered "Not now" while the file was written.
+                        if this.export_offer.take().is_some() {
+                            window.focus(&this.title, cx);
+                        }
                         this.offer_answered = true;
-                        window.focus(&this.title, cx);
                         look.tr_with("telemetry-exported", &[("file", &exported.file)])
                     }
                     _ => look.tr("telemetry-not-exported"),
