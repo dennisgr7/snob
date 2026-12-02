@@ -84,7 +84,9 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
 - it likes and unlikes through `Heart`, which coalesces presses, on its own task so
   leaving does not abandon a like in flight, and disabled in a cooldown;
 - it reads comments and first-page reply threads in a focus-trapped `SnobComments` side
-  panel with no text field;
+  panel with no text field: the reel's own words whole at the top, then each comment
+  with its author's initial in a circle (a comment brings no picture), its likes as a
+  heart and a count, and its replies opening under it;
 - it shares through `reels-share-menu`: a clean `https://www.instagram.com/reel/<code>/`
   link copied (`system::reel_address`), or the reel saved to Downloads or a chosen folder
   without overwriting (`reels::save`);
