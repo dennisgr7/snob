@@ -159,7 +159,9 @@ const HAND_OVER: &str = "snob recorded what led to it on this computer only; \"s
                          export\" writes it to a file you can hand over.";
 
 /// What a command a person typed says before it starts: the notice, once,
-/// and an export waiting after a failure nobody saw or a crash, once.
+/// and an export waiting after a failure nobody saw or a crash, once on the
+/// command line. **A mention, not an answer**: the offer stays for the app
+/// until the person exports or it leaves the file (`offer`).
 pub fn at_start(paths: &AppPaths, process: &Process, wording: Wording) {
     if !somebody_reads(process, wording) {
         return;
@@ -168,21 +170,22 @@ pub fn at_start(paths: &AppPaths, process: &Process, wording: Wording) {
         crate::ui::info(notice::TEXT);
         notice::shown(paths, Front::Cli);
     }
-    let what = match offer::pending(paths) {
+    let what = match offer::due(paths, Front::Cli) {
         Some(OfferAfter::Unattended) => "A snob process nobody was watching failed.",
         Some(OfferAfter::Crash) => "snob stopped unexpectedly.",
         // A failure a person saw was suggested as it ended.
         Some(OfferAfter::Failure) | None => return,
     };
     crate::ui::info(&format!("{what} {HAND_OVER}"));
-    offer::made(paths);
+    offer::shown(paths, Front::Cli);
 }
 
 /// What a command a person typed says after its error, when the error is
 /// worth an export and none was suggested in the last day: one line, on
-/// standard error, in prose only.
+/// standard error, in prose only. The offer it raised counts as shown on
+/// the command line.
 pub fn after_failure(error: &anyhow::Error, process: &Process, wording: Wording) {
-    if somebody_reads(process, wording) && offer::suggest_after(error) {
+    if somebody_reads(process, wording) && offer::suggest_after(error, Front::Cli) {
         crate::ui::info(
             "snob recorded what led to this on this computer only; \"snob telemetry export\" \
              writes it to a file you can hand over.",

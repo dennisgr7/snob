@@ -95,10 +95,13 @@ process after it, so the command that forgot leaves nothing behind.
   process records, and none was suggested in the last day
   (`telemetry::offer::suggest_after`, `SUGGEST_EVERY`): `snob recorded what led to this
   on this computer only; "snob telemetry export" writes it to a file you can hand
-  over.` Every process that ends in an error records `Failed` first.
+  over.` Every process that ends in an error records `Failed` first. The offer that
+  error raised then counts as shown on the command line.
 - **An export waiting after a failure nobody watched, or a crash**, is said once at the
-  start of the next command a person types, the same way, and cleared
-  (`offer::made`). One after a failure a person saw is left for the app.
+  start of the next command a person types, the same way (`offer::due`,
+  `offer::shown`). **A line is a mention, not an answer**: the command line never
+  says that offer again, and it stays for the app until the person exports from any
+  front, says "Not now" in the app, or what raised it leaves the file.
 - Every run records what it is (`snob_cli::telemetry::process`), the command and flags
   typed (`Used`), and how it ended. A command needs its `CliCommand` token
   (`every_command_has_its_telemetry_name`).

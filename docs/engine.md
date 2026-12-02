@@ -698,11 +698,17 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   `notice::shown`).
 - **The offer to export** (`telemetry::offer`): a write holding a crash, or a failure
   worth one (`worth_offering`), keeps the offer in the file (`unattended` when nobody was
-  watching the process), for whichever front starts next; `offer::changes` tells a
-  front with a screen at once. A crash's offer is never replaced by a lesser one. A
-  front that can only say it clears it as it does (`offer::made`); one that suggests an
-  export after a failure it saw does so at most once a day (`offer::suggest_after`,
-  kept as `suggested_ms`). On the command line, docs/cli.md, "What snob records".
+  watching the process) with when what raised it was recorded, for whichever front
+  starts next; `offer::changes` tells a front with a screen at once. A crash's offer is
+  never replaced by a lesser one, and the same offer raised again is the one kept.
+  **Each front shows an offer once** (`offer::due`, `offer::shown`, kept per front as
+  `offer_shown_<front>`): a line on a terminal is a mention, and leaves the offer for
+  the app. **It is cleared** when the person exports from any front or says "Not now"
+  in the app (`offer::answered`), or by the sweep once every event as old as what
+  raised it has left the file. A front that suggests an export after a failure it saw
+  does so at most once a day (`offer::suggest_after`, kept as `suggested_ms`), and that
+  counts as showing it. On the command line, docs/cli.md, "What snob records"; in the
+  app, docs/app.md, "Settings".
 - **A panic** leaves its record and the 64 events before it in
   `telemetry/crash-<ms>-<pid>.json`, written at once; the next process to write moves it
   into the file and raises the offer.

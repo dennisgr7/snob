@@ -253,17 +253,98 @@ fn a_panic_is_written_by_the_next_process() {
 
 #[test]
 fn an_answered_offer_is_cleared_and_a_shown_one_is_not() {
+    use super::super::offer;
+    use snob_core::telemetry::OfferAnswer;
+
     let (_tmp, paths) = sandbox();
     let recorder = Recorder::start(&paths, COMMAND, false);
     recorder.record(failure());
-    assert!(soon(|| super::super::offer::pending(&paths).is_some()));
-    super::super::offer::answered(&paths, snob_core::telemetry::OfferAnswer::Shown);
+    assert!(soon(|| offer::pending(&paths).is_some()));
+    offer::shown(&paths, Front::Cli);
+    assert_eq!(offer::pending(&paths), Some(OfferAfter::Failure));
+    offer::answered(&paths, OfferAnswer::Dismissed);
+    assert_eq!(offer::pending(&paths), None);
+    assert_eq!(offer::due(&paths, Front::App), None);
+    drop(recorder);
+}
+
+/// The terminal's mention leaves the offer for the app; each front shows
+/// it once, the same failure again changes nothing, and another kind of
+/// offer is new to every front.
+#[test]
+fn each_front_shows_an_offer_once() {
+    use super::super::offer;
+    use snob_core::telemetry::OfferAnswer;
+
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    recorder.record(failure());
+    assert!(soon(|| offer::pending(&paths).is_some()));
+    assert_eq!(offer::due(&paths, Front::Cli), Some(OfferAfter::Failure));
+    offer::shown(&paths, Front::Cli);
+    assert_eq!(offer::due(&paths, Front::Cli), None, "once on a front");
     assert_eq!(
-        super::super::offer::pending(&paths),
-        Some(OfferAfter::Failure)
+        offer::due(&paths, Front::App),
+        Some(OfferAfter::Failure),
+        "still the app's to show"
     );
-    super::super::offer::answered(&paths, snob_core::telemetry::OfferAnswer::Dismissed);
-    assert_eq!(super::super::offer::pending(&paths), None);
+
+    recorder.record(failure());
+    recorder.flush(Duration::from_secs(5));
+    assert_eq!(
+        offer::due(&paths, Front::Cli),
+        None,
+        "the same offer raised again is not new"
+    );
+
+    let unattended = Recorder::start(
+        &paths,
+        Process {
+            front: Front::Cli,
+            role: Role::Watch,
+        },
+        false,
+    );
+    unattended.record(failure());
+    unattended.flush(Duration::from_secs(5));
+    assert_eq!(offer::due(&paths, Front::Cli), Some(OfferAfter::Unattended));
+    offer::shown(&paths, Front::App);
+    assert_eq!(offer::due(&paths, Front::App), None);
+
+    offer::answered(&paths, OfferAnswer::Exported);
+    assert_eq!(
+        offer::pending(&paths),
+        None,
+        "an export clears it everywhere"
+    );
+    assert_eq!(offer::due(&paths, Front::Cli), None);
+    drop((recorder, unattended));
+}
+
+/// An offer leaves with what raised it: once the sweep has taken every
+/// event as old as the failure, there is nothing to hand over for it.
+#[test]
+fn an_offer_leaves_the_file_with_what_raised_it() {
+    use super::super::offer;
+    use crate::store::telemetry::{CAPS, KEPT_FOR};
+
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    recorder.record(failure());
+    assert!(soon(|| offer::pending(&paths).is_some()));
+    recorder.record(Event::Setting { on: true });
+    recorder.flush(Duration::from_secs(5));
+    let mut store = Telemetry::open_existing(&paths).unwrap().unwrap();
+    store.sweep_within(now_ms(), CAPS).unwrap();
+    assert_eq!(
+        offer::pending(&paths),
+        Some(OfferAfter::Failure),
+        "kept while the failure is"
+    );
+    let later = now_ms() + KEPT_FOR + Duration::from_secs(1);
+    store.sweep_within(later, CAPS).unwrap();
+    assert_eq!(offer::pending(&paths), None);
+    assert_eq!(offer::due(&paths, Front::App), None);
     drop(recorder);
 }
 

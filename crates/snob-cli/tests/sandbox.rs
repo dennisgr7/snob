@@ -13454,6 +13454,12 @@ fn a_failure_suggests_an_export_on_a_terminal_only() {
     assert!(out.stdout.is_empty(), "nothing on standard output");
     let (_, said) = on_a_terminal(tmp.path(), &[], &failing);
     assert!(!said.contains(SUGGESTED), "once a day: {said}");
+    let out = snob(tmp.path(), None, &["telemetry", "--json"]);
+    assert_eq!(
+        crate::json(&out)["offer"],
+        "failure",
+        "suggested is not answered: the app offers it too"
+    );
 
     let tmp = tempfile::tempdir().unwrap();
     snob(tmp.path(), None, &["whoami", "--offline"]);
@@ -13484,6 +13490,17 @@ fn a_failure_nobody_watched_is_said_once_at_the_next_command() {
     assert!(said.contains(SAID), "{said}");
     let (_, said) = on_a_terminal(tmp.path(), &[], &["whoami", "--offline"]);
     assert!(!said.contains(SAID), "said once: {said}");
+    // A mention, not an answer: the offer stays for the app until the
+    // person exports.
+    let out = snob(tmp.path(), None, &["telemetry", "--json"]);
+    assert_eq!(json(&out)["offer"], "unattended");
+    let into = tmp.path().join("handed.json");
+    let out = snob(
+        tmp.path(),
+        None,
+        &["telemetry", "export", "-o", into.to_str().unwrap()],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
     let out = snob(tmp.path(), None, &["telemetry", "--json"]);
     assert_eq!(json(&out)["offer"], serde_json::Value::Null);
 }

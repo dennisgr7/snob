@@ -29,7 +29,7 @@ use super::setting;
 use crate::platform::system::sync::lock;
 use crate::store::fs_security;
 use crate::store::paths::AppPaths;
-use crate::store::telemetry::{Meta, Telemetry};
+use crate::store::telemetry::Telemetry;
 
 /// How long an event waits in memory before it is written: one append to
 /// the file's log every 2 s while something happens, none while nothing
@@ -576,8 +576,8 @@ impl Writer {
                 tracing::debug!(error = %e, "an answer's structure could not be written");
             }
         }
-        if let Some(after) = offer_of(&batch, inner.role) {
-            raise(store, after);
+        if let Some((after, at)) = offer_of(&batch, inner.role) {
+            super::offer::raise(store, after, at);
             inner.offers.send_modify(|raised| *raised += 1);
         }
         if !self.adopted {
@@ -611,13 +611,16 @@ impl Writer {
     }
 }
 
-/// The export `batch` raises, if any: a crash, or a failure worth one,
-/// said as unattended when nobody was there to see it.
-fn offer_of(batch: &[Record], role: Role) -> Option<OfferAfter> {
+/// The export `batch` raises, if any, and when what raised it was
+/// recorded: a crash, or a failure worth one, said as unattended when
+/// nobody was there to see it.
+fn offer_of(batch: &[Record], role: Role) -> Option<(OfferAfter, EpochMs)> {
     let mut offer = None;
     for record in batch {
         let worth = match &record.event {
-            Event::Panicked { .. } | Event::Crashed { .. } => return Some(OfferAfter::Crash),
+            Event::Panicked { .. } | Event::Crashed { .. } => {
+                return Some((OfferAfter::Crash, record.at));
+            }
             Event::Failed {
                 error,
                 outcome,
@@ -626,11 +629,12 @@ fn offer_of(batch: &[Record], role: Role) -> Option<OfferAfter> {
             event => event.grade() == Grade::Failure,
         };
         if worth {
-            offer = Some(if unattended(role) {
+            let after = if unattended(role) {
                 OfferAfter::Unattended
             } else {
                 OfferAfter::Failure
-            });
+            };
+            offer = Some((after, record.at));
         }
     }
     offer
@@ -639,17 +643,6 @@ fn offer_of(batch: &[Record], role: Role) -> Option<OfferAfter> {
 /// Whether nobody watches a process of `role` as it runs.
 pub(super) fn unattended(role: Role) -> bool {
     !matches!(role, Role::Command | Role::App | Role::Embedded)
-}
-
-/// Keeps `after` as the export to offer; a crash is never replaced by less.
-fn raise(store: &Telemetry, after: OfferAfter) {
-    let kept = store.token(Meta::Offer).ok().flatten();
-    if kept.as_deref() == Some(OfferAfter::Crash.as_str()) && after != OfferAfter::Crash {
-        return;
-    }
-    if let Err(e) = store.set_token(Meta::Offer, Some(after.as_str())) {
-        tracing::debug!(error = %e, "the offer was not kept");
-    }
 }
 
 /// Writes what panics left in `dir` and removes their files. Whether any
@@ -667,25 +660,26 @@ fn adopt_crashes(store: &mut Telemetry, dir: &Path) -> bool {
                 .is_some_and(|name| name.starts_with(CRASH_PREFIX) && name.ends_with(".json"))
         })
         .collect();
-    let mut found = false;
+    let mut found = None;
     for file in left {
         let read = std::fs::read(&file)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Left>(&bytes).ok());
         if let Some(Left { record, mut tail }) = read {
+            let at = record.at;
             tail.push(record);
             if let Err(e) = store.write(&tail) {
                 tracing::debug!(error = %e, "a panic's record could not be written");
                 continue;
             }
-            found = true;
+            found = found.max(Some(at));
         }
         let _ = std::fs::remove_file(&file);
     }
-    if found {
-        raise(store, OfferAfter::Crash);
+    if let Some(at) = found {
+        super::offer::raise(store, OfferAfter::Crash, at);
     }
-    found
+    found.is_some()
 }
 
 /// A file's modification time and length: what tells it changed.

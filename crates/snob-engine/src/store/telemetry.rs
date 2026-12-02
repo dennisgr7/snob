@@ -16,7 +16,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, params};
 use rusqlite_migration::{M, Migrations};
 use snob_core::EpochMs;
-use snob_core::telemetry::{Event, Op, Record, ShapeId, Skeleton};
+use snob_core::telemetry::{Event, Front, Op, Record, ShapeId, Skeleton};
 
 use super::db::StoreError;
 use super::fs_security;
@@ -81,8 +81,12 @@ pub enum Meta {
     /// When the caps were last applied.
     SweptMs,
     /// The export to offer the person, an `OfferAfter`'s token, until they
-    /// answer it.
+    /// answer it or what it came after leaves the file.
     Offer,
+    /// When what raised the offer kept was recorded: the newest of it.
+    OfferMs,
+    /// When a front showed the offer kept: each front shows one once.
+    OfferShown(Front),
     /// When a front last suggested an export.
     SuggestedMs,
 }
@@ -92,8 +96,20 @@ impl Meta {
         match self {
             Meta::SweptMs => "swept_ms",
             Meta::Offer => "offer",
+            Meta::OfferMs => "offer_ms",
+            Meta::OfferShown(Front::Cli) => "offer_shown_cli",
+            Meta::OfferShown(Front::Mcp) => "offer_shown_mcp",
+            Meta::OfferShown(Front::App) => "offer_shown_app",
+            Meta::OfferShown(Front::Other) => "offer_shown_other",
             Meta::SuggestedMs => "suggested_ms",
         }
+    }
+
+    /// What is kept of the offer: what it is, when, and who showed it.
+    pub fn of_the_offer() -> impl Iterator<Item = Meta> {
+        [Meta::Offer, Meta::OfferMs]
+            .into_iter()
+            .chain(Front::ALL.iter().map(|front| Meta::OfferShown(*front)))
     }
 }
 
@@ -273,9 +289,33 @@ impl Telemetry {
                 }
             }
         }
+        self.forget_an_offer_gone_by()?;
         // Hands what the deletes freed back to the disk.
         self.conn.execute_batch("PRAGMA incremental_vacuum")?;
         self.set_moment(Meta::SweptMs, now)
+    }
+
+    /// Forgets the offer kept once what raised it has left the file: there
+    /// is nothing left to hand over for it.
+    fn forget_an_offer_gone_by(&self) -> Result<(), StoreError> {
+        let Some(raised) = self.moment(Meta::OfferMs)? else {
+            return Ok(());
+        };
+        let oldest: Option<i64> =
+            self.conn
+                .query_row("SELECT min(at_ms) FROM events", [], |row| row.get(0))?;
+        if oldest.is_none_or(|oldest| raised.get() < oldest) {
+            self.forget_the_offer()?;
+        }
+        Ok(())
+    }
+
+    /// Forgets the offer kept, when it was raised and who showed it.
+    pub fn forget_the_offer(&self) -> Result<(), StoreError> {
+        for key in Meta::of_the_offer() {
+            self.set_token(key, None)?;
+        }
+        Ok(())
     }
 
     /// The bytes of the pages in use.
