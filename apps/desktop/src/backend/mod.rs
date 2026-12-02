@@ -378,6 +378,22 @@ pub trait ScansBackend: Send + Sync + 'static {
 }
 
 /// Automations, schedules, problems, history and on-demand runs.
+/// Which of a webhook's secrets the keyring keeps: never the secrets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WebhookSecrets {
+    pub token: bool,
+    pub signing_key: bool,
+}
+
+/// What was typed into a webhook's secret fields.
+#[derive(Debug, Clone, Default)]
+pub struct TypedWebhookSecrets {
+    pub token: Option<snob_core::secret::Secret>,
+    pub signing_key: Option<snob_core::secret::Secret>,
+    /// Both taken out of the keyring.
+    pub forget: bool,
+}
+
 pub trait AutomationsBackend: Send + Sync + 'static {
     /// Every automation, `watch.toml`'s first (`snob_engine::automations`).
     /// Read from files: nothing is sent.
@@ -390,8 +406,26 @@ pub trait AutomationsBackend: Send + Sync + 'static {
     /// Keeps `automation`, finished or not, or says it could not be kept.
     fn save_automation(&self, automation: Automation) -> Answer<Result<(), NotKept>>;
 
-    /// Removes the automation `id` and its history: never `watch.toml`'s.
+    /// Removes the automation `id`, its history and its webhooks' secrets:
+    /// never `watch.toml`'s.
     fn remove_automation(&self, id: String) -> Answer<bool>;
+
+    /// Whether this computer shows the notifications of "Notify me".
+    fn notifications_available(&self) -> bool;
+
+    /// Which of the token and the signing key the keyring keeps for the
+    /// webhook `node` of the automation `id`.
+    fn webhook_secrets(&self, id: String, node: u32) -> Answer<WebhookSecrets>;
+
+    /// Keeps in the keyring what was typed for the webhook `node` of the
+    /// automation `id`: a secret typed replaces the one kept, one left
+    /// empty keeps it, and one `forget`ten goes.
+    fn keep_webhook_secrets(
+        &self,
+        id: String,
+        node: u32,
+        typed: TypedWebhookSecrets,
+    ) -> Answer<Result<(), NotKept>>;
 
     /// An id no automation has.
     fn new_automation_id(&self) -> Answer<String>;

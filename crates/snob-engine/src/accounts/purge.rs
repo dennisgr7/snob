@@ -397,7 +397,20 @@ pub fn execute(
     // entry and nothing else.
     let credentials = match &plan.only {
         Some(account) => store.session_of(&app_paths.account(account.pk)).delete(),
-        None => store.delete_all(&plan.accounts),
+        None => store.delete_all(&plan.accounts).and_then(|()| {
+            // The secrets of the app's automations' webhooks, named by the
+            // files that are about to go.
+            let (kept, _) = crate::store::automations::list(app_paths);
+            for automation in kept {
+                let nodes = automation
+                    .nodes
+                    .iter()
+                    .filter(|node| matches!(node.step, snob_core::automation::Step::Webhook(_)))
+                    .map(|node| node.id);
+                store.forget_webhook_secrets(&automation.id, nodes)?;
+            }
+            Ok(())
+        }),
     };
     if let Err(e) = credentials {
         failures.push(Failure {

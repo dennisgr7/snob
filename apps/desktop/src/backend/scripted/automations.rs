@@ -6,7 +6,8 @@ use snob_engine::automation::automations::problems_among;
 
 use super::{Asked, Script, Scripted};
 use crate::backend::{
-    Answer, Automation, AutomationsBackend, Next, NotKept, Problem, Run, RunRefused, answered,
+    Answer, Automation, AutomationsBackend, Next, NotKept, Problem, Run, RunRefused,
+    TypedWebhookSecrets, WebhookSecrets, answered,
 };
 
 impl Scripted {
@@ -99,6 +100,31 @@ impl AutomationsBackend for Scripted {
             state.automations.retain(|kept| kept.id != id);
             before != state.automations.len()
         })
+    }
+
+    fn notifications_available(&self) -> bool {
+        true
+    }
+
+    fn webhook_secrets(&self, id: String, node: u32) -> Answer<WebhookSecrets> {
+        let kept = self.state().webhook_secrets.get(&(id, node)).copied();
+        answered(kept.unwrap_or_default())
+    }
+
+    fn keep_webhook_secrets(
+        &self,
+        id: String,
+        node: u32,
+        typed: TypedWebhookSecrets,
+    ) -> Answer<Result<(), NotKept>> {
+        let mut state = self.state();
+        let kept = state.webhook_secrets.entry((id, node)).or_default();
+        if typed.forget {
+            *kept = WebhookSecrets::default();
+        }
+        kept.token |= typed.token.is_some();
+        kept.signing_key |= typed.signing_key.is_some();
+        answered(Ok(()))
     }
 
     fn new_automation_id(&self) -> Answer<String> {

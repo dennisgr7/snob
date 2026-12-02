@@ -195,6 +195,8 @@ struct State {
     ids_made: u32,
     /// Whether every save of an automation fails.
     save_fails: bool,
+    /// Which secrets each webhook of an automation has in the keyring.
+    webhook_secrets: HashMap<(String, u32), crate::backend::WebhookSecrets>,
     /// What a scan of each account costs, when not the default.
     scan_costs: HashMap<Pk, Cost>,
     /// The scans stored, by whose they are.
@@ -325,6 +327,7 @@ impl Scripted {
             next_run: Next::Never,
             ids_made: 0,
             save_fails: false,
+            webhook_secrets: HashMap::new(),
             scan_costs: HashMap::new(),
             kept_scans: HashMap::new(),
             scan_steps: HashMap::new(),

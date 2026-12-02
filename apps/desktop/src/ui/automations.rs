@@ -85,7 +85,7 @@ impl Steps {
     /// What the panel offers of this kind.
     pub fn items(self) -> Vec<Item> {
         match self {
-            Self::Triggers => vec![Item::Schedule, Item::Manual, Item::Soon("trigger-webhook")],
+            Self::Triggers => vec![Item::Schedule, Item::Manual],
             Self::Actions => Read::all().into_iter().map(Item::Read).collect(),
             // "Only what changed" is the action's setting: a filter of it,
             // drawn before, is still shown and can be taken off.
@@ -94,11 +94,7 @@ impl Steps {
                 .filter(|only| *only != Only::Changes)
                 .map(Item::Filter)
                 .collect(),
-            Self::Outputs => vec![
-                Item::Webhook,
-                Item::Soon("output-api"),
-                Item::Soon("output-notify"),
-            ],
+            Self::Outputs => vec![Item::Webhook, Item::Notify],
         }
     }
 }
@@ -111,8 +107,9 @@ pub enum Item {
     Read(Read),
     Filter(Only),
     Webhook,
-    /// Offered, and marked as coming: nothing runs behind it.
-    Soon(&'static str),
+    /// A notification on this computer: offered and marked as not available
+    /// where the system shows none snob can send (`Editor::notifies`).
+    Notify,
 }
 
 impl Item {
@@ -124,6 +121,7 @@ impl Item {
             Step::Read { what, .. } => Self::Read(what.clone()),
             Step::Filter { only } => Self::Filter(*only),
             Step::Webhook(_) => Self::Webhook,
+            Step::Notify {} => Self::Notify,
         }
     }
 
@@ -150,7 +148,7 @@ impl Item {
                 Only::Private => "filter-private",
             },
             Self::Webhook => "output-webhook",
-            Self::Soon(id) => id,
+            Self::Notify => "output-notify",
         }
     }
 
@@ -161,9 +159,8 @@ impl Item {
             Self::Read(Read::Posts { .. } | Read::Picture { .. }) => assets::PHOTO,
             Self::Read(_) => assets::FOLLOWERS,
             Self::Filter(_) => assets::CONDITION,
-            Self::Webhook | Self::Soon("trigger-webhook") => assets::WEBHOOK,
-            Self::Soon("output-api") => assets::API,
-            Self::Soon(_) => assets::NOTIFY,
+            Self::Webhook => assets::WEBHOOK,
+            Self::Notify => assets::NOTIFY,
         }
     }
 
@@ -187,7 +184,7 @@ impl Item {
             },
             Self::Filter(only) => Step::Filter { only: *only },
             Self::Webhook => WebhookForm::default().step(),
-            Self::Soon(_) => return None,
+            Self::Notify => Step::Notify {},
         })
     }
 }
@@ -263,7 +260,7 @@ impl Awaited {
 /// The section while it is shown. **Goes with the screen**: what was typed
 /// in the search and the canvas of an automation not created go with it.
 pub(crate) struct AutomationsPage {
-    backend: Arc<dyn Backend>,
+    pub(crate) backend: Arc<dyn Backend>,
     shell: WeakEntity<Shell>,
     pub search: Entity<InputState>,
     /// The automations listed, once read.
@@ -334,6 +331,9 @@ impl Grab {
 
 /// The editor's canvas and its panel of steps.
 pub(crate) struct Editor {
+    /// Whether this computer shows the notifications of "Notify me": the
+    /// panel marks it as not available where it does not.
+    pub notifies: bool,
     /// Where the canvas is, and where a button sent it from and when.
     pub glide: Glide,
     pub glide_since: Instant,
@@ -399,6 +399,7 @@ impl Editor {
             shelf_scroll: gpui_kit::ScrollHandle::new(),
             fitted: true,
             fitted_for: Cell::default(),
+            notifies: true,
         }
     }
 

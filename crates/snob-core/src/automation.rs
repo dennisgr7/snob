@@ -99,6 +99,9 @@ pub enum Step {
     Filter { only: Only },
     /// An output: the report, sent to an address.
     Webhook(Webhook),
+    /// An output: a notification on this computer with the run's summary,
+    /// when it found something. Braces, as a manual trigger's.
+    Notify {},
 }
 
 /// Which of the four kinds a step is, which is what may follow it.
@@ -116,7 +119,7 @@ impl Step {
             Self::Schedule { .. } | Self::Manual {} => Stage::Trigger,
             Self::Read { .. } => Stage::Action,
             Self::Filter { .. } => Stage::Filter,
-            Self::Webhook(_) => Stage::Output,
+            Self::Webhook(_) | Self::Notify {} => Stage::Output,
         }
     }
 
@@ -516,6 +519,9 @@ pub struct Program {
     pub webhook: Option<Webhook>,
     /// Every enabled webhook, by its step: what [`Planned::routes`] name.
     pub outputs: Vec<(NodeId, Webhook)>,
+    /// Every enabled notification, by its step: [`Planned::routes`] name
+    /// them too.
+    pub notifies: Vec<NodeId>,
 }
 
 /// What started a run, which decides the triggers it follows.
@@ -761,7 +767,7 @@ impl Automation {
                         }
                         going.push((node.id, more));
                     }
-                    Step::Webhook(_) => {
+                    Step::Webhook(_) | Step::Notify {} => {
                         done.push((only.clone(), node.enabled.then_some(node.id)));
                     }
                     _ => {}
@@ -881,7 +887,7 @@ impl Automation {
                         problems.push(Problem::NothingToFilter { node: id });
                     }
                 }
-                Step::Manual {} => {}
+                Step::Manual {} | Step::Notify {} => {}
                 Step::Webhook(webhook) => {
                     let usable = webhook.url.split_once("://").is_some_and(|(scheme, rest)| {
                         matches!(scheme, "http" | "https") && !rest.trim().is_empty()
@@ -995,6 +1001,12 @@ impl Automation {
                 .webhooks()
                 .into_iter()
                 .map(|(node, webhook)| (node, webhook.clone()))
+                .collect(),
+            notifies: self
+                .nodes
+                .iter()
+                .filter(|node| node.enabled && matches!(node.step, Step::Notify {}))
+                .map(|node| node.id)
                 .collect(),
         })
     }
@@ -1244,6 +1256,24 @@ mod tests {
         let program = automation.program().unwrap();
         assert_eq!(program.reads[0].routes.len(), 1);
         assert_eq!(program.outputs.len(), 1);
+    }
+
+    #[test]
+    fn a_notification_is_an_output_reached_through_its_own_filters() {
+        let (mut automation, [_, _, changes, _]) = finished();
+        let notify = automation.insert(Step::Notify {}, (600, 200));
+        automation.connect(changes, notify).unwrap();
+        let program = automation.program().unwrap();
+        assert_eq!(program.notifies, [notify]);
+        assert!(
+            program.reads[0]
+                .routes
+                .iter()
+                .any(|route| route.output == notify)
+        );
+        let text = serde_json::to_string(&Step::Notify {}).unwrap();
+        assert_eq!(text, r#"{"kind":"notify"}"#);
+        assert!(serde_json::from_str::<Step>(r#"{"kind":"notify","to":1}"#).is_err());
     }
 
     #[test]

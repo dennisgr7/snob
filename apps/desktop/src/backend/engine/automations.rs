@@ -8,6 +8,7 @@ use snob_engine::platform::log;
 use super::EngineBackend;
 use crate::backend::{
     Answer, Automation, AutomationsBackend, Next, NotKept, Problem, Run, RunRefused,
+    TypedWebhookSecrets, WebhookSecrets,
 };
 use crate::state::prefs::Prefs;
 
@@ -41,11 +42,48 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn remove_automation(&self, id: String) -> Answer<bool> {
-        let paths = self.paths.clone();
+        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::remove(&paths, &id).unwrap_or_else(|e| {
-                log::failed(&e.context("an automation could not be removed"));
-                false
+            snob_engine::automation::automations::remove_with(&paths, Some(&secrets), &id)
+                .unwrap_or_else(|e| {
+                    log::failed(&e.context("an automation could not be removed"));
+                    false
+                })
+        })
+    }
+
+    fn notifications_available(&self) -> bool {
+        snob_engine::automation::automations::notify::available()
+    }
+
+    fn webhook_secrets(&self, id: String, node: u32) -> Answer<WebhookSecrets> {
+        let secrets = self.secrets.clone();
+        self.runtime.run(move || async move {
+            let (token, signing_key) =
+                snob_engine::automation::automations::webhook_secrets(&secrets, &id, node);
+            WebhookSecrets { token, signing_key }
+        })
+    }
+
+    fn keep_webhook_secrets(
+        &self,
+        id: String,
+        node: u32,
+        typed: TypedWebhookSecrets,
+    ) -> Answer<Result<(), NotKept>> {
+        let secrets = self.secrets.clone();
+        self.runtime.run(move || async move {
+            snob_engine::automation::automations::keep_webhook_secrets(
+                &secrets,
+                &id,
+                node,
+                typed.token.as_ref(),
+                typed.signing_key.as_ref(),
+                typed.forget,
+            )
+            .map_err(|e| {
+                log::failed(&e.context("a webhook's secret could not be kept"));
+                NotKept
             })
         })
     }

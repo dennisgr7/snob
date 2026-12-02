@@ -275,6 +275,9 @@ Inside the engine:
   JSON). Neither variable reaches a child (`jobs::NEVER_INHERITED`).
 - **The webhook's token and signing key** live in the keyring, never in `watch.toml`,
   and stay `Secret` until the request is made (`automation::monitor::webhook::Webhook`).
+  **Each webhook of an app automation has its own** (`WebhookSecret`, entries
+  `automation.<id>.<step>.token` and `.signing-key`), keyring only, never in its file;
+  they go with the automation (`automations::remove_with`) and with `purge`.
 
 ### Network clients
 
@@ -613,9 +616,16 @@ disabled step left out of a run.
   schedule leads to, a run by hand what every trigger does (`Automation::reads_when`),
   and one with no schedule is `Next::ByHand`, which neither the scheduled mode nor a
   timer waits for.
-- **An app automation's webhook** gets its own headers and **never the keyring's token
-  or signing key**, set up for `watch.toml`'s address; its report is event
-  `automation.found` (`automation::automations::payload::found_payload`).
+- **An app automation's webhook** gets its own headers, and its own token and signing
+  key from the keyring (`delivery::delivery_of_step`), **never `watch.toml`'s**; its
+  report is event `automation.found` (`automation::automations::payload::found_payload`).
+- **"Notify me"** (`Step::Notify`) shows a notification on this computer with the run's
+  summary, narrowed by its way's filters, only when the run found something
+  (`automation::automations::notify`). The process that runs the automation sends it,
+  with what the system has and no dependency: `notify-send` on Linux, `osascript` on
+  macOS, each with its words as arguments, never a shell. **Windows shows a toast only
+  through WinRT, which nothing in the tree binds, so there it is not available**: the
+  app's panel says so, and a run says it in its log.
 
 ## Telemetry
 

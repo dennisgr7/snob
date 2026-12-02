@@ -80,6 +80,34 @@ pub fn delivery_of(webhook: Option<&snob_core::automation::Webhook>) -> Result<O
     built(planned)
 }
 
+/// Where the webhook `node` of an automation made in the app sends: as
+/// [`delivery_of`], with the token and signing key the keyring keeps for that
+/// step alone (`SecretStore::load_webhook_secret`).
+pub fn delivery_of_step(
+    secrets: &SecretStore,
+    automation: &str,
+    node: u32,
+    webhook: &snob_core::automation::Webhook,
+) -> Result<Option<Delivery>> {
+    use crate::store::secrets::WebhookSecret;
+    let file = WebhookConfig {
+        url: webhook.url.clone(),
+        headers: webhook.headers.clone(),
+        heartbeat: webhook.heartbeat,
+        format: webhook.format,
+    };
+    let (planned, warnings) = webhook::plan(
+        &Given::default(),
+        Some(&file),
+        secrets.load_webhook_secret(automation, node, WebhookSecret::Token)?,
+        secrets.load_webhook_secret(automation, node, WebhookSecret::SigningKey)?,
+    )?;
+    for warning in &warnings {
+        crate::foundations::host::warn(warning);
+    }
+    built(planned)
+}
+
 /// The client for what `webhook::plan` decided, once `webhook::check` lets it.
 fn built(planned: Option<Planned>) -> Result<Option<Delivery>> {
     let Some(planned) = planned else {

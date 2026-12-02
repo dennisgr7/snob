@@ -18,6 +18,7 @@
 
 pub mod found;
 pub mod library;
+pub mod notify;
 pub mod payload;
 pub mod read;
 pub mod run;
@@ -140,17 +141,79 @@ pub fn save(paths: &AppPaths, secrets: &SecretStore, automation: &Automation) ->
     Ok(())
 }
 
-/// Removes the automation `id` and its history. `watch.toml` is never
-/// removed here: it is the person's file.
+/// Removes the automation `id`, its history and its webhooks' secrets.
+/// `watch.toml` is never removed here: it is the person's file.
 pub fn remove(paths: &AppPaths, id: &str) -> Result<bool> {
     if id == WATCH_TOML {
         anyhow::bail!("watch.toml is removed by hand, not from here");
+    }
+    remove_with(paths, None, id)
+}
+
+/// [`remove`], taking the keyring's secrets of its webhooks out of `secrets`
+/// too.
+pub fn remove_with(paths: &AppPaths, secrets: Option<&SecretStore>, id: &str) -> Result<bool> {
+    if id == WATCH_TOML {
+        anyhow::bail!("watch.toml is removed by hand, not from here");
+    }
+    if let (Some(secrets), Ok(Some(kept))) = (secrets, files::load(paths, id)) {
+        let nodes = kept
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.step, automation::Step::Webhook(_)))
+            .map(|node| node.id);
+        if let Err(e) = secrets.forget_webhook_secrets(id, nodes) {
+            tracing::warn!(error = %e, "a webhook's secret of the automation stayed in the keyring");
+        }
     }
     let removed = files::remove(paths, id)?;
     if let Ok(shared) = Shared::open(paths) {
         shared.forget_automation_runs(id)?;
     }
     Ok(removed)
+}
+
+/// Whether the keyring keeps a token and a signing key for the webhook
+/// `node` of the automation `id`. Never the secrets themselves.
+pub fn webhook_secrets(secrets: &SecretStore, id: &str, node: u32) -> (bool, bool) {
+    use crate::store::secrets::WebhookSecret;
+    let kept = |which| {
+        secrets
+            .load_webhook_secret(id, node, which)
+            .is_ok_and(|stored| stored.found().is_some())
+    };
+    (kept(WebhookSecret::Token), kept(WebhookSecret::SigningKey))
+}
+
+/// Keeps in the keyring what was typed for the webhook `node` of the
+/// automation `id`: both forgotten first when `forget`, then each one typed.
+/// **Keyring only**: a computer without one keeps none, and says so.
+pub fn keep_webhook_secrets(
+    secrets: &SecretStore,
+    id: &str,
+    node: u32,
+    token: Option<&snob_core::secret::Secret>,
+    signing_key: Option<&snob_core::secret::Secret>,
+    forget: bool,
+) -> Result<()> {
+    use crate::store::secrets::WebhookSecret;
+    anyhow::ensure!(
+        crate::store::automations::possible_id(id),
+        "\"{}\" cannot name an automation",
+        snob_core::model::printable(id)
+    );
+    if forget {
+        secrets.forget_webhook_secrets(id, [node])?;
+    }
+    for (which, typed) in [
+        (WebhookSecret::Token, token),
+        (WebhookSecret::SigningKey, signing_key),
+    ] {
+        if let Some(typed) = typed.filter(|typed| !typed.expose().trim().is_empty()) {
+            secrets.save_webhook_secret(id, node, which, typed)?;
+        }
+    }
+    Ok(())
 }
 
 /// An id no automation has: eight hexadecimal digits.

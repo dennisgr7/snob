@@ -291,7 +291,11 @@ pub fn to_watch(automation: &Automation) -> Result<WatchConfig, Vec<Problem>> {
                     format: webhook.format,
                 });
             }
-            Step::Schedule { .. } | Step::Manual {} | Step::Webhook(_) | Step::Filter { .. } => {
+            Step::Schedule { .. }
+            | Step::Manual {}
+            | Step::Webhook(_)
+            | Step::Notify {}
+            | Step::Filter { .. } => {
                 problems.push(not_here(node));
             }
             Step::Read { .. } => {}

@@ -21,7 +21,7 @@ use super::payload::{found_event, found_payload};
 use super::read::{self, Found};
 use super::{Next, all, find, next_run, problems, watched};
 use crate::automation::monitor::RunTiming;
-use crate::automation::monitor::delivery::{Delivery, Route, delivery_of, run_id, send_one};
+use crate::automation::monitor::delivery::{Delivery, Route, delivery_of_step, run_id, send_one};
 use crate::automation::monitor::payload::outgoing;
 use crate::automation::monitor::posts::refuse_what_cannot_be_saved;
 use crate::automation::monitor::run::{RunItem, RunObserver, drain_all, run_viewers_routed};
@@ -301,12 +301,19 @@ async fn run_program(
     }
     let mut outputs: Vec<(NodeId, Delivery)> = Vec::new();
     for (node, webhook) in automation.webhooks() {
-        match delivery_of(Some(webhook)) {
+        match delivery_of_step(secrets, &automation.id, node, webhook) {
             Ok(Some(delivery)) => outputs.push((node, delivery)),
             Ok(None) => {}
             Err(e) => return failed(e),
         }
     }
+    let notifies: Vec<NodeId> = automation
+        .nodes
+        .iter()
+        .filter(|node| node.enabled && matches!(node.step, Step::Notify {}))
+        .map(|node| node.id)
+        .collect();
+    let mut notes: Vec<String> = Vec::new();
     let routes_of = |read: &Planned| -> Vec<Route<'_>> {
         read.routes
             .iter()
@@ -366,6 +373,21 @@ async fn run_program(
             observer,
         )
         .await;
+        for route in group[0]
+            .routes
+            .iter()
+            .filter(|route| notifies.contains(&route.output))
+        {
+            for item in &ran.outcomes {
+                let RunItem::Tick(tick) = item else {
+                    continue;
+                };
+                let narrowed = tick.narrowed(&route.only);
+                if narrowed.report.has_changes() {
+                    notes.extend(observer.describe_tick(&narrowed));
+                }
+            }
+        }
         fold(&mut summary, summary_from_watch(ran), observer);
     }
 
@@ -380,6 +402,8 @@ async fn run_program(
             automation,
             &others,
             &outputs,
+            &notifies,
+            &mut notes,
             in_use,
             open_config,
             make_front,
@@ -392,7 +416,23 @@ async fn run_program(
             drain_all(paths, &cancel, delivery, false).await;
         }
     }
+    if !notes.is_empty() {
+        notify_of(automation, &notes);
+    }
     summary
+}
+
+/// Shows what a run found on this computer, or says in the log why not:
+/// a notification that cannot be shown is no reason for a run to fail.
+fn notify_of(automation: &Automation, notes: &[String]) {
+    if !super::notify::available() {
+        tracing::warn!("this system shows no notification snob can send");
+        return;
+    }
+    let (title, body) = super::notify::words(&automation.name, notes);
+    if let Err(e) = super::notify::show(&title, &body) {
+        tracing::warn!(error = %e, "the notification was not shown");
+    }
 }
 
 /// Adds what a part of the run came to, its first reason and its last
@@ -423,6 +463,8 @@ async fn read_others(
     automation: &Automation,
     reads: &[&Planned],
     outputs: &[(NodeId, Delivery)],
+    notifies: &[NodeId],
+    notes: &mut Vec<String>,
     in_use: Option<Pk>,
     open_config: OpenConfig,
     make_front: &mut dyn FnMut() -> Front,
@@ -504,7 +546,15 @@ async fn read_others(
                 break;
             }
             let before = app.client().pacer().spent();
-            let part = read_one(&mut app, automation, read, outputs, observer).await;
+            let part = read_one(
+                &mut app,
+                automation,
+                read,
+                (outputs, notifies),
+                notes,
+                observer,
+            )
+            .await;
             let spent = app.client().pacer().spent().saturating_sub(before);
             fold(
                 &mut summary,
@@ -546,7 +596,8 @@ async fn read_one(
     app: &mut Acting,
     automation: &Automation,
     read: &Planned,
-    outputs: &[(NodeId, Delivery)],
+    (outputs, notifies): (&[(NodeId, Delivery)], &[NodeId]),
+    notes: &mut Vec<String>,
     observer: &mut dyn AutomationObserver,
 ) -> RunSummary {
     let found = read::read(app, &automation.id, read).await;
@@ -557,6 +608,16 @@ async fn read_one(
     };
     let lines = observer.describe_found(&found);
     observer.on_found(automation, &found, app.viewer(), &lines);
+    for route in read
+        .routes
+        .iter()
+        .filter(|route| notifies.contains(&route.output))
+    {
+        let narrowed = found.narrowed(&route.only);
+        if narrowed.has_news() {
+            notes.extend(observer.describe_found(&narrowed));
+        }
+    }
     let routes: Vec<FoundRoute<'_>> = read
         .routes
         .iter()

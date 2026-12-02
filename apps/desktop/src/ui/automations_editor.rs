@@ -174,7 +174,20 @@ pub(crate) enum Fields {
         format: WebhookFormat,
         heartbeat: bool,
         headers: Vec<HeaderRow>,
+        /// The token and the signing key, typed hidden; kept in the
+        /// keyring, never in the automation's file.
+        secrets: Box<SecretFields>,
     },
+}
+
+/// A webhook's secrets as the dialog asks for them.
+pub(crate) struct SecretFields {
+    pub token: Entity<InputState>,
+    pub signing_key: Entity<InputState>,
+    /// What the keyring keeps already, once asked.
+    pub kept: crate::backend::WebhookSecrets,
+    /// Whether both are to be taken out of the keyring.
+    pub forget: bool,
 }
 
 /// A step's configuration, open over the window.
@@ -236,6 +249,7 @@ impl Dialog {
             format,
             heartbeat,
             headers,
+            ..
         } = &self.fields
         else {
             return None;
@@ -518,6 +532,7 @@ impl AutomationsPage {
             _naming: naming,
         });
         self.editor = super::automations::Editor::new(has_a_trigger, cx);
+        self.editor.notifies = self.backend.notifications_available();
         self.shell()
             .update(cx, |shell, cx| window.focus(&shell.title, cx))
             .ok();
@@ -933,17 +948,34 @@ impl AutomationsPage {
                     .iter()
                     .map(|(name, value)| header_row(name, value, &look, window, cx))
                     .collect();
+                let hidden =
+                    |hint: &str, window: &mut Window, cx: &mut Context<AutomationsPage>| {
+                        cx.new(|cx| {
+                            InputState::new(window, cx)
+                                .masked(true)
+                                .placeholder(look.tr(hint))
+                        })
+                    };
+                let secrets = Box::new(SecretFields {
+                    token: hidden("webhook-token-hint", window, cx),
+                    signing_key: hidden("webhook-signing-key-hint", window, cx),
+                    kept: crate::backend::WebhookSecrets::default(),
+                    forget: false,
+                });
+                self.ask_what_the_keyring_keeps(id, window, cx);
                 let fields = Fields::Webhook {
                     url: url.clone(),
                     format: form.format,
                     heartbeat: form.heartbeat,
                     headers,
+                    secrets,
                 };
                 (fields, Some(url))
             }
             Step::Filter { only } => (Fields::Filter { only: *only }, None),
-            // Nothing to say of it: it runs when somebody runs it.
-            Step::Manual {} => return,
+            // Nothing to say of either: one runs when somebody runs it, the
+            // other shows what a run found.
+            Step::Manual {} | Step::Notify {} => return,
         };
         let (focus, cancel) = (cx.focus_handle(), cx.focus_handle());
         match first {
@@ -992,6 +1024,23 @@ impl AutomationsPage {
         let Some(step) = dialog.step(&before, in_use, now, cx) else {
             return;
         };
+        if let Fields::Webhook { secrets, .. } = &dialog.fields {
+            let typed = |field: &Entity<InputState>| {
+                let value = field.read(cx).value().to_string();
+                (!value.trim().is_empty()).then(|| snob_core::secret::Secret::new(value))
+            };
+            let typed = crate::backend::TypedWebhookSecrets {
+                token: typed(&secrets.token),
+                signing_key: typed(&secrets.signing_key),
+                forget: secrets.forget,
+            };
+            if typed.forget || typed.token.is_some() || typed.signing_key.is_some() {
+                let automation = edit.state.automation().id.clone();
+                // Kept on its own: what the dialog typed never waits for the
+                // automation's file, which holds none of it.
+                drop(self.backend.keep_webhook_secrets(automation, id, typed));
+            }
+        }
         act!(cx, self.backend(), AppAction::AutomationConfigure);
         self.close_the_configuration(window, cx);
         self.change_the_automation(|state| state.configure(id, step), cx);
@@ -1406,6 +1455,44 @@ impl AutomationsPage {
         }
     }
 
+    /// Asks which of the webhook `node`'s secrets the keyring keeps, for
+    /// its dialog to say.
+    fn ask_what_the_keyring_keeps(
+        &mut self,
+        node: NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(automation) = self
+            .edit_mut()
+            .map(|edit| edit.state.automation().id.clone())
+        else {
+            return;
+        };
+        let asking = self.backend.webhook_secrets(automation, node);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(kept) = asking.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if let Some(Fields::Webhook { secrets, .. }) = this.fields_mut() {
+                    secrets.kept = kept;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// "Remove the stored secrets" of a webhook's dialog, or taking that back.
+    pub(crate) fn forget_the_secrets(&mut self, cx: &mut Context<Self>) {
+        if let Some(Fields::Webhook { secrets, .. }) = self.fields_mut() {
+            secrets.forget = !secrets.forget;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn toggle_the_heartbeat(&mut self, cx: &mut Context<Self>) {
         if let Some(Fields::Webhook { heartbeat, .. }) = self.fields_mut() {
             *heartbeat = !*heartbeat;
@@ -1564,6 +1651,7 @@ impl AutomationsPage {
         };
         let id = edit.state.automation().id.clone();
         self.editor = super::automations::Editor::new(true, cx);
+        self.editor.notifies = self.backend.notifications_available();
         match &kept {
             Some(_) if self.open.as_ref().is_some_and(|open| open.id == id) => {}
             Some(_) => {

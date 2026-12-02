@@ -1708,6 +1708,7 @@ fn webhook_body(
         format,
         heartbeat,
         headers,
+        secrets,
     } = &dialog.fields
     else {
         return Vec::new();
@@ -1833,6 +1834,48 @@ fn webhook_body(
             )
             .into_any_element(),
     );
+    if !watched {
+        let kept = secrets.kept;
+        let forget = secrets.forget;
+        body.push(labeled(
+            "webhook-token",
+            look.tr("webhook-token"),
+            &secrets.token,
+            look,
+        ));
+        body.push(labeled(
+            "webhook-signing-key",
+            look.tr("webhook-signing-key"),
+            &secrets.signing_key,
+            look,
+        ));
+        let mut said = vec![small(
+            "webhook-secrets-note",
+            look.tr("webhook-secrets-note"),
+            look,
+        )];
+        if kept.token || kept.signing_key {
+            let id = match (kept.token, kept.signing_key) {
+                (true, true) => "webhook-secrets-kept-both",
+                (true, false) => "webhook-secrets-kept-token",
+                _ => "webhook-secrets-kept-key",
+            };
+            said.push(small(id, look.tr(id), look));
+        }
+        let mut group = group(None, look).children(said);
+        if kept.token || kept.signing_key || forget {
+            group = group.child(
+                parts::checkbox(
+                    "webhook-secrets-forget",
+                    look.tr("webhook-secrets-forget"),
+                    forget,
+                    look,
+                )
+                .on_click(cx.listener(|page, _, _, cx| page.forget_the_secrets(cx))),
+            );
+        }
+        body.push(group.into_any_element());
+    }
     body
 }
 
