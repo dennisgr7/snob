@@ -109,7 +109,7 @@ impl Step {
 }
 
 /// An argument quoted for a POSIX shell when it needs to be.
-fn quoted(arg: &str) -> String {
+pub(crate) fn quoted(arg: &str) -> String {
     let plain = !arg.is_empty()
         && arg
             .chars()

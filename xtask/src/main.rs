@@ -279,8 +279,12 @@ mod tests {
         let steps = telemetry_steps(&asked, Path::new("/home/owner")).unwrap();
         assert_eq!(steps.len(), 1);
         let shown = steps[0].shown();
+        let named = Path::new("/home/owner").join("a.json");
         assert!(
-            shown.ends_with("--example telemetry-summary -- /home/owner/a.json --json"),
+            shown.ends_with(&format!(
+                "--example telemetry-summary -- {} --json",
+                step::quoted(&named.display().to_string())
+            )),
             "{shown}"
         );
         let none = args::parse(&[], &[]).unwrap();
