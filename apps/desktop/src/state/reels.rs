@@ -49,20 +49,25 @@ pub const BESIDE: f32 = 176.0;
 /// Between the column's controls and the comments open beside them.
 pub const BEFORE_COMMENTS: f32 = 16.0;
 
+/// How far the screen's title reaches down its corner of the stage at the
+/// text's plain size, in logical pixels: 14 above its line, the line's 26
+/// and 8 under it.
+pub const TITLE_REACH: f32 = 48.0;
+
 /// The room the reel shown is fitted in, in logical pixels: a stage `wide`
 /// and `tall`, less what is kept beside the column, the comments when they
-/// are open (`comments` wide, zero when closed), and a peek of the reel
-/// before and of the one after.
-pub fn column_room(wide: f32, tall: f32, comments: f32) -> (f32, f32) {
+/// are open (`comments` wide, zero when closed), and above and below it a
+/// peek of the reel before and of the one after, or the title's reach at
+/// `text_scale` when that is more: **the reel shown starts under the
+/// title**, however large the text and however near the column comes.
+pub fn column_room(wide: f32, tall: f32, comments: f32, text_scale: f32) -> (f32, f32) {
     let beside = if comments > 0.0 {
         BESIDE + comments + BEFORE_COMMENTS
     } else {
         BESIDE
     };
-    (
-        (wide - beside).max(160.0),
-        (tall - 2.0 * (PEEK + BETWEEN)).max(200.0),
-    )
+    let around = (PEEK + BETWEEN).max(TITLE_REACH * text_scale);
+    ((wide - beside).max(160.0), (tall - 2.0 * around).max(200.0))
 }
 
 /// How far below its place the column is drawn after a step `dir`, `through`
@@ -1026,13 +1031,22 @@ mod tests {
 
     #[test]
     fn the_column_leaves_a_peek_above_and_below_and_room_beside() {
-        let (wide, tall) = column_room(1000.0, 718.0, 0.0);
+        let (wide, tall) = column_room(1000.0, 718.0, 0.0, 1.0);
         assert_eq!(wide, 1000.0 - BESIDE);
         assert_eq!(tall, 718.0 - 2.0 * (PEEK + BETWEEN));
-        let (narrower, same) = column_room(1000.0, 718.0, 320.0);
+        let (narrower, same) = column_room(1000.0, 718.0, 320.0, 1.0);
         assert_eq!(narrower, wide - 320.0 - BEFORE_COMMENTS);
         assert_eq!(same, tall, "the comments take width alone");
-        assert_eq!(column_room(100.0, 100.0, 0.0), (160.0, 200.0), "never less");
+        assert_eq!(
+            column_room(100.0, 100.0, 0.0, 1.0),
+            (160.0, 200.0),
+            "never less"
+        );
+        assert_eq!(
+            column_room(1000.0, 718.0, 320.0, 2.0),
+            (narrower, 718.0 - 2.0 * 2.0 * TITLE_REACH),
+            "at twice the text the title reaches further down than a peek does"
+        );
     }
 
     #[test]

@@ -59,6 +59,8 @@ const CONTROLS: f32 = 52.0;
 const BESIDE_VIDEO: f32 = 12.0;
 /// How much of itself a reel beside the one shown is drawn with, and with
 /// the pointer on it.
+/// The veil under the title, beside its letters.
+const TITLE_PAD: f32 = 6.0;
 const PEEK_DIMMED: f32 = 0.45;
 const PEEK_POINTED: f32 = 0.8;
 
@@ -111,7 +113,12 @@ pub fn render(
     };
     // The room the column is fitted in: the panel less the controls beside
     // the reel, the comments, and a peek of the reels before and after.
-    let (stage_w, stage_h) = column_room(panel_w, f32::from(vp.height) - frame::BAND, comments_w);
+    let (stage_w, stage_h) = column_room(
+        panel_w,
+        f32::from(vp.height) - frame::BAND,
+        comments_w,
+        look.settings.text_scale,
+    );
     let (_, _, col_w_phys, col_h_phys) = fit_column((
         (stage_w * scale).round().max(2.0) as u32,
         (stage_h * scale).round().max(2.0) as u32,
@@ -349,23 +356,6 @@ pub fn render(
         .top(px(phase.rise))
         .opacity(phase.presence)
         .child(
-            // The screen's one H1, in the corner the column leaves free.
-            div().absolute().top(sp(14.)).left(sp(24.)).child(
-                div()
-                    .id("title")
-                    .test_support()
-                    .role(Role::Heading)
-                    .aria_level(1)
-                    .aria_label(title_text.clone())
-                    .track_focus(&shell.title)
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(sp(20.))
-                    .line_height(sp(26.))
-                    .text_color(color(palette.text))
-                    .child(title_text),
-            ),
-        )
-        .child(
             div()
                 .size_full()
                 .px(sp(24.))
@@ -373,6 +363,36 @@ pub fn render(
                 .items_center()
                 .justify_center()
                 .child(body),
+        )
+        .child(
+            // The screen's one H1, in the stage's corner. It is drawn after
+            // the column, on a veil of the panel: where the window leaves
+            // the column no room beside it, the peek of the reel before
+            // passes under the title and not over it.
+            div().absolute().top(sp(14.)).left(sp(24.)).child(
+                div()
+                    .ml(px(-TITLE_PAD))
+                    .px(px(TITLE_PAD))
+                    .rounded(px(shape::CONTROL_RADIUS))
+                    .bg(color_at(
+                        palette.panel,
+                        if look.translucent() { frame::VEIL } else { 1.0 },
+                    ))
+                    .child(
+                        div()
+                            .id("title")
+                            .test_support()
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .aria_label(title_text.clone())
+                            .track_focus(&shell.title)
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(sp(20.))
+                            .line_height(sp(26.))
+                            .text_color(color(palette.text))
+                            .child(title_text),
+                    ),
+            ),
         )
         .children(share_popup)
         .into_any_element()

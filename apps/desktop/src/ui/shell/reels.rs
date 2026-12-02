@@ -1340,7 +1340,7 @@ impl Drop for ReelsPage {
 }
 
 /// Computes the 9:16 column size in physical pixels for the current window.
-pub(crate) fn initial_column(window: &Window) -> (u32, u32) {
+pub(crate) fn initial_column(window: &Window, text_scale: f32) -> (u32, u32) {
     let vp = window.viewport_size();
     let scale = window.scale_factor();
     // What the screen fits it in once drawn, so the first reel is decoded
@@ -1349,6 +1349,7 @@ pub(crate) fn initial_column(window: &Window) -> (u32, u32) {
         f32::from(vp.width) - frame::RAIL,
         f32::from(vp.height) - frame::BAND,
         0.0,
+        text_scale,
     );
     let (_, _, w, h) = fit_column((
         (avail_w * scale).round().max(2.0) as u32,
@@ -1373,8 +1374,9 @@ impl Shell {
         self.leave_reels(PauseCause::LeaveSection, window, cx);
         self.reels_visit += 1;
         let visit = self.reels_visit;
-        let reduce = Look::now(cx).settings.reduce_motion;
-        let column = initial_column(window);
+        let settings = &Look::now(cx).settings;
+        let (reduce, text_scale) = (settings.reduce_motion, settings.text_scale);
+        let column = initial_column(window, text_scale);
         let backend = self.backend.clone();
         let system = Rc::clone(&self.system);
         let shell = cx.entity().downgrade();
@@ -1411,12 +1413,13 @@ impl Shell {
         act!(cx, self.backend, AppAction::ReelsRetry);
         self.reels_visit += 1;
         let visit = self.reels_visit;
-        let reduce = Look::now(cx).settings.reduce_motion;
+        let settings = &Look::now(cx).settings;
+        let (reduce, text_scale) = (settings.reduce_motion, settings.text_scale);
         let column = self
             .reels
             .as_ref()
             .map(|p| p.read(cx).column)
-            .unwrap_or_else(|| initial_column(window));
+            .unwrap_or_else(|| initial_column(window, text_scale));
         self._reels_obs = None;
         if let Some(old) = self.reels.take() {
             old.update(cx, |page, _| {

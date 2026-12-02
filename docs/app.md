@@ -78,7 +78,10 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   ahead (`PlayerEvent::Peek`), so a peek asks Instagram for nothing. On a step the
   column slides from where the peek was (`state::reels::slide`, `motion::REEL_STEP`);
   under less motion it does not move. A peek is for the pointer alone: the arrows
-  beside the reel and the keys are how everything else steps;
+  beside the reel and the keys are how everything else steps. The reel shown starts
+  under the title at any size of text (`TITLE_REACH`), and the title is drawn after
+  the column on a veil of the panel, so where a narrow window brings the column under
+  it, a peek passes under the title;
 - it reports one play start when frame 0 plays visibly, and pauses without resuming by
   itself on focus loss, hide, sleep, shutdown, rest, or leaving;
 - it likes and unlikes through `Heart`, which coalesces presses, on its own task so
