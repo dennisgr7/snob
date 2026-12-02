@@ -775,6 +775,32 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   scrolling as one `Scrolled` a gesture; nothing of it names a reel (docs/app.md, "How
   it is put together", "Reels").
 
+### Reading what people handed over
+
+`cargo xtask telemetry <export>...` runs snob-engine's example `telemetry-summary` on
+the files (`--json` after `--` prints the summary alone). No byte of it ships.
+
+- **Several exports are one summary** (`merge`), with each file's depth, snob, system
+  and days listed first. Runs are numbered per file, so they add up.
+- **Failures by class and call**: what failed by class, the requests that failed by call
+  and class, the use cases that did not end `ok` with their reasons, and, from
+  `failures` and `full` exports, each failure handed over grouped by kind, call and
+  class, with the last events before the newest one.
+- **A panic's place** is turned back by hashing this checkout's `.rs` files with
+  `SourceId::of`, then, for what is left, the standard library's sources (`rust-src`)
+  and the dependencies cargo unpacked; the lines are this checkout's, so read the
+  panicking version's with `git show v<version>:<file>`. The version is that of the run
+  that panicked when its `Started` was handed over.
+- **A native crash** is listed by system, version, program (snob or the app, from its
+  run's `Started`), code and offset, with the release asset holding the symbols and the
+  command that reads the offset (docs/release.md, "Debug symbols").
+- **Answers' structures** that hold an `unknown` key are listed with the paths where it
+  sits (learn the name with `tools/capture`, then append it to `KEYS`), and a call
+  answered in more than one structure across the exports shows what not every one of
+  them holds.
+- **An export from a newer snob** may hold tokens this checkout does not know: it is
+  refused saying so, and read from a newer checkout.
+
 ## Costs worth knowing
 
 A walk is not compute: about 0.69 s of CPU for a 12,000-follower walk against some

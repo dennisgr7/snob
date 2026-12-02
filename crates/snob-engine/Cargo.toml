@@ -157,5 +157,11 @@ proptest.workspace = true
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_StationsAndDesktops", "Win32_UI_Accessibility"] }
 
+# The owner's reading of exported telemetry (`cargo xtask telemetry`); its
+# tests run with the crate's.
+[[example]]
+name = "telemetry-summary"
+test = true
+
 [lints]
 workspace = true

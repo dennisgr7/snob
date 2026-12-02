@@ -17,6 +17,7 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
 | While a branch is under way | `cargo xtask quick-ci [--no-desktop]` | `ci` but the two lines that build snob as it ships (nextest without `--all-features`, snob-cli's clippy without default features), which CI still runs |
 | Before a pull request | `cargo xtask ci [--no-desktop]` | Every line CI runs on this system, in CI's order |
 | For a change Linux may take differently | `cargo xtask docker [cli\|desktop]` | The Linux job in a container |
+| Reading exports people handed over (not a test) | `cargo xtask telemetry <export>...` | snob-engine's example `telemetry-summary` on them (docs/engine.md, "Reading what people handed over") |
 
 - **Arguments after `--` reach nextest**; a filterset given there narrows the flow's own
   (`(<flow>) & (<yours>)`), never widens it.

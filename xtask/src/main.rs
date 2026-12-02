@@ -100,6 +100,16 @@ adds about 5 minutes in the workspace and 6 for the app.
       A first run of cli also builds the image and compiles every crate,
       which was not timed.
 
+  telemetry <export>...                                        8 s to 2 min
+      Not a test: for the owner, reading the files people exported with
+      `snob telemetry export` and handed over. Runs snob-engine's example
+      telemetry-summary on them: their summaries added into one, the
+      failures by class and call, each panic's file and line in this
+      checkout, each native crash with the release's symbols and the
+      command that reads its address, and the answers' structures that
+      hold a key snob does not know or differ between exports. After
+      `--`, `--json` prints the summary alone. The first run compiles it.
+
 After `--`, arguments reach nextest, and a filterset there narrows the
 flow's own (`-- -E 'test(scan)'`, `-- --no-capture`); in the container they
 run its last test line alone, without the lints. With `test desktop` alone
@@ -154,9 +164,15 @@ fn main() -> ExitCode {
         "docker" => {
             args::parse(rest, &[]).and_then(|asked| Ok((ci::docker_steps(&asked)?, asked.print)))
         }
+        "telemetry" => args::parse(rest, &[]).and_then(|asked| {
+            Ok((
+                telemetry_steps(&asked, &env::current_dir().map_err(|e| e.to_string())?)?,
+                asked.print,
+            ))
+        }),
         other => Err(format!(
-            "no flow `{other}` (test, affected, verify, quick-ci, ci, docker; `cargo xtask` lists \
-             them)"
+            "no flow `{other}` (test, affected, verify, quick-ci, ci, docker, telemetry; `cargo \
+             xtask` lists them)"
         )),
     };
     match planned {
@@ -166,6 +182,36 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// The owner's summary of the exports named, each path made whole against
+/// `here`, the directory the flow was started in: the step runs at the root.
+fn telemetry_steps(asked: &args::Args, here: &Path) -> Result<Vec<step::Step>, String> {
+    if asked.words.is_empty() {
+        return Err("telemetry takes the exported files to read".to_string());
+    }
+    let files: Vec<String> = asked
+        .words
+        .iter()
+        .map(|file| here.join(file).display().to_string())
+        .collect();
+    Ok(vec![
+        step::Step::cargo(
+            step::Dir::Root,
+            &[
+                "run",
+                "--quiet",
+                "--locked",
+                "-p",
+                "snob-engine",
+                "--example",
+                "telemetry-summary",
+                "--",
+            ],
+        )
+        .with_args(&files)
+        .with_args(&asked.extra),
+    ])
 }
 
 #[cfg(test)]
@@ -188,7 +234,7 @@ mod tests {
             })
             .map(|line| (line.chars().count(), line))
             .collect();
-        assert_eq!(ends.len(), 6, "{ends:?}");
+        assert_eq!(ends.len(), 7, "{ends:?}");
         assert!(ends.iter().all(|(end, _)| *end == ends[0].0), "{ends:?}");
     }
 
@@ -204,7 +250,15 @@ mod tests {
 
     #[test]
     fn the_help_names_every_flow_and_every_part() {
-        for flow in ["test", "affected", "verify", "quick-ci", "ci", "docker"] {
+        for flow in [
+            "test",
+            "affected",
+            "verify",
+            "quick-ci",
+            "ci",
+            "docker",
+            "telemetry",
+        ] {
             assert!(HELP.contains(&format!("\n  {flow} ")), "{flow}");
         }
         for part in parts::PARTS {
@@ -213,5 +267,23 @@ mod tests {
         for target in parts::TARGETS {
             assert!(HELP.contains(target), "{target}");
         }
+    }
+
+    #[test]
+    fn telemetry_reads_the_files_named_from_where_it_was_started() {
+        let asked = args::parse(
+            &["a.json".to_string(), "--".to_string(), "--json".to_string()],
+            &[],
+        )
+        .unwrap();
+        let steps = telemetry_steps(&asked, Path::new("/home/owner")).unwrap();
+        assert_eq!(steps.len(), 1);
+        let shown = steps[0].shown();
+        assert!(
+            shown.ends_with("--example telemetry-summary -- /home/owner/a.json --json"),
+            "{shown}"
+        );
+        let none = args::parse(&[], &[]).unwrap();
+        assert!(telemetry_steps(&none, Path::new("/")).is_err());
     }
 }
