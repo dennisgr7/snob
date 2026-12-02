@@ -238,7 +238,9 @@ async fn the_page_lists_what_was_kept_and_says_a_run_waits_for_snob(cx: &mut Tes
         );
         let next = window.find("automation-next");
         assert!(
-            next.label().unwrap_or_default().contains("when snob is running"),
+            next.label()
+                .unwrap_or_default()
+                .contains("when snob is running"),
             "{:?}",
             next.label()
         );

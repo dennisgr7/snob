@@ -214,10 +214,7 @@ impl AutomationsBackend for EngineBackend {
     fn scheduler_alive(&self) -> Answer<bool> {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::scheduler_alive(
-                &paths,
-                snob_core::clock::now(),
-            )
+            snob_engine::automation::automations::scheduler_alive(&paths, snob_core::clock::now())
         })
     }
 

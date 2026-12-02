@@ -994,11 +994,15 @@ fn row(
                 look,
             )
             .child(
-                toggle("settings-schedules", look.tr("settings-schedules"), on, look).on_click(
-                    move |_, _, cx| {
-                        page.update(cx, |page, cx| page.run_schedules(!on, cx));
-                    },
-                ),
+                toggle(
+                    "settings-schedules",
+                    look.tr("settings-schedules"),
+                    on,
+                    look,
+                )
+                .on_click(move |_, _, cx| {
+                    page.update(cx, |page, cx| page.run_schedules(!on, cx));
+                }),
             )
             .into_any_element()
         }

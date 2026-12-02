@@ -318,17 +318,12 @@ fn library(
                                     .text_color(color(palette.text))
                                     .child(when),
                             )
-                            .child(
-                                div()
-                                    .text_color(color(palette.secondary))
-                                    .child(what)
-                                    .when(!kept.available, |row| {
-                                        row.child(format!(
-                                            " · {}",
-                                            look.tr("automation-result-gone")
-                                        ))
-                                    }),
-                            ),
+                            .child(div().text_color(color(palette.secondary)).child(what).when(
+                                !kept.available,
+                                |row| {
+                                    row.child(format!(" · {}", look.tr("automation-result-gone")))
+                                },
+                            )),
                     )
                     .child(div().flex().gap(sp(6.)).child(open).child(folder))
             })),
