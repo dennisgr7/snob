@@ -239,7 +239,7 @@ pub fn history_head(conn: &Connection) -> Result<i64, StoreError> {
 }
 
 /// Records that everything up to this capture has been reported. Runs inside
-/// the caller's transaction ([`commit_report`]); `at` is one moment for every
+/// the caller's transaction ([`commit_report_all`]); `at` is one moment for every
 /// list of a report.
 ///
 /// **Unconditional on purpose.** Two overlapping runs can put the mark back on
@@ -361,14 +361,8 @@ pub struct Queued<'a> {
     pub form: Option<&'a super::deliveries::Form>,
 }
 
-/// Commits a report in **one transaction**: queues it, then moves the marks
-/// it makes stale. The report has to be durable with the mark that retires
-/// it, or a process killed in between loses a window for good; delivery is
-/// at-least-once, deduplicated on `run_id`.
-///
-/// `marks` names only the lists the report spoke about, `posts` what it
-/// concluded about the account's posts (written nowhere else), and
-/// `rename_cursor` is `None` when no rename window was read.
+/// [`commit_report_all`] with at most one delivery.
+#[cfg(any(test, feature = "fixtures"))]
 #[expect(
     clippy::too_many_arguments,
     reason = "everything one report commits, in the one transaction that has to hold it"
@@ -397,8 +391,15 @@ pub fn commit_report(
     .pop())
 }
 
-/// [`commit_report`] queuing a report for each of `deliveries`, in the one
-/// transaction that moves the marks.
+/// Commits a report in **one transaction**: queues it for each of
+/// `deliveries`, then moves the marks it makes stale. The report has to be
+/// durable with the mark that retires it, or a process killed in between
+/// loses a window for good; delivery is at-least-once, deduplicated on
+/// `run_id`.
+///
+/// `marks` names only the lists the report spoke about, `posts` what it
+/// concluded about the account's posts (written nowhere else), and
+/// `rename_cursor` is `None` when no rename window was read.
 #[expect(
     clippy::too_many_arguments,
     reason = "everything one report commits, in the one transaction that has to hold it"
