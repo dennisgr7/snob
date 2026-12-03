@@ -246,7 +246,9 @@ fn launchd_install_bootstraps_the_agent_in_the_user_s_gui_domain() {
     assert!(installed.started && installed.notes.is_empty());
     let plist = place
         .home
-        .join("Library/LaunchAgents/dev.dennisgr7.snob.watch.plist");
+        .join("Library")
+        .join("LaunchAgents")
+        .join("dev.dennisgr7.snob.watch.plist");
     assert!(std::fs::read_to_string(&plist).unwrap().contains(MARK));
     assert_eq!(
         script.started,
