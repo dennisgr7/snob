@@ -11,7 +11,8 @@ pub mod stories;
 use std::path::PathBuf;
 
 use serde_json::{Map, Value};
-use snob_engine::actions::media::{Bounds, Selection, VideosAsked};
+use snob_core::doc::saved::Saved;
+use snob_engine::actions::media::{self, Bounds, Selection, VideosAsked};
 use snob_engine::local::watch_config::VideoQuality;
 
 use crate::tools::cases::Found;
@@ -31,6 +32,12 @@ pub fn parse(
         .or_else(|| download_post::parse(name, args, offer))
         .or_else(|| download_stories::parse(name, args, offer))
         .or_else(|| download_highlights::parse(name, args, offer))
+}
+
+/// The photos a download saved, handed to the agent as images beside the
+/// answer (`actions::media::saved_pictures`).
+fn saved_photos(saved: &Saved) -> Vec<Value> {
+    media::saved_pictures(&saved.report)
 }
 
 /// Where a download goes: the directory the server was given, and no other.

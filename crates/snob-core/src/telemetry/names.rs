@@ -472,5 +472,7 @@ closed! {
         OpenTelemetrySettings = "open_telemetry_settings",
         ExportAfterFailure = "export_after_failure",
         DismissExportOffer = "dismiss_export_offer",
+        AutomationDelete = "automation_delete",
+        AutomationRename = "automation_rename",
     }
 }

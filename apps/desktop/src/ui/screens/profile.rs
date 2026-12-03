@@ -33,6 +33,7 @@ use crate::theme::motion;
 use crate::theme::tokens::{frame, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
+use crate::ui::glow::{Fit, Glow, Key, Picture};
 use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Tone, icon};
@@ -184,6 +185,9 @@ struct Shown {
     picture_drawn: Rc<Cell<Bounds<Pixels>>>,
     options_drawn: Rc<Cell<Bounds<Pixels>>>,
     picture_clip: Rc<Cell<Bounds<Pixels>>>,
+    /// What the band takes its light from: the posts and the highlights'
+    /// covers, as they go under it.
+    glow: Glow,
 }
 
 /// The profile shown.
@@ -222,6 +226,7 @@ pub fn render(
             picture_drawn: page.picture_drawn.clone(),
             options_drawn: page.options_drawn.clone(),
             picture_clip: page.picture_clip.clone(),
+            glow: shell.glow.clone(),
         }
     };
     let layout = shell.pages.layout;
@@ -1677,6 +1682,16 @@ fn highlights(shown: &Shown, came: f32, look: &Look, window: &mut Window) -> Opt
                     }
                     None => initial_tile(&letter, palette).into_any_element(),
                 });
+            let cover = match &highlight.cover {
+                Some(path) => shown.glow.under(
+                    cover,
+                    Key::highlight(path, at),
+                    Picture::File(path.clone()),
+                    Fit::Cover,
+                    here * came,
+                ),
+                None => cover,
+            };
             div()
                 .id(("profile-highlight", at))
                 .test_support()
@@ -1921,8 +1936,8 @@ fn tab_content(
         };
         let ending = ending(shown, end, tiles, look, window, cx);
         match showing {
-            Showing::Grid => grid(tiles, &since, columns, ending, look, window),
-            Showing::List => list(tiles, &since, ending, look, window),
+            Showing::Grid => grid(tiles, &since, columns, ending, &shown.glow, look, window),
+            Showing::List => list(tiles, &since, ending, &shown.glow, look, window),
         }
     };
     // What could not be read is said above what the cache kept of it.
@@ -2091,8 +2106,9 @@ fn kind_icon(kind: TileKind) -> Option<&'static str> {
 }
 
 /// A post's small picture filling its place, or its kind's drawing while
-/// there is none.
-fn thumb(tile: &Tile, at: usize, look: &Look) -> impl IntoElement {
+/// there is none. The picture lights the band as it goes under it, as much
+/// as the post is `here`.
+fn thumb(tile: &Tile, at: usize, here: f32, glow: &Glow, look: &Look) -> impl IntoElement {
     let palette = look.palette;
     let drawing = kind_icon(tile.kind).unwrap_or(assets::PHOTO);
     let empty = move || {
@@ -2103,7 +2119,7 @@ fn thumb(tile: &Tile, at: usize, look: &Look) -> impl IntoElement {
             .justify_center()
             .child(icon(drawing, 22.).text_color(color_at(palette.secondary, 0.7)))
     };
-    div()
+    let square = div()
         .id(("profile-thumb", at))
         .test_support()
         .size_full()
@@ -2122,7 +2138,17 @@ fn thumb(tile: &Tile, at: usize, look: &Look) -> impl IntoElement {
                 .test_support()
                 .into_any_element(),
             None => empty().into_any_element(),
-        })
+        });
+    match &tile.thumb {
+        Some(path) => glow.under(
+            square,
+            Key::post(path, at),
+            Picture::File(path.clone()),
+            Fit::Cover,
+            here,
+        ),
+        None => square,
+    }
 }
 
 /// The posts of a tab as a grid of squares, and what is said under them.
@@ -2131,6 +2157,7 @@ fn grid(
     since: &Since<'_>,
     columns: usize,
     ending: Option<AnyElement>,
+    glow: &Glow,
     look: &Look,
     window: &mut Window,
 ) -> AnyElement {
@@ -2171,7 +2198,7 @@ fn grid(
                         .w_full()
                         .aspect_square()
                         .relative()
-                        .child(thumb(tile, at, look))
+                        .child(thumb(tile, at, here, glow, look))
                         .children(badge),
                 )
         }))
@@ -2185,6 +2212,7 @@ fn list(
     tiles: &Tiles,
     since: &Since<'_>,
     ending: Option<AnyElement>,
+    glow: &Glow,
     look: &Look,
     window: &mut Window,
 ) -> AnyElement {
@@ -2244,7 +2272,12 @@ fn list(
                 .relative()
                 .left(px(moved.travels * (1.0 - here)))
                 .opacity(here)
-                .child(div().flex_none().size(sp(64.)).child(thumb(tile, at, look)))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(sp(64.))
+                        .child(thumb(tile, at, here, glow, look)),
+                )
                 .child(
                     div()
                         .flex_1()

@@ -98,6 +98,7 @@ pub enum Asked {
     ForgetRecorded,
     Recorded(u32),
     ExportRecorded(snob_core::telemetry::Depth, PathBuf),
+    RememberDiagnosticsLevel(snob_core::telemetry::Depth),
     NoticeDue,
     NoticeShown,
     OfferDue,
@@ -236,6 +237,8 @@ struct State {
     /// Whether the setting records, and whether the environment says not.
     telemetry_on: bool,
     telemetry_env_off: bool,
+    /// How much the diagnostic data written to a file holds.
+    diagnostics: snob_core::telemetry::Depth,
     /// Whether the app has yet to say that snob records.
     notice_due: bool,
     /// Whether every export fails.
@@ -355,6 +358,7 @@ impl Scripted {
             recorded: Vec::new(),
             telemetry_on: true,
             telemetry_env_off: false,
+            diagnostics: snob_core::telemetry::Depth::Stats,
             notice_due: false,
             export_fails: false,
             offer: None,

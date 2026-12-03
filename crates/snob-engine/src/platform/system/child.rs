@@ -28,6 +28,19 @@ use std::process::{Command, ExitStatus, Stdio};
 const CREATION_FLAGS: u32 = windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
     | windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
 
+/// Gives `command` no console window on Windows, for a console program
+/// started from the windowed app outside [`start`]: ffmpeg asked its version,
+/// or joining a download's tracks. Nothing elsewhere.
+pub fn without_a_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 /// A program started here, ended with its job or its group when dropped.
 pub struct Child {
     inner: std::process::Child,

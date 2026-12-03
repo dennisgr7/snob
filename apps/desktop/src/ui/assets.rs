@@ -53,6 +53,11 @@ icons! {
     MINUS = "minus.svg";
     FIT = "fit.svg";
     SCHEDULE = "schedule.svg";
+    ON_DEVICE = "on-device.svg";
+    CLIENT_CLAUDE = "client-claude.svg";
+    CLIENT_OPENAI = "client-openai.svg";
+    CLIENT_CURSOR = "client-cursor.svg";
+    CLIENT_META = "client-meta.svg";
     FOLLOWERS = "followers.svg";
     WEBHOOK = "webhook.svg";
     CONDITION = "condition.svg";
@@ -86,6 +91,8 @@ icons! {
     HEART_FILLED = "heart-filled.svg";
     COMMENT = "comment.svg";
     SHARE = "share.svg";
+    TRASH = "trash.svg";
+    RENAME = "rename.svg";
 }
 
 /// The drawing of the browser the engine calls `name`: its own mark, drawn
@@ -125,7 +132,7 @@ mod tests {
 
     #[test]
     fn every_drawing_named_is_built_in_and_is_a_drawing() {
-        assert_eq!(ALL.len(), 66);
+        assert_eq!(ALL.len(), 73);
         for (name, bytes) in ALL {
             let loaded = Assets.load(name).unwrap().expect("built in");
             assert_eq!(&*loaded, *bytes);

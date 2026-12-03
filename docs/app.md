@@ -45,6 +45,20 @@ whether or not it is enabled.
   plain color, and it is opaque where the system asks for more contrast or less
   transparency. A heading that stays is drawn after its list, so a screen reader meets
   it after the list; Tab still reaches it first (the list is a tab group).
+- **A picture under the band lights it** (`ui::glow`, `state::glow`), as frosted glass
+  would: a profile's posts and its highlights' covers as they scroll under it, and in
+  Reels the still of the reel left above, which goes on under it. Each picture is
+  read once into a few colors per column, and each color is drawn as a rectangle blurred
+  with a deviation of 16 px (a box shadow, GPUI's only blur) and cut at the band, so the
+  light follows the scroll and a reel's step with no motion of its own. A color comes in
+  over 260 ms from the band's own and goes out over 250 ms when its picture is drawn no
+  more (120 ms under less motion). It is held to the band's contrast: 4.5:1 for the
+  words in both themes, and the pink name told from it by 1.9:1 and by 0.25 in Oklab,
+  so a pink picture pales under it. A frame draws at most 96 such
+  rectangles, the most lit pictures keeping their columns and the rest their mean. **The
+  reel playing is never read**: it is 52 px under the band, out of the blur's 48 px, and
+  reading a video each frame is a cost this does not pay. Nothing glows where the veil
+  is opaque (more contrast, less transparency, the battery saver).
 - **A control answers the pointer** (`ui::lively`, `state::touch`): a wash that comes
   and goes under it, a flash as it is pressed, and, where the control is a drawing
   alone, the drawing dipping under the press and popping as what it stands for turns
@@ -96,6 +110,14 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   under the title at any size of text (`TITLE_REACH`), and the title is drawn after
   the column on a veil of the panel, so where a narrow window brings the column under
   it, a peek passes under the title;
+- **a step back is drawn at once**: the files of the `KEPT_BEHIND` (3) reels before the
+  one shown stay on disk with the picture last drawn of each (`backend::reels`), a reel
+  whose files are there opens without the account opened again, and the player keeps the
+  reel before started ahead from its first frame (`Player::keep_behind`), so it plays as
+  the next one does. What is kept stands alone for `KEPT_ALONE` (250 ms) before the ring
+  says the reel is still opening;
+- a press on a control over the video (the mute toggle) never reaches the video, which
+  pauses on a press going down;
 - it reports one play start when frame 0 plays visibly, and pauses without resuming by
   itself on focus loss, hide, sleep, shutdown, rest, or leaving;
 - it likes and unlikes through `Heart`, which coalesces presses, on its own task so
@@ -122,10 +144,16 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
 ### Automations
 
 - **An introduction** shown once an account, then a grid of cards with its search, each
-  the automation's steps in words and when it runs.
+  the automation's steps in words and when it runs. **A card's menu** (a right press, or
+  Shift+F10) offers "Run now" first, then "Rename", "Open editor" and "Delete"
+  (`ui::automations_menu`); `watch.toml`'s automation is neither renamed nor deleted from
+  the app.
+- **Deleting is asked first**, from the menu or the trash beside an automation's pencil:
+  focus starts on "Cancel", Escape is "Cancel", and a yes removes it with its history, its
+  library and its webhooks' secrets (`Backend::remove_automation`), then shows the list.
 - **An automation's page**: its runs on the left, each said in the app's language with
-  what it found, and "Running" while one goes; its flow in words, a pencil to edit, and a
-  run now; and its library (`Backend::automation_library`, docs/engine.md,
+  what it found, and "Running" while one goes; its flow in words, a pencil to edit, a
+  trash, and a run now; and its library (`Backend::automation_library`, docs/engine.md,
   "Automations"), each result opened in the system's viewer or shown in its folder, one
   gone said so. "Next run" adds that it waits until snob is running when no scheduler
   asked in the last 30 minutes (`Backend::scheduler_alive`).
@@ -207,16 +235,28 @@ for any other account opened from one of its lists:
 
 ### Settings
 
-The theme and the language chosen over the system's; the log; the agents' section, the
+The theme and the language chosen over the system's; the agents' section, the
 MCP server's settings as the engine keeps them (`api::mcp`, the same `snob mcp settings`
-changes): the writes and how many a day, what a yes in the chat confirms, any account,
-the card, where downloads go and the HTTP address (shown, changed from the command
-line), the key named by its fingerprint, and a client's configuration, the address and
-the key copied on a press. The usage record (`api::telemetry`, as `snob telemetry`):
-the switch, off and not pressed while `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` is set;
-how much is kept and since when, with the newest 200 events read as lines in a view
-over the page that Escape closes; the export, at the depth chosen, into a folder the
-person chooses, the file said where it was written; and forgetting it all. Last, so what
+changes): first a grid of apps, each a tile that copies the configuration its client
+reads (ChatGPT's app reads Codex's), or, for a client that reaches only a public HTTPS
+address (Grok, Muse), copies that address once one is kept and otherwise says how to
+serve it; then, folded until opened, the permissions (follow and unfollow, and a reel's like, each its own switch, and how many a day
+only while there are any) and the advanced part (where downloads go, the HTTP address and
+the key, named by its fingerprint and copied on a press). A yes in the chat, any account
+and the card are left to the command line: the app keeps their defaults, the card always
+drawn where a client can. The diagnostic data, one section for what snob records of
+its use (`api::telemetry`, as `snob telemetry`) and the app's log: first the level an
+export holds (counts, failures or everything, `Depth`; the counts until the person
+chooses more, remembered in `desktop.json`), with a lock and the sentence that none of it
+leaves the computer. **The app has no switch to stop recording**: the counts are the
+least it keeps, and left off by `snob telemetry off` the section turns it on again on a
+press; while `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` is set it says so and offers nothing.
+Then how much is kept and since when, the log's folder, the newest 200 events read as
+lines in a view over the page that Escape closes, and the log's detailed switch; then the
+export into a folder the person chooses, the file said where it was written, and the
+diagnostic report copied. An export offered after a failure holds the failures at
+least, or the level chosen when it holds more. Forgetting it all is on the storage's
+line of the diagnostic data, beside what it weighs. Last, so what
 deletes ends the page, what snob keeps on the computer: the disk it is on, and each account's, signed in or not, with its cache to
 clear and its history to delete after a question. A clearing or a deletion is the
 shell's and runs on in the engine whatever screen is shown.
@@ -277,7 +317,8 @@ with what the app shows instead:
   its results (`filters.rs`) and its row on Home (`home.rs`), the Reels viewer
   (`reels.rs`, with its wheel accumulator and key table), how wide a panel at a view's
   right is and when a list's is a sheet (`panel.rs`), how often the window is drawn
-  while something moves (`frames.rs`), and what the recorder is told of the screens,
+  while something moves (`frames.rs`), what a picture under the band lights it with
+  (`glow.rs`), and what the recorder is told of the screens,
   the flow, the displays, the GPU, how a reel played, the frames and the scrolling
   (`telemetry.rs`). No window, clock or network there.
 - **What the app records of its use** (docs/engine.md, "Telemetry") is begun in
@@ -522,6 +563,10 @@ steps as pictures, one of the window when it failed, and the app's log.
   reel plays), `frames`, `mean_ms`, `p95_ms`, `worst_ms`, `hz`, `ended_ms_ago`, the
   `display`, whether the window was `active` and the `power` mode at its last frame, and
   the `thermal` state.
+- **The band's glow asks for a frame only while a color comes in or goes out.** Lit and
+  still, or following a scroll that draws the window anyway, it asks for none and keeps
+  no timer; a picture that glows was already decoded to be drawn, and is reduced to its
+  colors once (`tests/app/glow.rs`, `a_glow_arrived_asks_for_no_frame`).
 - **Not looked at and still for ten seconds, it rests** (`state/rest.rs`): its own
   process goes to EcoQoS and the lowest priority on Windows, which Task Manager marks
   with its efficiency leaf, and to `SCHED_BATCH` on Linux; macOS's App Nap does the same

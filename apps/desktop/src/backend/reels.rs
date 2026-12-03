@@ -21,6 +21,14 @@ use crate::player::MediaOpener;
 #[cfg(feature = "testing")]
 use crate::player::{AudioStream, FrameReader, OpenedVideo, ReelMeta};
 
+/// How many reels before the one shown stay ready to come back to at once:
+/// their files on disk and the picture last drawn of each, so a quick
+/// scroll back reads nothing again. Three is as far as a flick or two of
+/// the wheel goes; each costs its files (a few MB: the track fitted to the
+/// column and the sound) and one frame at the column's size (2.6 MB for a
+/// 1080p display's 608 by 1080 column, 10.5 MB for a 4K display's).
+pub const KEPT_BEHIND: usize = 3;
+
 /// Opaque identifier of a reel in the feed (its media pk).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ReelId(pub u64);

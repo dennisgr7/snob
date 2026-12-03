@@ -39,6 +39,7 @@ use crate::state::shelf::Shelf;
 use crate::state::steps::WebhookForm;
 
 use super::automations_editor::{Dialog, Leave, NodeMenu, Wire};
+use super::automations_menu::{CardMenu, Deleting, Renaming};
 use crate::ui::input::act;
 use snob_core::telemetry::AppAction;
 
@@ -293,6 +294,14 @@ pub(crate) struct AutomationsPage {
     pub editor: Editor,
     /// What scrolls the list of automations.
     pub list_scroll: gpui_kit::ScrollHandle,
+    /// The menu of a card, the question deleting asks and the dialog that
+    /// renames, while one is open (`automations_menu`).
+    pub card_menu: Option<CardMenu>,
+    pub deleting: Option<Deleting>,
+    pub renaming: Option<Renaming>,
+    /// Where each card was last drawn, by its automation's id: what a menu
+    /// opened by a key opens under.
+    pub cards_drawn: Rc<std::cell::RefCell<std::collections::HashMap<String, Bounds<Pixels>>>>,
     _watching: Subscription,
 }
 
@@ -478,6 +487,10 @@ impl AutomationsPage {
             born: now,
             editor: Editor::new(true, cx),
             list_scroll: gpui_kit::ScrollHandle::new(),
+            card_menu: None,
+            deleting: None,
+            renaming: None,
+            cards_drawn: Rc::default(),
             _watching: watching,
         }
     }
@@ -554,6 +567,16 @@ impl AutomationsPage {
         cx: &mut Context<Self>,
     ) {
         act!(cx, self.backend, AppAction::AutomationOpen);
+        self.show_the_automation(id, window, cx);
+    }
+
+    /// The page of the automation `id`, its history read.
+    pub(crate) fn show_the_automation(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open = Some(Opened::new(id.clone()));
         let automation = self.automations.iter().find(|one| one.id == id).cloned();
         self.shell

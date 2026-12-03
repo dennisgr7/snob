@@ -93,11 +93,13 @@ and changed by `snob mcp settings` and by the app's MCP settings through the use
 no agent is offered them.
 
 - **A flag only adds** (`mcp_server::resolve`): `--allow-writes` turns the writes on
-  whatever is kept, `--confirm-in-chat` and `--max-writes-per-day` replace what is kept,
+  whatever is kept (`--allow-follows` and `--allow-likes` one kind each, kept apart in
+  `mcp.json` only once they differ), `--confirm-in-chat` and `--max-writes-per-day` replace what is kept,
   and `--no-ui` is the one flag that turns off what is kept (the card, "The yes"). A
   server held to one account (`--account`, `SNOB_ACCOUNT`) takes no kept `any_account`;
   only the flag is refused beside it. A kept downloads directory that is gone offers no
-  download, said in the log.
+  download, said in the log; with none kept or given, the system's downloads folder is
+  where they go.
 - **A server reads them when it starts**, and keeps what it read until its client starts
   it again.
 - **`snob mcp --listen` given no address** serves at the one kept (`--listen` of `snob
@@ -170,8 +172,8 @@ settings copy from too), printed, never written.
 | `snob_post_download` | `post --download --json` into `--downloads-dir` (`api::media::DownloadPost`) | no (the client's prompt) | with `--downloads-dir` |
 | `snob_fetch` | `fetch <url> --into=<downloads dir> --json`: one file from the CDN, never over one there | no | with `--downloads-dir` |
 | `snob_stories_download`, `snob_highlights_download` | `stories -d`, `highlights <n> -d`, with `--json`, into `--downloads-dir` (`api::media::{DownloadStories, DownloadHighlights}`); a story's videos with `quality` (`compat` unless asked) | no | with `--downloads-dir` |
-| `snob_follow`, `snob_unfollow` | `follow`, `unfollow` | yes | with `--allow-writes` |
-| `snob_like`, `snob_unlike` | `like`, `unlike` of a reel named by its link or code (`reel`); a post refused, its link before anything is read | yes | with `--allow-writes` |
+| `snob_follow`, `snob_unfollow` | `follow`, `unfollow` | yes | with `--allow-writes` or `--allow-follows` |
+| `snob_like`, `snob_unlike` | `like`, `unlike` of a reel named by its link or code (`reel`); a post refused, its link before anything is read | yes | with `--allow-writes` or `--allow-likes` |
 | `snob_logout` | `logout --only=<name>` | yes, naming the account | always |
 | `snob_accounts` | `account list --json` | no | with `--any-account` |
 | `snob_account_use`, `snob_logout_all`, `snob_purge` | `account use <name>`, `logout --all`, `purge --yes` (one account's, as its `--account`); none takes `as_account` | yes (`About::Accounts`) | with `--any-account` |
@@ -318,13 +320,18 @@ takes no permit and is not counted.
   `MAX_SMALL_PICTURE` is a `missing` entry), saved into `--downloads-dir` as
   `<user>-<digest>` (`actions::media::short_digest`) only with `save`, so a changed
   picture is a new file and the same one is not written again.
+- **A download hands back its photos too** (`tools::cases::media::saved_photos`): each
+  photo it saved, read back from the directory, goes out as image content beside the
+  answer, held as a listing's small pictures are (a photo over `MAX_SMALL_PICTURE`, or
+  past 4 MiB in all, is a `missing` entry); a video never.
 - **No path on this computer reaches an agent either**: a saved picture, a fetched file
   and a download's files are told by their name (`saved.file`, `file`), never by where
   they are (`api::media::Pfp` by `Cx::by`, `Fetched::AGENT_DROPS`,
   `Saved::AGENT_DROPS`), and a download's failure names no path (`api::media`'s
   `told_to`).
 - **Files go only into the directory the person named** (`--downloads-dir`, which must
-  exist), under the names every download gets, and **none is written over**
+  exist), else the system's downloads folder (`mcp_server::system_downloads`, never in a
+  sandbox), under the names every download gets, and **none is written over**
   (`actions::media::save_named`). A push-back ends the run
   (`actions::media::ends_the_run`).
 - **Stories and highlights are saved by their ids**: `stories -d --json` and

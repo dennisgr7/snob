@@ -23,15 +23,15 @@ async fn at_home(cx: &mut TestAppContext, backend: Scripted) -> App {
     app
 }
 
-async fn at_the_usage_record(cx: &mut TestAppContext, backend: Scripted) -> App {
+async fn at_the_diagnostic_data(cx: &mut TestAppContext, backend: Scripted) -> App {
     let app = at_home(cx, backend).await;
     app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     app.click(cx, "settings-search");
-    app.in_window(cx, |window, cx| window.input("usage record", cx));
+    app.in_window(cx, |window, cx| window.input("diagnostic data", cx));
     app.until(cx, |window, _| {
-        window.try_find("settings-telemetry-on").is_some()
+        window.try_find("settings-diagnostics-level").is_some()
     })
     .await;
     app
@@ -111,19 +111,29 @@ async fn entering_a_screen_and_pressing_a_control_are_recorded(cx: &mut TestAppC
     assert!(!said.contains("\"me\""), "{said}");
 }
 
-/// The switch turns recording off where the engine keeps it, and nothing the
-/// app does after is recorded; on again, it records again.
+/// The section has no switch to stop recording: the level is its first
+/// control, the counts by default, remembered when changed, and the section
+/// says that none of it leaves the computer.
 #[gpui_kit::test]
-async fn the_switch_turns_it_off(cx: &mut TestAppContext) {
-    let app = at_the_usage_record(cx, me()).await;
+async fn the_level_comes_first_and_nothing_turns_it_off(cx: &mut TestAppContext) {
+    let app = at_the_diagnostic_data(cx, me()).await;
     app.in_window(cx, |window, _| {
         assert_eq!(
-            window.find("settings-telemetry").role(),
+            window.find("settings-diagnostics").role(),
             Some(Role::Heading)
         );
-        let switch = window.find("settings-telemetry-on");
-        assert_eq!(switch.role(), Some(Role::Switch));
-        assert_eq!(switch.checked(), Some(true));
+        assert!(window.try_find("settings-telemetry-on").is_none());
+        assert_eq!(
+            window.find("diagnostics-level-stats").checked(),
+            Some(true),
+            "the counts until more is chosen"
+        );
+        let private = window
+            .find("settings-diagnostics-private")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(private.contains("stays on this computer"), "{private}");
     });
     assert_eq!(
         screens(&app.backend).last(),
@@ -131,66 +141,67 @@ async fn the_switch_turns_it_off(cx: &mut TestAppContext) {
         "a search that leaves the section alone is going to it"
     );
 
-    app.click(cx, "settings-telemetry-on");
-    app.until(cx, |window, _| {
-        window.find("settings-telemetry-on").checked() == Some(false)
-    })
-    .await;
-    assert!(app.backend.asked().contains(&Asked::TurnTelemetry(false)));
-    let before = app.backend.recorded().len();
-    app.press(cx, "alt-left");
-    app.until_screen(cx, |screen| *screen == Screen::Home).await;
-    assert_eq!(app.backend.recorded().len(), before, "off records nothing");
+    app.click(cx, "diagnostics-level-failures");
+    assert!(
+        app.backend
+            .asked()
+            .contains(&Asked::RememberDiagnosticsLevel(Depth::Failures))
+    );
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("diagnostics-level-failures").checked(),
+            Some(true)
+        );
+    });
 
-    let app = {
-        app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
-        app.until_screen(cx, |screen| *screen == Screen::Settings)
-            .await;
-        app.click(cx, "settings-search");
-        app.in_window(cx, |window, cx| window.input("usage record", cx));
-        app.until(cx, |window, _| {
-            window.try_find("settings-telemetry-on").is_some()
-        })
-        .await;
-        app
-    };
-    app.click(cx, "settings-telemetry-on");
-    app.until(cx, |window, _| {
-        window.find("settings-telemetry-on").checked() == Some(true)
-    })
-    .await;
-    app.click(cx, "settings-telemetry-see");
+    app.click(cx, "settings-diagnostics-see");
     assert!(app.backend.recorded().contains(&Event::Action {
         action: AppAction::SeeRecorded,
         how: How::Click,
     }));
 }
 
-/// When the environment turns recording off the switch says so and is not
-/// pressed.
+/// Left off from the command line, the section says so and turns it on
+/// again; it is never turned off from here.
 #[gpui_kit::test]
-async fn the_environment_wins_over_the_switch(cx: &mut TestAppContext) {
+async fn left_off_from_the_command_line_it_is_turned_on_here(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.telemetry_off_by_the_setting();
+    });
+    let app = at_the_diagnostic_data(cx, backend).await;
+    app.until(cx, |window, _| {
+        window.try_find("settings-diagnostics-turn-on").is_some()
+    })
+    .await;
+    app.click(cx, "settings-diagnostics-turn-on");
+    app.until(cx, |window, _| {
+        window.try_find("settings-diagnostics-turn-on").is_none()
+    })
+    .await;
+    assert!(app.backend.asked().contains(&Asked::TurnTelemetry(true)));
+    assert!(!app.backend.asked().contains(&Asked::TurnTelemetry(false)));
+}
+
+/// When the environment turns recording off the section says so, and offers
+/// nothing to turn on.
+#[gpui_kit::test]
+async fn the_environment_wins(cx: &mut TestAppContext) {
     let backend = me();
     backend.script(|script| {
         script.telemetry_off_by_the_environment();
     });
-    let app = at_the_usage_record(cx, backend).await;
-    app.in_window(cx, |window, _| {
-        assert_eq!(window.find("settings-telemetry-on").checked(), Some(false));
-        let note = window
-            .find("settings-telemetry-on-label-note")
+    let app = at_the_diagnostic_data(cx, backend).await;
+    app.until(cx, |window, _| {
+        window
+            .find("settings-diagnostics-level-label-note")
             .label()
-            .unwrap_or_default()
-            .to_string();
-        assert!(note.contains("SNOB_TELEMETRY"), "{note}");
+            .is_some_and(|note| note.contains("SNOB_TELEMETRY"))
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("settings-diagnostics-turn-on").is_none());
     });
-    app.click(cx, "settings-telemetry-on");
-    assert!(
-        !app.backend
-            .asked()
-            .iter()
-            .any(|asked| matches!(asked, Asked::TurnTelemetry(_)))
-    );
 }
 
 /// The notice is a card on Home until it is read, then never again; its
@@ -220,7 +231,7 @@ async fn the_notice_is_shown_once(cx: &mut TestAppContext) {
     );
     assert_eq!(screens(&backend).last(), Some(&Recorded::SettingsTelemetry));
     app.until(cx, |window, _| {
-        window.try_find("settings-telemetry-on").is_some()
+        window.try_find("settings-diagnostics-level").is_some()
     })
     .await;
 
@@ -274,20 +285,20 @@ async fn the_notice_is_put_away_when_read(cx: &mut TestAppContext) {
 /// and says where.
 #[gpui_kit::test]
 async fn an_export_writes_the_file_where_chosen(cx: &mut TestAppContext) {
-    let app = at_the_usage_record(cx, me()).await;
+    let app = at_the_diagnostic_data(cx, me()).await;
     let chosen = tempfile::tempdir().expect("a folder");
     app.system
         .set_chosen_folder(Some(chosen.path().to_path_buf()));
-    app.click(cx, "telemetry-depth-full");
+    app.click(cx, "diagnostics-level-full");
     assert_eq!(
         actions(&app.backend).last(),
         Some(&(AppAction::ChooseExportDepth, How::Click))
     );
-    app.click(cx, "settings-telemetry-export");
+    app.click(cx, "settings-diagnostics-export");
     let file = chosen.path().join("snob-telemetry-full.json");
     app.until(cx, |window, _| {
         window
-            .find("settings-telemetry-export-label-note")
+            .find("settings-diagnostics-export-label-note")
             .label()
             .is_some_and(|said| said.contains("snob-telemetry-full.json"))
     })
@@ -301,7 +312,7 @@ async fn an_export_writes_the_file_where_chosen(cx: &mut TestAppContext) {
     // No folder chosen: nothing is asked of the engine.
     app.system.set_chosen_folder(None);
     let asked = app.backend.asked().len();
-    app.click(cx, "settings-telemetry-export");
+    app.click(cx, "settings-diagnostics-export");
     app.in_window(cx, |_, _| {});
     assert!(
         !app.backend.asked()[asked..]
@@ -314,8 +325,8 @@ async fn an_export_writes_the_file_where_chosen(cx: &mut TestAppContext) {
 /// Escape closes; none of it names the account.
 #[gpui_kit::test]
 async fn what_is_recorded_is_seen_and_closed(cx: &mut TestAppContext) {
-    let app = at_the_usage_record(cx, me()).await;
-    app.click(cx, "settings-telemetry-see");
+    let app = at_the_diagnostic_data(cx, me()).await;
+    app.click(cx, "settings-diagnostics-see");
     app.until(cx, |window, _| window.try_find("recorded-lines").is_some())
         .await;
     app.in_window(cx, |window, _| {

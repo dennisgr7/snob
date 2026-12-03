@@ -26,7 +26,7 @@ use snob_engine::local::storage::Kind;
 
 use super::home;
 use crate::backend::Telemetry;
-use crate::backend::{AccountStorage, ChatYes, McpChange, McpClient, McpSettings, Storage};
+use crate::backend::{AccountStorage, McpChange, McpClient, McpSettings, Storage};
 use crate::state::prefs::ThemeChoice;
 use crate::state::settings::{self as listed, Row, Section};
 use crate::state::storage;
@@ -85,7 +85,7 @@ fn heading(section: Section, look: &Look) -> String {
         Section::App => look.tr("settings-app"),
         Section::Storage => look.tr("settings-storage"),
         Section::Mcp => look.tr("settings-mcp"),
-        Section::Telemetry => look.tr("settings-telemetry"),
+        Section::Diagnostics => look.tr("settings-diagnostics"),
     }
 }
 
@@ -95,7 +95,7 @@ fn heading_id(section: Section) -> &'static str {
         Section::App => "settings-app",
         Section::Storage => "settings-storage",
         Section::Mcp => "settings-mcp",
-        Section::Telemetry => "settings-telemetry",
+        Section::Diagnostics => "settings-diagnostics",
     }
 }
 
@@ -211,15 +211,6 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "language-es",
             "settings-language-keywords",
         ]),
-        Row::Logs => all(&[
-            "settings-logs",
-            "settings-logs-note",
-            "settings-open-logs",
-            "settings-copy-report",
-            "settings-detailed",
-            "settings-detailed-note",
-            "settings-logs-keywords",
-        ]),
         Row::Schedules => all(&[
             "settings-schedules",
             "settings-schedules-note",
@@ -243,6 +234,15 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
                     "storage-disk-free",
                 ])
             )
+        }
+        Row::StorageKind(Kind::Telemetry) => {
+            let (name, note) = kind_words(Kind::Telemetry);
+            all(&[
+                name,
+                note,
+                "diagnostics-forget",
+                "settings-diagnostics-keywords",
+            ])
         }
         Row::StorageKind(kind) => {
             let (name, note) = kind_words(kind);
@@ -269,67 +269,54 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
                 ])
             )
         }
-        Row::McpWrites => all(&[
-            "settings-mcp-writes",
-            "settings-mcp-writes-note",
+        Row::McpPermissions => all(&[
+            "settings-mcp-permissions",
+            "settings-mcp-permissions-note",
+            "settings-mcp-follows",
+            "settings-mcp-likes",
             "settings-mcp-writes-a-day",
             "settings-mcp-keywords",
         ]),
-        Row::McpChat => all(&[
-            "settings-mcp-chat",
-            "settings-mcp-chat-note",
-            "settings-mcp-keywords",
-        ]),
-        Row::McpAccounts => all(&[
-            "settings-mcp-accounts",
-            "settings-mcp-accounts-note",
-            "settings-mcp-keywords",
-        ]),
-        Row::McpCard => all(&[
-            "settings-mcp-card",
-            "settings-mcp-card-note",
-            "settings-mcp-keywords",
-        ]),
-        Row::McpPlaces => all(&[
-            "settings-mcp-places",
+        Row::McpAdvanced => all(&[
+            "settings-mcp-advanced",
+            "settings-mcp-advanced-note",
+            "settings-mcp-downloads-label",
+            "settings-mcp-address-label",
             "settings-mcp-copy-address",
-            "settings-mcp-keywords",
-        ]),
-        Row::McpKey => all(&[
             "settings-mcp-key",
             "settings-mcp-copy-key",
             "settings-mcp-keywords",
         ]),
-        Row::TelemetryOn => all(&[
-            "telemetry-on",
-            "telemetry-on-note",
-            "settings-telemetry-keywords",
+        Row::DiagnosticsLevel => all(&[
+            "diagnostics-level",
+            "diagnostics-level-stats",
+            "diagnostics-level-failures",
+            "diagnostics-level-full",
+            "diagnostics-private",
+            "settings-diagnostics-keywords",
         ]),
-        Row::TelemetryKept => all(&[
-            "telemetry-kept",
-            "telemetry-see",
-            "settings-telemetry-keywords",
+        Row::DiagnosticsFiles => all(&[
+            "diagnostics-files",
+            "diagnostics-open-folder",
+            "diagnostics-see",
+            "settings-detailed",
+            "settings-detailed-note",
+            "settings-diagnostics-keywords",
         ]),
-        Row::TelemetryExport => all(&[
-            "telemetry-export",
-            "telemetry-export-note",
-            "telemetry-depth-stats",
-            "telemetry-depth-failures",
-            "telemetry-depth-full",
-            "settings-telemetry-keywords",
-        ]),
-        Row::TelemetryForget => all(&[
-            "telemetry-forget",
-            "telemetry-forget-note",
-            "settings-telemetry-keywords",
+        Row::DiagnosticsExport => all(&[
+            "diagnostics-export",
+            "diagnostics-export-note",
+            "settings-copy-report",
+            "settings-diagnostics-keywords",
         ]),
         Row::McpClients => {
-            let names: Vec<&str> = McpClient::ALL.into_iter().map(client_id).collect();
+            let names: Vec<&str> = TILES.iter().map(|tile| tile.id).collect();
             format!(
                 "{} {}",
                 all(&[
                     "settings-mcp-clients",
                     "settings-mcp-clients-note",
+                    "mcp-tile-other",
                     "settings-mcp-keywords",
                 ]),
                 all(&names)
@@ -338,16 +325,161 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
     }
 }
 
-/// A client's name, as a message id.
-fn client_id(client: McpClient) -> &'static str {
-    match client {
-        McpClient::ClaudeCode => "mcp-client-claude-code",
-        McpClient::ClaudeDesktop => "mcp-client-claude-desktop",
-        McpClient::Codex => "mcp-client-codex",
-        McpClient::Cursor => "mcp-client-cursor",
-        McpClient::Vscode => "mcp-client-vscode",
-        McpClient::Agy => "mcp-client-agy",
-    }
+/// What a client's tile does when pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Connect {
+    /// Copies what this client adds to its configuration.
+    Config(McpClient),
+    /// A client that reaches only a public https address, as a connector:
+    /// copies the address, or says how to serve one.
+    Remote,
+    /// Any other client: the configuration most of them take, Claude
+    /// Desktop's `mcpServers`.
+    Other,
+}
+
+/// A client's tile: its id, which is also its name's message, its logo or
+/// the letters drawn in its place, and what a press does.
+pub(crate) struct Tile {
+    pub id: &'static str,
+    logo: Option<&'static str>,
+    letters: &'static str,
+    pub connect: Connect,
+}
+
+/// The clients, as tiles, in the order they are shown. **ChatGPT is
+/// Codex's configuration**, which its desktop app reads; Grok and Muse
+/// take a public address alone.
+pub(crate) const TILES: [Tile; 8] = [
+    Tile {
+        id: "mcp-tile-claude",
+        logo: Some(assets::CLIENT_CLAUDE),
+        letters: "C",
+        connect: Connect::Config(McpClient::ClaudeDesktop),
+    },
+    Tile {
+        id: "mcp-tile-claude-code",
+        logo: Some(assets::CLIENT_CLAUDE),
+        letters: "CC",
+        connect: Connect::Config(McpClient::ClaudeCode),
+    },
+    Tile {
+        id: "mcp-tile-chatgpt",
+        logo: Some(assets::CLIENT_OPENAI),
+        letters: "G",
+        connect: Connect::Config(McpClient::Codex),
+    },
+    Tile {
+        id: "mcp-tile-antigravity",
+        logo: None,
+        letters: "A",
+        connect: Connect::Config(McpClient::Agy),
+    },
+    Tile {
+        id: "mcp-tile-cursor",
+        logo: Some(assets::CLIENT_CURSOR),
+        letters: "Cu",
+        connect: Connect::Config(McpClient::Cursor),
+    },
+    Tile {
+        id: "mcp-tile-vscode",
+        logo: None,
+        letters: "VS",
+        connect: Connect::Config(McpClient::Vscode),
+    },
+    Tile {
+        id: "mcp-tile-grok",
+        logo: None,
+        letters: "G",
+        connect: Connect::Remote,
+    },
+    Tile {
+        id: "mcp-tile-muse",
+        logo: Some(assets::CLIENT_META),
+        letters: "M",
+        connect: Connect::Remote,
+    },
+];
+
+/// A client's tile: its logo over its name, a press doing what
+/// [`Tile::connect`] says.
+fn tile(tile: &Tile, page: Entity<SettingsPage>, look: &Look) -> Button {
+    let palette = look.palette;
+    let name = look.tr(tile.id);
+    let (id, connect) = (tile.id, tile.connect);
+    let mark = div()
+        .size(sp(40.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(10.))
+        .bg(color(palette.frame))
+        .text_color(color(palette.text));
+    let mark = match tile.logo {
+        Some(logo) => mark.child(icon(logo, 22.).text_color(color(palette.text))),
+        None => mark
+            .text_size(sp(15.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(tile.letters),
+    };
+    parts::plain_button(
+        SharedString::from(format!("settings-{id}")),
+        name.clone(),
+        ButtonKind::Secondary,
+        true,
+        look,
+    )
+    .flex_col()
+    .justify_center()
+    .items_center()
+    .w(sp(118.))
+    .h(sp(96.))
+    .px(sp(8.))
+    .gap(sp(8.))
+    .text_size(sp(13.))
+    .child(mark)
+    .child(name)
+    .on_click(move |_, _, cx| {
+        page.update(cx, |page, cx| page.connect(id, connect, cx));
+    })
+}
+
+/// The header of a part folded until opened: what it is, what it holds,
+/// and a chevron; pressed, it opens or closes.
+fn fold(
+    id: &'static str,
+    label: String,
+    note: String,
+    open: bool,
+    first: bool,
+    look: &Look,
+) -> Button {
+    let palette = look.palette;
+    Button::new(id)
+        .accessibility_label(label.clone())
+        .aria_expanded(open)
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(sp(14.))
+        .px(sp(18.))
+        .py(sp(12.))
+        .cursor_pointer()
+        .focus_visible(parts::focus_ring(&palette))
+        .when(!first, |line| {
+            line.border_t_1().border_color(color(palette.line))
+        })
+        .child(words_of(&format!("{id}-label"), label, Some(note), look))
+        .child(
+            icon(assets::CHEVRON, 14.)
+                .text_color(color(palette.secondary))
+                .when(open, |chevron| {
+                    chevron.with_transformation(gpui_kit::Transformation::rotate(
+                        gpui_kit::radians(std::f32::consts::PI),
+                    ))
+                }),
+        )
 }
 
 /// Where the key is, said without the key.
@@ -367,13 +499,17 @@ fn key_words(mcp: &McpSettings, look: &Look) -> String {
 /// What the agents' section says of what was done there.
 pub(crate) fn mcp_said_words(said: &McpSaid, look: &Look) -> String {
     match said {
-        McpSaid::Copied(client, whereto) => look.tr_with(
+        McpSaid::Copied(tile, whereto) => look.tr_with(
             "settings-mcp-copied",
-            &[
-                ("client", &look.tr(client_id(*client))),
-                ("whereto", whereto),
-            ],
+            &[("client", &look.tr(tile)), ("whereto", whereto)],
         ),
+        McpSaid::Remote { tile, copied: true } => {
+            look.tr_with("settings-mcp-remote-copied", &[("client", &look.tr(tile))])
+        }
+        McpSaid::Remote {
+            tile,
+            copied: false,
+        } => look.tr_with("settings-mcp-remote-needed", &[("client", &look.tr(tile))]),
         McpSaid::NotMade => look.tr("settings-mcp-not-made"),
         McpSaid::AddressCopied => look.tr("settings-mcp-address-copied"),
         McpSaid::KeyCopied => look.tr("settings-mcp-key-copied"),
@@ -398,23 +534,54 @@ fn mcp_unread(reading: bool, first: bool, look: &Look) -> AnyElement {
     .into_any_element()
 }
 
-/// What the usage record's section did, in words.
+/// What the diagnostic data's section did, in words.
 pub(crate) fn telemetry_said_words(said: &TelemetrySaid, look: &Look) -> String {
     match said {
         TelemetrySaid::Exported(file) => look.tr_with("telemetry-exported", &[("file", file)]),
         TelemetrySaid::NotExported => look.tr("telemetry-not-exported"),
-        TelemetrySaid::Forgotten => look.tr("telemetry-forgotten"),
+        TelemetrySaid::Forgotten => look.tr("diagnostics-forgotten"),
         TelemetrySaid::NotChanged => look.tr("telemetry-not-changed"),
     }
 }
 
-/// A depth's option: its id, which is also its message's.
+/// A level's option: its id, which is also its message's.
 fn depth_id(depth: Depth) -> &'static str {
     match depth {
-        Depth::Stats => "telemetry-depth-stats",
-        Depth::Failures => "telemetry-depth-failures",
-        Depth::Full => "telemetry-depth-full",
+        Depth::Stats => "diagnostics-level-stats",
+        Depth::Failures => "diagnostics-level-failures",
+        Depth::Full => "diagnostics-level-full",
     }
+}
+
+/// What a level holds, in words.
+fn depth_note_id(depth: Depth) -> &'static str {
+    match depth {
+        Depth::Stats => "diagnostics-level-stats-note",
+        Depth::Failures => "diagnostics-level-failures-note",
+        Depth::Full => "diagnostics-level-full-note",
+    }
+}
+
+/// That none of it leaves this computer: a lock, and the sentence.
+fn on_device(look: &Look) -> Div {
+    let palette = look.palette;
+    div()
+        .flex()
+        .items_center()
+        .gap(sp(8.))
+        .px(sp(18.))
+        .py(sp(10.))
+        .border_t_1()
+        .border_color(color(palette.line))
+        .child(icon(assets::ON_DEVICE, 14.).text_color(color(palette.secondary)))
+        .child(
+            said(
+                "settings-diagnostics-private".into(),
+                look.tr("diagnostics-private"),
+            )
+            .text_size(sp(13.))
+            .text_color(color(palette.secondary)),
+        )
 }
 
 /// How much is recorded, in words: how many events, the oldest when, what
@@ -430,7 +597,7 @@ fn kept_words(told: &Telemetry, look: &Look, cx: &App) -> String {
                 look,
             );
             look.tr_count(
-                "telemetry-kept-note",
+                "diagnostics-kept-note",
                 told.kept.events,
                 &[
                     ("when", &when),
@@ -440,7 +607,7 @@ fn kept_words(told: &Telemetry, look: &Look, cx: &App) -> String {
                 ],
             )
         }
-        _ => look.tr_with("telemetry-kept-none", &[("days", &days), ("most", &most)]),
+        _ => look.tr_with("diagnostics-kept-none", &[("days", &days), ("most", &most)]),
     }
 }
 
@@ -463,22 +630,6 @@ fn recorded_line(record: &snob_core::telemetry::Record) -> String {
     )
     .trim_end()
     .to_string()
-}
-
-/// The usage record's line while it is read, or once it could not be.
-fn telemetry_unread(reading: bool, first: bool, look: &Look) -> AnyElement {
-    line(
-        "settings-telemetry-unread",
-        look.tr(if reading {
-            "telemetry-reading"
-        } else {
-            "telemetry-unread"
-        }),
-        None,
-        first,
-        look,
-    )
-    .into_any_element()
 }
 
 /// Words of a line, as a screen reader and a test find them.
@@ -541,6 +692,27 @@ fn sub_line(id: &str, label: String, note: Option<String>, look: &Look) -> Div {
         .border_t_1()
         .border_color(color(look.palette.line))
         .child(words_of(id, label, note, look))
+}
+
+/// One kind of write an agent may ask for, `id` its switch and the name of
+/// its words, pressed to make `change`.
+fn write_switch(
+    id: &'static str,
+    on: bool,
+    change: McpChange,
+    page: Entity<SettingsPage>,
+    look: &Look,
+) -> Div {
+    sub_line(
+        &format!("{id}-label"),
+        look.tr(id),
+        Some(look.tr(&format!("{id}-note"))),
+        look,
+    )
+    .child(toggle(id, look.tr(id), on, look).on_click(move |_, _, cx| {
+        let change = change.clone();
+        page.update(cx, |page, cx| page.change_mcp(change, cx));
+    }))
 }
 
 /// The switch of the detailed log: its track and thumb, its state said.
@@ -1007,76 +1179,6 @@ fn row(
             cx,
         ))
         .into_any_element(),
-        Row::Logs => {
-            // Said for as long as the screen is shown, not for two seconds.
-            let note = if report_copied {
-                look.tr("settings-report-copied")
-            } else {
-                look.tr("settings-logs-note")
-            };
-            let until = shell.backend().detailed_until();
-            let detailed = match until {
-                Some(until) => look.tr_with("settings-detailed-until", &[("time", &clock(until))]),
-                None => look.tr("settings-detailed-note"),
-            };
-            let page_logs = page_entity.clone();
-            let page_report = page_entity.clone();
-            div()
-                .flex()
-                .flex_col()
-                .when(!first, |group| {
-                    group.border_t_1().border_color(color(palette.line))
-                })
-                .child(
-                    line(
-                        "settings-logs-label",
-                        look.tr("settings-logs"),
-                        Some(note),
-                        true,
-                        look,
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(sp(8.))
-                            .child(
-                                parts::small_button(
-                                    "settings-open-logs",
-                                    look.tr("settings-open-logs"),
-                                    true,
-                                    look,
-                                )
-                                .on_click(move |_, _, cx| {
-                                    page_logs.update(cx, |page, cx| page.open_the_logs(cx));
-                                }),
-                            )
-                            .child(
-                                parts::small_button(
-                                    "settings-copy-report",
-                                    look.tr("settings-copy-report"),
-                                    true,
-                                    look,
-                                )
-                                .on_click(move |_, window, cx| {
-                                    page_report.update(cx, |page, cx| {
-                                        page.copy_the_report(window, cx);
-                                    });
-                                }),
-                            ),
-                    ),
-                )
-                .child(
-                    sub_line(
-                        "settings-detailed-label",
-                        look.tr("settings-detailed"),
-                        Some(detailed),
-                        look,
-                    )
-                    .child(switch(until.is_some(), page_entity.clone(), look)),
-                )
-                .into_any_element()
-        }
         Row::StorageDisk => {
             let Some(storage) = storage else {
                 return line(
@@ -1126,8 +1228,34 @@ fn row(
             let bytes = storage
                 .and_then(|storage| storage.kinds.iter().find(|(k, _)| *k == kind))
                 .map_or(0, |(_, size)| size.bytes);
-            line(name, look.tr(name), Some(look.tr(note)), first, look)
+            if kind != Kind::Telemetry {
+                return line(name, look.tr(name), Some(look.tr(note)), first, look)
+                    .child(size(bytes, look))
+                    .into_any_element();
+            }
+            // Forgetting the diagnostic data is here, beside what it weighs.
+            let note = match &telemetry_said {
+                Some(said @ (TelemetrySaid::Forgotten | TelemetrySaid::NotChanged)) => {
+                    telemetry_said_words(said, look)
+                }
+                _ => look.tr(note),
+            };
+            let anything = telemetry.as_ref().is_some_and(|told| told.kept.events > 0);
+            let page = page_entity.clone();
+            line(name, look.tr(name), Some(note), first, look)
                 .child(size(bytes, look))
+                .child(
+                    parts::small_button(
+                        "storage-telemetry-forget",
+                        look.tr("diagnostics-forget"),
+                        anything,
+                        look,
+                    )
+                    .accessibility_label(look.tr("diagnostics-forget-named"))
+                    .on_click(move |_, window, cx| {
+                        page.update(cx, |page, cx| page.forget_recorded(window, cx));
+                    }),
+                )
                 .into_any_element()
         }
         Row::Accounts => {
@@ -1189,182 +1317,200 @@ fn row(
             )
             .into_any_element()
         }
-        Row::McpWrites => {
-            let Some(mcp) = mcp else {
-                return mcp_unread(mcp_reading, first, look);
+        Row::McpClients => {
+            let note = match &mcp_said {
+                Some(
+                    said @ (McpSaid::Copied(..)
+                    | McpSaid::Remote { .. }
+                    | McpSaid::NotMade
+                    | McpSaid::Refused),
+                ) => mcp_said_words(said, look),
+                _ => look.tr("settings-mcp-clients-note"),
             };
-            let page_on = page_entity.clone();
-            let (fewer, more) = (page_entity.clone(), page_entity.clone());
-            let writes = mcp.writes_a_day;
-            let most = mcp.writes_a_day_most;
-            let allowed = mcp.allow_writes;
+            let page_other = page_entity.clone();
             div()
                 .flex()
                 .flex_col()
                 .when(!first, |group| {
                     group.border_t_1().border_color(color(palette.line))
                 })
+                .child(line(
+                    "settings-mcp-clients-label",
+                    look.tr("settings-mcp-clients"),
+                    Some(note),
+                    true,
+                    look,
+                ))
                 .child(
-                    line(
-                        "settings-mcp-writes-label",
-                        look.tr("settings-mcp-writes"),
-                        Some(look.tr("settings-mcp-writes-note")),
-                        true,
-                        look,
-                    )
-                    .child(
-                        toggle(
-                            "settings-mcp-writes",
-                            look.tr("settings-mcp-writes"),
-                            allowed,
-                            look,
-                        )
-                        .on_click(move |_, _, cx| {
-                            page_on.update(cx, |page, cx| {
-                                page.change_mcp(
-                                    McpChange {
-                                        allow_writes: Some(!allowed),
-                                        ..McpChange::default()
-                                    },
-                                    cx,
-                                );
-                            });
-                        }),
-                    ),
-                )
-                .child(
-                    sub_line(
-                        "settings-mcp-writes-a-day-label",
-                        look.tr("settings-mcp-writes-a-day"),
-                        Some(look.tr_with(
-                            "settings-mcp-writes-a-day-note",
-                            &[("count", &writes.to_string()), ("most", &most.to_string())],
-                        )),
-                        look,
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(sp(8.))
-                            .child(
-                                parts::small_button(
-                                    "settings-mcp-fewer",
-                                    look.tr("settings-mcp-fewer"),
-                                    writes > 1,
-                                    look,
-                                )
-                                .on_click(move |_, _, cx| {
-                                    fewer.update(cx, |page, cx| {
-                                        page.change_mcp(
-                                            McpChange {
-                                                max_writes_per_day: Some(Some(writes - 1)),
-                                                ..McpChange::default()
-                                            },
-                                            cx,
-                                        );
-                                    });
-                                }),
-                            )
-                            .child(
-                                parts::small_button(
-                                    "settings-mcp-more",
-                                    look.tr("settings-mcp-more"),
-                                    writes < most,
-                                    look,
-                                )
-                                .on_click(move |_, _, cx| {
-                                    more.update(cx, |page, cx| {
-                                        page.change_mcp(
-                                            McpChange {
-                                                max_writes_per_day: Some(Some(writes + 1)),
-                                                ..McpChange::default()
-                                            },
-                                            cx,
-                                        );
-                                    });
-                                }),
+                    div()
+                        .px(sp(18.))
+                        .pb(sp(14.))
+                        .flex()
+                        .flex_col()
+                        .gap(sp(10.))
+                        .child(
+                            div().flex().flex_wrap().gap(sp(10.)).children(
+                                TILES
+                                    .iter()
+                                    .map(|each| tile(each, page_entity.clone(), look)),
                             ),
-                    ),
+                        )
+                        .child(
+                            parts::plain_button(
+                                "settings-mcp-tile-other",
+                                look.tr("mcp-tile-other"),
+                                ButtonKind::Secondary,
+                                true,
+                                look,
+                            )
+                            .w_full()
+                            .child(look.tr("mcp-tile-other"))
+                            .on_click(move |_, _, cx| {
+                                page_other.update(cx, |page, cx| {
+                                    page.connect("mcp-tile-other", Connect::Other, cx);
+                                });
+                            }),
+                        ),
                 )
                 .into_any_element()
         }
-        Row::McpChat => {
+        Row::McpPermissions => {
             let Some(mcp) = mcp else {
                 return mcp_unread(mcp_reading, first, look);
             };
-            let label = look.tr("settings-mcp-chat");
-            line(
-                "settings-mcp-chat-label",
-                label.clone(),
-                Some(look.tr("settings-mcp-chat-note")),
-                first,
-                look,
-            )
-            .child(
-                parts::segmented("settings-mcp-chat", label, look).children(
-                    [
-                        ("settings-mcp-chat-default", None),
-                        ("settings-mcp-chat-none", Some(ChatYes::None)),
-                        ("settings-mcp-chat-lists", Some(ChatYes::Lists)),
-                        ("settings-mcp-chat-all", Some(ChatYes::All)),
-                    ]
-                    .map(|(id, what)| {
-                        let page = page_entity.clone();
-                        parts::segment(id, look.tr(id), mcp.confirm_in_chat == what, look).on_click(
-                            move |_, _, cx| {
-                                page.update(cx, |page, cx| {
-                                    page.change_mcp(
-                                        McpChange {
-                                            confirm_in_chat: Some(what),
-                                            ..McpChange::default()
-                                        },
-                                        cx,
-                                    );
-                                });
-                            },
-                        )
+            let open = page_entity.read(cx).mcp_permissions_open;
+            let page_fold = page_entity.clone();
+            let (fewer, more) = (page_entity.clone(), page_entity.clone());
+            let writes = mcp.writes_a_day;
+            let most = mcp.writes_a_day_most;
+            let (follows, likes) = (mcp.allow_follows, mcp.allow_likes);
+            let allowed = follows || likes;
+            let note = look.tr(match (follows, likes) {
+                (true, true) => "settings-mcp-permissions-writes",
+                (true, false) => "settings-mcp-permissions-follows",
+                (false, true) => "settings-mcp-permissions-likes",
+                (false, false) => "settings-mcp-permissions-note",
+            });
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    fold(
+                        "settings-mcp-permissions",
+                        look.tr("settings-mcp-permissions"),
+                        note,
+                        open,
+                        first,
+                        look,
+                    )
+                    .on_click(move |_, _, cx| {
+                        page_fold.update(cx, |page, cx| {
+                            page.mcp_permissions_open = !page.mcp_permissions_open;
+                            cx.notify();
+                        });
                     }),
-                ),
-            )
-            .into_any_element()
+                )
+                .when(open, |group| {
+                    group
+                        .child(write_switch(
+                            "settings-mcp-follows",
+                            follows,
+                            McpChange {
+                                allow_follows: Some(!follows),
+                                ..McpChange::default()
+                            },
+                            page_entity.clone(),
+                            look,
+                        ))
+                        .child(write_switch(
+                            "settings-mcp-likes",
+                            likes,
+                            McpChange {
+                                allow_likes: Some(!likes),
+                                ..McpChange::default()
+                            },
+                            page_entity.clone(),
+                            look,
+                        ))
+                        // How many a day matters only while there are any.
+                        .when(allowed, |group| {
+                            group.child(
+                                sub_line(
+                                    "settings-mcp-writes-a-day-label",
+                                    look.tr("settings-mcp-writes-a-day"),
+                                    Some(look.tr_with(
+                                        "settings-mcp-writes-a-day-note",
+                                        &[
+                                            ("count", &writes.to_string()),
+                                            ("most", &most.to_string()),
+                                        ],
+                                    )),
+                                    look,
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap(sp(8.))
+                                        .child(
+                                            parts::small_button(
+                                                "settings-mcp-fewer",
+                                                look.tr("settings-mcp-fewer"),
+                                                writes > 1,
+                                                look,
+                                            )
+                                            .on_click(
+                                                move |_, _, cx| {
+                                                    fewer.update(cx, |page, cx| {
+                                                        page.change_mcp(
+                                                            McpChange {
+                                                                max_writes_per_day: Some(Some(
+                                                                    writes - 1,
+                                                                )),
+                                                                ..McpChange::default()
+                                                            },
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            ),
+                                        )
+                                        .child(
+                                            parts::small_button(
+                                                "settings-mcp-more",
+                                                look.tr("settings-mcp-more"),
+                                                writes < most,
+                                                look,
+                                            )
+                                            .on_click(
+                                                move |_, _, cx| {
+                                                    more.update(cx, |page, cx| {
+                                                        page.change_mcp(
+                                                            McpChange {
+                                                                max_writes_per_day: Some(Some(
+                                                                    writes + 1,
+                                                                )),
+                                                                ..McpChange::default()
+                                                            },
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            ),
+                                        ),
+                                ),
+                            )
+                        })
+                })
+                .into_any_element()
         }
-        Row::McpAccounts | Row::McpCard => {
+        Row::McpAdvanced => {
             let Some(mcp) = mcp else {
                 return mcp_unread(mcp_reading, first, look);
             };
-            let (id, on) = if row == Row::McpAccounts {
-                ("settings-mcp-accounts", mcp.any_account)
-            } else {
-                ("settings-mcp-card", mcp.card)
-            };
-            let page = page_entity.clone();
-            line(
-                &format!("{id}-label"),
-                look.tr(id),
-                Some(look.tr(&format!("{id}-note"))),
-                first,
-                look,
-            )
-            .child(toggle(id, look.tr(id), on, look).on_click(move |_, _, cx| {
-                let change = if row == Row::McpAccounts {
-                    McpChange {
-                        any_account: Some(!on),
-                        ..McpChange::default()
-                    }
-                } else {
-                    McpChange {
-                        card: Some(!on),
-                        ..McpChange::default()
-                    }
-                };
-                page.update(cx, |page, cx| page.change_mcp(change, cx));
-            }))
-            .into_any_element()
-        }
-        Row::McpPlaces => {
-            let Some(mcp) = mcp else {
-                return mcp_unread(mcp_reading, first, look);
-            };
+            let open = page_entity.read(cx).mcp_advanced_open;
+            let page_fold = page_entity.clone();
+            let page_address = page_entity.clone();
+            let page_key = page_entity.clone();
             let downloads = match &mcp.downloads_dir {
                 Some(dir) => look.tr_with("settings-mcp-downloads", &[("dir", dir)]),
                 None => look.tr("settings-mcp-no-downloads"),
@@ -1374,162 +1520,224 @@ fn row(
                 (Some(address), _) => look.tr_with("settings-mcp-address", &[("address", address)]),
                 (None, _) => look.tr("settings-mcp-no-address"),
             };
-            let page = page_entity.clone();
-            line(
-                "settings-mcp-places-label",
-                look.tr("settings-mcp-places"),
-                Some(format!("{downloads} {address}")),
-                first,
-                look,
-            )
-            .child(
-                parts::small_button(
-                    "settings-mcp-copy-address",
-                    look.tr("settings-mcp-copy-address"),
-                    mcp.address.is_some(),
-                    look,
-                )
-                .on_click(move |_, _, cx| {
-                    page.update(cx, |page, cx| page.copy_the_address(cx));
-                }),
-            )
-            .into_any_element()
-        }
-        Row::McpKey => {
-            let Some(mcp) = mcp else {
-                return mcp_unread(mcp_reading, first, look);
-            };
-            let note = if mcp_said == Some(McpSaid::KeyCopied) {
+            let key = if mcp_said == Some(McpSaid::KeyCopied) {
                 look.tr("settings-mcp-key-copied")
             } else {
                 key_words(mcp, look)
             };
-            let page = page_entity.clone();
-            line(
-                "settings-mcp-key-label",
-                look.tr("settings-mcp-key"),
-                Some(note),
-                first,
-                look,
-            )
-            .child(
-                parts::small_button(
-                    "settings-mcp-copy-key",
-                    look.tr("settings-mcp-copy-key"),
-                    mcp.key.fingerprint.is_some(),
-                    look,
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    fold(
+                        "settings-mcp-advanced",
+                        look.tr("settings-mcp-advanced"),
+                        look.tr("settings-mcp-advanced-note"),
+                        open,
+                        first,
+                        look,
+                    )
+                    .on_click(move |_, _, cx| {
+                        page_fold.update(cx, |page, cx| {
+                            page.mcp_advanced_open = !page.mcp_advanced_open;
+                            cx.notify();
+                        });
+                    }),
                 )
-                .on_click(move |_, _, cx| {
-                    page.update(cx, |page, cx| page.copy_the_key(cx));
-                }),
-            )
-            .into_any_element()
-        }
-        Row::McpClients => {
-            let note = match &mcp_said {
-                Some(said @ (McpSaid::Copied(..) | McpSaid::NotMade | McpSaid::Refused)) => {
-                    mcp_said_words(said, look)
-                }
-                _ => look.tr("settings-mcp-clients-note"),
-            };
-            line(
-                "settings-mcp-clients-label",
-                look.tr("settings-mcp-clients"),
-                Some(note),
-                first,
-                look,
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(sp(8.))
-                    .children(McpClient::ALL.map(|client| {
-                        let page = page_entity.clone();
-                        let id = client_id(client);
-                        parts::small_button(
-                            SharedString::from(format!("settings-copy-{id}")),
-                            look.tr(id),
-                            true,
+                .when(open, |group| {
+                    group
+                        .child(sub_line(
+                            "settings-mcp-downloads-label",
+                            look.tr("settings-mcp-downloads-label"),
+                            Some(downloads),
                             look,
+                        ))
+                        .child(
+                            sub_line(
+                                "settings-mcp-address-label",
+                                look.tr("settings-mcp-address-label"),
+                                Some(address),
+                                look,
+                            )
+                            .child(
+                                parts::small_button(
+                                    "settings-mcp-copy-address",
+                                    look.tr("settings-mcp-copy-address"),
+                                    mcp.address.is_some(),
+                                    look,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    page_address.update(cx, |page, cx| page.copy_the_address(cx));
+                                }),
+                            ),
                         )
-                        .on_click(move |_, _, cx| {
-                            page.update(cx, |page, cx| page.copy_the_config(client, cx));
-                        })
-                    })),
-            )
-            .into_any_element()
+                        .child(
+                            sub_line(
+                                "settings-mcp-key-label",
+                                look.tr("settings-mcp-key"),
+                                Some(key),
+                                look,
+                            )
+                            .child(
+                                parts::small_button(
+                                    "settings-mcp-copy-key",
+                                    look.tr("settings-mcp-copy-key"),
+                                    mcp.key.fingerprint.is_some(),
+                                    look,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    page_key.update(cx, |page, cx| page.copy_the_key(cx));
+                                }),
+                            ),
+                        )
+                })
+                .into_any_element()
         }
-        Row::TelemetryOn => {
-            let Some(told) = &telemetry else {
-                return telemetry_unread(telemetry_reading, first, look);
-            };
-            let by_env = told.off_by == Some(OffBy::Environment);
-            let note = match (&telemetry_said, by_env) {
-                (_, true) => look.tr("telemetry-off-env"),
+        Row::DiagnosticsLevel => {
+            let label = look.tr("diagnostics-level");
+            let off_by = telemetry.as_ref().and_then(|told| told.off_by);
+            let note = match (&telemetry_said, off_by) {
                 (Some(said @ TelemetrySaid::NotChanged), _) => telemetry_said_words(said, look),
-                _ => look.tr("telemetry-on-note"),
+                (_, Some(OffBy::Environment)) => look.tr("telemetry-off-env"),
+                (_, Some(OffBy::Setting)) => look.tr("diagnostics-off-setting"),
+                (_, None) => look.tr(depth_note_id(depth)),
             };
-            let (on, page) = (told.enabled, page_entity.clone());
-            line(
-                "settings-telemetry-on-label",
-                look.tr("telemetry-on"),
-                Some(note),
-                first,
-                look,
-            )
-            .child(
-                toggle("settings-telemetry-on", look.tr("telemetry-on"), on, look).when(
-                    !by_env,
-                    |switch| {
-                        switch.on_click(move |_, _, cx| {
-                            page.update(cx, |page, cx| page.turn_telemetry(!on, cx));
-                        })
-                    },
-                ),
-            )
-            .into_any_element()
-        }
-        Row::TelemetryKept => {
-            let Some(told) = &telemetry else {
-                return telemetry_unread(telemetry_reading, first, look);
-            };
-            let note = match &telemetry_said {
-                Some(said @ TelemetrySaid::Forgotten) => telemetry_said_words(said, look),
-                _ => kept_words(told, look, cx),
-            };
-            let page = page_entity.clone();
-            line(
-                "settings-telemetry-kept-label",
-                look.tr("telemetry-kept"),
-                Some(note),
-                first,
-                look,
-            )
-            .child(
+            let levels = parts::segmented("settings-diagnostics-level", label.clone(), look)
+                .children(Depth::ALL.iter().map(|each| {
+                    let (each, id) = (*each, depth_id(*each));
+                    let page = page_entity.clone();
+                    parts::segment(id, look.tr(id), each == depth, look).on_click(
+                        move |_, _, cx| {
+                            page.update(cx, |page, cx| page.choose_depth(each, cx));
+                        },
+                    )
+                }));
+            // The app has no switch to turn recording off: the counts are
+            // the least it keeps. Left off from the command line, it is
+            // turned on again here.
+            let page_on = page_entity.clone();
+            let turn_on = (off_by == Some(OffBy::Setting)).then(|| {
                 parts::small_button(
-                    "settings-telemetry-see",
-                    look.tr("telemetry-see"),
+                    "settings-diagnostics-turn-on",
+                    look.tr("diagnostics-turn-on"),
                     true,
                     look,
                 )
-                .on_click(move |_, window, cx| {
-                    page.update(cx, |page, cx| page.see_recorded(window, cx));
-                }),
-            )
-            .into_any_element()
+                .on_click(move |_, _, cx| {
+                    page_on.update(cx, |page, cx| page.turn_telemetry(true, cx));
+                })
+            });
+            div()
+                .flex()
+                .flex_col()
+                .when(!first, |group| {
+                    group.border_t_1().border_color(color(palette.line))
+                })
+                .child(
+                    line(
+                        "settings-diagnostics-level-label",
+                        label,
+                        Some(note),
+                        true,
+                        look,
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(sp(8.))
+                            .children(turn_on)
+                            .child(levels),
+                    ),
+                )
+                .child(on_device(look))
+                .into_any_element()
         }
-        Row::TelemetryExport => {
-            let note = match &telemetry_said {
-                Some(said @ (TelemetrySaid::Exported(_) | TelemetrySaid::NotExported)) => {
+        Row::DiagnosticsFiles => {
+            let note = match &telemetry {
+                Some(told) => kept_words(told, look, cx),
+                None => look.tr(if telemetry_reading {
+                    "telemetry-reading"
+                } else {
+                    "telemetry-unread"
+                }),
+            };
+            let until = shell.backend().detailed_until();
+            let detailed = match until {
+                Some(until) => look.tr_with("settings-detailed-until", &[("time", &clock(until))]),
+                None => look.tr("settings-detailed-note"),
+            };
+            let page_folder = page_entity.clone();
+            let page_see = page_entity.clone();
+            div()
+                .flex()
+                .flex_col()
+                .when(!first, |group| {
+                    group.border_t_1().border_color(color(palette.line))
+                })
+                .child(
+                    line(
+                        "settings-diagnostics-files-label",
+                        look.tr("diagnostics-files"),
+                        Some(note),
+                        true,
+                        look,
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(sp(8.))
+                            .child(
+                                parts::small_button(
+                                    "settings-diagnostics-folder",
+                                    look.tr("diagnostics-open-folder"),
+                                    true,
+                                    look,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    page_folder.update(cx, |page, cx| page.open_the_logs(cx));
+                                }),
+                            )
+                            .child(
+                                parts::small_button(
+                                    "settings-diagnostics-see",
+                                    look.tr("diagnostics-see"),
+                                    true,
+                                    look,
+                                )
+                                .on_click(move |_, window, cx| {
+                                    page_see.update(cx, |page, cx| page.see_recorded(window, cx));
+                                }),
+                            ),
+                    ),
+                )
+                .child(
+                    sub_line(
+                        "settings-detailed-label",
+                        look.tr("settings-detailed"),
+                        Some(detailed),
+                        look,
+                    )
+                    .child(switch(until.is_some(), page_entity.clone(), look)),
+                )
+                .into_any_element()
+        }
+        Row::DiagnosticsExport => {
+            // Said for as long as the screen is shown, not for two seconds.
+            let note = match (&telemetry_said, report_copied) {
+                (Some(said @ (TelemetrySaid::Exported(_) | TelemetrySaid::NotExported)), _) => {
                     telemetry_said_words(said, look)
                 }
-                _ => look.tr("telemetry-export-note"),
+                (_, true) => look.tr("settings-report-copied"),
+                _ => look.tr("diagnostics-export-note"),
             };
-            let page = page_entity.clone();
+            let page_export = page_entity.clone();
+            let page_report = page_entity.clone();
             line(
-                "settings-telemetry-export-label",
-                look.tr("telemetry-export"),
+                "settings-diagnostics-export-label",
+                look.tr("diagnostics-export"),
                 Some(note),
                 first,
                 look,
@@ -1538,61 +1746,30 @@ fn row(
                 div()
                     .flex()
                     .flex_wrap()
-                    .items_center()
                     .gap(sp(8.))
                     .child(
-                        parts::segmented(
-                            "settings-telemetry-depth",
-                            look.tr("telemetry-depth"),
-                            look,
-                        )
-                        .children(Depth::ALL.iter().map(|each| {
-                            let (each, id) = (*each, depth_id(*each));
-                            let page = page_entity.clone();
-                            parts::segment(id, look.tr(id), each == depth, look).on_click(
-                                move |_, _, cx| {
-                                    page.update(cx, |page, cx| page.choose_depth(each, cx));
-                                },
-                            )
-                        })),
-                    )
-                    .child(
                         parts::small_button(
-                            "settings-telemetry-export",
-                            look.tr("telemetry-export-button"),
+                            "settings-diagnostics-export",
+                            look.tr("diagnostics-export-button"),
                             true,
                             look,
                         )
                         .on_click(move |_, window, cx| {
-                            page.update(cx, |page, cx| page.export_recorded(window, cx));
+                            page_export.update(cx, |page, cx| page.export_recorded(window, cx));
+                        }),
+                    )
+                    .child(
+                        parts::small_button(
+                            "settings-copy-report",
+                            look.tr("diagnostics-copy-report"),
+                            true,
+                            look,
+                        )
+                        .accessibility_label(look.tr("settings-copy-report"))
+                        .on_click(move |_, window, cx| {
+                            page_report.update(cx, |page, cx| page.copy_the_report(window, cx));
                         }),
                     ),
-            )
-            .into_any_element()
-        }
-        Row::TelemetryForget => {
-            let page = page_entity.clone();
-            let anything = telemetry.as_ref().is_some_and(|told| told.kept.events > 0);
-            line(
-                "settings-telemetry-forget-label",
-                look.tr("telemetry-forget"),
-                Some(match &telemetry_said {
-                    Some(said @ TelemetrySaid::Forgotten) => telemetry_said_words(said, look),
-                    _ => look.tr("telemetry-forget-note"),
-                }),
-                first,
-                look,
-            )
-            .child(
-                parts::small_button(
-                    "settings-telemetry-forget",
-                    look.tr("telemetry-forget-button"),
-                    anything,
-                    look,
-                )
-                .on_click(move |_, _, cx| {
-                    page.update(cx, |page, cx| page.forget_recorded(cx));
-                }),
             )
             .into_any_element()
         }

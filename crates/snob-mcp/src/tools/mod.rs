@@ -99,8 +99,9 @@ pub struct Spec {
 /// alone: the same for every client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Offer<'a> {
-    /// `--allow-writes`: follow, unfollow, and a reel's like and its undo.
-    pub writes: bool,
+    /// `--allow-writes`, or one kind of them: follow and unfollow, and a
+    /// reel's like and its undo.
+    pub writes: snob_engine::agents::mcp_server::Writes,
     /// `--downloads-dir`: the directory a download's files go to, absolute,
     /// as the person who started the server named it. `None`: no download
     /// is offered. **The only place a path comes from.**
@@ -410,9 +411,13 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
     }
     specs.extend(lists::history_specs());
     specs.extend(content_specs);
-    if offer.writes {
-        specs.extend(writes::specs());
-    }
+    specs.extend(writes::specs().into_iter().filter(|spec| {
+        if matches!(spec.name, "snob_follow" | "snob_unfollow") {
+            offer.writes.follows
+        } else {
+            offer.writes.likes
+        }
+    }));
     specs.push(accounts::logout_spec());
     if offer.accounts {
         specs.push(accounts::accounts_list_spec());

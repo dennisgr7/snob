@@ -38,8 +38,9 @@ fn planned(args: &Map<String, Value>, directory: &str) -> Result<Found, String> 
         into: super::into(directory),
         bounds: super::bounds(),
     };
-    Ok(case::new::<api::media::DownloadStories>(
+    Ok(case::pictured::<api::media::DownloadStories>(
         request,
         Shape::Whole,
+        super::saved_photos,
     ))
 }

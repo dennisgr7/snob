@@ -410,6 +410,8 @@ AppAction
   open_telemetry_settings
   export_after_failure
   dismiss_export_offer
+  automation_delete
+  automation_rename
 EventKind
   started
   ended

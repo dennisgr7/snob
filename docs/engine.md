@@ -349,8 +349,9 @@ explicit header on the one client meant to carry it.
   into the scratch directory the front hands in, each written as a `.part` file removed
   on every path, a fetch dropped half-way included. Addresses older than
   `fetch::REFRESH_AFTER` (30 h, by the wall clock) are read again before fetching
-  (`fetch::refreshed`); the files of the `fetch::KEPT` (3) nearest reels are kept as the
-  viewer moves, and all go on leaving the section, a sign-out and a switch of account.
+  (`fetch::refreshed`); the files of the `fetch::KEPT` (5) nearest reels, three of them
+  behind, are kept as the viewer moves, and all go on leaving the section, a sign-out and
+  a switch of account.
   Nothing of the feed is stored, and the views' cache is unchanged by it. Saving a reel
   of the feed (`reels::save`) fetches each file after `clear_for_the_person`, with the
   two best tracks held to `media::MAX_BEST_BYTES` together, falling back to the

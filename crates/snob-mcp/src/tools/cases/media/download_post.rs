@@ -1,7 +1,8 @@
 //! `snob_post_download`: a post's items saved into the directory the server
 //! was given and no other, the use case `api::media::DownloadPost` as `post
-//! -d --json` runs it, held to a gigabyte and two minutes a call. **The
-//! answer names each file, never where it is on this computer.**
+//! -d --json` runs it, held to a gigabyte and two minutes a call, its photos
+//! handed back as images too. **The answer names each file, never where it
+//! is on this computer.**
 
 use serde_json::{Map, Value};
 use snob_engine::api;
@@ -42,5 +43,9 @@ fn planned(args: &Map<String, Value>, directory: &str) -> Result<Found, String> 
         into: super::into(directory),
         bounds: super::bounds(),
     };
-    Ok(case::new::<api::media::DownloadPost>(request, Shape::Whole))
+    Ok(case::pictured::<api::media::DownloadPost>(
+        request,
+        Shape::Whole,
+        super::saved_photos,
+    ))
 }

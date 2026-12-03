@@ -38,6 +38,8 @@ pub fn request(
         remote: args.remote.as_ref().map(Url::to_string),
         flags: ServerFlags {
             allow_writes: args.allow_writes,
+            allow_follows: args.allow_follows,
+            allow_likes: args.allow_likes,
             confirm_in_chat: args.confirm_in_chat.map(Into::into),
             max_writes_per_day: args.max_writes_per_day,
             any_account: args.any_account,

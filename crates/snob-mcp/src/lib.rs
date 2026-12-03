@@ -58,6 +58,7 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceError, ServiceExt};
 use serde_json::{Value, json};
+use snob_engine::agents::mcp_server::Writes;
 use snob_engine::api::CancelToken;
 use snob_engine::api::{AgentYes, Ahead, By, Call, Who, Yes};
 
@@ -156,8 +157,8 @@ const CONFIRM: &str = "confirm";
 /// What `snob mcp` was told on its command line, for either transport.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    /// `--allow-writes`.
-    pub writes: bool,
+    /// `--allow-writes`, `--allow-follows` and `--allow-likes`.
+    pub writes: Writes,
     /// `--downloads-dir`: the directory a post's files are saved into,
     /// absolute (`args::downloads_dir`). `None`: no download is offered.
     pub downloads: Option<String>,
@@ -267,7 +268,7 @@ impl Drop for Running {
 struct Server {
     launch: Arc<Launch>,
     env: Arc<front::ServerEnv>,
-    writes: bool,
+    writes: Writes,
     /// Where a download's files go, when the server offers one
     /// (`tools::Offer::downloads`).
     downloads: Option<Arc<str>>,
@@ -566,7 +567,7 @@ impl ServerHandler for Server {
         )
         .with_server_info(implementation())
         .with_instructions(instructions(
-            self.writes,
+            self.writes.any(),
             self.any_account,
             self.downloads.is_some(),
         ))
@@ -623,7 +624,7 @@ impl ServerHandler for Server {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, McpError> {
-        match card::read(&request.uri).filter(|_| self.card && self.writes) {
+        match card::read(&request.uri).filter(|_| self.card && self.writes.any()) {
             Some(page) => Ok(page.into()),
             // The address is the client's, and the message goes back to it.
             None => Err(McpError::invalid_params(
@@ -2085,7 +2086,7 @@ mod tests {
     /// Every tool a server may offer, as `tools/list` tells it.
     fn every_tool() -> Vec<Value> {
         let everything = tools::Offer {
-            writes: true,
+            writes: snob_engine::agents::mcp_server::Writes::both(true),
             downloads: Some("/srv/snob downloads"),
             accounts: true,
             pinned: None,
@@ -2386,7 +2387,7 @@ mod tests {
     #[test]
     fn tools_list_advertises_a_real_cache_ttl() {
         let tools = tools::specs(tools::Offer {
-            writes: true,
+            writes: snob_engine::agents::mcp_server::Writes::both(true),
             downloads: Some("/tmp"),
             accounts: true,
             pinned: None,
@@ -2468,7 +2469,7 @@ mod tests {
 
     /// Everything a server may offer: the writes, downloads and any account.
     const EVERYTHING: tools::Offer<'static> = tools::Offer {
-        writes: true,
+        writes: snob_engine::agents::mcp_server::Writes::both(true),
         downloads: Some("/srv/snob downloads"),
         accounts: true,
         pinned: None,

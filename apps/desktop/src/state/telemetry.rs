@@ -51,7 +51,7 @@ pub fn section(section: Section) -> recorded::Screen {
         Section::App => recorded::Screen::SettingsApp,
         Section::Storage => recorded::Screen::SettingsStorage,
         Section::Mcp => recorded::Screen::SettingsMcp,
-        Section::Telemetry => recorded::Screen::SettingsTelemetry,
+        Section::Diagnostics => recorded::Screen::SettingsTelemetry,
     }
 }
 

@@ -8,7 +8,8 @@ use super::setting;
 use crate::store::paths::AppPaths;
 
 pub const TEXT: &str = "snob keeps a record of how it runs, on this computer only: it is never \
-                        sent and holds no name; you can read it, export it or turn it off.";
+                        sent and holds no name; you can read it and export it, and snob \
+                        telemetry off turns it off.";
 
 /// Whether `front` has yet to say [`TEXT`]: it records, and has not.
 pub fn due(paths: &AppPaths, front: Front) -> bool {

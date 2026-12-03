@@ -15,8 +15,9 @@
 //! the filters of its results ([`filters`]) and its row on Home
 //! ([`home`]), how wide a panel at a view's right is ([`panel`]), how
 //! often the window is drawn while something moves ([`frames`]), how a
-//! control answers the pointer ([`touch`]), and what the recorder is told
-//! of it ([`telemetry`]).
+//! control answers the pointer ([`touch`]), what the band shows of the
+//! pictures that go under it ([`glow`]), and what the recorder is told of
+//! it ([`telemetry`]).
 //! No window, no clock and no network in any of it.
 
 pub mod automations;
@@ -26,6 +27,7 @@ pub mod filters;
 pub mod flow;
 pub mod frame;
 pub mod frames;
+pub mod glow;
 pub mod home;
 pub mod panel;
 pub mod paste;

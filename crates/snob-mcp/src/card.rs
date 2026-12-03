@@ -418,7 +418,7 @@ impl Server {
     /// Whether the client of `context` is drawn cards: the server offers
     /// writes and cards, and the client declared it draws them.
     pub(crate) fn draws_cards(&self, context: &RequestContext<RoleServer>) -> bool {
-        self.card && self.writes && declared(context.client_capabilities().as_ref())
+        self.card && self.writes.any() && declared(context.client_capabilities().as_ref())
     }
 
     /// A call of [`CARD_TOOL`] or [`ANSWER_TOOL`], from the page.

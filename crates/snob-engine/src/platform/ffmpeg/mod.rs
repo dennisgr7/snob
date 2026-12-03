@@ -149,6 +149,7 @@ fn version_of(path: &Path) -> Option<(u16, u16)> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    crate::platform::system::child::without_a_window(&mut command);
     let (said, heard) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("ffmpeg-version".into())
@@ -199,6 +200,7 @@ fn on_path(path: &std::ffi::OsStr) -> Option<PathBuf> {
 
 /// Runs `command` to its end, stopping it on `cancel` or past `within`.
 fn run(mut command: Command, cancel: &CancelToken, within: Duration) -> Result<()> {
+    crate::platform::system::child::without_a_window(&mut command);
     // One start at a time with the browsers' (`pipe`): a command that runs
     // its own browser may be starting it, and ffmpeg must inherit no end of
     // its pipe.

@@ -3,7 +3,8 @@
 //! held-key suppression, focus precedence, wheel accumulator, pausing on
 //! visibility/sleep/shutdown/leave, reduce-motion first-frame pause, no-ffmpeg,
 //! error, push-back, and end-of-feed states. And what is recorded of it: how
-//! each reel played, once, and never which reel.
+//! each reel played, once, and never which reel. A press on a control over
+//! the video never pauses it, and a reel stepped back to shows at once.
 
 #![cfg(feature = "testing")]
 
@@ -16,7 +17,7 @@ use gpui_kit::{
     TestAppContext, TouchPhase, point, px,
 };
 use snob_core::Epoch;
-use snob_core::telemetry::{Event as Recorded, ReelEnd, ReelEvent, StartKind};
+use snob_core::telemetry::{AppAction, Event as Recorded, ReelEnd, ReelEvent, StartKind};
 use snob_desktop::backend::reels::ReelsError;
 use snob_desktop::backend::scripted::reels::{ReelsAsked, invented};
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
@@ -982,4 +983,84 @@ async fn moving_through_reels_records_no_id_of_them(cx: &mut TestAppContext) {
         }
     }
     assert!(!recorded.contains("creator"), "{recorded}");
+}
+
+/// The controls recorded so far.
+fn actions(backend: &Scripted) -> Vec<AppAction> {
+    backend
+        .recorded()
+        .into_iter()
+        .filter_map(|event| match event {
+            Recorded::Action { action, .. } => Some(action),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+async fn a_press_on_the_mute_button_over_the_video_never_pauses_it(cx: &mut TestAppContext) {
+    let backend = with_reels(12);
+    let app = open_reels(cx, backend, Settings::default()).await;
+    wait_for_reel_author(&app, cx, "@creator_0").await;
+    wait_for_play_reports(&app, cx, 1).await;
+
+    app.click(cx, "reels-mute");
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("reels-mute").checked(), Some(false));
+        assert_eq!(window.find("reels-play-pause").label(), Some("Pause"));
+        assert!(window.try_find("reels-paused-glyph").is_none());
+    });
+    let actions = actions(&app.backend);
+    assert!(actions.contains(&AppAction::ReelsToggleMute), "{actions:?}");
+    assert!(
+        !actions.contains(&AppAction::ReelsTogglePause),
+        "{actions:?}"
+    );
+
+    // A press on the video itself still pauses it.
+    app.click(cx, "reels-video");
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("reels-play-pause").label(), Some("Play"));
+    });
+}
+
+#[gpui_kit::test]
+async fn a_reel_stepped_back_to_shows_at_once_and_starts_warm(cx: &mut TestAppContext) {
+    let backend = with_reels(12);
+    let app = open_reels(cx, backend, Settings::default()).await;
+    wait_for_reel_author(&app, cx, "@creator_0").await;
+    wait_for_play_reports(&app, cx, 1).await;
+    app.press(cx, "j");
+    wait_for_reel_author(&app, cx, "@creator_1").await;
+    wait_for_play_reports(&app, cx, 2).await;
+
+    // Its streams not opened yet, the reel before is still drawn at once,
+    // with no loading state.
+    let reels = app.backend.reels_script();
+    reels.hold_prepare(true);
+    app.press(cx, "k");
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("reels-author").label(), Some("@creator_0"));
+        assert!(
+            window.try_find("reels-kept").is_some(),
+            "the last frame shown of it is drawn"
+        );
+        assert!(window.try_find("reels-loading-label").is_none());
+    });
+    reels.hold_prepare(false);
+    reels.release();
+    wait_for_play_reports(&app, cx, 3).await;
+
+    app.click(cx, "rail-home");
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |_, _| reels_played(&app.backend).len() >= 3)
+        .await;
+    let played = reels_played(&app.backend);
+    assert_eq!(played[1].0, ReelEnd::Previous, "{played:?}");
+    assert_eq!(played[2].0, ReelEnd::Left, "{played:?}");
+    assert_ne!(
+        played[2].1,
+        StartKind::Cold,
+        "the reel before was started ahead: {played:?}"
+    );
 }

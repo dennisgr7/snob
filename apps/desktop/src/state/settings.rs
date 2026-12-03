@@ -15,8 +15,9 @@ pub enum Section {
     Storage,
     /// The MCP server agents reach snob through.
     Mcp,
-    /// What snob records of its own use (`snob_engine::telemetry`).
-    Telemetry,
+    /// The diagnostic data: what snob records of its own use
+    /// (`snob_engine::telemetry`) and the app's log, kept on this computer.
+    Diagnostics,
 }
 
 /// One setting, or one line of what is kept.
@@ -24,9 +25,6 @@ pub enum Section {
 pub enum Row {
     Theme,
     Language,
-    /// The log's folder and the diagnostic report, and under them the
-    /// switch of the detailed level.
-    Logs,
     /// Whether the app runs the automations' schedules while it is open.
     Schedules,
     /// The disk snob is on: what everything else, snob and nothing take.
@@ -36,48 +34,35 @@ pub enum Row {
     Accounts,
     /// What an account with a directory here holds, signed in or not.
     Account(Pk),
-    /// Whether agents may write, and how many writes a day.
-    McpWrites,
-    /// What a yes in the chat may confirm.
-    McpChat,
-    /// Whether a call may say which account it acts as.
-    McpAccounts,
-    /// Whether a client that draws MCP Apps is shown the card.
-    McpCard,
-    /// Where downloads go, and the address over HTTP.
-    McpPlaces,
-    /// The key HTTP clients present.
-    McpKey,
-    /// What each client adds to its configuration.
+    /// The clients, each a tile that copies what it adds to its
+    /// configuration, or says how it reaches snob.
     McpClients,
-    /// Whether snob records how it runs.
-    TelemetryOn,
-    /// How much is recorded, since when, and the view of the newest events.
-    TelemetryKept,
-    /// How much an export holds, and the export into a folder chosen.
-    TelemetryExport,
-    /// Removing everything recorded.
-    TelemetryForget,
+    /// What agents may do: follow and unfollow, like a reel, each on its
+    /// own, and how many writes a day. Folded until
+    /// opened.
+    McpPermissions,
+    /// Where downloads go, the address over HTTP and its key. Folded until
+    /// opened.
+    McpAdvanced,
+    /// How much the diagnostic data handed over holds, the counts at
+    /// least, and that none of it leaves this computer.
+    DiagnosticsLevel,
+    /// How much is kept, its folder, the view of the newest events, and
+    /// under them the switch of the detailed log.
+    DiagnosticsFiles,
+    /// The export into a folder chosen, and the report copied.
+    DiagnosticsExport,
 }
 
 /// The rows of the MCP section, in their order.
-pub const MCP: [Row; 7] = [
-    Row::McpWrites,
-    Row::McpChat,
-    Row::McpAccounts,
-    Row::McpCard,
-    Row::McpPlaces,
-    Row::McpKey,
-    Row::McpClients,
-];
+pub const MCP: [Row; 3] = [Row::McpClients, Row::McpPermissions, Row::McpAdvanced];
 
-/// The rows of the usage record's section, in their order: what removes
-/// last.
-pub const TELEMETRY: [Row; 4] = [
-    Row::TelemetryOn,
-    Row::TelemetryKept,
-    Row::TelemetryExport,
-    Row::TelemetryForget,
+/// The rows of the diagnostic data's section, in their order. **Nothing
+/// here removes**: forgetting it is the storage's, with its size.
+pub const DIAGNOSTICS: [Row; 3] = [
+    Row::DiagnosticsLevel,
+    Row::DiagnosticsFiles,
+    Row::DiagnosticsExport,
 ];
 
 /// The sections as they read before a search: `storage`, the rows of what is
@@ -89,10 +74,10 @@ pub fn every(storage: Vec<Row>) -> Vec<(Section, Vec<Row>)> {
     vec![
         (
             Section::App,
-            vec![Row::Theme, Row::Language, Row::Logs, Row::Schedules],
+            vec![Row::Theme, Row::Language, Row::Schedules],
         ),
         (Section::Mcp, MCP.to_vec()),
-        (Section::Telemetry, TELEMETRY.to_vec()),
+        (Section::Diagnostics, DIAGNOSTICS.to_vec()),
         (Section::Storage, kept),
     ]
 }
@@ -151,24 +136,18 @@ mod tests {
         match row {
             Row::Theme => "Theme appearance dark light mode",
             Row::Language => "Language English Espa\u{f1}ol",
-            Row::Logs => "Open the logs folder Copy the diagnostic report Detailed logging",
             Row::Schedules => "Run scheduled automations while snob is open",
             Row::StorageDisk => "snob keeps 18.4 MB on this computer",
             Row::StorageKind(Kind::Cache) => "Cache What a view shows at once",
             Row::StorageKind(_) => "Databases Lists and walks",
             Row::Accounts => "Accounts Clear all cache Delete all history",
             Row::Account(_) => "@me Clear cache Delete history",
-            Row::McpWrites => "Follows unfollows and likes Writes a day",
-            Row::McpChat => "A yes in the chat",
-            Row::McpAccounts => "Any account signed in here",
-            Row::McpCard => "Confirmation card",
-            Row::McpPlaces => "Downloads and HTTP Copy address",
-            Row::McpKey => "Key for HTTP clients Copy key",
-            Row::McpClients => "Client configuration Claude Code Codex Cursor",
-            Row::TelemetryOn => "Record how snob runs Kept on this computer only",
-            Row::TelemetryKept => "What is recorded See what is recorded",
-            Row::TelemetryExport => "Export Counts Failures Everything",
-            Row::TelemetryForget => "Forget what is recorded",
+            Row::McpClients => "Connect an app Claude ChatGPT Codex Cursor Grok",
+            Row::McpPermissions => "Permissions Follow and unfollow Like reels Writes a day",
+            Row::McpAdvanced => "Advanced Downloads HTTP Copy address Key",
+            Row::DiagnosticsLevel => "Level Counts Failures Everything Stays on this computer",
+            Row::DiagnosticsFiles => "Files Open folder See events Detailed logging",
+            Row::DiagnosticsExport => "Export Copy the report",
         }
         .to_string()
     }
@@ -178,7 +157,7 @@ mod tests {
             Section::App => "Application",
             Section::Storage => "Storage",
             Section::Mcp => "Agents (MCP)",
-            Section::Telemetry => "Usage record",
+            Section::Diagnostics => "Diagnostic data",
         }
         .to_string()
     }
@@ -198,7 +177,7 @@ mod tests {
         assert_eq!(shown, all());
         assert_eq!(shown[0].1[0], Row::Theme);
         assert_eq!(shown[1], (Section::Mcp, MCP.to_vec()));
-        assert_eq!(shown[2], (Section::Telemetry, TELEMETRY.to_vec()));
+        assert_eq!(shown[2], (Section::Diagnostics, DIAGNOSTICS.to_vec()));
         assert_eq!(shown[3].1[0], Row::StorageDisk);
     }
 
@@ -217,7 +196,7 @@ mod tests {
         );
         assert_eq!(
             shown(all(), "detailed", words, named),
-            [(Section::App, vec![Row::Logs])]
+            [(Section::Diagnostics, vec![Row::DiagnosticsFiles])]
         );
     }
 
@@ -241,10 +220,10 @@ mod tests {
     }
 
     #[test]
-    fn the_usage_record_is_found_by_its_name() {
+    fn the_diagnostic_data_is_found_by_its_name() {
         assert_eq!(
-            shown(all(), "usage", words, named),
-            [(Section::Telemetry, TELEMETRY.to_vec())]
+            shown(all(), "diagnostic", words, named),
+            [(Section::Diagnostics, DIAGNOSTICS.to_vec())]
         );
     }
 

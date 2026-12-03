@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn every_tool_and_argument_has_its_telemetry_name() {
         let everything = crate::tools::Offer {
-            writes: true,
+            writes: snob_engine::agents::mcp_server::Writes::both(true),
             downloads: Some("/downloads"),
             accounts: true,
             pinned: None,

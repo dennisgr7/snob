@@ -149,6 +149,44 @@ pub fn picture_entry(of: usize, bytes: &[u8]) -> serde_json::Value {
     })
 }
 
+/// The photos a download saved (`report`), read back as entries of
+/// `pictures` for a reader that looks: **a video never**, and a photo heavier
+/// than an answer carries, or past what one answer carries in all
+/// ([`MOST_SMALL_PICTURES`]), is a `missing` entry. Read from the directory
+/// the download just wrote them into.
+pub fn saved_pictures(report: &snob_core::doc::saved::Report) -> Vec<serde_json::Value> {
+    let directory = std::path::Path::new(&report.directory);
+    let mut total = 0usize;
+    report
+        .saved
+        .iter()
+        .filter_map(|file| {
+            let name = file.file.as_deref()?;
+            let photo = std::path::Path::new(name)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    ["jpg", "jpeg", "png", "webp"]
+                        .iter()
+                        .any(|known| extension.eq_ignore_ascii_case(known))
+                });
+            if !photo || file.kind.as_deref() == Some("video") {
+                return None;
+            }
+            let bytes = usize::try_from(file.bytes).unwrap_or(usize::MAX);
+            if bytes > MAX_SMALL_PICTURE || total + bytes > MOST_SMALL_PICTURES {
+                return Some(serde_json::json!({
+                    "of": file.item,
+                    "missing": "it is larger than an answer carries; it is saved",
+                }));
+            }
+            let read = std::fs::read(directory.join(name)).ok()?;
+            total += read.len();
+            Some(picture_entry(file.item, &read))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

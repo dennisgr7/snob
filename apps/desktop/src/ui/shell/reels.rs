@@ -25,7 +25,7 @@ use snob_core::Pk;
 use super::Shell;
 use crate::backend::Backend;
 use crate::backend::reels::{
-    CommentId, CommentsPage, FeedUpdate, Liked, ReelId, ReelsError, RepliesPage, Saved,
+    CommentId, CommentsPage, FeedUpdate, KEPT_BEHIND, Liked, ReelId, ReelsError, RepliesPage, Saved,
 };
 use crate::player::{Config, Ended, Player, PlayerEvent, RESIZE_SETTLE, fit_column};
 use crate::state::flow::Screen;
@@ -70,7 +70,9 @@ pub(crate) struct ReelsPage {
     pub frame_reel: Option<ReelId>,
     /// A picture of each reel beside the one shown, for what shows of them
     /// above and below it: the last frame drawn of one that was shown, or
-    /// the first of the one started ahead. None of any other reel.
+    /// the first of the one started ahead; and of the reels further back
+    /// whose files are kept (`KEPT_BEHIND`), drawn at once on a step back.
+    /// None of any other reel.
     peeks: Vec<(ReelId, Arc<RenderImage>)>,
     /// The step last taken and when: the column slides from where it was.
     pub stepped: Option<(Step, Instant)>,
@@ -172,7 +174,8 @@ impl ReelsPage {
 
     /// The reel shown changed: what was drawn of the one before is kept as
     /// its peek, what is kept of the new one stands in until its first
-    /// frame, and nothing is kept of a reel that is no longer beside it.
+    /// frame, and nothing is kept of a reel no longer after it or within
+    /// `KEPT_BEHIND` before it.
     fn turn_the_frame(&mut self, window: &mut Window) {
         match (self.frame.take(), self.frame_reel.take()) {
             (Some(image), Some(id)) => self.keep_peek(id, image, window),
@@ -189,13 +192,13 @@ impl ReelsPage {
             self.frame_reel = Some(id);
         }
         let at = self.state.at;
-        let beside = [at.checked_sub(1), at.checked_add(1)].map(|at| {
-            at.and_then(|at| self.state.items.get(at))
-                .map(|item| item.id)
-        });
+        let near: Vec<ReelId> = (at.saturating_sub(KEPT_BEHIND)..=at.saturating_add(1))
+            .filter(|each| *each != at)
+            .filter_map(|each| self.state.items.get(each).map(|item| item.id))
+            .collect();
         let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.peeks)
             .into_iter()
-            .partition(|(id, _)| beside.contains(&Some(*id)));
+            .partition(|(id, _)| near.contains(id));
         self.peeks = kept;
         for (_, old) in gone {
             window.drop_image(old).ok();
@@ -561,11 +564,18 @@ impl ReelsPage {
             return;
         }
         let next_id = self.state.next_reel().map(|r| r.id.get());
+        let behind = self
+            .state
+            .at
+            .checked_sub(1)
+            .and_then(|at| self.state.items.get(at));
+        let behind = behind.map(|reel| reel.id.get());
         self.state.on_prepared(id, result);
         match &self.state.phase {
             Phase::Showing(ReelStatus::Ready { .. }) => {
                 if let Some(player) = &self.player {
                     player.play(id.get(), None);
+                    player.keep_behind(behind);
                 }
                 if next_id.is_some() {
                     self.preprepare_next_reel(window, cx);
