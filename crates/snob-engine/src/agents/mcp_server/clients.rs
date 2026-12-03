@@ -27,6 +27,10 @@ use super::{HTTP_PATH, key};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ServerFlags {
     pub allow_writes: bool,
+    /// `--allow-follows`: follow and unfollow alone.
+    pub allow_follows: bool,
+    /// `--allow-likes`: a reel's like and its undo alone.
+    pub allow_likes: bool,
     pub confirm_in_chat: Option<ChatYes>,
     pub max_writes_per_day: Option<u32>,
     pub any_account: bool,
@@ -41,6 +45,12 @@ impl ServerFlags {
         let mut args = Vec::new();
         if self.allow_writes {
             args.push("--allow-writes".into());
+        }
+        if self.allow_follows && !self.allow_writes {
+            args.push("--allow-follows".into());
+        }
+        if self.allow_likes && !self.allow_writes {
+            args.push("--allow-likes".into());
         }
         if let Some(what) = self.confirm_in_chat {
             args.push("--confirm-in-chat".into());
@@ -85,7 +95,7 @@ pub fn local(
     server_args.extend(flags.args());
     let (snippet, whereto) = render(client, exe, &server_args, within);
     let mut advice = Vec::new();
-    if flags.allow_writes {
+    if flags.allow_writes || flags.allow_follows || flags.allow_likes {
         // The real gate on a write: the yes snob is handed may have been
         // typed by the agent itself, and the client's own prompt before a
         // tool runs is the one an agent cannot answer.
@@ -165,7 +175,7 @@ pub fn remote(
         // command line), so the advice is given whether or not it does.
         advice: vec![
             token.to_string(),
-            "If the server was started with --allow-writes, keep snob_follow, snob_unfollow, \
+            "If the server offers writes, keep snob_follow, snob_unfollow, \
              snob_like and snob_unlike on \"ask\" in the client's tool permissions: snob cannot tell whether the yes it is \
              handed came from you or from the agent."
                 .to_string(),
@@ -752,6 +762,8 @@ mod tests {
     fn a_servers_flags_follow_mcp_in_their_order() {
         let flags = ServerFlags {
             allow_writes: true,
+            allow_follows: false,
+            allow_likes: false,
             confirm_in_chat: Some(ChatYes::Lists),
             max_writes_per_day: Some(5),
             any_account: true,

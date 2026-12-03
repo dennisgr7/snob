@@ -93,7 +93,8 @@ and changed by `snob mcp settings` and by the app's MCP settings through the use
 no agent is offered them.
 
 - **A flag only adds** (`mcp_server::resolve`): `--allow-writes` turns the writes on
-  whatever is kept, `--confirm-in-chat` and `--max-writes-per-day` replace what is kept,
+  whatever is kept (`--allow-follows` and `--allow-likes` one kind each, kept apart in
+  `mcp.json` only once they differ), `--confirm-in-chat` and `--max-writes-per-day` replace what is kept,
   and `--no-ui` is the one flag that turns off what is kept (the card, "The yes"). A
   server held to one account (`--account`, `SNOB_ACCOUNT`) takes no kept `any_account`;
   only the flag is refused beside it. A kept downloads directory that is gone offers no
@@ -171,8 +172,8 @@ settings copy from too), printed, never written.
 | `snob_post_download` | `post --download --json` into `--downloads-dir` (`api::media::DownloadPost`) | no (the client's prompt) | with `--downloads-dir` |
 | `snob_fetch` | `fetch <url> --into=<downloads dir> --json`: one file from the CDN, never over one there | no | with `--downloads-dir` |
 | `snob_stories_download`, `snob_highlights_download` | `stories -d`, `highlights <n> -d`, with `--json`, into `--downloads-dir` (`api::media::{DownloadStories, DownloadHighlights}`); a story's videos with `quality` (`compat` unless asked) | no | with `--downloads-dir` |
-| `snob_follow`, `snob_unfollow` | `follow`, `unfollow` | yes | with `--allow-writes` |
-| `snob_like`, `snob_unlike` | `like`, `unlike` of a reel named by its link or code (`reel`); a post refused, its link before anything is read | yes | with `--allow-writes` |
+| `snob_follow`, `snob_unfollow` | `follow`, `unfollow` | yes | with `--allow-writes` or `--allow-follows` |
+| `snob_like`, `snob_unlike` | `like`, `unlike` of a reel named by its link or code (`reel`); a post refused, its link before anything is read | yes | with `--allow-writes` or `--allow-likes` |
 | `snob_logout` | `logout --only=<name>` | yes, naming the account | always |
 | `snob_accounts` | `account list --json` | no | with `--any-account` |
 | `snob_account_use`, `snob_logout_all`, `snob_purge` | `account use <name>`, `logout --all`, `purge --yes` (one account's, as its `--account`); none takes `as_account` | yes (`About::Accounts`) | with `--any-account` |

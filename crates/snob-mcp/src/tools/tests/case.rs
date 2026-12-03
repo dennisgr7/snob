@@ -221,7 +221,7 @@ async fn sandbox_with(exe: Option<&str>, card: bool, capabilities: Value) -> San
     };
     let launch = Launch::new(exe, vec!["--sandbox-root".into(), tmp.path().into()]);
     let settings = crate::Settings {
-        writes: card,
+        writes: snob_engine::agents::mcp_server::Writes::both(card),
         downloads: None,
         in_chat: None,
         writes_a_day: None,

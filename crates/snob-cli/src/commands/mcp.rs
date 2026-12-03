@@ -79,10 +79,8 @@ fn describe(told: &McpSettings) -> String {
     };
     let or_none = |value: &Option<String>| value.clone().unwrap_or_else(|| "none".into());
     [
-        (
-            "Writes (follow, unfollow, like):",
-            on(told.allow_writes).to_string(),
-        ),
+        ("Follow and unfollow:", on(told.allow_follows).to_string()),
+        ("Like a reel:", on(told.allow_likes).to_string()),
         ("A yes in the chat confirms:", chat.to_string()),
         ("Writes a day:", writes),
         ("Any account:", on(told.any_account).to_string()),

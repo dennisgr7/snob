@@ -12,7 +12,7 @@ use snob_mcp::args::ConfirmedVia;
 use snob_mcp::tools::{Confirmed, Offer, Plan, job_plan};
 
 const EVERYTHING: Offer<'static> = Offer {
-    writes: true,
+    writes: snob_engine::agents::mcp_server::Writes::both(true),
     downloads: Some("/srv/snob downloads"),
     accounts: true,
     pinned: None,

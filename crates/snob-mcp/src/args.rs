@@ -7,7 +7,10 @@ use snob_engine::agents::mcp_server::Change;
 
 /// `snob mcp`: serve, or print what a client needs to start it.
 #[derive(Args, Debug)]
-#[command(args_conflicts_with_subcommands = true)]
+#[command(
+    args_conflicts_with_subcommands = true,
+    group(clap::ArgGroup::new("writes").multiple(true).args(["allow_writes", "allow_follows", "allow_likes"]))
+)]
 pub struct McpArgs {
     #[command(subcommand)]
     pub command: Option<McpCommand>,
@@ -16,6 +19,15 @@ pub struct McpArgs {
     /// for that call, asked in the client or by the agent in the chat
     #[arg(long)]
     pub allow_writes: bool,
+
+    /// Offer follow and unfollow alone, each only after a yes for that call
+    #[arg(long)]
+    pub allow_follows: bool,
+
+    /// Offer a reel's like and taking it back alone, each only after a yes
+    /// for that call
+    #[arg(long)]
+    pub allow_likes: bool,
 
     /// What a yes the agent relays from the chat may confirm, for a client
     /// that cannot show a form: none, reading other accounts' lists, or that
@@ -58,11 +70,11 @@ pub struct McpArgs {
     pub public_url: Option<url::Url>,
 
     /// The writes (follows, unfollows and likes) agents may make in any 24
-    /// hours on the account, with --allow-writes [default: 10; at most 99, what the write
-    /// budget allows in a day anyway]
+    /// hours on the account, with --allow-writes, --allow-follows or --allow-likes
+    /// [default: 10; at most 99, what the write budget allows in a day anyway]
     #[arg(
         long,
-        requires = "allow_writes",
+        requires = "writes",
         value_name = "N",
         value_parser = clap::value_parser!(u32)
             .range(1..=i64::from(snob_engine::agents::mcp_acts::MOST_WRITES_A_DAY))
@@ -155,7 +167,8 @@ pub enum McpCommand {
     #[command(
         after_help = "A server reads them when it starts, and keeps what it read until its \
                       client starts it again. A flag on the server's own command line adds to \
-                      them: --allow-writes turns the writes on whatever is kept, and only \
+                      them: --allow-writes turns the writes on whatever is kept \
+                      (--allow-follows and --allow-likes one kind of them), and only \
                       --no-ui turns off what is kept. \"none\" and \"default\" put a value \
                       back to none kept."
     )]
@@ -225,6 +238,7 @@ pub struct McpKeyShowArgs {
 }
 
 #[derive(Args, Debug)]
+#[command(group(clap::ArgGroup::new("writes").multiple(true).args(["allow_writes", "allow_follows", "allow_likes"])))]
 pub struct McpConfigArgs {
     /// The client that will start it
     #[arg(value_enum)]
@@ -233,6 +247,14 @@ pub struct McpConfigArgs {
     /// Start it with --allow-writes
     #[arg(long)]
     pub allow_writes: bool,
+
+    /// Start it with --allow-follows
+    #[arg(long)]
+    pub allow_follows: bool,
+
+    /// Start it with --allow-likes
+    #[arg(long)]
+    pub allow_likes: bool,
 
     /// Start it with --confirm-in-chat
     #[arg(long, value_enum, value_name = "WHAT")]
@@ -249,6 +271,8 @@ pub struct McpConfigArgs {
         value_parser = crate::config::RemoteUrl,
         conflicts_with_all = [
             "allow_writes",
+            "allow_follows",
+            "allow_likes",
             "confirm_in_chat",
             "max_writes_per_day",
             "downloads_dir"
@@ -271,7 +295,7 @@ pub struct McpConfigArgs {
     /// Start it with --max-writes-per-day
     #[arg(
         long,
-        requires = "allow_writes",
+        requires = "writes",
         value_name = "N",
         value_parser = clap::value_parser!(u32)
             .range(1..=i64::from(snob_engine::agents::mcp_acts::MOST_WRITES_A_DAY))
@@ -337,6 +361,16 @@ pub struct McpSettingsArgs {
     #[arg(long, value_enum, value_name = "ON|OFF")]
     pub allow_writes: Option<Switch>,
 
+    /// Offer follow and unfollow, each after a yes, whatever --allow-writes
+    /// says of them
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub allow_follows: Option<Switch>,
+
+    /// Offer a reel's like and taking it back, each after a yes, whatever
+    /// --allow-writes says of them
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub allow_likes: Option<Switch>,
+
     /// What a yes relayed from the chat may confirm
     #[arg(long, value_enum, value_name = "WHAT")]
     pub confirm_in_chat: Option<ChatChoice>,
@@ -375,6 +409,8 @@ impl McpSettingsArgs {
     pub fn change(&self) -> Change {
         Change {
             allow_writes: self.allow_writes.map(Switch::on),
+            allow_follows: self.allow_follows.map(Switch::on),
+            allow_likes: self.allow_likes.map(Switch::on),
             confirm_in_chat: self.confirm_in_chat.map(|what| match what {
                 ChatChoice::None => Some(ChatYes::None),
                 ChatChoice::Lists => Some(ChatYes::Lists),

@@ -4,6 +4,8 @@ expression: "serde_json::to_string_pretty(&told).unwrap()"
 ---
 {
   "address": "https://snob.example.com/mcp",
+  "allow_follows": true,
+  "allow_likes": true,
   "allow_writes": true,
   "any_account": true,
   "card": true,

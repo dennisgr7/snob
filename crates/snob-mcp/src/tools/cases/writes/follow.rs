@@ -36,7 +36,7 @@ fn planned(
     offer: Offer<'_>,
     verb: FollowVerb,
 ) -> Result<Found, Unplannable> {
-    if !offer.writes {
+    if !offer.writes.follows {
         return Err(Unplannable::NoSuchTool(name.into()));
     }
     no_more(args, &["account"])?;

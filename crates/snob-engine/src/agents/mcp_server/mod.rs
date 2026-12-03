@@ -7,7 +7,7 @@
 //! a copy.
 //!
 //! **A flag only adds**: `--allow-writes` turns the writes on whatever is
-//! kept, and nothing on a command line turns off what is kept but `--no-ui`.
+//! kept (`--allow-follows` and `--allow-likes` one kind of them), and nothing on a command line turns off what is kept but `--no-ui`.
 //! **A server reads them when it starts**, and keeps what it read until its
 //! client starts it again.
 
@@ -47,11 +47,40 @@ pub const MOST_WAIT_SECONDS: u64 = 50;
 /// The file the settings are kept in, in the configuration directory.
 const FILE: &str = "mcp.json";
 
+/// Which writes a server offers, each kind on its own: follow and unfollow,
+/// and a reel's like with taking it back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Writes {
+    pub follows: bool,
+    pub likes: bool,
+}
+
+impl Writes {
+    /// Both kinds, or neither.
+    pub const fn both(on: bool) -> Self {
+        Self {
+            follows: on,
+            likes: on,
+        }
+    }
+
+    /// Whether any write is offered.
+    pub const fn any(self) -> bool {
+        self.follows || self.likes
+    }
+}
+
 /// The settings as kept: what a person chose, each absent one the default.
+/// **Both kinds of write in one value while they agree** (`allow_writes`,
+/// as before there were two), each its own once they differ.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Stored {
     pub allow_writes: bool,
+    /// Follow and unfollow, when they differ from the likes.
+    pub allow_follows: Option<bool>,
+    /// A reel's like and its undo, when they differ from the follows.
+    pub allow_likes: Option<bool>,
     pub confirm_in_chat: Option<ChatYes>,
     pub max_writes_per_day: Option<u32>,
     pub any_account: bool,
@@ -62,10 +91,35 @@ pub struct Stored {
     pub public_url: Option<String>,
 }
 
-/// What a person changes, each `None` left as it is.
+impl Stored {
+    /// The writes kept.
+    pub fn writes(&self) -> Writes {
+        Writes {
+            follows: self.allow_follows.unwrap_or(self.allow_writes),
+            likes: self.allow_likes.unwrap_or(self.allow_writes),
+        }
+    }
+
+    fn keep_writes(&mut self, writes: Writes) {
+        if writes.follows == writes.likes {
+            self.allow_writes = writes.follows;
+            self.allow_follows = None;
+            self.allow_likes = None;
+        } else {
+            self.allow_writes = false;
+            self.allow_follows = Some(writes.follows);
+            self.allow_likes = Some(writes.likes);
+        }
+    }
+}
+
+/// What a person changes, each `None` left as it is. `allow_writes` sets
+/// both kinds, and `allow_follows` and `allow_likes`, given beside it, win.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Change {
     pub allow_writes: Option<bool>,
+    pub allow_follows: Option<bool>,
+    pub allow_likes: Option<bool>,
     pub confirm_in_chat: Option<Option<ChatYes>>,
     pub max_writes_per_day: Option<Option<u32>>,
     pub any_account: Option<bool>,
@@ -96,9 +150,17 @@ pub fn stored(paths: &AppPaths) -> Result<Stored> {
 /// `stored` with `change` made, each value checked as its flag checks it.
 pub fn changed(stored: &Stored, change: &Change) -> Result<Stored, String> {
     let mut next = stored.clone();
+    let mut writes = stored.writes();
     if let Some(allow) = change.allow_writes {
-        next.allow_writes = allow;
+        writes = Writes::both(allow);
     }
+    if let Some(allow) = change.allow_follows {
+        writes.follows = allow;
+    }
+    if let Some(allow) = change.allow_likes {
+        writes.likes = allow;
+    }
+    next.keep_writes(writes);
     if let Some(what) = change.confirm_in_chat {
         next.confirm_in_chat = what;
     }
@@ -155,7 +217,7 @@ pub type Given = clients::ServerFlags;
 /// What a server started now runs with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolved {
-    pub allow_writes: bool,
+    pub writes: Writes,
     pub confirm_in_chat: Option<ChatYes>,
     pub max_writes_per_day: Option<u32>,
     pub any_account: bool,
@@ -182,7 +244,13 @@ pub fn resolve(stored: &Stored, given: &Given, pinned: bool) -> Resolved {
             }
         });
     Resolved {
-        allow_writes: given.allow_writes || stored.allow_writes,
+        writes: {
+            let kept = stored.writes();
+            Writes {
+                follows: given.allow_writes || given.allow_follows || kept.follows,
+                likes: given.allow_writes || given.allow_likes || kept.likes,
+            }
+        },
         confirm_in_chat: given.confirm_in_chat.or(stored.confirm_in_chat),
         max_writes_per_day: given.max_writes_per_day.or(stored.max_writes_per_day),
         any_account: given.any_account || (stored.any_account && !pinned),
@@ -212,8 +280,11 @@ pub fn document(stored: &Stored, secrets: &SecretStore) -> McpSettings {
 
 /// The settings document of what is kept, with the key's state `key`.
 pub fn settings_doc(stored: &Stored, key: KeyState) -> McpSettings {
+    let writes = stored.writes();
     McpSettings {
-        allow_writes: stored.allow_writes,
+        allow_writes: writes.any(),
+        allow_follows: writes.follows,
+        allow_likes: writes.likes,
         confirm_in_chat: stored.confirm_in_chat,
         max_writes_per_day: stored.max_writes_per_day,
         writes_a_day: stored.max_writes_per_day.unwrap_or(WRITES_A_DAY),
@@ -407,7 +478,7 @@ mod tests {
         assert_eq!(
             resolved,
             Resolved {
-                allow_writes: false,
+                writes: Writes::default(),
                 confirm_in_chat: None,
                 max_writes_per_day: None,
                 any_account: false,
@@ -495,7 +566,7 @@ mod tests {
             ..Stored::default()
         };
         let bare = resolve(&kept, &Given::default(), false);
-        assert!(bare.allow_writes && bare.any_account && bare.card);
+        assert!(bare.writes == Writes::both(true) && bare.any_account && bare.card);
         assert_eq!(bare.confirm_in_chat, Some(ChatYes::None));
         assert_eq!(bare.max_writes_per_day, Some(3));
         let given = Given {
@@ -520,6 +591,69 @@ mod tests {
             )
             .any_account
         );
+    }
+
+    /// The two kinds of write are kept apart once they differ, and as one
+    /// value, as before there were two, while they agree; a flag adds its
+    /// kind alone.
+    #[test]
+    fn follows_and_likes_are_allowed_each_on_its_own() {
+        let follows = changed(
+            &Stored::default(),
+            &Change {
+                allow_follows: Some(true),
+                ..Change::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            follows.writes(),
+            Writes {
+                follows: true,
+                likes: false
+            }
+        );
+        let doc = settings_doc(
+            &follows,
+            KeyState {
+                held: KeyHeld::Nowhere,
+                fingerprint: None,
+            },
+        );
+        assert!(doc.allow_writes && doc.allow_follows && !doc.allow_likes);
+        let both = changed(
+            &follows,
+            &Change {
+                allow_likes: Some(true),
+                ..Change::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            both,
+            Stored {
+                allow_writes: true,
+                ..Stored::default()
+            }
+        );
+        let likes = resolve(
+            &Stored::default(),
+            &Given {
+                allow_likes: true,
+                ..Given::default()
+            },
+            false,
+        );
+        assert_eq!(
+            likes.writes,
+            Writes {
+                follows: false,
+                likes: true
+            }
+        );
+        // A file kept before there were two reads as both.
+        let old: Stored = serde_json::from_str(r#"{"allow_writes":true}"#).unwrap();
+        assert_eq!(old.writes(), Writes::both(true));
     }
 
     #[test]

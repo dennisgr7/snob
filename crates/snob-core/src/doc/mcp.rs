@@ -96,7 +96,8 @@ pub struct KeyState {
 /// this computer takes, a flag on its own command line adding to them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct McpSettings {
-    /// Follow, unfollow and a reel's like offered, each after a yes.
+    /// Some write offered, each after a yes: `allow_follows` and
+    /// `allow_likes` say which.
     pub allow_writes: bool,
     /// What a yes relayed from the chat may confirm; `null` is each
     /// transport's own (`all` on standard input and output, `lists` over
@@ -126,6 +127,10 @@ pub struct McpSettings {
     /// loopback one; `null` when there is neither.
     pub address: Option<String>,
     pub key: KeyState,
+    /// Follow and unfollow offered, each after a yes.
+    pub allow_follows: bool,
+    /// A reel's like and taking it back offered, each after a yes.
+    pub allow_likes: bool,
 }
 
 impl Document for McpSettings {
@@ -210,6 +215,8 @@ pub fn settings() -> McpSettings {
             held: KeyHeld::Keyring,
             fingerprint: Some("0a1b2c3d4e5f".into()),
         },
+        allow_follows: true,
+        allow_likes: true,
     }
 }
 

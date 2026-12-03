@@ -782,6 +782,8 @@ async fn serve_mcp(
         &kept,
         &mcp_server::Given {
             allow_writes: args.allow_writes,
+            allow_follows: args.allow_follows,
+            allow_likes: args.allow_likes,
             confirm_in_chat: args.confirm_in_chat.map(Into::into),
             max_writes_per_day: args.max_writes_per_day,
             any_account: args.any_account,
@@ -791,7 +793,7 @@ async fn serve_mcp(
         pinned.is_some(),
     );
     let settings = snob_mcp::Settings {
-        writes: resolved.allow_writes,
+        writes: resolved.writes,
         any_account: resolved.any_account,
         pinned: pinned.and_then(snob_mcp::tools::acting_name),
         downloads: resolved

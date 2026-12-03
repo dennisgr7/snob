@@ -271,7 +271,8 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
         Row::McpPermissions => all(&[
             "settings-mcp-permissions",
             "settings-mcp-permissions-note",
-            "settings-mcp-writes",
+            "settings-mcp-follows",
+            "settings-mcp-likes",
             "settings-mcp-writes-a-day",
             "settings-mcp-keywords",
         ]),
@@ -690,6 +691,27 @@ fn sub_line(id: &str, label: String, note: Option<String>, look: &Look) -> Div {
         .border_t_1()
         .border_color(color(look.palette.line))
         .child(words_of(id, label, note, look))
+}
+
+/// One kind of write an agent may ask for, `id` its switch and the name of
+/// its words, pressed to make `change`.
+fn write_switch(
+    id: &'static str,
+    on: bool,
+    change: McpChange,
+    page: Entity<SettingsPage>,
+    look: &Look,
+) -> Div {
+    sub_line(
+        &format!("{id}-label"),
+        look.tr(id),
+        Some(look.tr(&format!("{id}-note"))),
+        look,
+    )
+    .child(toggle(id, look.tr(id), on, look).on_click(move |_, _, cx| {
+        let change = change.clone();
+        page.update(cx, |page, cx| page.change_mcp(change, cx));
+    }))
 }
 
 /// The switch of the detailed log: its track and thumb, its state said.
@@ -1371,15 +1393,16 @@ fn row(
             };
             let open = page_entity.read(cx).mcp_permissions_open;
             let page_fold = page_entity.clone();
-            let page_on = page_entity.clone();
             let (fewer, more) = (page_entity.clone(), page_entity.clone());
             let writes = mcp.writes_a_day;
             let most = mcp.writes_a_day_most;
-            let allowed = mcp.allow_writes;
-            let note = look.tr(if allowed {
-                "settings-mcp-permissions-writes"
-            } else {
-                "settings-mcp-permissions-note"
+            let (follows, likes) = (mcp.allow_follows, mcp.allow_likes);
+            let allowed = follows || likes;
+            let note = look.tr(match (follows, likes) {
+                (true, true) => "settings-mcp-permissions-writes",
+                (true, false) => "settings-mcp-permissions-follows",
+                (false, true) => "settings-mcp-permissions-likes",
+                (false, false) => "settings-mcp-permissions-note",
             });
             div()
                 .flex()
@@ -1402,33 +1425,26 @@ fn row(
                 )
                 .when(open, |group| {
                     group
-                        .child(
-                            sub_line(
-                                "settings-mcp-writes-label",
-                                look.tr("settings-mcp-writes"),
-                                Some(look.tr("settings-mcp-writes-note")),
-                                look,
-                            )
-                            .child(
-                                toggle(
-                                    "settings-mcp-writes",
-                                    look.tr("settings-mcp-writes"),
-                                    allowed,
-                                    look,
-                                )
-                                .on_click(move |_, _, cx| {
-                                    page_on.update(cx, |page, cx| {
-                                        page.change_mcp(
-                                            McpChange {
-                                                allow_writes: Some(!allowed),
-                                                ..McpChange::default()
-                                            },
-                                            cx,
-                                        );
-                                    });
-                                }),
-                            ),
-                        )
+                        .child(write_switch(
+                            "settings-mcp-follows",
+                            follows,
+                            McpChange {
+                                allow_follows: Some(!follows),
+                                ..McpChange::default()
+                            },
+                            page_entity.clone(),
+                            look,
+                        ))
+                        .child(write_switch(
+                            "settings-mcp-likes",
+                            likes,
+                            McpChange {
+                                allow_likes: Some(!likes),
+                                ..McpChange::default()
+                            },
+                            page_entity.clone(),
+                            look,
+                        ))
                         // How many a day matters only while there are any.
                         .when(allowed, |group| {
                             group.child(

@@ -38,7 +38,7 @@ fn planned(
     offer: Offer<'_>,
     verb: LikeVerb,
 ) -> Result<Found, Unplannable> {
-    if !offer.writes {
+    if !offer.writes.likes {
         return Err(Unplannable::NoSuchTool(name.into()));
     }
     no_more(args, &["reel"])?;

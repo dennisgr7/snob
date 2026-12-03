@@ -371,7 +371,7 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
         assert!(window.try_find("settings-mcp-tile-claude").is_some());
         let permissions = window.find("settings-mcp-permissions");
         assert_eq!(permissions.expanded(), Some(false));
-        assert!(window.try_find("settings-mcp-writes").is_none(), "folded");
+        assert!(window.try_find("settings-mcp-follows").is_none(), "folded");
         for gone in [
             "settings-mcp-card",
             "settings-mcp-chat",
@@ -383,28 +383,54 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
 
     app.click(cx, "settings-mcp-permissions");
     app.until(cx, |window, _| {
-        window.try_find("settings-mcp-writes").is_some()
+        window.try_find("settings-mcp-follows").is_some()
     })
     .await;
     app.in_window(cx, |window, _| {
-        let writes = window.find("settings-mcp-writes");
-        assert_eq!(writes.role(), Some(Role::Switch));
-        assert_eq!(writes.checked(), Some(false));
+        for kind in ["settings-mcp-follows", "settings-mcp-likes"] {
+            let switch = window.find(kind);
+            assert_eq!(switch.role(), Some(Role::Switch));
+            assert_eq!(switch.checked(), Some(false));
+        }
         assert!(
             window.try_find("settings-mcp-fewer").is_none(),
             "how many a day only while there are writes"
         );
     });
-    app.click(cx, "settings-mcp-writes");
+    // The likes alone: the follows stay off.
+    app.click(cx, "settings-mcp-likes");
     app.until(cx, |window, _| {
-        window.find("settings-mcp-writes").checked() == Some(true)
+        window.find("settings-mcp-likes").checked() == Some(true)
     })
     .await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("settings-mcp-follows").checked(), Some(false));
+        assert_eq!(
+            window.find("settings-mcp-permissions-label-note").label(),
+            Some("Agents can read and like reels, always after your yes.")
+        );
+    });
     assert!(backend.asked().iter().any(|asked| matches!(
         asked,
-        Asked::ChangeMcp(change) if change.allow_writes == Some(true)
+        Asked::ChangeMcp(change) if change.allow_likes == Some(true) && change.allow_follows.is_none()
     )));
 
+    // The permissions alone, so the day's cap is in view.
+    again_at_the_settings(&app, cx).await;
+    search(&app, cx, "writes a day");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-permissions").is_some()
+    })
+    .await;
+    if app.in_window(cx, |window, _| {
+        window.try_find("settings-mcp-fewer").is_none()
+    }) {
+        app.click(cx, "settings-mcp-permissions");
+    }
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-fewer").is_some()
+    })
+    .await;
     app.click(cx, "settings-mcp-fewer");
     app.until(cx, |window, _| {
         window

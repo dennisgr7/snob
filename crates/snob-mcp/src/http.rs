@@ -47,6 +47,7 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use snob_core::secret::Secret;
 use snob_core::watch::sign;
+use snob_engine::agents::mcp_server::Writes;
 use snob_engine::api::CancelToken;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
@@ -597,8 +598,8 @@ fn started(
             public.origin().ascii_serialization()
         ));
     }
-    if settings.writes {
-        ui::warn(&writes_warning(in_chat));
+    if settings.writes.any() {
+        ui::warn(&writes_warning(settings.writes, in_chat));
     }
     if settings.any_account {
         ui::warn(
@@ -622,7 +623,12 @@ fn started(
 /// and a client that declares a form answers the form itself, which the
 /// server cannot tell from a person ticking a box (and records as a yes
 /// given in a form). `--confirm-in-chat` closes the chat only.
-fn writes_warning(in_chat: ConfirmInChat) -> String {
+fn writes_warning(writes: Writes, in_chat: ConfirmInChat) -> String {
+    let what = match (writes.follows, writes.likes) {
+        (true, false) => "follow and unfollow",
+        (false, true) => "like",
+        _ => "follow, unfollow and like",
+    };
     let how = if in_chat == ConfirmInChat::All {
         "in the chat or in a form it answers itself"
     } else {
@@ -630,8 +636,8 @@ fn writes_warning(in_chat: ConfirmInChat) -> String {
          chat"
     };
     format!(
-        "with --allow-writes, whoever holds the key can call follow, unfollow and like and \
-         confirm them, {how}; keep the key to clients you trust."
+        "with the writes offered, whoever holds the key can call {what} and confirm them, \
+         {how}; keep the key to clients you trust."
     )
 }
 
@@ -1310,7 +1316,7 @@ mod tests {
             ConfirmInChat::Lists,
             ConfirmInChat::All,
         ] {
-            let said = writes_warning(in_chat);
+            let said = writes_warning(Writes::both(true), in_chat);
             assert!(
                 said.contains(
                     "whoever holds the key can call follow, unfollow and like and confirm"
@@ -1324,7 +1330,10 @@ mod tests {
                 "{said}"
             );
         }
-        assert!(writes_warning(ConfirmInChat::Lists).contains("closes only the chat"));
+        assert!(
+            writes_warning(Writes::both(true), ConfirmInChat::Lists)
+                .contains("closes only the chat")
+        );
     }
 
     /// A request naming a session the manager does not hold, which the SDK
@@ -1371,7 +1380,7 @@ mod tests {
     async fn a_request_naming_a_session_nobody_was_given_is_noted_nowhere() {
         let key = key::Key::generate().unwrap();
         let settings = Settings {
-            writes: false,
+            writes: Writes::default(),
             downloads: None,
             any_account: false,
             pinned: None,
@@ -1475,7 +1484,7 @@ mod tests {
     async fn sessions_opened_at_once_do_not_pass_the_most_there_may_be() {
         let key = key::Key::generate().unwrap();
         let settings = Settings {
-            writes: false,
+            writes: Writes::default(),
             downloads: None,
             any_account: false,
             pinned: None,
@@ -1766,7 +1775,7 @@ mod tests {
     async fn a_foreign_origin_is_forbidden_before_the_key_is_looked_at() {
         let key = key::Key::generate().unwrap();
         let settings = Settings {
-            writes: false,
+            writes: Writes::default(),
             downloads: None,
             any_account: false,
             pinned: None,
@@ -1919,7 +1928,7 @@ mod tests {
     async fn a_foreign_host_is_forbidden_before_the_key_is_looked_at() {
         let key = key::Key::generate().unwrap();
         let settings = Settings {
-            writes: false,
+            writes: Writes::default(),
             downloads: None,
             any_account: false,
             pinned: None,

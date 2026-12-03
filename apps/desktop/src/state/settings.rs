@@ -37,7 +37,8 @@ pub enum Row {
     /// The clients, each a tile that copies what it adds to its
     /// configuration, or says how it reaches snob.
     McpClients,
-    /// What agents may do: the writes, and how many a day. Folded until
+    /// What agents may do: follow and unfollow, like a reel, each on its
+    /// own, and how many writes a day. Folded until
     /// opened.
     McpPermissions,
     /// Where downloads go, the address over HTTP and its key. Folded until
@@ -142,7 +143,7 @@ mod tests {
             Row::Accounts => "Accounts Clear all cache Delete all history",
             Row::Account(_) => "@me Clear cache Delete history",
             Row::McpClients => "Connect an app Claude ChatGPT Codex Cursor Grok",
-            Row::McpPermissions => "Permissions Follows unfollows and likes Writes a day",
+            Row::McpPermissions => "Permissions Follow and unfollow Like reels Writes a day",
             Row::McpAdvanced => "Advanced Downloads HTTP Copy address Key",
             Row::DiagnosticsLevel => "Level Counts Failures Everything Stays on this computer",
             Row::DiagnosticsFiles => "Files Open folder See events Detailed logging",

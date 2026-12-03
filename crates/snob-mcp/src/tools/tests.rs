@@ -20,7 +20,7 @@ fn plan(name: &str, args: &Map<String, Value>, offer: Offer<'_>) -> Result<Plan,
 /// A server that offers everything: the writes, and downloads into
 /// [`DOWNLOADS`].
 const EVERYTHING: Offer<'static> = Offer {
-    writes: true,
+    writes: snob_engine::agents::mcp_server::Writes::both(true),
     downloads: Some(DOWNLOADS),
     accounts: true,
     pinned: None,
@@ -28,7 +28,7 @@ const EVERYTHING: Offer<'static> = Offer {
 const DOWNLOADS: &str = "/srv/snob downloads";
 /// One that offers the reads alone.
 const READS: Offer<'static> = Offer {
-    writes: false,
+    writes: snob_engine::agents::mcp_server::Writes::both(false),
     downloads: None,
     accounts: false,
     pinned: None,

@@ -200,7 +200,7 @@ MCP server's settings as the engine keeps them (`api::mcp`, the same `snob mcp s
 changes): first a grid of apps, each a tile that copies the configuration its client
 reads (ChatGPT's app reads Codex's), or, for a client that reaches only a public HTTPS
 address (Grok, Muse), copies that address once one is kept and otherwise says how to
-serve it; then, folded until opened, the permissions (the writes, and how many a day
+serve it; then, folded until opened, the permissions (follow and unfollow, and a reel's like, each its own switch, and how many a day
 only while there are any) and the advanced part (where downloads go, the HTTP address and
 the key, named by its fingerprint and copied on a press). A yes in the chat, any account
 and the card are left to the command line: the app keeps their defaults, the card always

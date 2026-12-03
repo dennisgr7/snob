@@ -394,8 +394,8 @@ server's own command line adds to them.
 | `snob_pfp` | an account's profile picture, to look at, and saved with `--downloads-dir` | no |
 | `snob_snapshots`, `snob_changes` | the captures earlier walks stored, and what changed between two of them | no |
 | `snob_scans` | the scans stored here, yours first: each account's counts and what moved since the scan before | no |
-| `snob_follow`, `snob_unfollow` | follow and unfollow, with `--allow-writes` | yes |
-| `snob_like`, `snob_unlike` | like and take back a reel's like, with `--allow-writes` | yes |
+| `snob_follow`, `snob_unfollow` | follow and unfollow, with `--allow-writes` or `--allow-follows` | yes |
+| `snob_like`, `snob_unlike` | like and take back a reel's like, with `--allow-writes` or `--allow-likes` | yes |
 | `snob_post_download` | save a post's photos and videos, with `--downloads-dir` | no |
 | `snob_fetch` | save one file from Instagram's CDN by an address you gave, with `--downloads-dir` | no |
 | `snob_stories_download`, `snob_highlights_download` | save the stories an account has up, or what one highlight holds, with `--downloads-dir` | no |
@@ -433,7 +433,8 @@ yes for that one call:
 > snob cannot tell whether that yes was yours or the agent's, so keep the writes
 > on "ask" in the client's tool permissions.
 
-`--allow-writes` offers follow, unfollow and a reel's like. Agents may make at
+`--allow-writes` offers follow, unfollow and a reel's like;
+`--allow-follows` or `--allow-likes` offers one kind alone. Agents may make at
 most ten of them a day on the account (`--max-writes-per-day` to change
 it, up to 99); what you type in a terminal is not counted.
 
