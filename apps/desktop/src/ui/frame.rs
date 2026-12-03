@@ -250,6 +250,7 @@ pub fn render(
         .children(super::menu::render(shell, &look, window, cx))
         .children(super::menu::sign_out_question(shell, &look, cx))
         .children(super::offer::render(shell, &look, window, cx))
+        .children(super::start_offer::render(shell, &look, window, cx))
         .children(super::screens::settings::forget_question(shell, &look, cx))
         .children(super::screens::settings::recorded_view(shell, &look, cx))
         .children(super::overlays::render(shell, &look, window, cx))

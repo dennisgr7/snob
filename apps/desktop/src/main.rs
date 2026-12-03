@@ -16,12 +16,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::QuitMode;
+use snob_desktop::backend::AutomationsBackend as _;
 use snob_desktop::backend::engine::EngineBackend;
+use snob_desktop::background::{self, Asks, Closed};
 use snob_desktop::instance::{self, Instance};
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::prefs::{Placement, Prefs};
 use snob_desktop::system::native::Native;
-use snob_desktop::system::{Event, Settings, System};
+use snob_desktop::system::tray::{self, Asked, Tray};
+use snob_desktop::system::{Event, Settings, System, autostart};
 use snob_desktop::ui::assets::Assets;
 use snob_desktop::{backend, front, ui};
 use snob_engine::Engine;
@@ -227,6 +230,21 @@ fn be_driven(
 ) {
 }
 
+/// Leaves the Dock and the app switcher on macOS while no window is open:
+/// the app is its menu bar icon alone.
+fn in_the_background(cx: &mut gpui_kit::App) {
+    #[cfg(target_os = "macos")]
+    cx.set_activation_policy(gpui_kit::ActivationPolicy::Accessory);
+    let _ = cx;
+}
+
+/// Back in the Dock on macOS, before a window opens.
+fn in_the_foreground(cx: &mut gpui_kit::App) {
+    #[cfg(target_os = "macos")]
+    cx.set_activation_policy(gpui_kit::ActivationPolicy::Regular);
+    let _ = cx;
+}
+
 /// What opens the window: at the start, and again from the Dock.
 type Opens = Box<dyn Fn(&mut gpui_kit::App)>;
 
@@ -249,6 +267,13 @@ fn main() -> anyhow::Result<()> {
         testing,
     } = wiring(&args)?;
     paths.ensure_dirs()?;
+    // Started with the system (`system::autostart`): no window, the icon
+    // alone. A test build always opens its window.
+    let hidden = !testing && autostart::starts_hidden(&args);
+    // An entry made by an earlier copy at another path names this one.
+    if !testing && let Some(entry) = autostart::Autostart::of_this_program() {
+        entry.keep_current();
+    }
 
     let started = log::start(&paths, std::env::var("SNOB_LOG").ok().as_deref())?;
     let (detail, files) = (started.detail, started.layer.files());
@@ -267,7 +292,13 @@ fn main() -> anyhow::Result<()> {
     };
     let helper = front::helper(globals);
     let snob_found = helper.is_some();
-    tracing::info!(about = about(), testing, snob_found, "the app started");
+    tracing::info!(
+        about = about(),
+        testing,
+        snob_found,
+        hidden,
+        "the app started"
+    );
     let engine = backend::engine::open(&runtime, paths.clone(), secrets, helper)?;
     // Held until the process ends: while the app is open no command applies
     // an update under it, and the app and the `snob` beside it stay one
@@ -308,18 +339,23 @@ fn main() -> anyhow::Result<()> {
             if cx.windows().is_empty()
                 && let Some(open) = &*reopen.borrow()
             {
-                tracing::info!("the window is opened again");
+                tracing::info!("the window is opened again from the Dock");
                 open(cx);
             }
         });
     }
+    // What the icon and a later start of the app ask, heard on the
+    // window's thread.
+    let (asked, mut heard) = tokio::sync::mpsc::unbounded_channel::<Asked>();
     app.run(move |cx| {
-        // On macOS an app whose window was closed stays in the Dock, where a
-        // click opens it again; everywhere else closing the window is
-        // leaving.
-        cx.set_quit_mode(QuitMode::Default);
+        // Whether closing the window leaves is decided below, when it
+        // closes (`background::when_closed`).
+        cx.set_quit_mode(QuitMode::Explicit);
         let ((system, activate), native, spoken) = system(simulated, &engine, cx);
-        runtime.handle().spawn(instance::serve(listener, activate));
+        let to_open = asked.clone();
+        runtime.handle().spawn(instance::serve(listener, move || {
+            let _ = to_open.send(Asked::Open);
+        }));
 
         let chosen = prefs.appearance();
         tracing::info!(
@@ -366,6 +402,8 @@ fn main() -> anyhow::Result<()> {
             backend
         };
         let backend = Arc::new(backend);
+        let ticking = Arc::clone(&backend);
+        let real_system = native.is_some();
         let open = {
             move |placement: Option<Placement>, cx: &mut gpui_kit::App| {
                 let opened = ui::window::open(backend.clone(), system.clone(), placement, cx);
@@ -397,15 +435,94 @@ fn main() -> anyhow::Result<()> {
                 Some((window, shell))
             }
         };
-        let Some((window, shell)) = open(prefs.window, cx) else {
-            cx.quit();
-            return;
-        };
-        be_driven(&paths, &runtime, window, shell, spoken, cx);
+        // The real system's icon next to the clock; none for a system a
+        // test speaks for.
+        let tray = real_system.then(|| {
+            let look = ui::look::Look::now(cx);
+            let words = tray::Words {
+                tooltip: look.tr("tray-tooltip"),
+                open: look.tr("tray-open"),
+                quit: look.tr("tray-quit"),
+            };
+            Tray::show(words, asked.clone())
+                .inspect_err(|e| tracing::warn!(error = %e, "no icon next to the clock"))
+                .ok()
+        });
+        // Up for as long as the process: it is dropped by leaving.
+        let tray_up = tray
+            .flatten()
+            .map(|tray| Box::leak(Box::new(tray)))
+            .is_some();
+        if hidden {
+            tracing::info!(tray_up, "started with the system: no window until asked");
+            in_the_background(cx);
+        } else {
+            let Some((window, shell)) = open(prefs.window, cx) else {
+                cx.quit();
+                return;
+            };
+            be_driven(&paths, &runtime, window, shell, spoken, cx);
+        }
         let kept = paths.clone();
         *reopen.borrow_mut() = Some(Box::new(move |cx| {
+            in_the_foreground(cx);
             open(Prefs::load(&kept).window, cx);
         }));
+        {
+            let reopen = Rc::clone(&reopen);
+            cx.spawn(async move |cx| {
+                while let Some(ask) = heard.recv().await {
+                    cx.update(|cx| match ask {
+                        Asked::Open if cx.windows().is_empty() => {
+                            tracing::info!("the window is opened again");
+                            if let Some(open) = &*reopen.borrow() {
+                                open(cx);
+                            }
+                            cx.activate(true);
+                        }
+                        Asked::Open => activate(),
+                        Asked::Quit => {
+                            tracing::info!("asked to quit from the icon");
+                            cx.quit();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+        let kept = paths.clone();
+        cx.on_window_closed(move |cx, _| {
+            if !cx.windows().is_empty() {
+                return;
+            }
+            let seen = tray_up && tray::is_seen();
+            let keeps = Prefs::load(&kept).keeps_in_tray;
+            match background::when_closed(seen, keeps, cfg!(target_os = "macos")) {
+                Closed::Quit => cx.quit(),
+                Closed::InTray => {
+                    tracing::info!("the window closed: snob stays next to the clock");
+                    in_the_background(cx);
+                }
+                Closed::InDock => {}
+            }
+        })
+        .detach();
+        // The schedules, run whether a window is open or not.
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(background::FIRST_ASK_AFTER)
+                .await;
+            let mut asks = Asks::default();
+            loop {
+                if asks.due(std::time::SystemTime::now()) {
+                    ticking.run_due_automations();
+                }
+                cx.background_executor()
+                    .timer(background::LOOKED_EVERY)
+                    .await;
+            }
+        })
+        .detach();
         // The browsers kept each session current while the app ran: the stored
         // copy learns what they kept before the process goes
         // (`headless::write_back`), and what still runs on the engine stops.

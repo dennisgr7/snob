@@ -60,7 +60,9 @@ pub enum Asked {
     RememberFiltersOpen(bool),
     RememberReelsMuted(bool),
     RunDueAutomations,
-    RememberRunsSchedules(bool),
+    StartWithSystem(bool),
+    RememberKeepsInTray(bool),
+    RememberOfferedStartWithSystem,
     Profile(Pk),
     Tiles(Pk, Tab),
     /// A page past the first, by its number: the second is 2.
@@ -155,8 +157,13 @@ struct State {
     filters_open: bool,
     /// Whether the Reels section starts muted.
     reels_muted: bool,
-    /// Whether the app runs the schedules while it is open.
-    runs_schedules: bool,
+    /// Whether the app starts with the system.
+    starts_with_system: bool,
+    /// Whether closing the window leaves the app in the notification area.
+    keeps_in_tray: bool,
+    /// Whether starting with the system was offered after a first
+    /// automation.
+    offered_start_with_system: bool,
     /// Whether a scheduler is said to run the automations.
     scheduler_alive: bool,
     /// Scripted Reels backend shared with views.
@@ -316,7 +323,9 @@ impl Scripted {
             introduced: Vec::new(),
             filters_open: false,
             reels_muted: true,
-            runs_schedules: true,
+            starts_with_system: false,
+            keeps_in_tray: true,
+            offered_start_with_system: false,
             scheduler_alive: false,
             reels: Arc::new(reels::ScriptedReels::default()),
             list_size: 30,

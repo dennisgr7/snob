@@ -25,8 +25,10 @@ pub enum Section {
 pub enum Row {
     Theme,
     Language,
-    /// Whether the app runs the automations' schedules while it is open.
-    Schedules,
+    /// Whether the app starts, hidden, with the person's sign-in.
+    StartWithSystem,
+    /// Whether closing the window leaves the app in the notification area.
+    KeepInTray,
     /// The disk snob is on: what everything else, snob and nothing take.
     StorageDisk,
     StorageKind(Kind),
@@ -74,7 +76,12 @@ pub fn every(storage: Vec<Row>) -> Vec<(Section, Vec<Row>)> {
     vec![
         (
             Section::App,
-            vec![Row::Theme, Row::Language, Row::Schedules],
+            vec![
+                Row::Theme,
+                Row::Language,
+                Row::StartWithSystem,
+                Row::KeepInTray,
+            ],
         ),
         (Section::Mcp, MCP.to_vec()),
         (Section::Diagnostics, DIAGNOSTICS.to_vec()),
@@ -136,7 +143,8 @@ mod tests {
         match row {
             Row::Theme => "Theme appearance dark light mode",
             Row::Language => "Language English Espa\u{f1}ol",
-            Row::Schedules => "Run scheduled automations while snob is open",
+            Row::StartWithSystem => "Start with the system automations background",
+            Row::KeepInTray => "Keep running when the window closes notification area",
             Row::StorageDisk => "snob keeps 18.4 MB on this computer",
             Row::StorageKind(Kind::Cache) => "Cache What a view shows at once",
             Row::StorageKind(_) => "Databases Lists and walks",

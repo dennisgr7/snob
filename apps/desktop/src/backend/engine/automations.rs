@@ -185,9 +185,6 @@ impl AutomationsBackend for EngineBackend {
     fn run_due_automations(&self) {
         let paths = self.paths.clone();
         drop(self.runtime.run(move || async move {
-            if !Prefs::load(&paths).runs_schedules {
-                return;
-            }
             // A test build's files are a sandbox's: nothing is started.
             if cfg!(feature = "testing") {
                 return;
@@ -198,16 +195,55 @@ impl AutomationsBackend for EngineBackend {
         }));
     }
 
-    fn runs_schedules(&self) -> Answer<bool> {
-        let paths = self.paths.clone();
+    fn starts_with_system(&self) -> Answer<bool> {
+        let autostart = self.autostart.clone();
         self.runtime
-            .run(move || async move { Prefs::load(&paths).runs_schedules })
+            .run(move || async move { autostart.is_some_and(|autostart| autostart.is_on()) })
     }
 
-    fn remember_runs_schedules(&self, on: bool) {
+    fn start_with_system(&self, on: bool) -> Answer<bool> {
+        let autostart = self.autostart.clone();
+        self.runtime.run(move || async move {
+            let Some(autostart) = autostart else {
+                tracing::warn!("this system has no place to start the app from");
+                return false;
+            };
+            match autostart.set(on) {
+                Ok(()) => {
+                    tracing::info!(on, "starting with the system changed");
+                    true
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, on, "starting with the system was not changed");
+                    false
+                }
+            }
+        })
+    }
+
+    fn keeps_in_tray(&self) -> Answer<bool> {
+        let paths = self.paths.clone();
+        self.runtime
+            .run(move || async move { Prefs::load(&paths).keeps_in_tray })
+    }
+
+    fn remember_keeps_in_tray(&self, on: bool) {
         let paths = self.paths.clone();
         drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| prefs.runs_schedules = on);
+            Prefs::change(&paths, |prefs| prefs.keeps_in_tray = on);
+        }));
+    }
+
+    fn offered_start_with_system(&self) -> Answer<bool> {
+        let paths = self.paths.clone();
+        self.runtime
+            .run(move || async move { Prefs::load(&paths).offered_start_with_system })
+    }
+
+    fn remember_offered_start_with_system(&self) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            Prefs::change(&paths, |prefs| prefs.offered_start_with_system = true);
         }));
     }
 

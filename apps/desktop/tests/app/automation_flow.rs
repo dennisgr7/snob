@@ -2089,3 +2089,123 @@ async fn a_dialog_taller_than_the_window_opens_with_its_focused_field_in_sight_r
         );
     });
 }
+
+/// What leaving a new automation's editor asked, if anything.
+fn problems(app: &App, cx: &mut TestAppContext) -> Vec<String> {
+    app.in_window(cx, |window, _| {
+        (0..4usize)
+            .filter_map(|at| {
+                window
+                    .try_find(("leave-problem", at))
+                    .and_then(|found| found.label().map(str::to_string))
+            })
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+async fn a_first_automation_on_a_schedule_offers_once_to_start_with_the_system(
+    cx: &mut TestAppContext,
+) {
+    let backend = scripted(Vec::new());
+    let app = in_list(cx, backend.clone()).await;
+    app.click(cx, "automations-create");
+    settle(&app, cx);
+    click(&app, cx, ("trigger-schedule", 0usize));
+    settle(&app, cx);
+    app.click(cx, "editor-actions");
+    settle(&app, cx);
+    click(&app, cx, ("read-lists", 0usize));
+    settle(&app, cx);
+    let node = |app: &App, cx: &mut TestAppContext, at: usize| {
+        app.in_window(cx, |window, _| window.find(("node", at)).bounds())
+    };
+    let first = node(&app, cx, 1);
+    let handle = gpui_kit::point(first.right(), first.center().y);
+    let target = node(&app, cx, 2).center();
+    drag(
+        &app,
+        cx,
+        handle,
+        &[handle + gpui_kit::point(px(20.), px(0.)), target],
+    );
+    settle(&app, cx);
+    assert_eq!(backend.automations()[0].edges.len(), 1, "joined");
+    app.click(cx, "editor-back");
+    settle(&app, cx);
+    assert_eq!(problems(&app, cx), Vec::<String>::new());
+    assert!(
+        shown(&app, cx, "start-offer"),
+        "asked on leaving the editor"
+    );
+    assert!(
+        focused(&app, cx, "start-offer-later"),
+        "focus on the answer that changes nothing"
+    );
+    assert_eq!(
+        app.label_of(cx, "start-offer-title"),
+        "Run your automations even when snob is closed?"
+    );
+    assert!(
+        backend
+            .asked()
+            .contains(&Asked::RememberOfferedStartWithSystem)
+    );
+    assert!(
+        !backend
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::StartWithSystem(_)))
+    );
+
+    app.click(cx, "start-offer-accept");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "start-offer"));
+    assert!(backend.asked().contains(&Asked::StartWithSystem(true)));
+}
+
+#[gpui_kit::test]
+async fn starting_with_the_system_is_offered_once_and_escape_is_not_now(cx: &mut TestAppContext) {
+    let backend = scripted(Vec::new());
+    let app = in_list(cx, backend.clone()).await;
+    let offer = |app: &App, cx: &mut TestAppContext| {
+        let shell = app.shell.clone();
+        app.in_window(cx, |window, cx| {
+            shell.update(cx, |shell, cx| shell.offer_start_with_system(window, cx));
+        });
+        settle(app, cx);
+    };
+    offer(&app, cx);
+    assert!(shown(&app, cx, "start-offer"));
+    app.press(cx, "escape");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "start-offer"), "Escape is Not now");
+    assert!(
+        !backend
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::StartWithSystem(_)))
+    );
+
+    offer(&app, cx);
+    assert!(!shown(&app, cx, "start-offer"), "offered once ever");
+}
+
+#[gpui_kit::test]
+async fn starting_with_the_system_is_not_offered_while_it_is_on(cx: &mut TestAppContext) {
+    use snob_desktop::backend::AutomationsBackend as _;
+    let backend = scripted(Vec::new());
+    drop(backend.start_with_system(true));
+    let app = in_list(cx, backend.clone()).await;
+    let shell = app.shell.clone();
+    app.in_window(cx, |window, cx| {
+        shell.update(cx, |shell, cx| shell.offer_start_with_system(window, cx));
+    });
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "start-offer"));
+    assert!(
+        !backend
+            .asked()
+            .contains(&Asked::RememberOfferedStartWithSystem)
+    );
+}

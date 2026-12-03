@@ -450,15 +450,31 @@ pub trait AutomationsBackend: Send + Sync + 'static {
     fn remember_introduced(&self, pk: Pk);
 
     /// Runs what is due of every schedule, as a timer would (`snob watch
-    /// once --when-due`), unless the person turned that off: what the app
-    /// does every 15 minutes while it is open. Nothing in a test build.
+    /// once --when-due`): what the app does every 15 minutes while it runs,
+    /// its window open or not. Nothing in a test build.
     fn run_due_automations(&self);
 
-    /// Whether the app runs the schedules while it is open.
-    fn runs_schedules(&self) -> Answer<bool>;
+    /// Whether the app starts with the person's sign-in, hidden in the
+    /// notification area (`system::autostart`): read from the system.
+    fn starts_with_system(&self) -> Answer<bool>;
 
-    /// Remembers whether the app runs the schedules while it is open.
-    fn remember_runs_schedules(&self, on: bool);
+    /// Turns starting with the system on or off: the answer is whether the
+    /// system took it.
+    fn start_with_system(&self, on: bool) -> Answer<bool>;
+
+    /// Whether closing the window leaves the app running in the
+    /// notification area.
+    fn keeps_in_tray(&self) -> Answer<bool>;
+
+    /// Remembers whether closing the window leaves the app running.
+    fn remember_keeps_in_tray(&self, on: bool);
+
+    /// Whether starting with the system was already offered after a first
+    /// automation was saved: it is offered once.
+    fn offered_start_with_system(&self) -> Answer<bool>;
+
+    /// Remembers that it was offered.
+    fn remember_offered_start_with_system(&self);
 
     /// Whether anything runs the automations on their schedules now: a
     /// timer, `snob watch`, or this app, asked within 30 minutes.

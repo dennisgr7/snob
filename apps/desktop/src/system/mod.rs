@@ -19,13 +19,17 @@ use gpui_kit::{App, Window, WindowBounds};
 use tokio::sync::mpsc;
 
 pub mod audio;
+pub mod autostart;
 #[cfg(all(feature = "testing", windows))]
 pub mod hidden;
 pub mod native;
 #[cfg(feature = "testing")]
 pub mod simulated;
+pub mod tray;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+mod windows_autostart;
 
 /// How the person set the system up, as far as the app follows it.
 #[derive(Debug, Clone, PartialEq)]

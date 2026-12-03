@@ -82,6 +82,9 @@ pub struct EngineBackend {
     cursors: Arc<Mutex<profile::Cursors>>,
     /// The Reels section's backend: feed, scratch files, play reports, opener.
     reels: Arc<reels::EngineReels>,
+    /// Where the app is started with the system from: none where the
+    /// system has no place for it, and a test build's never written.
+    autostart: Option<crate::system::autostart::Autostart>,
     /// How many browsers are listed, whichever machine a test's pictures
     /// are taken on.
     #[cfg(feature = "testing")]
@@ -119,6 +122,11 @@ impl EngineBackend {
             about,
             cursors: Arc::default(),
             reels,
+            autostart: if cfg!(feature = "testing") {
+                Some(crate::system::autostart::Autostart::simulated())
+            } else {
+                crate::system::autostart::Autostart::of_this_program()
+            },
             #[cfg(feature = "testing")]
             listed: None,
             #[cfg(feature = "testing")]
