@@ -68,7 +68,7 @@ pub async fn run(
         Some(WatchCommand::Setup(args)) => setup::setup(args, secrets, paths, account).await,
         Some(WatchCommand::Status(args)) => status::status(args, paths, account),
         Some(WatchCommand::Deliver(args)) => deliver(args, secrets, paths).await,
-        Some(WatchCommand::Unit(args)) => unit(args, paths),
+        Some(WatchCommand::Unit(args)) => unit(args, &secrets, paths, account),
         Some(WatchCommand::Automations(args)) => library::automations(args, paths).await,
         Some(WatchCommand::Library(args)) => library::library(args).await,
         // Started from `main`, which hands it the whole command line.

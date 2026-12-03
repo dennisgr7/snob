@@ -2005,16 +2005,30 @@ pub enum WatchCommand {
     )]
     Deliver(WatchDeliverArgs),
 
-    /// Print what to give a scheduler: systemd, cron, launchd or schtasks
+    /// Print, install or remove what runs the automations on a schedule:
+    /// systemd, cron, launchd or schtasks
     #[command(
-        after_help = "Prints and installs nothing. Every unit runs \"snob watch once \
-                      --when-due\" every 15 minutes, and the run decides whether the schedule \
-                      in watch.toml says it is due, so the schedule is kept in one place and \
-                      a run that is not due sends nothing.\n\n\
-                      With no argument, the unit for this system: systemd on Linux, launchd \
-                      on macOS, schtasks on Windows, which prints the PowerShell commands that \
-                      register a scheduled task, allowed to run on battery. The path printed is \
-                      one that survives an upgrade where the installer keeps one."
+        after_help = "Every unit runs \"snob watch once --when-due\" every 15 minutes, and the \
+                      run decides which automations are due, watch.toml's and the app's, so the \
+                      schedules are kept in one place and a run that is not due sends nothing. \
+                      An automation runs once at a time, so the app open beside a unit runs \
+                      nothing twice.\n\n\
+                      With no argument, it prints the unit for this system: systemd on Linux, \
+                      launchd on macOS, schtasks on Windows, which prints the PowerShell \
+                      commands that register a scheduled task, allowed to run on battery. The \
+                      path printed is one that survives an upgrade where the installer keeps \
+                      one.\n\n\
+                      --install puts that unit in place for you, as you, and starts it: a \
+                      systemd user timer, a launch agent, or a scheduled task. Installing again \
+                      updates it. --remove takes out what --install put there, and nothing it \
+                      did not. --status says whether it is installed and when a scheduler last \
+                      asked.\n\n\
+                      On a Linux server, a user timer runs with nobody logged in once lingering \
+                      is on (sudo loginctl enable-linger <user>), and there the keyring is \
+                      locked: sign in with \"snob login --no-keyring\". On a Mac nobody logs \
+                      in to, turn on automatic login for the user. On Windows the task runs \
+                      while you are signed in; with --signed-out it runs whether or not you \
+                      are, and Task Scheduler, not snob, asks for your Windows password."
     )]
     Unit(WatchUnitArgs),
 
@@ -2098,6 +2112,23 @@ pub(crate) fn automation_id(value: &str) -> Result<String, String> {
 pub struct WatchUnitArgs {
     /// Which scheduler. Defaults to this system's own
     pub kind: Option<UnitKind>,
+
+    /// Install the unit for this system's scheduler, as you, and start it
+    #[arg(long, conflicts_with_all = ["remove", "status"])]
+    pub install: bool,
+
+    /// Remove the unit --install put in place, and nothing else
+    #[arg(long, conflicts_with = "status")]
+    pub remove: bool,
+
+    /// Whether the unit is installed, and when a scheduler last asked
+    #[arg(long)]
+    pub status: bool,
+
+    /// Windows: run whether or not you are signed in; Task Scheduler asks for
+    /// your Windows password and keeps it
+    #[arg(long, requires = "install")]
+    pub signed_out: bool,
 }
 
 /// The schedulers `snob watch unit` prints for.
@@ -2107,19 +2138,6 @@ pub enum UnitKind {
     Cron,
     Launchd,
     Schtasks,
-}
-
-impl UnitKind {
-    /// The scheduler this system comes with.
-    pub fn of_this_platform() -> Self {
-        if cfg!(windows) {
-            Self::Schtasks
-        } else if cfg!(target_os = "macos") {
-            Self::Launchd
-        } else {
-            Self::Systemd
-        }
-    }
 }
 
 #[derive(Args, Debug, Default)]

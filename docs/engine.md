@@ -549,9 +549,12 @@ as not known.
   for a week. `watch once` exits 1 (`not_delivered`) when one it tried did not arrive;
   `watch deliver` is the drain alone, sending nothing to Instagram. Receivers deduplicate
   on `run_id`, never on the queue's reused row id.
-- **`watch unit` prints, never installs**, a unit running `watch once --when-due` every
-  15 minutes. The schedule is evaluated only in snob, and a run not due reads no session
-  and sends nothing. **A run counts from its start.**
+- **`watch unit` prints a unit running `watch once --when-due` every 15 minutes**, and
+  with `--install`, `--remove` and `--status` puts it in place, takes it out and asks
+  after it (`platform::system::service`; see "Automations", "The system timer"). The
+  schedule is evaluated only in snob, and a run not due reads no session and sends
+  nothing. **A run counts from its start**, but for one that ended for want of a network
+  (`automations::run::offline`): the next look runs it again.
 - **A schedule**: `--every` is a floor from the last run; `--on/--at`,
   `--days/--months/--at` or `--cron` a calendar. The next run is on the calendar and
   past the floor (`--every 2w --on mon`, `--days "first mon"`, which cron cannot say),
@@ -608,6 +611,16 @@ disabled step left out of a run.
 - **When**: each schedule trigger is a `watch.toml` schedule (`Spec`, built in one
   place). `snob watch` (the scheduled mode) and a timer's `watch once --when-due` run
   every automation that is due, from its last start in `shared.db`'s `automation_runs`.
+  **An automation runs once at a time** (`automations::claim`, a lock on
+  `automations/<id>.lock` in the data directory): a run holds it from before it asks
+  whether it is due until it ends, so a system timer and the app asking together run it
+  once; a scheduled run that finds it held leaves the automation to its holder, and one by
+  hand ("Run now", `watch start`) waits for it to end and runs after.
+- **A run that found no network** (no name resolved, no connection, a page that never
+  loaded, and nothing found; `foundations::exit::for_want_of_a_network`) is marked so in
+  `automation_runs` (`shared/005`) and does not count as its schedule's run: the next look
+  of a timer runs it again. It is never a push-back, so no cooldown follows, and one look
+  a tick is all it gets: no loop.
   `watch once --automation <id>` runs one now, which `watch start`,
   `snob_automation_run` and the app's "Run now" start through one use case
   (`api::automations::AutomationStart`), **refusing one that cannot run before anything
@@ -623,9 +636,11 @@ disabled step left out of a run.
   summary, narrowed by its way's filters, only when the run found something
   (`automation::automations::notify`). The process that runs the automation sends it,
   with what the system has and no dependency: `notify-send` on Linux, `osascript` on
-  macOS, each with its words as arguments, never a shell. **Windows shows a toast only
-  through WinRT, which nothing in the tree binds, so there it is not available**: the
-  app's panel says so, and a run says it in its log.
+  macOS, each with its words as arguments, never a shell, and on Windows a
+  notification-area icon's balloon (`Shell_NotifyIconW`), shown as a toast, the icon
+  removed after 8 seconds, which a run waits. Where none can be shown (no `notify-send`,
+  a task run with nobody signed in to Windows) the app's panel says so, or a run says it
+  in its log.
 - **Each automation keeps a library** (`automation::automations::results`): files under
   `automations/<id>/library/` in the data directory, and those a step saved in a folder
   the person chose, pointed at, indexed in `shared.db` (`automation_library`, migration
@@ -643,8 +658,33 @@ disabled step left out of a run.
   `run_due`), and a listing's `scheduler_alive` says one asked within 30 minutes
   (`automations::scheduler_alive`). The app, while open, starts `watch once --when-due`
   every 15 minutes (`exe::Work::WhenDue`, `automations::run_when_due`) unless its setting
-  is off. **Installing or removing a system timer from snob is not built**: `watch unit`
-  prints one.
+  is off.
+
+### The system timer
+
+`snob watch unit --install` (`platform::system::service`) puts in place, for the user
+running it, the unit `watch unit` prints: a systemd user timer (`OnCalendar=*:0/15`,
+`Persistent=true`) on Linux, a launch agent (`StartInterval` 900, loaded with `launchctl
+bootstrap gui/<uid>`) on macOS, a scheduled task registered from its XML with `schtasks`
+on Windows. Cron is printed only.
+
+- **Only what snob wrote is replaced or removed**: each file and the task's description
+  carries `service::MARK`; a unit of the same name without it (one pasted from `watch
+  unit`) is refused on install and left on removal. Installing again rewrites what
+  changed and starts it again; `--remove` with nothing installed does nothing.
+- **It runs as the user who installs it**, with that user's data directory and session;
+  refused as root. **Nobody signed in** needs, on Linux, lingering (`loginctl
+  enable-linger`, which install checks and says) and a session the file holds (`snob
+  login --no-keyring`), since no Secret Service is unlocked then; on macOS automatic
+  login, without which the agent loads at the next login; on Windows `--signed-out`,
+  where `schtasks /RP *` asks for the Windows password itself and Task Scheduler keeps
+  it (logon type `Password`). **Never S4U** (`/NP`): such a task has no access to the
+  user's DPAPI keys, so neither to the Credential Manager nor to the sealed file.
+  Unverified: a headless browser in session 0 with nobody signed in.
+- **Every program goes through `service::Commands`** and every path is under a
+  `service::Place`, so the tests start nothing and write only to a temporary directory.
+- `--status` says whether it is installed, what the scheduler says of it, and when a
+  scheduler last asked (`automations::scheduler_last_asked`).
 
 ## Telemetry
 
