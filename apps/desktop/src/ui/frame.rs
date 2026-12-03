@@ -145,6 +145,21 @@ pub fn render(
     let [top_left, top_right, bottom_right, bottom_left] = geometry.radii;
     let open = now.openness >= 1.0;
     let itself = shell.scrolls_itself();
+    let band = band(shell, &look, window, cx);
+    // Built before the veils that lift are asked for, which are those no
+    // dialog of this frame drew, and drawn over them.
+    let mut over = super::menu::render(shell, &look, window, cx);
+    over.extend(super::menu::sign_out_question(shell, &look, window, cx));
+    over.extend(super::offer::render(shell, &look, window, cx));
+    over.extend(super::screens::settings::forget_question(
+        shell, &look, window, cx,
+    ));
+    over.extend(super::screens::settings::recorded_view(
+        shell, &look, window, cx,
+    ));
+    over.extend(super::overlays::render(shell, &look, window, cx));
+    over.extend(super::palette::render(shell, &look, window, cx));
+    let lifting = super::arrive::lifting(&look, window);
 
     div()
         .id("window")
@@ -248,14 +263,9 @@ pub fn render(
             )
             .filter(|_| !itself),
         )
-        .child(band(shell, &look, window, cx))
-        .children(super::menu::render(shell, &look, window, cx))
-        .children(super::menu::sign_out_question(shell, &look, cx))
-        .children(super::offer::render(shell, &look, window, cx))
-        .children(super::screens::settings::forget_question(shell, &look, cx))
-        .children(super::screens::settings::recorded_view(shell, &look, cx))
-        .children(super::overlays::render(shell, &look, window, cx))
-        .children(super::palette::render(shell, &look, cx))
+        .child(band)
+        .children(lifting)
+        .children(over)
         // What a screen reader is told that no control says: a status that
         // changed, an error, the welcome. Not drawn.
         .child(

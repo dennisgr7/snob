@@ -29,8 +29,8 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, MouseButton, Role, Stateful,
-    Toggled, Window, anchored, deferred, div, point, px, relative, uniform_list,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, FontWeight, MouseButton, Role,
+    Stateful, Toggled, Window, anchored, deferred, div, point, px, relative, uniform_list,
 };
 use snob_core::Epoch;
 
@@ -1368,7 +1368,17 @@ fn row(
         })
         .focus_visible(parts::focus_ring(&palette))
         .cursor_pointer()
-        .children(drawn.chosen.map(|chosen| parts::tick_box(chosen, look)))
+        // Under an id of the person's own: rows are keyed by where they
+        // are, and a tick kept by place would turn when the filter moves
+        // someone else there.
+        .children(drawn.chosen.map(|chosen| {
+            div()
+                .id(ElementId::Name(
+                    format!("person-tick-{}", person.named.pk).into(),
+                ))
+                .flex_none()
+                .child(parts::tick_box(chosen, look))
+        }))
         .child(parts::avatar(
             &account,
             40. * look.settings.text_scale(),

@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, Context, Div, FontWeight, MouseButton, Role, Window, 
 
 use super::assets;
 use super::lively::Lively;
-use super::look::{Look, color, color_at, sp};
+use super::look::{Look, color, sp};
 use super::parts::{self, Kind, icon};
 use super::screens::handle;
 use super::shell::Shell;
@@ -285,6 +285,7 @@ pub fn render(
             )
     });
 
+    let opening = super::arrive::menu("account-menu-opening", look, window, cx);
     let shortcut = super::SETTINGS_SHORTCUT;
     let separator = || parts::menu_separator(look);
 
@@ -305,8 +306,9 @@ pub fn render(
         }))
         .occlude()
         .absolute()
-        .top(px(frame::BAND - 2.))
+        .top(px(frame::BAND - 2. + opening.off()))
         .right(px(from_the_right()))
+        .when(opening.shown() < 1.0, |menu| menu.opacity(opening.shown()))
         .w(sp(WIDTH))
         .max_w(px(
             f32::from(window.viewport_size().width) - 2. * frame::SIDE
@@ -408,6 +410,7 @@ pub fn render(
 pub fn sign_out_question(
     shell: &mut Shell,
     look: &Look,
+    window: &Window,
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
     let palette = look.palette;
@@ -506,6 +509,7 @@ pub fn sign_out_question(
         .focus_trap("sign-out-answers", &trap);
     let dialog = dialog.child(asked);
 
+    let arrival = super::arrive::dialog("sign-out", look, window);
     Some(
         div()
             .id("sign-out-backdrop")
@@ -516,8 +520,8 @@ pub fn sign_out_question(
             .items_center()
             .justify_center()
             .p(px(frame::SIDE * 2.))
-            .bg(color_at(palette.frame, 0.72))
-            .child(dialog)
+            .bg(arrival.veil("sign-out", &palette, window))
+            .child(arrival.lands(dialog))
             .into_any_element(),
     )
 }
