@@ -177,7 +177,9 @@ document for the same action).
 - **No test reaches Instagram; never walk a real account's lists without the limiter.**
   HTTP is mocked with `wiremock` or served by the fake Instagram in `testing/fake-ig`
   (`world.rs`). `IgClient::is_live` decides by address: waits are off against a local
-  server and on against instagram.com, and no caller can choose otherwise.
+  server and on against instagram.com, and no caller can choose otherwise. The tab's
+  moment after a page loads is the same (`headless::tab::navigate`): none on a test's
+  own server, in a `testing` build alone.
 - **No test touches the real keyring** (service `snob-ig`): every `SecretStore::new(` in
   test code has `.with_service(` in the same statement (`keyring.rs` reads the source).
   Binary-level tests use `--sandbox-root`: the file backend, a keyring namespace of its

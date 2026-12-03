@@ -39,7 +39,9 @@ pub fn filter(verbose: bool, spec: Option<&str>, owner: bool) -> (Targets, Optio
             quiet
         }
     };
-    match spec {
+    // An empty spec, as `SNOB_LOG=` left in an environment is, would parse
+    // as nothing at all, warnings included: `off` says that.
+    match spec.filter(|spec| !spec.trim().is_empty()) {
         Some(spec) => match with_moved_targets(spec).parse::<Targets>() {
             Ok(chosen) => (chosen, None),
             Err(e) => (quiet(), Some(e.to_string())),
@@ -980,6 +982,13 @@ mod tests {
         assert!(ignored.is_some());
         assert!(typo.would_enable("snob_ig::client", &Level::WARN));
         assert!(!typo.would_enable("snob_ig::client", &Level::INFO));
+
+        // Nor does one left empty; `off` is how to ask for nothing.
+        let (empty, ignored) = filter(false, Some(" "), false);
+        assert!(ignored.is_none());
+        assert!(empty.would_enable("snob_ig::client", &Level::WARN));
+        let (off, _) = filter(false, Some("off"), false);
+        assert!(!off.would_enable("snob_ig::client", &Level::ERROR));
     }
 
     /// A spec saved when every module was `snob_cli`'s still selects them

@@ -2014,11 +2014,11 @@ async fn a_write_follows_the_apps_calls_on_the_profile() {
     )
     .replace("__req=c", "__req=d");
     let later = format!(
-        "setTimeout(() => {{ {} }}, 2000);",
+        "setTimeout(() => {{ {} }}, 500);",
         app_post("/api/graphql", Some(hover.friendly_name()), &late)
     );
     // The app's boot, with a call that leaves half a second after the
-    // tab has settled on the document.
+    // document loaded: a test's own server is given no time to settle.
     let boot = profile_document(None, Some(9001));
     let profile = format!(
         "{}{later}</script>",

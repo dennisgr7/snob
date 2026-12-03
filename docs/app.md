@@ -517,4 +517,6 @@ steps as pictures, one of the window when it failed, and the app's log.
   window is looked at; the browsers and the `snob` it starts keep their own rule.
 - **GPUI wakes every window on each refresh on Windows** (its `VSyncProvider` thread),
   minimized or not: on a 164 Hz display a release build spends 0.9 to 1.2% of one
-  processor there, some 10 ms a second, and a debug build 1.6%.
+  processor there, some 10 ms a second, and a debug build 1.6%. **On X11 its main
+  thread wakes at 60 Hz the same way** (a timer, nothing drawn): a debug build under
+  Xvfb spends 1.0% of one processor at rest, all of it there, measured 2026-12-02.

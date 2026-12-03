@@ -1894,7 +1894,7 @@ async fn telemetry_settings_by_keys(stage: &mut Stage<'_>) -> anyhow::Result<()>
         || "the file is not of the depth chosen".to_string(),
     )?;
     for needle in NEVER_RECORDED {
-        expect(!text.contains(needle), || {
+        expect(!holds(&text, needle), || {
             format!("the file exported holds {needle}")
         })?;
     }
@@ -2248,6 +2248,26 @@ pub fn bounds(seen: &Answer, id: &str) -> anyhow::Result<(f32, f32, f32, f32)> {
 
 /// The files under `root` that hold `needle`, but for the one the session
 /// is kept in, which is what holds `whole` and is where it belongs.
+/// Whether `text` holds `needle`, a number only as a whole one: the usage
+/// record's own counts, times and dates hold every run of four digits
+/// sooner or later, and a pk among them is a number of its own.
+fn holds(text: &str, needle: &str) -> bool {
+    if !needle.bytes().all(|byte| byte.is_ascii_digit()) {
+        return text.contains(needle);
+    }
+    text.match_indices(needle).any(|(at, _)| {
+        let digit_before = text[..at]
+            .bytes()
+            .next_back()
+            .is_some_and(|b| b.is_ascii_digit());
+        let digit_after = text[at + needle.len()..]
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_digit());
+        !digit_before && !digit_after
+    })
+}
+
 fn files_holding(root: &Path, needle: &str, whole: &str) -> Vec<PathBuf> {
     let mut holding = Vec::new();
     let mut folders = vec![root.to_path_buf()];
@@ -2263,7 +2283,7 @@ fn files_holding(root: &Path, needle: &str, whole: &str) -> Vec<PathBuf> {
             };
             let text = String::from_utf8_lossy(&bytes);
             let is_the_session = path.file_name().is_some_and(|name| name == "session.json");
-            if text.contains(needle) && !(is_the_session && text.contains(whole)) {
+            if holds(&text, needle) && !(is_the_session && text.contains(whole)) {
                 holding.push(path);
             }
         }
@@ -2750,4 +2770,17 @@ async fn reels_like_comments_and_share(stage: &mut Stage<'_>) -> anyhow::Result<
         Some(true),
         "focus returns to Share button after copying link",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::holds;
+
+    #[test]
+    fn a_pk_is_found_as_a_number_and_not_inside_another() {
+        assert!(holds(r#"{"pk": 9001}"#, "9001"));
+        assert!(holds(r#"["9001"]"#, "9001"));
+        assert!(!holds(r#"{"ms": 1790010, "day": 1796169001000}"#, "9001"));
+        assert!(holds("the name is someone here", "someone"));
+    }
 }

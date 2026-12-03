@@ -19,6 +19,7 @@ use snob_desktop::state::flow::Screen;
 use snob_desktop::state::profile::{self, Side, Tab};
 use snob_desktop::state::rest::QUIET_FOR;
 use snob_desktop::system::{Event, Settings};
+use snob_desktop::theme::motion;
 use snob_desktop::theme::tokens::frame;
 
 /// The app at home, signed in as `me` (42).
@@ -1212,6 +1213,18 @@ fn frames(app: &App, cx: &mut TestAppContext, count: usize) {
     cx.run_until_parked();
 }
 
+/// Draws frames until the page has come in, which takes time on the clock
+/// and not frames: a page reads on only once it has settled
+/// (`ReadDue::settled`), so frames drawn faster than it comes in decide
+/// nothing.
+fn entered(app: &App, cx: &mut TestAppContext) {
+    let since = Instant::now();
+    while since.elapsed() < motion::FRAME_OPEN + motion::ENTER {
+        frames(app, cx, 1);
+    }
+    frames(app, cx, 30);
+}
+
 /// Turns the wheel far down over the window, low enough to be under the
 /// highlights, which turn sideways.
 fn scroll_to_the_end(app: &App, cx: &mut TestAppContext) {
@@ -1451,7 +1464,7 @@ async fn a_page_stopped_by_leaving_its_tab_still_comes_and_the_tab_reads_on_afte
 async fn a_full_window_asks_for_nothing_on_coming_back_from_a_shorter_tab(cx: &mut TestAppContext) {
     let backend = reading_on_for(8);
     let app = reading_on(cx, backend.clone(), 1000., 700.).await;
-    frames(&app, cx, 30);
+    entered(&app, cx);
     let read = pages_asked(&backend).len();
     assert!(read < 8, "a full window reads no further: {read} pages");
 

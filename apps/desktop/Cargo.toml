@@ -91,6 +91,10 @@ wiremock = "0.6"
 # The harness compares a screenshot with the approved one, pixel by pixel:
 # PNG read and written, nothing else of it.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# The harness looks for the test seams' words in the app's binary of some
+# 450 MB, which a window-by-window comparison took a minute over in a debug
+# build: the version GPUI already locks here.
+memchr = { version = "2", default-features = false, features = ["std"] }
 # The harness reads what the app's process costs at rest: its memory and
 # its share of a processor, the same call on the three systems.
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }
@@ -130,8 +134,16 @@ debug = "line-tables-only"
 # Abort on a panic, as `snob` does and on purpose: a panic that unwound would
 # end only the task or the thread it happened on, and the app would go on
 # without it, the one that hears Instagram's push-back included. Gone whole,
-# it leaves a crash report the next start offers (`log::keep_crashes`). Only
-# this is set: the size settings of `snob`'s release profile were measured on
-# `snob` alone.
+# it leaves a crash report the next start offers (`log::keep_crashes`).
+#
+# Fat LTO and one codegen unit, as `snob` takes them, measured on the app
+# itself (Linux x86-64, 4 cores, 2026-12-02): the binary from 77.0 MB to
+# 58.4 MB (58.8 to 50.5 stripped), memory on the first screen at rest from
+# 170 to 158 MiB (the median of five starts), for a build of 9.7 minutes
+# instead of 6.2. Its window shows within 20 ms either way. `opt-level` stays at 3 and
+# nothing is stripped: `snob`'s `"s"` was measured on exports, not frames,
+# and a native crash is read with the release's symbols.
 [profile.release]
 panic = "abort"
+lto = "fat"
+codegen-units = 1
