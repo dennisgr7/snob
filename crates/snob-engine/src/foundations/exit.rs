@@ -51,6 +51,19 @@ pub fn from_ig_error(e: &IgError) -> Outcome {
     }
 }
 
+/// Whether `error` is no network rather than anything Instagram said: no
+/// name resolved, no route, no connection, a page that never loaded. Never a
+/// push-back, which `IgError::reaction` answers with a cooldown, nor a server's
+/// 5xx, which is an answer.
+pub fn for_want_of_a_network(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<IgError>().is_some_and(|e| {
+            matches!(e, IgError::Network(_) | IgError::Unreachable(_))
+                && e.reaction() == snob_ig::error::Reaction::Retry
+        })
+    })
+}
+
 /// The code for a result that had to be refused because a walk stopped early
 /// for this reason.
 pub fn from_stop_reason(reason: StopReason) -> Outcome {

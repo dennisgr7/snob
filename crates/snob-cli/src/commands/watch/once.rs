@@ -4,6 +4,7 @@ use anyhow::Result;
 use snob_core::Pk;
 use snob_core::automation::{Started, WATCH_TOML};
 use snob_core::outcome::Outcome;
+use snob_engine::automation::automations::claim::{claim, claim_when_free};
 use snob_engine::automation::automations::run::{Recorded, any_on_a_schedule, named};
 use snob_engine::automation::monitor::RunTiming;
 use snob_engine::automation::monitor::delivery::delivery_from;
@@ -41,9 +42,28 @@ pub(super) async fn once(
         return by_id(args, &secrets, paths, in_use, &id).await;
     }
 
+    let every_due = args.when_due && args.automation.is_none();
+    // Held from before asking whether it is due until the run ends, so a
+    // system timer and the app's own asking together run it once; a run by
+    // hand waits for one going.
+    let claimed = if args.when_due {
+        claim(paths, WATCH_TOML)?
+    } else {
+        claim_when_free(paths, WATCH_TOML, "watch.toml").await?
+    };
+    let Some(_claim) = claimed else {
+        if !args.when_due {
+            return Ok(Outcome::Interrupted);
+        }
+        tracing::debug!("watch.toml's run is already going elsewhere");
+        return if every_due {
+            due_elsewhere(&args, &secrets, paths, in_use).await
+        } else {
+            Ok(Outcome::Ok)
+        };
+    };
     let configured = watch_config::load(paths)?;
     let began = snob_core::clock::now();
-    let every_due = args.when_due && args.automation.is_none();
     let timing = if args.when_due {
         let only_the_app = every_due
             && configured.as_ref().is_none_or(names_no_schedule)
@@ -151,6 +171,18 @@ async fn by_id(
     use snob_engine::automation::automations::{Next, next_run};
 
     let automation = named(paths, id)?;
+    let claimed = if args.when_due {
+        claim(paths, id)?
+    } else {
+        claim_when_free(paths, id, &automation.name).await?
+    };
+    let Some(_claim) = claimed else {
+        if args.when_due {
+            tracing::debug!("already running elsewhere");
+            return Ok(Outcome::Ok);
+        }
+        return Ok(Outcome::Interrupted);
+    };
     if args.delivery.webhook.is_some()
         || !args.delivery.header.is_empty()
         || args.delivery.sign_with.is_some()

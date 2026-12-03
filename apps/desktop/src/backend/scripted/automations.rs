@@ -194,14 +194,35 @@ impl AutomationsBackend for Scripted {
         self.state().asked.push(Asked::RunDueAutomations);
     }
 
-    fn runs_schedules(&self) -> Answer<bool> {
-        answered(self.state().runs_schedules)
+    fn starts_with_system(&self) -> Answer<bool> {
+        answered(self.state().starts_with_system)
     }
 
-    fn remember_runs_schedules(&self, on: bool) {
+    fn start_with_system(&self, on: bool) -> Answer<bool> {
         let mut state = self.state();
-        state.asked.push(Asked::RememberRunsSchedules(on));
-        state.runs_schedules = on;
+        state.asked.push(Asked::StartWithSystem(on));
+        state.starts_with_system = on;
+        answered(true)
+    }
+
+    fn keeps_in_tray(&self) -> Answer<bool> {
+        answered(self.state().keeps_in_tray)
+    }
+
+    fn remember_keeps_in_tray(&self, on: bool) {
+        let mut state = self.state();
+        state.asked.push(Asked::RememberKeepsInTray(on));
+        state.keeps_in_tray = on;
+    }
+
+    fn offered_start_with_system(&self) -> Answer<bool> {
+        answered(self.state().offered_start_with_system)
+    }
+
+    fn remember_offered_start_with_system(&self) {
+        let mut state = self.state();
+        state.asked.push(Asked::RememberOfferedStartWithSystem);
+        state.offered_start_with_system = true;
     }
 
     fn scheduler_alive(&self) -> Answer<bool> {

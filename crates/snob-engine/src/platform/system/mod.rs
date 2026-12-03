@@ -1,7 +1,8 @@
 //! What snob asks of the operating system: starting a process and tying its
 //! life to this one, hearing that this one should stop, a place two of
 //! snob's processes meet, power, chance, where the person sits, what the
-//! machine is, and a record of a native crash.
+//! machine is, a record of a native crash, and the system timer that runs
+//! the automations.
 //!
 //! **Nothing here knows Instagram, an account or a walk.** A module of this
 //! directory names the rest of the engine only through `host`, to say a
@@ -22,4 +23,5 @@ pub mod pipe;
 pub mod power;
 pub mod random;
 pub mod seat;
+pub mod service;
 pub mod sync;

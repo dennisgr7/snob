@@ -66,6 +66,7 @@ icons! {
     PROFILE = "profile.svg";
     GRID = "grid.svg";
     LIST = "list.svg";
+    FOLDER = "folder.svg";
     LAYOUT_STACKED = "layout-stacked.svg";
     LAYOUT_SPLIT = "layout-split.svg";
     MORE = "more.svg";
@@ -132,7 +133,7 @@ mod tests {
 
     #[test]
     fn every_drawing_named_is_built_in_and_is_a_drawing() {
-        assert_eq!(ALL.len(), 73);
+        assert_eq!(ALL.len(), 74);
         for (name, bytes) in ALL {
             let loaded = Assets.load(name).unwrap().expect("built in");
             assert_eq!(&*loaded, *bytes);

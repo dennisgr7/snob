@@ -211,10 +211,15 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "language-es",
             "settings-language-keywords",
         ]),
-        Row::Schedules => all(&[
-            "settings-schedules",
-            "settings-schedules-note",
-            "settings-schedules-keywords",
+        Row::StartWithSystem => all(&[
+            "settings-start-with-system",
+            "settings-start-with-system-note",
+            "settings-start-with-system-keywords",
+        ]),
+        Row::KeepInTray => all(&[
+            "settings-keep-in-tray",
+            "settings-keep-in-tray-note",
+            "settings-keep-in-tray-keywords",
         ]),
         Row::StorageDisk => {
             let said = storage.map(|storage| {
@@ -1142,25 +1147,59 @@ fn row(
             )
             .into_any_element()
         }
-        Row::Schedules => {
-            let on = page_entity.read(cx).runs_schedules.unwrap_or(true);
+        Row::StartWithSystem => {
+            let (on, said) = {
+                let page = page_entity.read(cx);
+                (page.starts_with_system, page.start_said)
+            };
+            let note = if said == Some(false) {
+                look.tr("settings-start-with-system-refused")
+            } else if said == Some(true) && on == Some(false) {
+                look.tr("settings-start-with-system-blocked")
+            } else {
+                look.tr("settings-start-with-system-note")
+            };
             let page = page_entity.clone();
+            let on = on.unwrap_or(false);
             line(
-                "settings-schedules-label",
-                look.tr("settings-schedules"),
-                Some(look.tr("settings-schedules-note")),
+                "settings-start-with-system-label",
+                look.tr("settings-start-with-system"),
+                Some(note),
                 first,
                 look,
             )
             .child(
                 toggle(
-                    "settings-schedules",
-                    look.tr("settings-schedules"),
+                    "settings-start-with-system",
+                    look.tr("settings-start-with-system"),
+                    on,
+                    look,
+                )
+                .on_click(move |_, window, cx| {
+                    page.update(cx, |page, cx| page.start_with_system(!on, window, cx));
+                }),
+            )
+            .into_any_element()
+        }
+        Row::KeepInTray => {
+            let on = page_entity.read(cx).keeps_in_tray.unwrap_or(true);
+            let page = page_entity.clone();
+            line(
+                "settings-keep-in-tray-label",
+                look.tr("settings-keep-in-tray"),
+                Some(look.tr("settings-keep-in-tray-note")),
+                first,
+                look,
+            )
+            .child(
+                toggle(
+                    "settings-keep-in-tray",
+                    look.tr("settings-keep-in-tray"),
                     on,
                     look,
                 )
                 .on_click(move |_, _, cx| {
-                    page.update(cx, |page, cx| page.run_schedules(!on, cx));
+                    page.update(cx, |page, cx| page.keep_in_tray(!on, cx));
                 }),
             )
             .into_any_element()

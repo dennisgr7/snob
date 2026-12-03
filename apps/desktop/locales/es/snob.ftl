@@ -161,6 +161,9 @@ automation-no-runs = Todavía no se ha ejecutado.
 automation-library = Biblioteca
 automation-library-reading = Leyendo la biblioteca…
 automation-library-empty = Todavía no hay nada guardado. Aquí se guardan las fotos de perfil, el contenido de las publicaciones y las cuentas que encuentra cada ejecución.
+automation-library-showing = Mostrar la biblioteca como
+automation-library-grid = Cuadrícula
+automation-library-list = Lista
 automation-result-open = Abrir
 automation-result-folder = Mostrar en la carpeta
 automation-result-gone = Ya no está
@@ -375,9 +378,14 @@ settings-language-keywords = traducción lengua inglés español
 language-system = Idioma del sistema
 language-en = English
 language-es = Español
-settings-schedules = Ejecutar las automatizaciones programadas
-settings-schedules-note = Mientras snob está abierto, ejecuta lo que toca cada 15 minutos. Cerrado, solo las ejecuta un temporizador del sistema: "snob watch unit" muestra uno.
-settings-schedules-keywords = automatización programa temporizador segundo plano
+settings-start-with-system = Iniciar con el sistema
+settings-start-with-system-note = Al iniciar sesión en este ordenador, snob se abre en segundo plano, con su icono junto al reloj, para que tus automatizaciones se ejecuten a su hora.
+settings-start-with-system-refused = El sistema no dejó que snob cambiara esto. Vuelve a intentarlo o revisa las aplicaciones de inicio en la configuración del sistema.
+settings-start-with-system-blocked = Tu sistema impide que snob se inicie con él. Actívalo en las aplicaciones de inicio de la configuración del sistema (en Windows, Administrador de tareas > Aplicaciones de arranque; en macOS, Ítems de inicio).
+settings-start-with-system-keywords = inicio arranque sesión automático segundo plano automatizaciones
+settings-keep-in-tray = Seguir en marcha al cerrar la ventana
+settings-keep-in-tray-note = Al cerrar la ventana, snob se queda junto al reloj y tus automatizaciones siguen funcionando. Vuelve a abrirlo desde ahí o ciérralo del todo desde su menú.
+settings-keep-in-tray-keywords = segundo plano bandeja cerrar minimizar área de notificación barra de menús salir
 settings-storage = Almacenamiento
 settings-storage-total = snob guarda { $size } en este ordenador
 settings-storage-measuring = Midiendo lo que se guarda
@@ -1187,3 +1195,16 @@ offer-crash = snob se cerró de forma inesperada la última vez. Registró lo qu
 offer-unattended = Algo falló mientras nadie miraba. snob registró lo que llevó a ello, solo en este ordenador.
 offer-export = Exportar…
 offer-not-now = Ahora no
+
+## The icon next to the clock (system/tray.rs).
+tray-tooltip = snob
+tray-open = Abrir snob
+tray-quit = Salir de snob
+
+## Iniciar con el sistema, ofrecido tras la primera automatización con horario (ui/start_offer.rs)
+start-offer-title = ¿Ejecutar tus automatizaciones aunque snob esté cerrado?
+start-offer-body = Las automatizaciones solo se ejecutan mientras snob está en marcha. Si snob se inicia con tu ordenador, esperará en segundo plano, con su icono junto al reloj, sin abrir ninguna ventana.
+start-offer-note = Puedes cambiarlo cuando quieras en Ajustes > Aplicación.
+start-offer-accept = Iniciar con mi ordenador
+start-offer-later = Ahora no
+start-offer-done = snob se iniciará con tu ordenador, en segundo plano.

@@ -1650,6 +1650,18 @@ impl AutomationsPage {
             return self.leave_outcome(None, false, None);
         };
         let id = edit.state.automation().id.clone();
+        // A new automation that runs on a schedule needs snob running when
+        // it is due: starting with the system is offered (once ever).
+        let scheduled = kept.as_ref().is_some_and(|kept| {
+            kept.nodes
+                .iter()
+                .any(|node| matches!(node.step, Step::Schedule { .. }))
+        });
+        if edit.state.is_new() && scheduled {
+            self.shell()
+                .update(cx, |shell, cx| shell.offer_start_with_system(window, cx))
+                .ok();
+        }
         self.editor = super::automations::Editor::new(true, cx);
         self.editor.notifies = self.backend.notifications_available();
         match &kept {

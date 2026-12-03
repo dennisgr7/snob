@@ -5,6 +5,7 @@
 //! reaches Instagram through `snob_engine`, never a client of its own.
 
 pub mod backend;
+pub mod background;
 #[cfg(feature = "testing")]
 pub mod control;
 pub mod front;

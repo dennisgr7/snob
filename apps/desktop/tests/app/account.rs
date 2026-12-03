@@ -597,7 +597,7 @@ async fn a_language_is_chosen_from_its_list_and_every_word_follows(cx: &mut Test
         let field = window.find("settings-language").bounds();
         let list = window.find("settings-languages").bounds();
         assert!(list.top() >= field.bottom(), "{list:?} under {field:?}");
-        let next = window.find("settings-schedules-label").bounds();
+        let next = window.find("settings-start-with-system-label").bounds();
         assert!(list.bottom() > next.top(), "over the next line");
         let names: Vec<_> = (0..3usize)
             .map(|at| {
@@ -1552,4 +1552,45 @@ async fn the_outline_of_the_sections_shows_while_the_scrollbar_s_thumb_is_held(
         window.try_find("settings-outline").is_none()
     })
     .await;
+}
+
+#[gpui_kit::test]
+async fn the_app_section_turns_starting_with_the_system_and_the_tray_on_and_off(
+    cx: &mut TestAppContext,
+) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    let app = at_the_settings(cx, backend.clone()).await;
+    cx.run_until_parked();
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("settings-schedules").is_none(), "gone");
+        let start = window.find("settings-start-with-system");
+        assert_eq!(start.role(), Some(Role::Switch));
+        assert_eq!(start.label(), Some("Start with the system"));
+        let tray = window.find("settings-keep-in-tray");
+        assert_eq!(tray.role(), Some(Role::Switch));
+        assert_eq!(tray.label(), Some("Keep running when the window closes"));
+    });
+    let toggled = |app: &App, cx: &mut TestAppContext, id: &'static str| {
+        app.in_window(cx, |window, _| window.find(id).checked())
+    };
+    assert_eq!(toggled(&app, cx, "settings-start-with-system"), Some(false));
+    assert_eq!(toggled(&app, cx, "settings-keep-in-tray"), Some(true));
+
+    app.click(cx, "settings-start-with-system");
+    cx.run_until_parked();
+    app.click(cx, "settings-keep-in-tray");
+    cx.run_until_parked();
+    assert!(backend.asked().contains(&Asked::StartWithSystem(true)));
+    assert!(backend.asked().contains(&Asked::RememberKeepsInTray(false)));
+    assert_eq!(toggled(&app, cx, "settings-start-with-system"), Some(true));
+    assert_eq!(toggled(&app, cx, "settings-keep-in-tray"), Some(false));
+
+    search(&app, cx, "bandeja");
+    cx.run_until_parked();
+    app.in_window(cx, |window, _| {
+        assert!(
+            window.try_find("settings-keep-in-tray").is_none(),
+            "English words only"
+        );
+    });
 }

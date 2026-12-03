@@ -63,10 +63,6 @@ const SETTLED_AFTER: Duration = Duration::from_millis(500);
 /// asks Instagram once a day at most (`prefs::CHECKED_FOR_SECS`).
 const SESSION_ASKED_EVERY: Duration = Duration::from_secs(60 * 60);
 
-/// How often an app left open runs what is due of the automations'
-/// schedules: what `snob watch unit`'s timers ask, every 15 minutes.
-const SCHEDULES_ASKED_EVERY: Duration = Duration::from_secs(15 * 60);
-
 /// Where the screen shown is in its coming and going.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Phase {
@@ -258,6 +254,13 @@ pub struct Shell {
     /// Whether the person answered an offer in this run: one raised later
     /// is taken as shown.
     offer_answered: bool,
+    /// Whether starting with the system is offered now, after a first
+    /// automation with a schedule was saved.
+    pub(crate) start_offer: bool,
+    /// What keeps focus inside that question, and the answer focus starts
+    /// on: "Not now", which changes nothing.
+    pub(crate) start_offer_trap: FocusHandle,
+    pub(crate) start_offer_later: FocusHandle,
     /// Whether the offers raised in this process are listened to.
     watching_offers: bool,
     pub(crate) paste: Option<PasteForm>,
@@ -396,17 +399,6 @@ impl Shell {
 
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                cx.background_executor().timer(SCHEDULES_ASKED_EVERY).await;
-                let asked = this.update(cx, |this, _| this.backend.run_due_automations());
-                if asked.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-
-        cx.spawn_in(window, async move |this, cx| {
-            loop {
                 cx.background_executor().timer(SESSION_ASKED_EVERY).await;
                 let asked = this.update_in(cx, |this, window, cx| {
                     this.check_the_session(window, cx);
@@ -505,6 +497,9 @@ impl Shell {
             offer_not_now: cx.focus_handle(),
             exporting_after_failure: false,
             offer_answered: false,
+            start_offer: false,
+            start_offer_trap: cx.focus_handle(),
+            start_offer_later: cx.focus_handle(),
             watching_offers: false,
             paste: None,
             settings: None,
@@ -1088,6 +1083,10 @@ impl Shell {
     /// Closes whatever is open over the screen: the palette or the question
     /// first, then the menu.
     pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.start_offer_is_asked(cx) {
+            self.dismiss_start_offer(window, cx);
+            return;
+        }
         if self.offer_is_asked(cx) {
             self.dismiss_export_offer(window, cx);
             return;
@@ -1480,6 +1479,65 @@ impl Shell {
             .ok();
         })
         .detach();
+    }
+
+    /// Whether starting with the system is the question over the screen:
+    /// after the export's, once nothing else is.
+    pub(crate) fn start_offer_is_asked(&self, cx: &App) -> bool {
+        self.start_offer && !self.offer_is_asked(cx) && !self.something_covers_the_screen(cx)
+    }
+
+    /// Offers starting with the system, once ever, and only while it is off.
+    pub fn offer_start_with_system(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let offered = self.backend.offered_start_with_system();
+        let starts = self.backend.starts_with_system();
+        cx.spawn_in(window, async move |this, cx| {
+            let (Ok(offered), Ok(starts)) = (offered.await, starts.await) else {
+                return;
+            };
+            if offered || starts {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                this.backend.remember_offered_start_with_system();
+                this.start_offer = true;
+                let said = Look::now(cx).tr("start-offer-title");
+                this.announce(said, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// "Start with my computer": turned on, and said whether it took.
+    pub(crate) fn accept_start_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_offer = false;
+        window.focus(&self.title, cx);
+        let changing = self.backend.start_with_system(true);
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let took = changing.await.unwrap_or(false);
+            this.update(cx, |this, cx| {
+                let look = Look::now(cx);
+                let said = if took {
+                    look.tr("start-offer-done")
+                } else {
+                    look.tr("settings-start-with-system-refused")
+                };
+                this.announce(said, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// "Not now": nothing changes, and it is not asked again.
+    pub(crate) fn dismiss_start_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_offer = false;
+        window.focus(&self.title, cx);
+        cx.notify();
     }
 
     /// "Not now": the export is offered nowhere again.

@@ -27,6 +27,7 @@ use super::words::{
     stage_name, step_detail, step_name,
 };
 use crate::backend::{Kept, KeptKind, Library, Next, Run, RunRefused};
+use crate::state::profile::Showing;
 use crate::theme::tokens::shape;
 use crate::ui::assets;
 use crate::ui::automations::{AutomationsPage, Item};
@@ -160,7 +161,7 @@ pub fn page(
 
     let history = history(runs, now, look);
     let flow = flow(automation, next, open.scheduler_alive, now, look);
-    let library = library(open.library.clone(), now, look, cx);
+    let library = library(open.library.clone(), page.library_showing, now, look, cx);
     let body = div()
         .id("automation-body")
         .test_support()
@@ -253,15 +254,16 @@ fn summary_of(run: &Run, now: Epoch, look: &Look) -> Vec<String> {
         .unwrap_or_else(|| run.summary.lines().map(str::to_string).collect())
 }
 
-/// What the automation kept of its runs, newest first: each result opened
-/// in the system's viewer, or its folder shown.
+/// What the automation kept of its runs, newest first, as a grid of
+/// squares with their pictures or as a list: each result opened in the
+/// system's viewer, or its folder shown.
 fn library(
     library: Option<Option<Library>>,
+    showing: Showing,
     now: Epoch,
     look: &Look,
     cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
-    let palette = look.palette;
     let card = card("automation-library", look.tr("automation-library"), look);
     let Some(library) = library else {
         let reading = look.tr("automation-library-reading");
@@ -276,82 +278,278 @@ fn library(
             .child(note("automation-library-empty", none, look))
             .into_any_element();
     }
-    card.child(
-        div()
-            .id("automation-results")
-            .test_support()
-            .role(Role::List)
-            .aria_label(look.tr("automation-library"))
-            .flex()
-            .flex_col()
-            .gap(sp(8.))
-            .children(results.into_iter().enumerate().map(|(at, kept)| {
-                let when = moment_words(kept.at, now, look);
-                let what = kept_words(&kept, look);
-                let said = if kept.available {
-                    format!("{when}. {what}")
-                } else {
-                    format!("{when}. {what}. {}", look.tr("automation-result-gone"))
-                };
-                let path = std::path::PathBuf::from(&kept.path);
-                let in_folder = path.clone();
-                let open = parts::small_button(
-                    ("automation-result-open", at),
-                    look.tr("automation-result-open"),
-                    kept.available,
-                    look,
+    let grid = showing == Showing::Grid;
+    let choice = |showing: Showing, on: bool| {
+        let (id, drawing) = match showing {
+            Showing::Grid => ("automation-library-grid", assets::GRID),
+            Showing::List => ("automation-library-list", assets::LIST),
+        };
+        parts::icon_segment(id, look.tr(id), drawing, on, look).on_click(cx.listener(
+            move |page, _, _, cx| {
+                page.library_showing = showing;
+                cx.notify();
+            },
+        ))
+    };
+    let showing_as = div().flex().justify_end().child(
+        parts::segmented(
+            "automation-library-showing",
+            look.tr("automation-library-showing"),
+            look,
+        )
+        .child(choice(Showing::Grid, grid))
+        .child(choice(Showing::List, !grid)),
+    );
+    let shown = if grid {
+        squares(results, now, look, cx)
+    } else {
+        rows(results, now, look, cx)
+    };
+    card.child(showing_as).child(shown).into_any_element()
+}
+
+/// What a result says to a screen reader: when, what, and whether it is
+/// gone.
+fn result_words(kept: &Kept, now: Epoch, look: &Look) -> (String, String, String) {
+    let when = moment_words(kept.at, now, look);
+    let what = kept_words(kept, look);
+    let said = if kept.available {
+        format!("{when}. {what}")
+    } else {
+        format!("{when}. {what}. {}", look.tr("automation-result-gone"))
+    };
+    (when, what, said)
+}
+
+/// Whether the system's viewer is not needed to draw `path` here: a still
+/// picture of a kind the app reads. A video is drawn as its kind.
+fn is_a_picture(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [".jpg", ".jpeg", ".png", ".webp", ".gif"]
+        .iter()
+        .any(|end| lower.ends_with(end))
+}
+
+/// How wide a square of the grid is, at the default text size.
+const SQUARE: f32 = 112.0;
+
+/// The results as a grid of rounded squares: a picture shows itself, a
+/// video and a list of accounts their drawing, one gone is faded; under
+/// each, when it was kept. A press opens it; the corner shows its folder.
+fn squares(
+    results: Vec<Kept>,
+    now: Epoch,
+    look: &Look,
+    cx: &mut Context<AutomationsPage>,
+) -> AnyElement {
+    let palette = look.palette;
+    div()
+        .id("automation-results")
+        .test_support()
+        .role(Role::List)
+        .aria_label(look.tr("automation-library"))
+        .flex()
+        .flex_wrap()
+        .gap(sp(12.))
+        .children(results.into_iter().enumerate().map(|(at, kept)| {
+            let (when, what, said) = result_words(&kept, now, look);
+            let path = std::path::PathBuf::from(&kept.path);
+            let in_folder = path.clone();
+            let available = kept.available;
+            let face = match kept.kind {
+                KeptKind::Picture | KeptKind::Media if available && is_a_picture(&kept.path) => {
+                    gpui_kit::img(path.clone())
+                        .size_full()
+                        .object_fit(gpui_kit::ObjectFit::Cover)
+                        .with_fallback(|| div().into_any_element())
+                        .into_any_element()
+                }
+                kind => {
+                    let drawing = match kind {
+                        KeptKind::Accounts => assets::FOLLOWERS,
+                        KeptKind::Media => assets::VIDEO,
+                        _ => assets::PHOTO,
+                    };
+                    let count = kept
+                        .count
+                        .filter(|_| kind == KeptKind::Accounts)
+                        .map(|count| {
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .text_size(sp(18.))
+                                .text_color(color(palette.text))
+                                .child(count.to_string())
+                        });
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(sp(6.))
+                        .child(parts::icon(drawing, 26.).text_color(color(palette.secondary)))
+                        .children(count)
+                        .into_any_element()
+                }
+            };
+            let square = gpui_kit::base::Button::new(("automation-result-open", at))
+                .accessibility_label(format!("{}: {said}", look.tr("automation-result-open")))
+                .disabled(!available)
+                .focus_visible(parts::focus_ring(&palette))
+                .relative()
+                .size(sp(SQUARE))
+                .overflow_hidden()
+                .rounded(px(shape::CARD_RADIUS))
+                .bg(color_at(palette.text, 0.06))
+                .border_1()
+                .border_color(color(palette.line))
+                .when(!available, |square| square.opacity(0.45))
+                .when(available, |square| {
+                    square
+                        .cursor_pointer()
+                        .hover(|style| style.border_color(color(palette.control_line)))
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            page.open_a_result(path.clone(), false, cx);
+                        }))
+                })
+                .child(face);
+            let folder = parts::icon_button(
+                ("automation-result-folder", at),
+                look.tr("automation-result-folder"),
+                assets::FOLDER,
+                available,
+                look,
+            )
+            .size(sp(26.))
+            .on_click(cx.listener(move |page, _, _, cx| {
+                page.open_a_result(in_folder.clone(), true, cx);
+            }));
+            let caption = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(sp(12.))
+                        .line_height(sp(16.))
+                        .text_color(color(palette.text))
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .child(when),
                 )
-                .on_click(cx.listener(move |page, _, _, cx| {
-                    page.open_a_result(path.clone(), false, cx);
-                }));
-                let folder = parts::small_button(
-                    ("automation-result-folder", at),
-                    look.tr("automation-result-folder"),
-                    kept.available,
-                    look,
+                .child(
+                    div()
+                        .text_size(sp(11.5))
+                        .line_height(sp(15.))
+                        .text_color(color(palette.secondary))
+                        .truncate()
+                        .child(if available {
+                            what
+                        } else {
+                            look.tr("automation-result-gone")
+                        }),
+                );
+            div()
+                .id(("automation-result", at))
+                .test_support()
+                .role(Role::ListItem)
+                .aria_label(said)
+                .w(sp(SQUARE))
+                .flex()
+                .flex_col()
+                .gap(sp(4.))
+                .child(square)
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(sp(2.))
+                        .child(caption)
+                        .child(folder),
                 )
-                .on_click(cx.listener(move |page, _, _, cx| {
-                    page.open_a_result(in_folder.clone(), true, cx);
-                }));
-                div()
-                    .id(("automation-result", at))
-                    .test_support()
-                    .role(Role::ListItem)
-                    .aria_label(said)
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(sp(8.))
-                    .p(sp(10.))
-                    .rounded(px(shape::CONTROL_RADIUS))
-                    .bg(color_at(palette.text, 0.04))
-                    .when(look.settings.more_contrast, |row| {
-                        row.border_1().border_color(color(palette.line))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .text_size(sp(13.))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(color(palette.text))
-                                    .child(when),
-                            )
-                            .child(div().text_color(color(palette.secondary)).child(what).when(
+        }))
+        .into_any_element()
+}
+
+/// The results as a list: when, what, and the two buttons.
+fn rows(
+    results: Vec<Kept>,
+    now: Epoch,
+    look: &Look,
+    cx: &mut Context<AutomationsPage>,
+) -> AnyElement {
+    let palette = look.palette;
+    div()
+        .id("automation-results")
+        .test_support()
+        .role(Role::List)
+        .aria_label(look.tr("automation-library"))
+        .flex()
+        .flex_col()
+        .gap(sp(8.))
+        .children(results.into_iter().enumerate().map(|(at, kept)| {
+            let (when, what, said) = result_words(&kept, now, look);
+            let path = std::path::PathBuf::from(&kept.path);
+            let in_folder = path.clone();
+            let open = parts::small_button(
+                ("automation-result-open", at),
+                look.tr("automation-result-open"),
+                kept.available,
+                look,
+            )
+            .on_click(cx.listener(move |page, _, _, cx| {
+                page.open_a_result(path.clone(), false, cx);
+            }));
+            let folder = parts::small_button(
+                ("automation-result-folder", at),
+                look.tr("automation-result-folder"),
+                kept.available,
+                look,
+            )
+            .on_click(cx.listener(move |page, _, _, cx| {
+                page.open_a_result(in_folder.clone(), true, cx);
+            }));
+            div()
+                .id(("automation-result", at))
+                .test_support()
+                .role(Role::ListItem)
+                .aria_label(said)
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(sp(8.))
+                .p(sp(10.))
+                .rounded(px(shape::CONTROL_RADIUS))
+                .bg(color_at(palette.text, 0.04))
+                .when(look.settings.more_contrast, |row| {
+                    row.border_1().border_color(color(palette.line))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .text_size(sp(13.))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(color(palette.text))
+                                .child(when),
+                        )
+                        .child(
+                            div().text_color(color(palette.secondary)).child(what).when(
                                 !kept.available,
                                 |row| {
                                     row.child(format!(" · {}", look.tr("automation-result-gone")))
                                 },
-                            )),
-                    )
-                    .child(div().flex().gap(sp(6.)).child(open).child(folder))
-            })),
-    )
-    .into_any_element()
+                            ),
+                        ),
+                )
+                .child(div().flex().gap(sp(6.)).child(open).child(folder))
+        }))
+        .into_any_element()
 }
 
 /// What a result holds, and whose.

@@ -246,9 +246,17 @@ is VP9, which QuickTime does not play; `--quality compat` saves the app's
   `months` in `watch.toml`).
 - `snob watch unit` prints what to give the system's scheduler (a systemd
   timer, a crontab line, a launch agent or a Windows scheduled task, as
-  PowerShell commands; installs nothing). Each runs `snob watch once
-  --when-due` every 15 minutes, which runs only when the schedule in
-  `watch.toml` says so and otherwise sends nothing.
+  PowerShell commands). Each runs `snob watch once --when-due` every 15
+  minutes, which runs only what is due, `watch.toml`'s and the app's
+  automations, and otherwise sends nothing; an automation never runs twice at
+  once, with the app open beside it.
+- `snob watch unit --install` puts that unit in place for you and starts it
+  (a systemd user timer, a launch agent, a scheduled task), `--remove` takes
+  out what it put there and nothing else, and `--status` says whether it is
+  installed and when a scheduler last asked. For a server nobody stays signed
+  in to: on Linux, `sudo loginctl enable-linger <user>` and `snob login
+  --no-keyring`; on a Mac, automatic login; on Windows, `--install
+  --signed-out`, where Task Scheduler asks for your Windows password.
 
 ### What a webhook receives
 

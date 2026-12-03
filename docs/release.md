@@ -32,6 +32,8 @@ Platform code compiles only on that OS's CI job. The engine's is under
 | `store/paths.rs`, `store/fs_security.rs` | the data directory's DACL | scratch root opened with `O_NOFOLLOW`, `0700` |
 | `store/disk.rs` | `GetDiskFreeSpaceExW` | `statvfs` |
 | `snob_ig::awake` | `QueryUnbiasedInterruptTime` | |
+| `automation/automations/notify.rs` | a message-only window's notification-area icon (`Shell_NotifyIconW`, `NIF_INFO`) | `notify-send` (Linux), `osascript` (macOS) |
+| `platform/system/service/` | `schtasks` with the task's XML | `geteuid`; `systemctl --user` and `loginctl` (Linux), `launchctl` (macOS) |
 | `platform/update/` | | `access(W_OK)`, `exec` |
 
 Static CRT and `/Brepro` on Windows come from `.cargo/config.toml`.

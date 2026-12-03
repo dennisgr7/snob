@@ -151,6 +151,7 @@ pub fn render(
     let mut over = super::menu::render(shell, &look, window, cx);
     over.extend(super::menu::sign_out_question(shell, &look, window, cx));
     over.extend(super::offer::render(shell, &look, window, cx));
+    over.extend(super::start_offer::render(shell, &look, window, cx));
     over.extend(super::screens::settings::forget_question(
         shell, &look, window, cx,
     ));

@@ -150,9 +150,14 @@ pub(crate) struct SettingsPage {
     pub recorded: Option<RecordedView>,
     /// The section to bring into sight at the next frame.
     pub bring: Option<crate::state::settings::Section>,
-    /// Whether the app runs the automations' schedules while it is open,
+    /// Whether the app starts with the system, once read.
+    pub starts_with_system: Option<bool>,
+    /// Whether the system took the last change of it: `Some(false)` says
+    /// it refused, until the screen is left.
+    pub start_said: Option<bool>,
+    /// Whether closing the window leaves the app in the notification area,
     /// once read.
-    pub runs_schedules: Option<bool>,
+    pub keeps_in_tray: Option<bool>,
     _watching: Subscription,
 }
 
@@ -202,13 +207,15 @@ impl SettingsPage {
             telemetry_said: None,
             recorded: None,
             bring: None,
-            runs_schedules: None,
+            starts_with_system: None,
+            start_said: None,
+            keeps_in_tray: None,
             _watching: watching,
         };
         page.measure(window, cx);
         page.read_mcp(window, cx);
         page.read_telemetry(window, cx);
-        page.read_runs_schedules(window, cx);
+        page.read_background(window, cx);
         page.read_diagnostics_level(window, cx);
         page
     }
@@ -229,13 +236,17 @@ impl SettingsPage {
         .detach();
     }
 
-    /// Reads whether the app runs the schedules while it is open.
-    fn read_runs_schedules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let reading = self.backend.runs_schedules();
+    /// Reads whether the app starts with the system and stays in the
+    /// notification area.
+    fn read_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let starts = self.backend.starts_with_system();
+        let keeps = self.backend.keeps_in_tray();
         cx.spawn_in(window, async move |this, cx| {
-            let read = reading.await.ok();
+            let starts = starts.await.ok();
+            let keeps = keeps.await.ok();
             this.update(cx, |this, cx| {
-                this.runs_schedules = read;
+                this.starts_with_system = starts;
+                this.keeps_in_tray = keeps;
                 cx.notify();
             })
             .ok();
@@ -243,10 +254,35 @@ impl SettingsPage {
         .detach();
     }
 
-    /// Turns the app's runs of the schedules on or off.
-    pub(crate) fn run_schedules(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.backend.remember_runs_schedules(on);
-        self.runs_schedules = Some(on);
+    /// Turns starting with the system on or off, and reads it back: the
+    /// system may refuse, or keep it off.
+    pub(crate) fn start_with_system(
+        &mut self,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let changing = self.backend.start_with_system(on);
+        self.starts_with_system = Some(on);
+        cx.notify();
+        let backend = self.backend.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let took = changing.await.unwrap_or(false);
+            let now = backend.starts_with_system().await.ok();
+            this.update(cx, |this, cx| {
+                this.start_said = Some(took);
+                this.starts_with_system = now;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Turns staying in the notification area on or off.
+    pub(crate) fn keep_in_tray(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.backend.remember_keeps_in_tray(on);
+        self.keeps_in_tray = Some(on);
         cx.notify();
     }
 

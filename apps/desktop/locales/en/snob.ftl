@@ -162,6 +162,9 @@ automation-no-runs = It has not run yet.
 automation-library = Library
 automation-library-reading = Reading the library…
 automation-library-empty = Nothing kept yet. Pictures, post media and the accounts each run finds are kept here.
+automation-library-showing = Show the library as
+automation-library-grid = Grid
+automation-library-list = List
 automation-result-open = Open
 automation-result-folder = Show in folder
 automation-result-gone = No longer there
@@ -376,9 +379,14 @@ settings-language-keywords = translation locale english spanish
 language-system = System language
 language-en = English
 language-es = Español
-settings-schedules = Run scheduled automations
-settings-schedules-note = While snob is open, it runs what is due every 15 minutes. Closed, only a system timer runs them: "snob watch unit" prints one.
-settings-schedules-keywords = automation schedule timer background
+settings-start-with-system = Start with the system
+settings-start-with-system-note = When you sign in to this computer, snob starts in the background, with its icon next to the clock, so your automations run on time.
+settings-start-with-system-refused = The system didn't let snob change this. Try again, or look at the startup apps in your system's settings.
+settings-start-with-system-blocked = Your system keeps snob from starting with it. Turn it on in the startup apps of your system's settings (on Windows, Task Manager > Startup apps; on macOS, Login Items).
+settings-start-with-system-keywords = startup login sign in boot automatic background automations
+settings-keep-in-tray = Keep running when the window closes
+settings-keep-in-tray-note = Closing the window leaves snob next to the clock, where your automations keep running. Open it again from there, or quit it from its menu.
+settings-keep-in-tray-keywords = background tray close minimize notification area menu bar quit
 settings-storage = Storage
 settings-storage-total = snob keeps { $size } on this computer
 settings-storage-measuring = Measuring what is kept
@@ -1189,3 +1197,16 @@ offer-crash = snob closed unexpectedly last time. It recorded what led to it, on
 offer-unattended = Something failed while nobody was watching. snob recorded what led to it, on this computer only.
 offer-export = Export…
 offer-not-now = Not now
+
+## The icon next to the clock (system/tray.rs).
+tray-tooltip = snob
+tray-open = Open snob
+tray-quit = Quit snob
+
+## Starting with the system, offered after a first automation with a schedule (ui/start_offer.rs)
+start-offer-title = Run your automations even when snob is closed?
+start-offer-body = Automations run only while snob is running. Start snob with your computer and it waits in the background, with its icon next to the clock, without opening a window.
+start-offer-note = You can change this anytime in Settings > App.
+start-offer-accept = Start with my computer
+start-offer-later = Not now
+start-offer-done = snob will start with your computer, in the background.

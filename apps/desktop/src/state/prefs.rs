@@ -148,10 +148,15 @@ pub struct Prefs {
     /// remembered across visits and restarts.
     #[serde(default = "default_true")]
     pub reels_muted: bool,
-    /// Whether the app, while open, runs what is due of the automations'
-    /// schedules every 15 minutes: `true` until turned off.
+    /// Whether closing the window leaves the app running in the
+    /// notification area, where the automations go on: `true` until turned
+    /// off.
     #[serde(default = "default_true")]
-    pub runs_schedules: bool,
+    pub keeps_in_tray: bool,
+    /// Whether starting with the system was offered after a first
+    /// automation was saved: it is offered once.
+    #[serde(default)]
+    pub offered_start_with_system: bool,
     /// How much the diagnostic data written to a file holds: the counts
     /// alone until the person chooses more.
     #[serde(default = "least_diagnostics")]
@@ -171,7 +176,8 @@ impl Default for Prefs {
             introduced: Vec::new(),
             filters_open: false,
             reels_muted: true,
-            runs_schedules: true,
+            keeps_in_tray: true,
+            offered_start_with_system: false,
             diagnostics: least_diagnostics(),
         }
     }
@@ -331,7 +337,8 @@ mod tests {
             introduced: vec![42.into()],
             filters_open: true,
             reels_muted: false,
-            runs_schedules: false,
+            keeps_in_tray: false,
+            offered_start_with_system: true,
             diagnostics: Depth::Full,
         };
         prefs.save(&paths);
@@ -345,7 +352,7 @@ mod tests {
         std::fs::write(file(&paths), b"{ not json").unwrap();
         assert_eq!(Prefs::load(&paths), Prefs::default());
         assert!(Prefs::load(&paths).reels_muted);
-        assert!(Prefs::load(&paths).runs_schedules, "on until turned off");
+        assert!(Prefs::load(&paths).keeps_in_tray, "on until turned off");
     }
 
     #[test]
