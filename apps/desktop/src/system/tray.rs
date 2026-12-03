@@ -85,8 +85,10 @@ impl Tray {
         let builder = builder
             .with_icon_templated(picture()?)
             .with_autosave_name("snob");
+        // A StatusNotifierItem host may write its title beside it or read
+        // it out; a menu bar would show it as text beside the icon.
         #[cfg(not(target_os = "macos"))]
-        let builder = builder.with_icon(picture()?);
+        let builder = builder.with_icon(picture()?).with_title(&words.tooltip);
         let icon = builder
             .with_menu(Box::new(menu))
             // A click opens the window, as the person expects of an icon

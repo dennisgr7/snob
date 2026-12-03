@@ -114,8 +114,9 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
 - **An automation's page**: its runs on the left, each said in the app's language with
   what it found, and "Running" while one goes; its flow in words, a pencil to edit, and a
   run now; and its library (`Backend::automation_library`, docs/engine.md,
-  "Automations"), each result opened in the system's viewer or shown in its folder, one
-  gone said so. "Next run" adds that it waits until snob is running when no scheduler
+  "Automations"), a grid of rounded squares with their pictures (a video or a list of
+  accounts shows its drawing) or, chosen above it, a list; each result opened in the
+  system's viewer or shown in its folder, one gone said so. "Next run" adds that it waits until snob is running when no scheduler
   asked in the last 30 minutes (`Backend::scheduler_alive`).
 - **An editor on the engine's automations** (docs/engine.md, "Automations"): steps put
   from the panel (a kind of step at a time, searched on the panel's title line, and held
@@ -132,10 +133,13 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   typed as `watch.toml` writes it (Advanced); **what the choices cannot show opens in
   Advanced and is kept as written** (`state::schedule`).
 - **The automations run in the command line's scheduler**, never in the app's process:
-  while it is open, the app starts `snob watch once --when-due` every 15 minutes
-  (`Backend::run_due_automations`, `ui::shell::SCHEDULES_ASKED_EVERY`), which decides
-  what is due, unless "Run scheduled automations" under App is off
-  (`Prefs::runs_schedules`). A test build starts nothing.
+  while the app runs, its window open or not, it starts `snob watch once --when-due`
+  every 15 minutes of the time of day (`background::Asks`, looked at every minute, so a
+  wake from sleep asks within a minute instead of waiting out a timer that stopped),
+  which decides what is due (`Backend::run_due_automations`). A test build starts
+  nothing.
+- **Saving a first automation with a schedule offers, once, to start with the system**
+  (`ui::start_offer`, `Prefs::offered_start_with_system`), unless it already does.
 
 ### A profile page
 
@@ -195,7 +199,9 @@ for any other account opened from one of its lists:
 
 ### Settings
 
-The theme and the language chosen over the system's; the agents' section, the
+The theme and the language chosen over the system's, whether the app starts with the
+system and whether closing the window keeps it running next to the clock; the agents'
+section, the
 MCP server's settings as the engine keeps them (`api::mcp`, the same `snob mcp settings`
 changes): first a grid of apps, each a tile that copies the configuration its client
 reads (ChatGPT's app reads Codex's), or, for a client that reaches only a public HTTPS
@@ -334,8 +340,23 @@ with what the app shows instead:
   sentence is never shown as it is written**, in English inside an app that may speak
   another: the backend answers why in a word of the app's (`RunRefused`, `NotKept`), the
   page says it in its own words, and the engine's sentence goes to the log.
-- **Closing the window is leaving, but on macOS**, where the app stays in the Dock and a
-  click there opens the window again (`main.rs`).
+- **The app lives next to the clock** (`system::tray`, through `tray-icon`: the
+  notification area on Windows, the menu bar on macOS, a StatusNotifierItem over D-Bus
+  on Linux, no GTK): a click opens the window, its menu opens it or quits. **Closing the
+  window leaves the app there** while "Keep running when the window closes" is on and
+  the icon can be seen (`background::when_closed`); on Linux without a
+  StatusNotifierItem host (GNOME without its AppIndicator extension) closing quits, as
+  it does with the setting off, but on macOS, where the app stays in the Dock. Without a
+  window, a macOS app leaves the Dock (`ActivationPolicy::Accessory`). A second start,
+  or the icon, opens the window again. A test build puts up no icon.
+- **"Start with the system"** (`system::autostart`): the `Run` value of the person's
+  own hive on Windows, read with its `StartupApproved` mark (an entry the person turned
+  off in Task Manager reads as off, and is never turned back on behind them), a launch
+  agent in `~/Library/LaunchAgents` on macOS (`SMAppService` needs a bundle the app does
+  not have yet), an XDG autostart entry on Linux. Each starts the app with
+  `--background`: the icon, no window. Whether it is on is read from the system every
+  time; an entry naming another copy of the app is written again at the start. A test
+  build writes none (`Autostart::simulated`).
 
 ## What it never does
 

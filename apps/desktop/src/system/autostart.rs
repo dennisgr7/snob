@@ -30,6 +30,10 @@ pub struct Autostart {
     exe: PathBuf,
     /// The directory the entry's file goes in (macOS, Linux): none on
     /// Windows, whose entry is a registry value.
+    #[cfg_attr(
+        windows,
+        expect(dead_code, reason = "Windows keeps its entry in the registry")
+    )]
     dir: Option<PathBuf>,
     /// A test build's: kept here and never written.
     simulated: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
