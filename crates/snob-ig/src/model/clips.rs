@@ -224,10 +224,16 @@ impl Seed {
 /// What a like's or an unlike's answer says of its reel:
 /// `{"data":{<root>:{"media":{"id":..,"has_liked":..}}}}`, read under the
 /// root of the mutation asked. `None` when it says nothing of that reel.
+/// **The id may carry its owner**, `<pk>_<owner pk>`, as a post's does: a
+/// like of 2026-12-03 came back so, and was taken for an answer about no reel.
 pub fn liked_in(answer: &Value, root: &str, pk: MediaPk) -> Option<bool> {
     let media = answer.get("data")?.get(root)?.get("media")?;
     let id = media.get("id").and_then(|id| match id {
-        Value::String(id) => id.parse::<u64>().ok(),
+        Value::String(id) => id
+            .split_once('_')
+            .map_or(id.as_str(), |(pk, _)| pk)
+            .parse::<u64>()
+            .ok(),
         Value::Number(id) => id.as_u64(),
         _ => None,
     })?;
@@ -512,6 +518,11 @@ mod tests {
         assert_eq!(liked_in(&answer, root, MediaPk::new(52)), None);
         let other = Operation::UnlikeReel.root_field();
         assert_eq!(liked_in(&answer, other, MediaPk::new(51)), None);
+        let owned = serde_json::json!({ "data": { root: {
+            "media": { "id": "51_7", "has_liked": true },
+        }}});
+        assert_eq!(liked_in(&owned, root, MediaPk::new(51)), Some(true));
+        assert_eq!(liked_in(&owned, root, MediaPk::new(7)), None);
         let unsaid = serde_json::json!({ "data": { root: { "media": { "id": "51" } } } });
         assert_eq!(liked_in(&unsaid, root, MediaPk::new(51)), None);
     }

@@ -18,6 +18,7 @@ mod common;
 mod account;
 mod automation_flow;
 mod automations;
+mod glow;
 mod home;
 mod parts;
 mod player;

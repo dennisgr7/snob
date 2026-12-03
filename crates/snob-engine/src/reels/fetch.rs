@@ -42,8 +42,9 @@ pub const SETTLE: Duration = Duration::from_millis(500);
 /// at the soonest (the recording of 2026-11-22).
 pub const REFRESH_AFTER: Duration = Duration::from_secs(30 * 60 * 60);
 
-/// How many reels' files are kept: the current one and its neighbors.
-pub const KEPT: usize = 3;
+/// How many reels' files are kept: the current one, the one after it and
+/// the three before it, so a quick scroll back fetches nothing again.
+pub const KEPT: usize = 5;
 
 /// A size in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,7 +250,7 @@ impl Fetcher {
     }
 
     /// Removes the files of every reel but `nearest`'s, the current one and
-    /// its neighbors (at most [`KEPT`] of them are meant).
+    /// those around it (at most [`KEPT`] of them are meant).
     pub fn keep_only(&mut self, nearest: &[MediaPk]) {
         self.kept.retain(|(pk, path)| {
             let keep = nearest.contains(pk);
@@ -575,14 +576,14 @@ mod tests {
         let app = app(false);
         let mut fetcher = fetcher(&server, dir.clone());
         let mut reels = Vec::new();
-        for n in 0..5 {
+        for n in 0..KEPT + 2 {
             let reel = reel(n, &server.uri());
             let chosen = tracks(&reel, size(270, 480)).unwrap();
             fetcher.fetch(&app, &reel, &chosen).await.unwrap();
             reels.push(reel.pk());
         }
         let on_disk = || std::fs::read_dir(&dir).unwrap().count();
-        assert_eq!(on_disk(), 10);
+        assert_eq!(on_disk(), 2 * (KEPT + 2));
         fetcher.keep_only(&reels[1..1 + KEPT]);
         assert_eq!(on_disk(), 2 * KEPT);
         fetcher.clear();

@@ -274,7 +274,7 @@ pub fn all() -> Vec<Scenario> {
             reels_privacy_and_scratch
         ),
         scenario!(
-            "the keyboard alone reads the notice, switches the usage record and exports it",
+            "the keyboard alone reads the notice, chooses the diagnostic data's level and exports it",
             "8 9",
             telemetry_settings_by_keys
         ),
@@ -1208,8 +1208,6 @@ async fn menu_and_settings(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     app.click("account").await?;
     app.click("menu-settings").await?;
     app.until_screen("settings").await?;
-    // The diagnostic data is further down than a window shows: a search
-    // brings it.
     app.click("settings-search").await?;
     let seen = app.type_in("diagnostic data").await?;
     expect_eq(
@@ -1840,52 +1838,34 @@ async fn telemetry_settings_by_keys(stage: &mut Stage<'_>) -> anyhow::Result<()>
     app.press("enter").await?;
     app.until_screen("settings").await?;
     let seen = app
-        .until("the usage record's section", |seen| {
-            node(seen, "settings-telemetry-on").is_ok()
+        .until("the diagnostic data's section", |seen| {
+            node(seen, "diagnostics-level-stats").is_ok()
         })
         .await?;
-    let switch = node(&seen, "settings-telemetry-on")?;
-    expect_eq(switch.role.as_deref(), Some("Switch"), "the switch's role")?;
+    expect(node(&seen, "settings-telemetry-on").is_err(), || {
+        "the app offers a switch that stops recording".to_string()
+    })?;
     expect_eq(
-        switch.label.as_deref(),
-        Some("Record how snob runs"),
-        "the switch's name",
+        node(&seen, "diagnostics-level-stats")?.checked,
+        Some(true),
+        "the counts at first",
     )?;
-    expect_eq(switch.checked, Some(true), "on at first")?;
     let setting = stage.root.join("config").join("telemetry.json");
     let noticed = std::fs::read_to_string(&setting)?;
     expect(noticed.contains("\"app\""), || {
         format!("the notice is not kept as read: {noticed}")
     })?;
 
-    let app = stage.app()?;
-    tab_to(app, "settings-telemetry-on").await?;
-    app.press("enter").await?;
-    app.until("the usage record off", |seen| {
-        node(seen, "settings-telemetry-on").is_ok_and(|switch| switch.checked == Some(false))
-    })
-    .await?;
-    let kept = std::fs::read_to_string(&setting)?;
-    expect(
-        kept.contains("\"enabled\": false") || kept.contains("\"enabled\":false"),
-        || format!("off is not kept: {kept}"),
-    )?;
-    app.press("enter").await?;
-    app.until("the usage record on again", |seen| {
-        node(seen, "settings-telemetry-on").is_ok_and(|switch| switch.checked == Some(true))
-    })
-    .await?;
-
     let folder = stage.root.join("handed-over");
     std::fs::create_dir_all(&folder)?;
     let app = stage.app()?;
     app.say(Said::ChosenFolder(Some(folder.clone()))).await?;
-    tab_to(app, "telemetry-depth-full").await?;
+    tab_to(app, "diagnostics-level-full").await?;
     app.press("enter").await?;
-    tab_to(app, "settings-telemetry-export").await?;
+    tab_to(app, "settings-diagnostics-export").await?;
     app.press("enter").await?;
     app.until("the export written", |seen| {
-        label(seen, "settings-telemetry-export-label-note")
+        label(seen, "settings-diagnostics-export-label-note")
             .is_ok_and(|note| note.starts_with("Written to "))
     })
     .await?;

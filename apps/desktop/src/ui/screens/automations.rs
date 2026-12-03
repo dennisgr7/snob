@@ -3,7 +3,8 @@
 //! under the brand, over a grid that drifts; the list, its title at the top
 //! left, a search in the middle and "Create" at the right, over a grid of
 //! cards that has as many columns as the panel has room for
-//! (`state::automations::card_columns`); and the editor,
+//! (`state::automations::card_columns`), each with its menu
+//! (`automation_menu`); and the editor,
 //! a canvas with no edge that is moved and zoomed, under a floating panel
 //! of the steps an automation can hold (`automation_editor`); and an
 //! automation's own page between the list and the editor
@@ -15,12 +16,13 @@
 
 use std::time::{Duration, Instant};
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::{Button, TestSupportExt as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, ContentMask, Context, Corners, Div, FocusHandle, FontWeight, Role, Window,
-    canvas, div, fill, point, px, size,
+    AnyElement, Bounds, ContentMask, Context, Corners, Div, FocusHandle, FontWeight, KeyDownEvent,
+    MouseButton, MouseDownEvent, Role, Window, canvas, div, fill, point, px, size,
 };
 
 use crate::state::automations::{self as state, Stage};
@@ -460,7 +462,7 @@ fn list(
         let cards = found
             .into_iter()
             .enumerate()
-            .map(|(at, card)| card_view(at, card, look, cx));
+            .map(|(at, card)| card_view(at, card, page, look, cx));
         let list = div()
             .id("automations-list")
             .test_support()
@@ -511,8 +513,15 @@ fn list(
 /// lines at most, and when it runs beside a clock, with a badge while a run
 /// of it goes. **The whole card is the way to its page**, and a screen
 /// reader is told all of it.
-fn card_view(at: usize, card: Card, look: &Look, cx: &mut Context<AutomationsPage>) -> Button {
+fn card_view(
+    at: usize,
+    card: Card,
+    page: &AutomationsPage,
+    look: &Look,
+    cx: &mut Context<AutomationsPage>,
+) -> Button {
     let palette = look.palette;
+    let drawn = page.cards_drawn.clone();
     let Card {
         id,
         name,
@@ -537,6 +546,7 @@ fn card_view(at: usize, card: Card, look: &Look, cx: &mut Context<AutomationsPag
             .child(text)
     };
     parts::plain_button(("automation", at), said, Kind::Secondary, true, look)
+        .aria_keyshortcuts("Shift+F10")
         .w_full()
         .h_auto()
         .min_w_0()
@@ -594,9 +604,31 @@ fn card_view(at: usize, card: Card, look: &Look, cx: &mut Context<AutomationsPag
                         })),
                 ),
         )
-        .on_click(cx.listener(move |page, _, window, cx| {
-            page.open_an_automation(id.clone(), window, cx);
-        }))
+        .on_click({
+            let id = id.clone();
+            cx.listener(move |page, _, window, cx| {
+                page.open_an_automation(id.clone(), window, cx);
+            })
+        })
+        .on_mouse_down(MouseButton::Right, {
+            let id = id.clone();
+            cx.listener(move |page, event: &MouseDownEvent, window, cx| {
+                page.open_the_card_menu(id.clone(), Some(event.position), window, cx);
+            })
+        })
+        .on_key_down({
+            let id = id.clone();
+            cx.listener(move |page, event: &KeyDownEvent, window, cx| {
+                let keys = &event.keystroke;
+                if keys.key == "f10" && keys.modifiers.shift {
+                    page.open_the_card_menu(id.clone(), None, window, cx);
+                    cx.stop_propagation();
+                }
+            })
+        })
+        .on_prepaint(move |bounds, _, _| {
+            drawn.borrow_mut().insert(id, bounds);
+        })
 }
 
 /// A small square button of the editor's that shows a drawing, named for

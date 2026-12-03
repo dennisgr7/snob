@@ -1,7 +1,8 @@
 //! The automations section, driven in process: its introduction, shown once
-//! an account and centered on the window, the list and its search, and the
-//! editor's canvas with its zoom and its steps. What is checked is what a
-//! person or a screen reader would find, by name and by role.
+//! an account and centered on the window, the list and its search, the menu
+//! of a card and deleting asked first, and the editor's canvas with its
+//! zoom and its steps. What is checked is what a person or a screen reader
+//! would find, by name and by role.
 
 #![cfg(feature = "testing")]
 
@@ -13,6 +14,8 @@ use gpui_kit::{
     AppContext as _, Modifiers, PlatformInput, Role, ScrollDelta, ScrollEvent, TestAppContext,
     VisualTestContext, point, px,
 };
+use snob_core::automation::{Account, Automation, Read, Step, WATCH_TOML};
+use snob_desktop::backend::Next;
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
 use snob_desktop::state::flow::Screen;
 use snob_desktop::state::rest::QUIET_FOR;
@@ -617,4 +620,326 @@ async fn the_wheel_zooms_from_the_middle_of_an_empty_canvas(cx: &mut TestAppCont
     settle(&app, cx);
     let percent = app.label_of(cx, "editor-zoom-reset");
     assert!(!percent.starts_with("Zoom at 100 "), "{percent}");
+}
+
+/// An automation kept: a schedule every six hours that reads the lists of
+/// the account in use.
+fn kept(id: &str, name: &str) -> Automation {
+    let mut automation = Automation::new(id, name);
+    let when = snob_core::watch::schedule::Spec {
+        every: Some(Duration::from_secs(6 * 3600)),
+        ..Default::default()
+    };
+    let trigger = automation.insert(Step::Schedule { when }, (0, 0));
+    let action = automation.insert(
+        Step::Read {
+            account: Some(Account::own(Some(42.into()))),
+            what: Read::Lists,
+            changes: None,
+        },
+        (260, 0),
+    );
+    automation.connect(trigger, action).unwrap();
+    automation
+}
+
+/// The list, past the introduction, with `automations` kept.
+async fn listing(cx: &mut TestAppContext, automations: Vec<Automation>) -> (App, Scripted) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.introduced(42);
+        script.next_run(Next::Never);
+        for automation in automations {
+            script.automation(automation);
+        }
+    });
+    let app = in_automations(cx, backend.clone(), still()).await;
+    settle(&app, cx);
+    (app, backend)
+}
+
+fn removed(backend: &Scripted) -> bool {
+    backend
+        .asked()
+        .iter()
+        .any(|asked| matches!(asked, Asked::RemoveAutomation(_)))
+}
+
+fn ids(backend: &Scripted) -> Vec<String> {
+    backend
+        .automations()
+        .into_iter()
+        .map(|one| one.id)
+        .collect()
+}
+
+fn card_focused(app: &App, cx: &mut TestAppContext) -> bool {
+    app.in_window(cx, |window, _| {
+        window.find(("automation", 0usize)).focused() == Some(true)
+    })
+}
+
+fn open_the_menu(app: &App, cx: &mut TestAppContext) {
+    app.in_window(cx, |window, cx| {
+        window.right_click(("automation", 0usize), cx)
+    });
+    settle(app, cx);
+}
+
+#[gpui_kit::test]
+async fn the_trash_of_an_automations_page_asks_first_and_deleting_goes_back_to_the_list(
+    cx: &mut TestAppContext,
+) {
+    let (app, backend) = listing(cx, vec![kept("a1", "Daily lists"), kept("a2", "Weekly")]).await;
+    app.in_window(cx, |window, cx| window.click(("automation", 0usize), cx));
+    settle(&app, cx);
+    app.in_window(cx, |window, _| {
+        let trash = window.find("automation-delete");
+        assert_eq!(trash.role(), Some(Role::Button));
+        assert_eq!(trash.label(), Some("Delete the automation"));
+        let (pencil, trash) = (window.find("automation-edit").bounds(), trash.bounds());
+        assert!(pencil.right() <= trash.origin.x, "beside the pencil");
+        assert!((pencil.center().y - trash.center().y).abs() < px(1.));
+    });
+
+    // Escape and "Cancel" leave it as it was, on its page.
+    app.click(cx, "automation-delete");
+    settle(&app, cx);
+    app.in_window(cx, |window, _| {
+        let question = window.find("automation-delete-question");
+        assert_eq!(question.role(), Some(Role::AlertDialog));
+        assert_eq!(question.label(), Some("Delete “Daily lists”?"));
+        assert_eq!(
+            window.find("automation-delete-confirm").label(),
+            Some("Delete")
+        );
+    });
+    assert!(focused(&app, cx, "automation-delete-cancel"), "on Cancel");
+    app.press(cx, "escape");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "automation-delete-question"));
+    assert!(shown(&app, cx, "automation-body"), "still on its page");
+
+    app.click(cx, "automation-delete");
+    settle(&app, cx);
+    app.click(cx, "automation-delete-cancel");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "automation-delete-question"));
+    assert!(shown(&app, cx, "automation-body"));
+    assert!(!removed(&backend), "nothing deleted");
+    assert_eq!(ids(&backend), ["a1", "a2"]);
+
+    // "Delete": gone, and the list again with the other one.
+    app.click(cx, "automation-delete");
+    settle(&app, cx);
+    app.click(cx, "automation-delete-confirm");
+    settle(&app, cx);
+    assert!(
+        backend
+            .asked()
+            .contains(&Asked::RemoveAutomation("a1".to_string()))
+    );
+    assert_eq!(ids(&backend), ["a2"]);
+    assert!(!shown(&app, cx, "automation-body"));
+    assert!(shown(&app, cx, "automations-create"), "back to the list");
+    assert_eq!(app.title(cx), ("Automations".to_string(), true));
+    app.in_window(cx, |window, _| {
+        let card = window.find(("automation", 0usize));
+        assert!(card.label().unwrap().starts_with("Weekly."));
+        assert!(window.try_find(("automation", 1usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
+async fn a_cards_menu_offers_run_now_first_then_rename_the_editor_and_delete(
+    cx: &mut TestAppContext,
+) {
+    let (app, _) = listing(cx, vec![kept("a1", "Daily lists")]).await;
+    open_the_menu(&app, cx);
+    assert!(
+        !shown(&app, cx, "automation-body"),
+        "a right press opens no page"
+    );
+    let items = [
+        ("automation-menu-run", "Run now"),
+        ("automation-menu-rename", "Rename"),
+        ("automation-menu-edit", "Open editor"),
+        ("automation-menu-delete", "Delete"),
+    ];
+    app.in_window(cx, |window, _| {
+        let menu = window.find("automation-menu");
+        assert_eq!(menu.role(), Some(Role::Menu));
+        assert_eq!(menu.label(), Some("Options of “Daily lists”"));
+        let mut above = None;
+        for (id, label) in items {
+            let item = window.find(id);
+            assert_eq!(item.role(), Some(Role::MenuItem), "{id}");
+            assert_eq!(item.label(), Some(label));
+            let top = item.bounds().origin.y;
+            assert!(above.is_none_or(|above| above < top), "{id} in its place");
+            above = Some(top);
+        }
+    });
+
+    // The arrows walk it, around its ends, and Escape closes it.
+    for (id, _) in items {
+        app.press(cx, "down");
+        assert!(focused(&app, cx, id), "{id}");
+    }
+    app.press(cx, "down");
+    assert!(focused(&app, cx, "automation-menu-run"), "around");
+    app.press(cx, "up");
+    assert!(focused(&app, cx, "automation-menu-delete"), "and back");
+    app.press(cx, "escape");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "automation-menu"));
+
+    // Shift+F10 on a focused card opens it on its first item, and Escape
+    // gives focus back to the card.
+    let mut tabs = 0;
+    while !card_focused(&app, cx) {
+        app.press(cx, "tab");
+        tabs += 1;
+        assert!(tabs < 10, "the card takes focus");
+    }
+    app.press(cx, "shift-f10");
+    settle(&app, cx);
+    assert!(shown(&app, cx, "automation-menu"));
+    assert!(focused(&app, cx, "automation-menu-run"));
+    app.press(cx, "escape");
+    settle(&app, cx);
+    assert!(card_focused(&app, cx), "focus back on the card");
+
+    // A press outside closes it too.
+    open_the_menu(&app, cx);
+    app.click(cx, "title");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "automation-menu"));
+}
+
+#[gpui_kit::test]
+async fn each_item_of_a_cards_menu_does_its_thing(cx: &mut TestAppContext) {
+    let (app, backend) = listing(cx, vec![kept("a1", "Daily lists"), kept("a2", "Weekly")]).await;
+
+    // Run now: its page, the run started there.
+    open_the_menu(&app, cx);
+    app.click(cx, "automation-menu-run");
+    settle(&app, cx);
+    assert!(
+        backend
+            .asked()
+            .contains(&Asked::RunAutomation("a1".to_string()))
+    );
+    assert!(shown(&app, cx, "automation-body"));
+    assert_eq!(app.title(cx).0, "Daily lists");
+    app.click(cx, "automation-back");
+    settle(&app, cx);
+
+    // Rename: Escape, and a name taken out, keep it as it was.
+    open_the_menu(&app, cx);
+    app.click(cx, "automation-menu-rename");
+    settle(&app, cx);
+    app.in_window(cx, |window, _| {
+        let dialog = window.find("automation-rename");
+        assert_eq!(dialog.role(), Some(Role::Dialog));
+        assert_eq!(dialog.label(), Some("Rename the automation"));
+    });
+    app.in_window(cx, |window, cx| {
+        window.press("ctrl-a", cx);
+        window.press("backspace", cx);
+    });
+    settle(&app, cx);
+    assert!(disabled(&app, cx, "automation-rename-save"), "no name");
+    app.press(cx, "escape");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "automation-rename"));
+    assert_eq!(backend.automations()[0].name, "Daily lists");
+
+    // Kept under the name typed, and nothing else of it changed.
+    open_the_menu(&app, cx);
+    app.click(cx, "automation-menu-rename");
+    settle(&app, cx);
+    app.in_window(cx, |window, cx| {
+        window.press("ctrl-a", cx);
+        window.input("Morning lists", cx);
+    });
+    settle(&app, cx);
+    app.click(cx, "automation-rename-save");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "automation-rename"));
+    let renamed = backend.automations()[0].clone();
+    assert_eq!(renamed.name, "Morning lists");
+    assert_eq!(renamed.nodes, kept("a1", "Daily lists").nodes);
+    app.in_window(cx, |window, _| {
+        let card = window.find(("automation", 0usize));
+        assert!(card.label().unwrap().starts_with("Morning lists."));
+    });
+
+    // Enter in the field renames as well.
+    open_the_menu(&app, cx);
+    app.click(cx, "automation-menu-rename");
+    settle(&app, cx);
+    app.in_window(cx, |window, cx| {
+        window.press("ctrl-a", cx);
+        window.input("Lists at dawn", cx);
+        window.press("enter", cx);
+    });
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "automation-rename"));
+    assert_eq!(backend.automations()[0].name, "Lists at dawn");
+
+    // Open editor: the editor on it, which goes back to its page.
+    open_the_menu(&app, cx);
+    app.click(cx, "automation-menu-edit");
+    settle(&app, cx);
+    assert!(shown(&app, cx, "editor-back"), "the editor");
+    app.click(cx, "editor-back");
+    settle(&app, cx);
+    assert!(shown(&app, cx, "automation-body"), "its page");
+    app.click(cx, "automation-back");
+    settle(&app, cx);
+
+    // Delete: asked first, then gone from the list.
+    open_the_menu(&app, cx);
+    app.click(cx, "automation-menu-delete");
+    settle(&app, cx);
+    assert_eq!(
+        app.label_of(cx, "automation-delete-question"),
+        "Delete “Lists at dawn”?"
+    );
+    assert!(focused(&app, cx, "automation-delete-cancel"));
+    app.click(cx, "automation-delete-cancel");
+    settle(&app, cx);
+    assert!(!removed(&backend));
+    open_the_menu(&app, cx);
+    app.click(cx, "automation-menu-delete");
+    settle(&app, cx);
+    app.click(cx, "automation-delete-confirm");
+    settle(&app, cx);
+    assert!(
+        backend
+            .asked()
+            .contains(&Asked::RemoveAutomation("a1".to_string()))
+    );
+    assert_eq!(ids(&backend), ["a2"]);
+    assert!(shown(&app, cx, "automations-create"), "still the list");
+    assert!(!shown(&app, cx, "automation-body"));
+}
+
+#[gpui_kit::test]
+async fn watch_tomls_automation_is_neither_renamed_nor_deleted_from_the_app(
+    cx: &mut TestAppContext,
+) {
+    let (app, _) = listing(cx, vec![kept(WATCH_TOML, "watch")]).await;
+    open_the_menu(&app, cx);
+    assert!(shown(&app, cx, "automation-menu-run"));
+    assert!(shown(&app, cx, "automation-menu-edit"));
+    assert!(!shown(&app, cx, "automation-menu-rename"));
+    assert!(!shown(&app, cx, "automation-menu-delete"));
+    app.press(cx, "escape");
+    settle(&app, cx);
+    app.in_window(cx, |window, cx| window.click(("automation", 0usize), cx));
+    settle(&app, cx);
+    assert!(shown(&app, cx, "automation-edit"));
+    assert!(!shown(&app, cx, "automation-delete"), "no trash");
 }

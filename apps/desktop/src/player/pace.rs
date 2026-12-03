@@ -1,4 +1,5 @@
-//! Pacing thread for the Reels player: owns the active and pre-started pairs,
+//! Pacing thread for the Reels player: owns the active and pre-started pairs
+//! (the next reel's, and the one before's so a step back plays at once),
 //! paces frames on the audio clock (or wall clock when no audio device
 //! exists, or the one there asks for no sound) using a high-resolution
 //! waitable timer (never `cx.background_executor().timer`), loops on one
@@ -283,6 +284,8 @@ pub enum Command {
         next: Option<u64>,
     },
     Prestart(Option<u64>),
+    /// The reel before the one playing, started ahead from its first frame.
+    Behind(Option<u64>),
     SetPaused(bool),
     SetMuted(bool),
     Resize {
@@ -427,6 +430,7 @@ impl Drop for HighResTimer {
 enum SpawnKind {
     Next,
     Loop,
+    Behind,
 }
 
 #[derive(Clone, Copy)]
@@ -509,6 +513,16 @@ struct Pacer {
     next_asked: Option<u64>,
     /// The pair started ahead whose first frame the view was handed.
     peeked: Option<u64>,
+    /// The reel before the one playing, started ahead from its first frame
+    /// so a step back plays at once. **One pair, never more**: two ffmpeg
+    /// processes idle once their pipes are full, holding four frames at the
+    /// decode size (two in the channel, one converted, the copy of the
+    /// first: 10.5 MB for a 1080p display's 608 by 1080 column) and one
+    /// second of sound (384 KB at 48 kHz). The reels further back keep
+    /// their files and a picture, and start cold.
+    behind_reel: Option<u64>,
+    behind_pair: Option<Pair>,
+    behind_asked: Option<u64>,
     loop_wanted: bool,
     resize: Option<PendingResize>,
 
@@ -545,8 +559,13 @@ impl Pacer {
                 .name("player-spawner".into())
                 .spawn(move || {
                     while let Ok(first) = want_rx.recv() {
-                        let mut latest: [Option<SpawnWant>; 2] = [None, None];
-                        let slot = |k: SpawnKind| if k == SpawnKind::Next { 0 } else { 1 };
+                        // The next reel first: a step forward is the step taken most.
+                        let mut latest: [Option<SpawnWant>; 3] = [None, None, None];
+                        let slot = |k: SpawnKind| match k {
+                            SpawnKind::Next => 0,
+                            SpawnKind::Loop => 1,
+                            SpawnKind::Behind => 2,
+                        };
                         latest[slot(first.kind)] = Some(first);
                         while let Ok(more) = want_rx.try_recv() {
                             latest[slot(more.kind)] = Some(more);
@@ -597,6 +616,9 @@ impl Pacer {
             next_pair: None,
             peeked: None,
             next_asked: None,
+            behind_reel: None,
+            behind_pair: None,
+            behind_asked: None,
             loop_wanted: false,
             resize: None,
             pending: None,
@@ -724,9 +746,13 @@ impl Pacer {
         self.silent = true;
         sink.set_track(None);
         sink.queue(None);
-        for pair in [self.next_pair.take(), self.loop_next.take()]
-            .into_iter()
-            .flatten()
+        for pair in [
+            self.next_pair.take(),
+            self.loop_next.take(),
+            self.behind_pair.take(),
+        ]
+        .into_iter()
+        .flatten()
         {
             self.send_reap(ReapItem::Pair(pair));
         }
@@ -744,8 +770,10 @@ impl Pacer {
         };
         self.audio_pending = false;
         self.next_asked = None;
+        self.behind_asked = None;
         self.loop_wanted = true;
         self.want_next();
+        self.want_behind();
         let _ = self.events.send(PlayerEvent::Silent);
     }
 
@@ -858,6 +886,13 @@ impl Pacer {
                 self.next_reel = next;
                 self.want_next();
             }
+            Command::Behind(behind) => {
+                self.behind_reel = behind;
+                if let Some(pair) = self.behind_pair.take_if(|p| Some(p.reel) != behind) {
+                    self.send_reap(ReapItem::Pair(pair));
+                }
+                self.want_behind();
+            }
             Command::SetPaused(paused) => self.set_paused(paused),
             Command::SetMuted(muted) => {
                 if self.muted != muted {
@@ -946,21 +981,30 @@ impl Pacer {
         }
 
         let mut got_by_waiting = false;
-        if self.next_pair.as_ref().is_none_or(|p| p.reel != reel) && self.next_asked == Some(reel) {
+        let started = |pacer: &Self| {
+            [&pacer.next_pair, &pacer.behind_pair]
+                .into_iter()
+                .flatten()
+                .any(|p| p.reel == reel)
+        };
+        let spawning =
+            |pacer: &Self| pacer.next_asked == Some(reel) || pacer.behind_asked == Some(reel);
+        if !started(self) && spawning(self) {
             let deadline = Instant::now() + Duration::from_secs(3);
-            while self.next_pair.as_ref().is_none_or(|p| p.reel != reel)
-                && Instant::now() < deadline
-            {
+            while !started(self) && Instant::now() < deadline {
                 match self.spawned.recv_timeout(Duration::from_millis(20)) {
                     Ok((SpawnKind::Next, _, Ok(pair))) if pair.reel == reel && self.fits(&pair) => {
                         self.next_asked = None;
                         self.next_pair = Some(pair);
                         got_by_waiting = true;
                     }
-                    Ok((kind, spawned_reel, res)) => self.adopt(kind, spawned_reel, res),
+                    Ok((kind, spawned_reel, res)) => {
+                        self.adopt(kind, spawned_reel, res);
+                        got_by_waiting = started(self);
+                    }
                     Err(_) => {}
                 }
-                if self.next_asked != Some(reel) {
+                if !spawning(self) {
                     break;
                 }
             }
@@ -973,6 +1017,19 @@ impl Pacer {
                 None
             }
             None => None,
+        };
+        if self.behind_reel == Some(reel) {
+            self.behind_reel = None;
+        }
+        let ready = match (ready, self.behind_pair.take_if(|p| p.reel == reel)) {
+            (Some(p), None) => Some(p),
+            (None, Some(p)) if self.fits(&p) => Some(p),
+            (ready, other) => {
+                if let Some(p) = other {
+                    self.send_reap(ReapItem::Pair(p));
+                }
+                ready
+            }
         };
 
         let (pair, kind) = match ready {
@@ -1015,6 +1072,7 @@ impl Pacer {
         let underruns = self.sink.as_ref().map_or(0, |sink| sink.underruns());
         self.tally = Some(Tally::new(reel, kind, asked, self.muted, underruns));
         self.want_next();
+        self.want_behind();
         let _ = self.events.send(PlayerEvent::State {
             paused: self.paused,
             muted: self.muted,
@@ -1070,6 +1128,35 @@ impl Pacer {
         }
     }
 
+    fn want_behind(&mut self) {
+        let Some(behind) = self.behind_reel else {
+            return;
+        };
+        if self.released.is_some()
+            || self.behind_asked == Some(behind)
+            || self
+                .behind_pair
+                .as_ref()
+                .is_some_and(|p| p.reel == behind && self.fits(p))
+        {
+            return;
+        }
+        self.behind_asked = Some(behind);
+        let req = OpenRequest {
+            reel: behind,
+            from: 0,
+            decode: self.decode_for(behind),
+            when: When::Ahead,
+            sound: self.current_rate(),
+        };
+        if let Some(want_tx) = &self.want_tx {
+            let _ = want_tx.send(SpawnWant {
+                kind: SpawnKind::Behind,
+                req,
+            });
+        }
+    }
+
     fn want_loop(&mut self) {
         let Some(reel) = self.current_reel else {
             return;
@@ -1118,6 +1205,9 @@ impl Pacer {
             if kind == SpawnKind::Next && self.next_asked == Some(reel) {
                 self.next_asked = None;
             }
+            if kind == SpawnKind::Behind && self.behind_asked == Some(reel) {
+                self.behind_asked = None;
+            }
             return;
         };
         let fits = self.fits(&pair) && self.released.is_none();
@@ -1136,9 +1226,18 @@ impl Pacer {
                     self.send_reap(ReapItem::Pair(old));
                 }
             }
+            SpawnKind::Behind if fits && self.behind_reel == Some(pair.reel) => {
+                self.behind_asked = None;
+                if let Some(old) = self.behind_pair.replace(pair) {
+                    self.send_reap(ReapItem::Pair(old));
+                }
+            }
             _ => {
                 if kind == SpawnKind::Next && self.next_asked == Some(pair.reel) {
                     self.next_asked = None;
+                }
+                if kind == SpawnKind::Behind && self.behind_asked == Some(pair.reel) {
+                    self.behind_asked = None;
                 }
                 self.send_reap(ReapItem::Pair(pair));
             }
@@ -1412,6 +1511,7 @@ impl Pacer {
             self.cur.take(),
             self.next_pair.take(),
             self.loop_next.take(),
+            self.behind_pair.take(),
         ]
         .into_iter()
         .flatten()
@@ -1422,6 +1522,7 @@ impl Pacer {
             sink.set_track(None);
         }
         self.next_asked = None;
+        self.behind_asked = None;
         self.pending = None;
         self.released = Some((reel, at_frame));
         let _ = self.events.send(PlayerEvent::Released { reel, at_frame });
@@ -1440,6 +1541,7 @@ impl Pacer {
                 self.start_kind = StartKind::Resume;
                 self.make_current(pair);
                 self.want_next();
+                self.want_behind();
             }
             Err(err) => {
                 self.close(Ended::Failed);
@@ -1493,7 +1595,15 @@ impl Pacer {
                 self.loop_wanted = true;
             }
         }
+        if let Some(behind) = self.behind_pair.take() {
+            if self.fits(&behind) {
+                self.behind_pair = Some(behind);
+            } else {
+                self.send_reap(ReapItem::Pair(behind));
+            }
+        }
         self.want_next();
+        self.want_behind();
 
         let now = Instant::now();
         let clock = self.clock(now);
@@ -1635,9 +1745,14 @@ impl Pacer {
             if let Some(loop_next) = self.loop_next.take() {
                 self.send_reap(ReapItem::Pair(loop_next));
             }
+            if let Some(behind) = self.behind_pair.take() {
+                self.send_reap(ReapItem::Pair(behind));
+            }
             self.next_asked = None;
+            self.behind_asked = None;
             self.loop_wanted = true;
             self.want_next();
+            self.want_behind();
         }
 
         if let Some(rate) = new_rate {
@@ -1734,6 +1849,7 @@ impl Pacer {
         self.cur = None;
         self.loop_next = None;
         self.next_pair = None;
+        self.behind_pair = None;
         // Wait for the reaper to finish dropping every queued pair and stream
         // before acknowledging shutdown.
         self.reap = None;

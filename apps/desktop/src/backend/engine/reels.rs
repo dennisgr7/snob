@@ -29,8 +29,8 @@ use snob_engine::reels::{Feed, Reel, ShownReel, fetch, save};
 
 use super::{Engine, opened_as, unread};
 use crate::backend::reels::{
-    CommentId, CommentItem, CommentsPage, FeedUpdate, Liked, PlayStart, Prepared, ReelId, ReelItem,
-    Reels, ReelsError, RepliesPage, Saved,
+    CommentId, CommentItem, CommentsPage, FeedUpdate, KEPT_BEHIND, Liked, PlayStart, Prepared,
+    ReelId, ReelItem, Reels, ReelsError, RepliesPage, Saved,
 };
 #[cfg(feature = "testing")]
 use crate::backend::reels::{StillAudio, StillVideo, synthetic_meta};
@@ -275,6 +275,29 @@ impl EngineReels {
     pub(super) fn still_reels(mut self) -> Self {
         self.still_reels = true;
         self
+    }
+
+    /// The reel at `at`, when its files are on disk at a size `column`
+    /// takes and its streams can be opened: a reel come back to opens at
+    /// once, without the account opened again or its addresses read again.
+    fn already_prepared(&self, at: usize, column: (u32, u32)) -> Option<Prepared> {
+        let v = lock(&self.visit);
+        let reel = v.feed.loaded().get(at)?;
+        let id = reel.pk().get();
+        let chosen = v.chosen.get(&id)?;
+        let decode = fetch::Size {
+            width: column.0.max(2),
+            height: column.1.max(2),
+        };
+        if fetch::chosen_again(reel, chosen, decode).is_some()
+            || !lock(&self.sources).contains_key(&id)
+        {
+            return None;
+        }
+        Some(Prepared {
+            id: ReelId(id),
+            has_audio: chosen.audio.is_some(),
+        })
     }
 
     /// Forgets the hearts of the visit left, but those with a like in
@@ -549,9 +572,7 @@ impl Reels for EngineReels {
                 return crate::backend::answered(Ok(None));
             };
             v.shown.insert(shown.pk().get(), shown);
-            let nearest: Vec<MediaPk> = [at.checked_sub(1), Some(at), at.checked_add(1)]
-                .into_iter()
-                .flatten()
+            let nearest: Vec<MediaPk> = (at.saturating_sub(KEPT_BEHIND)..=at.saturating_add(1))
                 .filter_map(|idx| v.feed.loaded().get(idx).map(Reel::pk))
                 .collect();
             let kept_ids: Vec<u64> = nearest.iter().map(|pk| pk.get()).collect();
@@ -591,6 +612,9 @@ impl Reels for EngineReels {
     }
 
     fn prepare(&self, at: usize, column: (u32, u32)) -> Answer<Result<Prepared, ReelsError>> {
+        if let Some(ready) = self.already_prepared(at, column) {
+            return crate::backend::answered(Ok(ready));
+        }
         let this = self.clone();
         self.runtime.run(move || async move {
             let (era, viewer, cancel, reel, prev_chosen, from_addr) = {

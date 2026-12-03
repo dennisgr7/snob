@@ -15,6 +15,7 @@ use crate::state::flow::{Method, Named, Place, Screen};
 
 mod automation_dialogs;
 mod automation_editor;
+mod automation_menu;
 mod automation_page;
 mod automations;
 mod failed;
@@ -87,15 +88,18 @@ fn column(phase: Phase) -> Div {
         .opacity(phase.presence)
 }
 
-/// What the editor of automations has open over the window: a menu, a
-/// step's dialog, the question asked on leaving.
+/// What the automations have open over the window: the editor's menu of a
+/// step, a step's dialog and the question asked on leaving; a card's menu,
+/// the question deleting asks and the dialog that renames.
 pub fn automation_dialogs(
     shell: &mut Shell,
     look: &crate::ui::look::Look,
     window: &Window,
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
-    automation_dialogs::render(shell, look, window, cx)
+    let mut over = automation_dialogs::render(shell, look, window, cx);
+    over.extend(automation_menu::render(shell, look, cx));
+    over
 }
 
 /// The screen the shell shows.

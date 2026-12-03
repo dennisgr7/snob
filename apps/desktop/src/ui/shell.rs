@@ -218,6 +218,9 @@ pub struct Shell {
     /// Where focus goes when a screen comes in: its title.
     pub(crate) title: FocusHandle,
     pub(crate) scroll: ScrollHandle,
+    /// The light the band takes from the pictures a screen says may go
+    /// under it (`ui::glow`).
+    pub glow: super::glow::Glow,
     /// What stops the login window that is open.
     browser: Option<CancelToken>,
     /// Which sign-in is the one whose answer counts: an answer to one the
@@ -477,6 +480,7 @@ impl Shell {
             leaving: None,
             title,
             scroll: ScrollHandle::new(),
+            glow: super::glow::Glow::default(),
             browser: None,
             attempt: 0,
             moved: 0,
@@ -985,6 +989,7 @@ impl Shell {
             || self.signing_out.is_some()
             || self.offer_is_asked(cx)
             || asking
+            || self.automations_ask(cx)
             || self.a_page_overlay_is_open(cx)
             || commands::offered(self.flow.screen(), &[]).is_empty()
         {
@@ -1122,6 +1127,8 @@ impl Shell {
             }
         } else if self.signing_out.is_some() {
             self.keep_signed_in(window, cx);
+        } else if self.menu.is_none() && self.automations_ask(cx) {
+            self.dismiss_what_automations_ask(window, cx);
         } else if self.menu.is_none()
             && self
                 .automations
@@ -1395,6 +1402,7 @@ impl Shell {
                 let page = page.read(cx);
                 page.forgetting.is_some() || page.recorded.is_some() || page.choosing_language
             })
+            || self.automations_ask(cx)
             || self.a_page_overlay_is_open(cx)
     }
 
@@ -2484,6 +2492,7 @@ impl Render for Shell {
         self.judge_the_rest(window, cx);
         self.see_the_pictures(window, cx);
         let phase = self.phase(window, cx);
+        self.glow.begin(Look::now(cx), phase.presence);
         let screen: AnyElement = screens::render(self, phase, window, cx);
         frame::render(self, screen, window, cx)
     }

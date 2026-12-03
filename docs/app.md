@@ -45,6 +45,20 @@ whether or not it is enabled.
   plain color, and it is opaque where the system asks for more contrast or less
   transparency. A heading that stays is drawn after its list, so a screen reader meets
   it after the list; Tab still reaches it first (the list is a tab group).
+- **A picture under the band lights it** (`ui::glow`, `state::glow`), as frosted glass
+  would: a profile's posts and its highlights' covers as they scroll under it, and in
+  Reels the still of the reel left above, which goes on under it. Each picture is
+  read once into a few colors per column, and each color is drawn as a rectangle blurred
+  with a deviation of 16 px (a box shadow, GPUI's only blur) and cut at the band, so the
+  light follows the scroll and a reel's step with no motion of its own. A color comes in
+  over 260 ms from the band's own and goes out over 250 ms when its picture is drawn no
+  more (120 ms under less motion). It is held to the band's contrast: 4.5:1 for the
+  words in both themes, and the pink name told from it by 1.9:1 and by 0.25 in Oklab,
+  so a pink picture pales under it. A frame draws at most 96 such
+  rectangles, the most lit pictures keeping their columns and the rest their mean. **The
+  reel playing is never read**: it is 52 px under the band, out of the blur's 48 px, and
+  reading a video each frame is a cost this does not pay. Nothing glows where the veil
+  is opaque (more contrast, less transparency, the battery saver).
 - **A control answers the pointer** (`ui::lively`, `state::touch`): a wash that comes
   and goes under it, a flash as it is pressed, and, where the control is a drawing
   alone, the drawing dipping under the press and popping as what it stands for turns
@@ -84,6 +98,14 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   under the title at any size of text (`TITLE_REACH`), and the title is drawn after
   the column on a veil of the panel, so where a narrow window brings the column under
   it, a peek passes under the title;
+- **a step back is drawn at once**: the files of the `KEPT_BEHIND` (3) reels before the
+  one shown stay on disk with the picture last drawn of each (`backend::reels`), a reel
+  whose files are there opens without the account opened again, and the player keeps the
+  reel before started ahead from its first frame (`Player::keep_behind`), so it plays as
+  the next one does. What is kept stands alone for `KEPT_ALONE` (250 ms) before the ring
+  says the reel is still opening;
+- a press on a control over the video (the mute toggle) never reaches the video, which
+  pauses on a press going down;
 - it reports one play start when frame 0 plays visibly, and pauses without resuming by
   itself on focus loss, hide, sleep, shutdown, rest, or leaving;
 - it likes and unlikes through `Heart`, which coalesces presses, on its own task so
@@ -110,13 +132,20 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
 ### Automations
 
 - **An introduction** shown once an account, then a grid of cards with its search, each
-  the automation's steps in words and when it runs.
+  the automation's steps in words and when it runs. **A card's menu** (a right press, or
+  Shift+F10) offers "Run now" first, then "Rename", "Open editor" and "Delete"
+  (`ui::automations_menu`); `watch.toml`'s automation is neither renamed nor deleted from
+  the app.
+- **Deleting is asked first**, from the menu or the trash beside an automation's pencil:
+  focus starts on "Cancel", Escape is "Cancel", and a yes removes it with its history, its
+  library and its webhooks' secrets (`Backend::remove_automation`), then shows the list.
 - **An automation's page**: its runs on the left, each said in the app's language with
-  what it found, and "Running" while one goes; its flow in words, a pencil to edit, and a
-  run now; and its library (`Backend::automation_library`, docs/engine.md,
+  what it found, and "Running" while one goes; its flow in words, a pencil to edit, a
+  trash, and a run now; and its library (`Backend::automation_library`, docs/engine.md,
   "Automations"), a grid of rounded squares with their pictures (a video or a list of
   accounts shows its drawing) or, chosen above it, a list; each result opened in the
-  system's viewer or shown in its folder, one gone said so. "Next run" adds that it waits until snob is running when no scheduler
+  system's viewer or shown in its folder, one gone said so. "Next run" adds that it waits
+  until snob is running when no scheduler
   asked in the last 30 minutes (`Backend::scheduler_alive`).
 - **An editor on the engine's automations** (docs/engine.md, "Automations"): steps put
   from the panel (a kind of step at a time, searched on the panel's title line, and held
@@ -283,7 +312,8 @@ with what the app shows instead:
   its results (`filters.rs`) and its row on Home (`home.rs`), the Reels viewer
   (`reels.rs`, with its wheel accumulator and key table), how wide a panel at a view's
   right is and when a list's is a sheet (`panel.rs`), how often the window is drawn
-  while something moves (`frames.rs`), and what the recorder is told of the screens,
+  while something moves (`frames.rs`), what a picture under the band lights it with
+  (`glow.rs`), and what the recorder is told of the screens,
   the flow, the displays, the GPU, how a reel played, the frames and the scrolling
   (`telemetry.rs`). No window, clock or network there.
 - **What the app records of its use** (docs/engine.md, "Telemetry") is begun in
@@ -543,6 +573,10 @@ steps as pictures, one of the window when it failed, and the app's log.
   reel plays), `frames`, `mean_ms`, `p95_ms`, `worst_ms`, `hz`, `ended_ms_ago`, the
   `display`, whether the window was `active` and the `power` mode at its last frame, and
   the `thermal` state.
+- **The band's glow asks for a frame only while a color comes in or goes out.** Lit and
+  still, or following a scroll that draws the window anyway, it asks for none and keeps
+  no timer; a picture that glows was already decoded to be drawn, and is reduced to its
+  colors once (`tests/app/glow.rs`, `a_glow_arrived_asks_for_no_frame`).
 - **Not looked at and still for ten seconds, it rests** (`state/rest.rs`): its own
   process goes to EcoQoS and the lowest priority on Windows, which Task Manager marks
   with its efficiency leaf, and to `SCHED_BATCH` on Linux; macOS's App Nap does the same

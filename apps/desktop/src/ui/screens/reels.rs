@@ -28,6 +28,7 @@ use gpui_kit::{
 };
 
 use super::reels_comments;
+use crate::backend::reels::ReelId;
 use crate::player::fit_column;
 use crate::state::reels::{
     BETWEEN, Phase as ReelsPhase, ReelStatus, ScrollPhase, Step, WheelDelta, column_room,
@@ -37,6 +38,7 @@ use crate::theme::motion;
 use crate::theme::tokens::{Rgb, frame, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
+use crate::ui::glow::{Fit, Glow, Key, Picture};
 use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, icon};
@@ -47,6 +49,10 @@ const SHARE_MENU_PRIORITY: usize = 10;
 
 /// Dark surface color behind video frames and video overlays.
 const VIDEO_SURFACE: Rgb = Rgb(0x14, 0x14, 0x18);
+/// A reel's picture as its card shows it: whole, on that surface.
+const ON_ITS_CARD: Fit = Fit::Contain {
+    around: VIDEO_SURFACE,
+};
 /// Pure white ink on dark video overlays.
 const VIDEO_INK: Rgb = Rgb(0xff, 0xff, 0xff);
 /// Subtle secondary ink on dark video overlays.
@@ -63,10 +69,21 @@ const BESIDE_VIDEO: f32 = 12.0;
 const TITLE_PAD: f32 = 6.0;
 const PEEK_DIMMED: f32 = 0.45;
 const PEEK_POINTED: f32 = 0.8;
+/// How long the picture kept of a reel stepped to stands alone before the
+/// ring says it is still opening: a reel stepped back to plays in a frame
+/// or two, and a quarter of a second is what a person sees as the picture
+/// stopping (`player::STALL_AFTER`).
+const KEPT_ALONE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// How much of its colors a reel beside the one shown gives the band
+/// (`ui::glow`): more than the 0.45 it is drawn with, which would leave the
+/// band nearly its own color over a card that dark.
+const PEEK_GLOW: f32 = 0.7;
 
 /// What shows of a reel beside the one shown: the picture kept of it, if
 /// any, and whose it is.
 struct Beside {
+    id: ReelId,
     picture: Option<Arc<RenderImage>>,
     author: String,
 }
@@ -190,6 +207,7 @@ pub fn render(
         let beside = |at: Option<usize>| {
             at.and_then(|at| page.state.items.get(at))
                 .map(|item| Beside {
+                    id: item.id,
                     picture: page.peek(item.id),
                     author: item.author.clone(),
                 })
@@ -281,6 +299,7 @@ pub fn render(
                 show_edge_next,
                 (before, after),
                 stepped,
+                &shell.glow,
                 &look,
                 window,
                 cx,
@@ -425,6 +444,7 @@ fn showing_stage(
     show_edge_next: bool,
     beside: (Option<Beside>, Option<Beside>),
     stepped: Option<(Step, Instant)>,
+    glow: &Glow,
     look: &Look,
     window: &mut Window,
     cx: &mut Context<Shell>,
@@ -463,38 +483,55 @@ fn showing_stage(
 
     match status {
         ReelStatus::Loading => {
-            // What is kept of this reel, while its video opens.
+            // What is kept of this reel, while its video opens: alone for
+            // `KEPT_ALONE` after a step, and with the ring past it.
             let kept = frame.is_some();
             if let Some(image) = frame {
                 video_box = video_box.child(
-                    img(image)
+                    div()
+                        .id("reels-kept")
+                        .test_support()
                         .absolute()
                         .size_full()
-                        .rounded(px(shape::CARD_RADIUS))
-                        .object_fit(ObjectFit::Contain),
+                        .child(
+                            img(image)
+                                .size_full()
+                                .rounded(px(shape::CARD_RADIUS))
+                                .object_fit(ObjectFit::Contain),
+                        ),
                 );
             }
-            video_box = video_box.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(sp(12.))
-                    .when(kept, |waiting| {
-                        waiting
-                            .px(sp(16.))
-                            .py(sp(12.))
-                            .rounded(px(shape::CARD_RADIUS))
-                            .bg(color_at(VIDEO_SURFACE, 0.6))
-                    })
-                    .child(parts::ring(28.0, look, window))
-                    .child(
-                        div()
-                            .text_size(sp(14.))
-                            .text_color(color(VIDEO_SUBTLE))
-                            .child(label_node("reels-loading-label", look.tr("reels-loading"))),
-                    ),
-            );
+            let alone = kept
+                && stepped.is_some_and(|(_, since)| {
+                    let alone = since.elapsed() < KEPT_ALONE;
+                    if alone {
+                        crate::ui::frames::ask(window);
+                    }
+                    alone
+                });
+            video_box = video_box.when(!alone, |video_box| {
+                video_box.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(sp(12.))
+                        .when(kept, |waiting| {
+                            waiting
+                                .px(sp(16.))
+                                .py(sp(12.))
+                                .rounded(px(shape::CARD_RADIUS))
+                                .bg(color_at(VIDEO_SURFACE, 0.6))
+                        })
+                        .child(parts::ring(28.0, look, window))
+                        .child(
+                            div()
+                                .text_size(sp(14.))
+                                .text_color(color(VIDEO_SUBTLE))
+                                .child(label_node("reels-loading-label", look.tr("reels-loading"))),
+                        ),
+                )
+            });
         }
         ReelStatus::Failed { .. } => {
             video_box = video_box.child(
@@ -601,35 +638,42 @@ fn showing_stage(
         }
     }
 
-    // Mute button inside top-right corner of the video (E.2 & E.4).
+    // Mute button inside top-right corner of the video (E.2 & E.4). It
+    // occludes the video under it: the video pauses on the press going
+    // down, the button acts on the click, so a press on it would do both.
     let mute_label = look.tr("reels-mute");
     let mute_icon = if muted { assets::MUTED } else { assets::SOUND };
     video_box = video_box.child(
-        div().absolute().top(px(10.)).right(px(10.)).child(
-            Button::new("reels-mute")
-                .aria_label(mute_label.clone())
-                .aria_toggled(if muted { Toggled::True } else { Toggled::False })
-                .aria_keyshortcuts("m")
-                .tooltip(parts::tip(mute_label))
-                .size(px(36.))
-                .rounded_full()
-                .bg(color_at(VIDEO_SURFACE, 0.72))
-                .border_1()
-                .border_color(color_at(VIDEO_INK, 0.22))
-                .relative()
-                .focus_visible(parts::focus_ring(&palette))
-                .child(
-                    Lively::over(VIDEO_INK)
-                        .round()
-                        .glyph(mute_icon, 16., color(VIDEO_INK)),
-                )
-                .on_click({
-                    let page = page_entity.clone();
-                    move |_, window, cx| {
-                        page.update(cx, |page, cx| page.toggle_mute(window, cx));
-                    }
-                }),
-        ),
+        div()
+            .absolute()
+            .top(px(10.))
+            .right(px(10.))
+            .occlude()
+            .child(
+                Button::new("reels-mute")
+                    .aria_label(mute_label.clone())
+                    .aria_toggled(if muted { Toggled::True } else { Toggled::False })
+                    .aria_keyshortcuts("m")
+                    .tooltip(parts::tip(mute_label))
+                    .size(px(36.))
+                    .rounded_full()
+                    .bg(color_at(VIDEO_SURFACE, 0.72))
+                    .border_1()
+                    .border_color(color_at(VIDEO_INK, 0.22))
+                    .relative()
+                    .focus_visible(parts::focus_ring(&palette))
+                    .child(
+                        Lively::over(VIDEO_INK)
+                            .round()
+                            .glyph(mute_icon, 16., color(VIDEO_INK)),
+                    )
+                    .on_click({
+                        let page = page_entity.clone();
+                        move |_, window, cx| {
+                            page.update(cx, |page, cx| page.toggle_mute(window, cx));
+                        }
+                    }),
+            ),
     );
 
     // Bottom overlay: author (plain text, no link), 2-line caption, thin
@@ -889,11 +933,34 @@ fn showing_stage(
         .flex_none()
         .relative()
         .top(px(slid))
+        // The reel before is what goes under the band: its still lights it.
+        // The one shown is never read for it, and only goes on with the
+        // light it had beside the one shown, as a step back slides it away.
         .children(before.map(|reel| {
-            peek("reels-peek-previous", reel, (col_w, col_h), -travel, look)
-                .on_mouse_down(MouseButton::Left, step_to(Step::Previous))
+            let lights = reel
+                .picture
+                .clone()
+                .map(|picture| (Key::Reel(reel.id.get()), Picture::Drawn(picture)));
+            let peek = peek("reels-peek-previous", reel, (col_w, col_h), -travel, look)
+                .on_mouse_down(MouseButton::Left, step_to(Step::Previous));
+            match lights {
+                Some((key, picture)) => glow.under(peek, key, picture, ON_ITS_CARD, PEEK_GLOW),
+                None => peek,
+            }
         }))
-        .child(video_box.opacity(presence))
+        .child({
+            let shown = video_box.opacity(presence);
+            match current {
+                Some(reel) => glow.under(
+                    shown,
+                    Key::Reel(reel.id.get()),
+                    Picture::AsLit,
+                    ON_ITS_CARD,
+                    PEEK_GLOW,
+                ),
+                None => shown,
+            }
+        })
         .children(after.filter(|_| show_edge_next).map(|reel| {
             peek("reels-peek-next", reel, (col_w, col_h), travel, look)
                 .on_mouse_down(MouseButton::Left, step_to(Step::Next))

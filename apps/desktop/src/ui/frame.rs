@@ -12,9 +12,11 @@
 //! band is a veil of the frame's color (`frame::VEIL`), which goes on under
 //! its edge as a fade (`scroll::edges`), and the panel's sides are shaded
 //! inside with the same color. GPUI blurs nothing behind an element, so
-//! what is under is seen sharp and dimmed. Where the system asks for more
-//! contrast or less transparency the band is opaque and nothing fades: the
-//! lines that outline the panel are what set it apart.
+//! what is under is seen sharp and dimmed, **and a picture under it lights
+//! the band with its colors** (`glow`), as a frosted bar would. Where the
+//! system asks for more contrast or less transparency the band is opaque,
+//! nothing fades and nothing glows: the lines that outline the panel are
+//! what set it apart.
 //!
 //! **The brand never leaves the middle**: the status and what is right of
 //! the brand each get half of what the brand leaves. The status sits at the
@@ -424,6 +426,8 @@ fn band(
         })
         .flex()
         .items_center()
+        // The light of what goes under the band, under everything in it.
+        .children(shell.glow.band())
         // What the window is dragged by: under everything else in the band
         // and a sibling of the buttons, which is what lets Windows show its
         // snap layouts over the one that maximizes.
