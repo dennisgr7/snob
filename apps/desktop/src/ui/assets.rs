@@ -54,6 +54,10 @@ icons! {
     FIT = "fit.svg";
     SCHEDULE = "schedule.svg";
     ON_DEVICE = "on-device.svg";
+    CLIENT_CLAUDE = "client-claude.svg";
+    CLIENT_OPENAI = "client-openai.svg";
+    CLIENT_CURSOR = "client-cursor.svg";
+    CLIENT_META = "client-meta.svg";
     FOLLOWERS = "followers.svg";
     WEBHOOK = "webhook.svg";
     CONDITION = "condition.svg";
@@ -126,7 +130,7 @@ mod tests {
 
     #[test]
     fn every_drawing_named_is_built_in_and_is_a_drawing() {
-        assert_eq!(ALL.len(), 66);
+        assert_eq!(ALL.len(), 71);
         for (name, bytes) in ALL {
             let loaded = Assets.load(name).unwrap().expect("built in");
             assert_eq!(&*loaded, *bytes);

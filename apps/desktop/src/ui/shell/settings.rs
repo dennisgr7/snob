@@ -31,6 +31,7 @@ use crate::state::prefs::{Appearance, ThemeChoice};
 use crate::ui::input::act;
 use crate::ui::look::Look;
 use crate::ui::screens;
+use crate::ui::screens::settings::Connect;
 use crate::ui::scroll::OutlinedScroll;
 use snob_core::telemetry::AppAction;
 
@@ -44,8 +45,11 @@ pub(crate) enum Done {
 /// What the agents' section last said of what was done there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum McpSaid {
-    /// A client's configuration was copied, with where it goes.
-    Copied(McpClient, String),
+    /// A client's configuration was copied, by its tile, with where it goes.
+    Copied(&'static str, String),
+    /// A client that takes a public address alone, by its tile: the address
+    /// was copied, or there is none to copy yet.
+    Remote { tile: &'static str, copied: bool },
     /// It could not be made: no `snob` beside the app.
     NotMade,
     /// The address was copied.
@@ -127,6 +131,10 @@ pub(crate) struct SettingsPage {
     pub mcp: Option<Option<McpSettings>>,
     /// What the agents' section last said, until the screen is left.
     pub mcp_said: Option<McpSaid>,
+    /// Whether the agents' permissions are unfolded.
+    pub mcp_permissions_open: bool,
+    /// Whether the agents' advanced part is unfolded.
+    pub mcp_advanced_open: bool,
     /// The one section a search last narrowed the page to: recorded as the
     /// screen gone to when it changes.
     pub searched: Option<crate::state::settings::Section>,
@@ -186,6 +194,8 @@ impl SettingsPage {
             report_copied: false,
             mcp: None,
             mcp_said: None,
+            mcp_permissions_open: false,
+            mcp_advanced_open: false,
             searched: None,
             telemetry: None,
             depth: Depth::Stats,
@@ -439,9 +449,19 @@ impl SettingsPage {
         .detach();
     }
 
+    /// Does what a client's tile says: copies its configuration, or for a
+    /// client that takes a public address alone, the address.
+    pub(crate) fn connect(&mut self, tile: &'static str, connect: Connect, cx: &mut Context<Self>) {
+        match connect {
+            Connect::Config(client) => self.copy_the_config(client, tile, cx),
+            Connect::Other => self.copy_the_config(McpClient::ClaudeDesktop, tile, cx),
+            Connect::Remote => self.copy_the_public_address(tile, cx),
+        }
+    }
+
     /// Copies what `client` adds to its configuration, and says where it
-    /// goes.
-    pub(crate) fn copy_the_config(&mut self, client: McpClient, cx: &mut Context<Self>) {
+    /// goes, for the tile `tile`.
+    fn copy_the_config(&mut self, client: McpClient, tile: &'static str, cx: &mut Context<Self>) {
         act!(
             cx,
             self.backend,
@@ -457,7 +477,17 @@ impl SettingsPage {
                 this.mcp_said = Some(match made {
                     Some(config) => {
                         this.system.copy(&config.snippet, cx);
-                        McpSaid::Copied(client, config.whereto)
+                        let look = Look::now(cx).clone();
+                        let whereto = match tile {
+                            "mcp-tile-other" => look.tr("settings-mcp-other-whereto"),
+                            "mcp-tile-chatgpt" => format!(
+                                "{} {}",
+                                config.whereto,
+                                look.tr("settings-mcp-chatgpt-whereto")
+                            ),
+                            _ => config.whereto,
+                        };
+                        McpSaid::Copied(tile, whereto)
                     }
                     None => McpSaid::NotMade,
                 });
@@ -466,6 +496,25 @@ impl SettingsPage {
             .ok();
         })
         .detach();
+    }
+
+    /// For a client that reaches snob only at a public https address: copies
+    /// it when a tunnel's is kept, and says how to serve one when not.
+    fn copy_the_public_address(&mut self, tile: &'static str, cx: &mut Context<Self>) {
+        let public = self
+            .mcp
+            .as_ref()
+            .and_then(|mcp| mcp.as_ref())
+            .and_then(|mcp| mcp.public_url.as_ref().and(mcp.address.clone()));
+        if let Some(address) = &public {
+            act!(cx, self.backend, AppAction::CopyMcpAddress);
+            self.system.copy(address, cx);
+        }
+        self.mcp_said = Some(McpSaid::Remote {
+            tile,
+            copied: public.is_some(),
+        });
+        self.say_mcp(cx);
     }
 
     /// Copies the address clients reach `snob mcp --listen` at.

@@ -359,24 +359,42 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     });
     let app = at_the_settings(cx, backend.clone()).await;
     let system = app.system.clone();
-    // The section is found by its name, and shown alone.
+    // The section is found by its name, and shown alone: the apps first,
+    // then the permissions and the advanced part, folded.
     search(&app, cx, "mcp");
     app.until(cx, move |window, _| {
-        window.try_find("settings-mcp-writes").is_some()
+        window.try_find("settings-mcp-permissions").is_some()
     })
     .await;
     app.in_window(cx, |window, _| {
         assert_eq!(window.find("settings-mcp").role(), Some(Role::Heading));
+        assert!(window.try_find("settings-mcp-tile-claude").is_some());
+        let permissions = window.find("settings-mcp-permissions");
+        assert_eq!(permissions.expanded(), Some(false));
+        assert!(window.try_find("settings-mcp-writes").is_none(), "folded");
+        for gone in [
+            "settings-mcp-card",
+            "settings-mcp-chat",
+            "settings-mcp-accounts",
+        ] {
+            assert!(window.try_find(gone).is_none(), "{gone} is no setting");
+        }
+    });
+
+    app.click(cx, "settings-mcp-permissions");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-writes").is_some()
+    })
+    .await;
+    app.in_window(cx, |window, _| {
         let writes = window.find("settings-mcp-writes");
         assert_eq!(writes.role(), Some(Role::Switch));
         assert_eq!(writes.checked(), Some(false));
-        assert_eq!(window.find("settings-mcp-card").checked(), Some(true));
-        assert_eq!(
-            window.find("settings-mcp-chat-default").checked(),
-            Some(true)
+        assert!(
+            window.try_find("settings-mcp-fewer").is_none(),
+            "how many a day only while there are writes"
         );
     });
-
     app.click(cx, "settings-mcp-writes");
     app.until(cx, |window, _| {
         window.find("settings-mcp-writes").checked() == Some(true)
@@ -396,29 +414,39 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     })
     .await;
 
-    app.click(cx, "settings-mcp-chat-lists");
+    // ChatGPT's tile copies Codex's configuration, which its app reads.
+    again_at_the_settings(&app, cx).await;
+    search(&app, cx, "chatgpt");
     app.until(cx, |window, _| {
-        window.find("settings-mcp-chat-lists").checked() == Some(true)
+        window.try_find("settings-mcp-tile-chatgpt").is_some()
     })
     .await;
-
-    // A search finds one row at a time, every one in sight.
-    again_at_the_settings(&app, cx).await;
-    search(&app, cx, "configuration copy");
-    app.click(cx, "settings-copy-mcp-client-codex");
+    app.click(cx, "settings-mcp-tile-chatgpt");
     let copied = system.clone();
     app.until(cx, move |_, _| copied.clipboard().is_some())
         .await;
     assert!(system.clipboard().unwrap().contains("codex"));
-    assert!(
-        app.label_of(cx, "announcements")
-            .starts_with("Copied for Codex."),
-        "{}",
-        app.label_of(cx, "announcements")
-    );
+    let said = app.label_of(cx, "announcements");
+    assert!(said.starts_with("Copied for ChatGPT."), "{said}");
+    assert!(said.contains("same configuration as Codex"), "{said}");
+
+    // Grok takes a public address alone, and none is kept: it says how.
+    app.click(cx, "settings-mcp-tile-grok");
+    app.until(cx, |window, _| {
+        window
+            .find("settings-mcp-clients-label-note")
+            .label()
+            .is_some_and(|said| said.starts_with("Grok connects only"))
+    })
+    .await;
 
     again_at_the_settings(&app, cx).await;
     search(&app, cx, "copy key");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-advanced").is_some()
+    })
+    .await;
+    app.click(cx, "settings-mcp-advanced");
     app.until(cx, |window, _| {
         window.try_find("settings-mcp-copy-key").is_some()
     })

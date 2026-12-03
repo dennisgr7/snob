@@ -34,20 +34,15 @@ pub enum Row {
     Accounts,
     /// What an account with a directory here holds, signed in or not.
     Account(Pk),
-    /// Whether agents may write, and how many writes a day.
-    McpWrites,
-    /// What a yes in the chat may confirm.
-    McpChat,
-    /// Whether a call may say which account it acts as.
-    McpAccounts,
-    /// Whether a client that draws MCP Apps is shown the card.
-    McpCard,
-    /// Where downloads go, and the address over HTTP.
-    McpPlaces,
-    /// The key HTTP clients present.
-    McpKey,
-    /// What each client adds to its configuration.
+    /// The clients, each a tile that copies what it adds to its
+    /// configuration, or says how it reaches snob.
     McpClients,
+    /// What agents may do: the writes, and how many a day. Folded until
+    /// opened.
+    McpPermissions,
+    /// Where downloads go, the address over HTTP and its key. Folded until
+    /// opened.
+    McpAdvanced,
     /// How much the diagnostic data handed over holds, the counts at
     /// least, and that none of it leaves this computer.
     DiagnosticsLevel,
@@ -59,15 +54,7 @@ pub enum Row {
 }
 
 /// The rows of the MCP section, in their order.
-pub const MCP: [Row; 7] = [
-    Row::McpWrites,
-    Row::McpChat,
-    Row::McpAccounts,
-    Row::McpCard,
-    Row::McpPlaces,
-    Row::McpKey,
-    Row::McpClients,
-];
+pub const MCP: [Row; 3] = [Row::McpClients, Row::McpPermissions, Row::McpAdvanced];
 
 /// The rows of the diagnostic data's section, in their order. **Nothing
 /// here removes**: forgetting it is the storage's, with its size.
@@ -154,13 +141,9 @@ mod tests {
             Row::StorageKind(_) => "Databases Lists and walks",
             Row::Accounts => "Accounts Clear all cache Delete all history",
             Row::Account(_) => "@me Clear cache Delete history",
-            Row::McpWrites => "Follows unfollows and likes Writes a day",
-            Row::McpChat => "A yes in the chat",
-            Row::McpAccounts => "Any account signed in here",
-            Row::McpCard => "Confirmation card",
-            Row::McpPlaces => "Downloads and HTTP Copy address",
-            Row::McpKey => "Key for HTTP clients Copy key",
-            Row::McpClients => "Client configuration Claude Code Codex Cursor",
+            Row::McpClients => "Connect an app Claude ChatGPT Codex Cursor Grok",
+            Row::McpPermissions => "Permissions Follows unfollows and likes Writes a day",
+            Row::McpAdvanced => "Advanced Downloads HTTP Copy address Key",
             Row::DiagnosticsLevel => "Level Counts Failures Everything Stays on this computer",
             Row::DiagnosticsFiles => "Files Open folder See events Detailed logging",
             Row::DiagnosticsExport => "Export Copy the report",

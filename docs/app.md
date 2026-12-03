@@ -197,10 +197,14 @@ for any other account opened from one of its lists:
 
 The theme and the language chosen over the system's; the agents' section, the
 MCP server's settings as the engine keeps them (`api::mcp`, the same `snob mcp settings`
-changes): the writes and how many a day, what a yes in the chat confirms, any account,
-the card, where downloads go and the HTTP address (shown, changed from the command
-line), the key named by its fingerprint, and a client's configuration, the address and
-the key copied on a press. The diagnostic data, one section for what snob records of
+changes): first a grid of apps, each a tile that copies the configuration its client
+reads (ChatGPT's app reads Codex's), or, for a client that reaches only a public HTTPS
+address (Grok, Muse), copies that address once one is kept and otherwise says how to
+serve it; then, folded until opened, the permissions (the writes, and how many a day
+only while there are any) and the advanced part (where downloads go, the HTTP address and
+the key, named by its fingerprint and copied on a press). A yes in the chat, any account
+and the card are left to the command line: the app keeps their defaults, the card always
+drawn where a client can. The diagnostic data, one section for what snob records of
 its use (`api::telemetry`, as `snob telemetry`) and the app's log: first the level an
 export holds (counts, failures or everything, `Depth`; the counts until the person
 chooses more, remembered in `desktop.json`), with a lock and the sentence that none of it
