@@ -15,6 +15,7 @@
 
 use gpui_kit::{App, KeyBinding, actions};
 
+pub mod arrive;
 pub mod assets;
 pub mod automations;
 pub mod automations_editor;
@@ -34,6 +35,7 @@ pub mod rail;
 pub mod screens;
 pub mod scroll;
 pub mod shell;
+pub mod turns;
 pub mod window;
 
 actions!(

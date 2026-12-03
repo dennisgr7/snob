@@ -5,7 +5,8 @@
 //! the automations' introduction, which is decoration: it drifts only while
 //! the window is looked at, and never under "reduce motion". **One curve
 //! for every move** ([`STANDARD`]) but the frame's, which starts and ends
-//! slowly ([`ease_in_out`]).
+//! slowly ([`ease_in_out`]), and what lands on something ([`spring`]): a
+//! dialog over the screen, a switch's thumb.
 
 use std::time::Duration;
 
@@ -34,6 +35,22 @@ pub const THROUGH: f32 = 0.3;
 
 /// Something leaving it.
 pub const EXIT: Duration = Duration::from_millis(250);
+
+/// A dialog or the palette coming in over the screen, landing on a
+/// [`spring`]: its time holds the spring's settling, so it is longer than
+/// an [`ENTER`] that brakes.
+pub const MODAL_ENTER: Duration = Duration::from_millis(380);
+
+/// A menu or a list of choices opening from what was pressed.
+pub const MENU_ENTER: Duration = Duration::from_millis(220);
+
+/// The veil behind a dialog lifting once the dialog is gone, so what was
+/// under it is not back at full strength in one frame.
+pub const VEIL_LIFTS: Duration = Duration::from_millis(200);
+
+/// A switch's thumb crossing its track, or a box's tick growing into it,
+/// landing on a [`spring`].
+pub const SLIDE: Duration = Duration::from_millis(320);
 
 /// The fade that stands in for any of them under "reduce motion".
 pub const FADE: Duration = Duration::from_millis(120);
@@ -244,9 +261,66 @@ pub fn ease_in_out(t: f32) -> f32 {
     }
 }
 
+/// How much of its speed a [`spring`] loses, of what would stop it without
+/// going past (1): at 0.7 it goes past its end once, by about a twentieth,
+/// which reads as landing and not as bouncing.
+const DAMPING: f64 = 0.7;
+
+/// How fast a [`spring`] swings, in radians over its whole time: at 10 it
+/// is within a thousandth of its end when its time is up, so holding the
+/// end from there is no jump.
+const STIFFNESS: f64 = 10.0;
+
+/// A curve that lands: it leaves at rest, goes a little past its end and
+/// comes back to it, as something with weight on a spring does. From 0 to
+/// 1 and **once above 1**, so it is for a place or a size, never for how
+/// much of something shows.
+pub fn spring(t: f32) -> f32 {
+    if t.is_nan() || t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    let t = f64::from(t);
+    let decay = DAMPING * STIFFNESS;
+    let swing = STIFFNESS * (1.0 - DAMPING * DAMPING).sqrt();
+    let left = (-decay * t).exp() * ((swing * t).cos() + decay / swing * (swing * t).sin());
+    (1.0 - left) as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spring_leaves_at_rest_goes_past_its_end_once_and_lands_on_it() {
+        assert_eq!(spring(0.0), 0.0);
+        assert_eq!(spring(1.0), 1.0);
+        assert_eq!(spring(-1.0), 0.0);
+        assert_eq!(spring(3.0), 1.0);
+        assert_eq!(spring(f32::NAN), 0.0);
+        assert!(spring(0.02) < 0.02, "no jump on the first frame");
+        let steps: Vec<f32> = (0..=200).map(|step| spring(step as f32 / 200.0)).collect();
+        let top = steps.iter().copied().fold(0.0, f32::max);
+        assert!(top > 1.02 && top < 1.06, "{top} at its furthest");
+        // Up to its furthest, then back to its end and not past it again.
+        let at_top = steps.iter().position(|at| *at == top).unwrap();
+        assert!(steps[..=at_top].windows(2).all(|two| two[1] >= two[0]));
+        let back = at_top + steps[at_top..].iter().position(|at| *at <= 1.0).unwrap();
+        for at in &steps[back..] {
+            assert!(*at <= 1.0 && (*at - 1.0).abs() < 3e-3, "{at} once back");
+        }
+        let near_the_end = spring(0.995);
+        assert!((near_the_end - 1.0).abs() < 2e-3, "{near_the_end}");
+    }
+
+    #[test]
+    fn what_opens_over_the_screen_is_quick_and_a_dialog_has_time_to_land() {
+        assert!(MENU_ENTER < ENTER && MENU_ENTER > INTERACTION);
+        assert!(MODAL_ENTER > ENTER && MODAL_ENTER <= Duration::from_millis(400));
+        assert!(VEIL_LIFTS <= EXIT);
+    }
 
     #[test]
     fn the_durations_are_inside_what_the_design_allows() {
