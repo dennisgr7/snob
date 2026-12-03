@@ -205,7 +205,8 @@ pub mod frame {
     /// nothing through a filter, so what is under shows through this much
     /// of a plain color, kept high enough for the words over it to hold
     /// their contrast and for rows passing under a heading not to be read
-    /// through it (at 0.8 they were).
+    /// through it (at 0.8 they were). A picture under the band lights it
+    /// besides, in colors held to the same contrast (`state::glow`).
     pub const VEIL: f32 = 0.88;
     /// How tall the fade is at an edge content is scrolled past: under the
     /// band or a heading it goes on from their veil, at the bottom it is

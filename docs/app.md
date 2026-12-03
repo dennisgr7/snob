@@ -45,6 +45,20 @@ whether or not it is enabled.
   plain color, and it is opaque where the system asks for more contrast or less
   transparency. A heading that stays is drawn after its list, so a screen reader meets
   it after the list; Tab still reaches it first (the list is a tab group).
+- **A picture under the band lights it** (`ui::glow`, `state::glow`), as frosted glass
+  would: a profile's posts and its highlights' covers as they scroll under it, and in
+  Reels the still of the reel left above, which goes on under it. Each picture is
+  read once into a few colors per column, and each color is drawn as a rectangle blurred
+  with a deviation of 16 px (a box shadow, GPUI's only blur) and cut at the band, so the
+  light follows the scroll and a reel's step with no motion of its own. A color comes in
+  over 260 ms from the band's own and goes out over 250 ms when its picture is drawn no
+  more (120 ms under less motion). It is held to the band's contrast: 4.5:1 for the
+  words in both themes, and the pink name told from it by 1.9:1 and by 0.25 in Oklab,
+  so a pink picture pales under it. A frame draws at most 96 such
+  rectangles, the most lit pictures keeping their columns and the rest their mean. **The
+  reel playing is never read**: it is 52 px under the band, out of the blur's 48 px, and
+  reading a video each frame is a cost this does not pay. Nothing glows where the veil
+  is opaque (more contrast, less transparency, the battery saver).
 - **A control answers the pointer** (`ui::lively`, `state::touch`): a wash that comes
   and goes under it, a flash as it is pressed, and, where the control is a drawing
   alone, the drawing dipping under the press and popping as what it stands for turns
@@ -291,7 +305,8 @@ with what the app shows instead:
   its results (`filters.rs`) and its row on Home (`home.rs`), the Reels viewer
   (`reels.rs`, with its wheel accumulator and key table), how wide a panel at a view's
   right is and when a list's is a sheet (`panel.rs`), how often the window is drawn
-  while something moves (`frames.rs`), and what the recorder is told of the screens,
+  while something moves (`frames.rs`), what a picture under the band lights it with
+  (`glow.rs`), and what the recorder is told of the screens,
   the flow, the displays, the GPU, how a reel played, the frames and the scrolling
   (`telemetry.rs`). No window, clock or network there.
 - **What the app records of its use** (docs/engine.md, "Telemetry") is begun in
@@ -536,6 +551,10 @@ steps as pictures, one of the window when it failed, and the app's log.
   reel plays), `frames`, `mean_ms`, `p95_ms`, `worst_ms`, `hz`, `ended_ms_ago`, the
   `display`, whether the window was `active` and the `power` mode at its last frame, and
   the `thermal` state.
+- **The band's glow asks for a frame only while a color comes in or goes out.** Lit and
+  still, or following a scroll that draws the window anyway, it asks for none and keeps
+  no timer; a picture that glows was already decoded to be drawn, and is reduced to its
+  colors once (`tests/app/glow.rs`, `a_glow_arrived_asks_for_no_frame`).
 - **Not looked at and still for ten seconds, it rests** (`state/rest.rs`): its own
   process goes to EcoQoS and the lowest priority on Windows, which Task Manager marks
   with its efficiency leaf, and to `SCHED_BATCH` on Linux; macOS's App Nap does the same

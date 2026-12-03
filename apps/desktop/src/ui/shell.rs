@@ -222,6 +222,9 @@ pub struct Shell {
     /// Where focus goes when a screen comes in: its title.
     pub(crate) title: FocusHandle,
     pub(crate) scroll: ScrollHandle,
+    /// The light the band takes from the pictures a screen says may go
+    /// under it (`ui::glow`).
+    pub glow: super::glow::Glow,
     /// What stops the login window that is open.
     browser: Option<CancelToken>,
     /// Which sign-in is the one whose answer counts: an answer to one the
@@ -485,6 +488,7 @@ impl Shell {
             leaving: None,
             title,
             scroll: ScrollHandle::new(),
+            glow: super::glow::Glow::default(),
             browser: None,
             attempt: 0,
             moved: 0,
@@ -2430,6 +2434,7 @@ impl Render for Shell {
         self.judge_the_rest(window, cx);
         self.see_the_pictures(window, cx);
         let phase = self.phase(window, cx);
+        self.glow.begin(Look::now(cx), phase.presence);
         let screen: AnyElement = screens::render(self, phase, window, cx);
         frame::render(self, screen, window, cx)
     }

@@ -28,6 +28,7 @@ use gpui_kit::{
 };
 
 use super::reels_comments;
+use crate::backend::reels::ReelId;
 use crate::player::fit_column;
 use crate::state::reels::{
     BETWEEN, Phase as ReelsPhase, ReelStatus, ScrollPhase, Step, WheelDelta, column_room,
@@ -37,6 +38,7 @@ use crate::theme::motion;
 use crate::theme::tokens::{Rgb, frame, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
+use crate::ui::glow::{Fit, Glow, Key, Picture};
 use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, icon};
@@ -47,6 +49,10 @@ const SHARE_MENU_PRIORITY: usize = 10;
 
 /// Dark surface color behind video frames and video overlays.
 const VIDEO_SURFACE: Rgb = Rgb(0x14, 0x14, 0x18);
+/// A reel's picture as its card shows it: whole, on that surface.
+const ON_ITS_CARD: Fit = Fit::Contain {
+    around: VIDEO_SURFACE,
+};
 /// Pure white ink on dark video overlays.
 const VIDEO_INK: Rgb = Rgb(0xff, 0xff, 0xff);
 /// Subtle secondary ink on dark video overlays.
@@ -69,9 +75,15 @@ const PEEK_POINTED: f32 = 0.8;
 /// stopping (`player::STALL_AFTER`).
 const KEPT_ALONE: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// How much of its colors a reel beside the one shown gives the band
+/// (`ui::glow`): more than the 0.45 it is drawn with, which would leave the
+/// band nearly its own color over a card that dark.
+const PEEK_GLOW: f32 = 0.7;
+
 /// What shows of a reel beside the one shown: the picture kept of it, if
 /// any, and whose it is.
 struct Beside {
+    id: ReelId,
     picture: Option<Arc<RenderImage>>,
     author: String,
 }
@@ -195,6 +207,7 @@ pub fn render(
         let beside = |at: Option<usize>| {
             at.and_then(|at| page.state.items.get(at))
                 .map(|item| Beside {
+                    id: item.id,
                     picture: page.peek(item.id),
                     author: item.author.clone(),
                 })
@@ -286,6 +299,7 @@ pub fn render(
                 show_edge_next,
                 (before, after),
                 stepped,
+                &shell.glow,
                 &look,
                 window,
                 cx,
@@ -430,6 +444,7 @@ fn showing_stage(
     show_edge_next: bool,
     beside: (Option<Beside>, Option<Beside>),
     stepped: Option<(Step, Instant)>,
+    glow: &Glow,
     look: &Look,
     window: &mut Window,
     cx: &mut Context<Shell>,
@@ -918,11 +933,34 @@ fn showing_stage(
         .flex_none()
         .relative()
         .top(px(slid))
+        // The reel before is what goes under the band: its still lights it.
+        // The one shown is never read for it, and only goes on with the
+        // light it had beside the one shown, as a step back slides it away.
         .children(before.map(|reel| {
-            peek("reels-peek-previous", reel, (col_w, col_h), -travel, look)
-                .on_mouse_down(MouseButton::Left, step_to(Step::Previous))
+            let lights = reel
+                .picture
+                .clone()
+                .map(|picture| (Key::Reel(reel.id.get()), Picture::Drawn(picture)));
+            let peek = peek("reels-peek-previous", reel, (col_w, col_h), -travel, look)
+                .on_mouse_down(MouseButton::Left, step_to(Step::Previous));
+            match lights {
+                Some((key, picture)) => glow.under(peek, key, picture, ON_ITS_CARD, PEEK_GLOW),
+                None => peek,
+            }
         }))
-        .child(video_box.opacity(presence))
+        .child({
+            let shown = video_box.opacity(presence);
+            match current {
+                Some(reel) => glow.under(
+                    shown,
+                    Key::Reel(reel.id.get()),
+                    Picture::AsLit,
+                    ON_ITS_CARD,
+                    PEEK_GLOW,
+                ),
+                None => shown,
+            }
+        })
         .children(after.filter(|_| show_edge_next).map(|reel| {
             peek("reels-peek-next", reel, (col_w, col_h), travel, look)
                 .on_mouse_down(MouseButton::Left, step_to(Step::Next))
