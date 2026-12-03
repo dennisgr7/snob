@@ -10,8 +10,9 @@ pub mod stories;
 
 use std::path::PathBuf;
 
-use serde_json::{Map, Value};
-use snob_engine::actions::media::{Bounds, Selection, VideosAsked};
+use serde_json::{Map, Value, json};
+use snob_core::doc::saved::Saved;
+use snob_engine::actions::media::{self, Bounds, Selection, VideosAsked};
 use snob_engine::local::watch_config::VideoQuality;
 
 use crate::tools::cases::Found;
@@ -32,6 +33,49 @@ pub fn parse(
         .or_else(|| download_stories::parse(name, args, offer))
         .or_else(|| download_highlights::parse(name, args, offer))
 }
+
+/// The photos a download saved, read back to hand the agent as images
+/// beside the answer, which names each file only: **a video never**, and a
+/// photo heavier than an answer carries, or past what one answer carries in
+/// all, is a `missing` entry. Read from the directory the server was given,
+/// where the download just wrote them.
+fn saved_photos(saved: &Saved) -> Vec<Value> {
+    let directory = std::path::Path::new(&saved.report.directory);
+    let mut total = 0usize;
+    saved
+        .report
+        .saved
+        .iter()
+        .filter_map(|file| {
+            let name = file.file.as_deref()?;
+            let photo = std::path::Path::new(name)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    ["jpg", "jpeg", "png", "webp"]
+                        .iter()
+                        .any(|known| extension.eq_ignore_ascii_case(known))
+                });
+            if !photo || file.kind.as_deref() == Some("video") {
+                return None;
+            }
+            let bytes = usize::try_from(file.bytes).unwrap_or(usize::MAX);
+            if bytes > media::MAX_SMALL_PICTURE || total + bytes > PHOTOS_AT_MOST {
+                return Some(json!({
+                    "of": file.item,
+                    "missing": "it is larger than an answer carries; it is saved",
+                }));
+            }
+            let read = std::fs::read(directory.join(name)).ok()?;
+            total += read.len();
+            Some(media::picture_entry(file.item, &read))
+        })
+        .collect()
+}
+
+/// The most the photos handed back with one download weigh together, as a
+/// listing's small pictures do (`actions::media::small_pictures`).
+const PHOTOS_AT_MOST: usize = 4 * 1024 * 1024;
 
 /// Where a download goes: the directory the server was given, and no other.
 fn into(directory: &str) -> PathBuf {

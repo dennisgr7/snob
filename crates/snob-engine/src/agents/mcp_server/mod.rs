@@ -269,6 +269,17 @@ pub fn downloads_dir(value: &str) -> Result<String, String> {
         .ok_or_else(|| "its path is not valid UTF-8".to_string())
 }
 
+/// Where an agent's downloads go when nothing names a directory: the
+/// system's downloads folder, when it is there. **None in a sandbox**, whose
+/// runs never write outside their root.
+pub fn system_downloads(paths: &AppPaths) -> Option<String> {
+    if paths.is_a_sandbox() {
+        return None;
+    }
+    let dirs = directories::UserDirs::new()?;
+    downloads_dir(dirs.download_dir()?.to_str()?).ok()
+}
+
 /// `--listen`'s value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListenAt {

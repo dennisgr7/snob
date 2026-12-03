@@ -6,6 +6,7 @@
 //! keeps its tray from the viewer answers `highlights: null`.
 
 use serde_json::{Map, Value};
+use snob_core::doc::saved::SavedHighlight;
 use snob_engine::api;
 
 use crate::answer::document::{self, Shape};
@@ -42,8 +43,12 @@ fn planned(args: &Map<String, Value>, directory: &str) -> Result<Found, String> 
         into: super::into(directory),
         bounds: super::bounds(),
     };
-    Ok(case::new::<api::media::DownloadHighlights>(
+    Ok(case::pictured::<api::media::DownloadHighlights>(
         request,
         Shape::Whole,
+        |told| match told {
+            SavedHighlight::Saved(saved) => super::saved_photos(saved),
+            SavedHighlight::NotShown(_) => Vec::new(),
+        },
     ))
 }

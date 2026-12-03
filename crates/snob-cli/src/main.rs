@@ -794,7 +794,9 @@ async fn serve_mcp(
         writes: resolved.allow_writes,
         any_account: resolved.any_account,
         pinned: pinned.and_then(snob_mcp::tools::acting_name),
-        downloads: resolved.downloads_dir,
+        downloads: resolved
+            .downloads_dir
+            .or_else(|| mcp_server::system_downloads(&paths)),
         in_chat: resolved.confirm_in_chat.map(Into::into),
         writes_a_day: resolved.max_writes_per_day,
         max_wait: cli.max_wait,

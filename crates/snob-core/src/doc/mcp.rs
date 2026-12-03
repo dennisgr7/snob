@@ -111,7 +111,8 @@ pub struct McpSettings {
     pub writes_a_day_most: u32,
     /// A call may say which of the accounts signed in here it acts as.
     pub any_account: bool,
-    /// Where an agent's downloads go; `null`: none is offered.
+    /// Where an agent's downloads go: the directory kept, else the system's
+    /// downloads folder; `null`: none is offered.
     pub downloads_dir: Option<String>,
     /// Whether a client that draws MCP Apps is shown the card a yes is
     /// asked with.

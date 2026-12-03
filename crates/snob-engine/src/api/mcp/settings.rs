@@ -44,7 +44,11 @@ impl UseCase for Settings {
                     .map_err(|why| anyhow::Error::from(ExitError::new(Outcome::Error, why)))?;
                 mcp_server::keep(paths, &kept)?;
             }
-            Ok(mcp_server::document(&kept, engine.secrets()))
+            let mut told = mcp_server::document(&kept, engine.secrets());
+            told.downloads_dir = told
+                .downloads_dir
+                .or_else(|| mcp_server::system_downloads(paths));
+            Ok(told)
         })
     }
 }
