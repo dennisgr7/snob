@@ -84,6 +84,12 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   under the title at any size of text (`TITLE_REACH`), and the title is drawn after
   the column on a veil of the panel, so where a narrow window brings the column under
   it, a peek passes under the title;
+- **a step back is drawn at once**: the files of the `KEPT_BEHIND` (3) reels before the
+  one shown stay on disk with the picture last drawn of each (`backend::reels`), a reel
+  whose files are there opens without the account opened again, and the player keeps the
+  reel before started ahead from its first frame (`Player::keep_behind`), so it plays as
+  the next one does. What is kept stands alone for `KEPT_ALONE` (250 ms) before the ring
+  says the reel is still opening;
 - a press on a control over the video (the mute toggle) never reaches the video, which
   pauses on a press going down;
 - it reports one play start when frame 0 plays visibly, and pauses without resuming by

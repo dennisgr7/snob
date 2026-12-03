@@ -1,9 +1,9 @@
 //! The Reels player driven against the simulated audio sink and scripted
 //! streams (and against a real `ffmpeg` clip when `ffmpeg` is on the machine):
 //! audio-clock pacing with latency, mute writing silence while the clock moves,
-//! wall-clock fallback when no audio device exists, pre-starting the next reel,
-//! looping on one clock, pausing and letting go after 30 s then resuming at the
-//! paused frame, resizing while keeping old frames until the new first frame
+//! wall-clock fallback when no audio device exists, pre-starting the next reel
+//! and keeping the one before started, looping on one clock, pausing and
+//! letting go after 30 s then resuming at the paused frame, resizing while keeping old frames until the new first frame
 //! arrives, and reopening sound on a device change and on a stream error.
 //! And what it counts of how each reel played: handed over once, with its
 //! stalls, late frames and the sound's underruns.
@@ -555,6 +555,55 @@ fn prestarted_next_reel_switches_with_ready_start_kind() {
     })
     .expect("reel 2 first frame");
     assert_eq!(second.kind, StartKind::Ready);
+
+    player.shutdown();
+}
+
+#[test]
+fn the_reel_behind_is_kept_started_so_a_step_back_plays_it_ready() {
+    let sink = SimulatedAudio::new(48_000, Duration::from_millis(20));
+    let opener = ScriptedOpener::new([
+        (1, meta(32, 64, 30, Duration::from_secs(3))),
+        (2, meta(32, 64, 30, Duration::from_secs(3))),
+    ]);
+    let config = Config {
+        column: (32, 64),
+        muted: true,
+        ..Config::default()
+    };
+    let (player, mut events) = Player::start(config, opener.clone(), Arc::new(sink));
+    player.play(1, None);
+    wait_frame(&mut events, Duration::from_secs(3), |f| {
+        f.reel == 1 && f.first
+    })
+    .expect("reel 1 first frame");
+    player.play(2, None);
+    player.keep_behind(Some(1));
+    wait_frame(&mut events, Duration::from_secs(3), |f| {
+        f.reel == 2 && f.first
+    })
+    .expect("reel 2 first frame");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if opener
+            .opens()
+            .iter()
+            .any(|o| o.kind == "pair" && o.reel == 1 && o.when == Some(When::Ahead))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(40));
+
+    player.play(1, None);
+    let back = wait_frame(&mut events, Duration::from_secs(3), |f| {
+        f.reel == 1 && f.first
+    })
+    .expect("reel 1 again");
+    assert_eq!(back.kind, StartKind::Ready);
+    assert_eq!(back.index, 0, "it plays again from its first frame");
 
     player.shutdown();
 }

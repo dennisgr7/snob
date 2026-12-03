@@ -55,6 +55,12 @@ impl Player {
         let _ = self.cmds.send(Command::Prestart(next));
     }
 
+    /// Keeps the reel before the one playing started ahead, from its first
+    /// frame, so a step back to it plays at once.
+    pub fn keep_behind(&self, behind: Option<u64>) {
+        let _ = self.cmds.send(Command::Behind(behind));
+    }
+
     pub fn set_paused(&self, paused: bool) {
         let _ = self.cmds.send(Command::SetPaused(paused));
     }

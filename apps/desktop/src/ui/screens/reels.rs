@@ -63,6 +63,11 @@ const BESIDE_VIDEO: f32 = 12.0;
 const TITLE_PAD: f32 = 6.0;
 const PEEK_DIMMED: f32 = 0.45;
 const PEEK_POINTED: f32 = 0.8;
+/// How long the picture kept of a reel stepped to stands alone before the
+/// ring says it is still opening: a reel stepped back to plays in a frame
+/// or two, and a quarter of a second is what a person sees as the picture
+/// stopping (`player::STALL_AFTER`).
+const KEPT_ALONE: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// What shows of a reel beside the one shown: the picture kept of it, if
 /// any, and whose it is.
@@ -463,38 +468,55 @@ fn showing_stage(
 
     match status {
         ReelStatus::Loading => {
-            // What is kept of this reel, while its video opens.
+            // What is kept of this reel, while its video opens: alone for
+            // `KEPT_ALONE` after a step, and with the ring past it.
             let kept = frame.is_some();
             if let Some(image) = frame {
                 video_box = video_box.child(
-                    img(image)
+                    div()
+                        .id("reels-kept")
+                        .test_support()
                         .absolute()
                         .size_full()
-                        .rounded(px(shape::CARD_RADIUS))
-                        .object_fit(ObjectFit::Contain),
+                        .child(
+                            img(image)
+                                .size_full()
+                                .rounded(px(shape::CARD_RADIUS))
+                                .object_fit(ObjectFit::Contain),
+                        ),
                 );
             }
-            video_box = video_box.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(sp(12.))
-                    .when(kept, |waiting| {
-                        waiting
-                            .px(sp(16.))
-                            .py(sp(12.))
-                            .rounded(px(shape::CARD_RADIUS))
-                            .bg(color_at(VIDEO_SURFACE, 0.6))
-                    })
-                    .child(parts::ring(28.0, look, window))
-                    .child(
-                        div()
-                            .text_size(sp(14.))
-                            .text_color(color(VIDEO_SUBTLE))
-                            .child(label_node("reels-loading-label", look.tr("reels-loading"))),
-                    ),
-            );
+            let alone = kept
+                && stepped.is_some_and(|(_, since)| {
+                    let alone = since.elapsed() < KEPT_ALONE;
+                    if alone {
+                        crate::ui::frames::ask(window);
+                    }
+                    alone
+                });
+            video_box = video_box.when(!alone, |video_box| {
+                video_box.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(sp(12.))
+                        .when(kept, |waiting| {
+                            waiting
+                                .px(sp(16.))
+                                .py(sp(12.))
+                                .rounded(px(shape::CARD_RADIUS))
+                                .bg(color_at(VIDEO_SURFACE, 0.6))
+                        })
+                        .child(parts::ring(28.0, look, window))
+                        .child(
+                            div()
+                                .text_size(sp(14.))
+                                .text_color(color(VIDEO_SUBTLE))
+                                .child(label_node("reels-loading-label", look.tr("reels-loading"))),
+                        ),
+                )
+            });
         }
         ReelStatus::Failed { .. } => {
             video_box = video_box.child(
