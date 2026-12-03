@@ -110,10 +110,16 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
 ### Automations
 
 - **An introduction** shown once an account, then a grid of cards with its search, each
-  the automation's steps in words and when it runs.
+  the automation's steps in words and when it runs. **A card's menu** (a right press, or
+  Shift+F10) offers "Run now" first, then "Rename", "Open editor" and "Delete"
+  (`ui::automations_menu`); `watch.toml`'s automation is neither renamed nor deleted from
+  the app.
+- **Deleting is asked first**, from the menu or the trash beside an automation's pencil:
+  focus starts on "Cancel", Escape is "Cancel", and a yes removes it with its history, its
+  library and its webhooks' secrets (`Backend::remove_automation`), then shows the list.
 - **An automation's page**: its runs on the left, each said in the app's language with
-  what it found, and "Running" while one goes; its flow in words, a pencil to edit, and a
-  run now; and its library (`Backend::automation_library`, docs/engine.md,
+  what it found, and "Running" while one goes; its flow in words, a pencil to edit, a
+  trash, and a run now; and its library (`Backend::automation_library`, docs/engine.md,
   "Automations"), each result opened in the system's viewer or shown in its folder, one
   gone said so. "Next run" adds that it waits until snob is running when no scheduler
   asked in the last 30 minutes (`Backend::scheduler_alive`).

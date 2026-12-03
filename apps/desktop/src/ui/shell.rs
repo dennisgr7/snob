@@ -990,6 +990,7 @@ impl Shell {
             || self.signing_out.is_some()
             || self.offer_is_asked(cx)
             || asking
+            || self.automations_ask(cx)
             || self.a_page_overlay_is_open(cx)
             || commands::offered(self.flow.screen(), &[]).is_empty()
         {
@@ -1123,6 +1124,8 @@ impl Shell {
             }
         } else if self.signing_out.is_some() {
             self.keep_signed_in(window, cx);
+        } else if self.menu.is_none() && self.automations_ask(cx) {
+            self.dismiss_what_automations_ask(window, cx);
         } else if self.menu.is_none()
             && self
                 .automations
@@ -1396,6 +1399,7 @@ impl Shell {
                 let page = page.read(cx);
                 page.forgetting.is_some() || page.recorded.is_some() || page.choosing_language
             })
+            || self.automations_ask(cx)
             || self.a_page_overlay_is_open(cx)
     }
 

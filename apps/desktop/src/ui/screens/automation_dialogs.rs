@@ -62,7 +62,7 @@ pub fn render(
 }
 
 /// A menu's item: a button across the menu.
-fn item(
+pub(super) fn item(
     id: impl Into<gpui_kit::ElementId>,
     label: String,
     drawing: &'static str,
@@ -331,7 +331,7 @@ const DIALOG_PADDING: f32 = 24.0;
     clippy::too_many_arguments,
     reason = "a dialog's title, drawing, width, body, buttons and focus"
 )]
-fn modal(
+pub(super) fn modal(
     id: &'static str,
     title: String,
     drawing: Option<&'static str>,
@@ -563,7 +563,12 @@ fn titled(label: String, control: AnyElement, look: &Look) -> AnyElement {
 }
 
 /// A field with its label above it.
-fn labeled(id: &'static str, label: String, input: &Entity<InputState>, look: &Look) -> AnyElement {
+pub(super) fn labeled(
+    id: &'static str,
+    label: String,
+    input: &Entity<InputState>,
+    look: &Look,
+) -> AnyElement {
     group(Some(label.clone()), look)
         .child(Input::new(input).id(id).aria_label(label))
         .into_any_element()

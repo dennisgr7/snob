@@ -227,13 +227,16 @@ pub const FIELD_HEIGHT: f32 = 44.0;
 /// the default text size: what a button beside one is as tall as.
 pub const SMALL_FIELD_HEIGHT: f32 = 32.0;
 
-/// Which of the two buttons.
+/// Which of the three buttons.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// The one thing a screen is for: filled with the accent.
     Primary,
     /// Anything else: an outline.
     Secondary,
+    /// What cannot be undone, such as a delete: an outline and words in the
+    /// error's color, never told by the color alone.
+    Danger,
 }
 
 /// A button with its label. A disabled one is gray and dashed, never pink:
@@ -444,7 +447,7 @@ pub fn plain_button(
     }
     button.child(match kind {
         Kind::Primary => Lively::on_accent(&look.palette),
-        Kind::Secondary => Lively::on_panel(&look.palette),
+        Kind::Secondary | Kind::Danger => Lively::on_panel(&look.palette),
     })
 }
 
@@ -487,6 +490,11 @@ fn still_button(
                 .bg(color(palette.panel))
                 .border_color(color(palette.control_line))
                 .text_color(color(palette.text))
+                .cursor_pointer(),
+            Kind::Danger => button
+                .bg(color(palette.panel))
+                .border_color(color(palette.error))
+                .text_color(color(palette.error))
                 .cursor_pointer(),
         }
     }

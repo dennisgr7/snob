@@ -18,6 +18,7 @@ use gpui_kit::{App, KeyBinding, actions};
 pub mod assets;
 pub mod automations;
 pub mod automations_editor;
+pub mod automations_menu;
 pub mod detached;
 pub mod frame;
 pub mod frames;

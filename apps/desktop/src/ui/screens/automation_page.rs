@@ -1,5 +1,6 @@
 //! One automation's page: its run history on the left, a summary of its
-//! flow in words beside it, and the pencil that opens its editor.
+//! flow in words beside it, the pencil that opens its editor, and the trash
+//! that deletes it once asked (`ui::automations_menu`).
 //!
 //! **The history is what the engine kept of the runs**
 //! (`Backend::automation_runs`), the newest first, and nothing here sends
@@ -81,6 +82,18 @@ pub fn page(
     .w(sp(30.))
     .h(sp(30.))
     .on_click(cx.listener(|page, _, window, cx| page.edit_the_automation(window, cx)));
+    let trash = crate::ui::automations_menu::is_the_persons_own(&automation.id).then(|| {
+        parts::icon_button(
+            "automation-delete",
+            look.tr("automation-delete"),
+            assets::TRASH,
+            true,
+            look,
+        )
+        .w(sp(30.))
+        .h(sp(30.))
+        .on_click(cx.listener(|page, _, window, cx| page.ask_to_delete_the_open(window, cx)))
+    });
     let back = tool_button(
         "automation-back",
         look.tr("automation-back"),
@@ -109,7 +122,8 @@ pub fn page(
                 .child(parts::title(title, name, look).text_left()),
         )
         .child(run_now)
-        .child(pencil);
+        .child(pencil)
+        .children(trash);
 
     let said = match started {
         Some(Ok(())) => Some(("automation-started", look.tr("automation-started"))),
