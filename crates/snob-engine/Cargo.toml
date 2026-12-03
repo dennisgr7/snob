@@ -107,9 +107,10 @@ base64.workspace = true
 # (`platform::system::crash`): `SetUnhandledExceptionFilter` needs
 # `Diagnostics_Debug` and `Kernel` (its `EXCEPTION_POINTERS`), the image's size
 # `ProcessStatus` (`K32GetModuleInformation`), and `WriteFile` `IO`. No crate
-# is added.
+# is added. "Notify me" (`automation::automations::notify`): `Shell_NotifyIconW`
+# needs `Win32_UI_Shell`.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_ProcessStatus", "Win32_System_SystemInformation"] }
+windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_UI_Shell"] }
 # Native Windows Credential Manager store.
 windows-native-keyring-store.workspace = true
 
