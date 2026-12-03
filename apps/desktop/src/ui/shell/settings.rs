@@ -1,8 +1,9 @@
 //! Settings screen state and actions on [`SettingsPage`]: search,
-//! language picker, section outline, theme and language selection, log
-//! controls, the agents' and the usage record's sections (seen, switched,
-//! exported into a folder chosen, forgotten, all through the engine's
-//! `api::telemetry`), and cache/history storage actions.
+//! language picker, section outline, theme and language selection, the
+//! agents' section, the diagnostic data's (its level, its folder, the log's
+//! detailed switch, the export and the report, through the engine's
+//! `api::telemetry`, and forgetting it, from the storage's line of it), and
+//! cache/history storage actions.
 //!
 //! Clearing cache or deleting history runs on in the engine even if the
 //! person leaves [`Screen::Settings`](crate::state::flow::Screen::Settings)
@@ -55,7 +56,7 @@ pub(crate) enum McpSaid {
     Refused,
 }
 
-/// What the usage record's section last said of what was done there.
+/// What the diagnostic data's section last said of what was done there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TelemetrySaid {
     /// An export was written, to this file.
@@ -132,9 +133,10 @@ pub(crate) struct SettingsPage {
     /// Whether snob records and how much it keeps, once read; `Some(None)`
     /// when it could not be.
     pub telemetry: Option<Option<crate::backend::Telemetry>>,
-    /// How much an export holds.
+    /// How much an export holds: the counts at least, as the person last
+    /// chose.
     pub depth: Depth,
-    /// What the usage record's section last said, until the screen is left.
+    /// What the diagnostic data's section last said, until the screen is left.
     pub telemetry_said: Option<TelemetrySaid>,
     /// The newest events, while they are shown.
     pub recorded: Option<RecordedView>,
@@ -186,7 +188,7 @@ impl SettingsPage {
             mcp_said: None,
             searched: None,
             telemetry: None,
-            depth: Depth::Failures,
+            depth: Depth::Stats,
             telemetry_said: None,
             recorded: None,
             bring: None,
@@ -197,7 +199,24 @@ impl SettingsPage {
         page.read_mcp(window, cx);
         page.read_telemetry(window, cx);
         page.read_runs_schedules(window, cx);
+        page.read_diagnostics_level(window, cx);
         page
+    }
+
+    /// Reads how much the diagnostic data written to a file holds.
+    fn read_diagnostics_level(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let reading = self.backend.diagnostics_level();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(depth) = reading.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.depth = depth;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Reads whether the app runs the schedules while it is open.
@@ -253,7 +272,8 @@ impl SettingsPage {
         self.say_telemetry(cx);
     }
 
-    /// Turns recording on or off.
+    /// Turns recording on or off: on, from the app, which has no switch to
+    /// turn it off, when the command line left it off.
     pub(crate) fn turn_telemetry(&mut self, on: bool, cx: &mut Context<Self>) {
         act!(cx, self.backend, AppAction::SetTelemetry, on);
         let turning = self.backend.turn_telemetry(on);
@@ -267,7 +287,7 @@ impl SettingsPage {
         .detach();
     }
 
-    /// Chooses how much an export holds.
+    /// Chooses how much an export holds, and remembers it.
     pub(crate) fn choose_depth(&mut self, depth: Depth, cx: &mut Context<Self>) {
         act!(
             cx,
@@ -276,6 +296,7 @@ impl SettingsPage {
             depth = depth.as_str()
         );
         self.depth = depth;
+        self.backend.remember_diagnostics_level(depth);
         cx.notify();
     }
 
@@ -308,16 +329,18 @@ impl SettingsPage {
         .detach();
     }
 
-    /// Removes everything recorded; recording goes on while it is on.
-    pub(crate) fn forget_recorded(&mut self, cx: &mut Context<Self>) {
+    /// Removes everything recorded; recording goes on while it is on. What
+    /// is kept is measured again after.
+    pub(crate) fn forget_recorded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         act!(cx, self.backend, AppAction::ForgetRecorded);
         let forgetting = self.backend.forget_recorded();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(told) = forgetting.await else {
                 return;
             };
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.told_telemetry(told, Some(TelemetrySaid::Forgotten), cx);
+                this.measure(window, cx);
             })
             .ok();
         })

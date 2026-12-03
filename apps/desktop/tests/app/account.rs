@@ -297,10 +297,19 @@ async fn the_settings_hold_the_log_s_switch_its_folder_and_the_report(cx: &mut T
         .await;
     assert_eq!(app.title(cx), ("Settings".to_string(), true));
     app.in_window(cx, |window, _| {
-        for heading in ["settings-app", "settings-storage"] {
+        for heading in ["settings-app", "settings-diagnostics", "settings-storage"] {
             assert_eq!(window.find(heading).role(), Some(Role::Heading));
         }
         assert!(window.try_find("back").is_none(), "the rail goes back");
+    });
+    // The log is the diagnostic data's, further down: a search brings it.
+    app.click(cx, "settings-search");
+    app.in_window(cx, |window, cx| window.input("diagnostic data", cx));
+    app.until(cx, |window, _| {
+        window.try_find("settings-detailed").is_some()
+    })
+    .await;
+    app.in_window(cx, |window, _| {
         let switch = window.find("settings-detailed");
         assert_eq!(switch.role(), Some(Role::Switch));
         assert_eq!(switch.label(), Some("Detailed logging"));
@@ -315,7 +324,7 @@ async fn the_settings_hold_the_log_s_switch_its_folder_and_the_report(cx: &mut T
     app.click(cx, "settings-detailed");
     assert!(backend.asked().contains(&Asked::SetDetailed(false)));
 
-    app.click(cx, "settings-open-logs");
+    app.click(cx, "settings-diagnostics-folder");
     assert_eq!(app.system.opened(), [std::path::PathBuf::from("logs")]);
 
     app.click(cx, "settings-copy-report");
@@ -534,8 +543,8 @@ async fn a_language_is_chosen_from_its_list_and_every_word_follows(cx: &mut Test
         let field = window.find("settings-language").bounds();
         let list = window.find("settings-languages").bounds();
         assert!(list.top() >= field.bottom(), "{list:?} under {field:?}");
-        let logs = window.find("settings-logs-label").bounds();
-        assert!(list.bottom() > logs.top(), "over the next line");
+        let next = window.find("settings-schedules-label").bounds();
+        assert!(list.bottom() > next.top(), "over the next line");
         let names: Vec<_> = (0..3usize)
             .map(|at| {
                 let option = window.find(("settings-language-option", at));

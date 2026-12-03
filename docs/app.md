@@ -195,16 +195,24 @@ for any other account opened from one of its lists:
 
 ### Settings
 
-The theme and the language chosen over the system's; the log; the agents' section, the
+The theme and the language chosen over the system's; the agents' section, the
 MCP server's settings as the engine keeps them (`api::mcp`, the same `snob mcp settings`
 changes): the writes and how many a day, what a yes in the chat confirms, any account,
 the card, where downloads go and the HTTP address (shown, changed from the command
 line), the key named by its fingerprint, and a client's configuration, the address and
-the key copied on a press. The usage record (`api::telemetry`, as `snob telemetry`):
-the switch, off and not pressed while `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` is set;
-how much is kept and since when, with the newest 200 events read as lines in a view
-over the page that Escape closes; the export, at the depth chosen, into a folder the
-person chooses, the file said where it was written; and forgetting it all. Last, so what
+the key copied on a press. The diagnostic data, one section for what snob records of
+its use (`api::telemetry`, as `snob telemetry`) and the app's log: first the level an
+export holds (counts, failures or everything, `Depth`; the counts until the person
+chooses more, remembered in `desktop.json`), with a lock and the sentence that none of it
+leaves the computer. **The app has no switch to stop recording**: the counts are the
+least it keeps, and left off by `snob telemetry off` the section turns it on again on a
+press; while `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` is set it says so and offers nothing.
+Then how much is kept and since when, the log's folder, the newest 200 events read as
+lines in a view over the page that Escape closes, and the log's detailed switch; then the
+export into a folder the person chooses, the file said where it was written, and the
+diagnostic report copied. An export offered after a failure holds the failures at
+least, or the level chosen when it holds more. Forgetting it all is on the storage's
+line of the diagnostic data, beside what it weighs. Last, so what
 deletes ends the page, what snob keeps on the computer: the disk it is on, and each account's, signed in or not, with its cache to
 clear and its history to delete after a question. A clearing or a deletion is the
 shell's and runs on in the engine whatever screen is shown.

@@ -15,6 +15,7 @@ use tokio::sync::watch;
 
 use super::EngineBackend;
 use crate::backend::{Answer, NotKept, TelemetryBackend};
+use crate::state::prefs::Prefs;
 
 impl EngineBackend {
     /// Runs `api::telemetry::Settings` with `request`; `None`, logged, when
@@ -62,6 +63,19 @@ impl TelemetryBackend for EngineBackend {
 
     fn forget_recorded(&self) -> Answer<Option<Telemetry>> {
         self.telemetry_settings(api::telemetry::settings::Request::Forget)
+    }
+
+    fn diagnostics_level(&self) -> Answer<Depth> {
+        let paths = self.paths.clone();
+        self.runtime
+            .run(move || async move { Prefs::load(&paths).diagnostics })
+    }
+
+    fn remember_diagnostics_level(&self, depth: Depth) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            Prefs::change(&paths, |prefs| prefs.diagnostics = depth);
+        }));
     }
 
     fn recorded(&self, last: u32) -> Answer<Option<Recorded>> {

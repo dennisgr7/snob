@@ -1356,7 +1356,7 @@ impl Shell {
         self.telemetry_notice = false;
         self.backend.notice_shown();
         self.menu = None;
-        self.bring_settings = Some(crate::state::settings::Section::Telemetry);
+        self.bring_settings = Some(crate::state::settings::Section::Diagnostics);
         self.happened(Event::OpenSettings, window, cx);
     }
 
@@ -1420,8 +1420,9 @@ impl Shell {
         cx.notify();
     }
 
-    /// Writes what led to the failure into a folder the person chooses:
-    /// the failures' depth, the file said where it was written.
+    /// Writes what led to the failure into a folder the person chooses: the
+    /// failures' depth, or the level chosen when it holds more, the file
+    /// said where it was written.
     pub(crate) fn export_after_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.exporting_after_failure {
             return;
@@ -1442,9 +1443,14 @@ impl Shell {
                 .ok();
                 return;
             };
-            let written = backend
-                .export_recorded(recorded::Depth::Failures, folder)
-                .await;
+            // What led to the failure at least, more when the person chose
+            // more.
+            let chosen = backend
+                .diagnostics_level()
+                .await
+                .unwrap_or(recorded::Depth::Failures);
+            let depth = chosen.max(recorded::Depth::Failures);
+            let written = backend.export_recorded(depth, folder).await;
             this.update_in(cx, |this, window, cx| {
                 this.exporting_after_failure = false;
                 let look = Look::now(cx).clone();

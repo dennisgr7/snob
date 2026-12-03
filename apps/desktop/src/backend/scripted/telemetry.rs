@@ -28,6 +28,13 @@ impl Script<'_> {
         self
     }
 
+    /// From now on the setting says not to record, as `snob telemetry off`
+    /// leaves it.
+    pub fn telemetry_off_by_the_setting(&mut self) -> &mut Self {
+        self.0.telemetry_on = false;
+        self
+    }
+
     /// From now on an export fails.
     pub fn export_fails(&mut self) -> &mut Self {
         self.0.export_fails = true;
@@ -158,6 +165,16 @@ impl TelemetryBackend for Scripted {
                 file: file.display().to_string(),
             })
         })
+    }
+
+    fn diagnostics_level(&self) -> Answer<Depth> {
+        crate::backend::answered(self.state().diagnostics)
+    }
+
+    fn remember_diagnostics_level(&self, depth: Depth) {
+        let mut state = self.state();
+        state.diagnostics = depth;
+        state.asked.push(Asked::RememberDiagnosticsLevel(depth));
     }
 
     fn notice_due(&self) -> Answer<bool> {

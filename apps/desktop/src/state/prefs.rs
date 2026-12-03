@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use snob_core::Epoch;
+use snob_core::telemetry::Depth;
 use snob_engine::local::fs_security;
 use snob_engine::local::paths::AppPaths;
 
@@ -106,6 +107,10 @@ fn default_true() -> bool {
     true
 }
 
+fn least_diagnostics() -> Depth {
+    Depth::Stats
+}
+
 /// The file's contents. Every field may be absent: an older or a damaged
 /// file reads as nothing remembered.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -147,6 +152,10 @@ pub struct Prefs {
     /// schedules every 15 minutes: `true` until turned off.
     #[serde(default = "default_true")]
     pub runs_schedules: bool,
+    /// How much the diagnostic data written to a file holds: the counts
+    /// alone until the person chooses more.
+    #[serde(default = "least_diagnostics")]
+    pub diagnostics: Depth,
 }
 
 impl Default for Prefs {
@@ -163,6 +172,7 @@ impl Default for Prefs {
             filters_open: false,
             reels_muted: true,
             runs_schedules: true,
+            diagnostics: least_diagnostics(),
         }
     }
 }
@@ -322,6 +332,7 @@ mod tests {
             filters_open: true,
             reels_muted: false,
             runs_schedules: false,
+            diagnostics: Depth::Full,
         };
         prefs.save(&paths);
         assert_eq!(Prefs::load(&paths), prefs);

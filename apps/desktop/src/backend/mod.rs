@@ -575,6 +575,15 @@ pub trait TelemetryBackend: Send + Sync + 'static {
         folder: PathBuf,
     ) -> Answer<Result<Exported, NotKept>>;
 
+    /// How much the diagnostic data written to a file holds, as the person
+    /// chose in the app: counts at least ([`Depth::Stats`], the default).
+    ///
+    /// [`Depth::Stats`]: snob_core::telemetry::Depth::Stats
+    fn diagnostics_level(&self) -> Answer<snob_core::telemetry::Depth>;
+
+    /// Remembers how much the diagnostic data written to a file holds.
+    fn remember_diagnostics_level(&self, depth: snob_core::telemetry::Depth);
+
     /// Whether the app has yet to say that snob records how it runs.
     fn notice_due(&self) -> Answer<bool>;
 

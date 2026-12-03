@@ -53,6 +53,7 @@ icons! {
     MINUS = "minus.svg";
     FIT = "fit.svg";
     SCHEDULE = "schedule.svg";
+    ON_DEVICE = "on-device.svg";
     FOLLOWERS = "followers.svg";
     WEBHOOK = "webhook.svg";
     CONDITION = "condition.svg";
