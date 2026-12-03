@@ -601,35 +601,42 @@ fn showing_stage(
         }
     }
 
-    // Mute button inside top-right corner of the video (E.2 & E.4).
+    // Mute button inside top-right corner of the video (E.2 & E.4). It
+    // occludes the video under it: the video pauses on the press going
+    // down, the button acts on the click, so a press on it would do both.
     let mute_label = look.tr("reels-mute");
     let mute_icon = if muted { assets::MUTED } else { assets::SOUND };
     video_box = video_box.child(
-        div().absolute().top(px(10.)).right(px(10.)).child(
-            Button::new("reels-mute")
-                .aria_label(mute_label.clone())
-                .aria_toggled(if muted { Toggled::True } else { Toggled::False })
-                .aria_keyshortcuts("m")
-                .tooltip(parts::tip(mute_label))
-                .size(px(36.))
-                .rounded_full()
-                .bg(color_at(VIDEO_SURFACE, 0.72))
-                .border_1()
-                .border_color(color_at(VIDEO_INK, 0.22))
-                .relative()
-                .focus_visible(parts::focus_ring(&palette))
-                .child(
-                    Lively::over(VIDEO_INK)
-                        .round()
-                        .glyph(mute_icon, 16., color(VIDEO_INK)),
-                )
-                .on_click({
-                    let page = page_entity.clone();
-                    move |_, window, cx| {
-                        page.update(cx, |page, cx| page.toggle_mute(window, cx));
-                    }
-                }),
-        ),
+        div()
+            .absolute()
+            .top(px(10.))
+            .right(px(10.))
+            .occlude()
+            .child(
+                Button::new("reels-mute")
+                    .aria_label(mute_label.clone())
+                    .aria_toggled(if muted { Toggled::True } else { Toggled::False })
+                    .aria_keyshortcuts("m")
+                    .tooltip(parts::tip(mute_label))
+                    .size(px(36.))
+                    .rounded_full()
+                    .bg(color_at(VIDEO_SURFACE, 0.72))
+                    .border_1()
+                    .border_color(color_at(VIDEO_INK, 0.22))
+                    .relative()
+                    .focus_visible(parts::focus_ring(&palette))
+                    .child(
+                        Lively::over(VIDEO_INK)
+                            .round()
+                            .glyph(mute_icon, 16., color(VIDEO_INK)),
+                    )
+                    .on_click({
+                        let page = page_entity.clone();
+                        move |_, window, cx| {
+                            page.update(cx, |page, cx| page.toggle_mute(window, cx));
+                        }
+                    }),
+            ),
     );
 
     // Bottom overlay: author (plain text, no link), 2-line caption, thin

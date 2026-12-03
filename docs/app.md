@@ -84,6 +84,8 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   under the title at any size of text (`TITLE_REACH`), and the title is drawn after
   the column on a veil of the panel, so where a narrow window brings the column under
   it, a peek passes under the title;
+- a press on a control over the video (the mute toggle) never reaches the video, which
+  pauses on a press going down;
 - it reports one play start when frame 0 plays visibly, and pauses without resuming by
   itself on focus loss, hide, sleep, shutdown, rest, or leaving;
 - it likes and unlikes through `Heart`, which coalesces presses, on its own task so
