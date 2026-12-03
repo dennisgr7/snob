@@ -25,7 +25,7 @@ use crate::automation::monitor::delivery::{Delivery, Route, delivery_of_step, ru
 use crate::automation::monitor::payload::outgoing;
 use crate::automation::monitor::posts::refuse_what_cannot_be_saved;
 use crate::automation::monitor::run::{RunItem, RunObserver, drain_all, run_viewers_routed};
-use crate::foundations::exit::{ExitError, exit_code_for, from_chain};
+use crate::foundations::exit::{ExitError, exit_code_for, for_want_of_a_network, from_chain};
 use crate::foundations::host::Front;
 use crate::session::app::{Acting, OpenConfig, Viewer};
 use snob_core::outcome::Outcome;
@@ -158,7 +158,8 @@ impl Recorded {
             _ => summary.code,
         };
         let said = summary.said.join("\n");
-        self.write_finish(outcome, summary.spent, &said, &found);
+        let offline = offline(summary.failed.as_ref(), &found);
+        self.write_finish(outcome, summary.spent, &said, &found, offline);
     }
 
     /// What the run came to. The beat stops first, so none lands after.
@@ -168,10 +169,18 @@ impl Recorded {
             _ => summary.code,
         };
         let said = summary.said.join("\n");
-        self.write_finish(outcome, summary.spent, &said, &summary.found);
+        let offline = offline(summary.failed.as_ref(), &summary.found);
+        self.write_finish(outcome, summary.spent, &said, &summary.found, offline);
     }
 
-    fn write_finish(mut self, outcome: Outcome, spent: u32, said: &str, found_items: &[Said]) {
+    fn write_finish(
+        mut self,
+        outcome: Outcome,
+        spent: u32,
+        said: &str,
+        found_items: &[Said],
+        offline: bool,
+    ) {
         crate::automation::monitor::run::told(
             snob_core::telemetry::MonitorEvent::RunEnded,
             Some(outcome),
@@ -199,7 +208,20 @@ impl Recorded {
         ) {
             tracing::debug!(error = %e, "could not write down what the run came to");
         }
+        if offline && let Err(e) = self.shared.automation_run_offline(self.row) {
+            tracing::debug!(error = %e, "could not write down that the run found no network");
+        }
     }
+}
+
+/// Whether a run ended for want of a network and found nothing: **it does
+/// not count as its schedule's run**, so a timer's next look starts it again
+/// (`automations::next_run`, `monitor::scheduled::due_for`). One look a
+/// tick, never a loop: nothing is sent while there is no network, and a
+/// push-back is never one of these.
+pub(crate) fn offline(failed: Option<&anyhow::Error>, found: &[Said]) -> bool {
+    failed.is_some_and(for_want_of_a_network)
+        && found.iter().all(|said| matches!(said, Said::Failed { .. }))
 }
 
 /// A thread writing down every `every` that the run `row` still goes, on a
@@ -788,7 +810,8 @@ pub async fn deliver_found(
 
 /// The stored automations a scheduled run or a timer finds due at `now`,
 /// each run in its turn: `watch.toml`'s is not among them, its schedule
-/// being the run's own.
+/// being the run's own. One whose claim another run holds is left to it
+/// (`claim`).
 pub async fn run_due(
     paths: &AppPaths,
     secrets: &SecretStore,
@@ -808,6 +831,22 @@ pub async fn run_due(
         .iter()
         .filter(|automation| automation.id != WATCH_TOML)
     {
+        // Taken before asking whether it is due: another timer's run that
+        // held it has written its start down by the time it lets go.
+        let _claim = match super::claim::claim(paths, &automation.id) {
+            Ok(Some(claim)) => claim,
+            Ok(None) => {
+                tracing::debug!(id = %automation.id, "already running elsewhere");
+                continue;
+            }
+            Err(e) => {
+                crate::foundations::host::warn(&format!(
+                    "\"{}\" was left for the next time round: {e:#}",
+                    printable(&automation.name)
+                ));
+                continue;
+            }
+        };
         let now = snob_core::clock::now();
         let due_at = match next_run(paths, automation, now) {
             Ok((Next::Now, due_at)) => due_at,
@@ -919,5 +958,127 @@ mod tests {
             last,
             "no beat once it is written down"
         );
+    }
+
+    /// The app's timer and a system timer asking at once: the one that
+    /// finds the claim held runs nothing and writes nothing down.
+    #[tokio::test]
+    async fn a_due_automation_another_run_holds_is_left_to_it() {
+        use snob_core::automation::{Account, Read};
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        let mut automation = Automation::new("cd34ef56", "Scheduled");
+        let trigger = automation.insert(
+            Step::Schedule {
+                when: snob_core::watch::schedule::Spec {
+                    every: Some(Duration::from_secs(3600)),
+                    ..Default::default()
+                },
+            },
+            (0, 0),
+        );
+        let lists = automation.insert(
+            Step::Read {
+                account: Some(Account::own(None)),
+                what: Read::Lists,
+                changes: None,
+            },
+            (200, 0),
+        );
+        automation.connect(trigger, lists).unwrap();
+        crate::fixtures::save_automation_file(&paths, &automation).unwrap();
+        let now = snob_core::clock::now();
+        assert_eq!(next_run(&paths, &automation, now).unwrap().0, Next::Now);
+
+        let _held = super::super::claim::claim(&paths, "cd34ef56")
+            .unwrap()
+            .unwrap();
+        let secrets = SecretStore::new(paths.clone(), true)
+            .with_service(&format!("snob-ig-test-claim-{}", std::process::id()));
+        let ran = run_due(
+            &paths,
+            &secrets,
+            None,
+            OpenConfig::default(),
+            &mut || unreachable!("nothing runs, so no front is made"),
+            &mut QuietAutomationObserver,
+        )
+        .await;
+        assert!(ran.is_empty());
+        assert!(
+            super::super::runs(&paths, "cd34ef56", 5, now)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    /// No network is not a push-back: the run is only told apart, so the
+    /// next look runs it again.
+    #[test]
+    fn only_a_run_that_found_no_network_and_nothing_else_is_offline() {
+        use snob_ig::error::IgError;
+        let unreachable = anyhow::Error::new(IgError::Unreachable("dns".into()))
+            .context("could not open the account");
+        assert!(offline(Some(&unreachable), &[]));
+        let failed = Said::Failed {
+            code: "error".into(),
+            reason: None,
+        };
+        assert!(offline(Some(&unreachable), &[failed]));
+        assert!(!offline(Some(&unreachable), &[Said::CannotRun]));
+        assert!(!offline(
+            Some(&anyhow::Error::new(IgError::RateLimited)),
+            &[]
+        ));
+        assert!(!offline(None, &[]));
+    }
+
+    /// A scheduled automation whose newest run found no network is due at
+    /// the next look; once a run gets through, its schedule counts again.
+    #[test]
+    fn an_automation_whose_last_run_found_no_network_is_due_again() {
+        use snob_core::automation::{Account, Read};
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        let mut automation = Automation::new("cd34ef56", "Scheduled");
+        let trigger = automation.insert(
+            Step::Schedule {
+                when: snob_core::watch::schedule::Spec {
+                    every: Some(Duration::from_secs(6 * 3600)),
+                    ..Default::default()
+                },
+            },
+            (0, 0),
+        );
+        let lists = automation.insert(
+            Step::Read {
+                account: Some(Account::own(None)),
+                what: Read::Lists,
+                changes: None,
+            },
+            (200, 0),
+        );
+        automation.connect(trigger, lists).unwrap();
+        let now = Epoch::new(1_700_000_000);
+        let shared = Shared::open(&paths).unwrap();
+        let row = shared
+            .record_automation_run("cd34ef56", Epoch::new(now.get() - 900))
+            .unwrap();
+        assert!(matches!(
+            next_run(&paths, &automation, now).unwrap().0,
+            Next::At(_)
+        ));
+        shared.automation_run_offline(row).unwrap();
+        assert_eq!(
+            next_run(&paths, &automation, now).unwrap(),
+            (Next::Now, Some(Epoch::new(now.get() - 900)))
+        );
+        shared.record_automation_run("cd34ef56", now).unwrap();
+        assert!(matches!(
+            next_run(&paths, &automation, Epoch::new(now.get() + 60))
+                .unwrap()
+                .0,
+            Next::At(_)
+        ));
     }
 }

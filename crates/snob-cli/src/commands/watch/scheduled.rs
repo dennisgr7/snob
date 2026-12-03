@@ -3,6 +3,7 @@
 use anyhow::Result;
 use snob_core::Pk;
 use snob_core::outcome::Outcome;
+use snob_engine::automation::automations::claim::{already_running, claim};
 use snob_engine::automation::automations::run::{Recorded, any_on_a_schedule};
 use snob_engine::automation::monitor::RunTiming;
 use snob_engine::automation::monitor::delivery::delivery_from;
@@ -84,6 +85,11 @@ pub(super) async fn scheduled(
         args.now,
         &cancel,
         |timing: RunTiming| async move {
+            let _claim = match claim(paths, snob_core::automation::WATCH_TOML) {
+                Ok(Some(claim)) => claim,
+                Ok(None) => return ui::warn(&already_running("watch.toml")),
+                Err(e) => return report::print_error(&e, printing.wording()),
+            };
             let recorded =
                 Recorded::start(paths, snob_core::automation::WATCH_TOML, timing.began_at);
             let summary =

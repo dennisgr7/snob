@@ -18,11 +18,12 @@ use crate::store::paths::AppPaths;
 
 /// Every migration of `shared.db`, in the order they are applied. The rules at
 /// the top of [`super::migrations`] hold here too.
-const CHAIN: [&str; 4] = [
+const CHAIN: [&str; 5] = [
     include_str!("sql/shared/001_pushbacks.sql"),
     include_str!("sql/shared/002_automation_runs.sql"),
     include_str!("sql/shared/003_automation_found.sql"),
     include_str!("sql/shared/004_automation_library.sql"),
+    include_str!("sql/shared/005_automation_offline.sql"),
 ];
 
 static MIGRATIONS: LazyLock<Migrations<'static>> =
@@ -316,6 +317,32 @@ impl Shared {
             },
         )?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Writes down that the run `id` ended for want of a network.
+    pub fn automation_run_offline(&self, id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE automation_runs SET offline = 1 WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    /// When the newest run of `automation` started, if it ended for want of
+    /// a network: a timer's next look runs it again.
+    pub fn newest_run_offline(&self, automation: &str) -> Result<Option<Epoch>, StoreError> {
+        let newest = self
+            .conn
+            .query_row(
+                "SELECT started_at, offline FROM automation_runs WHERE automation = ?1
+                 ORDER BY started_at DESC, id DESC LIMIT 1",
+                params![automation],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        Ok(newest
+            .filter(|(_, offline)| *offline != 0)
+            .map(|(started, _)| Epoch::new(started)))
     }
 
     /// When a run of `automation` last started, if one ever did.

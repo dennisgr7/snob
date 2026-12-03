@@ -14,8 +14,10 @@
 //!   only way one with a manual trigger alone runs ([`Next::ByHand`]). A run
 //!   counts from its start, written down before its work
 //!   (`Shared::record_automation_run`), and keeps what it found as data
-//!   beside its sentences ([`found`]).
+//!   beside its sentences ([`found`]). **One run of an automation at a time**
+//!   ([`claim`]), whichever timers ask.
 
+pub mod claim;
 pub mod found;
 pub mod library;
 pub mod notify;
@@ -249,11 +251,16 @@ pub fn scheduler_asked(paths: &AppPaths, now: Epoch) {
 /// Whether anything runs the automations on their schedules: a scheduler
 /// asked within [`SCHEDULER_ALIVE_FOR_SECS`] of `now`. Reads, never writes.
 pub fn scheduler_alive(paths: &AppPaths, now: Epoch) -> bool {
+    scheduler_last_asked(paths).is_some_and(|asked| (now - asked) <= SCHEDULER_ALIVE_FOR_SECS)
+}
+
+/// When a scheduler last asked whether a run is due, if one ever did. Reads,
+/// never writes.
+pub fn scheduler_last_asked(paths: &AppPaths) -> Option<Epoch> {
     Shared::read_existing(paths)
         .ok()
         .flatten()
         .and_then(|shared| shared.scheduler_last_asked().ok().flatten())
-        .is_some_and(|asked| (now - asked) <= SCHEDULER_ALIVE_FOR_SECS)
 }
 
 /// The newest `limit` runs of the automation `id`, the newest first, as they
@@ -279,7 +286,8 @@ pub enum Next {
 
 /// When `automation` is next due at `now`, from its last start and the
 /// moment a timer first asked (`Shared::ask_since`): due when any one of its
-/// schedules is. The moment it was due for comes with `Now`.
+/// schedules is, or when its newest run ended for want of a network
+/// (`run::offline`). The moment it was due for comes with `Now`.
 pub fn next_run(
     paths: &AppPaths,
     automation: &Automation,
@@ -293,10 +301,16 @@ pub fn next_run(
         return Ok((Next::ByHand, None));
     }
     let (last_run, asked_since) = match Shared::read_existing(paths)? {
-        Some(shared) => (
-            shared.automation_last_started(&automation.id)?,
-            shared.asked_since()?.unwrap_or(now),
-        ),
+        Some(shared) => {
+            // Its last run found no network: due again, at once.
+            if let Some(started) = shared.newest_run_offline(&automation.id)? {
+                return Ok((Next::Now, Some(started)));
+            }
+            (
+                shared.automation_last_started(&automation.id)?,
+                shared.asked_since()?.unwrap_or(now),
+            )
+        }
         None => (None, now),
     };
     let mut soonest: Option<Epoch> = None;

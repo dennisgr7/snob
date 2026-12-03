@@ -53,7 +53,16 @@ pub fn due_for(paths: &AppPaths, configured: Option<&WatchConfig>, now: Epoch) -
     }
     let schedule = schedule_from(&Default::default(), configured)?;
     let last_run = seed_for(paths, &schedule, now)?;
-    let asked_since = Shared::open(paths)?.ask_since(now)?;
+    let shared = Shared::open(paths)?;
+    let asked_since = shared.ask_since(now)?;
+    // The last run found no network (`automations::run::offline`): due again.
+    if let Some(started) = shared.newest_run_offline(snob_core::automation::WATCH_TOML)?
+        && last_run.is_none_or(|last| started >= last)
+    {
+        return Ok(DueCheck::Due {
+            due_at: Some(started),
+        });
+    }
     let zone = jiff::tz::TimeZone::system();
     match schedule::due_asked_since(&schedule, last_run, asked_since, now, &zone) {
         Due::Now { .. } => Ok(DueCheck::Due {
@@ -422,6 +431,51 @@ mod tests {
         assert!(matches!(
             schedule::due(&every, seed, a_look_later, &jiff::tz::TimeZone::UTC),
             schedule::Due::At(_)
+        ));
+    }
+
+    /// A timer's run of `watch.toml` that found no network does not move the
+    /// schedule on: the next look runs it again, and one that gets through
+    /// moves it on as before.
+    #[test]
+    fn a_watch_toml_run_that_found_no_network_is_due_at_the_next_look() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        let config = WatchConfig {
+            schema: 1,
+            every: Some(Duration::from_secs(6 * 3_600)),
+            ..Default::default()
+        };
+        let started = Epoch::new(1_700_000_000);
+        let shared = Shared::open(&paths).unwrap();
+        shared.monitor_started(started).unwrap();
+        let row = shared
+            .record_automation_run(snob_core::automation::WATCH_TOML, started)
+            .unwrap();
+        let a_look_later = started + Duration::from_secs(15 * 60);
+        assert!(matches!(
+            due_for(&paths, Some(&config), a_look_later).unwrap(),
+            DueCheck::NotDue { .. }
+        ));
+        shared.automation_run_offline(row).unwrap();
+        assert_eq!(
+            due_for(&paths, Some(&config), a_look_later).unwrap(),
+            DueCheck::Due {
+                due_at: Some(started)
+            }
+        );
+        shared.monitor_started(a_look_later).unwrap();
+        shared
+            .record_automation_run(snob_core::automation::WATCH_TOML, a_look_later)
+            .unwrap();
+        assert!(matches!(
+            due_for(
+                &paths,
+                Some(&config),
+                a_look_later + Duration::from_secs(900)
+            )
+            .unwrap(),
+            DueCheck::NotDue { .. }
         ));
     }
 
