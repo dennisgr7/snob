@@ -9,9 +9,9 @@ use gpui_kit::base::{Button, FocusTrapElement as _, TestSupportExt as _};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, MouseButton, Role, div, px};
+use gpui_kit::{AnyElement, Context, MouseButton, Role, Window, div, px};
 
-use super::look::{Look, color, color_at, sp};
+use super::look::{Look, color, sp};
 use super::parts;
 use super::screens::handle;
 use super::shell::Shell;
@@ -53,7 +53,12 @@ fn shortcut(command: Command) -> Option<&'static str> {
 }
 
 /// The palette and what is under it, when it is open.
-pub fn render(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+pub fn render(
+    shell: &mut Shell,
+    look: &Look,
+    window: &Window,
+    cx: &mut Context<Shell>,
+) -> Vec<AnyElement> {
     let colors = look.palette;
     let Some(open) = shell.palette.as_ref() else {
         return Vec::new();
@@ -177,6 +182,7 @@ pub fn render(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Vec<An
         })
         .focus_trap("palette-inside", &trap);
 
+    let arrival = super::arrive::dialog("palette", look, window);
     vec![
         // A press anywhere else closes it.
         div()
@@ -184,7 +190,7 @@ pub fn render(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Vec<An
             .absolute()
             .inset_0()
             .occlude()
-            .bg(color_at(colors.frame, 0.72))
+            .bg(arrival.veil("palette", &colors, window))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|shell, _, window, cx| shell.close_the_palette(window, cx)),
@@ -199,7 +205,7 @@ pub fn render(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Vec<An
             .flex()
             .justify_center()
             .items_start()
-            .child(dialog.child(inside))
+            .child(arrival.lands(dialog.child(inside)))
             .into_any_element(),
     ]
 }

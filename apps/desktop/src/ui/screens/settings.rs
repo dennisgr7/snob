@@ -38,6 +38,7 @@ use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind as ButtonKind, icon};
 use crate::ui::scroll;
 use crate::ui::shell::{Done, McpSaid, Phase, SettingsPage, Shell, TelemetrySaid};
+use crate::ui::turns::{Shift, Thumb};
 use snob_core::doc::mcp::KeyHeld;
 use snob_core::doc::telemetry::OffBy;
 use snob_core::telemetry::Depth;
@@ -746,17 +747,12 @@ fn switch(detailed: bool, page: Entity<SettingsPage>, look: &Look) -> Button {
         .focus_visible(parts::focus_ring(&palette))
         .justify_start()
         .on_click(move |_, _, cx| page.update(cx, |page, cx| page.set_detailed(!detailed, cx)))
-        .child(
-            div()
-                .size(px(20.))
-                .rounded_full()
-                .bg(color(if detailed {
-                    palette.on_accent
-                } else {
-                    palette.control_line
-                }))
-                .when(detailed, |thumb| thumb.ml(px(20.))),
-        )
+        .child(Shift::new(
+            detailed,
+            color(palette.panel),
+            color(palette.accent),
+        ))
+        .child(Thumb::new(detailed, &palette))
 }
 
 /// A switch named `label`, its state said; its press is the caller's.
@@ -777,17 +773,8 @@ fn toggle(id: &'static str, label: String, on: bool, look: &Look) -> Button {
         .cursor_pointer()
         .focus_visible(parts::focus_ring(&palette))
         .justify_start()
-        .child(
-            div()
-                .size(px(20.))
-                .rounded_full()
-                .bg(color(if on {
-                    palette.on_accent
-                } else {
-                    palette.control_line
-                }))
-                .when(on, |thumb| thumb.ml(px(20.))),
-        )
+        .child(Shift::new(on, color(palette.panel), color(palette.accent)))
+        .child(Thumb::new(on, &palette))
 }
 
 /// The language field, and while it is open the languages, drawn over
@@ -1916,7 +1903,12 @@ fn row(
 /// The question deleting history asks first, while it is asked: over the
 /// window, focus kept inside it and starting on the answer that changes
 /// nothing.
-pub fn forget_question(shell: &Shell, look: &Look, cx: &App) -> Option<AnyElement> {
+pub fn forget_question(
+    shell: &Shell,
+    look: &Look,
+    window: &Window,
+    cx: &App,
+) -> Option<AnyElement> {
     let palette = look.palette;
     let page_entity = shell.settings.as_ref()?;
     let page = page_entity.read(cx);
@@ -2008,6 +2000,7 @@ pub fn forget_question(shell: &Shell, look: &Look, cx: &App) -> Option<AnyElemen
                 )
                 .focus_trap("forget-answers", &trap),
         );
+    let arrival = crate::ui::arrive::dialog("forget", look, window);
     Some(
         div()
             .id("forget-backdrop")
@@ -2018,15 +2011,15 @@ pub fn forget_question(shell: &Shell, look: &Look, cx: &App) -> Option<AnyElemen
             .items_center()
             .justify_center()
             .p(px(frame::SIDE * 2.))
-            .bg(color_at(palette.frame, 0.72))
-            .child(dialog)
+            .bg(arrival.veil("forget", &palette, window))
+            .child(arrival.lands(dialog))
             .into_any_element(),
     )
 }
 
 /// The view of what snob recorded, over the settings while it is open: the
 /// newest events, a line each, as the file keeps them.
-pub fn recorded_view(shell: &Shell, look: &Look, cx: &App) -> Option<AnyElement> {
+pub fn recorded_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Option<AnyElement> {
     let palette = look.palette;
     let page_entity = shell.settings.as_ref()?;
     let view = page_entity.read(cx).recorded.as_ref()?;
@@ -2128,6 +2121,7 @@ pub fn recorded_view(shell: &Shell, look: &Look, cx: &App) -> Option<AnyElement>
             ),
         )
         .focus_trap("recorded-answers", &trap);
+    let arrival = crate::ui::arrive::dialog("recorded", look, window);
     Some(
         div()
             .id("recorded-backdrop")
@@ -2138,8 +2132,8 @@ pub fn recorded_view(shell: &Shell, look: &Look, cx: &App) -> Option<AnyElement>
             .items_center()
             .justify_center()
             .p(px(frame::SIDE * 2.))
-            .bg(color_at(palette.frame, 0.72))
-            .child(dialog)
+            .bg(arrival.veil("recorded", &palette, window))
+            .child(arrival.lands(dialog))
             .into_any_element(),
     )
 }

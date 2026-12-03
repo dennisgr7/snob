@@ -27,6 +27,7 @@ use gpui_kit::{
 use super::assets;
 use super::lively::Lively;
 use super::look::{Look, color, color_at, sp};
+use super::turns::Shift;
 use crate::backend::Account;
 use crate::theme::fonts::SANS;
 use crate::theme::motion::RING_TURN;
@@ -337,6 +338,12 @@ pub fn segmented(
         .bg(color(look.palette.frame))
 }
 
+/// What a [`segment`] shows of being chosen or left: its raised fill
+/// coming over the group's color, or going.
+fn raised(on: bool, palette: &Palette) -> Shift {
+    Shift::new(on, color(palette.frame), color(palette.panel)).radius(shape::CONTROL_RADIUS)
+}
+
 /// One option of a [`segmented`] choice. **The one on is told apart by
 /// more than its color**: it is raised in the panel's color with an
 /// outline, and its words are heavier. The options share what their
@@ -367,6 +374,7 @@ pub fn segment(
         .text_size(sp(13.))
         .focus_visible(focus_ring(&palette))
         .cursor_pointer()
+        .child(raised(on, &palette))
         .map(|segment| {
             if on {
                 segment
@@ -416,6 +424,7 @@ pub fn icon_segment(
         .border_1()
         .focus_visible(focus_ring(&look.palette))
         .cursor_pointer()
+        .child(raised(on, &look.palette))
         .map(|segment| {
             let palette = look.palette;
             if on {
@@ -509,18 +518,9 @@ pub fn icon(path: &'static str, size: f32) -> gpui_kit::Svg {
 /// The box of a [`checkbox`] or of a row that is chosen: filled with the
 /// accent and ticked when on, an outline when not.
 pub fn tick_box(on: bool, look: &Look) -> Div {
-    let palette = look.palette;
     div()
         .flex_none()
-        .size(sp(18.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .bg(color(if on { palette.accent } else { palette.panel }))
-        .flex()
-        .items_center()
-        .justify_center()
-        .children(on.then(|| icon(assets::CHECK, 14.).text_color(color(palette.on_accent))))
+        .child(super::turns::TickBox::new(on, &look.palette))
 }
 
 fn toggled(on: bool) -> Toggled {
@@ -599,6 +599,11 @@ pub fn chip(
         .text_size(sp(13.))
         .focus_visible(focus_ring(&palette))
         .cursor_pointer()
+        .child(Shift::new(
+            on,
+            color(palette.panel),
+            color_at(palette.accent, 0.16),
+        ))
         .map(|chip| {
             if on {
                 chip.bg(color_at(palette.accent, 0.16))
@@ -790,6 +795,8 @@ fn popup_list<V: 'static>(
             close(view, window, cx);
         }
     });
+    let bar = scrollbar("popup-scrollbar", scroll, sp(0.), look);
+    let scroll = scroll.clone();
     deferred(
         Positioner::side(under)
             .placement(placement)
@@ -797,39 +804,46 @@ fn popup_list<V: 'static>(
             .offset(px(POPUP_OFFSET))
             .margin(px(POPUP_MARGIN))
             .occlude()
-            .child(
-                div()
-                    .id(id.clone())
-                    .test_support()
-                    .role(Role::ListBox)
-                    .aria_label(label)
-                    .occlude()
-                    .relative()
-                    .w(under.size.width)
-                    .max_h(room)
-                    .flex()
-                    .flex_col()
-                    .rounded(px(shape::CONTROL_RADIUS + 2.))
-                    .border_1()
-                    .border_color(color(palette.control_line))
-                    .bg(color(palette.panel))
-                    .shadow_lg()
-                    .on_mouse_down_out(outside)
-                    .child(
-                        div()
-                            .id((id, 1usize))
-                            .flex_initial()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(scroll)
-                            .p(sp(4.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .children(rows),
-                    )
-                    .child(scrollbar("popup-scrollbar", scroll, sp(0.), look)),
-            ),
+            .child(super::arrive::Opening::new(
+                (id.clone(), 2usize),
+                move |opening| {
+                    opening
+                        .lands(
+                            div()
+                                .id(id.clone())
+                                .test_support()
+                                .role(Role::ListBox)
+                                .aria_label(label)
+                                .occlude()
+                                .relative()
+                                .w(under.size.width)
+                                .max_h(room)
+                                .flex()
+                                .flex_col()
+                                .rounded(px(shape::CONTROL_RADIUS + 2.))
+                                .border_1()
+                                .border_color(color(palette.control_line))
+                                .bg(color(palette.panel))
+                                .shadow_lg()
+                                .on_mouse_down_out(outside)
+                                .child(
+                                    div()
+                                        .id((id, 1usize))
+                                        .flex_initial()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .track_scroll(&scroll)
+                                        .p(sp(4.))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .children(rows),
+                                )
+                                .child(bar),
+                        )
+                        .into_any_element()
+                },
+            )),
     )
     .with_priority(POPUP_PRIORITY)
     .into_any_element()

@@ -77,9 +77,9 @@ pub fn render(
                 .into_any_element(),
         );
     }
-    over.extend(question(shell, look, cx));
-    over.extend(scan_question(shell, look, cx));
-    over.extend(about(shell, look, cx));
+    over.extend(question(shell, look, window, cx));
+    over.extend(scan_question(shell, look, window, cx));
+    over.extend(about(shell, look, window, cx));
     over.extend(viewer(shell, look, window, cx));
     over.extend(leaving(shell, look, window));
     over.extend(super::screens::automation_dialogs(shell, look, window, cx));
@@ -88,7 +88,12 @@ pub fn render(
 
 /// The question reading another account's list asks before anything of it
 /// is sent: **only a yes reads it**.
-fn question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Option<AnyElement> {
+fn question(
+    shell: &mut Shell,
+    look: &Look,
+    window: &Window,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
     let palette = look.palette;
     let asking = shell.pages.asking.as_ref()?;
     let account = handle(&asking.owner);
@@ -182,6 +187,7 @@ fn question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Option<A
                 .focus_trap("list-question-answers", &trap),
         );
 
+    let arrival = super::arrive::dialog("list-question", look, window);
     Some(
         div()
             .id("list-question-backdrop")
@@ -194,12 +200,12 @@ fn question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Option<A
             .p(px(frame::SIDE * 2.))
             // Below the band, which holds the window's own buttons.
             .pt(px(frame::BAND + frame::SIDE))
-            .bg(color_at(palette.frame, 0.72))
+            .bg(arrival.veil("list-question", &palette, window))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|shell, _, window, cx| shell.keep_the_list_closed(window, cx)),
             )
-            .child(dialog)
+            .child(arrival.lands(dialog))
             .into_any_element(),
     )
 }
@@ -208,7 +214,12 @@ fn question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Option<A
 /// is sent: what it reads, about how long, and that it goes on. **Only a
 /// yes starts it**; one that cannot start has no yes, and its one answer
 /// closes it.
-fn scan_question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Option<AnyElement> {
+fn scan_question(
+    shell: &mut Shell,
+    look: &Look,
+    window: &Window,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
     use super::screens::scanning;
     use crate::state::scan::Said;
 
@@ -442,6 +453,7 @@ fn scan_question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Opt
                 .focus_trap("scan-question-answers", &trap),
         );
 
+    let arrival = super::arrive::dialog("scan-question", look, window);
     Some(
         div()
             .id("scan-question-backdrop")
@@ -454,11 +466,11 @@ fn scan_question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Opt
             .p(px(frame::SIDE * 2.))
             // Below the band, which holds the window's own buttons.
             .pt(px(frame::BAND + frame::SIDE))
-            .bg(color_at(palette.frame, 0.72))
+            .bg(arrival.veil("scan-question", &palette, window))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 scans.update(cx, |scans, cx| scans.keep_from_scanning(window, cx));
             })
-            .child(dialog)
+            .child(arrival.lands(dialog))
             .into_any_element(),
     )
 }
@@ -466,7 +478,12 @@ fn scan_question(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Opt
 /// "About this account": the picture, the @username and what Instagram's
 /// own app tells of the account. **snob reads none of it yet and makes none
 /// of it up**: each row says it is not read until the engine reads it.
-fn about(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Option<AnyElement> {
+fn about(
+    shell: &mut Shell,
+    look: &Look,
+    window: &Window,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
     let palette = look.palette;
     let about = shell.pages.about.as_ref()?;
     let title = look.tr("profile-about");
@@ -624,6 +641,7 @@ fn about(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Option<AnyE
                 .focus_trap("profile-about-items", &about.focus),
         );
 
+    let arrival = super::arrive::dialog("profile-about", look, window);
     Some(
         div()
             .id("profile-about-backdrop")
@@ -636,12 +654,12 @@ fn about(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Option<AnyE
             .p(px(frame::SIDE * 2.))
             // Below the band, which holds the window's own buttons.
             .pt(px(frame::BAND + frame::SIDE))
-            .bg(color_at(palette.frame, 0.72))
+            .bg(arrival.veil("profile-about", &palette, window))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|shell, _, window, cx| shell.close_about_the_account(window, cx)),
             )
-            .child(dialog)
+            .child(arrival.lands(dialog))
             .into_any_element(),
     )
 }

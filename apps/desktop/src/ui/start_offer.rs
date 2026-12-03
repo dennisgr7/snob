@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, Role, Window, div, px};
 
 use crate::theme::tokens::{frame, shape};
-use crate::ui::look::{Look, color, color_at, sp};
+use crate::ui::look::{Look, color, sp};
 use crate::ui::parts::{self, Kind};
 use crate::ui::shell::Shell;
 
@@ -104,6 +104,7 @@ pub fn render(
         )
         .focus_trap("start-offer-answers", &trap);
 
+    let arrival = super::arrive::dialog("start-offer", look, window);
     let dialog = div()
         .id("start-offer")
         .test_support()
@@ -130,8 +131,8 @@ pub fn render(
             .items_center()
             .justify_center()
             .p(px(frame::SIDE * 2.))
-            .bg(color_at(palette.frame, 0.72))
-            .child(dialog)
+            .bg(arrival.veil("start-offer", &palette, window))
+            .child(arrival.lands(dialog))
             .into_any_element(),
     )
 }

@@ -56,7 +56,7 @@ pub fn render(
         let mut over = Vec::new();
         over.extend(menu(page, look, window, cx));
         over.extend(configuration(page, in_use, look, window, cx));
-        over.extend(question(page, look, cx));
+        over.extend(question(page, look, window, cx));
         over
     })
 }
@@ -341,6 +341,7 @@ pub(super) fn modal(
     trap: &FocusHandle,
     scroll: &ScrollHandle,
     look: &Look,
+    window: &Window,
 ) -> AnyElement {
     let palette = look.palette;
     let heading = div()
@@ -440,6 +441,7 @@ pub(super) fn modal(
         .rounded(px(shape::CARD_RADIUS))
         .shadow_lg()
         .child(inner);
+    let arrival = crate::ui::arrive::dialog(id, look, window);
     div()
         .id((id, 4usize))
         .absolute()
@@ -451,8 +453,8 @@ pub(super) fn modal(
         .p(px(frame::SIDE * 2.))
         // Below the band, which holds the window's own buttons.
         .pt(px(frame::BAND + frame::SIDE))
-        .bg(color_at(palette.frame, 0.72))
-        .child(card)
+        .bg(arrival.veil(id, &palette, window))
+        .child(arrival.lands(card))
         .into_any_element()
 }
 
@@ -460,6 +462,7 @@ pub(super) fn modal(
 fn question(
     page: &AutomationsPage,
     look: &Look,
+    window: &Window,
     cx: &mut Context<AutomationsPage>,
 ) -> Vec<AnyElement> {
     let palette = look.palette;
@@ -544,6 +547,7 @@ fn question(
         &leave.focus,
         &leave.scroll,
         look,
+        window,
     )]
 }
 
@@ -726,6 +730,7 @@ fn configuration(
         &dialog.focus,
         &dialog.scroll,
         look,
+        window,
     )]
 }
 

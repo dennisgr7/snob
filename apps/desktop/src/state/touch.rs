@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use crate::theme::motion::{self, FADE, INTERACTION, POP, PRESS};
+use crate::theme::motion::{self, FADE, INTERACTION, POP, PRESS, SLIDE};
 
 /// How much of its wash a control shows `elapsed` after the pointer came
 /// (`over`) or left, having shown `from` of it then: from 0 to 1.
@@ -22,6 +22,25 @@ pub fn wash_moves(from: f32, over: bool, elapsed: Duration, reduce: bool) -> boo
     let to = if over { 1.0 } else { 0.0 };
     let lasts = if reduce { FADE } else { INTERACTION };
     from != to && elapsed < lasts
+}
+
+/// How far on a control that slides between off (0) and on (1) is,
+/// `elapsed` after it was turned, having been at `from` then: it lands on
+/// a spring, **a little past its end once**, so this is a place or a size
+/// and is held to 0 and 1 by whoever shows a share with it. At its end at
+/// once under "reduce motion".
+pub fn slide(from: f32, on: bool, elapsed: Duration, reduce: bool) -> f32 {
+    let to = if on { 1.0 } else { 0.0 };
+    if reduce {
+        return to;
+    }
+    from + (to - from) * motion::spring(motion::progress(elapsed, SLIDE))
+}
+
+/// Whether a slide that was at `from` is still on its way `elapsed` later.
+pub fn slide_moves(from: f32, on: bool, elapsed: Duration, reduce: bool) -> bool {
+    let to = if on { 1.0 } else { 0.0 };
+    !reduce && from != to && elapsed < SLIDE
 }
 
 /// The share of a press's time it takes to go in; the rest it comes back.
@@ -99,6 +118,27 @@ mod tests {
         assert_eq!(wash(0.0, true, FADE, true), 1.0);
         assert!(wash_moves(0.0, true, FADE / 2, true));
         assert!(!wash_moves(0.0, true, FADE, true));
+    }
+
+    #[test]
+    fn a_slide_lands_a_little_past_its_end_from_where_it_was() {
+        assert_eq!(slide(0.0, true, Duration::ZERO, false), 0.0);
+        assert_eq!(slide(0.0, true, SLIDE, false), 1.0);
+        assert_eq!(slide(1.0, false, SLIDE, false), 0.0);
+        let furthest = (0..=64)
+            .map(|step| slide(0.0, true, SLIDE.mul_f32(step as f32 / 64.0), false))
+            .fold(0.0, f32::max);
+        assert!(furthest > 1.0 && furthest < 1.06, "{furthest}");
+        // Turned back half-way, it goes on from there.
+        let half = slide(0.0, true, MS(60), false);
+        assert_eq!(slide(half, false, Duration::ZERO, false), half);
+        assert!(slide(half, false, MS(60), false) < half);
+        assert!(slide_moves(0.0, true, MS(60), false));
+        assert!(!slide_moves(0.0, true, SLIDE, false));
+        assert!(!slide_moves(1.0, true, Duration::ZERO, false));
+        // Under reduce motion it is there at once.
+        assert_eq!(slide(0.0, true, Duration::ZERO, true), 1.0);
+        assert!(!slide_moves(0.0, true, Duration::ZERO, true));
     }
 
     #[test]
