@@ -24,6 +24,24 @@ pub const DIFFERS: &[Row] = &[
               pictures; the command's --json says its size alone",
     },
     Row {
+        tool: "snob_post_download",
+        at: "/pictures",
+        why: "the agent is handed each photo saved as an image, and told of it under \
+              pictures; the command names the files alone",
+    },
+    Row {
+        tool: "snob_stories_download",
+        at: "/pictures",
+        why: "the agent is handed each photo saved as an image, and told of it under \
+              pictures; the command names the files alone",
+    },
+    Row {
+        tool: "snob_highlights_download",
+        at: "/pictures",
+        why: "the agent is handed each photo saved as an image, and told of it under \
+              pictures; the command names the files alone",
+    },
+    Row {
         tool: "snob_pfp",
         at: "/saved/directory",
         why: "an agent is told the file's name and never where it is on this computer",
