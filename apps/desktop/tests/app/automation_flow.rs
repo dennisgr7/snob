@@ -2209,3 +2209,83 @@ async fn starting_with_the_system_is_not_offered_while_it_is_on(cx: &mut TestApp
             .contains(&Asked::RememberOfferedStartWithSystem)
     );
 }
+
+#[gpui_kit::test]
+async fn the_library_is_a_grid_of_squares_that_turns_into_a_list_and_back(cx: &mut TestAppContext) {
+    use snob_desktop::backend::{Kept, KeptKind, Library};
+    let backend = scripted(vec![daily()]);
+    let kept = |id: i64, kind: KeptKind, path: &str, count: Option<u64>| Kept {
+        id,
+        node: 2,
+        kind,
+        account: Some("someone".into()),
+        at: Epoch::new(1_790_000_000),
+        path: path.into(),
+        owned: true,
+        bytes: 10,
+        count,
+        available: true,
+    };
+    backend.script(|script| {
+        script.library(Library {
+            automation: "a1".into(),
+            results: vec![
+                kept(3, KeptKind::Picture, "/kept/someone-ab.jpg", None),
+                kept(2, KeptKind::Media, "/kept/post.mp4", None),
+                kept(1, KeptKind::Accounts, "/kept/found.json", Some(120)),
+            ],
+            bytes: 30,
+            most_bytes: 500,
+        });
+    });
+    let app = in_list(cx, backend.clone()).await;
+    click(&app, cx, ("automation", 0usize));
+    settle(&app, cx);
+    let square = |app: &App, cx: &mut TestAppContext, at: usize| {
+        app.in_window(cx, |window, _| {
+            window.find(("automation-result-open", at)).bounds()
+        })
+    };
+    app.in_window(cx, |window, _| {
+        let showing = window.find("automation-library-showing");
+        assert_eq!(showing.role(), Some(Role::RadioGroup));
+        assert_eq!(window.find("automation-library-grid").checked(), Some(true));
+        let open = window.find(("automation-result-open", 2usize));
+        assert_eq!(open.role(), Some(Role::Button));
+        assert!(
+            open.label().unwrap_or_default().contains("120 accounts"),
+            "{:?}",
+            open.label()
+        );
+    });
+    let (first, second) = (square(&app, cx, 0), square(&app, cx, 1));
+    assert_eq!(first.size.width, first.size.height, "a square");
+    assert_eq!(first.top(), second.top(), "side by side");
+
+    app.click(cx, "automation-library-list");
+    settle(&app, cx);
+    let (first, second) = (square(&app, cx, 0), square(&app, cx, 1));
+    assert!(second.top() > first.bottom(), "one under the other");
+    assert_eq!(
+        app.in_window(cx, |window, _| window
+            .find("automation-library-list")
+            .checked()),
+        Some(true)
+    );
+
+    click(&app, cx, ("automation-result-folder", 0usize));
+    settle(&app, cx);
+    assert_eq!(app.system.opened(), [std::path::PathBuf::from("/kept")]);
+
+    app.click(cx, "automation-library-grid");
+    settle(&app, cx);
+    click(&app, cx, ("automation-result-open", 1usize));
+    settle(&app, cx);
+    assert_eq!(
+        app.system.opened(),
+        [
+            std::path::PathBuf::from("/kept"),
+            std::path::PathBuf::from("/kept/post.mp4"),
+        ]
+    );
+}

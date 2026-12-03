@@ -274,6 +274,9 @@ pub(crate) struct AutomationsPage {
     /// The automations listed, once read.
     pub automations: Vec<Automation>,
     pub loaded: bool,
+    /// How an automation's library is shown: a grid of squares with their
+    /// pictures, or a list, as chosen last in this run.
+    pub library_showing: crate::state::profile::Showing,
     /// Those of them with a run going when they were read, by id.
     pub running: Vec<String>,
     /// The automation whose page is open.
@@ -468,6 +471,7 @@ impl AutomationsPage {
             search,
             automations: Vec::new(),
             loaded: false,
+            library_showing: crate::state::profile::Showing::Grid,
             running: Vec::new(),
             open: None,
             edit: None,

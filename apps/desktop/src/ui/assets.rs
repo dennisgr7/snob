@@ -66,6 +66,7 @@ icons! {
     PROFILE = "profile.svg";
     GRID = "grid.svg";
     LIST = "list.svg";
+    FOLDER = "folder.svg";
     LAYOUT_STACKED = "layout-stacked.svg";
     LAYOUT_SPLIT = "layout-split.svg";
     MORE = "more.svg";
