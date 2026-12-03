@@ -1207,7 +1207,11 @@ async fn menu_and_settings(stage: &mut Stage<'_>) -> anyhow::Result<()> {
 
     app.click("account").await?;
     app.click("menu-settings").await?;
-    let seen = app.until_screen("settings").await?;
+    app.until_screen("settings").await?;
+    // The diagnostic data is further down than a window shows: a search
+    // brings it.
+    app.click("settings-search").await?;
+    let seen = app.type_in("diagnostic data").await?;
     expect_eq(
         node(&seen, "settings-detailed")?.checked,
         Some(false),
@@ -1221,7 +1225,7 @@ async fn menu_and_settings(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     )?;
     app.click("settings-detailed").await?;
 
-    let seen = app.click("settings-open-logs").await?;
+    let seen = app.click("settings-diagnostics-folder").await?;
     let logs = snob_engine::platform::log::dir(&app.paths);
     expect_eq(seen.opened.last(), Some(&logs), "the folder opened")?;
 
@@ -1739,6 +1743,8 @@ async fn no_secret_is_written(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     app.click("account").await?;
     app.click("menu-settings").await?;
     app.until_screen("settings").await?;
+    app.click("settings-search").await?;
+    app.type_in("diagnostic data").await?;
     app.click("settings-detailed").await?;
     app.click("settings-copy-report").await?;
     let seen = app
@@ -2590,6 +2596,8 @@ async fn reels_privacy_and_scratch(stage: &mut Stage<'_>) -> anyhow::Result<()> 
     app.click("account").await?;
     app.click("menu-settings").await?;
     app.until_screen("settings").await?;
+    app.click("settings-search").await?;
+    app.type_in("diagnostic data").await?;
     app.click("settings-detailed").await?;
     app.click("settings-copy-report").await?;
     let seen = app
