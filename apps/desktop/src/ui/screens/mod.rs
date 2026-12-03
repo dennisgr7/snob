@@ -98,7 +98,7 @@ pub fn automation_dialogs(
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
     let mut over = automation_dialogs::render(shell, look, window, cx);
-    over.extend(automation_menu::render(shell, look, cx));
+    over.extend(automation_menu::render(shell, look, window, cx));
     over
 }
 

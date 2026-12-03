@@ -6,7 +6,7 @@
 use gpui_kit::base::{FocusTrapElement as _, POPUP_PRIORITY, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, Context, FontWeight, MouseButton, Role, anchored, deferred, div, px,
+    Anchor, AnyElement, Context, FontWeight, MouseButton, Role, Window, anchored, deferred, div, px,
 };
 
 use super::automation_dialogs::{item, labeled, modal};
@@ -14,21 +14,26 @@ use super::words::automation_name;
 use crate::theme::tokens::{frame, shape};
 use crate::ui::automations::AutomationsPage;
 use crate::ui::automations_menu::is_the_persons_own;
-use crate::ui::look::{Look, color, color_at, sp};
+use crate::ui::look::{Look, color, sp};
 use crate::ui::parts::{self, Kind};
 use crate::ui::shell::Shell;
 use crate::ui::{MenuDown, MenuUp, assets};
 
 /// Everything of the list and the page that is open over the window.
-pub fn render(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+pub fn render(
+    shell: &mut Shell,
+    look: &Look,
+    window: &Window,
+    cx: &mut Context<Shell>,
+) -> Vec<AnyElement> {
     let Some(page_entity) = shell.automations.clone() else {
         return Vec::new();
     };
     page_entity.update(cx, |page, cx| {
         let mut over = Vec::new();
         over.extend(menu(page, look, cx));
-        over.extend(question(page, look, cx));
-        over.extend(rename(page, look, cx));
+        over.extend(question(page, look, window, cx));
+        over.extend(rename(page, look, window, cx));
         over
     })
 }
@@ -155,6 +160,7 @@ fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) 
 fn question(
     page: &AutomationsPage,
     look: &Look,
+    window: &Window,
     cx: &mut Context<AutomationsPage>,
 ) -> Option<AnyElement> {
     let palette = look.palette;
@@ -163,6 +169,7 @@ fn question(
     let named = automation_name(automation, look);
     let question = look.tr_with("automation-delete-title", &[("name", &named)]);
     let body = look.tr("automation-delete-body");
+    let arrival = crate::ui::arrive::dialog("automation-delete-question", look, window);
     let dialog = div()
         .id("automation-delete-question")
         .test_support()
@@ -252,8 +259,8 @@ fn question(
             .items_center()
             .justify_center()
             .p(px(frame::SIDE * 2.))
-            .bg(color_at(palette.frame, 0.72))
-            .child(dialog)
+            .bg(arrival.veil("automation-delete-question", &palette, window))
+            .child(arrival.lands(dialog))
             .into_any_element(),
     )
 }
@@ -263,6 +270,7 @@ fn question(
 fn rename(
     page: &AutomationsPage,
     look: &Look,
+    window: &Window,
     cx: &mut Context<AutomationsPage>,
 ) -> Option<AnyElement> {
     let renaming = page.renaming.as_ref()?;
@@ -303,5 +311,6 @@ fn rename(
         &renaming.focus,
         &renaming.scroll,
         look,
+        window,
     ))
 }
