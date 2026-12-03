@@ -4,8 +4,10 @@
 //! over a moment ([`lifting`]) where it would be gone in one frame.
 //!
 //! **Drawn at rest exactly as it was without any of this**: once arrived,
-//! nothing is moved or faded, and no frame is asked for. Under "reduce
-//! motion" it is the short fade, going nowhere, and a veil lifts at once.
+//! nothing is moved or faded, and no frame is asked for. **Under "reduce
+//! motion" it is there at once and a veil lifts at once**: a fade moves
+//! no control, so a picture of the window taken once its controls hold
+//! still (the harness's) would catch it half-way.
 
 use std::cell::RefCell;
 use std::time::Instant;
@@ -38,18 +40,12 @@ pub struct Arrival {
 }
 
 /// The arrival `at` of its time, from 0 to 1, of something that travels
-/// `travels` (under its place when positive): a plain fade when it travels
-/// nowhere, as under "reduce motion".
+/// `travels` (under its place when positive): arrived at once when it
+/// travels nowhere, as under "reduce motion".
 fn along(at: f32, travels: f32) -> Arrival {
-    if at >= 1.0 {
+    if at >= 1.0 || travels == 0.0 {
         return Arrival {
             shown: 1.0,
-            off: 0.0,
-        };
-    }
-    if travels == 0.0 {
-        return Arrival {
-            shown: motion::ease_out(at),
             off: 0.0,
         };
     }
@@ -68,10 +64,11 @@ pub fn dialog(key: &'static str, look: &Look, window: &Window) -> Arrival {
     let came = came(id, key, Instant::now());
     let moved = look.moved(motion::MODAL_ENTER, DIALOG_RISES, 1.0);
     let at = motion::progress(came.elapsed(), moved.lasts);
-    if at < 1.0 {
+    let arrival = along(at, moved.travels);
+    if !arrival.arrived() {
         super::frames::ask(window);
     }
-    along(at, moved.travels)
+    arrival
 }
 
 /// A menu's or a list of choices', which drops from what opened it:
@@ -87,10 +84,11 @@ fn dropping(key: ElementId, reduce: bool, window: &mut Window, cx: &mut App) -> 
         .read(cx);
     let moved = motion::moved(reduce, motion::MENU_ENTER, -MENU_DROPS, 1.0);
     let at = motion::progress(came.elapsed(), moved.lasts);
-    if at < 1.0 {
+    let arrival = along(at, moved.travels);
+    if !arrival.arrived() {
         super::frames::ask(window);
     }
-    along(at, moved.travels)
+    arrival
 }
 
 /// A menu built where it is on its way, by whoever has no window to ask
@@ -316,8 +314,7 @@ mod tests {
         assert_eq!(along(0.0, -MENU_DROPS).off, -MENU_DROPS);
         for step in 0..=10 {
             let reduced = along(step as f32 / 10.0, 0.0);
-            assert_eq!(reduced.off, 0.0);
-            assert!((0.0..=1.0).contains(&reduced.shown));
+            assert!(reduced.arrived(), "there at once");
         }
     }
 

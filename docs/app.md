@@ -53,14 +53,15 @@ whether or not it is enabled.
 - **What is on or off shows the change** (`ui::turns`, `state::touch::slide`): a
   switch's thumb slides across and lands on a spring (`motion::spring`, a little past
   its end once), a box's tick grows into it, and the fill of a segment, a chip or a
-  switch's track fades from the state it left. Under less motion the fill is the short
-  fade and nothing slides.
+  switch's track fades from the state it left. Under less motion each is there at once.
 - **What opens over the screen comes in, and its veil lifts after it** (`ui::arrive`):
   a dialog and the palette fade in while they rise onto their place on the spring, the
   veil behind darkening with them; the account's menu and a list of choices drop from
   what opened them. A dialog gone is gone at once, and its veil lifts over
-  `motion::VEIL_LIFTS`. Under less motion each is the short fade and a veil lifts at
-  once. **At rest all of it is drawn exactly as without it**, and asks for no frame.
+  `motion::VEIL_LIFTS`. Under less motion each is there at once and a veil lifts at
+  once, since the harness takes its pictures as soon as the controls hold still and a
+  fade moves none. **At rest all of it is drawn exactly as without it**, and asks for
+  no frame.
 - **Search** is a title until what it shows comes next.
 
 ### Home

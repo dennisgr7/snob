@@ -5,7 +5,8 @@
 //!
 //! **Each keeps the moment of its last change under its control's id**,
 //! asks for a frame only while it moves, and **is drawn at rest exactly as
-//! the control was without it**. A control first drawn on is on at once.
+//! the control was without it**. A control first drawn on is on at once,
+//! and so is every change under "reduce motion".
 
 use std::time::{Duration, Instant};
 
@@ -64,7 +65,8 @@ fn turned(key: &'static str, on: bool, by: By, window: &mut Window, cx: &mut App
         };
         let elapsed = now - changed;
         let moves = match by {
-            By::Fade => touch::wash_moves(turning.from, on, elapsed, reduce),
+            // At once under "reduce motion", as `ui::arrive` is and why.
+            By::Fade => !reduce && touch::wash_moves(turning.from, on, elapsed, reduce),
             By::Slide => touch::slide_moves(turning.from, on, elapsed, reduce),
         };
         if !moves {
