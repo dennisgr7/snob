@@ -7533,6 +7533,7 @@ dependencies = [
  "anyhow",
  "cpal",
  "directories",
+ "embed-resource",
  "fluent-bundle",
  "gpui-kit",
  "image",

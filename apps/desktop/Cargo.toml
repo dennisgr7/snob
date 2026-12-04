@@ -89,6 +89,11 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Network
 # trait and does not re-export: the version it already locks, no features.
 raw-window-handle = { version = "0.6", optional = true, default-features = false }
 
+# The app's icon in the Windows executable (`build.rs`): the version GPUI
+# already locks.
+[build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 tempfile = "3"
 # What the tests and the harness seed the databases with (a cooldown, a

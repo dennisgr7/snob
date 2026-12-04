@@ -434,6 +434,12 @@ with what the app shows instead:
   `--background`: the icon, no window. Whether it is on is read from the system every
   time; an entry naming another copy of the app is written again at the start. A test
   build writes none (`Autostart::simulated`).
+- **The icon is the website's "s." mark** (`assets/app/`, drawn by `generate.py`):
+  `build.rs` embeds `snob.ico` in the Windows executable as resource 1, which GPUI
+  loads for the window class (taskbar, Alt-Tab, title bar) and any shortcut to the
+  executable shows. The tray asks the same resource for the size the notification
+  area draws (`SM_CXSMICON`), each size laid out for its pixels; Linux uses
+  `assets/tray/color-64.png`, macOS a template.
 
 ## What it never does
 

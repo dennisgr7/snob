@@ -40,9 +40,25 @@ pub struct Tray {
     _icon: TrayIcon,
 }
 
-/// The picture: the brand's square on Windows and Linux, the letters alone
-/// as a template on macOS, which tints it for a light or a dark menu bar.
+/// The picture: the brand's square, the letters alone as a template on
+/// macOS, which tints it for a light or a dark menu bar. On Windows it is
+/// the executable's own icon (`build.rs`) at the size the notification
+/// area draws (16 pixels at 100%, 20 at 125%, 24 at 150%, 32 at 200%), each
+/// drawn for its size, where one picture scaled by the shell goes soft.
 fn picture() -> anyhow::Result<Icon> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSMICON, SM_CYSMICON,
+        };
+        // SAFETY: `GetSystemMetrics` takes a constant and reads nothing of ours.
+        let (width, height) =
+            unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
+        let size = (width > 0 && height > 0).then_some((width as u32, height as u32));
+        if let Ok(icon) = Icon::from_resource(1, size) {
+            return Ok(icon);
+        }
+    }
     let png: &[u8] = if cfg!(target_os = "macos") {
         include_bytes!("../../assets/tray/template-64.png")
     } else {
