@@ -58,7 +58,6 @@ icons! {
     CLIENT_OPENAI = "client-openai.svg";
     CLIENT_CURSOR = "client-cursor.svg";
     CLIENT_META = "client-meta.svg";
-    // Antigravity's and Grok's marks: lobe-icons (MIT), packages/static-svg.
     CLIENT_ANTIGRAVITY = "client-antigravity.svg";
     CLIENT_GROK = "client-grok.svg";
     FOLLOWERS = "followers.svg";
