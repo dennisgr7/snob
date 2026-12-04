@@ -34,7 +34,8 @@ whether or not it is enabled.
   it, Escape is "Not now", and the palette does not open over it. The shell asks for the
   offer waiting when it loads and again each time this process raises one
   (`TelemetryBackend::offers`), and the app shows a given offer once, and once a run:
-  one raised after the person answered one is taken as shown. It waits while a
+  one raised after the person answered one is taken as shown, and a failure within a day
+  of an answer raises none (a crash always does). It waits while a
   menu, a question or a sheet is over the screen. The crash card on Home stays: it is
   the report; the question is the record.
 - **What scrolls shows through what stays over it.** The band is the frame's color at
@@ -261,7 +262,7 @@ The theme and the language chosen over the system's, whether the app starts with
 system and whether closing the window keeps it running next to the clock; the agents'
 section, the
 MCP server's settings as the engine keeps them (`api::mcp`, the same `snob mcp settings`
-changes): first the server itself (the version, the MCP revisions it answers, standard
+changes): first the server itself (the version, not the MCP revisions it answers; standard
 input and output, and HTTP: where it is served and whether something answers there now,
 a look at the loopback address alone, with the address copied on a press); then a grid
 of apps, one tile each: Claude, ChatGPT (whose app reads Codex's configuration),

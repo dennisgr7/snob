@@ -452,8 +452,8 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
             .label()
             .unwrap_or_default()
             .to_string();
-        assert!(server.starts_with("snob "), "{server}");
-        assert!(server.contains("It answers MCP 2024-11-05 to "), "{server}");
+        assert!(server.starts_with("Running snob "), "{server}");
+        assert!(!server.contains("MCP"), "{server}");
         assert_eq!(
             window.find("settings-mcp-http-label-note").label(),
             Some("Not served. Keep an address to serve at under Advanced.")

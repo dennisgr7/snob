@@ -1563,11 +1563,7 @@ fn row(
             let page_address = page_entity.clone();
             let note = look.tr_with(
                 "settings-mcp-server-note",
-                &[
-                    ("version", &mcp.version),
-                    ("oldest", mcp.revisions.first().map_or("", String::as_str)),
-                    ("newest", mcp.revisions.last().map_or("", String::as_str)),
-                ],
+                &[("version", &mcp.version)],
             );
             let http = if mcp_said == Some(McpSaid::AddressCopied) {
                 look.tr("settings-mcp-address-copied")

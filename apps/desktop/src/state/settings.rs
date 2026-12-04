@@ -36,7 +36,7 @@ pub enum Row {
     Accounts,
     /// What an account with a directory here holds, signed in or not.
     Account(Pk),
-    /// The server itself: its version, the revisions it answers, its
+    /// The server itself: its version, its
     /// transports and whether something answers at its address.
     McpServer,
     /// The clients, each a tile that shows and copies what it adds to its
