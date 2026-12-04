@@ -243,6 +243,9 @@ struct State {
     mcp: snob_engine::agents::mcp_server::Stored,
     /// Whether there is an MCP key.
     mcp_key: bool,
+    /// Whether Claude Code is given no command: its path holds what a shell
+    /// would read.
+    mcp_no_command: bool,
     /// What the app recorded, in order, while it records.
     recorded: Vec<snob_core::telemetry::Event>,
     /// Whether the setting records, and whether the environment says not.
@@ -368,6 +371,7 @@ impl Scripted {
             scan_reads_failing: 0,
             mcp: snob_engine::agents::mcp_server::Stored::default(),
             mcp_key: false,
+            mcp_no_command: false,
             recorded: Vec::new(),
             telemetry_on: true,
             telemetry_env_off: false,

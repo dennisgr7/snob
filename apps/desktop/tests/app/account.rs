@@ -551,13 +551,37 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     })
     .await;
 
-    // Grok takes a public address alone, and none is kept: it says how.
+    // Grok takes a public address alone, and none is kept: its dialog says
+    // how to serve one, with nothing to copy and no configuration asked.
+    let (configs, clipboard) = (configs_asked(&backend), system.clipboard());
     app.click(cx, "settings-mcp-tile-grok");
     app.until(cx, |window, _| {
-        window
-            .find("settings-mcp-clients-label-note")
+        window.try_find("settings-mcp-connect").is_some()
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("settings-mcp-connect-title").label(),
+            Some("Connect Grok")
+        );
+        let steps = window
+            .find("settings-mcp-connect-steps")
             .label()
-            .is_some_and(|said| said.starts_with("Grok connects only"))
+            .unwrap_or_default()
+            .to_string();
+        assert!(steps.starts_with("Grok connects only"), "{steps}");
+        assert!(steps.ends_with("Then open this again."), "{steps}");
+        assert!(window.try_find("settings-mcp-connect-code").is_none());
+        assert_eq!(
+            window.find("settings-mcp-connect-copy").disabled(),
+            Some(true)
+        );
+    });
+    assert_eq!(configs_asked(&backend), configs, "none made for Grok");
+    assert_eq!(system.clipboard(), clipboard, "nothing copied");
+    app.press(cx, "escape");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-connect").is_none()
     })
     .await;
 
@@ -693,6 +717,149 @@ async fn the_agents_section_keeps_an_address_to_serve_at(cx: &mut TestAppContext
             .asked()
             .contains(&Asked::NewMcpKey { replace: false })
     );
+}
+
+/// How many configurations a client was asked for.
+fn configs_asked(backend: &Scripted) -> usize {
+    backend
+        .asked()
+        .iter()
+        .filter(|asked| matches!(asked, Asked::McpClientConfig(_)))
+        .count()
+}
+
+/// A client that reaches only a public address is shown that address once
+/// one is kept, to copy, and Escape closes it.
+#[gpui_kit::test]
+async fn a_remote_clients_dialog_shows_the_public_address_kept(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    let app = at_the_settings(cx, backend.clone()).await;
+    let system = app.system.clone();
+    search(&app, cx, "address to serve");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-advanced").is_some()
+    })
+    .await;
+    app.click(cx, "settings-mcp-advanced");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-public-input").is_some()
+    })
+    .await;
+    app.click(cx, "settings-mcp-public-input");
+    app.in_window(cx, |window, cx| {
+        window.input("https://snob.example.com/mcp", cx)
+    });
+    app.click(cx, "settings-mcp-public-save");
+    app.until(cx, |_, _| {
+        backend
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::ChangeMcp(change) if change.public_url.is_some()))
+    })
+    .await;
+
+    again_at_the_settings(&app, cx).await;
+    search(&app, cx, "grok");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-tile-muse").is_some()
+            && window.try_find("settings-mcp-copy-address").is_some()
+    })
+    .await;
+    let configs = configs_asked(&backend);
+    app.click(cx, "settings-mcp-tile-muse");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-connect-code").is_some()
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("settings-mcp-connect-title").label(),
+            Some("Connect Muse")
+        );
+        let steps = window
+            .find("settings-mcp-connect-steps")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            steps.starts_with("In Muse, add a custom connector"),
+            "{steps}"
+        );
+        let code = window
+            .find("settings-mcp-connect-code")
+            .label()
+            .map(str::to_string);
+        assert!(
+            code.as_deref()
+                .is_some_and(|said| said.contains("https://snob.example.com")),
+            "{code:?}"
+        );
+        assert_ne!(
+            window.find("settings-mcp-connect-copy").disabled(),
+            Some(true)
+        );
+    });
+    assert!(system.clipboard().is_none(), "nothing copied yet");
+    app.click(cx, "settings-mcp-connect-copy");
+    let copied = system.clone();
+    app.until(cx, move |_, _| copied.clipboard().is_some())
+        .await;
+    assert!(
+        system
+            .clipboard()
+            .unwrap()
+            .starts_with("https://snob.example.com"),
+    );
+    assert_eq!(configs_asked(&backend), configs);
+    app.until(cx, |window, _| {
+        window.find("settings-mcp-connect-copy").label() == Some("Copied")
+    })
+    .await;
+    app.press(cx, "escape");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-connect").is_none()
+    })
+    .await;
+}
+
+/// Claude Code given no command, because its path holds what a shell would
+/// read, is told where the configuration goes instead of a terminal.
+#[gpui_kit::test]
+async fn claude_code_with_no_command_is_told_to_add_the_configuration(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.mcp_no_command();
+    });
+    let app = at_the_settings(cx, backend.clone()).await;
+    search(&app, cx, "claude");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-tile-claude").is_some()
+    })
+    .await;
+    app.click(cx, "settings-mcp-tile-claude");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-connect-code").is_some()
+    })
+    .await;
+    app.click(cx, "settings-mcp-connect-claude-code");
+    app.until(cx, |window, _| {
+        window
+            .find("settings-mcp-connect-steps")
+            .label()
+            .is_some_and(|said| said.starts_with("Add this to .mcp.json"))
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        let code = window
+            .find("settings-mcp-connect-code")
+            .label()
+            .map(str::to_string);
+        assert!(
+            code.as_deref()
+                .is_some_and(|said| !said.contains("claude mcp add")),
+            "{code:?}"
+        );
+    });
 }
 
 /// Leaves the settings and comes back, with nothing typed in their search.

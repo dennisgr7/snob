@@ -352,7 +352,7 @@ pub(crate) enum Connect {
     /// Claude: its desktop app or Claude Code, as chosen in what is shown.
     Claude,
     /// A client that reaches only a public https address, as a connector:
-    /// copies the address, or says how to serve one.
+    /// shows the address to add, or how to serve one.
     Remote,
     /// Any other client: the configuration most of them take, Claude
     /// Desktop's `mcpServers`.
@@ -512,13 +512,6 @@ fn key_words(mcp: &McpSettings, look: &Look) -> String {
 pub(crate) fn mcp_said_words(said: &McpSaid, look: &Look) -> String {
     match said {
         McpSaid::Copied(tile) => look.tr_with("settings-mcp-copied", &[("client", &look.tr(tile))]),
-        McpSaid::Remote { tile, copied: true } => {
-            look.tr_with("settings-mcp-remote-copied", &[("client", &look.tr(tile))])
-        }
-        McpSaid::Remote {
-            tile,
-            copied: false,
-        } => look.tr_with("settings-mcp-remote-needed", &[("client", &look.tr(tile))]),
         McpSaid::AddressCopied => look.tr("settings-mcp-address-copied"),
         McpSaid::KeyCopied => look.tr("settings-mcp-key-copied"),
         McpSaid::KeyMade => look.tr("settings-mcp-key-made"),
@@ -1499,9 +1492,7 @@ fn row(
         }
         Row::McpClients => {
             let note = match &mcp_said {
-                Some(said @ (McpSaid::Copied(..) | McpSaid::Remote { .. } | McpSaid::Refused)) => {
-                    mcp_said_words(said, look)
-                }
+                Some(said @ (McpSaid::Copied(..) | McpSaid::Refused)) => mcp_said_words(said, look),
                 _ => look.tr("settings-mcp-clients-note"),
             };
             div()
@@ -2497,9 +2488,25 @@ pub fn connect_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Op
         "settings-mcp-connect-title",
         &[("client", &look.tr(shown.tile))],
     );
-    let steps_said = look.tr(steps(shown.client, shown.tile));
+    let no_command = shown.client == McpClient::ClaudeCode
+        && matches!(&shown.config, Some(Some(config)) if config.command.is_none());
+    let steps_said = if shown.remote {
+        look.tr_with(
+            if shown.address.is_some() {
+                "settings-mcp-steps-remote"
+            } else {
+                "settings-mcp-steps-remote-needed"
+            },
+            &[("client", &look.tr(shown.tile))],
+        )
+    } else if no_command {
+        look.tr("settings-mcp-steps-claude-code-file")
+    } else {
+        look.tr(steps(shown.client, shown.tile))
+    };
     let text = shown.text().map(str::to_string);
     let note = match &shown.config {
+        _ if shown.remote => steps_said,
         None => look.tr("settings-mcp-connect-reading"),
         Some(None) => look.tr("settings-mcp-not-made"),
         Some(Some(_)) => steps_said,

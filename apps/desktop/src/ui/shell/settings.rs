@@ -49,9 +49,6 @@ pub(crate) enum Done {
 pub(crate) enum McpSaid {
     /// A client's configuration was copied, by its tile.
     Copied(&'static str),
-    /// A client that takes a public address alone, by its tile: the address
-    /// was copied, or there is none to copy yet.
-    Remote { tile: &'static str, copied: bool },
     /// The address was copied.
     AddressCopied,
     /// The key was copied.
@@ -77,6 +74,11 @@ pub(crate) struct Connecting {
     pub client: McpClient,
     /// What it adds, once made; `Some(None)` when it could not be.
     pub config: Option<Option<McpClientConfig>>,
+    /// A client that reaches only a public https address: no configuration
+    /// is made for it, and what is copied is `address`.
+    pub remote: bool,
+    /// The public address kept when the dialog was opened, for a `remote` one.
+    pub address: Option<String>,
     pub copied: bool,
     pub focus: FocusHandle,
     /// Where focus starts: the answer that copies nothing.
@@ -85,9 +87,13 @@ pub(crate) struct Connecting {
 }
 
 impl Connecting {
-    /// What is copied: the one command a client has to add snob, else what
-    /// goes in its configuration.
+    /// What is copied: the public address for a `remote` client, else the
+    /// one command a client has to add snob, else what goes in its
+    /// configuration.
     pub(crate) fn text(&self) -> Option<&str> {
+        if self.remote {
+            return self.address.as_deref();
+        }
         let config = self.config.as_ref()?.as_ref()?;
         Some(config.command.as_deref().unwrap_or(&config.snippet))
     }
@@ -661,8 +667,7 @@ impl SettingsPage {
         self.change_mcp(change, cx);
     }
 
-    /// Does what a client's tile says: shows how to connect it, or for a
-    /// client that takes a public address alone, copies the address.
+    /// Does what a client's tile says: shows how to connect it.
     pub(crate) fn connect(
         &mut self,
         tile: &'static str,
@@ -670,17 +675,13 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let remote = connect == Connect::Remote;
         let client = match connect {
             Connect::Config(client) => client,
-            Connect::Claude | Connect::Other => McpClient::ClaudeDesktop,
-            Connect::Remote => return self.copy_the_public_address(tile, cx),
+            Connect::Claude | Connect::Other | Connect::Remote => McpClient::ClaudeDesktop,
         };
-        act!(
-            cx,
-            self.backend,
-            AppAction::OpenMcpConnect,
-            client = client.as_str()
-        );
+        let named = if remote { tile } else { client.as_str() };
+        act!(cx, self.backend, AppAction::OpenMcpConnect, client = named);
         self.backend.record(snob_core::telemetry::Event::Screen {
             screen: snob_core::telemetry::Screen::McpConnect,
         });
@@ -692,12 +693,18 @@ impl SettingsPage {
             tile,
             client,
             config: None,
+            remote,
+            address: remote.then(|| self.public_address()).flatten(),
             copied: false,
             focus,
             close,
             from,
         });
-        self.make_the_config(cx);
+        if remote {
+            cx.notify();
+        } else {
+            self.make_the_config(cx);
+        }
     }
 
     /// Shows `client`'s configuration in place of the one shown: Claude's
@@ -739,8 +746,8 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Copies what the client shown adds, the command or the configuration,
-    /// and says so.
+    /// Copies what the client shown adds, the command, the configuration or
+    /// the public address, and says so.
     pub(crate) fn copy_the_config(&mut self, cx: &mut Context<Self>) {
         let Some(shown) = &mut self.connecting else {
             return;
@@ -748,14 +755,18 @@ impl SettingsPage {
         let Some(text) = shown.text().map(str::to_string) else {
             return;
         };
-        let (client, tile) = (shown.client, shown.tile);
+        let (client, tile, remote) = (shown.client, shown.tile, shown.remote);
         shown.copied = true;
-        act!(
-            cx,
-            self.backend,
-            AppAction::CopyMcpConfig,
-            client = client.as_str()
-        );
+        if remote {
+            act!(cx, self.backend, AppAction::CopyMcpAddress);
+        } else {
+            act!(
+                cx,
+                self.backend,
+                AppAction::CopyMcpConfig,
+                client = client.as_str()
+            );
+        }
         self.system.copy(&text, cx);
         self.mcp_said = Some(McpSaid::Copied(tile));
         self.say_mcp(cx);
@@ -911,23 +922,10 @@ impl SettingsPage {
         .detach();
     }
 
-    /// For a client that reaches snob only at a public https address: copies
-    /// it when a tunnel's is kept, and says how to serve one when not.
-    fn copy_the_public_address(&mut self, tile: &'static str, cx: &mut Context<Self>) {
-        let public = self
-            .mcp
-            .as_ref()
-            .and_then(|mcp| mcp.as_ref())
-            .and_then(|mcp| mcp.public_url.as_ref().and(mcp.address.clone()));
-        if let Some(address) = &public {
-            act!(cx, self.backend, AppAction::CopyMcpAddress);
-            self.system.copy(address, cx);
-        }
-        self.mcp_said = Some(McpSaid::Remote {
-            tile,
-            copied: public.is_some(),
-        });
-        self.say_mcp(cx);
+    /// The address a tunnel serves snob at, when one is kept.
+    fn public_address(&self) -> Option<String> {
+        let mcp = self.mcp.as_ref()?.as_ref()?;
+        mcp.public_url.as_ref().and(mcp.address.clone())
     }
 
     /// Copies the address clients reach `snob mcp --listen` at.

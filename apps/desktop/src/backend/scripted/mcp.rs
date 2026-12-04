@@ -17,6 +17,12 @@ impl Script<'_> {
         self.0.mcp_key = true;
         self
     }
+
+    /// From now on Claude Code's configuration has no command to run.
+    pub fn mcp_no_command(&mut self) -> &mut Self {
+        self.0.mcp_no_command = true;
+        self
+    }
 }
 
 fn settings(state: &State) -> McpSettings {
@@ -50,7 +56,7 @@ impl McpBackend for Scripted {
     }
 
     fn mcp_client_config(&self, client: McpClient) -> Answer<Option<McpClientConfig>> {
-        self.answer(Asked::McpClientConfig(client), move |_| {
+        self.answer(Asked::McpClientConfig(client), move |state| {
             Some(McpClientConfig {
                 client,
                 remote: None,
@@ -61,7 +67,7 @@ impl McpBackend for Scripted {
                 whereto: "Add it where the client keeps its servers.".into(),
                 warnings: Vec::new(),
                 advice: Vec::new(),
-                command: (client == McpClient::ClaudeCode).then(|| {
+                command: (client == McpClient::ClaudeCode && !state.mcp_no_command).then(|| {
                     "claude mcp add --transport stdio --scope user snob -- snob mcp".into()
                 }),
             })

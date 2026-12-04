@@ -165,15 +165,24 @@ impl EngineBackend {
         self
     }
 
-    /// Says the same sizes on every run, whatever is on disk, and the same
-    /// moment for when every list was read, so a picture of them is the
-    /// same on every machine. **Only what is shown**: clearing the cache
+    /// Says the same sizes on every run, whatever is on disk, the same
+    /// moment for when every list was read, and one version of snob in the
+    /// MCP settings, so a picture of them is the same on every machine. **Only what is shown**: clearing the cache
     /// still removes it.
     #[cfg(feature = "testing")]
     #[must_use]
     pub fn fixing_storage(mut self) -> Self {
         self.fixed_storage = true;
         self
+    }
+
+    /// The version of snob the MCP settings say with `fixing_storage`.
+    fn fixed_version(&self) -> Option<&'static str> {
+        #[cfg(feature = "testing")]
+        if self.fixed_storage {
+            return Some("1.2.3");
+        }
+        None
     }
 
     /// When every list is said to have been read with `fixing_storage`.

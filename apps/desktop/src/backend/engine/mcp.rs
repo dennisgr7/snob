@@ -13,9 +13,18 @@ use snob_engine::platform::log;
 use super::EngineBackend;
 use crate::backend::{Answer, McpBackend, McpChange, NotKept};
 
+/// The settings, saying `version` of snob when one is fixed.
+fn with_version(mut settings: McpSettings, version: Option<&str>) -> McpSettings {
+    if let Some(version) = version {
+        settings.version = version.into();
+    }
+    settings
+}
+
 impl McpBackend for EngineBackend {
     fn mcp_settings(&self) -> Answer<Option<McpSettings>> {
         let engine = self.engine.clone();
+        let fixed = self.fixed_version();
         self.runtime.run(move || async move {
             match engine
                 .run::<api::mcp::Settings>(
@@ -24,7 +33,7 @@ impl McpBackend for EngineBackend {
                 )
                 .await
             {
-                Ok(settings) => Some(settings),
+                Ok(settings) => Some(with_version(settings, fixed)),
                 Err(failure) => {
                     log::failed(
                         &failure
@@ -39,6 +48,7 @@ impl McpBackend for EngineBackend {
 
     fn change_mcp(&self, change: McpChange) -> Answer<Result<McpSettings, NotKept>> {
         let engine = self.engine.clone();
+        let fixed = self.fixed_version();
         self.runtime.run(move || async move {
             engine
                 .run::<api::mcp::Settings>(
@@ -46,6 +56,7 @@ impl McpBackend for EngineBackend {
                     api::mcp::settings::Request::Change(change),
                 )
                 .await
+                .map(|settings| with_version(settings, fixed))
                 .map_err(|failure| {
                     log::failed(
                         &failure

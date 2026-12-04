@@ -269,9 +269,11 @@ Antigravity, Cursor, Grok, Muse and Other. A tile opens a dialog that shows, in 
 app's language, how to add snob to that client and what to add, the one command for
 Claude Code (`McpClientConfig::command`) and otherwise the configuration, copied only on
 its button; Claude's tile chooses there between Claude Desktop and Claude Code, and
-Other shows the `mcpServers` most clients take. A client that reaches only a public
-HTTPS address (Grok, Muse) copies that address once one is kept and otherwise says how
-to serve it. Then, folded until opened, the permissions (follow and unfollow, and a
+Other shows the `mcpServers` most clients take, and Claude Code, given no command, the
+configuration for `.mcp.json`. A client that reaches only a public HTTPS address (Grok,
+Muse) opens the same dialog with no configuration made: once a public address is kept it
+says to add a custom connector with it, shows it and copies it, and otherwise says how
+to serve one, with nothing to copy. Then, folded until opened, the permissions (follow and unfollow, and a
 reel's like, each its own switch, how many a day only while there are any, which yes a
 chat may give, any account and the card) and the advanced part (where downloads go,
 chosen in the system's dialog or back to the default; the address to serve at and the
@@ -538,8 +540,10 @@ steps as pictures, one of the window when it failed, and the app's log.
   of the same ones on every machine. That changes the list alone: a session is still
   sent as a browser that is installed.
 - **A test build says the same sizes of what is kept when told** (`--fixed-storage`),
-  for the same reason, and that every list was last read at one fixed moment
-  (`fixed_scan`). That changes what is shown alone: clearing the cache still removes it.
+  for the same reason, that every list was last read at one fixed moment
+  (`fixed_scan`) and that the MCP settings say one version of snob, 1.2.3
+  (`fixed_version`). That changes what is shown alone: clearing the cache still
+  removes it.
 - **A test build says every moment against the now it is told** (`--fixed-now`,
   `ui::now`), so a picture says the same whatever the day it is taken; told one, an
   automation's page does not read its runs again by itself, and the Reels progress bar
