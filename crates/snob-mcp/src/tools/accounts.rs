@@ -104,9 +104,10 @@ pub fn accounts_list_spec() -> Spec {
                       when it names none), whether a session is stored for it (session: \
                       null means it was signed out and can act as nobody until the \
                       person signs in again), and when it was last used. Sends nothing. \
-                      Pass a username or a pk from here as as_account on any other \
-                      tool to act as that account for that call; nothing here changes \
-                      which one is active.",
+                      One with access not_allowed is not allowed to agents: its note says \
+                      how the person allows it, and a call as it is refused. Pass a username or \
+                      a pk from here as as_account on any other tool to act as that \
+                      account for that call; nothing here changes which one is active.",
         input: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         read_only: true,
         destructive: false,
@@ -152,7 +153,7 @@ pub fn account_specs() -> [Spec; 3] {
             description: "Signs every account out of snob on this machine, as snob_logout \
                           does one: their stored sessions and browser profiles are deleted \
                           and their running walks stopped; what was stored of their lists \
-                          stays. Only after a yes from the person for that one call: the \
+                          stays. Accounts not allowed to agents are left alone (left_alone). Only after a yes from the person for that one call: the \
                           client asks, or the call comes back with status \
                           confirmation_required and a question to put to them, word for \
                           word. Nothing is closed on Instagram's side. After it, nothing can \
@@ -175,7 +176,9 @@ pub fn account_specs() -> [Spec; 3] {
                           account's session, stored lists, jobs and browser profile; without, \
                           everything, every account's, the settings, the monitor's \
                           configuration and secrets, and the MCP key, which may end what this \
-                          server accepts. Only the program stays. It cannot be undone. Only \
+                          server accepts. Only the program stays. Accounts not allowed to \
+                          agents are left alone, with all else (left_alone). It cannot be \
+                          undone. Only \
                           after a yes from the person for that one call: the client asks, or \
                           the call comes back with status confirmation_required and a \
                           question to put to them, word for word. Sends nothing to \

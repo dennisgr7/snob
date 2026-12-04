@@ -357,17 +357,15 @@ impl Server {
     }
 
     /// [`Self::unreachable`] for the tools that name an account of their own,
-    /// or every one: `snob_account_use` an account that is not exposed, and
-    /// signing out or purging every account while one is not.
+    /// of their own: `snob_account_use` an account that is not exposed.
+    /// Signing out or purging every account is not refused: it takes the
+    /// exposed ones and leaves the others alone.
     fn unreachable_by(&self, tool: &str, arguments: Option<&JsonObject>) -> Option<String> {
         let named = arguments
             .and_then(|arguments| arguments.get("account"))
             .and_then(Value::as_str);
         match (tool, named) {
             ("snob_account_use", Some(account)) => self.unreachable(Some(account)),
-            ("snob_logout_all", _) | ("snob_purge", None) => {
-                snob_engine::agents::mcp_server::unreachable_any(&self.env.paths)
-            }
             _ => None,
         }
     }
@@ -521,7 +519,12 @@ const BASE_SAID: &str = " Prefer stored answers (mode \"stored\") and dry runs w
                          Signing in is the person's: they run \"snob login\" in their own \
                          terminal. Never ask for a password or a session id, and never run \
                          \"snob login\" yourself. snob_logout signs one account out of snob \
-                         here, only after the person says yes to its question.";
+                         here, only after the person says yes to its question. A call that \
+                         came back account_not_exposed did nothing: the person has not allowed \
+                         agents to use that account. They allow it in snob, under Settings, \
+                         Agents (MCP), Permissions, Accounts to expose, or with \"snob mcp \
+                         settings --expose-account <username or pk>\" in a terminal; tell them \
+                         so, and never use another account in its place.";
 
 /// What the instructions say of the writes, and only when the server was
 /// started with `--allow-writes`: a server that offers no write has no cap
@@ -533,6 +536,7 @@ const WRITES_SAID: &str = " Writes: follows, unfollows and likes are capped at a
 /// What the instructions say of acting as an account, and only when the
 /// server was started with `--any-account`.
 const ACCOUNTS_SAID: &str = " Accounts: several may be signed in here. snob_accounts lists them, \
+                             those the person has not allowed marked access not_allowed, \
                              and as_account on a call says which one it acts as, the active one \
                              when left out. Each has its own budget, cooldown, stored lists and \
                              jobs, so pass the same as_account to snob_status, snob_job and a \
@@ -2533,10 +2537,10 @@ mod tests {
     };
 
     /// What the tools' descriptions cost an agent's context in every session,
-    /// with everything on offer: 24,020 bytes when measured (2026-12-01), from
+    /// with everything on offer: 24,317 bytes when measured (2026-12-04), from
     /// 28,748 before the mechanics of a call moved into its arguments'
     /// descriptions and what lies between the tools into the instructions.
-    const DESCRIBED_AT_MOST: usize = 24_200;
+    const DESCRIBED_AT_MOST: usize = 24_400;
 
     /// The most one description takes, and the most each of the four that
     /// were longest (2,978, 2,399, 2,117 and 1,604 bytes) takes now.

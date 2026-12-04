@@ -13,7 +13,7 @@ use snob_core::{Epoch, Pk};
 use crate::foundations::exit::ExitError;
 use crate::session::app::Viewer;
 use snob_core::doc::ViewerRef;
-use snob_core::doc::accounts::{AccountRow as AccountRowDoc, Accounts, Kept, Used};
+use snob_core::doc::accounts::{Access, AccountRow as AccountRowDoc, Accounts, Kept, Used};
 use snob_core::outcome::Outcome;
 
 /// The username `pk` last signed in with, if it is registered and had one.
@@ -252,6 +252,8 @@ impl AccountList {
                     active: row.active,
                     session: row.session.and_then(Kept::parse),
                     last_used: row.last_used,
+                    access: Access::Allowed,
+                    note: None,
                 })
                 .collect(),
             viewer: self.viewer.as_ref().map(reference),

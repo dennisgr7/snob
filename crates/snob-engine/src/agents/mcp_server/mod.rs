@@ -329,6 +329,8 @@ pub fn exposed_count(paths: &AppPaths, stored: &Stored) -> usize {
         .unwrap_or(0)
 }
 
+pub use snob_core::doc::accounts::NOT_ALLOWED;
+
 /// Why agents may not reach the account `pk`, read from the settings as they
 /// are kept **now**: a server reads the rest when it starts, but an account
 /// hidden stops being reachable at the next call. `None`: it may be reached.
@@ -337,9 +339,8 @@ pub fn unreachable(paths: &AppPaths, pk: Pk) -> Option<String> {
     match stored(paths) {
         Ok(kept) if kept.exposes(pk) => None,
         Ok(_) => Some(format!(
-            "the account {pk} is not exposed to agents; the person chooses the accounts \
-             agents can reach under \"Accounts to expose\" in the app's Agents settings, or \
-             with \"snob mcp settings --expose-account\""
+            "agents may not act as the account {pk}. {NOT_ALLOWED} Nothing was done; it is the \
+             person's to allow, and no other account is used in its place."
         )),
         Err(_) => Some(
             "the MCP settings could not be read, so no account can be reached; \
@@ -349,25 +350,16 @@ pub fn unreachable(paths: &AppPaths, pk: Pk) -> Option<String> {
     }
 }
 
-/// Why a call that reaches every account signed in here (signing every one out,
-/// purging all of them) may not run: one is not exposed to agents. `None`
-/// when all are, or none is hidden.
-pub fn unreachable_any(paths: &AppPaths) -> Option<String> {
-    let kept = match stored(paths) {
-        Ok(kept) => kept,
-        Err(_) => return unreachable(paths, Pk::new(0)),
-    };
-    let registry = Registry::load(paths).ok()?;
-    registry
-        .accounts
-        .iter()
-        .find(|a| !kept.exposes(a.pk))
-        .map(|hidden| {
-            format!(
-                "this reaches every account signed in here, and the account {} is not exposed to agents",
-                hidden.pk
-            )
-        })
+/// The accounts an agent's call that reaches every account may touch, and the
+/// ones it leaves alone because the person has not allowed agents to use
+/// them: the accounts of the registry, split. **Settings that cannot be read
+/// leave every one alone.**
+pub fn split_for_agent(paths: &AppPaths) -> (Vec<Pk>, Vec<Pk>) {
+    let everyone = Registry::known_accounts(paths);
+    match stored(paths) {
+        Ok(kept) => everyone.into_iter().partition(|pk| kept.exposes(*pk)),
+        Err(_) => (Vec::new(), everyone),
+    }
 }
 
 /// The accounts signed in here, each with whether agents may reach it.
@@ -878,7 +870,8 @@ mod tests {
         keep(&paths, &hidden).unwrap();
         assert!(unreachable(&paths, Pk::new(22)).is_some());
         assert!(unreachable(&paths, Pk::new(11)).is_none());
-        assert!(unreachable_any(&paths).is_some());
+        let (reached, left) = split_for_agent(&paths);
+        assert_eq!((reached, left), (vec![Pk::new(11)], vec![Pk::new(22)]));
         let back = changed(
             &hidden,
             &Change {

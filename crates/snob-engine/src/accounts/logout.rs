@@ -410,5 +410,6 @@ pub async fn leave(
         jobs_stopped,
         jobs_settled,
         text: SignedOut::said(had_session, profiles_deleted, who.sweep),
+        left_alone: Vec::new(),
     })
 }

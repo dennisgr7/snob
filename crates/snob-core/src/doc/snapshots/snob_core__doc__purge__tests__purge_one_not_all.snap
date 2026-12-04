@@ -9,6 +9,7 @@ expression: "serde_json::to_string_pretty(&purged.to_json()).unwrap()"
   },
   "jobs_settled": true,
   "jobs_stopped": 0,
+  "left_alone": [],
   "not_removed": 2,
   "removed": true,
   "removes": [

@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use super::schema::{self, Described, array, boolean, integer, nullable, object, string};
 use super::{Carry, Document, ViewerRef, json};
+use crate::Pk;
 use crate::outcome::Outcome;
 
 /// A purge: what it removes, and how it went.
@@ -37,6 +38,9 @@ pub struct Purged {
     pub watch_file: Option<String>,
     /// The last line a person is told.
     pub text: String,
+    /// The accounts an agent's purge of everything left alone, since the
+    /// person has not allowed agents to use them; empty otherwise.
+    pub left_alone: Vec<Pk>,
 }
 
 impl Purged {
@@ -44,6 +48,29 @@ impl Purged {
     pub const DRY_RUN: &'static str = "Nothing was deleted (--dry-run).";
     pub const DONE: &'static str = "Done.";
     pub const NOT_ALL: &'static str = "Some of it could not be removed.";
+    pub const NOTHING_ALLOWED: &'static str =
+        "Nothing was deleted: the person has not allowed agents to use any account signed in here.";
+
+    #[must_use]
+    pub fn with_text(mut self, text: &str) -> Self {
+        self.text = text.to_string();
+        self
+    }
+
+    /// This purge of the accounts agents may use, with `left_alone` (the ones
+    /// the person has not allowed) said and kept apart.
+    #[must_use]
+    pub fn leaving_alone(mut self, left_alone: Vec<Pk>) -> Self {
+        if !left_alone.is_empty() {
+            self.text = format!(
+                "{}\n{}",
+                self.text,
+                super::accounts::left_alone_line(&left_alone)
+            );
+        }
+        self.left_alone = left_alone;
+        self
+    }
 }
 
 impl Document for Purged {
@@ -79,6 +106,7 @@ impl Described for Purged {
                                   watched_as_viewer: _,
                                   watch_file: _,
                                   text: _,
+                                  left_alone: _,
                               }| {};
         object(&[
             ("account", nullable(schema::viewer())),
@@ -92,6 +120,7 @@ impl Described for Purged {
             ("watched_as_viewer", integer()),
             ("watch_file", nullable(string())),
             ("text", string()),
+            ("left_alone", array(integer())),
         ])
     }
 }
@@ -115,7 +144,9 @@ pub fn everything() -> Purged {
         watched_as_viewer: 0,
         watch_file: None,
         text: Purged::DONE.into(),
+        left_alone: Vec::new(),
     }
+    .leaving_alone(vec![Pk::new(44)])
 }
 
 /// One account's purge, which left its directory and its session behind.
@@ -140,6 +171,7 @@ pub fn one_not_all() -> Purged {
         watched_as_viewer: 1,
         watch_file: Some("/home/someone/.config/snob-ig/watch.toml".into()),
         text: Purged::NOT_ALL.into(),
+        left_alone: Vec::new(),
     }
 }
 
@@ -158,6 +190,7 @@ pub fn nothing() -> Purged {
         watched_as_viewer: 0,
         watch_file: None,
         text: Purged::NOTHING_STORED.into(),
+        left_alone: Vec::new(),
     }
 }
 

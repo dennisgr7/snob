@@ -30,6 +30,43 @@ pub struct AccountRow {
     pub session: Option<Kept>,
     /// When its database last changed.
     pub last_used: Option<Epoch>,
+    /// Whether an agent may act as it: the person allows each account under
+    /// "Accounts to expose" (`snob mcp settings --expose-account`).
+    pub access: Access,
+    /// What an agent is to tell the person when `access` is `not_allowed`;
+    /// `null` otherwise.
+    pub note: Option<String>,
+}
+
+/// What an agent is told of an account the person has not allowed: where
+/// they allow it, in the app and from a terminal.
+pub const NOT_ALLOWED: &str = "The person has not allowed agents to use this account: they allow it \
+     in snob, under Settings, Agents (MCP), Permissions, Accounts to expose, or by running \
+     \"snob mcp settings --expose-account <username or pk>\" in a terminal.";
+
+/// The line that says which accounts a call that reaches every account
+/// left alone, and why.
+pub fn left_alone_line(left_alone: &[Pk]) -> String {
+    let named: Vec<String> = left_alone.iter().map(Pk::to_string).collect();
+    format!("Left alone ({}): {NOT_ALLOWED}", named.join(", "))
+}
+
+/// Whether agents may reach an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    Allowed,
+    NotAllowed,
+}
+
+impl Access {
+    /// The token, as the document writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allowed => "allowed",
+            Self::NotAllowed => "not_allowed",
+        }
+    }
 }
 
 /// Where an account's session is kept.
@@ -83,7 +120,12 @@ impl Described for Accounts {
                                       active: _,
                                       session: _,
                                       last_used: _,
+                                      access: _,
+                                      note: _,
                                   }| {};
+        let _: fn(Access) = |access| match access {
+            Access::Allowed | Access::NotAllowed => {}
+        };
         let _: fn(Kept) = |kept| match kept {
             Kept::Keyring | Kept::File | Kept::Unreadable => {}
         };
@@ -100,6 +142,8 @@ impl Described for Accounts {
                         nullable(tokens(&[Kept::Keyring, Kept::File, Kept::Unreadable])),
                     ),
                     ("last_used", nullable(integer())),
+                    ("access", tokens(&[Access::Allowed, Access::NotAllowed])),
+                    ("note", nullable(string())),
                 ])),
             ),
             ("viewer", nullable(schema::viewer())),
@@ -159,6 +203,8 @@ pub fn listed() -> Accounts {
                 active: true,
                 session: Some(Kept::File),
                 last_used: Some(Epoch::new(1_790_000_000)),
+                access: Access::Allowed,
+                note: None,
             },
             AccountRow {
                 pk: Pk::new(7),
@@ -166,6 +212,8 @@ pub fn listed() -> Accounts {
                 active: false,
                 session: None,
                 last_used: None,
+                access: Access::NotAllowed,
+                note: Some(NOT_ALLOWED.into()),
             },
         ],
         viewer: Some(ViewerRef {

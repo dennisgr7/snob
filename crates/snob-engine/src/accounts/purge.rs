@@ -344,6 +344,63 @@ pub async fn carry_out(
     Ok(document(plan, watched, Some(&outcome), Purged::DONE))
 }
 
+/// What an agent's purge of everything does when the person has not allowed
+/// agents to use every account: **the accounts `exposed` go, each as
+/// `purge --account` does it, and nothing else**: not the settings, the
+/// monitor's configuration, the secrets, nor the MCP key. `left_alone` stay
+/// untouched, and are said.
+pub async fn carry_out_exposed(
+    store: &SecretStore,
+    app_paths: &AppPaths,
+    exposed: &[Pk],
+    left_alone: Vec<Pk>,
+) -> Result<Purged> {
+    let mut merged: Option<Purged> = None;
+    for viewer in exposed_viewers(app_paths, exposed) {
+        let (plan, watched) = planned(store, app_paths, Some(viewer));
+        let one = carry_out(&plan, watched.as_ref(), store, app_paths, true).await?;
+        merged = Some(match merged {
+            None => one,
+            Some(mut all) => {
+                all.removes.extend(one.removes);
+                all.removed |= one.removed;
+                all.session |= one.session;
+                all.jobs_stopped += one.jobs_stopped;
+                all.jobs_settled &= one.jobs_settled;
+                all.not_removed += one.not_removed;
+                all.session_survived |= one.session_survived;
+                all.watched_as_viewer += one.watched_as_viewer;
+                all.text = one.text;
+                all
+            }
+        });
+    }
+    let mut done = merged.unwrap_or_else(|| document(&Plan::default(), None, None, ""));
+    done.account = None;
+    done.watch_file = None;
+    if exposed.is_empty() {
+        done.text = Purged::NOTHING_ALLOWED.to_string();
+    } else if done.not_removed > 0 {
+        done.text = Purged::NOT_ALL.to_string();
+    } else {
+        done.text = Purged::DONE.to_string();
+    }
+    Ok(done.leaving_alone(left_alone))
+}
+
+/// What goes of the accounts `exposed`, one plan each, for the question an
+/// agent's yes is asked with.
+pub fn exposed_viewers(app_paths: &AppPaths, exposed: &[Pk]) -> Vec<Viewer> {
+    let registry = Registry::load(app_paths).unwrap_or_default();
+    exposed
+        .iter()
+        .map(|pk| Viewer {
+            pk: *pk,
+            username: registry.get(*pk).map(|account| account.username.clone()),
+        })
+        .collect()
+}
+
 /// The document of `plan` before it ran (`outcome` `None`: nothing stored,
 /// or a dry run, which `text` says), or after.
 pub fn document(
@@ -377,6 +434,7 @@ pub fn document(
         watched_as_viewer: watched.map_or(0, |watched| watched.count),
         watch_file: watched.map(|watched| watched.config_path.display().to_string()),
         text: text.to_string(),
+        left_alone: Vec::new(),
     }
 }
 

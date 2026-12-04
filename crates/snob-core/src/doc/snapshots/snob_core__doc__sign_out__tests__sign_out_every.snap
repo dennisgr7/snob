@@ -11,6 +11,9 @@ expression: "serde_json::to_string_pretty(&signed_out.to_json()).unwrap()"
   "had_session": false,
   "jobs_settled": false,
   "jobs_stopped": 0,
+  "left_alone": [
+    44
+  ],
   "profiles_deleted": false,
-  "text": "There was no session stored."
+  "text": "There was no session stored.\nLeft alone (44): The person has not allowed agents to use this account: they allow it in snob, under Settings, Agents (MCP), Permissions, Accounts to expose, or by running \"snob mcp settings --expose-account <username or pk>\" in a terminal."
 }

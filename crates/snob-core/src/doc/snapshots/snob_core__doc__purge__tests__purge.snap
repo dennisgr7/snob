@@ -6,6 +6,9 @@ expression: "serde_json::to_string_pretty(&purged.to_json()).unwrap()"
   "account": null,
   "jobs_settled": true,
   "jobs_stopped": 1,
+  "left_alone": [
+    44
+  ],
   "not_removed": 0,
   "removed": true,
   "removes": [
@@ -15,7 +18,7 @@ expression: "serde_json::to_string_pretty(&purged.to_json()).unwrap()"
   ],
   "session": true,
   "session_survived": false,
-  "text": "Done.",
+  "text": "Done.\nLeft alone (44): The person has not allowed agents to use this account: they allow it in snob, under Settings, Agents (MCP), Permissions, Accounts to expose, or by running \"snob mcp settings --expose-account <username or pk>\" in a terminal.",
   "watch_file": null,
   "watched_as_viewer": 0
 }

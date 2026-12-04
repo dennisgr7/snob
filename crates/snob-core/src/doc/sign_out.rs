@@ -27,9 +27,14 @@ pub struct SignedOut {
     pub jobs_settled: bool,
     /// The lines a person is told, one a line.
     pub text: String,
+    /// The accounts an agent's sign-out of every account left alone, since
+    /// the person has not allowed agents to use them; empty otherwise.
+    pub left_alone: Vec<Pk>,
 }
 
 impl SignedOut {
+    pub const NOTHING_ALLOWED: &'static str = "Nothing was signed out: the person has not allowed agents to use any account signed in here.";
+
     /// What a person is told of a sign-out: the session, then the profiles.
     pub fn said(had_session: bool, profiles_deleted: bool, every_profile: bool) -> String {
         let mut lines = vec![if had_session {
@@ -45,6 +50,21 @@ impl SignedOut {
             });
         }
         lines.join("\n")
+    }
+
+    /// This sign-out of the accounts agents may use, with `left_alone` (the
+    /// ones the person has not allowed) said and kept apart.
+    #[must_use]
+    pub fn leaving_alone(mut self, left_alone: Vec<Pk>) -> Self {
+        if !left_alone.is_empty() {
+            self.text = format!(
+                "{}\n{}",
+                self.text,
+                super::accounts::left_alone_line(&left_alone)
+            );
+        }
+        self.left_alone = left_alone;
+        self
     }
 }
 
@@ -67,6 +87,7 @@ impl Described for SignedOut {
                                      jobs_stopped: _,
                                      jobs_settled: _,
                                      text: _,
+                                     left_alone: _,
                                  }| {};
         object(&[
             ("accounts", array(integer())),
@@ -76,6 +97,7 @@ impl Described for SignedOut {
             ("jobs_stopped", integer()),
             ("jobs_settled", boolean()),
             ("text", string()),
+            ("left_alone", array(integer())),
         ])
     }
 }
@@ -92,6 +114,7 @@ pub fn one() -> SignedOut {
         jobs_stopped: 1,
         jobs_settled: true,
         text: SignedOut::said(true, true, false),
+        left_alone: Vec::new(),
     }
 }
 
@@ -106,7 +129,9 @@ pub fn every() -> SignedOut {
         jobs_stopped: 0,
         jobs_settled: false,
         text: SignedOut::said(false, false, true),
+        left_alone: Vec::new(),
     }
+    .leaving_alone(vec![Pk::new(44)])
 }
 
 #[cfg(any(test, feature = "samples"))]

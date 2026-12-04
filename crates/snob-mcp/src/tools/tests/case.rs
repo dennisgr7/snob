@@ -749,6 +749,11 @@ async fn an_account_not_exposed_is_refused_and_the_others_are_served() {
     snob_engine::agents::mcp_server::keep(&sandbox.paths, &hidden).unwrap();
     let refused = sandbox.client.call("snob_probe", json!({})).await;
     assert_eq!(refused["error"]["code"], "account_not_exposed", "{refused}");
+    let why = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        why.contains("Accounts to expose") && why.contains("snob mcp settings --expose-account"),
+        "{refused}"
+    );
     sandbox.switch_to(OTHER);
     let served = sandbox.client.call("snob_probe", json!({})).await;
     assert!(served.get("error").is_none(), "{served}");

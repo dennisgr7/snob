@@ -5440,6 +5440,12 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
             "jobs_stopped": {
               "type": "integer"
             },
+            "left_alone": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
             "profiles_deleted": {
               "type": "boolean"
             },
@@ -5466,7 +5472,8 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
             "profiles_deleted",
             "jobs_stopped",
             "jobs_settled",
-            "text"
+            "text",
+            "left_alone"
           ],
           "type": "object"
         },
@@ -5548,7 +5555,7 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
   {
     "name": "snob_accounts",
     "title": "The accounts signed in here",
-    "description": "The accounts signed in to snob on this machine: each one's pk and username, whether it is the active one (the one a call acts as when it names none), whether a session is stored for it (session: null means it was signed out and can act as nobody until the person signs in again), and when it was last used. Sends nothing. Pass a username or a pk from here as as_account on any other tool to act as that account for that call; nothing here changes which one is active.",
+    "description": "The accounts signed in to snob on this machine: each one's pk and username, whether it is the active one (the one a call acts as when it names none), whether a session is stored for it (session: null means it was signed out and can act as nobody until the person signs in again), and when it was last used. Sends nothing. One with access not_allowed is not allowed to agents: its note says how the person allows it, and a call as it is refused. Pass a username or a pk from here as as_account on any other tool to act as that account for that call; nothing here changes which one is active.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
@@ -5561,12 +5568,29 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
             "accounts": {
               "items": {
                 "properties": {
+                  "access": {
+                    "enum": [
+                      "allowed",
+                      "not_allowed",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "active": {
                     "type": "boolean"
                   },
                   "last_used": {
                     "type": [
                       "integer",
+                      "null"
+                    ]
+                  },
+                  "note": {
+                    "type": [
+                      "string",
                       "null"
                     ]
                   },
@@ -5597,7 +5621,9 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
                   "username",
                   "active",
                   "session",
-                  "last_used"
+                  "last_used",
+                  "access",
+                  "note"
                 ],
                 "type": "object"
               },
@@ -5909,7 +5935,7 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
   {
     "name": "snob_logout_all",
     "title": "Sign every account out of snob",
-    "description": "Signs every account out of snob on this machine, as snob_logout does one: their stored sessions and browser profiles are deleted and their running walks stopped; what was stored of their lists stays. Only after a yes from the person for that one call: the client asks, or the call comes back with status confirmation_required and a question to put to them, word for word. Nothing is closed on Instagram's side. After it, nothing can act as any account until the person signs in again with \"snob login\" in their own terminal, which you cannot do for them.",
+    "description": "Signs every account out of snob on this machine, as snob_logout does one: their stored sessions and browser profiles are deleted and their running walks stopped; what was stored of their lists stays. Accounts not allowed to agents are left alone (left_alone). Only after a yes from the person for that one call: the client asks, or the call comes back with status confirmation_required and a question to put to them, word for word. Nothing is closed on Instagram's side. After it, nothing can act as any account until the person signs in again with \"snob login\" in their own terminal, which you cannot do for them.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -5954,6 +5980,12 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
             "jobs_stopped": {
               "type": "integer"
             },
+            "left_alone": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
             "profiles_deleted": {
               "type": "boolean"
             },
@@ -5980,7 +6012,8 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
             "profiles_deleted",
             "jobs_stopped",
             "jobs_settled",
-            "text"
+            "text",
+            "left_alone"
           ],
           "type": "object"
         },
@@ -6062,7 +6095,7 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
   {
     "name": "snob_purge",
     "title": "Delete what snob keeps on this machine",
-    "description": "Deletes what snob keeps on this machine: with account, that account's session, stored lists, jobs and browser profile; without, everything, every account's, the settings, the monitor's configuration and secrets, and the MCP key, which may end what this server accepts. Only the program stays. It cannot be undone. Only after a yes from the person for that one call: the client asks, or the call comes back with status confirmation_required and a question to put to them, word for word. Sends nothing to Instagram, where sessions stay active until the person ends them.",
+    "description": "Deletes what snob keeps on this machine: with account, that account's session, stored lists, jobs and browser profile; without, everything, every account's, the settings, the monitor's configuration and secrets, and the MCP key, which may end what this server accepts. Only the program stays. Accounts not allowed to agents are left alone, with all else (left_alone). It cannot be undone. Only after a yes from the person for that one call: the client asks, or the call comes back with status confirmation_required and a question to put to them, word for word. Sends nothing to Instagram, where sessions stay active until the person ends them.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -6120,6 +6153,12 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
             "jobs_stopped": {
               "type": "integer"
             },
+            "left_alone": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
             "not_removed": {
               "type": "integer"
             },
@@ -6160,7 +6199,8 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
             "not_removed",
             "session_survived",
             "watched_as_viewer",
-            "text"
+            "text",
+            "left_alone"
           ],
           "type": "object"
         },

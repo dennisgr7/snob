@@ -7,7 +7,7 @@
 use serde::Serialize;
 use snob_core::doc::sign_out::SignedOut;
 
-use crate::accounts::logout::{self, Leaving};
+use crate::accounts::logout::{self, Leaving, Who};
 use crate::api::{
     About, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Question, Run, Sends, Spec,
     UseCase, WhenHeld,
@@ -48,6 +48,50 @@ fn question(leaving: &Leaving) -> Question {
     }
 }
 
+fn pks(pks: &[snob_core::Pk]) -> String {
+    pks.iter()
+        .map(|pk| pk.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The answer when no account is one agents may use: nothing was signed out.
+fn nothing_allowed(left: Vec<snob_core::Pk>) -> SignedOut {
+    SignedOut {
+        accounts: Vec::new(),
+        every_profile: false,
+        had_session: false,
+        profiles_deleted: false,
+        jobs_stopped: 0,
+        jobs_settled: true,
+        text: SignedOut::NOTHING_ALLOWED.to_string(),
+        left_alone: Vec::new(),
+    }
+    .leaving_alone(left)
+}
+
+/// Who leaves for `by`, and the accounts left alone: **an agent's sign-out of
+/// every account takes the ones the person allowed agents to use, and no
+/// other**, whose sessions and profiles stay (`mcp_server::split_for_agent`).
+fn who_leaves(
+    paths: &crate::store::paths::AppPaths,
+    viewer: Option<&crate::api::Viewer>,
+    leaving: &Leaving,
+    by: By,
+) -> anyhow::Result<(Who, Vec<snob_core::Pk>)> {
+    let mut who = leaving.who(paths, viewer)?;
+    let mut left = Vec::new();
+    if by == By::Agent && *leaving == Leaving::All {
+        let (reached, hidden) = crate::agents::mcp_server::split_for_agent(paths);
+        if !hidden.is_empty() {
+            who.leaving = reached;
+            who.sweep = false;
+            left = hidden;
+        }
+    }
+    Ok((who, left))
+}
+
 impl UseCase for SignOut {
     /// It sends nothing to Instagram, where the session stays active: it
     /// removes what is on this computer, in a cooldown too.
@@ -61,11 +105,29 @@ impl UseCase for SignOut {
     type Out = SignedOut;
 
     fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<SignedOut>, Failure> {
-        request
-            .leaving
-            .who(before.engine().paths(), before.viewer())?;
+        let (who, left) = who_leaves(
+            before.engine().paths(),
+            before.viewer(),
+            &request.leaving,
+            before.by(),
+        )?;
+        if !left.is_empty() && who.leaving.is_empty() {
+            return Ok(Ahead::Settled(nothing_allowed(left)));
+        }
+        let mut question = question(&request.leaving);
+        if !left.is_empty() {
+            question.text = format!(
+                "Sign the accounts agents may use ({}) out of snob on this computer? The \
+                 other accounts ({}) are left alone, since the person has not allowed agents \
+                 to use them. Their stored sessions and browser profiles are deleted and \
+                 their running walks stopped; signing in again is done with \"snob login\" in \
+                 a terminal.",
+                pks(&who.leaving),
+                pks(&left)
+            );
+        }
         Ok(Ahead::Ask {
-            question: question(&request.leaving),
+            question,
             at: AskAt::OfAnAgent,
         })
     }
@@ -73,8 +135,13 @@ impl UseCase for SignOut {
     fn run(cx: Cx, request: Request) -> Run<SignedOut> {
         Box::pin(async move {
             let engine = cx.engine();
-            let who = request.leaving.who(engine.paths(), cx.viewer())?;
-            Ok(logout::leave(engine.secrets(), engine.paths(), &who, cx.by() == By::Agent).await?)
+            let (who, left) = who_leaves(engine.paths(), cx.viewer(), &request.leaving, cx.by())?;
+            if !left.is_empty() && who.leaving.is_empty() {
+                return Ok(nothing_allowed(left));
+            }
+            let done =
+                logout::leave(engine.secrets(), engine.paths(), &who, cx.by() == By::Agent).await?;
+            Ok(done.leaving_alone(left))
         })
     }
 }
@@ -306,5 +373,73 @@ mod tests {
             .expect_err("no yes, no sign-out");
         assert_eq!(refused.reason(), Some(Reason::ConsentRequired));
         assert!(paths.account(ME).anybody_signed_in());
+    }
+
+    /// An agent's sign-out of every account takes the accounts agents may
+    /// use and leaves the others alone, saying so; with none allowed it
+    /// does nothing and says that.
+    #[tokio::test]
+    async fn an_agents_sign_out_of_every_account_leaves_the_hidden_alone() {
+        let (_tmp, engine, paths, secrets) = sandbox("agent-all", true).await;
+        crate::agents::mcp_server::keep(
+            &paths,
+            &crate::agents::mcp_server::Stored {
+                hidden_accounts: vec![OTHER],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let by_agent = || {
+            Call {
+                by: By::Agent,
+                ..Call::quiet(Who::Active)
+            }
+            .with_yes(crate::api::Yes::Person)
+        };
+        let done = engine
+            .run::<SignOut>(
+                by_agent(),
+                Request {
+                    leaving: Leaving::All,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(done.accounts, vec![ME]);
+        assert_eq!(done.left_alone, vec![OTHER]);
+        assert!(!done.every_profile);
+        assert!(done.text.contains("Left alone (43)"), "{}", done.text);
+        assert!(done.text.contains("--expose-account"), "{}", done.text);
+        assert!(!paths.account(ME).anybody_signed_in());
+        assert!(paths.account(OTHER).anybody_signed_in());
+        assert!(
+            secrets
+                .session_of(&paths.account(OTHER))
+                .load()
+                .unwrap()
+                .is_some()
+        );
+
+        crate::agents::mcp_server::keep(
+            &paths,
+            &crate::agents::mcp_server::Stored {
+                hidden_accounts: vec![ME, OTHER],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let nothing = engine
+            .run::<SignOut>(
+                by_agent(),
+                Request {
+                    leaving: Leaving::All,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(nothing.accounts.is_empty());
+        assert_eq!(nothing.left_alone, vec![ME, OTHER]);
+        assert!(nothing.text.starts_with(SignedOut::NOTHING_ALLOWED));
+        assert!(paths.account(OTHER).anybody_signed_in());
     }
 }

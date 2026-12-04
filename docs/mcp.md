@@ -378,11 +378,20 @@ takes no permit and is not counted.
   anything runs, and before a yes is asked, with `account_not_exposed`; nothing falls
   back to another account, so an agent whose active account is hidden is told so and
   names an exposed one when it may name one. A card for a hidden account is refused the
-  same; a task of one is unknown; `snob_account_use` of one is refused; `snob_accounts`
-  (`api::accounts::Accounts`, for an agent) lists only exposed accounts and no `active`
-  that is not one; `snob_logout_all` and a `snob_purge` of everything are refused while
-  any account is hidden, since they reach it. A failing read of `mcp.json` reaches no
-  account.
+  same; a task of one is unknown; `snob_account_use` of one is refused. **The person is
+  told where to allow it**, in the refusal, in the server's instructions and in the
+  tools' notes, always the same way: in snob, under Settings, Agents (MCP), Permissions,
+  Accounts to expose, or with `snob mcp settings --expose-account <username or pk>` in a
+  terminal (`mcp_server::NOT_ALLOWED`, never reworded). `snob_accounts`
+  (`api::accounts::Accounts`, for an agent) lists **every** account, a hidden one with
+  `access: "not_allowed"` and a `note` saying that, and no `active` that is not
+  exposed; a person's list is all `allowed`. **`snob_logout_all` and a `snob_purge` of
+  everything are not refused for a hidden account: they skip it** (`left_alone`, and a
+  line of `text`): the first signs out the exposed accounts alone, the second purges
+  each exposed account as `purge --account` does and removes nothing else (not the
+  settings, the monitor's configuration, the secrets or the MCP key). With every
+  account hidden, they do nothing and say so. The question of the yes names both
+  lists. A failing read of `mcp.json` reaches no account.
 - **A call may name an account** (`as_account`, and `snob_accounts` listed) when the
   server was started with `--any-account` or with two or more accounts signed in here
   exposed (`mcp_server::naming`, decided when it starts), and never on a server held to

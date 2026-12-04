@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::api::{By, Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 use crate::session::account;
-use snob_core::doc::accounts::Accounts as Listed;
+use snob_core::doc::accounts::{Access, Accounts as Listed};
 
 pub struct Accounts;
 
@@ -45,11 +45,15 @@ impl UseCase for Accounts {
             let engine = cx.engine();
             let listed = account::listed(engine.secrets(), engine.paths(), cx.viewer().cloned())?;
             let mut told = listed.document();
-            // An agent is told of no account it may not reach.
+            // **Every front is told which accounts agents may not use**, an
+            // agent too, with what to tell the person: acting as one stays
+            // refused.
             if cx.by() == By::Agent {
                 let kept = crate::agents::mcp_server::stored(engine.paths())?;
-                told.accounts.retain(|row| kept.exposes(row.pk));
-                told.active = told.active.filter(|pk| kept.exposes(*pk));
+                for row in told.accounts.iter_mut().filter(|row| !kept.exposes(row.pk)) {
+                    row.access = Access::NotAllowed;
+                    row.note = Some(crate::agents::mcp_server::NOT_ALLOWED.into());
+                }
             }
             Ok(told)
         })
@@ -134,7 +138,8 @@ mod tests {
         assert_eq!(chosen.viewer.map(|viewer| viewer.pk), Some(A));
         assert!(chosen.accounts[0].active && !chosen.accounts[1].active);
 
-        // An agent is told of the accounts exposed to it alone; a person, of all.
+        // An agent is told of every account, the ones not exposed to it marked
+        // as such; a person, of all as allowed.
         crate::agents::mcp_server::keep(
             &paths,
             &crate::agents::mcp_server::Stored {
@@ -149,10 +154,22 @@ mod tests {
         };
         let told = engine.run::<Accounts>(by_agent, Request {}).await.unwrap();
         assert_eq!(
-            told.accounts.iter().map(|row| row.pk).collect::<Vec<_>>(),
-            [A]
+            told.accounts
+                .iter()
+                .map(|row| (row.pk, row.access))
+                .collect::<Vec<_>>(),
+            [(A, Access::Allowed), (B, Access::NotAllowed)]
         );
-        assert_eq!(list(&engine, Who::Active).await.unwrap().accounts.len(), 2);
+        assert_eq!(told.accounts[0].note, None);
+        let note = told.accounts[1].note.as_deref().unwrap();
+        assert!(note.contains("Accounts to expose") && note.contains("--expose-account"));
+        let seen = list(&engine, Who::Active).await.unwrap();
+        assert_eq!(seen.accounts.len(), 2);
+        assert!(
+            seen.accounts
+                .iter()
+                .all(|row| row.access == Access::Allowed)
+        );
         secrets.session_of(&paths.account(A)).delete().unwrap();
     }
 }
