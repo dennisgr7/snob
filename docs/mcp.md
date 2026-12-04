@@ -104,6 +104,11 @@ no agent is offered them.
   it again.
 - **`snob mcp --listen` given no address** serves at the one kept (`--listen` of `snob
   mcp settings`), with the kept `--public-url`.
+- **The settings' document says what a server started now is** beside what is kept: the
+  `version`, the `revisions` it answers (`mcp_server::REVISIONS`, held to `rmcp`'s by a
+  test of `snob-mcp`), and `listening`, whether something answers at the kept loopback
+  address now (a connection opened and closed within 300 ms, nothing sent; `null` with
+  no address kept or a socket).
 - **The command line hands the server the engine it would open** (`EngineConfig`: the
   files, the secrets, the trust, the helper, where requests leave from), and the server
   opens it at its first call with its own limits, notices and stop; nothing is read again
@@ -124,6 +129,9 @@ settings copy from too), printed, never written.
 - `--remote <url>` (any client but `agy`) prints the address and how to send the key from
   `SNOB_MCP_TOKEN`, never a command or the key.
 - A snippet with no flag starts a server that takes the settings kept here.
+- Claude Code's document carries `command`, the one `claude mcp add --transport stdio
+  --scope user snob -- ...` that adds it, which the app shows and copies; `null` for any
+  other client, for `--remote`, and when the path holds what a shell would read.
 - **The path it prints outlives an upgrade** (`exe::to_print`). A server whose binary
   changed refuses every call (`upgraded`); the client restarts it.
 

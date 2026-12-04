@@ -122,12 +122,14 @@ pub fn local(
 /// project (`claude mcp add --transport stdio --scope user <name> --
 /// <command> <args>`, code.claude.com/docs/en/mcp, read 2026-12-04). The
 /// program is quoted, and so is an argument with a space; **none when a word
-/// holds what a shell would read**, since PowerShell, cmd and a Unix shell
-/// each read it their own way.
+/// holds what a shell would read**, a backslash before the closing quote
+/// included, since PowerShell, cmd and a Unix shell each read it their own
+/// way.
 fn claude_add(exe: &str, args: &[String]) -> Option<String> {
     let word = |text: &str, always: bool| {
         let read_by_a_shell = text.is_empty()
             || text.contains(r"\\")
+            || text.ends_with('\\')
             || text
                 .chars()
                 .any(|c| c.is_control() || matches!(c, '"' | '$' | '`' | '%' | '!'));
@@ -559,6 +561,17 @@ mod tests {
             );
             assert_eq!(told.command, None, "{read}");
         }
+        let ends_in_a_backslash = local(
+            McpClient::ClaudeCode,
+            EXE,
+            &[],
+            &ServerFlags {
+                downloads_dir: Some(r"D:\".into()),
+                ..ServerFlags::default()
+            },
+            within(),
+        );
+        assert_eq!(ends_in_a_backslash.command, None);
     }
 
     #[test]
