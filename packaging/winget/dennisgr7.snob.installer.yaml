@@ -1,23 +1,23 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 PackageIdentifier: dennisgr7.snob
-PackageVersion: 0.9.0
+PackageVersion: 0.9.1
 InstallerType: zip
 NestedInstallerType: portable
 Commands:
   - snob
-ReleaseDate: 2026-11-08
+ReleaseDate: 2026-12-04
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/dennisgr7/snob-cli/releases/download/v0.9.0/snob-v0.9.0-x86_64-pc-windows-msvc.zip
-    InstallerSha256: B1286AEC5DC55F7C520AB7CE89770644060249B4D1F60A9D519B220C42B54FB3
+    InstallerUrl: https://github.com/dennisgr7/snob-cli/releases/download/v0.9.1/snob-v0.9.1-x86_64-pc-windows-msvc.zip
+    InstallerSha256: B201F325D73B630AFC8E059652175BBA015751CA50D4D20037EE1916F4D11F76
     NestedInstallerFiles:
-      - RelativeFilePath: snob-v0.9.0-x86_64-pc-windows-msvc\snob.exe
+      - RelativeFilePath: snob-v0.9.1-x86_64-pc-windows-msvc\snob.exe
         PortableCommandAlias: snob
   - Architecture: arm64
-    InstallerUrl: https://github.com/dennisgr7/snob-cli/releases/download/v0.9.0/snob-v0.9.0-aarch64-pc-windows-msvc.zip
-    InstallerSha256: 8E324BD99B33756C405E526F0B442E9177CD8DDA26BDC356D6A41FA5E5FDA254
+    InstallerUrl: https://github.com/dennisgr7/snob-cli/releases/download/v0.9.1/snob-v0.9.1-aarch64-pc-windows-msvc.zip
+    InstallerSha256: 3F3959CFA349D41BD1186522F2894FE59FD4AD5A8CC523D0C1EE06E32801A6E8
     NestedInstallerFiles:
-      - RelativeFilePath: snob-v0.9.0-aarch64-pc-windows-msvc\snob.exe
+      - RelativeFilePath: snob-v0.9.1-aarch64-pc-windows-msvc\snob.exe
         PortableCommandAlias: snob
 ManifestType: installer
 ManifestVersion: 1.6.0
