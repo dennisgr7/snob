@@ -65,10 +65,16 @@ pub(super) async fn once(
     let configured = watch_config::load(paths)?;
     let began = snob_core::clock::now();
     let timing = if args.when_due {
-        let only_the_app = every_due
-            && configured.as_ref().is_none_or(names_no_schedule)
-            && any_on_a_schedule(paths);
-        let due = if only_the_app {
+        // A timer asks whether or not the monitor was ever set up: with no
+        // schedule in `watch.toml` it has nothing due, and the automations
+        // are still looked at. Only a run that named an account is told that
+        // the schedule is missing.
+        let monitor_has_no_schedule =
+            every_due && args.target.is_none() && configured.as_ref().is_none_or(names_no_schedule);
+        let due = if monitor_has_no_schedule {
+            if !any_on_a_schedule(paths) {
+                say_nothing_is_scheduled();
+            }
             None
         } else {
             due_for(paths, configured.as_ref(), began)?
@@ -272,6 +278,21 @@ async fn due_elsewhere(
     match last {
         Some(e) => Err(e),
         None => Ok(code),
+    }
+}
+
+/// What a person typing `--when-due` in a terminal is told when nothing is on
+/// a schedule; a timer's journal is not told, it would get it 96 times a day.
+fn say_nothing_is_scheduled() {
+    use std::io::IsTerminal as _;
+    let said = concat!(
+        "Nothing is scheduled, so nothing is due. Run \"snob watch setup\", ",
+        "or write a schedule in watch.toml, such as every = \"6h\"."
+    );
+    if std::io::stderr().is_terminal() {
+        ui::info(said);
+    } else {
+        tracing::debug!("{said}");
     }
 }
 

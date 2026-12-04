@@ -557,7 +557,12 @@ as not known.
   with `--install`, `--remove` and `--status` puts it in place, takes it out and asks
   after it (`platform::system::service`; see "Automations", "The system timer"). The
   schedule is evaluated only in snob, and a run not due reads no session and sends
-  nothing. **A run counts from its start**, but for one that ended for want of a network
+  nothing. **A scheduler's `--when-due` with no schedule in `watch.toml` (or no file) has
+  nothing due for the monitor and is not an error**: it still runs the automations that are
+  due, and with none it exits 0 and says nothing, so the app's tick and a timer never fail
+  on a machine where the monitor was never set up (a terminal is told, as a note, that nothing
+  is scheduled). Naming an account beside it (`watch once <account> --when-due`) still refuses
+  with the hint to run `snob watch setup`. **A run counts from its start**, but for one that ended for want of a network
   (`automations::run::offline`): the next look runs it again.
 - **A schedule**: `--every` is a floor from the last run; `--on/--at`,
   `--days/--months/--at` or `--cron` a calendar. The next run is on the calendar and

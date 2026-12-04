@@ -866,12 +866,104 @@ async fn a_run_asked_for_before_it_is_due_sends_nothing() {
         Some(&instagram),
         &["watch", "once", "--when-due"],
     );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        !stderr(&out).contains("how often should this run"),
+        "{}",
+        stderr(&out)
+    );
+
+    // Said by name, a run of watch.toml that cannot be scheduled still is told.
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["watch", "once", "--when-due", "friend"],
+    );
     assert!(!out.status.success());
     assert!(
         stderr(&out).contains("how often should this run"),
         "{}",
         stderr(&out)
     );
+}
+
+/// A timer or the app asks whether or not the monitor was ever set up: with no
+/// `watch.toml` and no automation it has nothing to do and says nothing,
+/// even with the locks an interrupted save left in `automations/`.
+#[tokio::test]
+async fn a_timer_with_nothing_set_up_succeeds_quietly() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(tmp.path());
+    let kept = paths.config_dir().join("automations");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("abcd5678.json.new.lock"), "").unwrap();
+    let before = instagram.received_requests().await.unwrap().len();
+
+    for _ in 0..2 {
+        let out = snob(
+            tmp.path(),
+            Some(&instagram),
+            &["watch", "once", "--when-due"],
+        );
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert!(!stderr(&out).contains("error"), "{}", stderr(&out));
+    }
+    assert_eq!(
+        instagram.received_requests().await.unwrap().len(),
+        before,
+        "nothing was sent"
+    );
+}
+
+/// With no `watch.toml`, an automation that is due still runs when a timer
+/// asks.
+#[tokio::test]
+async fn a_due_automation_runs_when_the_monitor_has_no_schedule() {
+    use snob_core::automation::{Account, Automation, Read, Step};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(tmp.path());
+
+    let now = snob_core::clock::now().get();
+    let moment = jiff::tz::TimeZone::system()
+        .to_datetime(jiff::Timestamp::from_second(now - 15 * 60).unwrap());
+    let mut automation = Automation::new("abcd5678", "Fans, daily");
+    let trigger = automation.insert(
+        Step::Schedule {
+            when: snob_core::watch::schedule::Spec {
+                at: vec![format!("{:02}:{:02}", moment.hour(), moment.minute())],
+                ..Default::default()
+            },
+        },
+        (0, 0),
+    );
+    let action = automation.insert(
+        Step::Read {
+            account: Some(Account::own(Some(PK))),
+            what: Read::Fans,
+            changes: None,
+        },
+        (300, 0),
+    );
+    automation.connect(trigger, action).unwrap();
+    snob_engine::fixtures::save_automation_file(&paths, &automation).unwrap();
+    snob_engine::fixtures::shared_ask_since(&paths, snob_core::Epoch::new(now - 45 * 60)).unwrap();
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["watch", "once", "--when-due"],
+    );
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    let runs =
+        snob_engine::automation::automations::runs(&paths, "abcd5678", 10, snob_core::clock::now())
+            .unwrap();
+    assert_eq!(runs.len(), 1, "{}", stderr(&out));
+    assert_eq!(runs[0].outcome.as_deref(), Some("ok"));
 }
 
 /// A calendar that has never run is due at the timer's next look after its

@@ -81,7 +81,7 @@ pub(super) fn problem_line(problem: &Problem) -> String {
         Problem::NeverFires => "this schedule never fires: no moment it names exists".to_string(),
         Problem::Unbuildable(why) => format!("this schedule cannot be built: {why}"),
         Problem::NoSchedule => "the file names no schedule: \"snob watch\" runs only with one \
-             on its command line, as --every 6h, and \"watch once --when-due\" refuses"
+             on its command line, as --every 6h, and \"watch once --when-due\" has nothing due for it"
             .to_string(),
         Problem::InCooldown { held } => {
             format!("not checked: {}", sentences::held_until(held))
