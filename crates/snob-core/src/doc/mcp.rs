@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Document, json};
+use crate::Pk;
 use crate::secret::Secret;
 
 /// What a yes the agent relays from the chat may confirm, for a client that
@@ -110,7 +111,9 @@ pub struct McpSettings {
     pub writes_a_day: u32,
     /// The most `max_writes_per_day` may be.
     pub writes_a_day_most: u32,
-    /// A call may say which of the accounts signed in here it acts as.
+    /// The tools that manage accounts are offered, and a call may name the
+    /// account it acts as. **A call may also name one when two or more
+    /// accounts are exposed** (`hidden_accounts`): this stays what was kept.
     pub any_account: bool,
     /// Where an agent's downloads go: the directory kept, else the system's
     /// downloads folder; `null`: none is offered.
@@ -123,6 +126,11 @@ pub struct McpSettings {
     pub listen: Option<String>,
     /// The https address a tunnel serves it at; `null`: none kept.
     pub public_url: Option<String>,
+    /// The accounts agents cannot reach, as kept: every other account, signed
+    /// in now or later, can be.
+    pub hidden_accounts: Vec<Pk>,
+    /// Each account signed in here, and whether agents can reach it.
+    pub accounts: Vec<ExposedAccount>,
     /// The address a client reaches that server at: the tunnel's, else the
     /// loopback one; `null` when there is neither.
     pub address: Option<String>,
@@ -145,6 +153,14 @@ impl Document for McpSettings {
     fn to_json(&self) -> serde_json::Value {
         json(self)
     }
+}
+
+/// An account signed in here, and whether agents can reach it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ExposedAccount {
+    pub pk: Pk,
+    pub username: String,
+    pub exposed: bool,
 }
 
 /// What to add to a client's configuration, and what to do with it, in the
@@ -300,6 +316,19 @@ pub fn settings() -> McpSettings {
         card: true,
         listen: Some("127.0.0.1:8750".into()),
         public_url: Some("https://snob.example.com/mcp".into()),
+        hidden_accounts: vec![Pk::new(22)],
+        accounts: vec![
+            ExposedAccount {
+                pk: Pk::new(11),
+                username: "ana".into(),
+                exposed: true,
+            },
+            ExposedAccount {
+                pk: Pk::new(22),
+                username: "ben".into(),
+                exposed: false,
+            },
+        ],
         address: Some("https://snob.example.com/mcp".into()),
         key: KeyState {
             held: KeyHeld::Keyring,

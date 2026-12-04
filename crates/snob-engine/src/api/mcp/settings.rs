@@ -10,6 +10,7 @@ use snob_core::doc::mcp::McpSettings;
 use crate::agents::mcp_server::{self, Change};
 use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::foundations::exit::ExitError;
+use crate::session::account::Registry;
 use snob_core::outcome::Outcome;
 
 pub struct Settings;
@@ -42,11 +43,12 @@ impl UseCase for Settings {
             let paths = engine.paths();
             let mut kept = mcp_server::stored(paths)?;
             if let Request::Change(change) = &request {
-                kept = mcp_server::changed(&kept, change)
+                let registry = Registry::load(paths).map_err(anyhow::Error::from)?;
+                kept = mcp_server::changed(&kept, change, &registry)
                     .map_err(|why| anyhow::Error::from(ExitError::new(Outcome::Error, why)))?;
                 mcp_server::keep(paths, &kept)?;
             }
-            let mut told = mcp_server::document(&kept, engine.secrets());
+            let mut told = mcp_server::document(&kept, engine.secrets(), paths);
             told.downloads_dir = told
                 .downloads_dir
                 .or_else(|| mcp_server::system_downloads(paths));

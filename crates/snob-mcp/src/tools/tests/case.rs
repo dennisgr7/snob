@@ -227,6 +227,7 @@ async fn sandbox_with(exe: Option<&str>, card: bool, capabilities: Value) -> San
         writes_a_day: None,
         max_wait: None,
         any_account: false,
+        naming: false,
         pinned: None,
         card,
     };
@@ -730,6 +731,29 @@ async fn a_client_that_draws_no_card_is_offered_none() {
         asked["confirmation"].is_string(),
         "asked in the chat: {asked}"
     );
+}
+
+/// An account the person did not expose is out of an agent's reach, read
+/// from the settings at each call: the one in use is refused with its own
+/// code, and another account made active is served.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_not_exposed_is_refused_and_the_others_are_served() {
+    let _serial = SERIAL.lock().await;
+    let mut sandbox = sandbox().await;
+    let served = sandbox.client.call("snob_probe", json!({})).await;
+    assert!(served.get("error").is_none(), "{served}");
+    let hidden = snob_engine::agents::mcp_server::Stored {
+        hidden_accounts: vec![ME],
+        ..Default::default()
+    };
+    snob_engine::agents::mcp_server::keep(&sandbox.paths, &hidden).unwrap();
+    let refused = sandbox.client.call("snob_probe", json!({})).await;
+    assert_eq!(refused["error"]["code"], "account_not_exposed", "{refused}");
+    sandbox.switch_to(OTHER);
+    let served = sandbox.client.call("snob_probe", json!({})).await;
+    assert!(served.get("error").is_none(), "{served}");
+    let listed = sandbox.client.call("snob_status", json!({})).await;
+    assert!(listed.get("error").is_none(), "{listed}");
 }
 
 /// A server whose binary changed refuses a call before it opens the

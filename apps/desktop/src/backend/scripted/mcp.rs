@@ -4,6 +4,7 @@
 use snob_core::doc::mcp::{KeyHeld, KeyState, McpClient, McpClientConfig, McpSettings};
 use snob_core::secret::Secret;
 use snob_engine::agents::mcp_server;
+use snob_engine::session::account::Registry;
 
 use super::{Asked, Script, Scripted, State};
 use crate::backend::{Answer, McpBackend, McpChange, NotKept};
@@ -50,7 +51,15 @@ impl McpBackend for Scripted {
     fn change_mcp(&self, change: McpChange) -> Answer<Result<McpSettings, NotKept>> {
         self.answer(Asked::ChangeMcp(change.clone()), move |state| {
             // Refused as the engine refuses it.
-            state.mcp = mcp_server::changed(&state.mcp, &change).map_err(|_| NotKept)?;
+            let mut registry = Registry::default();
+            for account in &state.accounts {
+                registry.upsert(
+                    account.named.pk,
+                    account.named.username.as_deref().unwrap_or_default(),
+                    snob_core::Epoch::new(0),
+                );
+            }
+            state.mcp = mcp_server::changed(&state.mcp, &change, &registry).map_err(|_| NotKept)?;
             Ok(settings(state))
         })
     }

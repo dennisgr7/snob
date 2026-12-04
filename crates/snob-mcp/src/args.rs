@@ -399,6 +399,16 @@ pub struct McpSettingsArgs {
     #[arg(long, value_name = "URL|none", value_parser = url_or_none)]
     pub public_url: Option<OrNone<String>>,
 
+    /// Let agents reach an account signed in here, by username or pk
+    /// (repeat for several); every account is exposed until hidden
+    #[arg(long, value_name = "ACCOUNT")]
+    pub expose_account: Vec<String>,
+
+    /// Keep agents from reaching an account signed in here, by username or
+    /// pk (repeat for several)
+    #[arg(long, value_name = "ACCOUNT")]
+    pub hide_account: Vec<String>,
+
     /// Print the settings as JSON
     #[arg(long)]
     pub json: bool,
@@ -423,6 +433,8 @@ impl McpSettingsArgs {
             card: self.card.map(Switch::on),
             listen: self.listen.clone().map(|set| set.0),
             public_url: self.public_url.clone().map(|set| set.0),
+            expose: self.expose_account.clone(),
+            hide: self.hide_account.clone(),
         }
     }
 }

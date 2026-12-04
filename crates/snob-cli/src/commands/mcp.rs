@@ -57,6 +57,26 @@ pub async fn run(
     Ok(Outcome::Ok)
 }
 
+/// The accounts agents can reach, by name, and those they cannot.
+fn reachable(told: &McpSettings) -> String {
+    let names = |exposed: bool| {
+        told.accounts
+            .iter()
+            .filter(|account| account.exposed == exposed)
+            .map(|account| format!("@{}", account.username))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if told.accounts.is_empty() {
+        return "none signed in".into();
+    }
+    match (names(true), names(false)) {
+        (reached, hidden) if hidden.is_empty() => format!("{reached} (all)"),
+        (reached, hidden) if reached.is_empty() => format!("none (hidden: {hidden})"),
+        (reached, hidden) => format!("{reached} (hidden: {hidden})"),
+    }
+}
+
 /// The settings, a line each.
 fn describe(told: &McpSettings) -> String {
     let on = |yes: bool| if yes { "on" } else { "off" };
@@ -86,6 +106,7 @@ fn describe(told: &McpSettings) -> String {
         ("A yes in the chat confirms:", chat.to_string()),
         ("Writes a day:", writes),
         ("Any account:", on(told.any_account).to_string()),
+        ("Accounts agents can reach:", reachable(told)),
         ("Downloads into:", or_none(&told.downloads_dir)),
         ("Card for clients with MCP Apps:", on(told.card).to_string()),
         ("Listens at (--listen):", or_none(&told.listen)),

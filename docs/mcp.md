@@ -29,9 +29,10 @@ overridden).
     `tasks/get`, `tasks/update` (nothing to answer) and `tasks/cancel`. Its id is the
     job's, and its `ttlMs` the time the walk took and a day, which is how long a finished
     walk's result is kept (`jobs::KEEP_RESULT`). **An id names no account**: with
-    `--any-account` the engine finds the account whose jobs hold it among those signed
-    in here (`api::jobs::owner`), else it is the server's account's; one that is
-    nobody's there is -32602, unknown.
+    `--any-account`, or with two or more accounts exposed, the engine finds the account
+    whose jobs hold it among those signed in here (`api::jobs::owner`), else it is the
+    server's account's; one that is nobody's there, or of an account not exposed to
+    agents, is -32602, unknown.
 - **On both**: a progress value is always above the one before (`front::Rising`), the
   engine's and the heartbeat's, sent every 15 s while a call runs. No logging, sampling
   or roots; `prompts/list` and `completion/complete` answer -32601. **The only resources
@@ -101,7 +102,7 @@ no agent is offered them.
   download, said in the log; with none kept or given, the system's downloads folder is
   where they go.
 - **A server reads them when it starts**, and keeps what it read until its client starts
-  it again.
+  it again; **but for the accounts exposed** ("Accounts and hints"), read at each call.
 - **`snob mcp --listen` given no address** serves at the one kept (`--listen` of `snob
   mcp settings`), with the kept `--public-url`.
 - **The settings' document says what a server started now is** beside what is kept: the
@@ -366,6 +367,29 @@ takes no permit and is not counted.
   `acting_as` to the engine (and `--account` to any background job). Budget, cooldown,
   `spend.lock`, `mcp_acts` and jobs stay per account; a yes is bound to its account; the
   server's limits stay the server's.
+- **The person chooses which accounts agents can reach** (`hidden_accounts` of
+  `mcp.json`, `api::mcp::Settings`; the app's "Accounts to expose", `snob mcp settings
+  --expose-account` and `--hide-account`, each by username or pk, resolved to the pk).
+  **What is kept is the hidden ones**, so every account is exposed until hidden and one
+  signed in later is too; none is a legal choice, and the app says agents can then reach
+  nothing. It is read from `mcp.json` **at each call**, so hiding an account stops the
+  servers already running at once. A call that would act as a hidden account, named with
+  `as_account`, the server's own (`--account`) or the active one, is refused before
+  anything runs, and before a yes is asked, with `account_not_exposed`; nothing falls
+  back to another account, so an agent whose active account is hidden is told so and
+  names an exposed one when it may name one. A card for a hidden account is refused the
+  same; a task of one is unknown; `snob_account_use` of one is refused; `snob_accounts`
+  (`api::accounts::Accounts`, for an agent) lists only exposed accounts and no `active`
+  that is not one; `snob_logout_all` and a `snob_purge` of everything are refused while
+  any account is hidden, since they reach it. A failing read of `mcp.json` reaches no
+  account.
+- **A call may name an account** (`as_account`, and `snob_accounts` listed) when the
+  server was started with `--any-account` or with two or more accounts signed in here
+  exposed (`mcp_server::naming`, decided when it starts), and never on a server held to
+  one account. **`any_account` is no longer the one way to name an account**: it still
+  also offers the tools that manage accounts (`snob_account_use`, `snob_logout_all`,
+  `snob_purge`), which exposing accounts never does, and it is still kept and reported
+  (the app no longer offers it).
 - **`snob_logout` always names the account**, and the engine refuses one that is not the
   account the call acts as (`not_this_account`) or is nobody's (`no_such_account`):
   `api::accounts::SignOut`, `Leaving::who`.

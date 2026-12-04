@@ -217,6 +217,7 @@ mod tests {
             writes: snob_engine::agents::mcp_server::Writes::both(true),
             downloads: Some("/downloads"),
             accounts: true,
+            naming: false,
             pinned: None,
         };
         let mut tools: Vec<String> = crate::tools::specs(everything)

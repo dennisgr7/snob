@@ -167,6 +167,10 @@ pub struct Settings {
     /// `--any-account`: a call may say which of the accounts signed in here
     /// it acts as (`tools::Offer::accounts`).
     pub any_account: bool,
+    /// A call may name the account it acts as and `snob_accounts` lists
+    /// them: with `any_account`, or with two or more accounts exposed to
+    /// agents (`mcp_server::naming`), and on a server held to none.
+    pub naming: bool,
     /// The account the server was started for, with `--account` or
     /// `SNOB_ACCOUNT`, as `tools::acting_name` reads it
     /// (`tools::Offer::pinned`).
@@ -270,6 +274,7 @@ struct Server {
     /// Whether a call may say which account it acts as, and the account
     /// the server was started for (`tools::Offer`).
     any_account: bool,
+    naming: bool,
     pinned: Option<Arc<str>>,
     /// What a yes given in the chat may confirm.
     in_chat: ConfirmInChat,
@@ -317,6 +322,7 @@ impl Server {
             writes: settings.writes,
             downloads: settings.downloads.as_deref().map(Arc::from),
             any_account: settings.any_account,
+            naming: settings.naming,
             pinned: settings.pinned.as_deref().map(Arc::from),
             in_chat,
             card: settings.card,
@@ -336,7 +342,33 @@ impl Server {
             writes: self.writes,
             downloads: self.downloads.as_deref(),
             accounts: self.any_account,
+            naming: self.naming,
             pinned: self.pinned.as_deref(),
+        }
+    }
+
+    /// Why a call acting as `acting` (by name, or the active account when
+    /// `None`) may not run: the account is one the person did not expose to
+    /// agents (`mcp_server::unreachable`), read from the settings as they are
+    /// now. A name that is no account is the call's own refusal to make.
+    fn unreachable(&self, acting: Option<&str>) -> Option<String> {
+        let pk = self.env.resolve_pk(acting).ok().flatten()?;
+        snob_engine::agents::mcp_server::unreachable(&self.env.paths, pk)
+    }
+
+    /// [`Self::unreachable`] for the tools that name an account of their own,
+    /// or every one: `snob_account_use` an account that is not exposed, and
+    /// signing out or purging every account while one is not.
+    fn unreachable_by(&self, tool: &str, arguments: Option<&JsonObject>) -> Option<String> {
+        let named = arguments
+            .and_then(|arguments| arguments.get("account"))
+            .and_then(Value::as_str);
+        match (tool, named) {
+            ("snob_account_use", Some(account)) => self.unreachable(Some(account)),
+            ("snob_logout_all", _) | ("snob_purge", None) => {
+                snob_engine::agents::mcp_server::unreachable_any(&self.env.paths)
+            }
+            _ => None,
         }
     }
 
@@ -563,7 +595,7 @@ impl ServerHandler for Server {
         .with_server_info(implementation())
         .with_instructions(instructions(
             self.writes.any(),
-            self.any_account,
+            self.any_account || self.naming,
             self.downloads.is_some(),
         ))
     }
@@ -784,6 +816,12 @@ impl Server {
             .acting_as
             .clone()
             .or_else(|| self.pinned.as_deref().map(str::to_string));
+        if let Some(why) = self
+            .unreachable(acting.as_deref())
+            .or_else(|| self.unreachable_by(&request.name, request.arguments.as_ref()))
+        {
+            return Ok(refusal("account_not_exposed", &why).into());
+        }
         // **The account a call that asks acts as is resolved once, now**: the
         // yes is bound to it and the call runs as it, by its pk, so a yes
         // given while one account was active is no yes once another is.
@@ -1100,11 +1138,11 @@ impl Server {
             .take(prepared.plan.spends)
             .map_err(|busy| McpError::internal_error(busy.why(), None))?;
         let _running = self.in_flight.enter();
-        // **A task names no account**: on a server that may act as any, the
+        // **A task names no account**: on a server that may name an account, the
         // engine finds the one whose jobs hold it (`api::jobs::owner`), and
         // one that is nobody's here is unknown; on any other, it is the
         // server's account's or unknown.
-        let acting = if self.any_account {
+        let acting = if self.any_account || self.naming {
             let engine = self
                 .env
                 .engine()
@@ -1125,6 +1163,10 @@ impl Server {
         } else {
             self.pinned.as_deref().map(str::to_string)
         };
+        // **A task of an account not exposed to agents is unknown to them.**
+        if self.unreachable(acting.as_deref()).is_some() {
+            return Err(unknown());
+        }
         let fut = async {
             if stop {
                 tools::cases::jobs::cancel::job(&self.env, acting.as_deref(), id, Duration::ZERO)
@@ -1306,6 +1348,12 @@ impl Server {
             .acting_as
             .clone()
             .or_else(|| self.pinned.as_deref().map(str::to_string));
+        if let Some(why) = self
+            .unreachable(acting.as_deref())
+            .or_else(|| self.unreachable_by(tool, request.arguments.as_ref()))
+        {
+            return Ok(refusal("account_not_exposed", &why).into());
+        }
         let named = case.who(Who::given(acting.as_deref()));
         let pk = match engine.resolve(&named) {
             Ok(viewer) => viewer.map(|viewer| viewer.pk),
@@ -2095,6 +2143,7 @@ mod tests {
             writes: snob_engine::agents::mcp_server::Writes::both(true),
             downloads: Some("/srv/snob downloads"),
             accounts: true,
+            naming: false,
             pinned: None,
         };
         tools::specs(everything)
@@ -2396,6 +2445,7 @@ mod tests {
             writes: snob_engine::agents::mcp_server::Writes::both(true),
             downloads: Some("/tmp"),
             accounts: true,
+            naming: false,
             pinned: None,
         })
         .into_iter()
@@ -2478,6 +2528,7 @@ mod tests {
         writes: snob_engine::agents::mcp_server::Writes::both(true),
         downloads: Some("/srv/snob downloads"),
         accounts: true,
+        naming: false,
         pinned: None,
     };
 

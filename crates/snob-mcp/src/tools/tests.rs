@@ -23,6 +23,7 @@ const EVERYTHING: Offer<'static> = Offer {
     writes: snob_engine::agents::mcp_server::Writes::both(true),
     downloads: Some(DOWNLOADS),
     accounts: true,
+    naming: false,
     pinned: None,
 };
 const DOWNLOADS: &str = "/srv/snob downloads";
@@ -31,6 +32,7 @@ const READS: Offer<'static> = Offer {
     writes: snob_engine::agents::mcp_server::Writes::both(false),
     downloads: None,
     accounts: false,
+    naming: false,
     pinned: None,
 };
 
@@ -150,6 +152,7 @@ fn a_refusal_says_back_only_the_start_of_what_it_was_sent() {
 fn the_accounts_here_change_only_with_any_account_and_a_yes() {
     let accounts = Offer {
         accounts: true,
+        naming: false,
         ..READS
     };
     let in_offer = |offer: Offer<'_>| {

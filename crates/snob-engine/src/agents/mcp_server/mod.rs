@@ -19,12 +19,14 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
-use snob_core::doc::mcp::{ChatYes, KeyHeld, KeyState, McpSettings};
+use snob_core::Pk;
+use snob_core::doc::mcp::{ChatYes, ExposedAccount, KeyHeld, KeyState, McpSettings};
 use url::Url;
 
 use crate::agents::mcp_acts::{MOST_WRITES_A_DAY, WRITES_A_DAY};
 use crate::local::paths::AppPaths;
 use crate::local::secrets::SecretStore;
+use crate::session::account::{self, Registry};
 
 /// The one path `snob mcp --listen` serves, and the one a configuration for a
 /// remote server points at.
@@ -104,9 +106,17 @@ pub struct Stored {
     pub card: Option<bool>,
     pub listen: Option<String>,
     pub public_url: Option<String>,
+    /// The accounts agents cannot reach, by pk, sorted. **The hidden ones are
+    /// kept, not the exposed ones**, so an account signed in later is exposed.
+    pub hidden_accounts: Vec<Pk>,
 }
 
 impl Stored {
+    /// Whether agents may reach the account `pk`.
+    pub fn exposes(&self, pk: Pk) -> bool {
+        !self.hidden_accounts.contains(&pk)
+    }
+
     /// The writes kept.
     pub fn writes(&self) -> Writes {
         Writes {
@@ -142,6 +152,10 @@ pub struct Change {
     pub card: Option<bool>,
     pub listen: Option<Option<String>>,
     pub public_url: Option<Option<String>>,
+    /// Accounts to expose to agents, each by username or pk as it is typed.
+    pub expose: Vec<String>,
+    /// Accounts to hide from agents, each by username or pk as it is typed.
+    pub hide: Vec<String>,
 }
 
 impl Change {
@@ -162,9 +176,28 @@ pub fn stored(paths: &AppPaths) -> Result<Stored> {
     }
 }
 
-/// `stored` with `change` made, each value checked as its flag checks it.
-pub fn changed(stored: &Stored, change: &Change) -> Result<Stored, String> {
+/// `stored` with `change` made, each value checked as its flag checks it and
+/// each account named found in `registry`.
+pub fn changed(stored: &Stored, change: &Change, registry: &Registry) -> Result<Stored, String> {
     let mut next = stored.clone();
+    let named = |names: &[String]| -> Result<Vec<Pk>, String> {
+        names
+            .iter()
+            .map(|name| {
+                account::named(name, registry)
+                    .map(|viewer| viewer.pk)
+                    .map_err(|why| why.into_error().to_string())
+            })
+            .collect()
+    };
+    let (expose, hide) = (named(&change.expose)?, named(&change.hide)?);
+    if let Some(both) = expose.iter().find(|pk| hide.contains(pk)) {
+        return Err(format!("account {both} is both exposed and hidden"));
+    }
+    next.hidden_accounts.retain(|pk| !expose.contains(pk));
+    next.hidden_accounts.extend(hide);
+    next.hidden_accounts.sort();
+    next.hidden_accounts.dedup();
     let mut writes = stored.writes();
     if let Some(allow) = change.allow_writes {
         writes = Writes::both(allow);
@@ -274,8 +307,89 @@ pub fn resolve(stored: &Stored, given: &Given, pinned: bool) -> Resolved {
     }
 }
 
+/// Whether the calls of a server started now may name the account they act
+/// as: when `--any-account` allows it, or when two or more accounts signed in
+/// here are exposed to agents (`exposed`), a server held to one account
+/// (`pinned`) never. **Naming an account is not managing them**: the tools
+/// that sign accounts out or change the active one stay behind `any_account`.
+pub fn naming(any_account: bool, pinned: bool, exposed: usize) -> bool {
+    !pinned && (any_account || exposed >= 2)
+}
+
+/// How many accounts signed in here `stored` exposes to agents.
+pub fn exposed_count(paths: &AppPaths, stored: &Stored) -> usize {
+    Registry::load(paths)
+        .map(|registry| {
+            registry
+                .accounts
+                .iter()
+                .filter(|a| stored.exposes(a.pk) && paths.account(a.pk).anybody_signed_in())
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// Why agents may not reach the account `pk`, read from the settings as they
+/// are kept **now**: a server reads the rest when it starts, but an account
+/// hidden stops being reachable at the next call. `None`: it may be reached.
+/// Settings that cannot be read leave nothing reachable.
+pub fn unreachable(paths: &AppPaths, pk: Pk) -> Option<String> {
+    match stored(paths) {
+        Ok(kept) if kept.exposes(pk) => None,
+        Ok(_) => Some(format!(
+            "the account {pk} is not exposed to agents; the person chooses the accounts \
+             agents can reach under \"Accounts to expose\" in the app's Agents settings, or \
+             with \"snob mcp settings --expose-account\""
+        )),
+        Err(_) => Some(
+            "the MCP settings could not be read, so no account can be reached; \
+             \"snob mcp settings\" says why"
+                .into(),
+        ),
+    }
+}
+
+/// Why a call that reaches every account signed in here (signing every one out,
+/// purging all of them) may not run: one is not exposed to agents. `None`
+/// when all are, or none is hidden.
+pub fn unreachable_any(paths: &AppPaths) -> Option<String> {
+    let kept = match stored(paths) {
+        Ok(kept) => kept,
+        Err(_) => return unreachable(paths, Pk::new(0)),
+    };
+    let registry = Registry::load(paths).ok()?;
+    registry
+        .accounts
+        .iter()
+        .find(|a| !kept.exposes(a.pk))
+        .map(|hidden| {
+            format!(
+                "this reaches every account signed in here, and the account {} is not exposed to agents",
+                hidden.pk
+            )
+        })
+}
+
+/// The accounts signed in here, each with whether agents may reach it.
+fn exposure(stored: &Stored, paths: &AppPaths) -> Vec<ExposedAccount> {
+    Registry::load(paths)
+        .map(|registry| {
+            registry
+                .accounts
+                .iter()
+                .filter(|a| paths.account(a.pk).anybody_signed_in())
+                .map(|a| ExposedAccount {
+                    pk: a.pk,
+                    username: a.username.clone(),
+                    exposed: stored.exposes(a.pk),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The settings document: what is kept, and the key's state in `secrets`.
-pub fn document(stored: &Stored, secrets: &SecretStore) -> McpSettings {
+pub fn document(stored: &Stored, secrets: &SecretStore, paths: &AppPaths) -> McpSettings {
     let key = match key::load(secrets) {
         Ok(Some((key, source))) => KeyState {
             held: source.held(),
@@ -290,7 +404,10 @@ pub fn document(stored: &Stored, secrets: &SecretStore) -> McpSettings {
             fingerprint: None,
         },
     };
-    settings_doc(stored, key)
+    McpSettings {
+        accounts: exposure(stored, paths),
+        ..settings_doc(stored, key)
+    }
 }
 
 /// The settings document of what is kept, with the key's state `key`.
@@ -309,6 +426,8 @@ pub fn settings_doc(stored: &Stored, key: KeyState) -> McpSettings {
         card: stored.card != Some(false),
         listen: stored.listen.clone(),
         public_url: stored.public_url.clone(),
+        hidden_accounts: stored.hidden_accounts.clone(),
+        accounts: Vec::new(),
         address: address(stored),
         key,
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -535,6 +654,7 @@ mod tests {
                 listen: Some(Some("localhost:8750".into())),
                 ..Change::default()
             },
+            &Registry::default(),
         )
         .unwrap();
         keep(&paths, &next).unwrap();
@@ -550,6 +670,7 @@ mod tests {
                 card: Some(true),
                 ..Change::default()
             },
+            &Registry::default(),
         )
         .unwrap();
         assert_eq!(on.card, None);
@@ -582,7 +703,7 @@ mod tests {
             },
         ] {
             assert!(
-                changed(&Stored::default(), &refused).is_err(),
+                changed(&Stored::default(), &refused, &Registry::default()).is_err(),
                 "{refused:?}"
             );
         }
@@ -638,6 +759,7 @@ mod tests {
                 allow_follows: Some(true),
                 ..Change::default()
             },
+            &Registry::default(),
         )
         .unwrap();
         assert_eq!(
@@ -661,6 +783,7 @@ mod tests {
                 allow_likes: Some(true),
                 ..Change::default()
             },
+            &Registry::default(),
         )
         .unwrap();
         assert_eq!(
@@ -729,5 +852,65 @@ mod tests {
             address(&kept).as_deref(),
             Some("https://snob.example.com/mcp")
         );
+    }
+
+    /// Every account is exposed until it is hidden, and one signed in after
+    /// is exposed too, since the hidden ones are what is kept.
+    #[test]
+    fn an_account_is_exposed_until_it_is_hidden() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        crate::session::account::register_for_test(&paths, Pk::new(11), "ana", true).unwrap();
+        crate::session::account::register_for_test(&paths, Pk::new(22), "ben", false).unwrap();
+        let registry = Registry::load(&paths).unwrap();
+        let hidden = changed(
+            &Stored::default(),
+            &Change {
+                hide: vec!["@Ben".into()],
+                ..Change::default()
+            },
+            &registry,
+        )
+        .unwrap();
+        assert_eq!(hidden.hidden_accounts, vec![Pk::new(22)]);
+        assert!(hidden.exposes(Pk::new(11)) && hidden.exposes(Pk::new(33)));
+        assert!(!hidden.exposes(Pk::new(22)));
+        keep(&paths, &hidden).unwrap();
+        assert!(unreachable(&paths, Pk::new(22)).is_some());
+        assert!(unreachable(&paths, Pk::new(11)).is_none());
+        assert!(unreachable_any(&paths).is_some());
+        let back = changed(
+            &hidden,
+            &Change {
+                expose: vec!["22".into()],
+                ..Change::default()
+            },
+            &registry,
+        )
+        .unwrap();
+        assert_eq!(back, Stored::default());
+        for refused in [
+            Change {
+                hide: vec!["nobody".into()],
+                ..Change::default()
+            },
+            Change {
+                hide: vec!["ana".into()],
+                expose: vec!["11".into()],
+                ..Change::default()
+            },
+        ] {
+            assert!(changed(&Stored::default(), &refused, &registry).is_err());
+        }
+    }
+
+    /// Naming an account is offered with two accounts exposed, and never to
+    /// a server held to one.
+    #[test]
+    fn two_exposed_accounts_let_a_call_name_one() {
+        assert!(!naming(false, false, 1));
+        assert!(naming(false, false, 2));
+        assert!(naming(true, false, 1));
+        assert!(!naming(true, true, 3));
     }
 }

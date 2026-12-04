@@ -801,6 +801,11 @@ async fn serve_mcp(
     let settings = snob_mcp::Settings {
         writes: resolved.writes,
         any_account: resolved.any_account,
+        naming: mcp_server::naming(
+            resolved.any_account,
+            pinned.is_some(),
+            mcp_server::exposed_count(&paths, &kept),
+        ),
         pinned: pinned.and_then(snob_mcp::tools::acting_name),
         downloads: resolved
             .downloads_dir

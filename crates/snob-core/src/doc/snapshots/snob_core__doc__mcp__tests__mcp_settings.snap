@@ -3,6 +3,18 @@ source: crates/snob-core/src/doc/mcp.rs
 expression: "serde_json::to_string_pretty(&told).unwrap()"
 ---
 {
+  "accounts": [
+    {
+      "exposed": true,
+      "pk": 11,
+      "username": "ana"
+    },
+    {
+      "exposed": false,
+      "pk": 22,
+      "username": "ben"
+    }
+  ],
   "address": "https://snob.example.com/mcp",
   "allow_follows": true,
   "allow_likes": true,
@@ -11,6 +23,9 @@ expression: "serde_json::to_string_pretty(&told).unwrap()"
   "card": true,
   "confirm_in_chat": "lists",
   "downloads_dir": "/home/me/Downloads/snob",
+  "hidden_accounts": [
+    22
+  ],
   "key": {
     "fingerprint": "0a1b2c3d4e5f",
     "held": "keyring"

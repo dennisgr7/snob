@@ -473,7 +473,7 @@ impl Server {
                 ));
             };
             let acting = text("as_account")
-                .filter(|_| self.any_account)
+                .filter(|_| self.any_account || self.naming)
                 .or(self.pinned.as_deref());
             (
                 action,
@@ -521,6 +521,14 @@ impl Server {
             |error: &anyhow::Error| result(answer::from_error(error, &[], None), CARD_TOOL);
         if self.launch.upgraded() && !self.env.opened() {
             return Err(refusal("upgraded", crate::UPGRADED));
+        }
+        let acting = match &who {
+            Who::Named(name) => Some(name.clone()),
+            Who::Pk(pk) => Some(pk.to_string()),
+            _ => None,
+        };
+        if let Some(why) = self.unreachable(acting.as_deref()) {
+            return Err(refusal("account_not_exposed", &why));
         }
         let engine = self.env.engine().await.map_err(|error| failed(&error))?;
         let call = Call {

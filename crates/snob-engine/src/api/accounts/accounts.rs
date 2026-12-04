@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::api::{By, Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 use crate::session::account;
 use snob_core::doc::accounts::Accounts as Listed;
 
@@ -44,7 +44,14 @@ impl UseCase for Accounts {
         Box::pin(async move {
             let engine = cx.engine();
             let listed = account::listed(engine.secrets(), engine.paths(), cx.viewer().cloned())?;
-            Ok(listed.document())
+            let mut told = listed.document();
+            // An agent is told of no account it may not reach.
+            if cx.by() == By::Agent {
+                let kept = crate::agents::mcp_server::stored(engine.paths())?;
+                told.accounts.retain(|row| kept.exposes(row.pk));
+                told.active = told.active.filter(|pk| kept.exposes(*pk));
+            }
+            Ok(told)
         })
     }
 }
@@ -126,6 +133,26 @@ mod tests {
         assert_eq!(chosen.active, Some(A));
         assert_eq!(chosen.viewer.map(|viewer| viewer.pk), Some(A));
         assert!(chosen.accounts[0].active && !chosen.accounts[1].active);
+
+        // An agent is told of the accounts exposed to it alone; a person, of all.
+        crate::agents::mcp_server::keep(
+            &paths,
+            &crate::agents::mcp_server::Stored {
+                hidden_accounts: vec![B],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let by_agent = Call {
+            by: By::Agent,
+            ..Call::quiet(Who::Active)
+        };
+        let told = engine.run::<Accounts>(by_agent, Request {}).await.unwrap();
+        assert_eq!(
+            told.accounts.iter().map(|row| row.pk).collect::<Vec<_>>(),
+            [A]
+        );
+        assert_eq!(list(&engine, Who::Active).await.unwrap().accounts.len(), 2);
         secrets.session_of(&paths.account(A)).delete().unwrap();
     }
 }

@@ -15,6 +15,7 @@ const EVERYTHING: Offer<'static> = Offer {
     writes: snob_engine::agents::mcp_server::Writes::both(true),
     downloads: Some("/srv/snob downloads"),
     accounts: true,
+    naming: false,
     pinned: None,
 };
 

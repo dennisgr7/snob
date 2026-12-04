@@ -109,6 +109,10 @@ pub struct Offer<'a> {
     /// `--any-account`: a call may say which of the accounts signed in here
     /// it acts as (`as_account`), and `snob_accounts` lists them.
     pub accounts: bool,
+    /// A call may say which account it acts as (`as_account`) and
+    /// `snob_accounts` lists them, without the tools that manage accounts:
+    /// two or more accounts are exposed to agents. `accounts` implies it.
+    pub naming: bool,
     /// The account the server was started for (`--account`, or
     /// `SNOB_ACCOUNT`), when it was, as [`acting_name`] reads it: its
     /// calls act as that one, and nothing a call says changes it.
@@ -419,9 +423,11 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
         }
     }));
     specs.push(accounts::logout_spec());
-    if offer.accounts {
+    if offer.accounts || offer.naming {
         specs.push(accounts::accounts_list_spec());
-        specs.extend(accounts::account_specs());
+        if offer.accounts {
+            specs.extend(accounts::account_specs());
+        }
         for spec in &mut specs {
             if matches!(
                 spec.name,
@@ -462,7 +468,7 @@ pub fn prepare(
             "this tool takes no argument \"{AS_ACCOUNT}\""
         )));
     }
-    if !offer.accounts {
+    if !(offer.accounts || offer.naming) {
         let why = match offer.pinned {
             Some(pinned) => format!(
                 "this server was started for the account {pinned} and acts as no other; \

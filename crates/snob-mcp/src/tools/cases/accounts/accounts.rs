@@ -21,9 +21,9 @@ pub fn parse(
     (name == "snob_accounts").then(|| planned(name, args, offer))
 }
 
-/// Offered with `--any-account` alone: **not listed is not there**.
+/// Offered with `--any-account`, or when two or more accounts are exposed: **not listed is not there**.
 fn planned(name: &str, args: &Map<String, Value>, offer: Offer<'_>) -> Result<Found, Unplannable> {
-    if !offer.accounts {
+    if !(offer.accounts || offer.naming) {
         return Err(Unplannable::NoSuchTool(name.into()));
     }
     no_more(args, &[])?;
