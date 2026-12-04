@@ -521,6 +521,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         }
         "automations" => {
             let app = stage.app()?;
+            app.press("escape").await?;
             app.click("rail-automations").await?;
             app.until_screen("automations").await?;
         }
