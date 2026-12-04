@@ -281,7 +281,7 @@ async fn signing_out_of_one_account_leaves_the_other_in_use(cx: &mut TestAppCont
             .is_some_and(|active| active.named.pk == 9001.into())
     })
     .await;
-    assert_eq!(app.title(cx).0, "Welcome back, Invented");
+    assert_eq!(app.title(cx).0, "Shall we run a scan, Invented?");
     assert_eq!(
         app.label_of(cx, "account-photo"),
         "Profile picture of @someone"

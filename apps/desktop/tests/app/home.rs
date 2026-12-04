@@ -229,5 +229,5 @@ async fn home_greets_by_the_first_name_or_without_one_and_keeps_its_greeting(
     };
     let app = open(cx, Scripted::with(vec![nameless]));
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
-    assert_eq!(app.title(cx).0, "Your followers say hi");
+    assert_eq!(app.title(cx).0, "Hello there");
 }

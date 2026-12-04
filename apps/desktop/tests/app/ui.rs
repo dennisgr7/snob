@@ -102,7 +102,7 @@ async fn an_account_signed_in_already_goes_straight_home_with_its_picture_in_the
 
     assert_eq!(
         app.title(cx),
-        ("Any stories worth a look, Invented?".to_string(), true)
+        ("Nice to see you, Invented".to_string(), true)
     );
     app.in_window(cx, |window, _| {
         let picture = window.find("account-photo");

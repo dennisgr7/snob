@@ -46,7 +46,7 @@ const fn entry(id: &'static str, slot: Option<Slot>, name: Name) -> Entry {
     Entry { id, slot, name }
 }
 
-const ENTRIES: [Entry; 19] = [
+const ENTRIES: [Entry; 16] = [
     entry("greeting-morning", Some(Slot::Morning), Name::Optional),
     entry(
         "greeting-morning-fresh",
@@ -68,12 +68,9 @@ const ENTRIES: [Entry; 19] = [
     entry("greeting-back", None, Name::Optional),
     entry("greeting-nice", None, Name::Needs),
     entry("greeting-scan", None, Name::Optional),
-    entry("greeting-followers", None, Name::Optional),
     entry("greeting-unfollowers", None, Name::No),
     entry("greeting-stories", None, Name::Optional),
     entry("greeting-reels", None, Name::Optional),
-    entry("greeting-circle", None, Name::Optional),
-    entry("greeting-fans", None, Name::No),
 ];
 
 /// A greeting chosen: the message to say and the name to put in it.
