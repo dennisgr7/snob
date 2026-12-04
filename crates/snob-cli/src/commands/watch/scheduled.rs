@@ -57,6 +57,9 @@ pub(super) async fn scheduled(
     // here for the same reason the schedule is: a bad address should stop this
     // at the moment somebody is watching it start.
     let delivery = delivery_from(&args.delivery, configured.as_ref(), &secrets)?;
+    // An entry that keeps its videos at their best on a machine with no
+    // ffmpeg, refused for the same reason and in the same place.
+    super::posts::refuse_what_cannot_be_saved(&watched)?;
 
     // Refused here rather than at the first tick. A service that starts, waits
     // six hours and then exits because it was never allowed to read that
@@ -75,7 +78,7 @@ pub(super) async fn scheduled(
     // run without leaving a signal listener behind on each one.
     let cancel = crate::interrupt::install();
     let printing = Printing::unattended(args.output.json);
-    let run = || {
+    let run = |timing| {
         run_viewers(
             paths,
             &secrets,
@@ -83,6 +86,7 @@ pub(super) async fn scheduled(
             delivery.as_ref(),
             printing,
             !args.progress.no_progress,
+            timing,
         )
     };
 
@@ -96,7 +100,9 @@ pub(super) async fn scheduled(
         // *schedule* does not land on the same second every day, and delaying a
         // run somebody just asked for would only look broken.
         last_run = Some(snob_core::clock::now());
-        if let Err(e) = run().await.into_result() {
+        // Asked for at start, by hand: due for nothing.
+        let timing = crate::engine::watch::RunTiming::by_hand(snob_core::clock::now());
+        if let Err(e) = run(timing).await.into_result() {
             report::print_error(&e, printing.wording());
         }
     }
@@ -109,7 +115,8 @@ pub(super) async fn scheduled(
     // answer with the *next* one and the wake-up would creep forward instead of
     // arriving. Recomputed when the clock stops ticking and starts jumping —
     // see `CLOCK_JUMP_SECS`.
-    let mut waiting_for: Option<(Epoch, u32)> = None;
+    // And the moment it is due for, before the jitter, which a run records.
+    let mut waiting_for: Option<(Epoch, u32, Option<Epoch>)> = None;
     // The previous time round's clock reading, which is how a clock that jumped
     // is told from one that ticked.
     let mut clock_was: Option<Epoch> = None;
@@ -132,7 +139,7 @@ pub(super) async fn scheduled(
         }
         clock_was = Some(now);
 
-        let (wake_at, missed) = match waiting_for {
+        let (wake_at, missed, due_at) = match waiting_for {
             Some(pending) => pending,
             None => {
                 let pending = match schedule::due(&schedule, last_run, now, &chrono::Local) {
@@ -141,7 +148,11 @@ pub(super) async fn scheduled(
                     // late it is, and shifting it further would move the target
                     // every time round the loop, since the target would be
                     // computed from a `now` that keeps advancing.
-                    Due::Now { missed } => (now, missed),
+                    Due::Now { missed } => (
+                        now,
+                        missed,
+                        schedule::due_moment(&schedule, last_run, None, now, &chrono::Local),
+                    ),
                     // A variant rather than a sentinel moment, so the compiler
                     // asks for this case instead of an arm order keeping
                     // `wake_at` from saturating.
@@ -164,6 +175,7 @@ pub(super) async fn scheduled(
                     Due::At(at) => (
                         schedule::wake_at(&schedule, at, fastrand::f64(), &chrono::Local),
                         0,
+                        Some(at),
                     ),
                 };
                 waiting_for = Some(pending);
@@ -206,12 +218,14 @@ pub(super) async fn scheduled(
             // tight loop retrying it.
             last_run = Some(now);
             waiting_for = None;
+            // The jitter rolled is the schedule's own lateness, not the run's.
+            let timing = crate::engine::watch::RunTiming::due(due_at, now, schedule.jitter());
 
             // A scheduled service does not exit because one run failed. A
             // cooldown lifts, a network comes back, and a session that is gone
             // gets reported every time until somebody fixes it — which is the
             // point of something that watches.
-            if let Err(e) = run().await.into_result() {
+            if let Err(e) = run(timing).await.into_result() {
                 report::print_error(&e, printing.wording());
             }
             // The browser does not sleep through the hours to the next run:
@@ -329,15 +343,23 @@ const _: () = assert!(CLOCK_JUMP_SECS > NAP_FAR_SECS);
 const _: () = assert!(NAP_FAR_SECS < snob_core::watch::schedule::MIN_GAP_SECS);
 
 /// When the monitor last started a run, for any account: the latest across
-/// every account's database.
+/// every account's database, and the start every run writes in `shared.db`
+/// before its work (`run::started`), which is there even when no account got
+/// as far as its row.
 ///
 /// Opened and closed here rather than held: the loop deliberately keeps no
 /// SQLite connection while it sleeps, so `snob purge` in another terminal is not
-/// blocked by a file this has open.
+/// blocked by a file this has open. `shared.db` is only read, so `watch status`
+/// stays a reader.
 pub(super) fn last_started(paths: &AppPaths) -> Result<Option<Epoch>> {
-    let mut latest = None;
+    let mut latest = Shared::read_existing(paths)?
+        .map(|shared| shared.monitor_last_started())
+        .transpose()?
+        .flatten();
+    // Read, never written (`Store::read_existing`): `watch status` asks this
+    // too, and says it writes nothing.
     for account in account_databases(paths) {
-        let Some(store) = snob_store::store::Store::open_existing(&account)? else {
+        let Some(store) = snob_store::store::Store::read_existing(&account)? else {
             continue;
         };
         latest = latest.max(snob_store::store::watch::last_started(store.conn())?);
@@ -405,7 +427,7 @@ pub(super) fn seed_as_stored(paths: &AppPaths, schedule: &Schedule) -> Result<Op
     }
     let mut kept_before = None;
     for account in account_databases(paths) {
-        let Some(store) = snob_store::store::Store::open_existing(&account)? else {
+        let Some(store) = snob_store::store::Store::read_existing(&account)? else {
             continue;
         };
         if let Some(at) = snob_store::store::watch::interval_seeded_at(store.conn())? {
@@ -524,6 +546,9 @@ mod tests {
                     requests: 0,
                     outcome: None,
                     changes: 0,
+                    posts_skipped: None,
+                    due_at: None,
+                    began_at: None,
                 },
             )
             .unwrap();
@@ -532,6 +557,32 @@ mod tests {
         assert_eq!(
             last_started(&paths).unwrap(),
             Some(Epoch::new(1_700_003_600))
+        );
+    }
+
+    /// A run that wrote no row in any account's database still counts: its
+    /// start, written before the work, moves the schedule on.
+    #[test]
+    fn a_run_that_recorded_nothing_still_moves_the_schedule_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        let every = Schedule::every(std::time::Duration::from_secs(6 * 3_600)).unwrap();
+        let started = Epoch::new(1_700_000_000);
+        Shared::open(&paths)
+            .unwrap()
+            .monitor_started(started)
+            .unwrap();
+
+        assert_eq!(last_started(&paths).unwrap(), Some(started));
+        let a_look_later = started + std::time::Duration::from_secs(15 * 60);
+        let seed = seed_for(&paths, &every, a_look_later).unwrap();
+        assert_eq!(seed, Some(started));
+        assert!(
+            matches!(
+                schedule::due(&every, seed, a_look_later, &chrono::Utc),
+                schedule::Due::At(_)
+            ),
+            "the next look a quarter of an hour on is not due"
         );
     }
 
@@ -552,6 +603,9 @@ mod tests {
                 requests: 0,
                 outcome: None,
                 changes: 0,
+                posts_skipped: None,
+                due_at: None,
+                began_at: None,
             },
         )
         .unwrap();

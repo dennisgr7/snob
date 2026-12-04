@@ -31,9 +31,12 @@
 //! what is on screen is wrong, and `Terminal::clear` is how it says so.
 
 use std::borrow::Cow;
-use std::io::{Stderr, stderr};
+use std::io::{Stderr, Write, stderr};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use console::measure_text_width;
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange,
@@ -44,7 +47,7 @@ use crossterm::terminal::{
 use ratatui::Frame;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, BorderType, Cell, Clear, HighlightSpacing, Padding, Row, Scrollbar,
@@ -53,10 +56,144 @@ use ratatui::widgets::{
 use ratatui::{Terminal, TerminalOptions, Viewport};
 
 use crate::app::Viewer;
+use crate::ui::graphics;
+use crate::ui::theme::Role;
+
+/// DEC private mode 2026, "synchronized output": between the two the
+/// terminal holds what it is sent and paints it in one go. A terminal that
+/// does not know the mode ignores both, as it does any private mode it does
+/// not know.
+const BEGIN_UPDATE: &[u8] = b"\x1b[?2026h";
+const END_UPDATE: &[u8] = b"\x1b[?2026l";
+const HIDE_CURSOR: &[u8] = b"\x1b[?25l";
+const SHOW_CURSOR: &[u8] = b"\x1b[?25h";
+
+/// What a frame in which no cell changed still asks to have written: the
+/// backend ends every frame by resetting the foreground, the background, the
+/// underline's color and the attributes (`ratatui-crossterm` 0.1.2,
+/// `Backend::draw`, with its `underline-color` feature, which is on), and
+/// the terminal then hides the cursor (`ratatui-core` 0.1.2,
+/// `apply_buffer_with_cursor`). Two tests below hold these bytes: one to
+/// what crossterm writes for those five commands, one to what the renderer
+/// in the tree really sends for a frame it already drew. Were they to drift,
+/// the frame would be written as it always was, and that test would say so.
+const UNCHANGED_FRAME: &[u8] = b"\x1b[39m\x1b[49m\x1b[59m\x1b[0m\x1b[?25l";
+
+/// The same frame where `NO_COLOR` is set: crossterm then writes no color
+/// at all, the reset of one included, and what is left of each of the three
+/// is an SGR with no parameter (crossterm 0.29.0, `Colored`'s `Display`,
+/// which reads the variable once). Held by the same two tests, with
+/// crossterm's switch thrown both ways.
+const UNCHANGED_FRAME_NO_COLOR: &[u8] = b"\x1b[m\x1b[m\x1b[m\x1b[0m\x1b[?25l";
+
+/// Whether these bytes are all of a frame in which no cell changed. Either
+/// spelling counts whatever the environment says: each only resets what the
+/// frame before it left reset.
+fn says_nothing(frame: &[u8]) -> bool {
+    frame == UNCHANGED_FRAME || frame == UNCHANGED_FRAME_NO_COLOR
+}
+
+/// Where the frames are written: standard error, a whole frame at a time.
+///
+/// Standard error has no buffer, so written to directly a frame is a write
+/// per escape sequence, a few hundred of them, and a terminal that paints
+/// between two of them shows half of the old frame under half of the new
+/// one: the tearing seen while a window is dragged to a new size, or as a
+/// modal goes up over a dimmed view. Here a frame is collected and leaves in
+/// **one write, inside one synchronized update**, so it is painted whole or
+/// not yet.
+///
+/// **An unchanged frame writes nothing.** Every view draws on each tick so
+/// that a resize nobody reported is still noticed (`browser::input::TICK`),
+/// and the renderer finds no cell to send; what it still sends is in
+/// [`UNCHANGED_FRAME`], seven times a second. It is dropped here, and only
+/// when the cursor was left hidden: a frame that says nothing but "hide the
+/// cursor" after one that showed it is not unchanged.
+///
+/// On a console with no escape sequences crossterm draws through the
+/// console's own calls and nothing is ever collected here, so nothing is
+/// written here either, the two markers included.
+pub struct Screen<W: Write = Stderr> {
+    out: W,
+    pending: Vec<u8>,
+    /// Whether the last thing written about the cursor hid it. Shared with
+    /// the guard, which clears it when somebody else has had the terminal
+    /// ([`Tui::resume`]): the backend lends its writer to nobody.
+    cursor_hidden: Arc<AtomicBool>,
+    /// The pictures a frame placed over its cells, which go out after the
+    /// frame's own bytes, in the same update (`ui::graphics`).
+    painter: graphics::Painter,
+}
+
+impl<W: Write> Screen<W> {
+    fn new(out: W) -> Self {
+        Self {
+            out,
+            pending: Vec::new(),
+            cursor_hidden: Arc::new(AtomicBool::new(false)),
+            painter: graphics::Painter::new(),
+        }
+    }
+}
+
+/// What every frame carries and nothing else a view writes does: the reset
+/// of the attributes the backend ends a frame's cells with. It is how the
+/// screen tells a frame, whose pictures are to be drawn, from a clear or
+/// the way out, after which there are none.
+const FRAME_END: &[u8] = b"\x1b[0m";
+
+fn is_a_frame(bytes: &[u8]) -> bool {
+    bytes
+        .windows(FRAME_END.len())
+        .any(|window| window == FRAME_END)
+}
+
+impl<W: Write> Write for Screen<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.pending.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let unchanged = self.cursor_hidden.load(Ordering::Relaxed) && says_nothing(&self.pending);
+        // The frame's pictures, after its cells: a frame that wrote no cell
+        // may still have a picture to show, one that arrived meanwhile.
+        let mut pictures = Vec::new();
+        if is_a_frame(&self.pending) {
+            self.painter.after_frame(!unchanged, &mut pictures);
+        } else {
+            self.painter.after_anything_else(&mut pictures);
+        }
+        if unchanged && pictures.is_empty() {
+            self.pending.clear();
+            return Ok(());
+        }
+        if self.pending.ends_with(HIDE_CURSOR) {
+            self.cursor_hidden.store(true, Ordering::Relaxed);
+        } else if self.pending.ends_with(SHOW_CURSOR) {
+            self.cursor_hidden.store(false, Ordering::Relaxed);
+        }
+        let mut update = Vec::with_capacity(
+            BEGIN_UPDATE.len() + self.pending.len() + pictures.len() + END_UPDATE.len(),
+        );
+        update.extend_from_slice(BEGIN_UPDATE);
+        update.append(&mut self.pending);
+        update.append(&mut pictures);
+        update.extend_from_slice(END_UPDATE);
+        self.out.write_all(&update)?;
+        self.out.flush()
+    }
+}
 
 /// The claim on the terminal, and the `ratatui` terminal that draws under it.
 pub struct Tui {
-    pub terminal: Terminal<CrosstermBackend<Stderr>>,
+    pub terminal: Terminal<CrosstermBackend<Screen>>,
+    /// The screen's own note of whether the cursor is hidden, cleared when
+    /// a suspension has shown it behind the screen's back.
+    cursor_hidden: Arc<AtomicBool>,
     /// Whether this guard took the alternate screen, so `suspend` knows
     /// whether there is one to leave.
     fullscreen: bool,
@@ -96,15 +233,15 @@ impl Tui {
         } else {
             crossterm::execute!(stderr(), EnableBracketedPaste, EnableFocusChange, Hide)
         };
+        let screen = Screen::new(stderr());
+        let cursor_hidden = screen.cursor_hidden.clone();
         let terminal = modes.and_then(|()| {
-            Terminal::with_options(
-                CrosstermBackend::new(stderr()),
-                TerminalOptions { viewport },
-            )
+            Terminal::with_options(CrosstermBackend::new(screen), TerminalOptions { viewport })
         });
         match terminal {
             Ok(terminal) => Ok(Self {
                 terminal,
+                cursor_hidden,
                 fullscreen,
                 active: true,
             }),
@@ -178,6 +315,8 @@ impl Tui {
             return Err(e);
         }
         self.active = true;
+        // The suspension showed the cursor behind the screen's back.
+        self.cursor_hidden.store(false, Ordering::Relaxed);
         self.terminal.clear()
     }
 }
@@ -267,8 +406,8 @@ pub fn print_receipts(lines: &[String]) {
 ///
 /// No color is ever named for selection or for the border -- the selected row
 /// is reverse video and the chrome is dim/bold, so the user's own palette
-/// decides what everything looks like. Accents elsewhere stay within the 16
-/// ANSI colors for the same reason. And no italics anywhere: several
+/// decides what everything looks like. Every color that is named is a role
+/// of `ui::theme`, for the same reason. And no italics anywhere: several
 /// terminals -- conhost among them -- render italic as reverse video, which
 /// would collide with the one meaning reverse video has here.
 pub fn view_block(title: String, colors: bool, padding: Padding) -> Block<'static> {
@@ -276,12 +415,32 @@ pub fn view_block(title: String, colors: bool, padding: Padding) -> Block<'stati
         .border_type(BorderType::Rounded)
         .padding(padding);
     if colors {
-        block
-            .border_style(DIM)
-            .title_top(Line::from(Span::styled(format!(" {title} "), BOLD)))
+        block.border_style(DIM).title_top(title_line(&title))
     } else {
         block.title_top(Line::from(format!(" {title} ")))
     }
+}
+
+/// A view's title as it is styled: bold, and what it is about in the accent.
+/// That is whatever comes before the first ` · ` or ` — `, the view's name
+/// or the list's, since every title is written name first: `Stories ·
+/// @someone · 3 up`, `followers of @someone — 120 accounts`.
+fn title_line(title: &str) -> Line<'static> {
+    let cut = [" · ", " — "]
+        .iter()
+        .filter_map(|separator| title.find(separator))
+        .min()
+        .unwrap_or(title.len());
+    let (about, rest) = title.split_at(cut);
+    Line::from(vec![
+        Span::styled(format!(" {about}"), accent_bold()),
+        Span::styled(format!("{rest} "), BOLD),
+    ])
+}
+
+/// The accent, bold: a title's word, the handle on a card, a key in the help.
+pub fn accent_bold() -> Style {
+    Role::Accent.style().add_modifier(Modifier::BOLD)
 }
 
 /// The breathing room a list gets: one blank row under the border, one cell
@@ -330,26 +489,36 @@ pub fn hint_line(text: String, colors: bool) -> Line<'static> {
     styled_line(format!(" {text} "), DIM, colors)
 }
 
-/// What just happened -- `Saved ./x.jpg`, `Could not open it` -- in the
-/// hints' place. Yellow because it must win against a row of dim text, and
-/// yellow is an ANSI color every theme has already decided how to show.
+/// Something worth a look -- `Nothing walked`, `No more comments` -- in the
+/// hints' place. The warning's yellow, because it must win against a row of
+/// dim text, and it is a color every theme has already decided how to show.
 pub fn note_line(text: String, colors: bool) -> Line<'static> {
-    styled_line(format!(" {text} "), Style::new().fg(Color::Yellow), colors)
+    styled_line(format!(" {text} "), Role::Warn.style(), colors)
+}
+
+/// What was done as asked -- `Saved ./x.jpg`, `Opened ...` -- in the hints'
+/// place, in the green the site's terminals say "ok" in: a receipt is not a
+/// warning, and yellow was saying both.
+pub fn done_line(text: String, colors: bool) -> Line<'static> {
+    styled_line(format!(" {text} "), Role::Ok.style(), colors)
 }
 
 /// What went wrong -- `Could not open it: ...` -- in the hints' place. Red,
-/// because a failure and a receipt are two different sentences and yellow
-/// was saying both.
+/// because a failure and a receipt are two different sentences.
 pub fn problem_line(text: String, colors: bool) -> Line<'static> {
-    styled_line(format!(" {text} "), Style::new().fg(Color::Red), colors)
+    styled_line(format!(" {text} "), Role::Error.style(), colors)
 }
 
-/// The right note for what a verb reported: failures are problems, the rest
-/// are notes. The views build their messages with `Could not` in front, so
-/// the prefix is the seam.
+/// The right line for what a verb reported: a failure is a problem, a
+/// receipt is done, the rest are notes. The views build their messages with
+/// `Could not` in front of a failure and `Saved` or `Opened` in front of a
+/// receipt ([`saved_note`], [`opened_note`], [`web_note`]), so the first
+/// word is the seam.
 pub fn outcome_line(text: String, colors: bool) -> Line<'static> {
     if text.starts_with("Could not") {
         problem_line(text, colors)
+    } else if text.starts_with("Saved ") || text.starts_with("Opened ") {
+        done_line(text, colors)
     } else {
         note_line(text, colors)
     }
@@ -385,6 +554,34 @@ pub fn saved_note(result: anyhow::Result<PathBuf>, receipts: &mut Vec<String>) -
             line
         }
         Err(e) => format!("Could not save it: {e}"),
+    }
+}
+
+/// The public page of an account: what `w` hands to the system's browser.
+/// Encoded and never filtered, like every name that goes into a path.
+///
+/// `snob_core::model::User::profile_url`, for the views that hold a name
+/// and no `User`: the stories, the highlights, the picture, the card. A test
+/// below holds the two to the same address.
+pub fn page_of(username: &str) -> String {
+    format!(
+        "https://www.instagram.com/{}/",
+        snob_core::model::in_a_path(username)
+    )
+}
+
+/// Hands `url` to whatever the system opens addresses with, and says so: a
+/// note and a receipt, for [`saved_note`]'s reason. An address of a page, of
+/// snob's own making; never a CDN address, which is somebody's signed link
+/// and belongs in no browser history.
+pub fn web_note(url: &str, receipts: &mut Vec<String>) -> String {
+    match opener::open(url) {
+        Ok(()) => {
+            let line = format!("Opened {url}");
+            receipts.push(line.clone());
+            line
+        }
+        Err(e) => format!("Could not open it: {e}"),
     }
 }
 
@@ -471,6 +668,10 @@ pub fn modal_area(area: Rect, width: u16, height: u16) -> Rect {
 /// modal itself is rendered over a `Clear`, which resets its cells, so the
 /// veil never reaches it.
 pub fn veil(frame: &mut Frame<'_>, colors: bool) {
+    // A picture the terminal draws itself is not a cell to dim, and would
+    // stand bright over the box: it is taken back, and returns with the
+    // first frame that has no box.
+    graphics::hide();
     if colors {
         let area = frame.area();
         frame.buffer_mut().set_style(area, DIM);
@@ -485,6 +686,53 @@ pub fn open_modal(frame: &mut Frame<'_>, area: Rect, block: Block<'_>) -> Rect {
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
     inner
+}
+
+/// The lines `text` takes at `width` display columns: its own line breaks
+/// kept, an empty one included, and each line wrapped greedily at the
+/// blanks. A word wider than the line is cut at the edge rather than left to
+/// run past it, since what is wrapped here is what people wrote: an address,
+/// a row of emoji with no blank in it.
+///
+/// Pure, and that is the point of it: a view counts the rows a text needs
+/// before it draws, to size a card or to bound a scroll, which `Paragraph`'s
+/// own wrap never says.
+pub fn wrapped(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    for paragraph in text.lines() {
+        let mut line = String::new();
+        let mut used = 0usize;
+        for word in paragraph.split_whitespace() {
+            let wide = measure_text_width(word);
+            if used > 0 && used + 1 + wide <= width {
+                line.push(' ');
+                line.push_str(word);
+                used += 1 + wide;
+                continue;
+            }
+            if used > 0 {
+                lines.push(std::mem::take(&mut line));
+                used = 0;
+            }
+            if wide <= width {
+                line.push_str(word);
+                used = wide;
+                continue;
+            }
+            for letter in word.chars() {
+                let cells = measure_text_width(letter.encode_utf8(&mut [0; 4]));
+                if used > 0 && used + cells > width {
+                    lines.push(std::mem::take(&mut line));
+                    used = 0;
+                }
+                line.push(letter);
+                used += cells;
+            }
+        }
+        lines.push(line);
+    }
+    lines
 }
 
 /// What `List::scroll_padding` does and `Table` does not: keep `padding`
@@ -535,6 +783,218 @@ pub(crate) fn me() -> Viewer {
 mod tests {
     use super::*;
 
+    /// A writer that keeps each write apart, as a terminal receives them.
+    #[derive(Default)]
+    struct Writes(Vec<Vec<u8>>);
+
+    impl Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// One frame as the backend hands it over: in pieces, then a flush.
+    fn frame(screen: &mut Screen<Writes>, pieces: &[&[u8]]) {
+        for piece in pieces {
+            screen.write_all(piece).unwrap();
+        }
+        screen.flush().unwrap();
+    }
+
+    /// However many pieces a frame arrives in, the terminal gets it in one
+    /// write, between the two ends of a synchronized update.
+    #[test]
+    fn a_frame_is_one_synchronized_update_in_one_write() {
+        let mut screen = Screen::new(Writes::default());
+        frame(&mut screen, &[b"\x1b[1;1H", b"a", b"b", HIDE_CURSOR]);
+        assert_eq!(
+            screen.out.0,
+            [b"\x1b[?2026h\x1b[1;1Hab\x1b[?25l\x1b[?2026l".to_vec()]
+        );
+    }
+
+    /// The frame an idle view draws seven times a second sends no byte, and
+    /// a flush with nothing collected sends no empty update.
+    #[test]
+    fn an_unchanged_frame_writes_nothing() {
+        // As crossterm spells it, and as it does where `NO_COLOR` is set.
+        for unchanged in [UNCHANGED_FRAME, UNCHANGED_FRAME_NO_COLOR] {
+            let mut screen = Screen::new(Writes::default());
+            frame(&mut screen, &[b"x", unchanged]);
+            assert_eq!(screen.out.0.len(), 1, "the first frame is written");
+            for _ in 0..3 {
+                frame(&mut screen, &[unchanged]);
+                screen.flush().unwrap();
+            }
+            assert_eq!(screen.out.0.len(), 1, "nothing after it");
+        }
+    }
+
+    /// After a frame that showed the cursor, or after somebody else had the
+    /// terminal, the same bytes are the ones that hide it: they are written.
+    #[test]
+    fn a_cursor_left_showing_is_hidden_by_the_next_frame() {
+        let mut screen = Screen::new(Writes::default());
+        frame(&mut screen, &[UNCHANGED_FRAME]);
+        assert_eq!(screen.out.0.len(), 1, "nothing says it is hidden yet");
+
+        frame(&mut screen, &[b"x", SHOW_CURSOR]);
+        frame(&mut screen, &[b"\x1b[2;4H"]);
+        frame(&mut screen, &[UNCHANGED_FRAME]);
+        assert_eq!(screen.out.0.len(), 4, "the frame after a shown cursor");
+        frame(&mut screen, &[UNCHANGED_FRAME]);
+        assert_eq!(screen.out.0.len(), 4, "and then it is unchanged");
+
+        screen.cursor_hidden.store(false, Ordering::Relaxed);
+        frame(&mut screen, &[UNCHANGED_FRAME]);
+        assert_eq!(screen.out.0.len(), 5, "the frame after a suspension");
+    }
+
+    /// crossterm's `NO_COLOR` switch is one for the process, read from the
+    /// environment once, and two tests here throw it: one at a time.
+    static COLOR_SWITCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Runs `check` with crossterm writing colors and then writing none,
+    /// whatever the environment of the test run says, and leaves the switch
+    /// as it was found. `check` is told whether colors are off.
+    fn with_colors_and_without(mut check: impl FnMut(bool)) {
+        use crossterm::style::Colored;
+
+        let _alone = COLOR_SWITCH
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let found = Colored::ansi_color_disabled_memoized();
+        for off in [false, true] {
+            Colored::set_ansi_color_disabled(off);
+            check(off);
+        }
+        Colored::set_ansi_color_disabled(found);
+    }
+
+    /// The bytes dropped are the ones crossterm writes for what a frame with
+    /// no changed cell still sends, with `NO_COLOR` and without it, and the
+    /// cursor's two are crossterm's.
+    #[test]
+    fn the_unchanged_frame_is_what_crossterm_writes_for_it() {
+        use crossterm::Command;
+        use crossterm::style::{Attribute, Color, SetAttribute, SetUnderlineColor};
+        use crossterm::style::{SetBackgroundColor, SetForegroundColor};
+
+        with_colors_and_without(|off| {
+            let mut written = String::new();
+            SetForegroundColor(Color::Reset)
+                .write_ansi(&mut written)
+                .unwrap();
+            SetBackgroundColor(Color::Reset)
+                .write_ansi(&mut written)
+                .unwrap();
+            SetUnderlineColor(Color::Reset)
+                .write_ansi(&mut written)
+                .unwrap();
+            SetAttribute(Attribute::Reset)
+                .write_ansi(&mut written)
+                .unwrap();
+            Hide.write_ansi(&mut written).unwrap();
+            let unchanged = if off {
+                UNCHANGED_FRAME_NO_COLOR
+            } else {
+                UNCHANGED_FRAME
+            };
+            assert_eq!(written.as_bytes(), unchanged, "colors off: {off}");
+        });
+
+        let mut hide = String::new();
+        Hide.write_ansi(&mut hide).unwrap();
+        assert_eq!(hide.as_bytes(), HIDE_CURSOR);
+        let mut show = String::new();
+        Show.write_ansi(&mut show).unwrap();
+        assert_eq!(show.as_bytes(), SHOW_CURSOR);
+    }
+
+    /// The renderer itself, through the backend the views use: the second of
+    /// two frames that are the same reaches the terminal as nothing, with
+    /// `NO_COLOR` and without it. This is what holds [`UNCHANGED_FRAME`] and
+    /// its twin to the ratatui in the tree, where the test above holds them
+    /// only to crossterm.
+    #[test]
+    fn the_renderer_writes_nothing_for_a_frame_it_already_drew() {
+        with_colors_and_without(the_same_frame_again_is_no_write);
+    }
+
+    fn the_same_frame_again_is_no_write(off: bool) {
+        /// Keeps the writes that get past the screen, each apart.
+        #[derive(Clone, Default)]
+        struct Kept(Arc<std::sync::Mutex<Vec<String>>>);
+
+        impl Write for Kept {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                let text = String::from_utf8_lossy(bytes).into_owned();
+                self.0.lock().unwrap().push(text);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let out = Kept::default();
+        let writes = || out.0.lock().unwrap().len();
+        // A fixed viewport, so nothing asks a terminal for its size.
+        let made = Terminal::with_options(
+            CrosstermBackend::new(Screen::new(out.clone())),
+            TerminalOptions {
+                viewport: Viewport::Fixed(Rect::new(0, 0, 20, 3)),
+            },
+        );
+        let Ok(mut terminal) = made else { return };
+        let mut draw = || {
+            terminal
+                .draw(|frame| frame.render_widget("hello", frame.area()))
+                .is_ok()
+        };
+        // On a Windows console that takes no escape sequences crossterm
+        // draws through the console's own calls, which a test has no console
+        // for: nothing passes through the screen there, and nothing is held.
+        if !draw() || writes() == 0 {
+            return;
+        }
+        assert_eq!(writes(), 1, "the first frame, in one write");
+        assert!(draw() && draw(), "the same frame twice more");
+        // Copied out first: the terminal writes once more as it is dropped,
+        // and must not find the lock held by a failing assertion.
+        let all = out.0.lock().unwrap().clone();
+        assert_eq!(
+            all.len(),
+            1,
+            "and no write for either, colors off {off}: {all:?}"
+        );
+    }
+
+    /// The address `w` opens is the public page, the name encoded, and the
+    /// very one the printed table puts behind a username.
+    #[test]
+    fn the_browser_gets_the_public_page() {
+        assert_eq!(page_of("someone"), "https://www.instagram.com/someone/");
+        assert_eq!(page_of("a b"), "https://www.instagram.com/a%20b/");
+        for name in ["someone", "a b", "søren", "x\x1b]8;;http://evil.test"] {
+            let user = snob_core::model::User {
+                pk: 1.into(),
+                username: name.to_string(),
+                full_name: None,
+                is_private: None,
+                is_verified: None,
+                pfp_url: None,
+            };
+            assert_eq!(page_of(name), user.profile_url(), "{name:?}");
+        }
+    }
+
     /// Walking the selection from end to end keeps two rows of margin
     /// visible wherever the list allows it, and the offset never overshoots.
     #[test]
@@ -558,13 +1018,53 @@ mod tests {
         }
     }
 
-    /// Without styling a style is dropped whole; with it, kept as given.
+    /// Without styling a style is dropped whole, a role's with the rest;
+    /// with it, kept as given.
     #[test]
     fn paint_keeps_a_style_only_where_the_views_may_style() {
-        let accent = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+        let accent = accent_bold();
         assert_eq!(paint(true, accent), accent);
         assert_eq!(paint(false, accent), Style::new());
         assert_eq!(paint(false, DIM), Style::new());
+        for role in [Role::Accent, Role::Ok, Role::Warn, Role::Error, Role::Info] {
+            assert_eq!(paint(false, role.style()), Style::new(), "{role:?}");
+        }
+    }
+
+    /// A receipt is green, a failure red and anything else the warning's
+    /// yellow, by the first word the views write.
+    #[test]
+    fn a_receipt_a_failure_and_a_note_are_three_colors() {
+        let color = |text: &str| outcome_line(text.to_string(), true).spans[0].style;
+        assert_eq!(color("Saved ./someone-1.jpg"), Role::Ok.style());
+        assert_eq!(color("Opened ./someone-1.jpg"), Role::Ok.style());
+        assert_eq!(color("Could not save it: disk full"), Role::Error.style());
+        assert_eq!(color("Nothing walked"), Role::Warn.style());
+        assert_eq!(color("Saved"), Role::Warn.style(), "a word, not a receipt");
+        assert!(
+            outcome_line("Saved ./x.jpg".to_string(), false)
+                .spans
+                .iter()
+                .all(|span| span.style == Style::new())
+        );
+    }
+
+    /// A title's name is in the accent and the rest of it only bold; the
+    /// text is the title's, a space each side, whatever the styling.
+    #[test]
+    fn a_title_says_what_it_is_about_in_the_accent() {
+        let line = title_line("Stories · @someone · 3 up");
+        assert_eq!(line.to_string(), " Stories · @someone · 3 up ");
+        assert_eq!(line.spans[0].content, " Stories");
+        assert_eq!(line.spans[0].style, accent_bold());
+        assert_eq!(line.spans[1].style, BOLD);
+
+        let line = title_line("followers of @someone — 120 accounts");
+        assert_eq!(line.spans[0].content, " followers of @someone");
+
+        let line = title_line("People");
+        assert_eq!(line.to_string(), " People ");
+        assert_eq!(line.spans[0].style, accent_bold());
     }
 
     /// The notes the verbs leave: what was opened or saved, or why not, with
@@ -653,6 +1153,42 @@ mod tests {
         );
         let row = top_row(block, 12);
         assert!(row.ends_with(" as @me ┐"), "got {row:?}");
+    }
+
+    /// A text is wrapped at the blanks, within the width, and keeps the line
+    /// breaks its writer put in it, the empty ones too.
+    #[test]
+    fn a_text_wraps_at_the_blanks_and_keeps_its_own_line_breaks() {
+        assert_eq!(
+            wrapped("one two three four", 9),
+            ["one two", "three", "four"]
+        );
+        assert_eq!(
+            wrapped("first\n\nsecond line", 20),
+            ["first", "", "second line"]
+        );
+        assert_eq!(wrapped("  spaced   out  ", 20), ["spaced out"]); // layout-allow: the blanks are what is being collapsed
+        assert!(wrapped("", 20).is_empty());
+        for line in wrapped("a bio of some words and a few more of them", 7) {
+            assert!(measure_text_width(&line) <= 7, "{line:?}");
+        }
+    }
+
+    /// A word wider than the line is cut at the edge, in display columns:
+    /// a wide character is never split and never pushed past the width.
+    #[test]
+    fn a_word_wider_than_the_line_is_cut_at_the_edge() {
+        assert_eq!(
+            wrapped("see example.com/a/long/path now", 10),
+            ["see", "example.co", "m/a/long/p", "ath now"]
+        );
+        // Each of these is two columns wide: two fit in five, not three.
+        assert_eq!(
+            wrapped("日本語のテキスト", 5),
+            ["日本", "語の", "テキ", "スト"]
+        );
+        // A width of nothing is taken as one, and still ends.
+        assert_eq!(wrapped("ab", 0), ["a", "b"]);
     }
 
     /// The modal band sits above the geometric middle, centered across.

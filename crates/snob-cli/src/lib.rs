@@ -21,6 +21,7 @@ pub mod engine;
 /// The path to this binary a printed configuration names.
 pub(crate) mod exe;
 pub mod exit;
+pub mod ffmpeg;
 pub mod headless;
 pub(crate) mod interrupt;
 /// A list walk that outlives the call that started it, and `snob jobs`.
@@ -29,6 +30,7 @@ pub mod media;
 pub mod output;
 /// The one process that runs the browsers for every command of this user's.
 pub mod owner;
+pub(crate) mod parent;
 /// Starting the browser with the debugging protocol on a pipe rather than on a
 /// loopback port. See the module for why it cannot be `std::process::Command`.
 pub(crate) mod pipe;
@@ -39,4 +41,6 @@ pub(crate) mod relay;
 pub mod report;
 pub mod seat;
 pub mod ui;
+/// Keeping snob up to date, from GitHub's releases, the way it was installed.
+pub mod update;
 pub mod watch;

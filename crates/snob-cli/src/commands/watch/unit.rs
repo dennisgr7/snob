@@ -27,7 +27,7 @@ const ASK_EVERY_MINUTES: u32 = 15;
 /// What every unit runs, after the binary.
 const RUN: [&str; 3] = ["watch", "once", "--when-due"];
 
-pub(super) fn unit(args: WatchUnitArgs) -> Result<ExitCode> {
+pub(super) fn unit(args: WatchUnitArgs, paths: &snob_store::paths::AppPaths) -> Result<ExitCode> {
     let exe = crate::exe::to_print(
         "a scheduler started from it stops working once an upgrade removes that directory; \
          print the unit again after an upgrade",
@@ -40,8 +40,23 @@ pub(super) fn unit(args: WatchUnitArgs) -> Result<ExitCode> {
          not sends nothing. Add --account <name> before \"watch\" if this computer signs in \
          more than one account.",
     );
+    // A file that cannot be read is `watch check`'s to explain; this only
+    // warns when it can tell.
+    let configured = snob_store::config::load(paths).ok().flatten();
+    if configured.is_some_and(|config| config.webhook.is_none()) {
+        ui::warn(NO_WEBHOOK);
+    }
     Ok(ExitCode::Ok)
 }
+
+/// Said when `watch.toml` names no webhook. A run on a timer prints its
+/// reports on standard output and moves the monitor on, so `watch diff`
+/// stops showing them; what the scheduler does with that output is a log
+/// at best (systemd's journal, cron's mail where a mail agent is set up),
+/// and nothing at all for a launch agent or a scheduled task.
+const NO_WEBHOOK: &str = "watch.toml names no [webhook], so the reports these runs make are \
+     printed where the scheduler keeps a run's output, if it keeps any, and \"snob watch diff\" \
+     no longer shows them once a run has made them. Set one with \"snob watch setup\".";
 
 /// The unit for `kind`, running `exe`.
 fn render(kind: UnitKind, exe: &str) -> String {
@@ -92,7 +107,10 @@ fn systemd(exe: &str) -> String {
          \n\
          # Then: systemctl --user daemon-reload\n\
          #       systemctl --user enable --now snob-watch.timer\n\
-         # and, to run while you are logged out: loginctl enable-linger\n",
+         # and, to run while you are logged out: loginctl enable-linger\n\
+         # Logged out, the keyring is usually locked: a session saved with\n\
+         # \"snob login --no-keyring\" works there; the webhook's token and\n\
+         # signing key live only in the keyring.\n",
         run = RUN.join(" "),
     )
 }
@@ -105,7 +123,8 @@ fn cron(exe: &str) -> String {
         "# crontab -e, and add:\n\
          */{ASK_EVERY_MINUTES} * * * * {quoted} {run}\n\
          # cron starts it with no session bus, where the system keyring may be out of\n\
-         # reach: a session saved with \"snob login --no-keyring\" works there.\n",
+         # reach: a session saved with \"snob login --no-keyring\" works there; the\n\
+         # webhook's token and signing key live only in the keyring.\n",
         run = RUN.join(" "),
     )
 }
@@ -147,15 +166,35 @@ fn launchd(exe: &str) -> String {
     )
 }
 
-/// One `schtasks` command, for the user who types it, while signed in: the
-/// keyring snob uses there is this user's Credential Manager.
+/// A scheduled task, registered by the user who pastes it, while signed in:
+/// the keyring snob uses there is this user's Credential Manager.
+///
+/// **Written for PowerShell**, the console Windows opens by default, with the
+/// Task Scheduler's own cmdlets, which are the same in Windows PowerShell 5.1
+/// and in PowerShell 7. A `schtasks /TR "\"...\" ..."` line only parses in
+/// `cmd.exe`: PowerShell does not read a backslash as an escape, so the path
+/// and its arguments reached `schtasks` split in pieces, and `rem` is no
+/// command there. In single quotes PowerShell expands nothing, `$` and a
+/// backtick included, and a single quote is written twice.
+///
+/// The settings are the ones a person on a laptop would expect: the task's
+/// defaults start it only on mains power and stop it on battery, and a run
+/// still going when the next look comes is left to finish rather than joined
+/// by a second one (`IgnoreNew`). A trigger that repeats with no end is one
+/// `-RepetitionInterval` and no `-RepetitionDuration`.
 fn schtasks(exe: &str) -> String {
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', "''"));
     format!(
-        "rem Run once, in a terminal of the user snob signs in as:\n\
-         schtasks /Create /TN \"snob watch\" /SC MINUTE /MO {ASK_EVERY_MINUTES} /F /TR \
-         \"\\\"{}\\\" {run}\"\n",
-        exe.replace('"', ""),
-        run = RUN.join(" "),
+        "# Run once, in PowerShell, signed in as the user snob signs in as:\n\
+         $action = New-ScheduledTaskAction -Execute {exe} -Argument {run}\n\
+         $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) \
+         -RepetitionInterval (New-TimeSpan -Minutes {ASK_EVERY_MINUTES})\n\
+         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries \
+         -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew\n\
+         Register-ScheduledTask -TaskName 'snob watch' -Action $action -Trigger $trigger \
+         -Settings $settings -Force\n",
+        exe = quoted(exe),
+        run = quoted(&RUN.join(" ")),
     )
 }
 
@@ -193,8 +232,61 @@ mod tests {
         assert!(cron(EXE).contains("'/opt/snob 100\\%/bin/snob' watch once"));
         assert!(launchd("/a&b/snob").contains("<string>/a&amp;b/snob</string>"));
         assert!(
-            schtasks(r"C:\Program Files\snob\snob.exe")
-                .contains(r#"/TR "\"C:\Program Files\snob\snob.exe\" watch once --when-due""#)
+            schtasks(r"C:\Users\o'brien\snob.exe")
+                .contains(r"-Execute 'C:\Users\o''brien\snob.exe'")
         );
+    }
+
+    /// The task is one PowerShell reads as written: the path whole, spaces
+    /// and all, in single quotes, where a backslash is a backslash, and the
+    /// arguments as one string beside it.
+    #[test]
+    fn the_windows_task_is_one_powershell_takes_with_a_path_that_has_spaces() {
+        let task = schtasks(r"C:\Program Files\snob\snob.exe");
+        assert!(
+            task.contains(
+                r"New-ScheduledTaskAction -Execute 'C:\Program Files\snob\snob.exe' -Argument 'watch once --when-due'"
+            ),
+            "{task}"
+        );
+        assert!(task.contains("New-TimeSpan -Minutes 15"), "{task}");
+        assert!(
+            task.contains("Register-ScheduledTask -TaskName 'snob watch'"),
+            "{task}"
+        );
+        // Nothing only cmd.exe reads: no `rem`, no backslash before a quote,
+        // and every line that is not a command is a PowerShell comment.
+        assert!(!task.contains("rem "), "{task}");
+        assert!(!task.contains("\\\""), "{task}");
+        assert!(!task.contains("schtasks"), "{task}");
+        for line in task.lines() {
+            assert!(
+                line.starts_with('#')
+                    || line.starts_with('$')
+                    || line.starts_with("Register-ScheduledTask"),
+                "{line}"
+            );
+        }
+    }
+
+    /// Where the keyring cannot be reached, the notes say what still works
+    /// and what is left out.
+    #[test]
+    fn the_notes_say_where_the_keyring_is_out_of_reach() {
+        assert!(systemd("/usr/bin/snob").contains("--no-keyring"));
+        assert!(systemd("/usr/bin/snob").contains("signing key"));
+        assert!(cron("/usr/bin/snob").contains("signing key"));
+        assert!(NO_WEBHOOK.contains("[webhook]"));
+    }
+
+    /// A laptop's task: the scheduler's defaults would keep it from starting
+    /// on battery and stop it when the charger is pulled.
+    #[test]
+    fn the_windows_task_may_start_and_go_on_running_on_battery() {
+        let task = schtasks(r"C:\snob\snob.exe");
+        assert!(task.contains("-AllowStartIfOnBatteries"), "{task}");
+        assert!(task.contains("-DontStopIfGoingOnBatteries"), "{task}");
+        assert!(task.contains("-MultipleInstances IgnoreNew"), "{task}");
+        assert!(task.contains("-Settings $settings"), "{task}");
     }
 }

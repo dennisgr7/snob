@@ -17,7 +17,7 @@ path = "src/main.rs"
 # flags nor the code behind them. `cargo test --features testing` is what turns
 # them on, and `crates/snob-cli/tests/sandbox.rs` is what they are for.
 [features]
-default = ["xlsx", "mcp", "mcp-http"]
+default = ["xlsx", "mcp", "mcp-http", "preview"]
 # The `.xlsx` export and the `zip` crate behind it. On by default, and the
 # released binary carries it; what the feature buys is that somebody building
 # from source can leave it out -- `rust_xlsxwriter` and `zopfli` are the
@@ -46,6 +46,15 @@ mcp-http = [
     "dep:http-body-util",
     "dep:bytes",
 ]
+# Pictures drawn in the terminal, in half blocks (`ui::preview`, and the
+# exception it is to "Stories are handed to the system viewer" in
+# AGENTS.md): the one under the cursor on `p`, and a small one beside the
+# text of the posts browser and on the profile card. On by default, so the
+# released binary has it; a feature of its own because it is the one that
+# decodes another person's bytes, behind a decoder nothing else needs, and
+# a build that wants neither leaves both out with `--no-default-features`.
+# Its cost is measured in AGENTS.md, under "Costs worth knowing".
+preview = ["dep:zune-jpeg"]
 testing = ["snob-ig/testing"]
 
 [dependencies]
@@ -85,6 +94,7 @@ comfy-table = { workspace = true, features = ["custom_styling"] }
 csv.workspace = true
 rust_xlsxwriter = { workspace = true, optional = true }
 zip = { workspace = true, optional = true }
+zune-jpeg = { workspace = true, optional = true }
 # `server` is the protocol's server half; `transport-io` serves it over this
 # process's standard input and output, the transport every client can start;
 # `elicitation` is the question a write is confirmed with. Not
@@ -126,6 +136,10 @@ fastrand.workspace = true
 # not parse as an address. The tests also point the client at a mock server
 # with it.
 url.workspace = true
+# Already in the tree through snob-core, where it signs the monitor's
+# webhook. Here it checks a downloaded release against its `SHA256SUMS`
+# (`update::github`), as the install scripts do.
+sha2.workspace = true
 # Already in the tree through snob-store. The tab's guard reads a paused
 # request's form, which the browser may hand over in base64 pieces
 # (`headless::guard`).
@@ -182,6 +196,11 @@ depends = "$auto"
 # would pull a browser onto a server whose owner chose that. Debian's and
 # Ubuntu's Chromium names first, then the vendors' own repositories.
 recommends = "chromium | chromium-browser | google-chrome-stable | microsoft-edge-stable | brave-browser"
+# Suggested, not recommended: apt installs Recommends by default, and ffmpeg
+# is a large tree for one thing it does here, joining a post's best video
+# and its sound (`snob_cli::ffmpeg`); without it a video is saved as the
+# app's 720-wide file, and snob says how to get it.
+suggests = "ffmpeg"
 # **This paragraph makes a claim three other places make**: `packaging/render.sh`
 # renders it into the winget manifest, `crates/snob-ig/src/lib.rs` states the
 # rule for a reader of the code, and `README.md` says it in prose. There is no

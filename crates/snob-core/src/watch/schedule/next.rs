@@ -149,6 +149,21 @@ pub fn next_after<Tz: TimeZone>(
     now: Epoch,
     zone: &Tz,
 ) -> Option<Epoch> {
+    next_after_asked_since(schedule, last_run, None, now, zone)
+}
+
+/// [`next_after`], for a caller that has been asking since `asked_since`.
+///
+/// The one difference is the left edge of the look back when nothing has run
+/// on a calendar: the minute of `asked_since` rather than the minute of `now`.
+/// Everything else, the forward search included, is the same search.
+fn next_after_asked_since<Tz: TimeZone>(
+    schedule: &Schedule,
+    last_run: Option<Epoch>,
+    asked_since: Option<Epoch>,
+    now: Epoch,
+    zone: &Tz,
+) -> Option<Epoch> {
     // The floor. Counted from the previous run rather than from an absolute
     // grid: `--every 6h` started at 09:13 means 15:13, which is what people
     // mean by it.
@@ -203,7 +218,17 @@ pub fn next_after<Tz: TimeZone>(
         // hour past a moment the row already trails — and the thing that keeps
         // this monotonic if a calendar is ever strange enough to snap somewhere
         // unhelpful.
-        (Some(moment), Some(last)) => (moment + step).max(last),
+        //
+        // **The interval is added on the wall clock**, as the grid is read:
+        // `--every 1w --on mon --at 09:00` served on the Monday before a
+        // spring-forward put the floor at 10:00 local the Monday after, past
+        // 09:00, and the loop slept another week (three with `--every 2w`)
+        // while a timer ran at 10:00, off the grid. The floor is never closer
+        // than `MIN_GAP_SECS` of real time, which an addition across the hour
+        // that never happens could otherwise shorten.
+        (Some(moment), Some(last)) => on_the_wall_clock(moment, step, zone)
+            .max(moment + Duration::from_secs(super::MIN_GAP_SECS.unsigned_abs()))
+            .max(last),
         _ => now,
     };
 
@@ -247,10 +272,18 @@ pub fn next_after<Tz: TimeZone>(
     // is the moment, and everything after it is owed.
     //
     // With nothing ever run, the window is the minute `now` is in, so a first
-    // run started at 09:00:20 with `--at 09:00` is not a week late.
+    // run started at 09:00:20 with `--at 09:00` is not a week late. **Or it
+    // starts at the minute a timer first asked** (`asked_since`, see
+    // [`due_asked_since`]): a timer keeps nothing between two looks, so a
+    // window of one minute would only ever be met by a look that fell inside
+    // the very minute the calendar names. Never later than `now`, so a stored
+    // ask from a clock that was ahead narrows nothing.
     let earliest = match served {
         Some(moment) => moment.get().div_euclid(60) + 1,
-        None => now.get().div_euclid(60),
+        None => asked_since
+            .map_or(now, |asked| asked.min(now))
+            .get()
+            .div_euclid(60),
     };
     if floor <= now {
         let latest = now.get().div_euclid(60);
@@ -275,6 +308,27 @@ pub fn next_after<Tz: TimeZone>(
     minutes_on_named_days(calendar, zone, first, Direction::Forward)
         .find(|candidate| allowed(candidate))
         .map(|(minute, _)| Epoch::new(minute * 60))
+}
+
+/// `moment` and `step` later on the wall clock of `zone`: the same local time
+/// a day on for a day, whatever the zone did in between. Where that local
+/// time does not exist (the hour a spring-forward skips), or the sum does not
+/// fit, `step` of real time instead, which is what it always was.
+fn on_the_wall_clock<Tz: TimeZone>(moment: Epoch, step: Duration, zone: &Tz) -> Epoch {
+    let real = moment + step;
+    let Some(local) = zone.timestamp_opt(moment.get(), 0).single() else {
+        return real;
+    };
+    let Some(later) = i64::try_from(step.as_secs())
+        .ok()
+        .and_then(chrono::TimeDelta::try_seconds)
+        .and_then(|delta| local.naive_local().checked_add_signed(delta))
+    else {
+        return real;
+    };
+    zone.from_local_datetime(&later)
+        .earliest()
+        .map_or(real, |at| Epoch::new(at.timestamp()))
 }
 
 /// The moment on the grid that a run recorded at `last` was serving.
@@ -343,13 +397,104 @@ pub fn due<Tz: TimeZone>(
     now: Epoch,
     zone: &Tz,
 ) -> Due {
+    due_from(schedule, last_run, None, now, zone)
+}
+
+/// [`due`], asked by something that keeps nothing between two looks and has
+/// been looking since `asked_since`: a system timer running `snob watch once
+/// --when-due`.
+///
+/// **Only a calendar that has never run is answered differently.** The loop
+/// waits for the moment it computed, so it is there when the moment comes; a
+/// timer asks afresh every quarter of an hour, at whatever phase it was
+/// created with, and [`due`] alone counts a first run on a calendar as owed
+/// only within the minute the calendar names. `--at 09:00` under a task that
+/// looks at :07, :22, :37 and :52 would then never run. Here every minute the
+/// calendar names from the minute of `asked_since` to now is owed, so the look
+/// after the moment takes it. A moment before the first ask is not owed: the
+/// timer did not exist yet, and a schedule written at 09:05 for 09:00 means
+/// tomorrow, as it does for the loop.
+///
+/// With a run behind it, or with no calendar, this is [`due`]: the window then
+/// starts at the moment the last run served, which a timer reads back from the
+/// store.
+pub fn due_asked_since<Tz: TimeZone>(
+    schedule: &Schedule,
+    last_run: Option<Epoch>,
+    asked_since: Epoch,
+    now: Epoch,
+    zone: &Tz,
+) -> Due {
+    due_from(schedule, last_run, Some(asked_since), now, zone)
+}
+
+/// The moment a run that is due at `now` was due for: what a run records as
+/// its `due_at`, so one that started late can be told from one on time.
+///
+/// On a calendar, the most recent moment it names that is owed (the one the
+/// look back of [`next_after`] finds), and never before the floor, since no
+/// run could have started earlier; on an interval, the floor itself, one
+/// interval after the last run. `None` when nothing is due at `now`, and for
+/// an interval nothing has started (its first run is due whenever it is
+/// asked).
+pub fn due_moment<Tz: TimeZone>(
+    schedule: &Schedule,
+    last_run: Option<Epoch>,
+    asked_since: Option<Epoch>,
+    now: Epoch,
+    zone: &Tz,
+) -> Option<Epoch> {
+    let last_run = last_run.map(|last| last.min(now));
+    if next_after_asked_since(schedule, last_run, asked_since, now, zone)? > now {
+        return None;
+    }
+    let step = Duration::from_secs(schedule.step_secs() as u64);
+    let Some(calendar) = &schedule.calendar else {
+        return last_run.map(|last| last + step);
+    };
+    let served = last_run.map(|last| moment_served(calendar, last, zone));
+    let floor = match (served, last_run) {
+        (Some(moment), Some(last)) => on_the_wall_clock(moment, step, zone)
+            .max(moment + Duration::from_secs(super::MIN_GAP_SECS.unsigned_abs()))
+            .max(last),
+        _ => Epoch::new(i64::MIN),
+    };
+    let earliest = match served {
+        Some(moment) => moment.get().div_euclid(60) + 1,
+        None => asked_since
+            .map_or(now, |asked| asked.min(now))
+            .get()
+            .div_euclid(60),
+    };
+    minutes_on_named_days(
+        calendar,
+        zone,
+        now.get().div_euclid(60),
+        Direction::Backward,
+    )
+    .take_while(|(minute, _)| *minute >= earliest)
+    .find(|(minute, at)| {
+        calendar.allows(at)
+            && !already_run_at_this_wall_clock(zone, Epoch::new(minute * 60), at, last_run)
+    })
+    .map(|(minute, _)| Epoch::new(minute * 60).max(floor))
+}
+
+/// The body of [`due`] and [`due_asked_since`].
+fn due_from<Tz: TimeZone>(
+    schedule: &Schedule,
+    last_run: Option<Epoch>,
+    asked_since: Option<Epoch>,
+    now: Epoch,
+    zone: &Tz,
+) -> Due {
     // A clock that went backwards. The same reading `rate_budget` takes: trust
     // the present over a stored future, rather than refusing to run for however
     // long the skew was.
     let last_run = last_run.map(|last| last.min(now));
 
     // Nothing has run, and a floor with no past to measure from is now.
-    let Some(next) = next_after(schedule, last_run, now, zone) else {
+    let Some(next) = next_after_asked_since(schedule, last_run, asked_since, now, zone) else {
         // An impossible calendar. Never due, and the caller says so rather than
         // sleeping on a moment that will not come.
         return Due::Never;
@@ -645,6 +790,39 @@ mod tests {
                 east(SUMMER)
             }
         }
+    }
+
+    /// A weekly floor on a calendar holds the same local time across a
+    /// spring-forward: the run served on a Sunday at 09:00 is next due on the
+    /// Monday at 09:00 local, not at 10:00, past the moment, and a week late.
+    #[test]
+    fn an_interval_beside_a_calendar_keeps_its_hour_across_a_spring_forward() {
+        let schedule = Schedule::calendar(&[], &[(9, 0)])
+            .unwrap()
+            .and_every(Duration::from_secs(24 * 3_600))
+            .unwrap();
+        // Sunday 09:00 local, five hours behind UTC; the clocks go forward
+        // that night, so Monday 09:00 local is four hours behind.
+        let sunday_nine = at(-hours(10));
+        let monday_nine = at(hours(13));
+        let last = sunday_nine + secs(30);
+        assert_eq!(
+            next_after(&schedule, Some(last), last + secs(60), &SpringsForward),
+            Some(monday_nine),
+            "the floor is Monday 09:00 on the wall clock, which the grid names"
+        );
+        assert!(
+            matches!(
+                due(
+                    &schedule,
+                    Some(last),
+                    monday_nine + secs(120),
+                    &SpringsForward
+                ),
+                Due::Now { missed: 0 }
+            ),
+            "and a timer looking at 09:02 runs it then"
+        );
     }
 
     #[test]
@@ -996,6 +1174,96 @@ mod tests {
             due(&schedule, None, at(hours(9) + 60), &Utc),
             Due::At(at(hours(9) + 7 * 24 * 3_600)),
             "09:01 on a Monday is not 09:00 on a Monday"
+        );
+    }
+
+    /// A timer that first asked before a calendar's moment, and looks again
+    /// after it, runs at that look.
+    ///
+    /// The case of a scheduled task created at a phase of its own: it asks at
+    /// 08:50 and at 09:07, never at 09:00, and a first run of `--at 09:00`
+    /// would otherwise never be in the minute a look falls in.
+    #[test]
+    fn a_timer_that_first_asked_before_the_moment_runs_at_its_next_look() {
+        let schedule = Schedule::calendar(&[Weekday::Mon], &[(9, 0)]).unwrap();
+        let asked = at(hours(8) + 50 * 60);
+
+        assert_eq!(
+            due_asked_since(&schedule, None, asked, at(hours(9) + 7 * 60), &Utc),
+            Due::Now { missed: 0 },
+            "09:00 went by between the first look and this one"
+        );
+        // And `due` alone, which is what the loop asks, still says next week.
+        assert_eq!(
+            due(&schedule, None, at(hours(9) + 7 * 60), &Utc),
+            Due::At(at(hours(9) + 7 * 24 * 3_600)),
+        );
+    }
+
+    /// The moment a due run was due for: the calendar's moment it is late
+    /// for, or the interval's floor; none for a run not due.
+    #[test]
+    fn a_due_run_knows_the_moment_it_was_due_for() {
+        let calendar = Schedule::calendar(&[Weekday::Mon], &[(9, 0)]).unwrap();
+        let asked = at(hours(8) + 50 * 60);
+        assert_eq!(
+            due_moment(&calendar, None, Some(asked), at(hours(11)), &Utc),
+            Some(at(hours(9))),
+            "two hours late for 09:00"
+        );
+        assert_eq!(
+            due_moment(&calendar, None, Some(asked), at(hours(8) + 55 * 60), &Utc),
+            None,
+            "not due yet"
+        );
+
+        let every = Schedule::every(Duration::from_secs(hours(6) as u64)).unwrap();
+        let last = at(hours(1));
+        assert_eq!(
+            due_moment(&every, Some(last), None, at(hours(8)), &Utc),
+            Some(at(hours(7))),
+            "the floor, an interval after the last run"
+        );
+        assert_eq!(due_moment(&every, None, None, at(hours(8)), &Utc), None);
+    }
+
+    /// A timer that looks twice before the moment waits for it.
+    #[test]
+    fn a_timer_asking_before_the_moment_waits_for_it() {
+        let schedule = Schedule::calendar(&[Weekday::Mon], &[(9, 0)]).unwrap();
+        let asked = at(hours(8) + 50 * 60);
+
+        assert_eq!(
+            due_asked_since(&schedule, None, asked, at(hours(8) + 52 * 60), &Utc),
+            Due::At(at(hours(9))),
+        );
+    }
+
+    /// A moment that went by before the timer first asked is not owed: a
+    /// schedule written at 09:05 for 09:00 means the next 09:00, as it does
+    /// for the loop.
+    #[test]
+    fn a_moment_before_the_first_ask_is_not_owed() {
+        let schedule = Schedule::calendar(&[Weekday::Mon], &[(9, 0)]).unwrap();
+        let asked = at(hours(9) + 5 * 60);
+
+        assert_eq!(
+            due_asked_since(&schedule, None, asked, at(hours(9) + 7 * 60), &Utc),
+            Due::At(at(hours(9) + 7 * 24 * 3_600)),
+        );
+    }
+
+    /// With a run behind it, the first ask changes nothing: the window starts
+    /// at the moment the last run served.
+    #[test]
+    fn a_run_behind_the_timer_makes_the_first_ask_irrelevant() {
+        let schedule = Schedule::calendar(&[Weekday::Mon], &[(9, 0)]).unwrap();
+        let last = at(hours(9) + 30);
+        let now = at(hours(9) + 7 * 60);
+
+        assert_eq!(
+            due_asked_since(&schedule, Some(last), at(hours(8)), now, &Utc),
+            due(&schedule, Some(last), now, &Utc),
         );
     }
 

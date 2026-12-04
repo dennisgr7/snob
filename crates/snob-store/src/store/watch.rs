@@ -53,7 +53,10 @@ pub fn mark(conn: &Connection, account_pk: Pk, kind: ListKind) -> Result<Option<
 /// of rows a year, for a history nobody reads: the diff only ever compares
 /// against the last reported capture, and everything older is there in case
 /// somebody wants to look back. Thirty days is enough to look back over.
-const KEEP_FOR_SECS: i64 = 30 * 24 * 3_600;
+///
+/// The posts the monitor has seen are kept as long, so what it remembers has
+/// one rule (`watch_posts::prune`).
+pub(super) const KEEP_FOR_SECS: i64 = 30 * 24 * 3_600;
 
 /// What one sweep of the retention rules settled.
 ///
@@ -63,9 +66,10 @@ const KEEP_FOR_SECS: i64 = 30 * 24 * 3_600;
 /// run it happens inside is the last moment anybody can be told.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Swept {
-    /// Captures deleted because nothing needs them any more.
+    /// Captures deleted because nothing needs them any more, and posts the
+    /// monitor no longer needs to remember.
     pub captures: usize,
-    /// Reports abandoned because they grew too old to be news.
+    /// Reports abandoned by this sweep because they grew too old to be news.
     pub given_up: usize,
 }
 
@@ -140,8 +144,10 @@ pub fn prune(conn: &Connection, now: Epoch) -> Result<Swept, StoreError> {
         params![(now - Duration::from_secs(KEEP_RUNS_FOR_SECS as u64)).get()],
     )?;
 
+    let posts = super::watch_posts::prune(conn, now)?;
+
     Ok(Swept {
-        captures: removed,
+        captures: removed + posts,
         given_up,
     })
 }
@@ -172,6 +178,16 @@ pub struct Run {
     /// rather than as a value that quietly compares unequal to everything.
     pub outcome: Option<RecordedOutcome>,
     pub changes: u32,
+    /// Why the run drew no conclusion about the account's posts, as a
+    /// report's `run.posts.skipped` says it; `None` when it looked at them or
+    /// does not watch them.
+    pub posts_skipped: Option<String>,
+    /// The moment the schedule said the run was for; `None` for one started
+    /// by hand.
+    pub due_at: Option<Epoch>,
+    /// When the run began, before any of its work; `None` for a row written
+    /// before it was recorded.
+    pub began_at: Option<Epoch>,
 }
 
 /// Records a run, whatever came of it.
@@ -185,8 +201,10 @@ pub struct Run {
 /// thing last *ran*.
 pub fn record_run(conn: &Connection, run: &Run) -> Result<i64, StoreError> {
     conn.execute(
-        "INSERT INTO watch_runs (account_pk, started_at, finished_at, requests, outcome, changes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO watch_runs
+             (account_pk, started_at, finished_at, requests, outcome, changes, posts_skipped,
+              due_at, began_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             pk_to_sql(run.account_pk),
             run.started_at.get(),
@@ -197,6 +215,9 @@ pub fn record_run(conn: &Connection, run: &Run) -> Result<i64, StoreError> {
             // back, so writing one is a row this build did not invent.
             run.outcome.as_ref().map(RecordedOutcome::as_str),
             run.changes,
+            run.posts_skipped,
+            run.due_at.map(Epoch::get),
+            run.began_at.map(Epoch::get),
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -220,7 +241,8 @@ pub fn last_runs(conn: &Connection) -> Result<Vec<Run>, StoreError> {
         // The view rather than the window function again: `prune` exempts
         // exactly these rows from the thirty-day sweep, and a tie-break that
         // means one thing here and another there deletes the row this displays.
-        "SELECT account_pk, started_at, finished_at, requests, outcome, changes
+        "SELECT account_pk, started_at, finished_at, requests, outcome, changes, posts_skipped,
+                due_at, began_at
          FROM newest_run
          ORDER BY account_pk",
     )?;
@@ -236,6 +258,9 @@ pub fn last_runs(conn: &Connection) -> Result<Vec<Run>, StoreError> {
                 .as_deref()
                 .map(RecordedOutcome::from_token),
             changes: row.get(5)?,
+            posts_skipped: row.get(6)?,
+            due_at: row.get::<_, Option<i64>>(7)?.map(Epoch::new),
+            began_at: row.get::<_, Option<i64>>(8)?.map(Epoch::new),
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -522,6 +547,15 @@ pub struct Queued<'a> {
 ///
 /// `marks` names only the lists this report actually spoke about. A list that
 /// was refused is left out by the caller and its mark stays where it was.
+///
+/// `posts` is what the report concluded about the account's posts, `None`
+/// when it concluded nothing about them. Written here and nowhere else, for
+/// the same reason as the marks: a post reported and not recorded is reported
+/// again, one recorded and not reported is never reported at all.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "everything one report commits, in the one transaction that has to hold it"
+)]
 pub fn commit_report(
     store: &mut super::Store,
     account_pk: Pk,
@@ -529,6 +563,7 @@ pub fn commit_report(
     at: Epoch,
     rename_cursor: Option<i64>,
     renames_sent: &[i64],
+    posts: Option<&super::watch_posts::Commit>,
     delivery: Option<Queued<'_>>,
 ) -> Result<Option<i64>, StoreError> {
     let tx = store.conn_mut().transaction()?;
@@ -548,6 +583,10 @@ pub fn commit_report(
 
     for &(kind, snapshot_id) in marks {
         set_mark(&tx, account_pk, kind, snapshot_id, at)?;
+    }
+
+    if let Some(posts) = posts {
+        super::watch_posts::write(&tx, account_pk, posts, at)?;
     }
 
     // `None` when this report read no rename window — every list was refused, or
@@ -865,6 +904,9 @@ mod tests {
                     requests: 1,
                     outcome: Some(RunOutcome::Ok.into()),
                     changes: 0,
+                    posts_skipped: None,
+                    due_at: None,
+                    began_at: None,
                 },
             )
             .unwrap();
@@ -896,6 +938,58 @@ mod tests {
             1,
             "and the reader still finds it"
         );
+    }
+
+    /// Why a run skipped the posts is kept with the run and read back with
+    /// the newest one, through the view, which takes a new column as it comes.
+    #[test]
+    fn why_a_run_skipped_the_posts_is_read_back_with_it() {
+        let mut db = Store::in_memory().unwrap();
+        account_with_capture(&mut db, Pk::new(7), &[user(1, "one")]);
+        record_run(
+            db.conn(),
+            &Run {
+                account_pk: Pk::new(7),
+                started_at: Epoch::new(1_000),
+                finished_at: Some(Epoch::new(1_000)),
+                requests: 1,
+                outcome: None,
+                changes: 0,
+                posts_skipped: Some("no_browser".into()),
+                due_at: None,
+                began_at: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            last_runs(db.conn()).unwrap()[0].posts_skipped.as_deref(),
+            Some("no_browser")
+        );
+    }
+
+    /// When a run was due and when it began are kept with it.
+    #[test]
+    fn when_a_run_was_due_and_began_is_read_back_with_it() {
+        let mut db = Store::in_memory().unwrap();
+        account_with_capture(&mut db, Pk::new(7), &[user(1, "one")]);
+        record_run(
+            db.conn(),
+            &Run {
+                account_pk: Pk::new(7),
+                started_at: Epoch::new(5_000),
+                finished_at: Some(Epoch::new(5_100)),
+                requests: 1,
+                outcome: None,
+                changes: 0,
+                posts_skipped: None,
+                due_at: Some(Epoch::new(1_000)),
+                began_at: Some(Epoch::new(4_900)),
+            },
+        )
+        .unwrap();
+        let run = &last_runs(db.conn()).unwrap()[0];
+        assert_eq!(run.due_at, Some(Epoch::new(1_000)));
+        assert_eq!(run.began_at, Some(Epoch::new(4_900)));
     }
 
     /// The two retention windows this file owns, written out.
@@ -931,6 +1025,7 @@ mod tests {
             Epoch::new(1_700),
             None,
             &[],
+            None,
             Some(Queued {
                 run_id: "run-1",
                 body: "{}",
@@ -952,6 +1047,86 @@ mod tests {
                 .len(),
             1,
             "and it is still owed where it was addressed"
+        );
+    }
+
+    /// The posts a report names are written with it or not at all: a report
+    /// that cannot be queued (here, a run id already used) leaves no post
+    /// recorded as reported, so the next run names it again.
+    #[test]
+    fn a_report_and_the_posts_it_names_land_together_or_not_at_all() {
+        use crate::store::watch_posts;
+
+        let mut db = Store::in_memory().unwrap();
+        account_with_capture(&mut db, Pk::new(7), &[user(1, "one")]);
+        let queued = |run_id| Queued {
+            run_id,
+            body: "{}",
+            destination: "https://n8n.local/webhook/snob",
+            form: None,
+        };
+        commit_report(
+            &mut db,
+            Pk::new(7),
+            &[],
+            Epoch::new(1_700),
+            None,
+            &[],
+            None,
+            Some(queued("run-1")),
+        )
+        .unwrap();
+
+        let posts = watch_posts::Commit {
+            seen: vec![watch_posts::Seen {
+                media_pk: 9,
+                code: "C9".to_string(),
+                taken_at: Epoch::new(1_600),
+                pinned: false,
+            }],
+            news: vec![9],
+            floor: Epoch::new(1_600),
+            ..watch_posts::Commit::default()
+        };
+        let refused = commit_report(
+            &mut db,
+            Pk::new(7),
+            &[],
+            Epoch::new(1_800),
+            None,
+            &[],
+            Some(&posts),
+            Some(queued("run-1")),
+        );
+        assert!(refused.is_err(), "the run id was used already");
+        assert_eq!(watch_posts::mark(db.conn(), Pk::new(7)).unwrap(), None);
+        assert!(
+            watch_posts::newest(db.conn(), Pk::new(7), 12)
+                .unwrap()
+                .is_empty()
+        );
+
+        commit_report(
+            &mut db,
+            Pk::new(7),
+            &[],
+            Epoch::new(1_800),
+            None,
+            &[],
+            Some(&posts),
+            Some(queued("run-2")),
+        )
+        .unwrap();
+        assert_eq!(
+            watch_posts::mark(db.conn(), Pk::new(7))
+                .unwrap()
+                .unwrap()
+                .reported_at,
+            Some(Epoch::new(1_800))
+        );
+        assert_eq!(
+            watch_posts::newest(db.conn(), Pk::new(7), 12).unwrap(),
+            vec![9]
         );
     }
 
@@ -1211,6 +1386,9 @@ mod tests {
                     requests: 0,
                     outcome: Some(RunOutcome::NoSession.into()),
                     changes: 0,
+                    posts_skipped: None,
+                    due_at: None,
+                    began_at: None,
                 },
             )
             .unwrap();
@@ -1478,6 +1656,9 @@ mod tests {
                     requests: 1,
                     outcome: Some(RunOutcome::Ok.into()),
                     changes: 0,
+                    posts_skipped: None,
+                    due_at: None,
+                    began_at: None,
                 },
             )
             .unwrap();
@@ -1518,6 +1699,9 @@ mod tests {
                     requests: 1,
                     outcome: Some(RunOutcome::Ok.into()),
                     changes,
+                    posts_skipped: None,
+                    due_at: None,
+                    began_at: None,
                 },
             )
             .unwrap();

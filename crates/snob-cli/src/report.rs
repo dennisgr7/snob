@@ -12,6 +12,7 @@ use crate::app::{ConsentInAdvance, Held, Viewer};
 use crate::engine::Provenance;
 
 use crate::exit::{ExitCode, ExitError};
+use crate::ui::theme::Role;
 
 /// What a machine with no `watch.toml` is told, by both things that look:
 /// `snob watch check`, through `commands::watch::say::problem_line`, and
@@ -185,6 +186,14 @@ fn error_json_for(error: &anyhow::Error, viewer: Option<&Viewer>) -> serde_json:
     })
 }
 
+/// `hint:` as every hint is labeled: bold, in the color of an aside.
+fn hint_label() -> console::StyledObject<&'static str> {
+    console::style("hint:")
+        .fg(Role::Info.console())
+        .bold()
+        .for_stderr()
+}
+
 /// The block `print_error` writes, built rather than printed, so a test can
 /// assert on every branch of it, the filter included, from inside the process.
 fn rendered(error: &anyhow::Error) -> String {
@@ -197,7 +206,12 @@ fn rendered(error: &anyhow::Error) -> String {
         return format!("{}\n", filtered(&error.to_string(), "\n"));
     }
 
-    let label = console::style("error:").red().bold().for_stderr();
+    // The same roles the views draw in (`ui::theme`), so an error is one red
+    // and a hint one cyan wherever this program says them.
+    let label = console::style("error:")
+        .fg(Role::Error.console())
+        .bold()
+        .for_stderr();
     let mut out = format!("{label} {}\n", indented(&error.to_string()));
 
     for cause in error.chain().skip(1) {
@@ -206,7 +220,7 @@ fn rendered(error: &anyhow::Error) -> String {
     }
 
     if let Some(hint) = advice_in(error) {
-        let label = console::style("hint:").cyan().bold().for_stderr();
+        let label = hint_label();
         out.push_str(&format!("{label}  {}\n", indented(hint)));
     }
 
@@ -217,7 +231,7 @@ fn rendered(error: &anyhow::Error) -> String {
     // reaches names the date itself, so this fires only when one of them was
     // forgotten — which is exactly when the person reading needs it most.
     if let Some(snob_ig::error::IgError::InCooldown { until_ms }) = instagram_in(error) {
-        let label = console::style("hint:").cyan().bold().for_stderr();
+        let label = hint_label();
         out.push_str(&format!(
             "{label}  {}\n",
             indented(&format!("it lifts {}", cooldown_ends_at(*until_ms)))
@@ -552,6 +566,11 @@ pub const READING_SOMEBODY_ELSES_LIST: &str = "this reads a list that belongs to
      in your local database. It is also a heavier request than reading your own, \
      and Instagram is readier to refuse it";
 
+/// Said before `snob likers` asks: what it reads, and that it is a list of
+/// other people's accounts as a followers list is.
+pub const READING_A_POSTS_LIKERS: &str = "this reads the accounts that liked a post, which belong \
+     to other people, and Instagram shows about a hundred of them, the ones you know first";
+
 /// The rest of a list is more than the day's accounts can cover.
 pub fn over_the_day(needed: u64, left: u64) -> String {
     format!(
@@ -588,6 +607,17 @@ pub const BATTERY_CRITICAL_STOP: &str = "the battery is critical; the walk stops
 /// had not started.
 pub const BATTERY_CRITICAL_SKIP: &str =
     "the battery is critical; this run reads no more lists, and the next run reads them";
+
+/// What `snob watch once <name> --webhook ...` says before it asks about
+/// `name`'s lists: that what changes in them goes to `destination`, shown as
+/// every address is (`webhook::shown_str`).
+pub fn sent_to(name: &str, destination: &str) -> String {
+    format!(
+        "What changes in @{}'s lists is sent to {}.",
+        printable(crate::engine::target::clean(name)),
+        crate::watch::webhook::shown_str(destination)
+    )
+}
 
 /// What the scheduled monitor says when the run that is due waits for power.
 pub const BATTERY_CRITICAL_HOLD: &str = "the battery is critical; the run that is due waits \
@@ -1184,6 +1214,17 @@ mod tests {
     use super::*;
     use crate::engine::ListOutcome;
     use snob_core::Pk;
+
+    /// What `watch once <name> --webhook` says before its question names the
+    /// account and where its changes go, the secret path of a Slack webhook
+    /// left out.
+    #[test]
+    fn the_destination_is_said_without_its_secret() {
+        let said = sent_to("@friend", "https://hooks.slack.com/services/T0/B0/secret");
+        assert!(said.contains("@friend's lists"), "{said}");
+        assert!(said.contains("hooks.slack.com"), "{said}");
+        assert!(!said.contains("secret"), "{said}");
+    }
 
     /// The time a walk has left says one figure when both ends round to the
     /// same minute, and never "0 minutes".

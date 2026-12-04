@@ -53,6 +53,16 @@ Builds exist for Windows 11 and Linux on x86_64 and ARM64, and macOS on Apple
 Silicon. Everything that talks to Instagram needs a Chromium-based browser
 installed; no window is ever shown.
 
+**Updating.** `snob update` updates snob the way it was installed: through
+Homebrew, Scoop, WinGet or Cargo, by replacing itself where the install script
+put it, or, for the `.deb`, with the `apt` command it runs or prints. On its
+own, snob also asks GitHub once a day whether a release is out, downloads it
+(checked against the release's `SHA256SUMS`), and applies it the next time it
+starts with no other snob running, or after a restart. `snob update --auto
+off|notify|download|apply` says how much of that it does, `snob update
+--status` what it has done, and `SNOB_NO_UPDATE_CHECK=1` turns it off. None of
+it talks to Instagram.
+
 ## Getting started
 
 ```bash
@@ -82,13 +92,15 @@ snob stories someone -d all      # save every story an account has up
 snob highlights someone 2 -d all # save everything in its second highlight
 snob posts someone               # the posts on its grid
 snob post <link> -d all          # one post by its link, every photo and video in it
+snob post <link> --comments 5    # the post and five pages of its comments
 snob reel <link> -d all          # the same for a reel
+snob likers <link>               # who liked a post, as many as Instagram shows
 snob fetch <cdn-address>         # one file by its address, no account needed
 snob follow someone
 snob unfollow someone
-snob watch                       # keep watching on a schedule, report changes
-snob status                      # budget left, cooldown, stored lists, agents; sends nothing
-snob snapshots                   # the captures of your lists stored here; sends nothing
+snob watch                       # keep watching on a schedule, report changes and new posts
+snob status                      # budget left, cooldown, stored lists, agents; sends nothing to Instagram
+snob snapshots                   # the captures of your lists stored here; sends nothing to Instagram
 snob changes --since 7d          # who joined, left or was renamed between two of them
 snob followers --background      # walk as a job and get its id at once; any list command
 snob jobs                        # walks left running, and "snob jobs cancel <id>"
@@ -113,7 +125,15 @@ can read:
   24 hours. When the latest of them are slow, snob waits longer between pages
   (at least twice their median, at most a minute); it never goes faster.
 - `-o -` is standard output: a list as with no `-o`, and a single downloaded
-  file, as in `snob reel <link> -d 1 -o - | ffmpeg -i - ...`.
+  file, as in `snob reel <link> -d 1 -o - | ffmpeg -i - ...`, which is the
+  app's 720-wide MP4.
+- A post's or a reel's video is saved at its best, usually 1080 wide, when
+  [ffmpeg](https://ffmpeg.org/) is installed (`winget install Gyan.FFmpeg`,
+  `scoop install ffmpeg`, `brew install ffmpeg`, or your package manager):
+  snob joins its picture and its sound into one MP4 without re-encoding. The
+  picture is VP9, which QuickTime does not play; `--quality compat` saves the
+  app's 720-wide MP4, as snob does when ffmpeg is not there. `--ffmpeg <path>`
+  or `SNOB_FFMPEG` names another ffmpeg.
 - `--no-interactive` always prints. Down a pipe this is the default, and the
   default format is JSON.
 - `-y` answers the one confirmation a command may ask, in advance.
@@ -131,14 +151,32 @@ can read:
   takes. `--json` writes the reports as lines instead. `snob watch deliver`
   sends what a receiver that was down is still owed, at once, with no
   request to Instagram.
+- An `[[account]]` in `watch.toml` can watch its new posts beside its
+  lists, or instead of them: `[account.posts]` reports each post published
+  since the last run, and `save_to = '<directory>'` under it keeps their
+  photos and videos there (`lists = false` leaves its followers alone, which
+  asks no consent). The first run on an account's posts reports none; each
+  run after costs its profile and a page of its grid, at most once an hour.
 - `snob watch unit` prints what to give the system's scheduler (a systemd
-  timer, a crontab line, a launch agent or a `schtasks` command; installs
-  nothing). Each runs `snob watch once --when-due` every 15 minutes, which
-  runs only when the schedule in `watch.toml` says so and otherwise sends
-  nothing.
+  timer, a crontab line, a launch agent or a Windows scheduled task, as
+  PowerShell commands; installs nothing). Each runs `snob watch once
+  --when-due` every 15 minutes, which runs only when the schedule in
+  `watch.toml` says so and otherwise sends nothing.
 - `snob mcp` is an MCP server for AI agents, on standard input and output:
-  the status, the lists and profiles, and with `--allow-writes` follow and
-  unfollow. Those, and walking another account's lists, run only after a yes
+  the status, the lists, profiles, posts, stories and highlights (without
+  their picture and video addresses; an agent that asks is handed a small
+  picture of each to look at, a video's cover for a video), the captures
+  earlier walks stored and what changed between two of them, with
+  `--allow-writes` follow and unfollow, and with
+  `--downloads-dir <dir>` saving a post's photos and videos into that
+  directory: the agent names the post, never a path, the files get the
+  names snob gives every download, and none already there is written over.
+  It acts as the active account, or the one `--account` names;
+  `--any-account` lets the agent see the accounts signed in here and say,
+  call by call, which one it acts as. It can sign one account out of snob
+  after a yes that names it, and never signs in: that stays yours.
+  A follow or an unfollow, signing out, walking another account's lists
+  and reading who liked a post run only after a yes
   for that one call: asked in the client when it can show a form, or put to
   you by the agent in the chat (`--confirm-in-chat none|lists|all` says what
   that may cover; `all` by default). snob cannot tell whether that yes was
@@ -205,6 +243,111 @@ can read:
   with the key under the form's Request headers where your organization has
   them. After upgrading snob, reconnect the server in the client: a server
   whose binary changed under it refuses every call.
+
+### What a webhook receives
+
+Each report is one POST, sent again until a 2xx comes back (for a week, and
+once a run), so a receiver may see one twice: **deduplicate on `run.id`**,
+which is also the `X-Snob-Delivery` header. `X-Snob-Event` says which event
+it is without reading the body (`watch.changes`, `watch.heartbeat`, or
+`watch.preflight` from `snob watch check`), `X-Snob-Attempt` which try this
+is, and with a signing key `X-Snob-Signature: sha256=<hex>` is the
+HMAC-SHA256 of the exact bytes of the body under that key. The `User-Agent`
+is `snob/<version>`. With `format = "json"`, the default, the body is the
+report below plus a `summary`; the other formats send the summary alone.
+`snob watch --json >> events.ndjson` writes the same report as one line per
+account and run, without `run.id`.
+
+```json
+{
+  "schema": 1,
+  "event": "watch.changes",
+  "run": {
+    "id": "f1e2d3c4b5a69788-42",
+    "at": 1763196400,
+    "at_iso": "2025-11-15T08:46:40Z",
+    "looked": true,
+    "requests": 6,
+    "lists": [
+      { "kind": "followers", "skipped": null },
+      { "kind": "following", "skipped": null }
+    ],
+    "posts": { "skipped": null },
+    "due_at": 1763190000,
+    "due_at_iso": "2025-11-15T07:00:00Z",
+    "began_at": 1763196380,
+    "began_at_iso": "2025-11-15T08:46:20Z",
+    "ended_at": 1763196400,
+    "ended_at_iso": "2025-11-15T08:46:40Z",
+    "late_by": 6380,
+    "late": true,
+    "tool": { "name": "snob", "version": "0.9.0" }
+  },
+  "viewer": { "pk": 42, "username": "me" },
+  "account": { "pk": 42, "username": "me", "is_self": true },
+  "lists": {
+    "followers": {
+      "basis": "compared",
+      "since": 1763110000,
+      "since_iso": "2025-11-14T08:46:40Z",
+      "until": 1763196400,
+      "until_iso": "2025-11-15T08:46:40Z",
+      "count": 310
+    },
+    "following": null
+  },
+  "posts": {
+    "basis": "compared",
+    "since": 1763110000,
+    "since_iso": "2025-11-14T08:46:40Z",
+    "until": 1763196400,
+    "until_iso": "2025-11-15T08:46:40Z",
+    "pages_read": 1,
+    "complete": true
+  },
+  "counts": {
+    "followers_gained": 1,
+    "followers_lost": 0,
+    "following_gained": 0,
+    "following_lost": 0,
+    "renamed": 0,
+    "posts_new": 1,
+    "total": 1
+  },
+  "events": {
+    "followers_gained": [
+      { "pk": 1001, "username": "someone", "profile_url": "https://www.instagram.com/someone/" }
+    ],
+    "followers_lost": [],
+    "following_gained": [],
+    "following_lost": [],
+    "renamed": [],
+    "posts_new": [
+      {
+        "pk": "3800000000000000001",
+        "code": "DSs0gAAAAAB",
+        "url": "https://www.instagram.com/p/DSs0gAAAAAB/",
+        "kind": "photo",
+        "taken_at": 1763190000,
+        "taken_at_iso": "2025-11-15T07:00:00Z",
+        "pinned": false,
+        "item_count": 1,
+        "caption": "Open day this Friday",
+        "saved": null
+      }
+    ]
+  }
+}
+```
+
+`counts.total` counts the lists' changes and the renames, not the new posts,
+which `counts.posts_new` counts beside it; `event` is `watch.changes` when
+either has news. A list or the posts that could not be read this run say why
+in `run.lists[].skipped` and `run.posts.skipped`, so an empty report is told
+from one that could not look. `due_at` is `null` for a run started by hand,
+and `late` says a run began more than half an hour past its moment, beyond
+the jitter it was allowed. New fields may be added; `schema` changes only
+when one is removed or changes meaning.
 
 ## Staying a light client
 

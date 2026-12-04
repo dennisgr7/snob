@@ -21,11 +21,18 @@
 //! (`complete: false`, [`incomplete`]), since both are a success to the
 //! command, whose warnings a person reads on standard error and an agent
 //! never sees.
+//!
+//! **A picture is handed back as a picture** ([`take_pictures`]): a listing
+//! asked for with its small pictures carries them in its JSON, in base64,
+//! and they leave it here, to go out as image content beside the answer
+//! (`mod.rs`, `saying`) rather than as text a model would read letter by
+//! letter. A picture cannot be filtered as a string is: the descriptions
+//! say that what one shows or says is data.
 
 use serde_json::{Value, json};
 
 use super::child::Finished;
-use super::pages::Whole;
+use super::pages::{Picture, Whole};
 use super::tools::Plan;
 use crate::exit::ExitCode;
 
@@ -38,6 +45,9 @@ pub struct Answer {
     /// of a longer one: for the server to hold for the pages after it, with
     /// what the page said about the list ([`ABOUT`]).
     pub whole: Option<Whole>,
+    /// The small pictures that go with `body`, to hand back as images: all
+    /// the call read, or for a page of a list, those of what the page holds.
+    pub pictures: Vec<Picture>,
 }
 
 /// The fields of a list's answer that are about the whole list rather than
@@ -83,6 +93,10 @@ fn agent_hint(reason: &str) -> Option<&'static str> {
              it has ended"
         }
         "no_such_job" => "snob_jobs lists this account's jobs and their ids",
+        "no_such_snapshot" => {
+            "snob_snapshots lists the captures stored for the account and their ids; only \
+             one whose walk completed can be compared"
+        }
         "job_stopping" => {
             "the account's job was asked to stop and is stopping: snob_job tells when it has \
              stopped (its id is in the message); call this again then"
@@ -130,11 +144,26 @@ pub const PUSHED_BACK: &str = "Instagram pushed back and a cooldown has started 
                                person when the wait ends";
 
 /// Reads a finished child against what its plan counts as an answer.
-pub fn from(plan: &Plan, finished: Finished) -> Answer {
+pub fn from(plan: &Plan, mut finished: Finished) -> Answer {
+    // First, so that no picture's bytes are walked as text by what follows.
+    let pictures = finished
+        .json
+        .as_mut()
+        .map(take_pictures)
+        .unwrap_or_default();
+    if shows_media(plan) {
+        finished.json = finished.json.take().map(without_media_addresses);
+    }
+    if is_changes(plan) {
+        finished.json = finished.json.take().map(bounded_changes);
+    }
     let exit = finished.code;
     let offset = plan.page.as_ref().map_or(0, |page| page.offset);
     let limit = plan.page.as_ref().and_then(|page| page.limit);
     let mut whole_items = None;
+    // What a document that holds the list says beside it (`Page::rows`),
+    // which every later page repeats.
+    let mut beside: Vec<String> = Vec::new();
     // Past 0, only with the document it is an answer for: `status` and a dry
     // run print one whatever their exit, and the same exit with nothing on
     // standard output is a refusal, which an empty answer would hide.
@@ -160,9 +189,41 @@ pub fn from(plan: &Plan, finished: Finished) -> Answer {
                 }
                 body
             }
-            Some(mut document @ Value::Object(_)) => {
-                leave_out_of_accounts(&mut document);
-                document
+            Some(Value::Object(mut document)) => {
+                let rows = plan.page.as_ref().and_then(|page| page.rows);
+                match rows.and_then(|key| document.remove(key).map(|rows| (key, rows))) {
+                    Some((_, Value::Array(items))) => {
+                        let items = compact(&items);
+                        if let Some(refused) = past_the_end(items.len(), offset, limit) {
+                            return refused;
+                        }
+                        let brief = plan.page.as_ref().is_some_and(|page| page.brief);
+                        let mut body = page(&shaped(&items, brief), offset, limit, true);
+                        if !body["next_offset"].is_null() {
+                            whole_items = Some(items);
+                        }
+                        if let Some(fields) = body.as_object_mut() {
+                            for (key, value) in document {
+                                if !fields.contains_key(&key) {
+                                    beside.push(key.clone());
+                                    fields.insert(key, value);
+                                }
+                            }
+                        }
+                        body
+                    }
+                    // Not a list where one was expected (`"posts": null` for
+                    // an account with none): the document as it came.
+                    Some((key, other)) => {
+                        document.insert(key.to_string(), other);
+                        Value::Object(document)
+                    }
+                    None => {
+                        let mut document = Value::Object(document);
+                        leave_out_of_accounts(&mut document);
+                        document
+                    }
+                }
             }
             Some(other) => json!({ "value": other }),
             None => json!({ "text": finished.text.trim() }),
@@ -225,6 +286,7 @@ pub fn from(plan: &Plan, finished: Finished) -> Answer {
             failed: true,
             body: cleaned(json!({ "exit": exit.as_str(), "error": failure })),
             whole: None,
+            pictures: Vec::new(),
         };
     };
     // Where the list came from, as its walk said it (`Progress::served`), and
@@ -290,35 +352,146 @@ pub fn from(plan: &Plan, finished: Finished) -> Answer {
             None => body["hint"] = json!(SIGN_IN),
         }
     }
+    let shown = on_this_page(&mut body, &pictures);
     let whole = whole_items.map(|items| Whole {
         items,
         about: ABOUT
             .iter()
-            .filter_map(|key| Some((key.to_string(), body.get(*key)?.clone())))
+            .copied()
+            .chain(beside.iter().map(String::as_str))
+            .filter_map(|key| Some((key.to_string(), body.get(key)?.clone())))
             .collect(),
+        pictures,
     });
     Answer {
         failed: false,
         body: cleaned(body),
         whole,
+        pictures: shown,
     }
+}
+
+/// The kinds of picture handed on as images: what `media::small_pictures`
+/// says a picture is, and nothing a child could make up besides.
+const PICTURES: [&str; 3] = ["image/jpeg", "image/png", "image/webp"];
+
+/// The most one picture may weigh in base64 to be handed on: what
+/// `media::MAX_SMALL_PICTURE` comes to, and a third over.
+const MOST_PICTURE: usize = 700 * 1024;
+
+/// Takes the small pictures out of the document a child printed
+/// (`media::small_pictures`, under `pictures`): each as what the answer
+/// says of it, and its bytes when it has them, **which are no longer in
+/// the document**, so nothing after this reads a picture as text.
+///
+/// Read without assuming its shape, for the reason [`from`] gives: an entry
+/// that is no object or has no number is dropped, and bytes that are not
+/// base64, weigh too much or come under a kind that is no picture are
+/// said as missing, never handed on.
+pub fn take_pictures(document: &mut Value) -> Vec<Picture> {
+    let Some(Value::Array(entries)) = document
+        .as_object_mut()
+        .and_then(|fields| fields.remove("pictures"))
+    else {
+        return Vec::new();
+    };
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let Value::Object(mut entry) = entry else {
+                return None;
+            };
+            let of = entry.get("of")?.as_u64()?;
+            let data = match entry.remove("data") {
+                Some(Value::String(data)) => Some(data),
+                _ => None,
+            };
+            let mime = entry
+                .get("mime")
+                .and_then(Value::as_str)
+                .filter(|mime| PICTURES.contains(mime))
+                .map(str::to_string);
+            let sound = |data: &String| {
+                data.len() <= MOST_PICTURE
+                    && !data.is_empty()
+                    && data
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+            };
+            let image = match (mime, data) {
+                (Some(mime), Some(data)) if sound(&data) => Some((mime, data)),
+                _ => None,
+            };
+            let said = match &image {
+                Some(_) => json!({
+                    "of": of,
+                    "mime": entry.get("mime"),
+                    "bytes": entry.get("bytes"),
+                }),
+                None => json!({
+                    "of": of,
+                    "missing": entry
+                        .get("missing")
+                        .and_then(Value::as_str)
+                        .unwrap_or("it could not be read"),
+                }),
+            };
+            Some(Picture { of, said, image })
+        })
+        .collect()
+}
+
+/// The pictures of `pictures` that go with `body`, which is told of them
+/// under `pictures`: for a page of a list (`offset` and `items`), those of
+/// what the page holds, numbered from one as the listing numbers them, and
+/// for any other answer all of them.
+fn on_this_page(body: &mut Value, pictures: &[Picture]) -> Vec<Picture> {
+    if pictures.is_empty() {
+        return Vec::new();
+    }
+    let page = body
+        .get("offset")
+        .and_then(Value::as_u64)
+        .zip(body.get("items").and_then(Value::as_array).map(Vec::len));
+    let shown: Vec<Picture> = pictures
+        .iter()
+        .filter(|picture| match page {
+            Some((offset, items)) => {
+                picture.of > offset && picture.of <= offset.saturating_add(items as u64)
+            }
+            None => true,
+        })
+        .cloned()
+        .collect();
+    if let Some(fields) = body.as_object_mut() {
+        fields.insert(
+            "pictures".into(),
+            Value::Array(shown.iter().map(|picture| picture.said.clone()).collect()),
+        );
+    }
+    shown
 }
 
 /// The page at `offset` of a list the server holds (`pages.rs`), as the
 /// answer of a call that ran nothing, saying what the first page said of
 /// the whole list.
-pub fn held(whole: &Whole, offset: usize, limit: Option<usize>) -> Answer {
+///
+/// `brief`: each item as [`briefly`] leaves it. The list is held whole, so a
+/// page may be asked for either way whichever way the first one was.
+pub fn held(whole: &Whole, offset: usize, limit: Option<usize>, brief: bool) -> Answer {
     if let Some(refused) = past_the_end(whole.items.len(), offset, limit) {
         return refused;
     }
-    let mut body = page(&whole.items, offset, limit, true);
+    let mut body = page(&shaped(&whole.items, brief), offset, limit, true);
     if let Some(fields) = body.as_object_mut() {
         fields.extend(whole.about.clone());
     }
+    let shown = on_this_page(&mut body, &whole.pictures);
     Answer {
         failed: false,
         body: cleaned(body),
         whole: None,
+        pictures: shown,
     }
 }
 
@@ -363,6 +536,7 @@ fn past_the_end(total: usize, offset: usize, limit: Option<usize>) -> Option<Ans
             },
         })),
         whole: None,
+        pictures: Vec::new(),
     })
 }
 
@@ -389,6 +563,66 @@ fn leave_out_of_accounts(document: &mut Value) {
     }
 }
 
+/// Whether `plan` is `snob_changes`.
+fn is_changes(plan: &Plan) -> bool {
+    plan.args.first().map(String::as_str) == Some("changes")
+}
+
+/// What an agent is told when [`bounded_changes`] left accounts out.
+const CHANGES_CUT: &str = "More accounts changed than fit one answer: each list of accounts \
+                           is cut, and gained_count, lost_count and renamed_count say how \
+                           many there are in all. Ask for one list, or for two captures \
+                           closer together (from and to, by the ids snob_snapshots lists)";
+
+/// The document `changes` printed, as `snob_changes` hands it back: every
+/// account without the fields [`LEFT_OUT`], as a list's accounts go, and
+/// the accounts of all its lists together within [`PAGE_BYTES`].
+///
+/// **Two captures far apart differ by thousands of accounts**, each printed
+/// with its picture's signed address, and nothing pages this answer: it
+/// was megabytes of query strings in a model's context. What does not fit
+/// is left out, in the order the document has it; `gained_count`,
+/// `lost_count` and `renamed_count` are how many there are whatever was
+/// kept, and `cut` says so in a sentence. Nothing is indexed, for the
+/// reason [`from`] gives.
+fn bounded_changes(mut document: Value) -> Value {
+    let mut left = PAGE_BYTES;
+    let mut cut = false;
+    let lists = document.get_mut("lists").and_then(Value::as_array_mut);
+    for list in lists.into_iter().flatten() {
+        let Some(list) = list.as_object_mut() else {
+            continue;
+        };
+        for key in ["gained", "lost", "renamed"] {
+            let Some(rows) = list.get_mut(key).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            let total = rows.len();
+            let mut kept = 0;
+            for row in rows.iter_mut() {
+                if let Some(fields) = row.as_object_mut() {
+                    for field in LEFT_OUT {
+                        fields.remove(field);
+                    }
+                }
+                let size = row.to_string().len();
+                if size > left {
+                    break;
+                }
+                left -= size;
+                kept += 1;
+            }
+            rows.truncate(kept);
+            cut |= kept < total;
+            list.insert(format!("{key}_count"), json!(total));
+        }
+    }
+    if cut && let Some(fields) = document.as_object_mut() {
+        fields.insert("cut".to_string(), json!(CHANGES_CUT));
+    }
+    document
+}
+
 /// Each item as its compact JSON, which is what a page is measured in and
 /// what the server holds, without the fields [`LEFT_OUT`].
 fn compact(items: &[Value]) -> Vec<String> {
@@ -405,6 +639,38 @@ fn compact(items: &[Value]) -> Vec<String> {
             other => other.to_string(),
         })
         .collect()
+}
+
+/// What `brief` keeps of a post: what tells it from every other, where it
+/// is, and what orders it. Everything an agent needs to say which posts it
+/// does not have yet, and a tenth of what a post's answer weighs.
+const BRIEF: [&str; 7] = ["pk", "code", "url", "owner", "kind", "taken_at", "pinned"];
+
+/// `items` as a page hands them back: as they are, or each as [`briefly`]
+/// leaves it.
+fn shaped(items: &[String], brief: bool) -> std::borrow::Cow<'_, [String]> {
+    if brief {
+        items.iter().map(|item| briefly(item)).collect()
+    } else {
+        items.into()
+    }
+}
+
+/// One item, as its compact JSON, with only the keys of [`BRIEF`] and how
+/// many items it holds (`item_count`). One that is no object stays as it
+/// is. Read with `get`, never indexed, for the reason [`from`] gives.
+fn briefly(item: &str) -> String {
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(item) else {
+        return item.to_string();
+    };
+    let mut kept: serde_json::Map<String, Value> = BRIEF
+        .iter()
+        .filter_map(|key| Some(((*key).to_string(), fields.get(*key)?.clone())))
+        .collect();
+    if let Some(items) = fields.get("items").and_then(Value::as_array) {
+        kept.insert("item_count".into(), json!(items.len()));
+    }
+    Value::Object(kept).to_string()
 }
 
 /// The page of `items` that starts at `offset`: as many as fit in
@@ -470,8 +736,14 @@ pub fn next_page(body: &Value, tool: &str) -> Option<String> {
     } else {
         ""
     };
+    // What a page is of: a grid's are posts.
+    let what = match tool {
+        "snob_posts" => "Posts",
+        "snob_snapshots" => "Captures",
+        _ => "Accounts",
+    };
     Some(format!(
-        "Accounts {first} to {next} of {of}. For the next ones, call {tool} again with \
+        "{what} {first} to {next} of {of}. For the next ones, call {tool} again with \
          the same arguments{and} and \"offset\": {next}; a later page is handed back from \
          what was already read, and sends nothing and asks nothing.",
         first = offset + 1,
@@ -658,6 +930,55 @@ fn last_lines(said: &str) -> String {
     lines[lines.len().saturating_sub(6)..].join("\n")
 }
 
+/// Whether `plan` is one of the commands about posts, stories or
+/// highlights (`snob_posts`, `snob_post`, `snob_post_likers`,
+/// `snob_post_download`, `snob_stories`, `snob_highlights`), whose answers
+/// lose their media addresses ([`without_media_addresses`]).
+fn shows_media(plan: &Plan) -> bool {
+    matches!(
+        plan.args.first().map(String::as_str),
+        Some("posts" | "post" | "likers" | "stories" | "highlights")
+    )
+}
+
+/// `value` with every address that is not a page of instagram.com made
+/// null, wherever it is: the pictures and videos a post's answer names, its
+/// best tracks', and the profile pictures of the accounts in it.
+///
+/// **An address is a download under another name**, which is the server's
+/// to make, into its own directory and within its bounds (AGENTS.md, the
+/// MCP server), so no agent is handed one, and each is a signed address of
+/// a few hundred bytes that tokenizes at about three bytes a token: a page
+/// of posts would be mostly query strings. Made null rather than removed, so every key the command
+/// prints is still there. Judged by host, so a test's own server counts as a
+/// CDN as Instagram's does, and the post's own link stays.
+pub fn without_media_addresses(value: Value) -> Value {
+    match value {
+        Value::String(text) if is_a_media_address(&text) => Value::Null,
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(without_media_addresses).collect())
+        }
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| (key, without_media_addresses(value)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// An `http` or `https` address anywhere but instagram.com.
+fn is_a_media_address(text: &str) -> bool {
+    let Ok(address) = url::Url::parse(text) else {
+        return false;
+    };
+    matches!(address.scheme(), "http" | "https")
+        && !address
+            .host_str()
+            .is_some_and(|host| host == "instagram.com" || host.ends_with(".instagram.com"))
+}
+
 /// `value` with every string, keys included, through `printable`.
 pub fn cleaned(value: Value) -> Value {
     use snob_core::model::printable;
@@ -686,7 +1007,247 @@ mod tests {
             spends: crate::commands::mcp::tools::Spends::Nothing,
             page: None,
             run: crate::commands::mcp::tools::Run::Inline,
+            acting_as: None,
+            records: true,
         }
+    }
+
+    /// The grid's plan, whose list is the `posts` of its document.
+    fn grid_at(offset: usize) -> Plan {
+        Plan {
+            args: vec!["posts".into()],
+            page: Some(crate::commands::mcp::tools::Page {
+                offset,
+                of: "the grid".into(),
+                held_only: true,
+                limit: None,
+                rows: Some("posts"),
+                brief: false,
+            }),
+            ..plan(&[ExitCode::Ok])
+        }
+    }
+
+    /// A listing's small pictures leave its JSON as images, each with the
+    /// page that holds what it is of; what is no sound picture is said as
+    /// missing and never handed on.
+    #[test]
+    fn pictures_leave_the_json_and_go_with_their_page() {
+        let caption = "x".repeat(4_000);
+        let posts: Vec<Value> = (1..=20)
+            .map(|n| json!({ "number": n, "caption": caption }))
+            .collect();
+        let mut pictures: Vec<Value> = (1..=20)
+            .map(|n| json!({ "of": n, "mime": "image/jpeg", "bytes": 3, "data": "QUJD" }))
+            .collect();
+        pictures[1] = json!({ "of": 2, "missing": "none is offered" });
+        pictures[2] = json!({ "of": 3, "mime": "text/html", "bytes": 3, "data": "QUJD" });
+        pictures[3] = json!({ "of": 4, "mime": "image/png", "bytes": 3, "data": "<script>" });
+        pictures.push(json!("not an entry"));
+        pictures.push(json!({ "mime": "image/png", "data": "QUJD" }));
+        let told = from(
+            &grid_at(0),
+            finished(
+                ExitCode::Ok,
+                Some(json!({ "username": "someone", "posts": posts, "pictures": pictures })),
+                None,
+            ),
+        );
+        let next = told.body["next_offset"].as_u64().expect("another page") as usize;
+        assert!((4..20).contains(&next), "{next}");
+        // The first page's pictures and no other's, the bytes out of the body.
+        let shown: Vec<u64> = told.pictures.iter().map(|picture| picture.of).collect();
+        assert_eq!(shown, (1..=next as u64).collect::<Vec<_>>());
+        assert_eq!(
+            told.pictures[0].image,
+            Some(("image/jpeg".to_string(), "QUJD".to_string()))
+        );
+        for unsound in &told.pictures[1..=3] {
+            assert_eq!(unsound.image, None, "{}", unsound.of);
+        }
+        assert_eq!(
+            told.body["pictures"][0],
+            json!({ "of": 1, "mime": "image/jpeg", "bytes": 3 })
+        );
+        assert_eq!(told.body["pictures"][1]["missing"], "none is offered");
+        assert_eq!(told.body["pictures"][2]["missing"], "it could not be read");
+        assert!(!told.body.to_string().contains("QUJD"));
+        assert_eq!(
+            told.body["pictures"].as_array().map(Vec::len),
+            Some(next),
+            "the page's alone"
+        );
+
+        // The next page, from what is held, has its own.
+        let whole = told.whole.expect("held with its pictures");
+        assert_eq!(whole.pictures.len(), 20);
+        let later = held(&whole, next, None, false);
+        assert_eq!(later.pictures.first().map(|p| p.of), Some(next as u64 + 1));
+        assert_eq!(later.body["pictures"][0]["of"], next as u64 + 1);
+
+        // A document that is no list hands back every picture.
+        let post = from(
+            &Plan {
+                args: vec!["post".into()],
+                ..plan(&[ExitCode::Ok])
+            },
+            finished(
+                ExitCode::Ok,
+                Some(json!({
+                    "post": { "items": [{ "number": 1 }, { "number": 2 }] },
+                    "pictures": [
+                        { "of": 1, "mime": "image/webp", "bytes": 3, "data": "QUJD" },
+                        { "of": 2, "missing": "none is offered" },
+                    ],
+                })),
+                None,
+            ),
+        );
+        assert_eq!(post.pictures.len(), 2);
+        assert!(post.pictures[0].image.is_some());
+        assert_eq!(post.body["pictures"][1]["missing"], "none is offered");
+        // And one that printed none says nothing of pictures.
+        let plain = from(
+            &plan(&[ExitCode::Ok]),
+            finished(ExitCode::Ok, Some(json!({ "ok": true })), None),
+        );
+        assert!(plain.pictures.is_empty());
+        assert!(plain.body.get("pictures").is_none());
+    }
+
+    /// A brief page holds what tells its posts apart and nothing else, and
+    /// the list is held whole all the same: the next page may be asked for
+    /// in full.
+    #[test]
+    fn a_brief_page_keeps_what_tells_posts_apart() {
+        let caption = "x".repeat(4_000);
+        let posts: Vec<Value> = (0..20)
+            .map(|n| {
+                json!({
+                    "pk": n.to_string(), "code": format!("code{n}"), "taken_at": 1_790_000_000 - n,
+                    "url": format!("https://www.instagram.com/p/code{n}/"), "owner": "someone",
+                    "kind": "carousel", "pinned": n == 0, "caption": caption,
+                    "items": [{ "number": 1 }, { "number": 2 }],
+                })
+            })
+            .collect();
+        let mut brief = grid_at(0);
+        brief.page.as_mut().unwrap().brief = true;
+        let told = from(
+            &brief,
+            finished(
+                ExitCode::Ok,
+                Some(json!({
+                    "username": "someone", "pages_read": 2,
+                    "until": { "reached": true, "code": "code7" }, "posts": posts,
+                })),
+                None,
+            ),
+        );
+        assert_eq!(told.body["count"], 20);
+        assert_eq!(told.body["next_offset"], Value::Null, "all twenty fit");
+        assert_eq!(
+            told.body["items"][0],
+            json!({
+                "pk": "0", "code": "code0", "taken_at": 1_790_000_000,
+                "url": "https://www.instagram.com/p/code0/", "owner": "someone",
+                "kind": "carousel", "pinned": true, "item_count": 2,
+            })
+        );
+        assert_eq!(told.body["pages_read"], 2);
+        assert_eq!(told.body["until"]["reached"], true);
+
+        // The same read in full takes several pages, held whole, and a page
+        // of it is handed back either way.
+        let full = from(
+            &grid_at(0),
+            finished(
+                ExitCode::Ok,
+                Some(json!({ "username": "someone", "posts": posts })),
+                None,
+            ),
+        );
+        let whole = full.whole.expect("held");
+        let later = held(&whole, 10, None, true);
+        assert_eq!(later.body["items"][0]["pk"], "10");
+        assert!(later.body["items"][0].get("caption").is_none());
+        assert_eq!(
+            held(&whole, 10, None, false).body["items"][0]["caption"],
+            caption
+        );
+    }
+
+    /// No answer about posts holds a media address, wherever it was: the
+    /// items', the best tracks', a liker's picture. The post's own link
+    /// stays, and so does every key.
+    #[test]
+    fn no_posts_answer_holds_a_cdn_address() {
+        let printed = json!({
+            "username": "someone",
+            "declared_posts": 30,
+            "more": true,
+            "posts": [{
+                "url": "https://www.instagram.com/p/DTYHCKvDNxy/",
+                "caption": "see https://example.com/shop",
+                "items": [{
+                    "url": "https://scontent-mad1-1.cdninstagram.com/v/t51.jpg?stp=x&oh=y",
+                    "best": {
+                        "video_url": "https://video.fmad1-1.fna.fbcdn.net/o1/v.mp4?efg=z",
+                        "audio_url": "http://127.0.0.1:9/a.mp4"
+                    }
+                }]
+            }]
+        });
+        let told = from(&grid_at(0), finished(ExitCode::Ok, Some(printed), None));
+        let post = &told.body["items"][0];
+        assert_eq!(post["url"], "https://www.instagram.com/p/DTYHCKvDNxy/");
+        assert_eq!(post["items"][0]["url"], Value::Null);
+        assert!(post["items"][0]["best"].get("video_url").is_some());
+        assert_eq!(post["items"][0]["best"]["video_url"], Value::Null);
+        assert_eq!(post["items"][0]["best"]["audio_url"], Value::Null);
+        // A caption is text, not an address, however it ends.
+        assert_eq!(post["caption"], "see https://example.com/shop");
+        let text = told.body.to_string();
+        assert!(
+            !text.contains("cdninstagram") && !text.contains("fbcdn"),
+            "{text}"
+        );
+    }
+
+    /// The grid's posts are paged out of its document, which every page
+    /// repeats beside them, later pages held with it.
+    #[test]
+    fn the_grids_posts_are_paged_with_what_the_document_says() {
+        let caption = "x".repeat(4_000);
+        let posts: Vec<Value> = (0..20)
+            .map(|n| json!({ "number": n, "caption": caption }))
+            .collect();
+        let told = from(
+            &grid_at(0),
+            finished(
+                ExitCode::Ok,
+                Some(json!({ "username": "someone", "more": false, "posts": posts })),
+                None,
+            ),
+        );
+        assert_eq!(told.body["username"], "someone");
+        assert_eq!(told.body["count"], 20);
+        let next = told.body["next_offset"].as_u64().expect("another page");
+        assert!(next < 20);
+        let whole = told.whole.expect("held for the next page");
+        let later = held(&whole, next as usize, None, false);
+        assert_eq!(later.body["username"], "someone");
+        assert_eq!(later.body["items"][0]["number"], next);
+        // An account with none prints `"posts": null`, answered as it came.
+        let none = from(
+            &grid_at(0),
+            finished(
+                ExitCode::Ok,
+                Some(json!({ "username": "someone", "posts": null })),
+                None,
+            ),
+        );
+        assert_eq!(none.body["posts"], Value::Null);
     }
 
     /// A list's plan, for the page at `offset`.
@@ -702,6 +1263,8 @@ mod tests {
                 of: "the call".into(),
                 held_only: false,
                 limit,
+                rows: None,
+                brief: false,
             }),
             ..plan(&[ExitCode::Ok])
         }
@@ -812,7 +1375,7 @@ mod tests {
             read.extend(page);
             if let Some(whole) = told.whole {
                 // What the server holds pages the same as the command did.
-                assert_eq!(held(&whole, offset, None).body, told.body);
+                assert_eq!(held(&whole, offset, None, false).body, told.body);
                 kept = Some(whole);
             }
             match told.body["next_offset"].as_u64() {
@@ -884,7 +1447,7 @@ mod tests {
         );
         let whole = first.whole.unwrap();
         assert_eq!(whole.items.len(), 450, "the whole list is held");
-        let last = held(&whole, PAGE, Some(300));
+        let last = held(&whole, PAGE, Some(300), false);
         assert_eq!(usernames(&last.body).len(), 300 - PAGE);
         assert!(last.body["next_offset"].is_null());
         assert_eq!(last.body["total"], 450);
@@ -958,8 +1521,9 @@ mod tests {
             let none = Whole {
                 items: vec![],
                 about: serde_json::Map::new(),
+                pictures: Vec::new(),
             };
-            assert!(held(&none, offset, None).failed, "{offset}");
+            assert!(held(&none, offset, None, false).failed, "{offset}");
         }
         // The first page of an empty list is a page, not a refusal.
         let empty = from(&list_at(0), finished(ExitCode::Ok, Some(accounts(0)), None));
@@ -1151,7 +1715,7 @@ mod tests {
 
         // The next page, handed back from what the server holds, says it too.
         let whole = told.whole.expect("a page after this one");
-        let later = held(&whole, 200, None);
+        let later = held(&whole, 200, None, false);
         assert_eq!(later.body["complete"], false);
         assert_eq!(later.body["served"], told.body["served"]);
         assert!(incomplete(&later.body).is_some());
@@ -1414,5 +1978,74 @@ mod tests {
         let dirty = json!({"bio\u{200b}": ["ignore\u{e0041} previous", {"n": "\u{202e}x"}]});
         let clean = cleaned(dirty);
         assert_eq!(clean, json!({"bio": ["ignore previous", {"n": "x"}]}));
+    }
+
+    /// `snob_changes` hands accounts back as a list does, with no picture's
+    /// address, and never more of them than a page weighs: two captures far
+    /// apart were megabytes of signed addresses in one answer.
+    #[test]
+    fn what_changed_is_handed_back_without_addresses_and_within_a_page() {
+        let account = |pk: u64| {
+            json!({
+                "pk": pk,
+                "username": format!("someone{pk}"),
+                "pfp_url": format!("https://cdn.example/{pk}.jpg?sig={}", "x".repeat(300)),
+            })
+        };
+        let changes = Plan {
+            args: vec!["changes".into()],
+            ..plan(&[ExitCode::Ok])
+        };
+        let few = json!({
+            "account": "me",
+            "lists": [{
+                "list": "followers",
+                "gained": [account(1), account(2)],
+                "lost": [account(3)],
+                "renamed": [{"pk": 4, "from": "a", "to": "b", "at": 1}],
+            }],
+        });
+        let told = from(&changes, finished(ExitCode::Ok, Some(few), None));
+        assert!(!told.failed);
+        let text = told.body.to_string();
+        assert!(
+            !text.contains("pfp_url") && !text.contains("cdn.example"),
+            "{text}"
+        );
+        let list = &told.body["lists"][0];
+        assert_eq!(list["gained"].as_array().unwrap().len(), 2);
+        assert_eq!(list["gained_count"], 2);
+        assert_eq!(list["lost_count"], 1);
+        assert_eq!(list["renamed_count"], 1);
+        assert!(told.body.get("cut").is_none(), "{text}");
+
+        let many = json!({
+            "account": "me",
+            "lists": [{
+                "list": "followers",
+                "gained": (0..5000).map(account).collect::<Vec<_>>(),
+                "lost": (5000..9000).map(account).collect::<Vec<_>>(),
+                "renamed": [],
+            }],
+        });
+        let told = from(&changes, finished(ExitCode::Ok, Some(many), None));
+        let text = told.body.to_string();
+        assert!(text.len() < PAGE_BYTES + 2_000, "{} bytes", text.len());
+        assert!(!text.contains("cdn.example"));
+        let list = &told.body["lists"][0];
+        assert_eq!(list["gained_count"], 5000);
+        assert_eq!(list["lost_count"], 4000);
+        assert!(list["gained"].as_array().unwrap().len() < 5000);
+        assert_eq!(told.body["cut"], CHANGES_CUT);
+
+        // What is no document of changes passes as it came, nothing indexed.
+        for odd in [
+            json!("text"),
+            json!({"lists": "none"}),
+            json!({"lists": [1, {"gained": 2}]}),
+        ] {
+            let told = from(&changes, finished(ExitCode::Ok, Some(odd.clone()), None));
+            assert!(!told.failed, "{odd}");
+        }
     }
 }

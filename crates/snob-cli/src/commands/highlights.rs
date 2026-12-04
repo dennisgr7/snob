@@ -75,6 +75,23 @@ pub struct Entry {
     pub created_at: Option<Epoch>,
     /// When something was last added to it.
     pub updated_at: Option<Epoch>,
+    /// Its cover's address, for a view to draw ([`cover_of`]). Not in the
+    /// JSON contract.
+    pub cover: Option<String>,
+}
+
+/// The address of `highlight`'s cover, the square picture the profile
+/// shows above its title, as the tray hands it out
+/// (`cover_media.cropped_image_version`, on the REST and GraphQL trays
+/// alike).
+pub(crate) fn cover_of(highlight: &snob_ig::model::Highlight) -> Option<String> {
+    highlight
+        .cover_media
+        .as_ref()?
+        .cropped_image_version
+        .as_ref()
+        .map(|v| v.url.clone())
+        .filter(|url| !url.is_empty())
 }
 
 /// The tray, gathered before anything is printed.
@@ -251,7 +268,25 @@ async fn at_the_tray(app: &App, tray: &Tray, args: &HighlightsArgs) -> Result<Ex
         return download_entries(app, tray, selection, args.action.output.as_deref()).await;
     }
 
-    list_tray(tray, args.list.format, args.action.output.as_deref())
+    // A highlight's picture is its cover, the one the profile shows.
+    let pictures = match args.list.small_pictures {
+        true => {
+            let covers = tray
+                .entries
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| (index + 1, entry.cover.clone()))
+                .collect();
+            Some(media::small_pictures(app.client(), covers).await?)
+        }
+        false => None,
+    };
+    list_tray(
+        tray,
+        pictures,
+        args.list.format,
+        args.action.output.as_deref(),
+    )
 }
 
 /// The commands that act inside one entry, named by its tray number, which
@@ -291,10 +326,18 @@ async fn inside_one(
         .await;
     }
 
+    let pictures = match args.list.small_pictures {
+        true => {
+            let thumbs = crate::commands::stories::thumbs(&items);
+            Some(media::small_pictures(app.client(), thumbs).await?)
+        }
+        false => None,
+    };
     list_items(
         tray,
         number,
         &items,
+        pictures,
         args.list.format,
         args.action.output.as_deref(),
     )
@@ -336,6 +379,7 @@ pub async fn fetch_tray(
         entries: tray
             .into_iter()
             .map(|h| Entry {
+                cover: cover_of(&h),
                 id: h.id,
                 title: printable(h.title.as_deref().unwrap_or("")),
                 declared_items: h.media_count,
@@ -545,12 +589,13 @@ fn no_such_item(tray: &Tray, number: usize, items: &[Story], asked: usize) -> an
 /// tray-level `-d` take.
 fn list_tray(
     tray: &Tray,
+    pictures: Option<Vec<serde_json::Value>>,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
 ) -> Result<ExitCode> {
     let format = common::checked_format(format, destination, "a highlight listing")?;
     let text = match format {
-        Format::Json | Format::Ndjson => tray_json(tray, format)?,
+        Format::Json | Format::Ndjson => media::with_pictures(tray_json(tray, format)?, pictures)?,
         _ => tray_table(tray, Presentation::detect(destination)),
     };
     let hint = format!(
@@ -566,12 +611,15 @@ fn list_items(
     tray: &Tray,
     number: usize,
     items: &[Story],
+    pictures: Option<Vec<serde_json::Value>>,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
 ) -> Result<ExitCode> {
     let format = common::checked_format(format, destination, "a highlight's listing")?;
     let text = match format {
-        Format::Json | Format::Ndjson => items_json(tray, number, items, format)?,
+        Format::Json | Format::Ndjson => {
+            media::with_pictures(items_json(tray, number, items, format)?, pictures)?
+        }
         _ => items_table(items, Presentation::detect(destination)),
     };
     media::print_listing(
@@ -690,6 +738,30 @@ mod tests {
     use super::*;
     use snob_ig::error::IgError;
 
+    /// A highlight's cover is the tray's cropped picture, and nothing when
+    /// the tray gives none or an empty address.
+    #[test]
+    fn a_highlights_cover_is_its_cropped_picture() {
+        let tray: snob_ig::model::HighlightsTray = serde_json::from_value(serde_json::json!({
+            "tray": [
+                {"id": "highlight:1", "cover_media": {"cropped_image_version":
+                    {"url": "https://x.cdninstagram.com/cover.jpg", "width": 150, "height": 150}}},
+                {"id": "highlight:2", "cover_media": null},
+                {"id": "highlight:3", "cover_media": {"cropped_image_version": {"url": ""}}},
+            ]
+        }))
+        .unwrap();
+        let covers: Vec<Option<String>> = tray.tray.iter().map(cover_of).collect();
+        assert_eq!(
+            covers,
+            [
+                Some("https://x.cdninstagram.com/cover.jpg".to_string()),
+                None,
+                None
+            ]
+        );
+    }
+
     /// Every entry not saved is counted, the ones never tried included.
     #[test]
     fn what_was_not_saved_counts_the_entries_not_tried() {
@@ -733,6 +805,7 @@ mod tests {
                     declared_items: Some(2),
                     created_at: Some(Epoch::new(1_700_000_000)),
                     updated_at: Some(Epoch::new(1_773_576_000)),
+                    cover: None,
                 },
                 Entry {
                     id: "highlight:2".into(),
@@ -740,6 +813,7 @@ mod tests {
                     declared_items: None,
                     created_at: None,
                     updated_at: None,
+                    cover: None,
                 },
             ],
         }
@@ -752,6 +826,7 @@ mod tests {
             expiring_at: None,
             url: Some(format!("https://cdn.example/{}", mentions.len())),
             mentions: mentions.iter().map(ToString::to_string).collect(),
+            thumb: None,
         };
         vec![
             story(crate::media::Kind::Photo, &["a", "b"]),

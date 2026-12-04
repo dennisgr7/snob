@@ -20,6 +20,7 @@ use snob_core::{Epoch, Pk};
 use snob_store::store::{accounts, snapshots, users, watch as store};
 
 use crate::app::{App, Viewer};
+use crate::engine::watch_posts::{self, PostsReport, PostsSkipped};
 use crate::engine::{self, ListOutcome, ListQuery, Provenance, target};
 use crate::exit::ExitCode;
 
@@ -69,6 +70,9 @@ pub struct WatchReport {
     pub followers: Option<ListReport>,
     pub following: Option<ListReport>,
     pub renamed: Vec<Rename>,
+    /// What this run concluded about the account's posts; `None` when it
+    /// does not watch them or concluded nothing.
+    pub posts: Option<PostsReport>,
 }
 
 impl WatchReport {
@@ -82,10 +86,22 @@ impl WatchReport {
     }
 
     /// How many individual changes, counted the way `Changes::len` counts --
-    /// both lists plus the renames -- without building a `Changes`.
+    /// both lists plus the renames -- without building a `Changes`, and the
+    /// new posts beside them.
     pub fn change_count(&self) -> usize {
+        self.list_change_count() + self.new_posts()
+    }
+
+    /// The changes of the lists and the renames alone: what a report's
+    /// `counts.total` has always counted, and still does.
+    pub fn list_change_count(&self) -> usize {
         let of = |kind| self.report(kind).map_or(0, |r| r.diff.len());
         of(ListKind::Followers) + of(ListKind::Following) + self.renamed.len()
+    }
+
+    /// How many new posts this run found.
+    pub fn new_posts(&self) -> usize {
+        self.posts.as_ref().map_or(0, |posts| posts.news.len())
     }
 
     /// The changes, in the shape the payload and the printer both want.
@@ -115,7 +131,7 @@ impl WatchReport {
     /// Told apart from "nothing changed", which is what the caller would
     /// otherwise print at somebody who has never run the tool on this account.
     pub fn has_anything_stored(&self) -> bool {
-        self.followers.is_some() || self.following.is_some()
+        self.followers.is_some() || self.following.is_some() || self.posts.is_some()
     }
 }
 
@@ -151,6 +167,20 @@ pub struct Watched {
     /// `None` is the viewer's own account: nothing to agree to.
     target: Option<String>,
     consent: Option<Consent>,
+    /// Whether its followers and following are watched.
+    lists: bool,
+    /// Whether its new posts are, and what is done with them.
+    posts: Option<PostsWatch>,
+}
+
+/// What is done with an account's new posts: `[account.posts]` in
+/// `watch.toml`, the only place it comes from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PostsWatch {
+    /// Where their photos and videos are saved; `None`, nowhere.
+    pub save_to: Option<std::path::PathBuf>,
+    /// What a saved video is; `None`, the best ffmpeg can join when found.
+    pub quality: Option<crate::cli::Quality>,
 }
 
 /// A recorded answer to "may this walk somebody else's lists?".
@@ -178,6 +208,8 @@ impl Watched {
             viewer: None,
             target: None,
             consent: None,
+            lists: true,
+            posts: None,
         }
     }
 
@@ -188,6 +220,8 @@ impl Watched {
             viewer: None,
             target: Some(username),
             consent: None,
+            lists: true,
+            posts: None,
         }
     }
 
@@ -197,6 +231,8 @@ impl Watched {
             viewer: None,
             target: Some(username),
             consent: Some(consent),
+            lists: true,
+            posts: None,
         }
     }
 
@@ -204,6 +240,27 @@ impl Watched {
     #[must_use]
     pub fn read_as(self, viewer: Option<Pk>) -> Self {
         Self { viewer, ..self }
+    }
+
+    /// The same entry, watching its lists or not, and its posts or not: what
+    /// its entry in `watch.toml` says.
+    #[must_use]
+    pub fn watching(self, lists: bool, posts: Option<PostsWatch>) -> Self {
+        Self {
+            lists,
+            posts,
+            ..self
+        }
+    }
+
+    /// Whether its followers and following are watched.
+    pub fn lists(&self) -> bool {
+        self.lists
+    }
+
+    /// What is done with its new posts, when they are watched.
+    pub fn posts(&self) -> Option<&PostsWatch> {
+        self.posts.as_ref()
     }
 
     /// The signed-in account this is read as; `None` is the account in use.
@@ -221,9 +278,12 @@ impl Watched {
     ///
     /// Your own account always may. Somebody else's may only when the answer
     /// was already given, because the alternative is a scheduled service
-    /// enumerating a stranger's lists on nobody's say-so.
+    /// enumerating a stranger's lists on nobody's say-so. **Or when its lists
+    /// are not read at all**: the consent covers walking somebody's followers
+    /// or following, and reading their posts asks for none, as `snob posts`
+    /// does not (AGENTS.md, "Consent").
     pub fn may_run_unattended(&self) -> bool {
-        self.target.is_none() || self.consent.is_some()
+        self.target.is_none() || self.consent.is_some() || !self.lists
     }
 
     /// The arguments a tick runs a list command with.
@@ -283,6 +343,76 @@ pub struct TickList {
     pub skipped: Option<Skipped>,
 }
 
+/// When a run was due, began and ended.
+///
+/// The schedule's moment beside the run's own, so a run that started late can
+/// be told from one on time, whether the machine slept through its moment, a
+/// timer missed it, or it waited for the budget or a cooldown. Decided by
+/// whoever started the run (`commands::watch`), since only it knows the
+/// schedule; the engine carries it, and `commit` writes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunTiming {
+    /// The moment the schedule said the run was for; `None` for one started
+    /// by hand, which was due for nothing.
+    pub due_at: Option<Epoch>,
+    /// When the run began, before any of its work.
+    pub began_at: Epoch,
+    /// When this account's part of it ended, once it has.
+    pub ended_at: Option<Epoch>,
+    /// How late the schedule itself may start it: the jitter the loop rolls.
+    pub allowed: std::time::Duration,
+}
+
+/// How far past its moment, beyond the jitter, a run may start and still be
+/// on time: half an hour. Twice the quarter of an hour between two looks of
+/// the timer `watch unit` prints, so a look that came just after the moment,
+/// and a start that took a while, is never late; a machine asleep through
+/// its moment, a timer that missed a look, or a wait for the budget or a
+/// cooldown is.
+pub const LATE_AFTER: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+impl RunTiming {
+    /// A run started by hand: due for nothing, never late.
+    pub fn by_hand(began_at: Epoch) -> Self {
+        Self {
+            due_at: None,
+            began_at,
+            ended_at: None,
+            allowed: std::time::Duration::ZERO,
+        }
+    }
+
+    /// A run the schedule said was due at `due_at`, the jitter allowed.
+    pub fn due(due_at: Option<Epoch>, began_at: Epoch, allowed: std::time::Duration) -> Self {
+        Self {
+            due_at,
+            began_at,
+            ended_at: None,
+            allowed,
+        }
+    }
+
+    /// How long after its moment it began, in seconds; 0 for a run that began
+    /// on it or before, and `None` for one due for nothing.
+    pub fn late_by(&self) -> Option<i64> {
+        self.due_at.map(|due| (self.began_at - due).max(0))
+    }
+
+    /// Whether it began later than [`LATE_AFTER`] past its moment, beyond the
+    /// jitter.
+    pub fn late(&self) -> bool {
+        let allowed = (LATE_AFTER + self.allowed).as_secs() as i64;
+        self.late_by().is_some_and(|late| late > allowed)
+    }
+}
+
+/// The posts, as this run found them: why it drew no conclusion about them,
+/// when it did not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TickPosts {
+    pub skipped: Option<PostsSkipped>,
+}
+
 /// Why a run declined to draw a conclusion from a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skipped {
@@ -314,6 +444,16 @@ pub struct TickReport {
     pub report: WatchReport,
     pub requests: u32,
     pub lists: Vec<TickList>,
+    /// The posts, when the account's are watched.
+    pub posts: Option<TickPosts>,
+    /// When the run was due, began and ended, as whoever started it said.
+    pub timing: Option<RunTiming>,
+    /// Every post this run read off the grid, for the saves still owed to
+    /// one that is on it.
+    pub read_posts: Vec<crate::posts::Post>,
+    /// What committing the posts writes, when the run concluded on them.
+    /// Private for the reason `committable` is.
+    posts_commit: Option<snob_store::store::watch_posts::Commit>,
     /// The captures this report spoke about, and the moment it covers.
     ///
     /// Held rather than recomputed because [`commit`] has to move exactly these
@@ -354,6 +494,7 @@ pub fn commit(
         at,
         tick.rename_cursor,
         &tick.renames_sent,
+        tick.posts_commit.as_ref(),
         // The store's own type, not a copy mapped across: the compiler would
         // say nothing about a field added here that a mapper drops.
         delivery,
@@ -377,6 +518,11 @@ pub fn commit(
             requests: tick.requests,
             outcome: Some(tick.outcome().into()),
             changes: tick.report.change_count() as u32,
+            posts_skipped: tick
+                .posts_skipped()
+                .map(|skipped| skipped.as_str().to_string()),
+            due_at: tick.timing.and_then(|timing| timing.due_at),
+            began_at: tick.timing.map(|timing| timing.began_at),
         },
     );
     if let Err(e) = record {
@@ -504,6 +650,10 @@ impl TickReport {
             report,
             requests,
             lists: Vec::new(),
+            posts: None,
+            timing: None,
+            read_posts: Vec::new(),
+            posts_commit: None,
             committable: Vec::new(),
             at,
             rename_cursor: None,
@@ -529,6 +679,28 @@ impl TickReport {
     /// for silence reads them as the same thing and they are opposites.
     pub fn looked(&self) -> bool {
         self.lists.iter().any(|l| l.skipped.is_none())
+            || self.posts.is_some_and(|posts| posts.skipped.is_none())
+    }
+
+    /// Why the posts were not looked at, when they are watched and were not.
+    pub fn posts_skipped(&self) -> Option<PostsSkipped> {
+        self.posts.and_then(|posts| posts.skipped)
+    }
+
+    /// Records that every file of `saved` is now where the entry keeps them,
+    /// and what the report says of each post. Only a committed tick writes
+    /// either: the saves are written with the report that names them.
+    pub fn record_saves(
+        &mut self,
+        done: Vec<snob_ig::shortcode::MediaPk>,
+        saved: Vec<watch_posts::SavedPost>,
+    ) {
+        if let Some(commit) = &mut self.posts_commit {
+            commit.saved.extend(done.into_iter().map(|pk| pk.get()));
+        }
+        if let Some(posts) = &mut self.report.posts {
+            posts.saved = saved;
+        }
     }
 
     /// What this run amounts to, in the vocabulary `$?` and the README's table
@@ -542,7 +714,12 @@ impl TickReport {
         if self.looked() {
             return ExitCode::Ok;
         }
-        refused_outcome(&self.lists)
+        // Posts alone, read within the hour: nothing was due, and nothing is
+        // wrong.
+        if self.lists.is_empty() && self.posts_skipped() == Some(PostsSkipped::ReadRecently) {
+            return ExitCode::Ok;
+        }
+        refused_outcome(&self.lists, self.posts_skipped())
     }
 }
 
@@ -553,7 +730,17 @@ impl TickReport {
 /// it has no stored account to report against, so the two cannot drift:
 /// `snob watch once someone` during a cooldown exits the same way whether or
 /// not that account had ever been walked before.
-fn refused_outcome(lists: &[TickList]) -> ExitCode {
+///
+/// The posts' refusal is asked after the lists': a cooldown and a push-back
+/// read the same way, and a private account or no browser is an error.
+fn refused_outcome(lists: &[TickList], posts: Option<PostsSkipped>) -> ExitCode {
+    let of_posts = match posts {
+        Some(PostsSkipped::Cooldown) => Some(ExitCode::RateLimited),
+        Some(PostsSkipped::Incomplete(reason, said)) => {
+            Some(said.unwrap_or_else(|| crate::exit::from_stop_reason(reason)))
+        }
+        _ => None,
+    };
     lists
         .iter()
         .find_map(|list| match list.skipped {
@@ -567,6 +754,7 @@ fn refused_outcome(lists: &[TickList]) -> ExitCode {
             }
             _ => None,
         })
+        .or(of_posts)
         .unwrap_or(ExitCode::Error)
 }
 
@@ -575,12 +763,15 @@ fn refused_outcome(lists: &[TickList]) -> ExitCode {
 /// The order is the whole of it:
 ///
 /// 1. Get both lists through [`crate::engine::list`], which decides on its own
-///    whether anything has to be fetched. One request when nothing moved: one
-///    profile answer carries both counters.
-/// 2. Refuse to conclude anything from a list this run did not verify, or one
+///    whether anything has to be fetched. When nothing moved, one answer
+///    carries both counters: the hover card for the own account (one
+///    request), and somebody else's profile as the app opens one (four
+///    from the browser, five the first time its name is seen).
+/// 2. Then the posts, when they are watched (`watch_posts::look`).
+/// 3. Refuse to conclude anything from a list this run did not verify, or one
 ///    that came back short. **The mark does not move for a refused list**: what
 ///    was never reported stays unreported, and the next run says it.
-/// 3. Compare what is left against the receipt, and move it.
+/// 4. Compare what is left against the receipt, and move it.
 pub async fn tick(app: &mut App, watched: &Watched) -> Result<TickReport> {
     let args = watched.list_args();
     let before = app.client().pacer().spent();
@@ -604,7 +795,12 @@ pub async fn tick(app: &mut App, watched: &Watched) -> Result<TickReport> {
     // says so instead of guessing.
     let mut pk: Option<Pk> = None;
 
-    for kind in [ListKind::Followers, ListKind::Following] {
+    let kinds: &[ListKind] = if watched.lists() {
+        &[ListKind::Followers, ListKind::Following]
+    } else {
+        &[]
+    };
+    for &kind in kinds {
         // A canceled walk comes back `Ok`, so without this the loop would go
         // on to the second list, and `App::resolved_target` drops the
         // remembered counters once the first walk has begun, so it would ask
@@ -686,7 +882,22 @@ pub async fn tick(app: &mut App, watched: &Watched) -> Result<TickReport> {
         lists.push(TickList { kind, skipped });
     }
 
-    let pk = match (pk, watched.name()) {
+    // The posts, after the lists, in the same action: the profile the lists
+    // opened is the one the grid follows (`watch_posts::look` says the order).
+    let after_lists = app.client().pacer().spent() > before;
+    let battery_said = lists.iter().any(|list| {
+        matches!(
+            list.skipped,
+            Some(Skipped::Incomplete(StopReason::Canceled, _))
+        )
+    });
+    let looked_at_posts = watch_posts::look(app, watched, after_lists, battery_said).await?;
+    let posts_skipped = looked_at_posts.as_ref().and_then(|look| look.skipped);
+
+    let pk = match (
+        pk.or(looked_at_posts.as_ref().and_then(|look| look.pk)),
+        watched.name(),
+    ) {
         (Some(pk), _) => pk,
         (None, None) => app.viewer().pk,
         (None, Some(name)) => {
@@ -696,7 +907,10 @@ pub async fn tick(app: &mut App, watched: &Watched) -> Result<TickReport> {
             // the same tick on a walked account, and the `--json` stream does
             // not say `"error"` about a state that lifts on its own.
             accounts::find_pk_by_username(app.db().conn(), name)?.ok_or_else(|| {
-                crate::report::refuse_nothing_looked_at(name, refused_outcome(&lists))
+                crate::report::refuse_nothing_looked_at(
+                    name,
+                    refused_outcome(&lists, posts_skipped),
+                )
             })?
         }
     };
@@ -711,13 +925,30 @@ pub async fn tick(app: &mut App, watched: &Watched) -> Result<TickReport> {
     // Nothing is written here. The marks and the cursor move in `commit`,
     // together with the report being queued — reporting and recording having
     // reported are one event.
-    let compared = compare(app, pk, &usable, head)?;
+    let mut compared = compare(app, pk, &usable, head)?;
+    let (tick_posts, read_posts, posts_commit) = match looked_at_posts {
+        Some(look) => {
+            compared.report.posts = look.report;
+            (
+                Some(TickPosts {
+                    skipped: look.skipped,
+                }),
+                look.read,
+                look.commit,
+            )
+        }
+        None => (None, Vec::new(), None),
+    };
 
     Ok(TickReport {
         viewer: app.viewer().clone(),
         report: compared.report,
         requests: app.client().pacer().spent().saturating_sub(before),
         lists,
+        posts: tick_posts,
+        timing: None,
+        read_posts,
+        posts_commit,
         committable: compared.marks,
         at,
         rename_cursor: compared.rename_cursor,
@@ -779,6 +1010,7 @@ pub fn record_from_store(app: &mut App, typed: Option<&str>) -> Result<WatchRepo
         snob_core::clock::now(),
         compared.rename_cursor,
         &compared.renames_sent,
+        None,
         None,
     )?;
 
@@ -958,6 +1190,7 @@ fn compare(app: &App, pk: Pk, usable: &[(ListKind, i64)], head: i64) -> Result<C
             followers,
             following,
             renamed,
+            posts: None,
         },
         marks,
         rename_cursor: covered,
@@ -1010,13 +1243,17 @@ fn list_report(app: &App, pk: Pk, kind: ListKind, snapshot_id: i64) -> Result<Op
             //
             // Within one process this is impossible: pruning a marked capture
             // sets the mark to NULL and `Basis::decide` answers `Baseline`. It
-            // takes a second process's `prune` landing in between.
-            let Some(_) = snapshots::find_usable(conn, before)? else {
+            // takes a second process's `prune` landing in between, **and the
+            // three reads are one moment for that reason**: inside one read
+            // transaction (rolled back when it drops, having written nothing)
+            // the capture found is the capture whose members are read.
+            let moment = conn.unchecked_transaction()?;
+            let Some(_) = snapshots::find_usable(&moment, before)? else {
                 return Ok(None);
             };
             ListDiff::between(
-                &snapshots::members(conn, before)?,
-                &snapshots::members(conn, after)?,
+                &snapshots::members(&moment, before)?,
+                &snapshots::members(&moment, after)?,
             )
         }
     };
@@ -1156,6 +1393,7 @@ mod tests {
             followers: None,
             following: None,
             renamed: Vec::new(),
+            posts: None,
         };
         let mut tick = TickReport::for_test(report, 1, Epoch::default());
         tick.lists = vec![TickList {
@@ -1171,6 +1409,28 @@ mod tests {
             tick.outcome(),
             crate::exit::from_stop_reason(StopReason::RateLimit)
         );
+    }
+
+    /// A run is late past half an hour beyond its jitter, and never when it
+    /// was due for nothing.
+    #[test]
+    fn a_run_is_late_past_half_an_hour_beyond_its_jitter() {
+        let due = Epoch::new(1_700_000_000);
+        let minutes = |n: u64| std::time::Duration::from_secs(n * 60);
+        let on_time = RunTiming::due(Some(due), due + minutes(29), std::time::Duration::ZERO);
+        assert_eq!(on_time.late_by(), Some(29 * 60));
+        assert!(!on_time.late(), "a timer's quarter of an hour, and some");
+        let late = RunTiming::due(Some(due), due + minutes(31), std::time::Duration::ZERO);
+        assert!(late.late());
+        let jittered = RunTiming::due(Some(due), due + minutes(40), minutes(15));
+        assert!(
+            !jittered.late(),
+            "the jitter the loop rolled is no lateness"
+        );
+        assert!(!RunTiming::by_hand(due + minutes(600)).late());
+        assert_eq!(RunTiming::by_hand(due).late_by(), None);
+        let early = RunTiming::due(Some(due), due - minutes(1), std::time::Duration::ZERO);
+        assert_eq!(early.late_by(), Some(0));
     }
 
     /// And a checkpoint is reported as a checkpoint, not as "log in again":
@@ -1189,6 +1449,7 @@ mod tests {
                 followers: None,
                 following: None,
                 renamed: Vec::new(),
+                posts: None,
             };
             let mut tick = TickReport::for_test(report, 1, Epoch::default());
             tick.lists = vec![TickList {

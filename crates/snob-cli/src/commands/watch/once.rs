@@ -45,12 +45,23 @@ pub(super) async fn once(
     // The file is read here too: `once` on a timer should need no more
     // arguments than the scheduled mode does.
     let configured = config::load(paths)?;
-    if args.when_due && !is_due(paths, configured.as_ref())? {
-        return Ok(ExitCode::Ok);
-    }
+    let began = snob_core::clock::now();
+    // A run by hand was due for nothing; one a timer asked for was due for
+    // the moment the schedule names, which is what tells it late.
+    let timing = if args.when_due {
+        let Some(due_at) = due_for(paths, configured.as_ref(), began)? else {
+            return Ok(ExitCode::Ok);
+        };
+        crate::engine::watch::RunTiming::due(due_at, began, std::time::Duration::ZERO)
+    } else {
+        crate::engine::watch::RunTiming::by_hand(began)
+    };
     let delivery = delivery_from(&args.delivery, configured.as_ref(), &secrets)?;
 
     let watched = watched_from(args.target.clone(), configured.as_ref(), in_use);
+    // A `quality = "best"` with no ffmpeg here, refused as an impossible
+    // webhook address is: before anything is opened or spent.
+    super::posts::refuse_what_cannot_be_saved(&watched)?;
 
     // A run on a timer at a critical battery would be cut off by the system
     // hibernating under it. It is not run, and says so; the timer's next
@@ -62,6 +73,23 @@ pub(super) async fn once(
     }
     super::run::power_is_back(paths);
 
+    // Said before the question about somebody's lists, which `engine::list`
+    // asks and which knows nothing about where a report goes: the answer is
+    // read as leave to send what changes in them to this address too, as the
+    // wizard's question says. Only to somebody who can be asked.
+    if let Some(delivery) = delivery.as_ref()
+        && ui::can_be_asked()
+    {
+        for entry in watched
+            .iter()
+            .filter(|entry| entry.lists() && !entry.may_run_unattended())
+        {
+            if let Some(name) = entry.name() {
+                ui::info(&report::sent_to(name, &delivery.destination));
+            }
+        }
+    }
+
     let outcome = run_viewers(
         paths,
         &secrets,
@@ -69,6 +97,7 @@ pub(super) async fn once(
         delivery.as_ref(),
         Printing::watched(args.output.json),
         !args.progress.no_progress,
+        timing,
     )
     .await;
 
@@ -108,23 +137,56 @@ pub(super) async fn once(
 /// run (`scheduled::seed_for`), so a timer that asks every quarter of an hour
 /// runs on the schedule `snob watch` would keep, a quarter of an hour late
 /// at most. The jitter is not rolled: the timer's own cadence already keeps
-/// runs off the second the grid names. Not due is said on standard error and
-/// costs nothing: no session is read and nothing is sent.
-fn is_due(paths: &AppPaths, configured: Option<&config::WatchConfig>) -> Result<bool> {
+/// runs off the second the grid names. Not due costs nothing: no session is
+/// read and nothing is sent, and it is said on standard error **only to a
+/// terminal**: a timer asks 96 times a day, and each line would be one more in
+/// its journal, or one more mail from cron. The trace says it at `debug`.
+///
+/// **A timer keeps nothing between two looks**, so the first look is written
+/// down (`Shared::ask_since`) and a calendar that has never run counts the
+/// moments it owes from it (`schedule::due_asked_since`). Asked only from the
+/// minute of `now`, `--at 09:00` under a task that looks at :07, :22, :37 and
+/// :52 would never be due.
+///
+/// `Some` when a run is owed, with the moment it was owed for
+/// (`schedule::due_moment`), which the run records to be told late from on
+/// time; inside, `None` for an interval no run has started.
+fn due_for(
+    paths: &AppPaths,
+    configured: Option<&config::WatchConfig>,
+    now: snob_core::Epoch,
+) -> Result<Option<Option<snob_core::Epoch>>> {
     use snob_core::watch::schedule::{self, Due};
 
+    // Not the flags' sentence: `once` has none of them, and `--when-due` reads
+    // the file alone.
+    if configured.is_none_or(super::schedule::names_no_schedule) {
+        return Err(anyhow::anyhow!(
+            "how often should this run? --when-due takes the schedule from watch.toml, and it \
+             names none.\nRun \"snob watch setup\", or write one in it, such as every = \"6h\"."
+        ));
+    }
     let schedule =
         super::schedule::schedule_from(&crate::cli::WatchRunArgs::default(), configured)?;
-    let now = snob_core::clock::now();
     let last_run = super::scheduled::seed_for(paths, &schedule, now)?;
-    match schedule::due(&schedule, last_run, now, &chrono::Local) {
-        Due::Now { .. } => Ok(true),
+    let asked_since = snob_store::store::shared::Shared::open(paths)?.ask_since(now)?;
+    match schedule::due_asked_since(&schedule, last_run, asked_since, now, &chrono::Local) {
+        Due::Now { .. } => Ok(Some(schedule::due_moment(
+            &schedule,
+            last_run,
+            Some(asked_since),
+            now,
+            &chrono::Local,
+        ))),
         Due::At(at) => {
-            ui::info(&format!(
-                "Not due yet: the next run is on {}.",
-                report::stored_on(at)
-            ));
-            Ok(false)
+            use std::io::IsTerminal as _;
+            let said = format!("Not due yet: the next run is on {}.", report::stored_on(at));
+            if std::io::stderr().is_terminal() {
+                ui::info(&said);
+            } else {
+                tracing::debug!("{said}");
+            }
+            Ok(None)
         }
         Due::Never => Err(anyhow::anyhow!(
             "this schedule can never come round: nothing matches it"
@@ -202,18 +264,14 @@ mod tests {
             schema: 1,
             every: Some(std::time::Duration::from_secs(6 * 3600)),
             accounts: vec![
-                snob_store::config::AccountConfig {
-                    target: "self".to_string(),
-                    viewer: None,
-                    consent: None,
-                },
-                snob_store::config::AccountConfig {
-                    target: "friend".to_string(),
-                    viewer: None,
-                    consent: Some(snob_store::config::ConsentConfig {
+                snob_store::config::AccountConfig::lists_of("self".to_string(), None, None),
+                snob_store::config::AccountConfig::lists_of(
+                    "friend".to_string(),
+                    None,
+                    Some(snob_store::config::ConsentConfig {
                         agreed_at: snob_core::Epoch::new(1_700_000_000),
                     }),
-                },
+                ),
             ],
             ..Default::default()
         };

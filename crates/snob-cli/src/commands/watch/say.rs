@@ -16,8 +16,10 @@ use snob_core::watch::{Basis, ListDiff};
 
 use crate::engine::Provenance;
 use crate::engine::check::Problem;
-use crate::engine::watch::{Skipped, WatchReport};
+use crate::engine::watch::{Skipped, TickReport, WatchReport};
+use crate::engine::watch_posts::{PostsReport, PostsSkipped, SavedPost};
 use crate::report;
+use snob_core::watch::posts::Basis as PostsBasis;
 
 /// Why a list was not compared, said in a sentence.
 ///
@@ -49,6 +51,33 @@ pub(super) fn refusal_line(kind: ListKind, skipped: Skipped) -> String {
     }
 }
 
+/// Why the posts of `account` were not looked at, said in a sentence; the
+/// sibling of [`refusal_line`]. `None` for posts read less than an hour ago,
+/// which is the rule working and not worth a warning.
+pub(super) fn posts_refusal_line(account: Option<&str>, skipped: PostsSkipped) -> Option<String> {
+    let whose = match account {
+        Some(name) => format!("the posts of @{}", printable(name)),
+        None => "the posts".to_string(),
+    };
+    Some(match skipped {
+        PostsSkipped::ReadRecently => return None,
+        PostsSkipped::Cooldown => {
+            format!("{whose} were not read: the account is in cooldown, and nothing is sent")
+        }
+        PostsSkipped::Incomplete(reason, _) => format!(
+            "{whose} could not be read in full ({}), so nothing was concluded about them; the \
+             next run reads them again",
+            report::why_incomplete(reason).unwrap_or("it stopped early")
+        ),
+        PostsSkipped::Hidden => {
+            format!("{whose} are not shown to you: the account is private and you do not follow it")
+        }
+        PostsSkipped::NoBrowser => format!(
+            "{whose} were not read: a grid is read from the browser, and SNOB_NO_BROWSER is set"
+        ),
+    })
+}
+
 /// What is wrong with something `snob watch check` looked at, said in a
 /// sentence.
 ///
@@ -66,6 +95,9 @@ pub(super) fn problem_line(problem: &Problem) -> String {
         Problem::NothingConfigured => report::NOTHING_CONFIGURED.to_string(),
         Problem::NeverFires => "this schedule never fires: no moment it names exists".to_string(),
         Problem::Unbuildable(why) => format!("this schedule cannot be built: {why}"),
+        Problem::NoSchedule => "the file names no schedule: \"snob watch\" runs only with one \
+             on its command line, as --every 6h, and \"watch once --when-due\" refuses"
+            .to_string(),
         Problem::InCooldown { held } => format!("not checked: {}", report::held_until(held)),
         // One condition, one wording, and a clause for the account a cooldown
         // stopped anything else being checked about.
@@ -96,6 +128,26 @@ pub(super) fn problem_line(problem: &Problem) -> String {
         Problem::NotPosted => "--no-webhook, so nothing was posted; the address and the headers \
              were still checked"
             .to_string(),
+        Problem::PostsNeedABrowser => {
+            "its posts are read from the browser, and SNOB_NO_BROWSER is \
+             set: runs will read its lists and skip its posts"
+                .to_string()
+        }
+        Problem::PostsHidden => "its posts are not shown to you: the account is private and you \
+             do not follow it"
+            .to_string(),
+        Problem::NoFfmpeg => "quality = \"best\" joins a video's tracks with ffmpeg, and none \
+             was found, so every run refuses to start; install it, or say \"compat\""
+            .to_string(),
+        Problem::CannotSaveTo(dir) => format!(
+            "{} cannot be made or written, so the new posts would be reported and not saved",
+            printable(dir)
+        ),
+        Problem::FirstRunLaysThePostsBaseline => {
+            "the first run takes the posts on its grid as seen and reports none; the \
+             runs after it report what is new"
+                .to_string()
+        }
         // Not this module's sentence and not rewritten into one: it is what the
         // schedule parser, the store, Instagram or the user's own receiver
         // said, and that text is the only thing identifying the cause.
@@ -129,20 +181,206 @@ pub(super) fn given_up_sentence(given_up: usize) -> String {
     } else {
         ("reports were", "what they said is")
     };
+    // Every way a report is settled without arriving (`deliveries::GaveUp`):
+    // too old, out of attempts, or no request to send.
     format!(
-        "{given_up} {subject} given up on for being too old to be news; \
-         {what} not reported a second time."
+        "{given_up} {subject} given up on, for being too old to be news, for running out of \
+         attempts, or for having no request that could be sent; {what} not reported a second \
+         time."
     )
+}
+
+/// What a tick found, as a person reads it: [`describe`], with what is owed
+/// to the posts when they were watched and not looked at.
+pub(super) fn describe_tick(tick: &TickReport) -> Vec<String> {
+    let posts_skipped = tick.posts_skipped();
+    let lists_refused = tick.lists.iter().any(|list| list.skipped.is_some());
+    // Posts read within the hour are no refusal.
+    let posts_refused = posts_skipped.is_some_and(|skipped| skipped != PostsSkipped::ReadRecently);
+    if tick.lists.is_empty() && posts_skipped == Some(PostsSkipped::ReadRecently) {
+        let who = crate::app::label(tick.report.account_pk, tick.report.username.as_deref());
+        return vec![format!(
+            "The posts of {who} were read less than an hour ago, so they were not read again \
+             this time."
+        )];
+    }
+    // An entry of posts alone that could not look at them looked at nothing.
+    let mut lines = describe(
+        &tick.report,
+        lists_refused || (tick.lists.is_empty() && posts_refused),
+    );
+    // And beside the lists, said in the summary, which is all a chat format
+    // is sent.
+    if posts_refused && !tick.lists.is_empty() {
+        lines.push(String::new());
+        lines.push("Its posts could not be read this time.".to_string());
+    }
+    if let Some(line) = tick.timing.as_ref().and_then(timing_line) {
+        lines.push(String::new());
+        lines.push(line);
+    }
+    lines
+}
+
+/// When a run the schedule asked for was due, began and ended, and how late
+/// it began when that is late (`RunTiming::late`). Nothing for a run started
+/// by hand, which was due for nothing.
+pub(super) fn timing_line(timing: &crate::engine::watch::RunTiming) -> Option<String> {
+    let due = timing.due_at?;
+    let mut line = format!(
+        "Due on {}, began on {}",
+        report::stored_on(due),
+        report::stored_on(timing.began_at)
+    );
+    if let Some(ended) = timing.ended_at {
+        line.push_str(&format!(", ended on {}", report::stored_on(ended)));
+    }
+    line.push('.');
+    if timing.late()
+        && let Some(late) = timing.late_by()
+    {
+        line.push_str(&format!(
+            " It began {} late.",
+            snob_core::duration::format(std::time::Duration::from_secs(late.unsigned_abs()))
+        ));
+    }
+    Some(line)
 }
 
 /// The answer as a person reads it.
 ///
 /// Returned as lines rather than printed, so a test can read them without
 /// capturing standard output.
+///
+/// The lists first, then the posts. An account whose posts alone were
+/// reported says nothing about its lists, which it does not watch.
 pub(super) fn describe(report: &WatchReport, refused: bool) -> Vec<String> {
+    let lists_reported = report.followers.is_some() || report.following.is_some();
+    let mut lines = if lists_reported || report.posts.is_none() {
+        describe_lists(report, refused)
+    } else {
+        Vec::new()
+    };
+    if let Some(posts) = &report.posts {
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines.extend(posts_lines(report, posts));
+    }
+    lines
+}
+
+/// What the posts of `report`'s account came to.
+fn posts_lines(report: &WatchReport, posts: &PostsReport) -> Vec<String> {
+    let who = crate::app::label(report.account_pk, report.username.as_deref());
+    if posts.basis == PostsBasis::Baseline {
+        return vec![format!(
+            "The posts of {who} have never been reported on, so there is nothing to compare \
+             them against. The next run is the first that can say anything."
+        )];
+    }
+    let mut lines = Vec::new();
+    if posts.news.is_empty() {
+        lines.push(format!("No new posts from {who} since the last report."));
+    } else {
+        let since = posts
+            .since
+            .map(|since| format!(" since {}", report::stored_on(since)))
+            .unwrap_or_default();
+        lines.push(format!("New posts from {who}{since}: {}", posts.news.len()));
+        for post in &posts.news {
+            lines.push(format!(
+                "  {}  {}  {}",
+                report::stored_on(post.taken_at),
+                kind_words(post.kind),
+                post.link()
+            ));
+            let headline = post.headline();
+            if !headline.trim().is_empty() {
+                lines.push(format!("    {}", one_line(headline)));
+            }
+            if let Some(saved) = posts.saved_of(post.pk) {
+                lines.extend(saved_lines(saved));
+            }
+        }
+    }
+    if !posts.complete {
+        let name = report
+            .username
+            .as_deref()
+            .map(printable)
+            .unwrap_or_default();
+        lines.push(format!(
+            "Only the newest {} posts were read, and none of them was one seen before: posts \
+             from before them may have gone unreported. \"snob posts {name} --pages 10\" \
+             reads further back.",
+            posts.news.len()
+        ));
+    }
+    lines
+}
+
+/// What a post is, in a few words.
+fn kind_words(kind: crate::posts::PostKind) -> String {
+    match kind {
+        crate::posts::PostKind::Carousel(n) => format!("carousel of {n}"),
+        other => other.label(),
+    }
+}
+
+/// The most of a caption a line holds: about what a notification shows on
+/// one line.
+const CAPTION_CHARS: usize = 80;
+
+/// The first line of a caption, cut to [`CAPTION_CHARS`].
+fn one_line(caption: &str) -> String {
+    let text = printable(caption);
+    if text.chars().count() <= CAPTION_CHARS {
+        return text;
+    }
+    let cut: String = text.chars().take(CAPTION_CHARS - 1).collect();
+    format!("{}\u{2026}", cut.trim_end())
+}
+
+/// What was saved of one post, and what was not.
+fn saved_lines(saved: &SavedPost) -> Vec<String> {
+    let mut lines = Vec::new();
+    let directory = printable(&saved.directory);
+    if !saved.files.is_empty() {
+        let files = saved.files.len();
+        lines.push(format!(
+            "    saved {files} {} to {directory}",
+            if files == 1 { "file" } else { "files" }
+        ));
+    }
+    if saved.failed > 0 {
+        lines.push(format!(
+            "    {} could not be saved; the next run tries again while the post is on the page",
+            plural_files(saved.failed)
+        ));
+    }
+    if saved.left > 0 {
+        lines.push(format!(
+            "    {} left for the next run, past what one run saves",
+            plural_files(saved.left)
+        ));
+    }
+    lines
+}
+
+fn plural_files(n: usize) -> String {
+    if n == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{n} files")
+    }
+}
+
+/// The lists' part of [`describe`].
+fn describe_lists(report: &WatchReport, refused: bool) -> Vec<String> {
     let who = crate::app::label(report.account_pk, report.username.as_deref());
 
-    if !report.has_anything_stored() {
+    if report.followers.is_none() && report.following.is_none() {
         // A run in which every list was refused concluded nothing, and that is
         // not the same as an account nothing has ever been walked for: two
         // complete captures may be on disk. The reason comes from the refusal
@@ -151,9 +389,15 @@ pub(super) fn describe(report: &WatchReport, refused: bool) -> Vec<String> {
         if refused {
             return vec![format!("Nothing could be looked at for {who} this time.")];
         }
+        // The command names the account: a bare "snob followers" walks the
+        // viewer's own, which is not the one that has nothing stored.
+        let command = match (report.is_self, report.username.as_deref()) {
+            (false, Some(name)) => format!("snob followers {}", printable(name)),
+            _ => "snob followers".to_string(),
+        };
         return vec![format!(
             "Nothing has been walked for {who} yet, so there is nothing to compare.\n\
-             Run \"snob followers\" once and this will have something to say from then on."
+             Run \"{command}\" once and this will have something to say from then on."
         )];
     }
 
@@ -270,6 +514,19 @@ pub(super) fn describe(report: &WatchReport, refused: bool) -> Vec<String> {
         }
     }
 
+    // **Said in the summary itself**, the last line of it: the chat formats
+    // send the summary alone, and the refusal's own warning goes to standard
+    // error, which a Slack channel never sees. Without it a report of changes
+    // in one list reads as the whole story of both.
+    if refused {
+        lines.push(String::new());
+        lines.push(
+            "One of the lists could not be read this time, so these are the changes of the \
+             other one alone."
+                .to_string(),
+        );
+    }
+
     lines
 }
 
@@ -327,7 +584,7 @@ pub(super) fn earliest_since(report: &WatchReport) -> Option<Epoch> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::watch::fixtures::{list, report_with, user};
+    use crate::commands::watch::fixtures::{list, post, posts_report, report_with, user};
     use crate::engine::watch::ListReport;
     use snob_core::model::ListKind;
     use snob_core::watch::{Basis, ListDiff, Rename};
@@ -346,6 +603,7 @@ mod tests {
             Problem::NothingConfigured,
             Problem::NeverFires,
             Problem::Unbuildable("5m is too often".to_string()),
+            Problem::NoSchedule,
             Problem::InCooldown {
                 held: crate::app::Held {
                     until_ms: EpochMs::new(1_722_700_000_000),
@@ -361,6 +619,11 @@ mod tests {
             Problem::CountersUnknowable,
             Problem::FirstRunLaysTheBaseline,
             Problem::NotPosted,
+            Problem::PostsNeedABrowser,
+            Problem::PostsHidden,
+            Problem::NoFfmpeg,
+            Problem::CannotSaveTo("/srv/media".to_string()),
+            Problem::FirstRunLaysThePostsBaseline,
         ] {
             assert!(!problem_line(&problem).is_empty(), "{problem:?}");
         }
@@ -450,6 +713,7 @@ mod tests {
             followers: Some(baseline(ListKind::Followers)),
             following: Some(baseline(ListKind::Following)),
             renamed: vec![],
+            posts: None,
         };
 
         let text = describe(&report, false).join("\n");
@@ -650,5 +914,176 @@ mod tests {
             !lines.join("\n").contains('\u{202e}'),
             "a bidi override reached the terminal"
         );
+    }
+
+    /// An account somebody else owns, whose posts alone are reported.
+    fn school(posts: crate::engine::watch_posts::PostsReport) -> WatchReport {
+        WatchReport {
+            account_pk: Pk::new(9001),
+            username: Some("school".into()),
+            is_self: false,
+            posts: Some(posts),
+            ..report_with(None, vec![])
+        }
+    }
+
+    #[test]
+    fn new_posts_are_listed_with_their_dates_and_links() {
+        let mut posts = posts_report(vec![post(2, "Open day this Friday\nmore"), post(1, "")]);
+        posts.saved = vec![SavedPost {
+            pk: posts.news[0].pk,
+            directory: "/srv/media/school".into(),
+            files: vec!["someone-a.jpg".into(), "someone-b.jpg".into()],
+            failed: 1,
+            left: 0,
+        }];
+        let lines = describe(&school(posts), false);
+        let text = lines.join("\n");
+        assert!(text.starts_with("New posts from @school since "), "{text}");
+        assert!(lines[0].ends_with(": 2"), "{text}");
+        assert!(
+            lines[1].contains("photo  https://www.instagram.com/p/"),
+            "{text}"
+        );
+        assert_eq!(lines[2], "    Open day this Friday", "only the first line");
+        assert_eq!(lines[3], "    saved 2 files to /srv/media/school");
+        assert!(lines[4].contains("1 file could not be saved"), "{text}");
+        assert!(
+            lines[5].starts_with("  "),
+            "the second post, with no caption line"
+        );
+        assert_eq!(lines.len(), 6, "{text}");
+        assert!(
+            !text.contains("followers"),
+            "its lists are not watched: {text}"
+        );
+    }
+
+    #[test]
+    fn a_baseline_of_posts_says_the_next_run_is_the_first_that_can_speak() {
+        let mut posts = posts_report(Vec::new());
+        posts.basis = snob_core::watch::posts::Basis::Baseline;
+        posts.since = None;
+        let text = describe(&school(posts), false).join("\n");
+        assert!(
+            text.contains("The posts of @school have never been reported on"),
+            "{text}"
+        );
+        assert!(
+            text.contains("The next run is the first that can say anything"),
+            "{text}"
+        );
+
+        let quiet = describe(&school(posts_report(Vec::new())), false).join("\n");
+        assert_eq!(quiet, "No new posts from @school since the last report.");
+    }
+
+    #[test]
+    fn an_incomplete_read_says_so_and_how_to_read_further() {
+        let mut posts = posts_report(vec![post(1, "a")]);
+        posts.complete = false;
+        let text = describe(&school(posts), false).join("\n");
+        assert!(text.contains("may have gone unreported"), "{text}");
+        assert!(text.contains("\"snob posts school --pages 10\""), "{text}");
+        assert!(
+            !text.contains("posts @school"),
+            "no at sign to be typed back: {text}"
+        );
+    }
+
+    #[test]
+    fn a_long_caption_is_cut_to_a_line() {
+        let long = "word ".repeat(40);
+        let lines = describe(&school(posts_report(vec![post(1, &long)])), false);
+        let caption = lines[2].trim_start();
+        assert_eq!(caption.chars().count(), CAPTION_CHARS);
+        assert!(caption.ends_with('\u{2026}'), "{caption}");
+    }
+
+    /// A report of changes says, in the summary the chat formats send, that a
+    /// list could not be compared, rather than only in a warning on standard
+    /// error.
+    #[test]
+    fn changes_with_a_list_not_compared_say_so_in_the_summary() {
+        let report = report_with(
+            Some(list(
+                Basis::Compare {
+                    before: 1,
+                    after: 2,
+                },
+                ListDiff {
+                    gained: vec![user(Pk::new(7), "newcomer")],
+                    lost: vec![],
+                },
+                Some(snob_core::Epoch::new(1_000)),
+            )),
+            vec![],
+        );
+        let refused = describe(&report, true).join("\n");
+        assert!(refused.contains("could not be read this time"), "{refused}");
+        let whole = describe(&report, false).join("\n");
+        assert!(!whole.contains("could not be read"), "{whole}");
+    }
+
+    /// An account with nothing stored is told the command that walks it, not
+    /// one that walks the viewer's own.
+    #[test]
+    fn nothing_stored_names_the_command_for_that_account() {
+        let other = WatchReport {
+            account_pk: Pk::new(9001),
+            username: Some("someone".into()),
+            is_self: false,
+            ..report_with(None, vec![])
+        };
+        let text = describe(&other, false).join("\n");
+        assert!(text.contains("\"snob followers someone\""), "{text}");
+        let own = describe(&report_with(None, vec![]), false).join("\n");
+        assert!(own.contains("\"snob followers\" once"), "{own}");
+    }
+
+    /// A run the schedule asked for says when it was due and began, and says
+    /// it began late when it did; one by hand says nothing of it.
+    #[test]
+    fn a_late_run_says_so_in_its_summary() {
+        use crate::engine::watch::RunTiming;
+        let due = snob_core::Epoch::new(1_700_000_000);
+        let late = RunTiming::due(
+            Some(due),
+            due + std::time::Duration::from_secs(3 * 3_600),
+            std::time::Duration::ZERO,
+        );
+        let line = timing_line(&late).unwrap();
+        assert!(line.starts_with("Due on "), "{line}");
+        assert!(line.contains("It began 3h late."), "{line}");
+        let on_time = RunTiming::due(
+            Some(due),
+            due + std::time::Duration::from_secs(60),
+            std::time::Duration::ZERO,
+        );
+        assert!(!timing_line(&on_time).unwrap().contains("late"));
+        assert_eq!(timing_line(&RunTiming::by_hand(due)), None);
+    }
+
+    /// Posts read within the hour are said to be, rather than read as an
+    /// account nothing was ever walked for.
+    #[test]
+    fn posts_read_within_the_hour_are_said_to_be() {
+        use crate::engine::watch::TickPosts;
+        let mut tick = crate::engine::watch::TickReport::for_test(
+            WatchReport {
+                account_pk: Pk::new(9001),
+                username: Some("school".into()),
+                is_self: false,
+                ..report_with(None, vec![])
+            },
+            0,
+            snob_core::Epoch::new(1_700_000_000),
+        );
+        tick.posts = Some(TickPosts {
+            skipped: Some(PostsSkipped::ReadRecently),
+        });
+        let text = describe_tick(&tick).join("\n");
+        assert!(text.contains("less than an hour ago"), "{text}");
+        assert!(!text.contains("snob followers"), "{text}");
     }
 }

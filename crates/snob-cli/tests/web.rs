@@ -570,8 +570,8 @@ async fn watch_check_reads_the_own_account_as_its_profile_opens() {
 
 /// The profile query carries the app's own variables with only the id
 /// replaced once the tab has seen the app send one, and before that the
-/// ones the capture shows it sending: the integrity filter, the id and
-/// five flags of its own.
+/// ones the capture of 2026-11-13 shows it sending: the integrity filter,
+/// the id and seven flags of its own.
 #[tokio::test]
 async fn the_profile_query_copies_the_apps_variables_once_it_has_seen_them() {
     let world = World::new();
@@ -597,9 +597,11 @@ async fn the_profile_query_copies_the_apps_variables_once_it_has_seen_them() {
                 r#"{"enable_integrity_filters":true,"id":"9001","#,
                 r#""__relay_internal__pv__PolarisCannesGuardianExperienceEnabledrelayprovider":true,"#,
                 r#""__relay_internal__pv__PolarisCASB976ProfileEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisProfileInformTreatmentBannerEnabledrelayprovider":false,"#,
                 r#""__relay_internal__pv__PolarisWebSchoolsEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisProfileRingsGradientEnabledrelayprovider":true,"#,
                 r#""__relay_internal__pv__PolarisRepostsConsumptionEnabledrelayprovider":true,"#,
-                r#""__relay_internal__pv__PolarisShortDramaEnabledrelayprovider":false}"#
+                r#""__relay_internal__pv__PolarisShortDramaEnabledrelayprovider":true}"#
             )
             .to_string(),
             r#"{"id":"1000","a_flag_the_app_sends":true}"#.to_string(),
@@ -1550,6 +1552,25 @@ async fn a_grid_is_the_posts_query_and_then_its_next_page() {
     assert!(carousel.items[1].url.as_deref().unwrap().ends_with(".mp4"));
     assert_eq!(grid.posts[1].kind, PostKind::Reel);
     assert_eq!(grid.posts[1].plays, Some(1234));
+    // The faces under a post name the likers the viewer knows; a face with
+    // no name is skipped, and with no faces the app's one name stands in.
+    let known = |n: usize| -> Vec<String> {
+        grid.posts[n]
+            .likers_known
+            .iter()
+            .map(|a| a.username.clone())
+            .collect()
+    };
+    assert_eq!(known(0), ["user2"]);
+    assert_eq!(grid.posts[0].likers_known[0].pk.as_deref(), Some("1002"));
+    assert_eq!(known(1), ["user2"]);
+    assert_eq!(grid.posts[1].likers_known[0].pk, None);
+    // Hidden counts are never said, the placeholder least of all.
+    assert!(grid.posts[2].likes_hidden);
+    assert_eq!(
+        grid.posts[2].liked_line().as_deref(),
+        Some("Liked by user2 and others")
+    );
 
     let since = common::requests(&server).await;
     assert!(more(app.client(), &mut grid).await.unwrap());
@@ -1565,7 +1586,7 @@ async fn a_grid_is_the_posts_query_and_then_its_next_page() {
     );
     let page = server.received_requests().await.unwrap_or_default()[since..]
         .iter()
-        .find(|r| r.url.path() == "/graphql/query")
+        .find(|r| r.url.path() == "/api/graphql")
         .map(|r| {
             (
                 ig::header(r, "referer").unwrap_or_default().to_string(),
@@ -1590,6 +1611,72 @@ async fn a_grid_is_the_posts_query_and_then_its_next_page() {
         )
         .await;
     assert!(found.is_empty(), "{found:?}");
+}
+
+/// A reader that names the posts it has pays for the new ones: no page of
+/// the grid is asked for past the first that holds one of them, a post the
+/// owner pinned never stops the read, and one that is nowhere costs the
+/// pages allowed and is said not to have been reached.
+#[tokio::test]
+async fn a_grid_read_stops_at_the_page_that_holds_a_known_post() {
+    use snob_cli::posts::{Fetched, read_grid};
+    use snob_ig::shortcode::MediaPk;
+
+    let world = World::new();
+    // Thirty posts, of which the owner pinned an old one, the twentieth.
+    world.person(ig::SOMEONE, |p| {
+        p.posts = 30;
+        p.pinned = vec![20];
+    });
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_on(&server, &world, tmp.path());
+    let post = |n: u64| MediaPk::new(ig::post_pk(ig::SOMEONE, n));
+    let pages_asked = |queries: Vec<String>| {
+        queries
+            .iter()
+            .filter(|q| q.contains("ProfilePosts"))
+            .count()
+    };
+    let read = |until: Vec<MediaPk>| {
+        let (app, server) = (&app, &server);
+        async move {
+            let since = common::requests(server).await;
+            let (fetched, how) = read_grid(app.client(), "someone", common::ME, None, 3, 0, &until)
+                .await
+                .unwrap();
+            let Fetched::Grid(grid) = fetched else {
+                panic!("someone's grid is shown");
+            };
+            (grid, how, pages_asked(queries_since(server, since).await))
+        }
+    };
+
+    // The fourth newest is known: it is on the first page, and that is all.
+    let (grid, how, asked) = read(vec![post(3)]).await;
+    assert_eq!((how.pages, asked), (1, 1));
+    assert_eq!(how.reached, Some(post(3)));
+    assert_eq!(grid.posts.len(), 12);
+    assert!(grid.posts[0].pinned, "the pinned post comes first");
+    assert_eq!(grid.posts[0].pk, post(20));
+
+    // The pinned post is known, and is on the first page: it stops nothing.
+    // The other known one is on the second page.
+    let (grid, how, asked) = read(vec![post(20), post(14)]).await;
+    assert_eq!((how.pages, asked), (2, 2));
+    assert_eq!(how.reached, Some(post(14)));
+    assert_eq!(grid.posts.len(), 24);
+
+    // A post that is nowhere: the pages allowed, and not reached.
+    let (grid, how, asked) = read(vec![MediaPk::new(7)]).await;
+    assert_eq!((how.pages, asked), (3, 3));
+    assert_eq!(how.reached, None);
+    assert_eq!(grid.posts.len(), 30);
+
+    // With no post named, the pages asked for, as before.
+    let (_, how, asked) = read(Vec::new()).await;
+    assert_eq!((how.pages, asked), (3, 3));
+    assert_eq!(how.reached, None);
 }
 
 /// A private account the viewer does not follow is answered from its profile:
@@ -1700,4 +1787,700 @@ async fn a_post_opens_with_its_info_and_comments_from_its_own_page() {
 
     let found = world.audit(&server, &[]).await;
     assert!(found.is_empty(), "{found:?}");
+}
+
+/// A post's likers are its info and then one GET with no query from its
+/// page, and nothing after them: not the `show_many` the app sends, whose
+/// answer the likers already hold.
+#[tokio::test]
+async fn a_posts_likers_are_one_get_from_its_page_and_nothing_follows() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_on(&server, &world, tmp.path());
+    let media = ig::post_pk(ig::SOMEONE, 0);
+    let link = snob_ig::shortcode::Shortcode::parse(&ig::code_of(media)).unwrap();
+    let since = common::requests(&server).await;
+    let post = snob_cli::posts::fetch_link(app.client(), &link)
+        .await
+        .unwrap();
+    let likers = app
+        .client()
+        .media_likers(post.pk, &post.page())
+        .await
+        .unwrap();
+    assert_eq!(likers.accounts().len(), 4);
+    assert!(likers.accounts()[0].1.as_ref().is_some_and(|f| f.following));
+    assert_eq!(
+        sent_since(&server, since).await,
+        [
+            format!("/api/v1/media/{media}/info/"),
+            format!("/api/v1/media/{media}/likers/"),
+        ]
+    );
+    let page = format!("/p/{}/", ig::code_of(media));
+    let referers: Vec<String> = server.received_requests().await.unwrap_or_default()[since..]
+        .iter()
+        .filter(|r| !ig::is_the_apps(r))
+        .map(|r| ig::header(r, "referer").unwrap_or_default().to_string())
+        .collect();
+    assert!(referers.iter().all(|r| r.ends_with(&page)), "{referers:?}");
+
+    let found = world.audit(&server, &[]).await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// What the monitor watches of an account whose posts alone are watched.
+fn posts_only(name: Option<&str>) -> snob_cli::engine::watch::Watched {
+    use snob_cli::engine::watch::{PostsWatch, Watched};
+    let watched = match name {
+        Some(name) => Watched::asking(name.to_string()),
+        None => Watched::own(),
+    };
+    watched.watching(false, Some(PostsWatch::default()))
+}
+
+/// An hour and a minute go by for the posts the monitor read, so the next
+/// run is allowed to read them again (`watch_posts::READ_AT_MOST_EVERY`).
+fn an_hour_passes(root: &std::path::Path) {
+    common::open_db(root)
+        .conn()
+        .execute(
+            "UPDATE watch_post_marks SET read_at = read_at - 3660, baseline_at = baseline_at - 3660",
+            [],
+        )
+        .unwrap();
+}
+
+/// The new posts a tick found, by pk, in the grid's order.
+fn news_of(tick: &snob_cli::engine::watch::TickReport) -> Vec<u64> {
+    tick.report
+        .posts
+        .as_ref()
+        .expect("the posts were looked at")
+        .news
+        .iter()
+        .map(|post| post.pk.get())
+        .collect()
+}
+
+/// A tick on `watched` through a new app over the database under `root`,
+/// committed.
+async fn tick_and_commit(
+    server: &MockServer,
+    world: &World,
+    root: &std::path::Path,
+    watched: &snob_cli::engine::watch::Watched,
+) -> snob_cli::engine::watch::TickReport {
+    let mut app = app_on(server, world, root);
+    let tick = snob_cli::engine::watch::tick(&mut app, watched)
+        .await
+        .unwrap();
+    snob_cli::engine::watch::commit(&mut app, &tick, None).unwrap();
+    tick
+}
+
+/// The first run on an account's posts reads one page, takes what it holds
+/// as what is known, and reports nothing.
+#[tokio::test]
+async fn the_first_run_on_posts_lays_a_baseline_and_reports_none() {
+    use snob_core::watch::posts::Basis;
+
+    let world = World::new();
+    world.person(ig::SOMEONE, |p| p.posts = 15);
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+
+    let tick = tick_and_commit(&server, &world, tmp.path(), &posts_only(Some("someone"))).await;
+    let posts = tick.report.posts.as_ref().expect("a report on the posts");
+    assert_eq!(posts.basis, Basis::Baseline);
+    assert!(posts.news.is_empty());
+    assert_eq!(posts.pages, 1);
+    assert!(!tick.report.has_changes());
+    assert_eq!(
+        queries_since(&server, 0)
+            .await
+            .iter()
+            .filter(|q| q.contains("ProfilePosts"))
+            .count(),
+        1,
+        "one page of the grid"
+    );
+
+    let db = common::open_db(tmp.path());
+    let pk = Pk::new(ig::SOMEONE);
+    let mark = snob_store::store::watch_posts::mark(db.conn(), pk)
+        .unwrap()
+        .expect("the baseline is on record");
+    assert_eq!(mark.reported_at, None);
+    assert_eq!(
+        snob_store::store::watch_posts::newest(db.conn(), pk, 100)
+            .unwrap()
+            .len(),
+        12
+    );
+}
+
+/// A post published after the baseline is news on the next run, and on no
+/// run after it.
+#[tokio::test]
+async fn a_post_published_since_is_reported_once_and_never_again() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let watched = posts_only(Some("someone"));
+    tick_and_commit(&server, &world, tmp.path(), &watched).await;
+
+    world.person(ig::SOMEONE, |p| p.newer = 2);
+    an_hour_passes(tmp.path());
+    let tick = tick_and_commit(&server, &world, tmp.path(), &watched).await;
+    assert_eq!(
+        news_of(&tick),
+        [
+            ig::newer_post(ig::SOMEONE, 1),
+            ig::newer_post(ig::SOMEONE, 0)
+        ]
+    );
+    assert!(tick.report.has_changes());
+    assert_eq!(tick.report.change_count(), 2);
+    assert_eq!(tick.report.list_change_count(), 0);
+
+    an_hour_passes(tmp.path());
+    let tick = tick_and_commit(&server, &world, tmp.path(), &watched).await;
+    assert!(news_of(&tick).is_empty());
+    assert!(!tick.report.has_changes());
+}
+
+/// A run that finds no new post costs the profile, opened as the app opens
+/// one (four reads), and one page of the grid; with the lists of somebody
+/// else watched too, the profile the lists opened is the one the grid
+/// follows, and the grid is the one read more.
+#[tokio::test]
+async fn a_run_with_no_new_post_costs_the_profile_and_one_page() {
+    use snob_cli::engine::watch::{Consent, PostsWatch, Watched};
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let watched = posts_only(Some("someone"));
+    tick_and_commit(&server, &world, tmp.path(), &watched).await;
+
+    an_hour_passes(tmp.path());
+    let since = common::requests(&server).await;
+    let tick = tick_and_commit(&server, &world, tmp.path(), &watched).await;
+    assert_eq!(tick.requests, 5, "{:?}", sent_since(&server, since).await);
+    let mut opened = OPENED.to_vec();
+    opened.push("PolarisProfilePostsQuery");
+    assert_eq!(relay_since(&server, since).await, opened);
+
+    let other = tempfile::tempdir().unwrap();
+    let both =
+        Watched::consented("someone".into(), Consent).watching(true, Some(PostsWatch::default()));
+    tick_and_commit(&server, &world, other.path(), &both).await;
+    an_hour_passes(other.path());
+    let since = common::requests(&server).await;
+    let tick = tick_and_commit(&server, &world, other.path(), &both).await;
+    assert_eq!(tick.requests, 5, "{:?}", sent_since(&server, since).await);
+    assert_eq!(relay_since(&server, since).await, opened);
+}
+
+/// An old post the owner pinned sits on top of the grid: it is never news,
+/// and a read that knows it still goes on to the page that holds a post it
+/// knows below it.
+#[tokio::test]
+async fn a_pinned_old_post_is_never_news_and_never_stops_the_read() {
+    let world = World::new();
+    world.person(ig::SOMEONE, |p| {
+        p.posts = 30;
+        p.pinned = vec![20];
+    });
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let watched = posts_only(Some("someone"));
+    tick_and_commit(&server, &world, tmp.path(), &watched).await;
+
+    // Fourteen new posts: the first page is the pinned one and eleven of
+    // them, the second the other three and posts seen before. The pin is
+    // kept on the same post as the new ones push it down the grid.
+    world.person(ig::SOMEONE, |p| {
+        p.newer = 14;
+        p.pinned = vec![20 + 14];
+    });
+    an_hour_passes(tmp.path());
+    let tick = tick_and_commit(&server, &world, tmp.path(), &watched).await;
+    let news = news_of(&tick);
+    assert_eq!(news.len(), 14, "{news:?}");
+    assert!(!news.contains(&ig::post_pk(ig::SOMEONE, 20)));
+    let posts = tick.report.posts.as_ref().unwrap();
+    assert_eq!(posts.pages, 2, "the pinned post stopped nothing");
+    assert!(posts.complete);
+}
+
+/// When the owner deletes posts, the older ones behind them move up the
+/// grid with pks never seen; they are older than everything seen, and are
+/// not news.
+#[tokio::test]
+async fn a_post_that_moved_up_after_a_deletion_is_not_news() {
+    let world = World::new();
+    world.person(ig::SOMEONE, |p| p.posts = 15);
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let watched = posts_only(Some("someone"));
+    tick_and_commit(&server, &world, tmp.path(), &watched).await;
+
+    world.person(ig::SOMEONE, |p| p.deleted = vec![0, 1, 2]);
+    an_hour_passes(tmp.path());
+    let tick = tick_and_commit(&server, &world, tmp.path(), &watched).await;
+    assert!(news_of(&tick).is_empty());
+    let posts = tick.report.posts.as_ref().unwrap();
+    assert_eq!(posts.pages, 1);
+    assert!(posts.complete);
+}
+
+/// More new posts than three pages hold: the three are read and reported,
+/// and the report says the read did not reach what was known.
+#[tokio::test]
+async fn more_new_posts_than_three_pages_says_the_read_is_not_complete() {
+    let world = World::new();
+    world.person(ig::SOMEONE, |p| p.posts = 15);
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let watched = posts_only(Some("someone"));
+    tick_and_commit(&server, &world, tmp.path(), &watched).await;
+
+    world.person(ig::SOMEONE, |p| p.newer = 40);
+    an_hour_passes(tmp.path());
+    let tick = tick_and_commit(&server, &world, tmp.path(), &watched).await;
+    let posts = tick.report.posts.as_ref().unwrap();
+    assert_eq!(posts.pages, 3);
+    assert_eq!(posts.news.len(), 36);
+    assert!(!posts.complete);
+}
+
+/// A private account the viewer does not follow is said hidden, from its
+/// profile, and its grid is never asked for. Nothing else was looked at, so
+/// the run is an error.
+#[tokio::test]
+async fn a_private_account_not_followed_is_said_hidden_and_its_grid_is_not_asked_for() {
+    use snob_cli::engine::watch_posts::PostsSkipped;
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on(&server, &world, tmp.path());
+    let tick = snob_cli::engine::watch::tick(&mut app, &posts_only(Some("ghost")))
+        .await
+        .unwrap();
+    assert_eq!(tick.posts_skipped(), Some(PostsSkipped::Hidden));
+    assert_eq!(tick.outcome(), snob_cli::exit::ExitCode::Error);
+    assert!(
+        !queries_since(&server, 0)
+            .await
+            .iter()
+            .any(|q| q.contains("Posts")),
+        "the grid was asked for"
+    );
+}
+
+/// In a cooldown nothing is sent for the posts, not even the profile.
+#[tokio::test]
+async fn posts_are_not_read_in_a_cooldown() {
+    use snob_cli::engine::watch_posts::PostsSkipped;
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, budget) = common::budget_at(tmp.path());
+    let app_of = || {
+        common::app_web(
+            &server,
+            &world,
+            snob_store::store::Store::open(&paths).unwrap(),
+            budget.clone(),
+            snob_cli::app::Viewer {
+                pk: common::ME,
+                username: Some("me".into()),
+            },
+        )
+    };
+    let watched = posts_only(Some("someone"));
+    let mut app = app_of();
+    let first = snob_cli::engine::watch::tick(&mut app, &watched)
+        .await
+        .unwrap();
+    snob_cli::engine::watch::commit(&mut app, &first, None).unwrap();
+    snob_store::store::Store::open(&paths)
+        .unwrap()
+        .conn()
+        .execute("UPDATE watch_post_marks SET read_at = read_at - 3660", [])
+        .unwrap();
+
+    common::start_cooldown(&budget, common::HOUR);
+    let since = common::requests(&server).await;
+    let mut app = app_of();
+    let tick = snob_cli::engine::watch::tick(&mut app, &watched)
+        .await
+        .unwrap();
+    assert_eq!(tick.posts_skipped(), Some(PostsSkipped::Cooldown));
+    assert_eq!(tick.outcome(), snob_cli::exit::ExitCode::RateLimited);
+    assert!(sent_since(&server, since).await.is_empty());
+}
+
+/// Posts read less than an hour ago are not read again, and that is no
+/// failure: the run sends nothing and ends well.
+#[tokio::test]
+async fn posts_read_less_than_an_hour_ago_are_not_read_again() {
+    use snob_cli::engine::watch_posts::PostsSkipped;
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let watched = posts_only(Some("someone"));
+    tick_and_commit(&server, &world, tmp.path(), &watched).await;
+
+    let since = common::requests(&server).await;
+    let tick = tick_and_commit(&server, &world, tmp.path(), &watched).await;
+    assert_eq!(tick.posts_skipped(), Some(PostsSkipped::ReadRecently));
+    assert_eq!(tick.requests, 0);
+    assert_eq!(tick.outcome(), snob_cli::exit::ExitCode::Ok);
+    assert!(sent_since(&server, since).await.is_empty());
+}
+
+/// An entry that watches posts alone walks no list, so it needs no answer
+/// to read somebody else's: one built with the question still to ask runs
+/// with nobody there.
+#[tokio::test]
+async fn a_posts_only_entry_walks_no_list_and_asks_no_consent() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let watched = posts_only(Some("someone"));
+    assert!(watched.may_run_unattended());
+
+    let tick = tick_and_commit(&server, &world, tmp.path(), &watched).await;
+    assert!(tick.lists.is_empty());
+    assert!(tick.report.followers.is_none() && tick.report.following.is_none());
+    assert!(tick.looked());
+    let sent = sent_since(&server, 0).await;
+    assert!(
+        !sent.iter().any(|p| p.contains("/friendships/")),
+        "{sent:?}"
+    );
+    assert!(world.audit(&server, &[]).await.is_empty());
+}
+
+/// A push-back on the grid ends the posts of that run, with no retry, and
+/// what the lists concluded is still reported and committed; the posts'
+/// receipt does not move.
+#[tokio::test]
+async fn a_push_back_on_the_grid_still_reports_what_the_lists_found() {
+    use snob_cli::engine::watch::{Consent, PostsWatch, Watched};
+    use snob_cli::engine::watch_posts::PostsSkipped;
+    use wiremock::matchers::{body_string_contains, method, path};
+
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let both =
+        Watched::consented("someone".into(), Consent).watching(true, Some(PostsWatch::default()));
+    tick_and_commit(&server, &world, tmp.path(), &both).await;
+    let read_before = snob_store::store::watch_posts::mark(
+        common::open_db(tmp.path()).conn(),
+        Pk::new(ig::SOMEONE),
+    )
+    .unwrap()
+    .unwrap()
+    .read_at;
+    an_hour_passes(tmp.path());
+
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/graphql"))
+        .and(body_string_contains("PolarisProfilePostsQuery"))
+        .respond_with(wiremock::ResponseTemplate::new(429).set_body_string("{}"))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let tick = tick_and_commit(&server, &world, tmp.path(), &both).await;
+    assert!(matches!(
+        tick.posts_skipped(),
+        Some(PostsSkipped::Incomplete(_, _))
+    ));
+    assert!(tick.report.posts.is_none());
+    assert!(
+        tick.lists.iter().all(|list| list.skipped.is_none()),
+        "{:?}",
+        tick.lists
+    );
+    assert_eq!(tick.outcome(), snob_cli::exit::ExitCode::Ok);
+    let posts_asked = queries_since(&server, 0)
+        .await
+        .iter()
+        .filter(|q| q.as_str() == "PolarisProfilePostsQuery")
+        .count();
+    assert_eq!(posts_asked, 2, "the baseline's, and the one refused, once");
+    assert_eq!(
+        snob_store::store::watch_posts::mark(
+            common::open_db(tmp.path()).conn(),
+            Pk::new(ig::SOMEONE)
+        )
+        .unwrap()
+        .unwrap()
+        .read_at,
+        read_before - std::time::Duration::from_secs(3660),
+        "only the hour that went by moved it"
+    );
+}
+
+/// A tick whose report was never committed, as a process killed before
+/// its commit leaves it, wrote nothing: the next one finds the same posts
+/// and reports them.
+#[tokio::test]
+async fn a_tick_killed_before_its_commit_reports_the_same_posts_next_time() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let watched = posts_only(Some("someone"));
+    tick_and_commit(&server, &world, tmp.path(), &watched).await;
+
+    world.person(ig::SOMEONE, |p| p.newer = 1);
+    an_hour_passes(tmp.path());
+    let mut app = app_on(&server, &world, tmp.path());
+    let lost = snob_cli::engine::watch::tick(&mut app, &watched)
+        .await
+        .unwrap();
+    drop(app);
+    let again = tick_and_commit(&server, &world, tmp.path(), &watched).await;
+    assert_eq!(news_of(&lost), [ig::newer_post(ig::SOMEONE, 0)]);
+    assert_eq!(news_of(&again), news_of(&lost));
+}
+
+/// An entry that watches `name`'s posts alone and saves them into `dir`,
+/// videos as the app's file, so no ffmpeg is asked after.
+fn saving_to(name: &str, dir: &std::path::Path) -> snob_cli::engine::watch::Watched {
+    use snob_cli::engine::watch::{PostsWatch, Watched};
+    Watched::asking(name.to_string()).watching(
+        false,
+        Some(PostsWatch {
+            save_to: Some(dir.to_path_buf()),
+            quality: Some(snob_cli::cli::Quality::Compat),
+        }),
+    )
+}
+
+/// A tick on `watched`, its posts saved as a run saves them, and, when
+/// `commit`, committed.
+async fn tick_saving(
+    server: &MockServer,
+    world: &World,
+    root: &std::path::Path,
+    watched: &snob_cli::engine::watch::Watched,
+    commit: bool,
+) -> snob_cli::engine::watch::TickReport {
+    let mut app = app_on(server, world, root);
+    let mut tick = snob_cli::engine::watch::tick(&mut app, watched)
+        .await
+        .unwrap();
+    snob_cli::commands::watch::posts::save_new(&app, &mut tick, watched)
+        .await
+        .unwrap();
+    if commit {
+        snob_cli::engine::watch::commit(&mut app, &tick, None).unwrap();
+    }
+    tick
+}
+
+/// The names in `dir`, sorted; none when it is not there.
+fn files_in(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// How many files of the CDN were asked for since the first `since`
+/// requests.
+async fn media_since(server: &MockServer, since: usize) -> usize {
+    sent_since(server, since)
+        .await
+        .iter()
+        .filter(|path| path.starts_with("/media/"))
+        .count()
+}
+
+/// A new post's files are saved under the names every download gives them,
+/// `<owner>-<code>`, and the report names them.
+#[tokio::test]
+async fn a_new_posts_files_are_saved_under_their_own_names() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("media");
+    let watched = saving_to("someone", &dir);
+    tick_saving(&server, &world, tmp.path(), &watched, true).await;
+
+    world.person(ig::SOMEONE, |p| p.newer = 1);
+    an_hour_passes(tmp.path());
+    let tick = tick_saving(&server, &world, tmp.path(), &watched, true).await;
+    let new = ig::newer_post(ig::SOMEONE, 0);
+    let name = format!("someone-{}.jpg", ig::code_of(new));
+    assert_eq!(files_in(&dir), std::slice::from_ref(&name));
+    let saved = &tick.report.posts.as_ref().unwrap().saved;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].files, [name]);
+    assert_eq!((saved[0].failed, saved[0].left), (0, 0));
+    assert!(
+        snob_store::store::watch_posts::pending_saves(
+            common::open_db(tmp.path()).conn(),
+            Pk::new(ig::SOMEONE)
+        )
+        .unwrap()
+        .is_empty(),
+        "nothing is owed"
+    );
+}
+
+/// Nothing of what the first run takes as known is saved: it is not news.
+#[tokio::test]
+async fn nothing_of_the_baseline_is_saved() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("media");
+    tick_saving(
+        &server,
+        &world,
+        tmp.path(),
+        &saving_to("someone", &dir),
+        true,
+    )
+    .await;
+    assert!(files_in(&dir).is_empty());
+    assert_eq!(media_since(&server, 0).await, 0);
+}
+
+/// A run that saved and was stopped before its commit finds the same post
+/// next time, and does not fetch what is already in the directory.
+#[tokio::test]
+async fn a_file_already_there_is_not_fetched_again() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("media");
+    let watched = saving_to("someone", &dir);
+    tick_saving(&server, &world, tmp.path(), &watched, true).await;
+
+    world.person(ig::SOMEONE, |p| p.newer = 1);
+    an_hour_passes(tmp.path());
+    tick_saving(&server, &world, tmp.path(), &watched, false).await;
+    assert_eq!(files_in(&dir).len(), 1);
+
+    let since = common::requests(&server).await;
+    let again = tick_saving(&server, &world, tmp.path(), &watched, true).await;
+    assert_eq!(news_of(&again), [ig::newer_post(ig::SOMEONE, 0)]);
+    assert_eq!(
+        media_since(&server, since).await,
+        0,
+        "nothing fetched twice"
+    );
+    assert_eq!(again.report.posts.as_ref().unwrap().saved[0].files.len(), 1);
+}
+
+/// A file that failed is owed, and a later run saves it while its post is
+/// still on the page it reads, asking for nothing more than that page.
+#[tokio::test]
+async fn a_file_that_failed_is_tried_again_while_its_post_is_still_on_the_page() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("media");
+    let watched = saving_to("someone", &dir);
+    tick_saving(&server, &world, tmp.path(), &watched, true).await;
+
+    world.person(ig::SOMEONE, |p| p.newer = 1);
+    let new = ig::newer_post(ig::SOMEONE, 0);
+    wiremock::Mock::given(wiremock::matchers::path(format!("/media/{new}.jpg")))
+        .respond_with(wiremock::ResponseTemplate::new(500))
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    an_hour_passes(tmp.path());
+    let tick = tick_saving(&server, &world, tmp.path(), &watched, true).await;
+    assert_eq!(tick.report.posts.as_ref().unwrap().saved[0].failed, 1);
+    assert!(files_in(&dir).is_empty());
+    let owed = |root: &std::path::Path| {
+        snob_store::store::watch_posts::pending_saves(
+            common::open_db(root).conn(),
+            Pk::new(ig::SOMEONE),
+        )
+        .unwrap()
+        .len()
+    };
+    assert_eq!(owed(tmp.path()), 1);
+
+    an_hour_passes(tmp.path());
+    let tick = tick_saving(&server, &world, tmp.path(), &watched, true).await;
+    assert!(news_of(&tick).is_empty(), "it was reported already");
+    assert_eq!(files_in(&dir).len(), 1);
+    assert_eq!(owed(tmp.path()), 0);
+}
+
+/// A directory that cannot be made fails the saves, not the run: the report
+/// still names the new post, and says nothing of it was saved.
+#[tokio::test]
+async fn a_failed_save_does_not_keep_the_report_from_going_out() {
+    let world = World::new();
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let in_the_way = tmp.path().join("a file");
+    std::fs::write(&in_the_way, b"not a directory").unwrap();
+    let watched = saving_to("someone", &in_the_way.join("media"));
+    tick_saving(&server, &world, tmp.path(), &watched, true).await;
+
+    world.person(ig::SOMEONE, |p| p.newer = 1);
+    an_hour_passes(tmp.path());
+    let tick = tick_saving(&server, &world, tmp.path(), &watched, true).await;
+    assert!(tick.report.has_changes());
+    assert_eq!(news_of(&tick), [ig::newer_post(ig::SOMEONE, 0)]);
+    let saved = &tick.report.posts.as_ref().unwrap().saved;
+    assert!(saved[0].files.is_empty());
+    assert_eq!(saved[0].failed, 1);
+}
+
+/// The report names every file of a post that was saved, a carousel's
+/// photo and video both, in the directory it gives as a whole path. The
+/// carousel here is a post brought back from the archive that is newer
+/// than everything seen, which is news.
+#[tokio::test]
+async fn the_report_names_the_files_that_were_saved() {
+    let world = World::new();
+    world.person(ig::SOMEONE, |p| p.deleted = vec![0]);
+    let server = world.serve_web().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("media");
+    let watched = saving_to("someone", &dir);
+    tick_saving(&server, &world, tmp.path(), &watched, true).await;
+
+    world.person(ig::SOMEONE, |p| p.deleted.clear());
+    an_hour_passes(tmp.path());
+    let tick = tick_saving(&server, &world, tmp.path(), &watched, true).await;
+    let carousel = ig::post_pk(ig::SOMEONE, 0);
+    assert_eq!(news_of(&tick), [carousel]);
+    let saved = &tick.report.posts.as_ref().unwrap().saved[0];
+    let code = ig::code_of(carousel);
+    assert_eq!(
+        saved.files,
+        [
+            format!("someone-{code}-1.jpg"),
+            format!("someone-{code}-2.mp4")
+        ]
+    );
+    assert_eq!(files_in(&dir), saved.files);
+    assert!(std::path::Path::new(&saved.directory).is_absolute());
 }

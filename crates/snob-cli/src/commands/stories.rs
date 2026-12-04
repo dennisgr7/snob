@@ -89,7 +89,26 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
         .await;
     }
 
-    list(&stories, args.list.format, args.action.output.as_deref())
+    let pictures = match args.list.small_pictures {
+        true => Some(media::small_pictures(app.client(), thumbs(&stories.items)).await?),
+        false => None,
+    };
+    list(
+        &stories,
+        pictures,
+        args.list.format,
+        args.action.output.as_deref(),
+    )
+}
+
+/// Each story by its number and the address of its small picture, for
+/// `media::small_pictures`.
+pub(crate) fn thumbs(items: &[Story]) -> Vec<(usize, Option<String>)> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, story)| (index + 1, story.thumb.clone()))
+        .collect()
 }
 
 /// The list, as the account the command runs as and then as each account the
@@ -195,18 +214,23 @@ pub(crate) fn story_from(item: &ReelItem) -> Story {
             _ => image.or(video),
         },
         mentions: item.mentioned().map(printable).collect(),
+        thumb: item
+            .image_versions2
+            .as_ref()
+            .and_then(|c| media::thumb_among(&c.candidates)),
     }
 }
 
 /// Prints the listing. The numbers here are what `--download` takes.
 fn list(
     stories: &Stories,
+    pictures: Option<Vec<serde_json::Value>>,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
 ) -> Result<ExitCode> {
     let format = common::checked_format(format, destination, "a story listing")?;
     let text = match format {
-        Format::Json | Format::Ndjson => as_json(stories, format)?,
+        Format::Json | Format::Ndjson => media::with_pictures(as_json(stories, format)?, pictures)?,
         _ => as_table(stories, Presentation::detect(destination)),
     };
     media::print_listing(
@@ -268,6 +292,35 @@ mod tests {
     use crate::report;
     use snob_core::Epoch;
     use snob_ig::model::{Candidates, PictureVersion};
+
+    /// A story's thumbnail is the narrowest of its pictures wide enough
+    /// for a view, a video's cover included, and never the video's file.
+    #[test]
+    fn a_storys_thumbnail_is_its_narrowest_picture_wide_enough() {
+        let item: ReelItem = serde_json::from_value(serde_json::json!({
+            "pk": "1", "media_type": 2,
+            "image_versions2": {"candidates": [
+                {"url": "https://x.cdninstagram.com/1080.jpg", "width": 1080},
+                {"url": "https://x.cdninstagram.com/720.jpg", "width": 720},
+                {"url": "https://x.cdninstagram.com/480.jpg", "width": 480},
+                {"url": "https://x.cdninstagram.com/240.jpg", "width": 240},
+            ]},
+            "video_versions": [{"url": "https://x.cdninstagram.com/v.mp4", "width": 720}],
+        }))
+        .unwrap();
+        let story = story_from(&item);
+        assert_eq!(
+            story.url.as_deref(),
+            Some("https://x.cdninstagram.com/v.mp4")
+        );
+        assert_eq!(
+            story.thumb.as_deref(),
+            Some("https://x.cdninstagram.com/720.jpg")
+        );
+
+        let bare: ReelItem = serde_json::from_value(serde_json::json!({"pk": "2"})).unwrap();
+        assert_eq!(story_from(&bare).thumb, None);
+    }
 
     fn version(url: &str, w: u32, h: u32) -> PictureVersion {
         PictureVersion {
@@ -351,6 +404,7 @@ mod tests {
             expiring_at: None,
             url: Some(format!("https://cdn.example/{}", mentions.len())),
             mentions: mentions.iter().map(ToString::to_string).collect(),
+            thumb: None,
         };
         Stories {
             username: "someone".into(),

@@ -25,7 +25,7 @@ use std::sync::LazyLock;
 use rusqlite_migration::{M, Migrations};
 
 /// Every migration, in the order they are applied.
-pub(crate) const CHAIN: [&str; 17] = [
+pub(crate) const CHAIN: [&str; 20] = [
     include_str!("sql/001_initial.sql"),
     include_str!("sql/002_watch.sql"),
     include_str!("sql/003_deliveries.sql"),
@@ -43,6 +43,9 @@ pub(crate) const CHAIN: [&str; 17] = [
     include_str!("sql/015_answers.sql"),
     include_str!("sql/016_own_writes.sql"),
     include_str!("sql/017_delivery_form.sql"),
+    include_str!("sql/018_watch_posts.sql"),
+    include_str!("sql/019_run_posts.sql"),
+    include_str!("sql/020_run_times.sql"),
 ];
 
 /// How many there are, which is what `user_version` counts up to.

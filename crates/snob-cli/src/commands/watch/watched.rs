@@ -5,9 +5,9 @@
 //! names.
 
 use snob_core::Pk;
-use snob_store::config::WatchConfig;
+use snob_store::config::{AccountConfig, VideoQuality, WatchConfig};
 
-use crate::engine::watch::Watched;
+use crate::engine::watch::{PostsWatch, Watched};
 
 /// Which account a scheduled run watches, as whom, and whether it may.
 ///
@@ -24,7 +24,12 @@ pub(super) fn watched_from(
     in_use: Option<Pk>,
 ) -> Vec<Watched> {
     if let Some(name) = target {
-        return vec![with_recorded_consent(&name, configured).read_as(in_use)];
+        // As the viewer its entry names, when the file has one: read as the
+        // account in use instead, the baseline would start again in another
+        // account's database. With no entry, the account in use.
+        let entry = entry_named(&name, configured);
+        let viewer = entry.and_then(|entry| entry.viewer).or(in_use);
+        return vec![from_entry(&name, entry).read_as(viewer)];
     }
 
     let listed: Vec<Watched> = configured
@@ -32,9 +37,11 @@ pub(super) fn watched_from(
         .flat_map(|c| c.accounts.iter())
         .map(|account| {
             let watched = if account.is_own() {
-                Watched::own()
+                Watched::own().watching(account.lists, posts_of(account))
             } else {
-                with_recorded_consent(&account.target, configured)
+                // Its own entry, not the first of that name: two viewers can
+                // watch one account, and one's consent is not the other's.
+                from_entry(&account.target, Some(account))
             };
             watched.read_as(account.viewer.or(in_use))
         })
@@ -50,7 +57,7 @@ pub(super) fn watched_from(
     }
 }
 
-/// One account, with whatever answer is on record for it.
+/// One account, with whatever answer its entry records.
 ///
 /// The file is the only place a consent can have come from, which is what makes
 /// an unattended run safe: an argument cannot grant one.
@@ -63,18 +70,16 @@ pub(super) fn watched_from(
 /// hand-edited `target = "@friend"` would reach `engine::check` as
 /// `username=@friend` and report a working configuration as broken. README.md
 /// promises without qualification that a username may be written either way.
-fn with_recorded_consent(name: &str, configured: Option<&WatchConfig>) -> Watched {
+///
+/// **What is watched comes from the same entry**, a name typed included: the
+/// file is where somebody said to watch an account's posts and where to save
+/// them, and an argument says neither. A name with no entry watches its
+/// lists, as it always did.
+fn from_entry(name: &str, entry: Option<&AccountConfig>) -> Watched {
     let name = crate::engine::target::clean(name);
-    let recorded = configured
-        .into_iter()
-        .flat_map(|c| c.accounts.iter())
-        .find(|account| {
-            !account.is_own()
-                && crate::engine::target::clean(&account.target).eq_ignore_ascii_case(name)
-        })
-        .and_then(|account| account.consent);
+    let recorded = entry.and_then(|account| account.consent);
 
-    if recorded.is_some() {
+    let watched = if recorded.is_some() {
         // The table is what matters, not what is in it. `[account.consent]`
         // exists because somebody was asked; its `agreed_at` is the record of
         // when, kept in the file, and nothing downstream of here reads it or
@@ -82,7 +87,35 @@ fn with_recorded_consent(name: &str, configured: Option<&WatchConfig>) -> Watche
         Watched::consented(name.to_string(), crate::engine::watch::Consent)
     } else {
         Watched::asking(name.to_string())
+    };
+    match entry {
+        Some(account) => watched.watching(account.lists, posts_of(account)),
+        None => watched,
     }
+}
+
+/// The first entry for somebody else's account named `name`, the at sign off
+/// both sides.
+fn entry_named<'a>(name: &str, configured: Option<&'a WatchConfig>) -> Option<&'a AccountConfig> {
+    let name = crate::engine::target::clean(name);
+    configured
+        .into_iter()
+        .flat_map(|c| c.accounts.iter())
+        .find(|account| {
+            !account.is_own()
+                && crate::engine::target::clean(&account.target).eq_ignore_ascii_case(name)
+        })
+}
+
+/// What `[account.posts]` says, in the engine's terms.
+fn posts_of(account: &AccountConfig) -> Option<PostsWatch> {
+    account.posts.as_ref().map(|posts| PostsWatch {
+        save_to: posts.save_to.clone(),
+        quality: posts.quality.map(|quality| match quality {
+            VideoQuality::Best => crate::cli::Quality::Best,
+            VideoQuality::Compat => crate::cli::Quality::Compat,
+        }),
+    })
 }
 
 /// What the opening line names, so somebody starting the service can see that
@@ -342,5 +375,102 @@ consent = { agreed_at = 1700 }
             ],
             "the entry with no viewer joins the account in use rather than a group of its own"
         );
+    }
+
+    /// Reading somebody's posts asks for no consent, as `snob posts` does not:
+    /// an entry that leaves their lists alone may run on a timer without one.
+    /// One that also reads their lists still needs it.
+    #[test]
+    fn a_posts_only_entry_may_run_unattended_without_a_consent() {
+        let file = watch_toml(
+            r#"
+every = "6h"
+
+[[account]]
+target = "school"
+lists = false
+[account.posts]
+
+[[account]]
+target = "stranger"
+[account.posts]
+"#,
+        );
+        let watched = watched_from(None, Some(&file), None);
+        assert!(!watched[0].lists());
+        assert!(watched[0].posts().is_some());
+        assert!(watched[0].may_run_unattended());
+        assert!(watched[1].lists());
+        assert!(
+            !watched[1].may_run_unattended(),
+            "its lists are read too, and nobody agreed to that"
+        );
+    }
+
+    /// A name typed is read as the viewer its entry names, and two viewers'
+    /// entries for one account each keep their own consent.
+    #[test]
+    fn a_typed_name_is_read_as_its_entrys_viewer_with_its_own_consent() {
+        let file = watch_toml(
+            r#"
+schema = 2
+every = "6h"
+
+[[account]]
+target = "friend"
+viewer = 7
+
+[[account]]
+target = "friend"
+viewer = 8
+consent = { agreed_at = 1700 }
+"#,
+        );
+        let typed = watched_from(Some("friend".to_string()), Some(&file), Some(Pk::new(3)));
+        assert_eq!(typed[0].viewer(), Some(Pk::new(7)), "its entry's viewer");
+
+        let listed = watched_from(None, Some(&file), Some(Pk::new(3)));
+        assert!(
+            !listed[0].may_run_unattended(),
+            "viewer 7 never recorded an answer"
+        );
+        assert!(listed[1].may_run_unattended(), "viewer 8 did");
+    }
+
+    /// A name typed on the command line watches what its entry says, the
+    /// directory its posts are saved to included; with no entry, its lists.
+    #[test]
+    fn a_typed_name_watches_what_its_entry_says() {
+        let dir = if cfg!(windows) {
+            r"D:\school"
+        } else {
+            "/srv/school"
+        };
+        let file = watch_toml(&format!(
+            "every = \"6h\"\n\n[[account]]\ntarget = \"school\"\nlists = false\n\
+             [account.posts]\nsave_to = '{dir}'\nquality = \"compat\"\n\n\
+             [[account]]\ntarget = \"self\"\n[account.posts]\n"
+        ));
+
+        let typed = watched_from(Some("@school".to_string()), Some(&file), None);
+        assert!(!typed[0].lists());
+        assert_eq!(
+            typed[0].posts(),
+            Some(&PostsWatch {
+                save_to: Some(std::path::PathBuf::from(dir)),
+                quality: Some(crate::cli::Quality::Compat),
+            })
+        );
+
+        let own = watched_from(None, Some(&file), None);
+        assert_eq!(own[1].name(), None);
+        assert!(
+            own[1].lists() && own[1].posts().is_some(),
+            "self can watch both"
+        );
+
+        let unlisted = watched_from(Some("other".to_string()), Some(&file), None);
+        assert!(unlisted[0].lists());
+        assert_eq!(unlisted[0].posts(), None);
     }
 }

@@ -28,16 +28,22 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
-use serde_json::{Value, json};
+use serde_json::Value;
 use snob_core::Epoch;
+use snob_core::model::post::{self as document, AccountRef, Place};
 use snob_core::model::printable;
 use snob_ig::client::IgClient;
-use snob_ig::model::post::{Comment, CommentsPage, LikedBy, Media};
+use snob_ig::model::dash;
+use snob_ig::model::post::{Comment, CommentsPage, LikedBy, Media, Named as NamedAccount};
 use snob_ig::pace::{PAGES_PER_SITTING, Pace};
 use snob_ig::shortcode::{self, MediaPk, Opens, Shortcode};
 
+use crate::cli::Quality;
 use crate::exit::{ExitCode, ExitError};
-use crate::media::{Kind, Named, Saved, download_named, save_named};
+use crate::ffmpeg::{self, Ffmpeg};
+use crate::media::{
+    Best, Kind, Named, Saved, download_named, save_file, save_file_saying, save_file_to, save_named,
+};
 use crate::output;
 use crate::ui;
 
@@ -100,6 +106,18 @@ pub struct Item {
     pub url: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// The item's own media id.
+    pub pk: Option<String>,
+    /// The picture's description.
+    pub alt: Option<String>,
+    /// A video's length in seconds.
+    pub duration: Option<f64>,
+    /// A video's widest track and its sound, when they are wider than
+    /// [`Self::url`]'s file.
+    pub best: Option<Best>,
+    /// A small picture of it for a view to draw: a photo's own, a video's
+    /// cover ([`thumb_of`]). Not in the JSON contract.
+    pub thumb: Option<String>,
 }
 
 /// One post or reel, reduced to what a listing, a view and a download need.
@@ -112,7 +130,13 @@ pub struct Post {
     pub code: String,
     /// As Instagram spells it.
     pub owner: String,
+    /// What it is, for its address: a reel's is `/reel/<code>/`.
     pub opens: Opens,
+    /// The page it is asked about from, which is not always its address: the
+    /// app opens a post or a reel from a grid over `/p/<code>/` alike (4 reels
+    /// of 4 in the capture of 2026-11-13, their `Referer` `/p/<code>/`), and a
+    /// link from the page the link names.
+    pub asked_from: Opens,
     pub kind: PostKind,
     pub taken_at: Epoch,
     /// One entry per line of the caption.
@@ -128,6 +152,24 @@ pub struct Post {
     pub with: Vec<String>,
     pub liked_by: Option<LikedBy>,
     pub items: Vec<Item>,
+    pub owner_pk: Option<String>,
+    pub tagged_accounts: Vec<AccountRef>,
+    pub with_accounts: Vec<AccountRef>,
+    /// The likers the viewer knows that the app names under it, at most
+    /// three ([`snob_ig::model::post::FACEPILE_SHOWN`]).
+    pub likers_known: Vec<AccountRef>,
+    pub reposts: Option<u64>,
+    /// `None` for a photo, and when the owner turned the count off.
+    pub shares: Option<u64>,
+    pub plays_instagram: Option<u64>,
+    pub plays_facebook: Option<u64>,
+    /// A video's length in seconds.
+    pub duration: Option<f64>,
+    pub music: Option<document::Music>,
+    pub place: Option<Place>,
+    pub pinned: bool,
+    pub paid_partnership: bool,
+    pub caption_edited: bool,
 }
 
 impl Post {
@@ -167,6 +209,17 @@ impl Post {
                     url: item.best_url().map(str::to_string),
                     width,
                     height,
+                    pk: digits(&item.pk.to_string()),
+                    alt: item
+                        .accessibility_caption
+                        .as_deref()
+                        .map(printable)
+                        .filter(|alt| !alt.trim().is_empty()),
+                    duration: seconds(item.video_duration),
+                    best: best_of(item, width),
+                    // A carousel the grid handed over without its items is
+                    // one item, the post itself, and so its own pictures.
+                    thumb: thumb_of(item),
                 }
             })
             .collect();
@@ -182,6 +235,7 @@ impl Post {
         Self {
             pk: media.pk,
             opens: if reel { Opens::Reel } else { Opens::Post },
+            asked_from: Opens::Post,
             code,
             owner: printable(media.owner().unwrap_or(owner)),
             kind,
@@ -210,17 +264,47 @@ impl Post {
                 others: l.others,
             }),
             items,
+            owner_pk: media
+                .user
+                .as_ref()
+                .and_then(|u| u.pk.as_deref())
+                .and_then(digits),
+            tagged_accounts: media.tagged_accounts().iter().map(account).collect(),
+            with_accounts: media.with_accounts().iter().map(account).collect(),
+            likers_known: media.known_likers().iter().map(account).collect(),
+            reposts: media.media_repost_count,
+            shares: media
+                .reshare_count
+                .filter(|_| media.share_count_disabled != Some(true)),
+            plays_instagram: media.ig_play_count,
+            plays_facebook: media.fb_play_count,
+            duration: seconds(media.video_duration),
+            music: media.music().map(|music| document::Music {
+                kind: if music.licensed { "song" } else { "original" }.to_string(),
+                title: music.title.as_deref().map(printable),
+                artist: music.artist.as_deref().map(printable),
+                artist_username: music.artist_username.as_deref().map(printable),
+            }),
+            place: media.location.as_ref().map(|l| Place {
+                pk: l.pk.as_deref().and_then(digits),
+                name: l.name.as_deref().map(printable),
+                lat: l.lat.filter(|lat| lat.is_finite()),
+                lng: l.lng.filter(|lng| lng.is_finite()),
+            }),
+            pinned: media.pinned(),
+            paid_partnership: media.is_paid_partnership == Some(true),
+            caption_edited: media.caption_is_edited == Some(true),
         }
     }
 
     /// The page the app opens it on: what it is asked about from.
     pub fn page(&self) -> String {
-        shortcode::page_of(&self.code, self.opens)
+        shortcode::page_of(&self.code, self.asked_from)
     }
 
     /// Its address, for a listing to print.
     pub fn link(&self) -> String {
-        format!("{SITE}{}", self.page())
+        format!("{SITE}{}", shortcode::page_of(&self.code, self.opens))
     }
 
     /// The first line of its caption, for a row.
@@ -232,19 +316,34 @@ impl Post {
     /// "N likes" when nobody the viewer knows liked it. Nothing when the
     /// owner hid the count and nobody is named.
     pub fn liked_line(&self) -> Option<String> {
-        match &self.liked_by {
-            Some(LikedBy { name, others }) => Some(match others {
-                Some(0) => format!("Liked by {name}"),
-                Some(1) => format!("Liked by {name} and 1 other"),
-                Some(n) => format!("Liked by {name} and {} others", grouped(*n)),
-                None => format!("Liked by {name} and others"),
-            }),
-            None if self.likes_hidden => None,
-            None => self.likes.map(|n| match n {
+        let names: Vec<&str> = self
+            .likers_known
+            .iter()
+            .map(|a| a.username.as_str())
+            .collect();
+        let Some((last, first)) = names.split_last() else {
+            if self.likes_hidden {
+                return None;
+            }
+            return self.likes.map(|n| match n {
                 1 => "1 like".to_string(),
                 n => format!("{} likes", grouped(n)),
-            }),
-        }
+            });
+        };
+        let listed = names.join(", ");
+        // Never read under hidden counts: the number is then a placeholder.
+        let others = if self.likes_hidden {
+            None
+        } else {
+            self.likes.map(|n| n.saturating_sub(names.len() as u64))
+        };
+        Some(match others {
+            Some(0) if first.is_empty() => format!("Liked by {last}"),
+            Some(0) => format!("Liked by {} and {last}", first.join(", ")),
+            Some(1) => format!("Liked by {listed} and 1 other"),
+            Some(n) => format!("Liked by {listed} and {} others", grouped(n)),
+            None => format!("Liked by {listed} and others"),
+        })
     }
 
     /// The name every file of item `index` (zero-based) is saved under:
@@ -265,6 +364,16 @@ impl Post {
         }
     }
 
+    /// Each item by its number and the address of its small picture, for
+    /// `media::small_pictures`.
+    pub(crate) fn thumbs(&self) -> Vec<(usize, Option<String>)> {
+        self.items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (index + 1, item.thumb.clone()))
+            .collect()
+    }
+
     /// Item `index` (zero-based) as a file to download.
     pub(crate) fn file(&self, index: usize) -> Named {
         Named {
@@ -273,7 +382,91 @@ impl Post {
             url: self.items[index].url.clone(),
             what: format!("item {}", index + 1),
             cap: MAX_POST_BYTES,
+            best: self.items[index].best.clone(),
+            ffmpeg: None,
         }
+    }
+}
+
+/// The picture of `item` a view draws small: of its candidates (a video's
+/// are its cover), the one [`media::thumb_among`] picks.
+fn thumb_of(item: &Media) -> Option<String> {
+    crate::media::thumb_among(&item.image_versions2.as_ref()?.candidates)
+}
+
+/// `item`'s best tracks, read from its DASH manifest, when its widest video
+/// is wider than its progressive file (`width`), as it is on 165 of 180
+/// post videos of the capture of 2026-11-13.
+fn best_of(item: &Media, width: Option<u32>) -> Option<Best> {
+    let tracks = dash::tracks(item.video_dash_manifest.as_deref()?)?;
+    let wider = tracks.video.width.unwrap_or(0) > width.unwrap_or(0);
+    wider.then_some(Best {
+        video: tracks.video,
+        audio: tracks.audio,
+    })
+}
+
+/// What a run saves a post's videos as ([`crate::cli::Quality`]).
+#[derive(Debug, Clone)]
+pub enum Videos {
+    /// The progressive file; `say_how` when it is so because no ffmpeg was
+    /// found, which a run that would have saved better says once.
+    Compat { say_how: bool },
+    /// The best tracks, joined by this ffmpeg.
+    Best(std::sync::Arc<Ffmpeg>),
+}
+
+impl Videos {
+    /// What `asked` and `named` (`--ffmpeg`) make of this run: best when
+    /// ffmpeg is found and nothing else was asked, and `--quality best`
+    /// with no ffmpeg refused before anything is asked of Instagram.
+    pub fn resolve(asked: Option<Quality>, named: Option<&Path>) -> Result<Self> {
+        let found = Ffmpeg::find(named).map(std::sync::Arc::new);
+        match (asked, found) {
+            (Some(Quality::Compat), _) => Ok(Self::Compat { say_how: false }),
+            (_, Some(ffmpeg)) => Ok(Self::Best(ffmpeg)),
+            (None, None) => Ok(Self::Compat { say_how: true }),
+            (Some(Quality::Best), None) => Err(ExitError::new(
+                ExitCode::Error,
+                "--quality best joins a video's tracks with ffmpeg, and none was found",
+            )
+            .with_hint(format!(
+                "install it ({}), or name it with --ffmpeg or {}",
+                ffmpeg::how_to_install(),
+                ffmpeg::ENV
+            ))
+            .into()),
+        }
+    }
+
+    /// What the full-screen view keeps a video as: the run's default, which
+    /// never fails.
+    pub fn for_the_view() -> Self {
+        Self::resolve(None, None).unwrap_or(Self::Compat { say_how: false })
+    }
+
+    /// `files` made ready to save as this says: each video's best tracks
+    /// kept, with the ffmpeg that joins them, or dropped. Without ffmpeg, a
+    /// run that would have saved a better video says once how to get it.
+    pub(crate) fn prepare(&self, files: Vec<Named>) -> Vec<Named> {
+        if matches!(self, Self::Compat { say_how: true }) && files.iter().any(|f| f.best.is_some())
+        {
+            ui::info(&format!(
+                "Videos are saved as the app's 720-wide file: with ffmpeg installed ({}), \
+                 snob saves them at their best, joined into one MP4",
+                ffmpeg::how_to_install()
+            ));
+        }
+        files
+            .into_iter()
+            .map(|file| match self {
+                Self::Best(ffmpeg) => Named {
+                    ffmpeg: Some(std::sync::Arc::clone(ffmpeg)),
+                    ..file
+                },
+                Self::Compat { .. } => Named { best: None, ..file },
+            })
+            .collect()
     }
 }
 
@@ -290,6 +483,36 @@ pub fn grouped(n: u64) -> String {
     out
 }
 
+/// A video's length, `0:42` or `1:02:03`, from seconds; a part of a second
+/// is dropped, as the app's player shows it.
+pub fn length(seconds: f64) -> String {
+    // Saturates on anything past u64, which `seconds` from a post is not.
+    let whole = seconds.max(0.0) as u64;
+    let (hours, minutes, seconds) = (whole / 3600, whole / 60 % 60, whole % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+/// The line that says what a post plays: "Music: <title> · <artist>" for a
+/// song, "Sound: <title> · <artist>" for a video's own; `None` when it says
+/// neither.
+pub fn music_line(music: &document::Music) -> Option<String> {
+    let what = if music.kind == "song" {
+        "Music"
+    } else {
+        "Sound"
+    };
+    let parts: Vec<&str> = [music.title.as_deref(), music.artist.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.trim().is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| format!("{what}: {}", parts.join(" · ")))
+}
+
 /// One comment, or a reply shown under one, filtered for a terminal.
 #[derive(Debug, Clone)]
 pub struct CommentLine {
@@ -300,6 +523,8 @@ pub struct CommentLine {
     /// How many replies it has; only the ones in `replies` are shown.
     pub replies_count: u64,
     pub replies: Vec<CommentLine>,
+    pub pk: Option<String>,
+    pub author_pk: Option<String>,
 }
 
 impl CommentLine {
@@ -321,7 +546,32 @@ impl CommentLine {
                 .iter()
                 .map(Self::from)
                 .collect(),
+            pk: comment.pk.as_deref().and_then(digits),
+            author_pk: comment
+                .user
+                .as_ref()
+                .and_then(|u| u.pk.as_deref())
+                .and_then(digits),
         }
+    }
+}
+
+/// `pk` when it is one: digits, and nothing else Instagram might put there.
+fn digits(pk: &str) -> Option<String> {
+    (!pk.is_empty() && pk.bytes().all(|b| b.is_ascii_digit())).then(|| pk.to_string())
+}
+
+/// A length in seconds, when it is one.
+fn seconds(duration: Option<f64>) -> Option<f64> {
+    duration.filter(|d| d.is_finite() && *d >= 0.0)
+}
+
+/// An account a post names, ready for a terminal: its name filtered, its pk
+/// held to digits.
+fn account(named: &NamedAccount) -> AccountRef {
+    AccountRef {
+        pk: named.pk.as_deref().and_then(digits),
+        username: printable(&named.username),
     }
 }
 
@@ -375,6 +625,55 @@ pub async fn fetch_grid(
     pages: u32,
     at_least: usize,
 ) -> Result<Fetched> {
+    let (fetched, _) = read_grid(client, typed, viewer, known, pages, at_least, &[]).await?;
+    Ok(fetched)
+}
+
+/// How many pages a grid read with `--until` reads at most when `--pages`
+/// does not say: three, 36 posts, which is days of most accounts' posting.
+/// A reader that keeps the posts it has seen comes back for the new ones,
+/// and those are on the first page as a rule.
+pub const UNTIL_PAGES: u32 = 3;
+
+/// How a grid's read went: what it cost, and whether it reached a post the
+/// reader already had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GridRead {
+    /// How many pages of the grid were asked for, one request each. The
+    /// profile read before them is not counted here.
+    pub pages: u32,
+    /// The first of the posts named to stop at that the pages read hold,
+    /// when one was named and found.
+    pub reached: Option<MediaPk>,
+}
+
+/// The first post of `posts` that is one of `until` and is not pinned.
+///
+/// **A pinned post never stops a read.** The grid runs from the newest post
+/// to the oldest, except for the posts its owner pinned, up to three, which
+/// come first however old they are: one of those the reader already has
+/// says nothing about the posts after it, and stopping there would hide
+/// every new post under it.
+pub fn reached(posts: &[Post], until: &[MediaPk]) -> Option<MediaPk> {
+    posts
+        .iter()
+        .find(|post| !post.pinned && until.contains(&post.pk))
+        .map(|post| post.pk)
+}
+
+/// [`fetch_grid`], stopping early at a post the reader already has: no page
+/// is asked for once the pages read hold one of `until` ([`reached`]), so a
+/// reader that comes back each day pays for the new posts and not for the
+/// grid. `pages` is then the most it reads. With how the read went.
+pub async fn read_grid(
+    client: &IgClient,
+    typed: &str,
+    viewer: snob_core::Pk,
+    known: Option<snob_core::Pk>,
+    pages: u32,
+    at_least: usize,
+    until: &[MediaPk],
+) -> Result<(Fetched, GridRead)> {
     let info = client
         .profile_named(crate::engine::target::clean(typed), known)
         .await?;
@@ -382,31 +681,68 @@ pub async fn fetch_grid(
     let is_private = info.is_private.unwrap_or(false);
     let you_follow = info.followed_by_viewer.unwrap_or(false);
     if !(own || !is_private || you_follow) {
-        return Ok(Fetched::Hidden {
-            username: info.username,
-        });
+        return Ok((
+            Fetched::Hidden {
+                username: info.username,
+            },
+            GridRead::default(),
+        ));
     }
     let declared = info.posts.map(|p| p.count);
-    let mut grid = Grid {
-        username: info.username,
-        posts: Vec::new(),
-        next: None,
-        declared,
-    };
     // Zero is an answer the profile already gave, as in `highlights`.
     if declared == Some(0) {
-        return Ok(Fetched::Grid(grid));
+        let grid = Grid {
+            username: info.username,
+            posts: Vec::new(),
+            next: None,
+            declared,
+        };
+        return Ok((Fetched::Grid(grid), GridRead::default()));
     }
+    let (mut grid, how) = read_pages(client, &info.username, pages, at_least, until).await?;
+    grid.declared = declared;
+    Ok((Fetched::Grid(grid), how))
+}
+
+/// The pages of `username`'s grid, once its profile is open: the first,
+/// then each next one a step after the page before and past any rest the
+/// account's sitting owes, while fewer than `at_least` posts are held, or
+/// while fewer than `pages` were read and none of `until` has come
+/// ([`reached`]); at most [`MOST_PAGES`]. What [`read_grid`] reads after the
+/// profile, and what the monitor reads of an account whose profile it has
+/// open (`engine::watch_posts`). The grid's declared count is left to the
+/// caller, who read the profile.
+pub async fn read_pages(
+    client: &IgClient,
+    username: &str,
+    pages: u32,
+    at_least: usize,
+    until: &[MediaPk],
+) -> Result<(Grid, GridRead)> {
+    let mut grid = Grid {
+        username: username.to_string(),
+        posts: Vec::new(),
+        next: None,
+        declared: None,
+    };
     let first = client.profile_posts(&grid.username, None).await?;
     grid.take(first);
     let mut read = 1;
-    while (read < pages || grid.posts.len() < at_least) && read < MOST_PAGES {
-        if !more(client, &mut grid).await? {
+    // A post's number asked for is read up to, whatever `until` says; past
+    // it, a page is asked for only while none of `until` has come.
+    while read < MOST_PAGES
+        && (grid.posts.len() < at_least || (read < pages && reached(&grid.posts, until).is_none()))
+    {
+        if rest_before_a_page(client, "the grid").await? || !more(client, &mut grid).await? {
             break;
         }
         read += 1;
     }
-    Ok(Fetched::Grid(grid))
+    let how = GridRead {
+        pages: read,
+        reached: reached(&grid.posts, until),
+    };
+    Ok((grid, how))
 }
 
 impl Grid {
@@ -444,6 +780,7 @@ pub async fn open(client: &IgClient, post: &Post) -> Result<(Post, Comments)> {
         .map(|media| {
             let mut fresh = Post::from_media(media, &post.owner);
             fresh.opens = post.opens;
+            fresh.asked_from = post.asked_from;
             fresh
         })
         .unwrap_or_else(|| post.clone());
@@ -486,6 +823,7 @@ pub async fn fetch_link(client: &IgClient, link: &Shortcode) -> Result<Post> {
     let mut post = Post::from_media(&media, "");
     // Where it was asked from is where it opens, whatever kind it is.
     post.opens = link.opens();
+    post.asked_from = link.opens();
     post.code = link.code().to_string();
     Ok(post)
 }
@@ -497,7 +835,50 @@ pub async fn first_comments(client: &IgClient, post: &Post) -> Result<Comments> 
     Ok(comments)
 }
 
-/// Saves item `index` (zero-based) of `post` into `dir` under its own name.
+/// The most pages of a post's comments one run reads: twenty, some 300
+/// comments at the fifteen a page the app reads (capture of 2026-11-13),
+/// and half a sitting ([`PAGES_PER_SITTING`]), so that one post cannot be a
+/// list's worth of reading.
+pub const MOST_COMMENT_PAGES: u32 = 20;
+
+/// `post`'s comments, `pages` pages of them, or fewer when they end: the
+/// first, then each next one a comment step after the page before
+/// ([`Pace::for_comments`]), as "load more" is clicked, past any rest the
+/// account's sitting owes. At most [`MOST_COMMENT_PAGES`]. `None` when
+/// Ctrl+C stopped a wait.
+pub async fn comment_pages(client: &IgClient, post: &Post, pages: u32) -> Result<Option<Comments>> {
+    let mut comments = first_comments(client, post).await?;
+    let pace = Pace::for_comments();
+    for _ in 1..pages.min(MOST_COMMENT_PAGES) {
+        if comments.next.is_none() {
+            break;
+        }
+        if rest_before_a_page(client, "the comments").await? || client.step_between(&pace).await {
+            return Ok(None);
+        }
+        more_comments(client, post, &mut comments).await?;
+    }
+    Ok(Some(comments))
+}
+
+/// Pays a rest the account's sitting owes before a page of `of` that a
+/// command reads on its own, saying so on standard error, since nothing
+/// else would say why it went quiet for minutes. `true` when it was
+/// canceled.
+async fn rest_before_a_page(client: &IgClient, of: &str) -> Result<bool> {
+    Ok(client
+        .rest_before_a_page(&Pace::default(), |left| {
+            ui::info(&format!(
+                "Resting {} between sittings before the next page of {of}.",
+                crate::report::rest_left(left)
+            ));
+        })
+        .await?)
+}
+
+/// Saves item `index` (zero-based) of `post` into `dir` under its own name,
+/// as its progressive file: what the view hands the system viewer, which
+/// starts at once and plays anywhere (QuickTime plays no VP9).
 pub(crate) async fn save_item(
     client: &IgClient,
     post: &Post,
@@ -514,6 +895,35 @@ pub(crate) async fn save_item(
         dir,
     )
     .await
+}
+
+/// Item `index` of `post` as the view keeps one: at its best when ffmpeg
+/// is found ([`Videos::for_the_view`]).
+fn kept_file(post: &Post, index: usize) -> Result<Named> {
+    Videos::for_the_view()
+        .prepare(vec![post.file(index)])
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("item {} is not in the post", index + 1))
+}
+
+/// Saves item `index` of `post` into `dir` as the view keeps one, with the
+/// sentence to show when it was saved as the app's smaller file after all.
+async fn keep_one(
+    client: &IgClient,
+    post: &Post,
+    index: usize,
+    dir: &Path,
+) -> Result<(Saved, Option<String>)> {
+    save_file_saying(client, &kept_file(post, index)?, dir).await
+}
+
+/// What [`keep_item`] saved: where, and the sentence to show beside it
+/// when the video was saved as the app's smaller file after all.
+#[derive(Debug)]
+pub struct Kept {
+    pub path: PathBuf,
+    pub said: Option<String>,
 }
 
 /// Downloads `files` the way `-d` does: one file and `-o` names it; several,
@@ -539,22 +949,13 @@ pub(crate) async fn download(
     if let ([file], Some(path)) = (files.as_slice(), destination)
         && !path.is_dir()
     {
-        save_to(&client, file, path).await?;
+        save_file_to(&client, file, path).await?;
         ui::info(&format!("Saved {}", path.display()));
         return Ok(ExitCode::Ok);
     }
     if files.len() == 1 && destination.is_none() {
         let file = &files[0];
-        return match save_named(
-            &client,
-            &file.stem,
-            file.url.as_deref(),
-            &file.what,
-            file.cap,
-            Path::new("."),
-        )
-        .await?
-        {
+        return match save_file(&client, file, Path::new(".")).await? {
             Saved::Now(path) => {
                 ui::info(&format!("Saved {}", path.display()));
                 Ok(ExitCode::Ok)
@@ -568,17 +969,133 @@ pub(crate) async fn download(
     download_named(client, files, destination, "files").await
 }
 
-/// One file into the path the user named, streamed: replaced if it is
-/// there, as `-o` always replaces, but only by a file that arrived whole
-/// (`output::Replacing`); a download that fails halfway leaves it as it was.
-async fn save_to(client: &IgClient, file: &Named, path: &Path) -> Result<()> {
-    let url = file
-        .url
-        .as_deref()
-        .ok_or_else(|| anyhow!("{} has no downloadable version", file.what))?;
-    let mut out = output::Replacing::open(path)?;
-    client.download_to(url, file.cap, out.file()).await?;
-    out.commit()
+/// What a download told as a document stops at ([`save_telling`]): the
+/// bytes it may fetch and the time it may take before it starts no further
+/// file. `None` is no bound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Bounds {
+    pub bytes: Option<u64>,
+    pub within: Option<std::time::Duration>,
+}
+
+/// Saves `files`, items of `post`, into the directory `dir`, one after
+/// another, and answers with what became of each as one JSON document, and
+/// with how many failed:
+///
+/// - `post`: what tells the post from every other (`pk`, `code`, `url`,
+///   `owner`, `kind`, `taken_at`);
+/// - `directory`: where the files are, absolute;
+/// - `saved`: each file there, by its item's number: its `file` name, its
+///   `bytes`, its `kind` and the item's `pk`, `already` when an earlier run
+///   had saved it and nothing was fetched, and a `note` when a video was
+///   saved as the app's smaller file;
+/// - `failed`: the items that could not be fetched, each with `why`;
+/// - `left`: the items not started because a bound of `bounds` was reached,
+///   each with `why` (`bytes` or `time`): asking again saves them, since
+///   those already there are not fetched twice;
+/// - `bytes`: what this run fetched.
+///
+/// **For a caller that reads the answer rather than a directory** (`post -d
+/// --json`, which `snob mcp` runs for an agent): `dir` is always a
+/// directory, made when it is not there, so one file is never written over
+/// a name, and nothing is, since every file goes in under a name of its own
+/// (`media::save_named`). One after another, not three at a time, so the
+/// bounds are judged between two files. Ctrl+C stops it as it stops any
+/// download.
+pub(crate) async fn save_telling(
+    client: &IgClient,
+    post: &Post,
+    files: Vec<Named>,
+    dir: &Path,
+    bounds: Bounds,
+) -> Result<(Value, usize)> {
+    use anyhow::Context as _;
+
+    std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+    let directory = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let started = std::time::Instant::now();
+    let (mut saved, mut failed, mut left) = (Vec::new(), Vec::new(), Vec::new());
+    let mut fetched: u64 = 0;
+    for file in files {
+        if client.pacer().cancel_token().is_canceled() {
+            return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
+        }
+        let past = if bounds.bytes.is_some_and(|most| fetched >= most) {
+            Some("bytes")
+        } else if bounds.within.is_some_and(|most| started.elapsed() >= most) {
+            Some("time")
+        } else {
+            None
+        };
+        if let Some(why) = past {
+            left.push(serde_json::json!({ "item": file.number, "why": why }));
+            continue;
+        }
+        let item = post.items.get(file.number.wrapping_sub(1));
+        // What the best tracks weigh, when they are tried: fetched whether
+        // or not they end as the file kept, so counted when they do not.
+        let tried = crate::media::best_weight(&file);
+        match crate::media::save_file_saying(client, &file, &directory).await {
+            Ok((kept, note)) => {
+                let (path, already) = match kept {
+                    Saved::Now(path) => (path, false),
+                    Saved::Already(path) => (path, true),
+                };
+                let bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                if !already {
+                    fetched = fetched.saturating_add(bytes);
+                    // A note is the best tracks given up for the smaller
+                    // file: both were fetched.
+                    if note.is_some() {
+                        fetched = fetched.saturating_add(tried);
+                    }
+                }
+                // To a program, without the address a failure's words name.
+                let note = note.map(|note| crate::media::without_addresses(&note));
+                saved.push(serde_json::json!({
+                    "item": file.number,
+                    "pk": item.and_then(|item| item.pk.clone()),
+                    "kind": item.map(|item| item.kind.label()),
+                    "file": path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                    "bytes": bytes,
+                    "already": already,
+                    "note": note,
+                }));
+            }
+            Err(e) if crate::media::was_canceled(&e) => {
+                return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
+            }
+            // A push-back, or the cooldown it started: the run ends, with
+            // no further file asked for.
+            Err(e) if crate::media::stopped_the_run(&e) => return Err(e),
+            Err(e) => {
+                // What it may have fetched before it failed counts too.
+                fetched = fetched.saturating_add(tried);
+                failed.push(serde_json::json!({
+                    "item": file.number,
+                    "why": crate::media::without_addresses(&e.to_string()),
+                }));
+            }
+        }
+    }
+    let about = post_document(post, None);
+    let document = serde_json::json!({
+        "post": {
+            "pk": about.pk,
+            "code": about.code,
+            "url": about.url,
+            "owner": about.owner,
+            "kind": about.kind,
+            "taken_at": about.taken_at,
+        },
+        "directory": directory.to_string_lossy(),
+        "saved": saved,
+        "failed": failed,
+        "left": left,
+        "bytes": fetched,
+    });
+    let failures = document["failed"].as_array().map_or(0, Vec::len);
+    Ok((document, failures))
 }
 
 /// The files of every item of `posts`, in order.
@@ -597,57 +1114,98 @@ pub(crate) fn files_of(posts: &[&Post]) -> Vec<Named> {
     files
 }
 
-/// A post as JSON: everything a listing shows, its items with their
-/// addresses, and its number in the listing when it has one.
-pub fn post_json(post: &Post, number: Option<usize>) -> Value {
-    let items: Vec<Value> = post
+/// `post` as the JSON contract has it ([`document::Post`]): everything a
+/// listing shows, its items with their addresses, and its number in the
+/// listing when it has one.
+pub fn post_document(post: &Post, number: Option<usize>) -> document::Post {
+    let items = post
         .items
         .iter()
         .enumerate()
-        .map(|(i, item)| {
-            json!({
-                "number": i + 1,
-                "kind": item.kind.label(),
-                "width": item.width,
-                "height": item.height,
-                "url": item.url,
-            })
+        .map(|(i, item)| document::PostItem {
+            number: i + 1,
+            kind: item.kind.label().to_string(),
+            width: item.width,
+            height: item.height,
+            url: item.url.clone(),
+            pk: item.pk.clone(),
+            alt: item.alt.clone(),
+            duration: item.duration,
+            best: item.best.as_ref().map(|best| document::BestTracks {
+                width: best.video.width,
+                height: best.video.height,
+                codec: best.video.codecs.as_deref().map(printable),
+                bytes: best.video.bytes.map(|video| {
+                    let audio = best.audio.as_ref().and_then(|a| a.bytes).unwrap_or(0);
+                    video.saturating_add(audio)
+                }),
+                video_url: best.video.url.clone(),
+                audio_url: best.audio.as_ref().map(|a| a.url.clone()),
+            }),
         })
         .collect();
-    let mut value = json!({
-        "pk": post.pk.to_string(),
-        "code": post.code,
-        "url": post.link(),
-        "owner": post.owner,
-        "kind": post.kind.word(),
-        "taken_at": post.taken_at.get(),
-        "caption": post.caption.join("\n"),
-        "location": post.location,
-        "likes": (!post.likes_hidden).then_some(post.likes).flatten(),
-        "liked_by": post.liked_by.as_ref().map(|l| json!({ "name": l.name, "others": l.others })),
-        "comments": post.comments,
-        "plays": post.plays,
-        "tagged": post.tagged,
-        "mentions": post.mentions,
-        "with": post.with,
-        "items": items,
-    });
-    if let Some(number) = number {
-        value["number"] = json!(number);
+    document::Post {
+        pk: post.pk.to_string(),
+        code: post.code.clone(),
+        url: post.link(),
+        owner: post.owner.clone(),
+        kind: post.kind.word().to_string(),
+        taken_at: post.taken_at.get(),
+        caption: post.caption.join("\n"),
+        location: post.location.clone(),
+        likes: (!post.likes_hidden).then_some(post.likes).flatten(),
+        liked_by: post.liked_by.as_ref().map(|l| document::LikedBy {
+            name: l.name.clone(),
+            others: l.others,
+        }),
+        comments: post.comments,
+        plays: post.plays,
+        tagged: post.tagged.clone(),
+        mentions: post.mentions.clone(),
+        with: post.with.clone(),
+        items,
+        number,
+        owner_pk: post.owner_pk.clone(),
+        tagged_accounts: post.tagged_accounts.clone(),
+        with_accounts: post.with_accounts.clone(),
+        likers_known: post.likers_known.clone(),
+        likes_hidden: post.likes_hidden,
+        reposts: post.reposts,
+        shares: post.shares,
+        plays_instagram: post.plays_instagram,
+        plays_facebook: post.plays_facebook,
+        duration: post.duration,
+        music: post.music.clone(),
+        place: post.place.clone(),
+        pinned: post.pinned,
+        paid_partnership: post.paid_partnership,
+        caption_edited: post.caption_edited,
     }
-    value
 }
 
-/// A comment as JSON, its shown replies under it.
+/// `comment` as the JSON contract has it, its shown replies under it.
+pub fn comment_document(comment: &CommentLine) -> document::PostComment {
+    document::PostComment {
+        author: comment.author.clone(),
+        text: comment.text.clone(),
+        created_at: comment.at.get(),
+        likes: comment.likes,
+        replies: comment.replies_count,
+        shown_replies: comment.replies.iter().map(comment_document).collect(),
+        pk: comment.pk.clone(),
+        author_pk: comment.author_pk.clone(),
+    }
+}
+
+/// A post as JSON ([`post_document`]), for the listings that put rows
+/// together as values. A document of these types always serializes.
+pub fn post_json(post: &Post, number: Option<usize>) -> Value {
+    serde_json::to_value(post_document(post, number)).unwrap_or_default()
+}
+
+/// A comment as JSON ([`comment_document`]).
 pub fn comment_json(comment: &CommentLine) -> Value {
-    json!({
-        "author": comment.author,
-        "text": comment.text,
-        "created_at": comment.at.get(),
-        "likes": comment.likes,
-        "replies": comment.replies_count,
-        "shown_replies": comment.replies.iter().map(comment_json).collect::<Vec<_>>(),
-    })
+    serde_json::to_value(comment_document(comment)).unwrap_or_default()
 }
 
 /// Where a post shown by a view was saved into the scratch directory to be
@@ -655,8 +1213,11 @@ pub fn comment_json(comment: &CommentLine) -> Value {
 /// download.
 pub type Opened = Vec<Option<PathBuf>>;
 
-/// Hands item `index` of `post` to the system viewer, from `scratch`.
-pub async fn open_item(
+/// Item `index` of `post`, fetched into `scratch` as the view opens one,
+/// the app's own file, and not opened: once per item, so asking twice is
+/// one download. What [`open_item`] hands the system viewer, and what a
+/// preview drawn in the view reads.
+pub async fn fetched_item(
     client: &IgClient,
     post: &Post,
     index: usize,
@@ -666,29 +1227,46 @@ pub async fn open_item(
     if let Some(existing) = opened.get(index).cloned().flatten()
         && existing.is_file()
     {
-        opener::open(&existing).map_err(|e| anyhow!("the system viewer would not start: {e}"))?;
         return Ok(existing);
     }
     let path = match save_item(client, post, index, scratch).await? {
         Saved::Now(path) | Saved::Already(path) => path,
     };
-    opener::open(&path).map_err(|e| anyhow!("the system viewer would not start: {e}"))?;
     if opened.len() < post.items.len() {
         opened.resize(post.items.len(), None);
     }
-    opened[index] = Some(path.clone());
+    if let Some(slot) = opened.get_mut(index) {
+        *slot = Some(path.clone());
+    }
+    Ok(path)
+}
+
+/// Hands item `index` of `post` to the system viewer, from `scratch`.
+pub async fn open_item(
+    client: &IgClient,
+    post: &Post,
+    index: usize,
+    scratch: &Path,
+    opened: &mut Opened,
+) -> Result<PathBuf> {
+    let path = fetched_item(client, post, index, scratch, opened).await?;
+    opener::open(&path).map_err(|e| anyhow!("the system viewer would not start: {e}"))?;
     Ok(path)
 }
 
 /// Saves item `index` of `post` where the user works: the copy already
-/// fetched to look at, when there is one, and otherwise the CDN's.
+/// fetched to look at, when there is one and it is what would be saved, and
+/// otherwise the CDN's. A video to be saved at its best is not the copy the
+/// view opened, which is the app's file.
 pub async fn keep_item(
     client: &IgClient,
     post: &Post,
     index: usize,
     opened: &Opened,
-) -> Result<PathBuf> {
-    if let Some(seen) = opened.get(index).cloned().flatten()
+) -> Result<Kept> {
+    let at_its_best = kept_file(post, index)?.best.is_some();
+    if !at_its_best
+        && let Some(seen) = opened.get(index).cloned().flatten()
         && seen.is_file()
         && let Some(name) = seen.file_name()
     {
@@ -696,11 +1274,14 @@ pub async fn keep_item(
         let mut out = output::create_new(&target)?;
         let mut from = std::fs::File::open(&seen)?;
         std::io::copy(&mut from, &mut out)?;
-        return Ok(target);
+        return Ok(Kept {
+            path: target,
+            said: None,
+        });
     }
-    match save_item(client, post, index, Path::new(".")).await? {
-        Saved::Now(path) => Ok(path),
-        Saved::Already(path) => Err(anyhow!("{} is already here", path.display())),
+    match keep_one(client, post, index, Path::new(".")).await? {
+        (Saved::Now(path), said) => Ok(Kept { path, said }),
+        (Saved::Already(path), _) => Err(anyhow!("{} is already here", path.display())),
     }
 }
 
@@ -708,17 +1289,20 @@ pub async fn keep_item(
 /// sentence for the note line, and whether anything was saved.
 pub async fn keep_post(client: &IgClient, post: &Post) -> (String, bool) {
     let total = post.items.len();
-    let (mut kept, mut failed) = (0usize, 0usize);
+    let (mut kept, mut failed, mut smaller) = (0usize, 0usize, 0usize);
     for index in 0..total {
         if client.pacer().cancel_token().is_canceled() {
             return (format!("Stopped after {kept} of {total}"), kept > 0);
         }
-        match save_item(client, post, index, Path::new(".")).await {
-            Ok(_) => kept += 1,
+        match keep_one(client, post, index, Path::new(".")).await {
+            Ok((_, said)) => {
+                kept += 1;
+                smaller += usize::from(said.is_some());
+            }
             Err(_) => failed += 1,
         }
     }
-    let note = if failed == 0 {
+    let mut note = if failed == 0 {
         format!("Saved {kept} of {total} from {} here", post.code)
     } else {
         format!(
@@ -726,6 +1310,9 @@ pub async fn keep_post(client: &IgClient, post: &Post) -> (String, bool) {
             post.code
         )
     };
+    if smaller > 0 {
+        note.push_str(&format!("; {smaller} as the app's smaller file"));
+    }
     (note, kept > 0)
 }
 
@@ -735,6 +1322,125 @@ mod tests {
 
     fn media(json: &str) -> Media {
         serde_json::from_str(json).unwrap()
+    }
+
+    /// A read stops at a post the reader has, the first in the grid's order,
+    /// and never at one its owner pinned, which comes first however old.
+    #[test]
+    fn a_pinned_post_never_stops_a_read() {
+        let post = |pk: u64, pinned: bool| {
+            let ids = if pinned { "[42]" } else { "[]" };
+            let json =
+                format!(r#"{{"pk":"{pk}","user":{{"pk":"42"}},"timeline_pinned_user_ids":{ids}}}"#);
+            Post::from_media(&media(&json), "x")
+        };
+        let grid = [post(9, true), post(5, false), post(4, false)];
+        let pk = MediaPk::new;
+        assert_eq!(reached(&grid, &[pk(9)]), None);
+        assert_eq!(reached(&grid, &[pk(9), pk(4)]), Some(pk(4)));
+        assert_eq!(reached(&grid, &[pk(4), pk(5)]), Some(pk(5)));
+        assert_eq!(reached(&grid, &[]), None);
+    }
+
+    /// A one-item post whose pictures are `candidates`, a JSON array.
+    fn thumb_among(candidates: &str) -> Option<String> {
+        let json = format!(
+            r#"{{"pk":"9","media_type":1,"image_versions2":{{"candidates":{candidates}}}}}"#
+        );
+        Post::from_media(&media(&json), "x").items[0].thumb.clone()
+    }
+
+    #[test]
+    fn the_thumbnail_is_the_narrowest_picture_wide_enough() {
+        let picked = thumb_among(
+            r#"[{"url":"https://x.cdninstagram.com/1440.jpg","width":1440},
+                {"url":"https://x.cdninstagram.com/640.jpg","width":640},
+                {"url":"https://x.cdninstagram.com/320.jpg","width":320},
+                {"url":"https://x.cdninstagram.com/150.jpg","width":150}]"#,
+        );
+        assert_eq!(
+            picked.as_deref(),
+            Some("https://x.cdninstagram.com/640.jpg")
+        );
+    }
+
+    #[test]
+    fn with_none_wide_enough_the_thumbnail_is_the_widest() {
+        let picked = thumb_among(
+            r#"[{"url":"https://x.cdninstagram.com/150.jpg","width":150},
+                {"url":"https://x.cdninstagram.com/240.jpg","width":240}]"#,
+        );
+        assert_eq!(
+            picked.as_deref(),
+            Some("https://x.cdninstagram.com/240.jpg")
+        );
+    }
+
+    #[test]
+    fn of_two_thumbnails_alike_the_first_listed_is_taken() {
+        let wide = thumb_among(
+            r#"[{"url":"https://x.cdninstagram.com/a.jpg","width":800},
+                {"url":"https://x.cdninstagram.com/b.jpg","width":800}]"#,
+        );
+        assert_eq!(wide.as_deref(), Some("https://x.cdninstagram.com/a.jpg"));
+        let narrow = thumb_among(
+            r#"[{"url":"https://x.cdninstagram.com/c.jpg","width":200},
+                {"url":"https://x.cdninstagram.com/d.jpg","width":200}]"#,
+        );
+        assert_eq!(narrow.as_deref(), Some("https://x.cdninstagram.com/c.jpg"));
+    }
+
+    #[test]
+    fn a_carousel_handed_over_without_its_items_is_drawn_from_its_own_pictures() {
+        let post = Post::from_media(
+            &media(
+                r#"{"pk":"6","media_type":8,"carousel_media_count":3,
+                "image_versions2":{"candidates":[{"url":"https://x.cdninstagram.com/post.jpg","width":640}]}}"#,
+            ),
+            "x",
+        );
+        assert_eq!(post.items.len(), 1);
+        assert_eq!(
+            post.items[0].thumb.as_deref(),
+            Some("https://x.cdninstagram.com/post.jpg")
+        );
+    }
+
+    #[test]
+    fn a_videos_thumbnail_is_its_cover_and_each_item_has_its_own() {
+        let post = Post::from_media(
+            &media(
+                r#"{"pk":"5","media_type":8,
+                "image_versions2":{"candidates":[{"url":"https://x.cdninstagram.com/post.jpg","width":640}]},
+                "carousel_media":[
+                  {"pk":"51","media_type":1,
+                   "image_versions2":{"candidates":[{"url":"https://x.cdninstagram.com/one.jpg","width":640}]}},
+                  {"pk":"52","media_type":2,
+                   "video_versions":[{"url":"https://x.cdninstagram.com/two.mp4","width":720}],
+                   "image_versions2":{"candidates":[{"url":"https://x.cdninstagram.com/cover.jpg","width":640}]}},
+                  {"pk":"53","media_type":1}
+                ]}"#,
+            ),
+            "x",
+        );
+        let thumbs: Vec<Option<&str>> = post.items.iter().map(|i| i.thumb.as_deref()).collect();
+        assert_eq!(
+            thumbs,
+            [
+                Some("https://x.cdninstagram.com/one.jpg"),
+                Some("https://x.cdninstagram.com/cover.jpg"),
+                // Never another item's picture, the post's cover included.
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_thumbnail_stays_out_of_the_json() {
+        for (post, number) in golden_posts() {
+            let json = serde_json::to_string(&post_json(&post, number)).unwrap();
+            assert!(!json.contains("thumb"));
+        }
     }
 
     #[test]
@@ -783,7 +1489,10 @@ mod tests {
         );
         assert_eq!(post.kind, PostKind::Reel);
         assert_eq!(post.code, "DbGwql4IMei", "made from the pk when absent");
-        assert_eq!(post.page(), "/reel/DbGwql4IMei/");
+        // Asked about from `/p/`, as the app opens a reel from a grid, and
+        // still a reel's address when it is printed.
+        assert_eq!(post.page(), "/p/DbGwql4IMei/");
+        assert_eq!(post.link(), "https://www.instagram.com/reel/DbGwql4IMei/");
         assert_eq!(post.stem(0), "thegrefg-DbGwql4IMei");
         assert_eq!(post.liked_line().as_deref(), Some("2,000 likes"));
         assert_eq!(post.plays, Some(4_017_638));
@@ -808,6 +1517,327 @@ mod tests {
         );
         assert_eq!(named.liked_line().as_deref(), Some("Liked by a and others"));
         assert_eq!(post_json(&post, None)["likes"], Value::Null);
+    }
+
+    /// The four shapes a post's JSON takes, made of invented accounts: a
+    /// photo with a place and a liker, a carousel with a video, a reel with
+    /// plays and hidden counts, and a post with no caption and no counts.
+    fn golden_posts() -> [(Post, Option<usize>); 4] {
+        let photo = Post::from_media(
+            &media(
+                r#"{"pk":"3995556159532654737","code":"DdzEShhEWCR","media_type":1,"taken_at":1790000000,
+                "caption":{"text":"a line\nwith @friend"},"like_count":80,"comment_count":4,
+                "top_likers":["close"],"location":{"name":"Somewhere"},
+                "user":{"username":"owner.one"},
+                "usertags":{"in":[{"user":{"username":"tagged.one"}}]},
+                "coauthor_producers":[{"username":"with.one"}],
+                "original_width":1080,"original_height":1350,
+                "image_versions2":{"candidates":[{"url":"https://x.cdninstagram.com/a.jpg","width":1080,"height":1350}]}}"#,
+            ),
+            "",
+        );
+        let carousel = Post::from_media(
+            &media(
+                r#"{"pk":"2","media_type":8,"taken_at":1790000001,"like_count":5,
+                "carousel_media":[
+                  {"pk":"21","media_type":1,"original_width":1080,"original_height":1080,
+                   "image_versions2":{"candidates":[{"url":"https://x.cdninstagram.com/c.jpg","width":1080,"height":1080}]}},
+                  {"pk":"22","media_type":2,"video_versions":[{"url":"https://x.cdninstagram.com/d.mp4","width":720,"height":1280}]}
+                ]}"#,
+            ),
+            "owner.two",
+        );
+        let reel = Post::from_media(
+            &media(
+                r#"{"pk":"3","product_type":"clips","media_type":2,"taken_at":1790000002,"like_count":3,
+                "like_and_view_counts_disabled":true,"play_count":1234,"comment_count":0,
+                "top_likers":["close"],
+                "video_versions":[{"url":"https://x.cdninstagram.com/r.mp4","width":720,"height":1280}]}"#,
+            ),
+            "owner.three",
+        );
+        let bare = Post::from_media(&media(r#"{"pk":"4"}"#), "owner.four");
+        [
+            (photo, Some(1)),
+            (carousel, Some(2)),
+            (reel, None),
+            (bare, None),
+        ]
+    }
+
+    /// `printed` with only the keys `golden` has, at every depth: what the
+    /// keys a document always had say, whatever keys were added beside them.
+    fn only_the_keys_of(printed: &Value, golden: &Value) -> Value {
+        match (printed, golden) {
+            (Value::Object(printed), Value::Object(golden)) => Value::Object(
+                golden
+                    .iter()
+                    .map(|(key, old)| {
+                        let new = printed.get(key).cloned().unwrap_or(Value::Null);
+                        (key.clone(), only_the_keys_of(&new, old))
+                    })
+                    .collect(),
+            ),
+            (Value::Array(printed), Value::Array(golden)) => Value::Array(
+                printed
+                    .iter()
+                    .zip(golden.iter().chain(std::iter::repeat(&Value::Null)))
+                    .map(|(new, old)| only_the_keys_of(new, old))
+                    .collect(),
+            ),
+            (printed, _) => printed.clone(),
+        }
+    }
+
+    /// The keys a post's JSON has always had, byte for byte: the contract
+    /// of `snob posts` and `snob post`, which typed documents and the keys
+    /// added since must not change. Taken from the output of 2026-11-13,
+    /// before either.
+    #[test]
+    fn a_post_serializes_to_the_keys_it_always_had() {
+        let golden = [
+            r#"{"caption":"a line\nwith @friend","code":"DdzEShhEWCR","comments":4,"items":[{"height":1350,"kind":"photo","number":1,"url":"https://x.cdninstagram.com/a.jpg","width":1080}],"kind":"photo","liked_by":{"name":"close","others":79},"likes":80,"location":"Somewhere","mentions":["friend"],"number":1,"owner":"owner.one","pk":"3995556159532654737","plays":null,"tagged":["tagged.one"],"taken_at":1790000000,"url":"https://www.instagram.com/p/DdzEShhEWCR/","with":["with.one"]}"#,
+            r#"{"caption":"","code":"AAAAAAAAAAC","comments":null,"items":[{"height":1080,"kind":"photo","number":1,"url":"https://x.cdninstagram.com/c.jpg","width":1080},{"height":1280,"kind":"video","number":2,"url":"https://x.cdninstagram.com/d.mp4","width":720}],"kind":"carousel","liked_by":null,"likes":5,"location":null,"mentions":[],"number":2,"owner":"owner.two","pk":"2","plays":null,"tagged":[],"taken_at":1790000001,"url":"https://www.instagram.com/p/AAAAAAAAAAC/","with":[]}"#,
+            r#"{"caption":"","code":"AAAAAAAAAAD","comments":0,"items":[{"height":1280,"kind":"video","number":1,"url":"https://x.cdninstagram.com/r.mp4","width":720}],"kind":"reel","liked_by":{"name":"close","others":null},"likes":null,"location":null,"mentions":[],"owner":"owner.three","pk":"3","plays":1234,"tagged":[],"taken_at":1790000002,"url":"https://www.instagram.com/reel/AAAAAAAAAAD/","with":[]}"#,
+            r#"{"caption":"","code":"AAAAAAAAAAE","comments":null,"items":[{"height":null,"kind":"photo","number":1,"url":null,"width":null}],"kind":"photo","liked_by":null,"likes":null,"location":null,"mentions":[],"owner":"owner.four","pk":"4","plays":null,"tagged":[],"taken_at":0,"url":"https://www.instagram.com/p/AAAAAAAAAAE/","with":[]}"#,
+        ];
+        for ((post, number), golden) in golden_posts().into_iter().zip(golden) {
+            let old: Value = serde_json::from_str(golden).unwrap();
+            let kept = only_the_keys_of(&post_json(&post, number), &old);
+            assert_eq!(serde_json::to_string(&kept).unwrap(), golden);
+        }
+    }
+
+    /// A comment's keys, byte for byte, its shown replies under it.
+    #[test]
+    fn a_comment_serializes_to_the_keys_it_always_had() {
+        let reply = CommentLine {
+            author: "replier".into(),
+            text: "a reply".into(),
+            at: Epoch::new(1_790_000_010),
+            likes: 0,
+            replies_count: 0,
+            replies: Vec::new(),
+            pk: Some("18000000000000002".into()),
+            author_pk: Some("2".into()),
+        };
+        let comment = CommentLine {
+            author: "commenter".into(),
+            text: "a comment".into(),
+            at: Epoch::new(1_790_000_005),
+            likes: 7,
+            replies_count: 3,
+            replies: vec![reply],
+            pk: Some("18000000000000001".into()),
+            author_pk: None,
+        };
+        let golden = concat!(
+            r#"{"author":"commenter","created_at":1790000005,"likes":7,"replies":3,"#,
+            r#""shown_replies":[{"author":"replier","created_at":1790000010,"likes":0,"#,
+            r#""replies":0,"shown_replies":[],"text":"a reply"}],"text":"a comment"}"#
+        );
+        let printed = comment_json(&comment);
+        let old: Value = serde_json::from_str(golden).unwrap();
+        assert_eq!(
+            serde_json::to_string(&only_the_keys_of(&printed, &old)).unwrap(),
+            golden
+        );
+        // And the keys added beside them.
+        assert_eq!(printed["pk"], "18000000000000001");
+        assert_eq!(printed["author_pk"], Value::Null);
+        assert_eq!(printed["shown_replies"][0]["author_pk"], "2");
+    }
+
+    /// The line under a post names the likers the viewer knows, up to three,
+    /// and counts the rest from the likes.
+    #[test]
+    fn the_liked_line_names_up_to_three_and_counts_the_rest() {
+        let liked = |likes: u64, faces: &str| {
+            Post::from_media(
+                &media(&format!(
+                    r#"{{"pk":"1","like_count":{likes},"facepile_top_likers":[{faces}]}}"#
+                )),
+                "x",
+            )
+            .liked_line()
+        };
+        let three =
+            r#"{"pk":"1","username":"a"},{"pk":"2","username":"b"},{"pk":"3","username":"c"}"#;
+        assert_eq!(
+            liked(1_003, three).as_deref(),
+            Some("Liked by a, b, c and 1,000 others")
+        );
+        assert_eq!(
+            liked(4, three).as_deref(),
+            Some("Liked by a, b, c and 1 other")
+        );
+        assert_eq!(liked(3, three).as_deref(), Some("Liked by a, b and c"));
+        assert_eq!(
+            liked(1, r#"{"pk":"1","username":"a"}"#).as_deref(),
+            Some("Liked by a")
+        );
+        assert_eq!(liked(5, "").as_deref(), Some("5 likes"));
+    }
+
+    /// Under hidden counts the like count is a placeholder, 3 on every one
+    /// of 21 such posts in the capture of 2026-11-13: never said, in a line
+    /// or in the JSON.
+    #[test]
+    fn a_hidden_like_count_is_never_read_as_three() {
+        let post = Post::from_media(
+            &media(
+                r#"{"pk":"1","like_count":3,"like_and_view_counts_disabled":true,
+                "facepile_top_likers":[{"pk":"2","username":"a"}]}"#,
+            ),
+            "x",
+        );
+        assert_eq!(post.liked_line().as_deref(), Some("Liked by a and others"));
+        let json = post_json(&post, None);
+        assert_eq!(json["likes"], Value::Null);
+        assert_eq!(json["likes_hidden"], true);
+        assert!(!json.to_string().contains(":3"), "{json}");
+    }
+
+    /// What a post says beyond its counts goes into its JSON beside the keys
+    /// it always had: the accounts by pk, the reposts and shares, the plays
+    /// by network, the length, the music, the place with where it is, and
+    /// its marks; and per item its own id and description.
+    #[test]
+    fn a_post_carries_what_its_answer_says_beside_the_old_keys() {
+        let post = Post::from_media(
+            &media(
+                r#"{"pk":"5","product_type":"clips","media_type":2,"like_count":10,
+                "user":{"pk":"42","username":"owner"},
+                "coauthor_producers":[{"pk":"7","username":"with.one"}],
+                "usertags":{"in":[{"user":{"pk":8,"username":"tagged.one"}}]},
+                "facepile_top_likers":[{"pk":"9","username":"liker"}],
+                "media_repost_count":4,"reshare_count":6,"share_count_disabled":false,
+                "play_count":100,"ig_play_count":90,"fb_play_count":10,"video_duration":42.7,
+                "clips_metadata":{"original_sound_info":{"original_audio_title":"Original audio",
+                  "ig_artist":{"username":"owner"}}},
+                "location":{"pk":"77","name":"Somewhere","lat":28.1,"lng":-15.4},
+                "timeline_pinned_user_ids":[42],"is_paid_partnership":true,"caption_is_edited":true,
+                "accessibility_caption":"A view",
+                "video_versions":[{"url":"https://x.cdninstagram.com/r.mp4","width":720,"height":1280}]}"#,
+            ),
+            "",
+        );
+        let json = post_json(&post, None);
+        assert_eq!(json["owner_pk"], "42");
+        assert_eq!(
+            json["with_accounts"],
+            serde_json::json!([{"pk": "7", "username": "with.one"}])
+        );
+        assert_eq!(
+            json["tagged_accounts"],
+            serde_json::json!([{"pk": "8", "username": "tagged.one"}])
+        );
+        assert_eq!(
+            json["likers_known"],
+            serde_json::json!([{"pk": "9", "username": "liker"}])
+        );
+        assert_eq!(json["reposts"], 4);
+        assert_eq!(json["shares"], 6);
+        assert_eq!(json["plays"], 100);
+        assert_eq!(json["plays_instagram"], 90);
+        assert_eq!(json["plays_facebook"], 10);
+        assert_eq!(json["duration"], 42.7);
+        assert_eq!(json["music"]["kind"], "original");
+        assert_eq!(json["music"]["title"], "Original audio");
+        assert_eq!(json["place"]["pk"], "77");
+        assert_eq!(json["place"]["lat"], 28.1);
+        assert_eq!(json["location"], "Somewhere");
+        assert_eq!(json["pinned"], true);
+        assert_eq!(json["paid_partnership"], true);
+        assert_eq!(json["caption_edited"], true);
+        assert_eq!(json["items"][0]["pk"], "5");
+        assert_eq!(json["items"][0]["alt"], "A view");
+        assert_eq!(json["items"][0]["duration"], 42.7);
+        assert_eq!(json["likes_hidden"], false);
+
+        // Shares turned off are no count, and a photo says none.
+        let off = Post::from_media(
+            &media(r#"{"pk":"6","reshare_count":6,"share_count_disabled":true}"#),
+            "x",
+        );
+        assert_eq!(post_json(&off, None)["shares"], Value::Null);
+        // A pk that is not digits is not passed on.
+        let odd = Post::from_media(&media(r#"{"pk":"6","user":{"pk":"4a2"}}"#), "x");
+        assert_eq!(post_json(&odd, None)["owner_pk"], Value::Null);
+    }
+
+    #[test]
+    fn a_length_reads_as_the_player_shows_it() {
+        assert_eq!(length(0.0), "0:00");
+        assert_eq!(length(42.7), "0:42");
+        assert_eq!(length(62.0), "1:02");
+        assert_eq!(length(3_723.0), "1:02:03");
+        assert_eq!(length(-5.0), "0:00");
+    }
+
+    #[test]
+    fn a_music_line_says_what_plays() {
+        let music = |kind: &str, title: Option<&str>, artist: Option<&str>| document::Music {
+            kind: kind.into(),
+            title: title.map(str::to_string),
+            artist: artist.map(str::to_string),
+            artist_username: None,
+        };
+        assert_eq!(
+            music_line(&music("song", Some("A Song"), Some("Singer"))).as_deref(),
+            Some("Music: A Song · Singer")
+        );
+        assert_eq!(
+            music_line(&music("original", Some("Original audio"), None)).as_deref(),
+            Some("Sound: Original audio")
+        );
+        assert_eq!(music_line(&music("song", None, Some(" "))), None);
+    }
+
+    /// A video's best tracks are read from its manifest only when wider than
+    /// its progressive file; compat drops them, best keeps them with the
+    /// ffmpeg that joins them.
+    #[test]
+    fn a_video_is_saved_at_its_best_only_when_asked_and_wider() {
+        let manifest = |width: u32| {
+            format!(
+                concat!(
+                    r#"<MPD><Representation bandwidth="1" mimeType="video/mp4" width="{w}" height="1920">"#,
+                    r#"<BaseURL>https://x.fbcdn.net/v</BaseURL></Representation>"#,
+                    r#"<Representation bandwidth="1" mimeType="audio/mp4">"#,
+                    r#"<BaseURL>https://x.fbcdn.net/a</BaseURL></Representation></MPD>"#
+                ),
+                w = width
+            )
+        };
+        let reel = |width: u32| {
+            Post::from_media(
+                &media(
+                    &serde_json::json!({
+                        "pk": "5", "media_type": 2,
+                        "video_versions": [{"url": "https://x.cdninstagram.com/r.mp4", "width": 720, "height": 1280}],
+                        "video_dash_manifest": manifest(width),
+                    })
+                    .to_string(),
+                ),
+                "x",
+            )
+        };
+        let wider = reel(1080);
+        let best = wider.items[0].best.as_ref().expect("wider than 720");
+        assert_eq!(best.video.url, "https://x.fbcdn.net/v");
+        assert_eq!(
+            best.audio.as_ref().map(|a| a.url.as_str()),
+            Some("https://x.fbcdn.net/a")
+        );
+        assert!(reel(720).items[0].best.is_none(), "not wider");
+
+        let compat = Videos::Compat { say_how: false }.prepare(vec![wider.file(0)]);
+        assert!(compat[0].best.is_none() && compat[0].ffmpeg.is_none());
+        let ffmpeg =
+            std::sync::Arc::new(Ffmpeg::find(Some(&std::env::current_exe().unwrap())).unwrap());
+        let at_best = Videos::Best(ffmpeg).prepare(vec![wider.file(0)]);
+        assert!(at_best[0].best.is_some() && at_best[0].ffmpeg.is_some());
     }
 
     #[test]

@@ -47,10 +47,24 @@ pub(super) async fn preflight(
     // line of `watch.toml` says is fine: `every = "5m"`, `cron = "0 9 * *"`,
     // `at = ["25:00"]`. All pass `config::parse`, which reads TOML, the schema
     // number and one key clash, and nothing else.
+    //
+    // A file that names no schedule at all is its own line, a warning: the
+    // schedule can come from the command line (`super::schedule::names_no_schedule`).
+    let no_schedule = configured
+        .as_ref()
+        .is_some_and(super::schedule::names_no_schedule);
     let schedule = configured
         .as_ref()
+        .filter(|_| !no_schedule)
         .map(|c| schedule_from(&WatchRunArgs::default(), Some(c)).map_err(|e| e.to_string()));
     let mut report = check::without_a_session(configured.as_ref(), schedule.as_ref(), now);
+    if no_schedule {
+        report.checked.push(check::Checked {
+            what: check::What::Schedule { next: Vec::new() },
+            verdict: check::Verdict::Warned,
+            problem: Some(check::Problem::NoSchedule),
+        });
+    }
 
     // Before the session, like `once` does, so an address that could never work
     // is reported even on a machine that cannot log in.
@@ -229,6 +243,8 @@ pub(super) async fn baseline_now(
         None,
         Printing::unattended(false),
         true,
+        // Asked for by hand, at the end of the wizard: due for nothing.
+        crate::engine::watch::RunTiming::by_hand(snob_core::clock::now()),
     )
     .await
     .into_result()
@@ -288,6 +304,23 @@ pub(super) fn describe_check(report: &crate::engine::check::CheckReport) -> Vec<
                     Some((_, at)) => format!("stored on {}", report::stored_on(*at)),
                     None => "nothing stored yet".to_string(),
                 },
+            ),
+            What::Posts {
+                target,
+                save_to,
+                baseline_at,
+            } => (
+                format!("{} posts", crate::app::target_label(target.as_deref())),
+                [
+                    baseline_at.map(|at| format!("seen since {}", report::stored_on(at))),
+                    save_to
+                        .as_deref()
+                        .map(|dir| format!("saved to {}", printable(dir))),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(", "),
             ),
         };
 

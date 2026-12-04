@@ -61,6 +61,7 @@ pub fn status(
             &health,
             &recorded.runs,
             &recorded.marks,
+            &recorded.posts,
             next,
         );
         crate::ui::say!("{}", serde_json::to_string_pretty(&document)?);
@@ -209,6 +210,15 @@ pub(super) struct MarkOf {
     pub(super) viewer: Viewer,
 }
 
+/// The receipt for one account's posts, with what to call it, whose database
+/// holds it, and how many of its new posts still owe a file.
+pub(super) struct PostsOf {
+    pub(super) mark: snob_store::store::watch_posts::Mark,
+    who: String,
+    pub(super) viewer: Viewer,
+    pub(super) owed: usize,
+}
+
 /// What every account's database says the monitor did.
 ///
 /// **Every database, not the account in use's.** A run reads each entry as its
@@ -223,6 +233,7 @@ struct Recorded {
     owed: deliveries::Owed,
     runs: Vec<RunOf>,
     marks: Vec<MarkOf>,
+    posts: Vec<PostsOf>,
     reported: Vec<HalfRead>,
 }
 
@@ -250,8 +261,10 @@ fn recorded(
             pk: account.pk(),
             username: crate::account::username(&registry, account.pk()).map(str::to_string),
         };
-        // Gone since it was listed: `purge` removed it meanwhile.
-        let Some(db) = Store::open_existing(&account)? else {
+        // Gone since it was listed: `purge` removed it meanwhile. Read and
+        // never written: `open_existing` migrates, compacts and checkpoints,
+        // and `status` says it writes nothing.
+        let Some(db) = Store::read_existing(&account)? else {
             continue;
         };
         recorded.read(&db, viewer, watched.as_deref(), destination.as_deref())?;
@@ -317,6 +330,14 @@ impl Recorded {
                 mark,
             });
         }
+        for mark in snob_store::store::watch_posts::all_marks(conn)? {
+            self.posts.push(PostsOf {
+                who: who(mark.account_pk)?,
+                viewer: viewer.clone(),
+                owed: snob_store::store::watch_posts::pending_saves(conn, mark.account_pk)?.len(),
+                mark,
+            });
+        }
         for (pk, kinds) in seen {
             self.reported.push(HalfRead {
                 who: who(pk)?,
@@ -363,6 +384,25 @@ impl Recorded {
                     ));
                 }
                 lines.push(format!("{line}."));
+                if let Some(timing) = timing_of(run) {
+                    let late = timing
+                        .late_by()
+                        .filter(|_| timing.late())
+                        .map(|late| {
+                            format!(
+                                ", {} late",
+                                snob_core::duration::format(std::time::Duration::from_secs(
+                                    late.unsigned_abs()
+                                ))
+                            )
+                        })
+                        .unwrap_or_default();
+                    lines.push(format!(
+                        "    It was due on {} and began on {}{late}.",
+                        report::stored_on(run.due_at.unwrap_or_default()),
+                        report::stored_on(timing.began_at),
+                    ));
+                }
             }
             if !ran {
                 lines.push("  It has not run yet.".to_string());
@@ -378,6 +418,29 @@ impl Recorded {
                     report::stored_on(mark.compared_at)
                 ));
             }
+            for PostsOf {
+                mark, who, owed, ..
+            } in self.posts.iter().filter(|of| of.viewer.pk == viewer.pk)
+            {
+                reported = true;
+                let last = match mark.reported_at {
+                    Some(at) => format!("a new one last reported on {}", report::stored_on(at)),
+                    None => "none new reported yet".to_string(),
+                };
+                let mut line = format!(
+                    "  {who}: posts seen since {}, last read on {}, {last}",
+                    report::stored_on(mark.baseline_at),
+                    report::stored_on(mark.read_at),
+                );
+                if *owed > 0 {
+                    line.push_str(&format!(
+                        "; {owed} still owe{} a file, saved by a run that finds {} on its pages",
+                        if *owed == 1 { "s" } else { "" },
+                        if *owed == 1 { "it" } else { "them" }
+                    ));
+                }
+                lines.push(format!("{line}."));
+            }
             if !reported {
                 lines.push("  It has not reported on anything yet.".to_string());
             }
@@ -392,6 +455,26 @@ impl Recorded {
 /// One missed run is a machine that was asleep, a laptop that was shut, a
 /// cooldown that ran long. Three is nobody coming back.
 const MISSED_BEFORE_FAILED: i64 = 3;
+
+/// When a recorded run was due and began, when it was recorded with both:
+/// what `status` and its `--json` tell a late run by. The jitter it was
+/// allowed is not recorded, so none is allowed here, which only ever calls a
+/// run late that the run itself, allowed its jitter, did not.
+pub(super) fn timing_of(run: &watch_store::Run) -> Option<crate::engine::watch::RunTiming> {
+    Some(crate::engine::watch::RunTiming {
+        ended_at: run.finished_at,
+        ..crate::engine::watch::RunTiming::due(
+            Some(run.due_at?),
+            run.began_at?,
+            std::time::Duration::ZERO,
+        )
+    })
+}
+
+/// How often the timer `watch unit` prints asks whether a run is due: a
+/// quarter of an hour (`unit::ASK_EVERY_MINUTES`), so a run under it starts
+/// up to that late, on time.
+const TIMER_ASKS_EVERY_SECS: i64 = 15 * 60;
 
 /// How long this configuration means the monitor may be silent for.
 ///
@@ -512,7 +595,20 @@ fn health(
     // A schedule the scheduler refuses is a monitor that cannot start.
     // `describe_config` prints the clauses without evaluating anything, so this
     // is where the schedule is built.
+    //
+    // **A file that names no schedule is not one of those**: the schedule can
+    // come from the command line, as `snob watch --every 6h` run as a service
+    // takes it, and calling that broken made a working monitor exit 1.
     if let Some(config) = config
+        && super::schedule::names_no_schedule(config)
+    {
+        at_least(Verdict::Warned);
+        notes.push(
+            "the file names no schedule, so it runs only where one is given on the command \
+             line, as \"snob watch --every 6h\""
+                .to_string(),
+        );
+    } else if let Some(config) = config
         && let Err(e) = schedule_from(&Default::default(), Some(config))
     {
         at_least(Verdict::Failed);
@@ -566,7 +662,16 @@ fn health(
     } else if let Some(gap) = gap
         && let Some(newest) = runs.iter().map(|r| r.run.started_at).max()
     {
-        let silent = now - newest;
+        // A run on time may still start this much after its moment: the
+        // jitter only ever delays it, and the timer `watch unit` prints asks
+        // once a quarter of an hour. Counted without it, a healthy monitor
+        // read as "one was due by now" for part of every cycle, and a probe on
+        // `--json` flickered.
+        let slack = config
+            .and_then(|c| schedule_from(&Default::default(), Some(c)).ok())
+            .map_or(0, |schedule| schedule.jitter().as_secs() as i64)
+            + TIMER_ASKS_EVERY_SECS;
+        let silent = (now - newest - slack).max(0);
         let missed = silent / gap.max(1);
         if missed >= MISSED_BEFORE_FAILED {
             at_least(Verdict::Failed);
@@ -599,6 +704,36 @@ fn health(
         run, who, watched, ..
     } in runs
     {
+        // Posts that a run could not look at for a reason that does not lift
+        // by itself, while its lists were read and the outcome says `ok`.
+        if *watched
+            && let Some(why) = run.posts_skipped.as_deref()
+            && matches!(why, "hidden" | "no_browser")
+        {
+            at_least(Verdict::Warned);
+            notes.push(format!(
+                "{who}'s posts could not be read on its last run ({})",
+                if why == "hidden" {
+                    "the account is private and not followed"
+                } else {
+                    "SNOB_NO_BROWSER is set, and a grid is read from the browser"
+                }
+            ));
+        }
+        // A last run that began well after the moment it was due for: the
+        // machine slept through it, the timer missed it, or it waited for the
+        // budget or a cooldown. Worth a look, and it ends with the next run
+        // on time.
+        if *watched
+            && let Some(timing) = timing_of(run).filter(|t| t.late())
+            && let Some(late) = timing.late_by()
+        {
+            at_least(Verdict::Warned);
+            notes.push(format!(
+                "{who}'s last run began {} after the moment it was due for",
+                snob_core::duration::format(std::time::Duration::from_secs(late.unsigned_abs()))
+            ));
+        }
         let Some(code) = run.outcome.as_ref().filter(|c| **c != RunOutcome::Ok) else {
             continue;
         };
@@ -681,7 +816,8 @@ fn health(
     if owed.given_up > 0 {
         at_least(Verdict::Warned);
         notes.push(format!(
-            "{} report(s) were given up on for being too old to be news",
+            "{} report(s) were given up on, too old, out of attempts or with no request that \
+             could be sent",
             owed.given_up
         ));
     }
@@ -706,13 +842,25 @@ pub(super) enum NextRun {
 /// (`scheduled::seed_as_stored`, read and never written). Costs nothing:
 /// no session, no request. `None` when the file names no schedule that can
 /// be built, or one that never comes round, which `health` says.
+///
+/// Since when a timer has asked is read too, never written, so a calendar
+/// that has never run says what `watch once --when-due` would answer
+/// (`schedule::due_asked_since`) rather than a moment it would not keep.
 fn next_run(paths: &AppPaths, config: &WatchConfig, now: Epoch) -> Option<NextRun> {
     let schedule = schedule_from(&Default::default(), Some(config)).ok()?;
     let last_run = super::scheduled::seed_as_stored(paths, &schedule).ok()?;
     if last_run.is_none() && !schedule.is_on_a_calendar() {
         return config.every.map(NextRun::AfterFirstStart);
     }
-    match schedule::due(&schedule, last_run, now, &chrono::Local) {
+    let asked_since = snob_store::store::shared::Shared::read_existing(paths)
+        .ok()
+        .flatten()
+        .and_then(|shared| shared.asked_since().ok().flatten());
+    let due = match asked_since {
+        Some(asked) => schedule::due_asked_since(&schedule, last_run, asked, now, &chrono::Local),
+        None => schedule::due(&schedule, last_run, now, &chrono::Local),
+    };
+    match due {
         schedule::Due::At(at) => Some(NextRun::At(at)),
         schedule::Due::Now { .. } => Some(NextRun::Now),
         schedule::Due::Never => None,
@@ -1103,6 +1251,9 @@ target = "self"
             // with any misspelling.
             outcome: Some(outcome.into()),
             changes: 0,
+            posts_skipped: None,
+            due_at: None,
+            began_at: None,
         }
     }
 
@@ -1908,6 +2059,7 @@ every = \"6h\"
             &health,
             &recorded.runs,
             &recorded.marks,
+            &recorded.posts,
             None,
         );
         let viewers: Vec<_> = document["last_runs"]
@@ -1921,5 +2073,147 @@ every = \"6h\"
             [(1.into(), 1.into()), (2.into(), 2.into())],
             "{document}"
         );
+    }
+
+    /// A run a little past its gap, by no more than the jitter and the
+    /// timer's quarter of an hour, is on time.
+    #[test]
+    fn a_run_late_by_the_jitter_and_the_timer_is_not_called_late() {
+        let configured = watch_toml("schema = 1\nevery = \"6h\"\njitter = \"15m\"\n");
+        let just_late = watch_store::Run {
+            started_at: NOW - Duration::from_secs(6 * 3_600 + 25 * 60),
+            ..ran(ExitCode::Ok)
+        };
+        let found = health(
+            Some(&configured),
+            &[of(&just_late)],
+            &[],
+            Default::default(),
+            NOW,
+            None,
+        );
+        assert_eq!(found.verdict, Verdict::Ok, "{:?}", found.notes);
+
+        let late = watch_store::Run {
+            started_at: NOW - Duration::from_secs(6 * 3_600 + 31 * 60),
+            ..ran(ExitCode::Ok)
+        };
+        let found = health(
+            Some(&configured),
+            &[of(&late)],
+            &[],
+            Default::default(),
+            NOW,
+            None,
+        );
+        assert_eq!(found.verdict, Verdict::Warned, "{:?}", found.notes);
+    }
+
+    /// A last run that began well after its moment is a note, and said
+    /// beside the run; one on time, or by hand, is not.
+    #[test]
+    fn a_run_that_began_late_is_noted() {
+        let configured = watch_toml("schema = 1\nevery = \"6h\"\n");
+        let late = watch_store::Run {
+            due_at: Some(NOW - Duration::from_secs(3 * 3_600)),
+            began_at: Some(NOW - Duration::from_secs(60)),
+            ..ran(ExitCode::Ok)
+        };
+        let found = health(
+            Some(&configured),
+            &[of(&late)],
+            &[],
+            Default::default(),
+            NOW,
+            None,
+        );
+        assert_eq!(found.verdict, Verdict::Warned, "{:?}", found.notes);
+        assert!(
+            found
+                .notes
+                .iter()
+                .any(|n| n.contains("after the moment it was due for")),
+            "{:?}",
+            found.notes
+        );
+
+        let on_time = watch_store::Run {
+            due_at: Some(NOW - Duration::from_secs(120)),
+            began_at: Some(NOW - Duration::from_secs(60)),
+            ..ran(ExitCode::Ok)
+        };
+        let found = health(
+            Some(&configured),
+            &[of(&on_time)],
+            &[],
+            Default::default(),
+            NOW,
+            None,
+        );
+        assert_eq!(found.verdict, Verdict::Ok, "{:?}", found.notes);
+    }
+
+    /// A file with no schedule is a warning, not a monitor that cannot start:
+    /// the schedule can come from the command line.
+    #[test]
+    fn a_file_with_no_schedule_is_a_warning() {
+        let bare = watch_toml("schema = 2\n");
+        let found = health(
+            Some(&bare),
+            &[of(&ran(ExitCode::Ok))],
+            &[],
+            Default::default(),
+            NOW,
+            None,
+        );
+        assert_eq!(found.verdict, Verdict::Warned, "{:?}", found.notes);
+        assert!(
+            found.notes.iter().any(|n| n.contains("names no schedule")),
+            "{:?}",
+            found.notes
+        );
+    }
+
+    /// A run that read the lists and could not look at the posts, for a
+    /// reason that does not lift by itself, is worth a note though its
+    /// outcome is `ok`; one that skipped them within the hour is not.
+    #[test]
+    fn posts_a_run_could_not_read_are_noted() {
+        let configured = watch_toml("schema = 1\nevery = \"6h\"\n");
+        let hidden = watch_store::Run {
+            posts_skipped: Some("hidden".into()),
+            ..ran(ExitCode::Ok)
+        };
+        let found = health(
+            Some(&configured),
+            &[of(&hidden)],
+            &[],
+            Default::default(),
+            NOW,
+            None,
+        );
+        assert_eq!(found.verdict, Verdict::Warned);
+        assert!(
+            found
+                .notes
+                .iter()
+                .any(|n| n.contains("posts could not be read")),
+            "{:?}",
+            found.notes
+        );
+
+        let recent = watch_store::Run {
+            posts_skipped: Some("not_verified".into()),
+            ..ran(ExitCode::Ok)
+        };
+        let found = health(
+            Some(&configured),
+            &[of(&recent)],
+            &[],
+            Default::default(),
+            NOW,
+            None,
+        );
+        assert_eq!(found.verdict, Verdict::Ok, "{:?}", found.notes);
     }
 }

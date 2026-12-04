@@ -10,9 +10,12 @@ use snob_core::Epoch;
 use snob_core::model::printable;
 use snob_ig::client::IgClient;
 use snob_ig::error::IgError;
+use snob_ig::model::PictureVersion;
+use snob_ig::model::dash::Track;
 
 use crate::cli::{DownloadSelection, Format};
 use crate::exit::{ExitCode, ExitError};
+use crate::ffmpeg::Ffmpeg;
 use crate::output::{self, Presentation, Rendered};
 use crate::report;
 use crate::ui;
@@ -72,6 +75,30 @@ pub struct Story {
     pub url: Option<String>,
     /// Accounts tagged in it, already filtered for a terminal.
     pub mentions: Vec<String>,
+    /// A small picture of it for a view to draw: a photo's own, a video's
+    /// cover ([`thumb_among`]). Not in the JSON contract.
+    pub thumb: Option<String>,
+}
+
+/// The narrowest picture at least this wide is a thumbnail. The views draw
+/// it in real pixels where the terminal can (`ui::graphics`), and the panel
+/// beside a post's text reaches some 600 pixels wide, so a picture of 320
+/// was drawn blown up and looked pixelated (Dennis, 2026-11-13); 640 fills
+/// it and is still a fraction of the full picture's bytes.
+const THUMB_WIDTH: u32 = 640;
+
+/// The picture a view draws small, of the `candidates` Instagram offers for
+/// one item (a video's are its cover): the narrowest at least
+/// [`THUMB_WIDTH`] wide, and when none is, the widest; on a tie, the one
+/// listed first. The one rule for posts, stories and highlights.
+pub(crate) fn thumb_among(candidates: &[PictureVersion]) -> Option<String> {
+    let width = |v: &&PictureVersion| v.width.unwrap_or(0);
+    candidates
+        .iter()
+        .filter(|v| width(v) >= THUMB_WIDTH)
+        .min_by_key(width)
+        .or_else(|| candidates.iter().rev().max_by_key(width))
+        .map(|v| v.url.clone())
 }
 
 /// Everything the story listing needs, gathered before anything is printed.
@@ -105,7 +132,7 @@ pub(crate) fn print_listing(
 /// The table a listing is drawn in, with its header and nothing else yet.
 pub(crate) fn listing_table(headers: &[&str], presentation: Presentation) -> Table {
     let mut table = Table::new();
-    table.load_preset(presets::UTF8_FULL_CONDENSED);
+    table.load_style(presets::UTF8_FULL_CONDENSED);
     table.set_content_arrangement(ContentArrangement::Dynamic);
     if let Some(width) = presentation.width {
         table.set_width(width);
@@ -115,6 +142,107 @@ pub(crate) fn listing_table(headers: &[&str], presentation: Presentation) -> Tab
         table.enforce_styling();
     }
     table
+}
+
+/// The most one small picture may weigh ([`small_pictures`]): half a
+/// megabyte. A thumbnail is the narrowest picture at least [`THUMB_WIDTH`]
+/// wide, some tens of kilobytes; where Instagram offered nothing that
+/// narrow it is the widest, and one past this is left out, not cut.
+pub(crate) const MAX_SMALL_PICTURE: usize = 512 * 1024;
+
+/// The most the small pictures of one listing weigh together: four
+/// megabytes, three pages of a grid at a hundred kilobytes a picture. They
+/// travel in the listing's JSON and from there into a model's context,
+/// which is no place for more.
+pub(crate) const MOST_SMALL_PICTURES: usize = 4 * 1024 * 1024;
+
+/// A small picture of each of `wanted`, a listing's things by their number
+/// in it and the address of each one's thumbnail (a video's is its cover),
+/// for a reader that looks rather than saves: `snob mcp`, which hands them
+/// to a model as images (`--small-pictures`). Each is `{of, mime, bytes,
+/// data}`, `data` the picture in base64, or `{of, missing}` saying why
+/// there is none: nothing was offered, it was past a ceiling, it could not
+/// be fetched, or what came is no picture.
+///
+/// **In the JSON, never on standard output as bytes**, and never an
+/// address: what is handed on is the picture, which names nobody and
+/// expires nowhere. Fetched from the CDN as every thumbnail a view draws
+/// is, one after another; nothing here is a request to Instagram, and
+/// nothing tells anybody what was looked at.
+pub(crate) async fn small_pictures(
+    client: &IgClient,
+    wanted: Vec<(usize, Option<String>)>,
+) -> Result<Vec<serde_json::Value>> {
+    use base64::Engine as _;
+
+    let mut pictures = Vec::with_capacity(wanted.len());
+    let mut total = 0usize;
+    for (of, address) in wanted {
+        let missing = |why: &str| serde_json::json!({ "of": of, "missing": why });
+        let Some(address) = address else {
+            pictures.push(missing("none is offered"));
+            continue;
+        };
+        if total >= MOST_SMALL_PICTURES {
+            pictures.push(missing("past what one answer carries"));
+            continue;
+        }
+        match client.download_capped(&address, MAX_SMALL_PICTURE).await {
+            Ok(bytes) => match picture_type(&bytes) {
+                Some(mime) => {
+                    total += bytes.len();
+                    pictures.push(serde_json::json!({
+                        "of": of,
+                        "mime": mime,
+                        "bytes": bytes.len(),
+                        "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
+                    }));
+                }
+                None => pictures.push(missing("what came is not a picture")),
+            },
+            Err(IgError::Canceled) => {
+                return Err(ExitError::new(ExitCode::Interrupted, "stopped").into());
+            }
+            // A push-back heard while a picture was fetched by the account's
+            // tab, or the cooldown one started: the run ends there, as any
+            // run does, and no further picture is asked for.
+            Err(e) if ends_the_run(&e) => return Err(e.into()),
+            // Not the error's own words: they can hold the address.
+            Err(_) => pictures.push(missing("it could not be fetched")),
+        }
+    }
+    Ok(pictures)
+}
+
+/// What kind of picture `bytes` are, by how they start: the three kinds
+/// Instagram serves. `None` for anything else, a video among them.
+fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+    let webp = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP");
+    match bytes {
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        _ if webp => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// A listing's JSON document with `pictures` beside what it lists
+/// ([`small_pictures`]). Without any, and for NDJSON, whose lines are the
+/// rows alone, the listing as it came.
+pub(crate) fn with_pictures(
+    text: String,
+    pictures: Option<Vec<serde_json::Value>>,
+) -> Result<String> {
+    let Some(pictures) = pictures else {
+        return Ok(text);
+    };
+    match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(serde_json::Value::Object(mut document)) => {
+            document.insert("pictures".into(), serde_json::Value::Array(pictures));
+            Ok(serde_json::to_string_pretty(&document)?)
+        }
+        _ => Ok(text),
+    }
 }
 
 /// A listing's rows as JSON: NDJSON is the rows alone, one to a line, and
@@ -479,6 +607,8 @@ pub(crate) async fn download_many(
             url: items[number - 1].url.clone(),
             what: format!("story {number}"),
             cap: MAX_STORY_BYTES,
+            best: None,
+            ffmpeg: None,
         })
         .collect();
     download_named(client, files, destination, "stories").await
@@ -486,7 +616,9 @@ pub(crate) async fn download_many(
 
 /// One file of a [`download_named`]: the number it is reported under, the
 /// name it is saved as (filtered, without its extension), where it is, what
-/// a sentence calls it, and the ceiling on its size.
+/// a sentence calls it, and the ceiling on its size; and for a post's video,
+/// its best tracks and the ffmpeg that joins them, when it is to be saved
+/// from those ([`save_file`]).
 #[derive(Debug, Clone)]
 pub(crate) struct Named {
     pub number: usize,
@@ -494,6 +626,205 @@ pub(crate) struct Named {
     pub url: Option<String>,
     pub what: String,
     pub cap: usize,
+    pub best: Option<Best>,
+    pub ffmpeg: Option<std::sync::Arc<Ffmpeg>>,
+}
+
+/// A video's widest track and its sound, from its DASH manifest, when they
+/// are wider than its progressive file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Best {
+    pub video: Track,
+    pub audio: Option<Track>,
+}
+
+/// The ceiling on a video saved from its best tracks, the two together. The
+/// largest best track of the capture of 2026-11-13 was 210.6 MB, past
+/// [`crate::posts::MAX_POST_BYTES`]; both stream to disk, so the ceiling is
+/// only there so that something endless cannot fill it. A pair past it is
+/// saved from the progressive file, said before a byte is fetched.
+pub const MAX_BEST_BYTES: u64 = 512 * 1024 * 1024;
+
+impl Best {
+    /// What the two tracks say they weigh, together.
+    fn bytes(&self) -> u64 {
+        let video = self.video.bytes.unwrap_or(0);
+        let audio = self.audio.as_ref().and_then(|a| a.bytes).unwrap_or(0);
+        video.saturating_add(audio)
+    }
+}
+
+/// `file` saved into `dir`: from its best tracks, joined by ffmpeg, when it
+/// has them and an ffmpeg to join them; from its progressive file otherwise,
+/// and when the join fails, which is said on standard error. Ctrl+C stops
+/// either.
+pub(crate) async fn save_file(client: &IgClient, file: &Named, dir: &Path) -> Result<Saved> {
+    let (saved, said) = save_file_saying(client, file, dir).await?;
+    if let Some(said) = said {
+        ui::warn(&said);
+    }
+    Ok(saved)
+}
+
+/// [`save_file`], with what it would have said handed back rather than
+/// written: a full-screen view draws on standard error, where a line written
+/// in the middle of a frame breaks it, and shows the sentence in its own
+/// note line instead.
+pub(crate) async fn save_file_saying(
+    client: &IgClient,
+    file: &Named,
+    dir: &Path,
+) -> Result<(Saved, Option<String>)> {
+    let (best, mut said) = joinable(file);
+    if let Some(best) = best {
+        if let Some(existing) = already_saved(dir, &file.stem) {
+            return Ok((Saved::Already(existing), None));
+        }
+        sweep_stale_parts(dir, &file.stem);
+        match joined(client, &file.stem, best, file.ffmpeg.as_deref(), dir).await {
+            Ok(part) => return Ok((place(&part, dir, &file.stem)?, None)),
+            // A stop, and a push-back: neither is a reason to go on to the
+            // smaller file, which would be one more fetch after a refusal.
+            Err(e) if stopped_the_run(&e) => return Err(e),
+            Err(e) => said = Some(smaller(file, &format!("{e:#}"))),
+        }
+    }
+    let saved = save_named(
+        client,
+        &file.stem,
+        file.url.as_deref(),
+        &file.what,
+        file.cap,
+        dir,
+    )
+    .await?;
+    Ok((saved, said))
+}
+
+/// [`save_file`] into `path`, replacing it as `-o` does, but only with a
+/// file that arrived whole.
+pub(crate) async fn save_file_to(client: &IgClient, file: &Named, path: &Path) -> Result<()> {
+    let (best, said) = joinable(file);
+    if let Some(said) = said {
+        ui::warn(&said);
+    }
+    if let Some(best) = best {
+        let dir = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        match joined(client, &file.stem, best, file.ffmpeg.as_deref(), dir).await {
+            Ok(part) => {
+                return std::fs::rename(&part, path).map_err(|e| {
+                    let _ = std::fs::remove_file(&part);
+                    anyhow::Error::new(e).context(format!("could not replace {}", path.display()))
+                });
+            }
+            Err(e) if was_canceled(&e) => return Err(e),
+            Err(e) => ui::warn(&smaller(file, &format!("{e:#}"))),
+        }
+    }
+    let url = file
+        .url
+        .as_deref()
+        .ok_or_else(|| anyhow!("{} has no downloadable version", file.what))?;
+    let mut out = output::Replacing::open(path)?;
+    client.download_to(url, file.cap, out.file()).await?;
+    out.commit()
+}
+
+/// The sentence for a video saved as the app's file because `why`.
+fn smaller(file: &Named, why: &str) -> String {
+    format!("{} is saved as the app's smaller file: {why}", file.what)
+}
+
+/// `file`'s best tracks, when they are to be what is saved: there are some,
+/// the sound can be joined (or there is none to join), and they weigh no
+/// more than [`MAX_BEST_BYTES`]; with the sentence that says so when they
+/// do not, for the caller to say where it can.
+fn joinable(file: &Named) -> (Option<&Best>, Option<String>) {
+    let Some(best) = file.best.as_ref() else {
+        return (None, None);
+    };
+    if best.audio.is_some() && file.ffmpeg.is_none() {
+        return (None, None);
+    }
+    if best.bytes() > MAX_BEST_BYTES {
+        let why = format!(
+            "its best tracks weigh {} MB, past {} MB",
+            best.bytes() / 1_000_000,
+            MAX_BEST_BYTES / 1_000_000
+        );
+        return (None, Some(smaller(file, &why)));
+    }
+    (Some(best), None)
+}
+
+/// The best tracks of `stem` fetched into `dir` and joined into one MP4,
+/// answered as the finished `.part` the caller moves into place. Every part
+/// is the process's own (its id in the name) and removed on any failure.
+async fn joined(
+    client: &IgClient,
+    stem: &str,
+    best: &Best,
+    ffmpeg: Option<&Ffmpeg>,
+    dir: &Path,
+) -> Result<PathBuf> {
+    let pid = std::process::id();
+    let video = dir.join(format!("{stem}.{pid}.v.part"));
+    let audio = dir.join(format!("{stem}.{pid}.a.part"));
+    let out = dir.join(format!("{stem}.{pid}.part"));
+    let cap = usize::try_from(MAX_BEST_BYTES).unwrap_or(usize::MAX);
+    let result = async {
+        fetch_track(client, &best.video.url, cap, &video).await?;
+        let (Some(track), Some(ffmpeg)) = (best.audio.as_ref(), ffmpeg) else {
+            // A video with no sound is its video track alone.
+            std::fs::rename(&video, &out)
+                .with_context(|| format!("could not move {}", video.display()))?;
+            return Ok(());
+        };
+        fetch_track(client, &track.url, cap, &audio).await?;
+        ffmpeg
+            .join(&video, &audio, &out, client.pacer().cancel_token())
+            .await
+    }
+    .await;
+    let _ = std::fs::remove_file(&video);
+    let _ = std::fs::remove_file(&audio);
+    match result {
+        Ok(()) => Ok(out),
+        Err(e) => {
+            let _ = std::fs::remove_file(&out);
+            Err(e)
+        }
+    }
+}
+
+/// One track from `url` into `part`, a file this creates, synced.
+async fn fetch_track(client: &IgClient, url: &str, cap: usize, part: &Path) -> Result<()> {
+    let mut file = output::create_new(part)?;
+    client.download_track_to(url, cap, &mut file).await?;
+    file.sync_all()
+        .with_context(|| format!("could not finish writing {}", part.display()))
+}
+
+/// `part` moved into `dir` as `<stem>.mp4`.
+fn place(part: &Path, dir: &Path, stem: &str) -> Result<Saved> {
+    let name = match output::default_path(dir, stem, "mp4") {
+        Ok(name) => name,
+        Err(e) => {
+            let _ = std::fs::remove_file(part);
+            return Err(e);
+        }
+    };
+    let path = dir.join(name);
+    if let Err(e) = std::fs::rename(part, &path) {
+        let _ = std::fs::remove_file(part);
+        return Err(
+            anyhow::Error::new(e).context(format!("could not move into place {}", path.display()))
+        );
+    }
+    Ok(Saved::Now(path))
 }
 
 /// [`download_many`] for any set of files of the CDN, each under the name it
@@ -533,15 +864,7 @@ pub(crate) async fn download_named(
             // so the only way this fails is the runtime shutting down, and
             // then there is nobody to report to.
             let _slot = slots.acquire_owned().await.ok()?;
-            let saved = save_named(
-                &client,
-                &file.stem,
-                file.url.as_deref(),
-                &file.what,
-                file.cap,
-                &dir,
-            )
-            .await;
+            let saved = save_file(&client, &file, &dir).await;
             Some((file.number, saved))
         });
     }
@@ -603,6 +926,63 @@ pub(crate) fn was_canceled(e: &anyhow::Error) -> bool {
         .any(|cause| matches!(cause.downcast_ref::<IgError>(), Some(IgError::Canceled)))
 }
 
+/// Whether `e` ends the run whatever it was fetching, rather than failing
+/// one file of several: the stop itself, a push-back of Instagram's, the
+/// cooldown one started, and a wait past `--max-wait`. They are the errors
+/// `IgClient::asset_from_the_page` hands on rather than trying the file
+/// another way, since a file fetched by the account's tab is a request
+/// Instagram can refuse.
+///
+/// **A loop over files that collects its failures asks this first.** A
+/// push-back counted as one file that failed lets the files after it be
+/// asked for, and the run end as a success, against "a hard stop on the
+/// first push-back" (AGENTS.md).
+pub(crate) fn ends_the_run(e: &IgError) -> bool {
+    matches!(
+        e,
+        IgError::Canceled
+            | IgError::WaitTooLong { .. }
+            | IgError::InCooldown { .. }
+            | IgError::RateLimited
+            | IgError::FeedbackRequired
+            | IgError::Challenge { .. }
+            | IgError::Checkpoint { .. }
+    )
+}
+
+/// [`ends_the_run`], for an error with its context around it.
+pub(crate) fn stopped_the_run(e: &anyhow::Error) -> bool {
+    e.chain()
+        .any(|cause| cause.downcast_ref::<IgError>().is_some_and(ends_the_run))
+}
+
+/// `text` with every address in it replaced by the word: a failure's
+/// sentence as a program is handed it (`post -d --json`, read by `snob
+/// mcp`). **An error of the network names the address it was fetching**
+/// (`reqwest` appends "for url (...)"), which for a file of the CDN is the
+/// signed address no agent is handed (`answer::without_media_addresses`
+/// makes null only a string that is an address as a whole).
+pub(crate) fn without_addresses(text: &str) -> String {
+    text.split(' ')
+        .map(|word| {
+            if word.contains("://") {
+                "(an address)"
+            } else {
+                word
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What `file`'s best tracks are declared to weigh when they are what a
+/// save tries first ([`joinable`]), and 0 when it goes straight to the one
+/// file: what a save that ends with the smaller file, or with none, may
+/// have fetched and thrown away, for a caller that bounds what it fetches.
+pub(crate) fn best_weight(file: &Named) -> u64 {
+    joinable(file).0.map_or(0, Best::bytes)
+}
+
 /// The bytes of one story, from the CDN.
 pub(crate) async fn bytes_of(client: &IgClient, story: &Story) -> Result<Vec<u8>> {
     let url = story
@@ -643,6 +1023,56 @@ pub(crate) fn default_name(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn track(url: &str, bytes: Option<u64>) -> Track {
+        Track {
+            url: url.into(),
+            width: Some(1080),
+            height: Some(1920),
+            bandwidth: None,
+            codecs: None,
+            bytes,
+        }
+    }
+
+    fn file(best: Option<Best>, ffmpeg: bool) -> Named {
+        Named {
+            number: 1,
+            stem: "a-b".into(),
+            url: Some("https://x.cdninstagram.com/p.mp4".into()),
+            what: "item 1".into(),
+            cap: 1,
+            best,
+            ffmpeg: ffmpeg.then(|| {
+                std::sync::Arc::new(Ffmpeg::find(Some(&std::env::current_exe().unwrap())).unwrap())
+            }),
+        }
+    }
+
+    /// Best tracks are what is saved only when their sound can be joined
+    /// (or there is none) and they weigh no more than the ceiling, which is
+    /// known before a byte is fetched.
+    #[test]
+    fn a_track_past_the_ceiling_falls_back_before_a_byte_is_fetched() {
+        let pair = |video: u64, audio: u64| Best {
+            video: track("https://x.fbcdn.net/v", Some(video)),
+            audio: Some(track("https://x.fbcdn.net/a", Some(audio))),
+        };
+        assert!(joinable(&file(Some(pair(30, 20)), true)).0.is_some());
+        let heavy = file(Some(pair(MAX_BEST_BYTES, 1)), true);
+        let (best, said) = joinable(&heavy);
+        assert!(best.is_none());
+        assert!(said.is_some_and(|s| s.contains("past 536 MB")), "said why");
+        // A sound with nothing to join it.
+        assert!(joinable(&file(Some(pair(30, 20)), false)).0.is_none());
+        // No sound needs no ffmpeg.
+        let silent = Best {
+            video: track("https://x.fbcdn.net/v", None),
+            audio: None,
+        };
+        assert!(joinable(&file(Some(silent), false)).0.is_some());
+        assert_eq!(joinable(&file(None, true)), (None, None));
+    }
 
     #[test]
     fn the_extension_comes_from_the_bytes() {
@@ -701,5 +1131,30 @@ mod tests {
             "something was made beside the directory: {left:?}"
         );
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    /// A push-back is not one file that failed: a loop that collects its
+    /// failures stops on it, and on nothing a single file can do.
+    #[test]
+    fn a_push_back_ends_the_run_and_a_file_that_failed_does_not() {
+        assert!(ends_the_run(&IgError::RateLimited));
+        assert!(ends_the_run(&IgError::FeedbackRequired));
+        assert!(ends_the_run(&IgError::Canceled));
+        let wrapped = anyhow::Error::new(IgError::RateLimited).context("could not save 3");
+        assert!(stopped_the_run(&wrapped));
+        assert!(!stopped_the_run(&anyhow::anyhow!("no space left")));
+    }
+
+    /// A failure's sentence handed to a program names no address: an error
+    /// of the network ends in the signed one it was fetching.
+    #[test]
+    fn a_failure_told_to_a_program_names_no_address() {
+        let said =
+            "error sending request for url (https://scontent.cdninstagram.com/v/a.mp4?sig=abc)";
+        assert_eq!(
+            without_addresses(said),
+            "error sending request for url (an address)"
+        );
+        assert_eq!(without_addresses("no space left"), "no space left");
     }
 }

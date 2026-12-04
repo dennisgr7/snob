@@ -196,6 +196,14 @@ impl Cli {
         let flag = match &self.command {
             Command::Login(args) if args.add => "--add",
             Command::Logout(args) if args.all => "--all",
+            // A server for one account and one for any are two servers.
+            #[cfg(feature = "mcp")]
+            Command::Mcp(args) if args.any_account => "--any-account",
+            #[cfg(feature = "mcp")]
+            Command::Mcp(McpArgs {
+                command: Some(McpCommand::Config(config)),
+                ..
+            }) if config.any_account => "--any-account",
             _ => return Ok(()),
         };
         if self.account.is_none() {
@@ -336,6 +344,12 @@ Environment:
                     a machine with none; Instagram can tell the difference
   SNOB_NO_OWNER     run this command's browser itself instead of sharing the
                     one background process, e.g. from a systemd timer
+  SNOB_FFMPEG       the ffmpeg that joins a video saved at its best, an
+                    absolute path, in place of the one on PATH
+  SNOB_THEME        \"brand\" draws the accent in snob's own pink rather than
+                    your terminal's magenta, where it shows 24-bit color
+  SNOB_IMAGES       how a picture is drawn, when the guess from your terminal
+                    is wrong: kitty, iterm, sixel, or blocks
   SNOB_CSRFTOKEN, SNOB_SIGNING_KEY
                     the two secrets a command line would otherwise carry;
                     see \"snob login --help\" and \"snob watch --help\"",
@@ -350,14 +364,23 @@ macro_rules! mcp_after_help {
         "Started by the agent's client, not typed: \"snob mcp config <client>\" \
                       prints what to add to its configuration. Each tool call runs one snob \
                       command, so the budget, the cooldown and consent hold exactly as they do \
-                      in a terminal. It offers the status, the lists and profiles; with \
-                      --allow-writes, follow and unfollow too. Each of those, and walking \
+                      in a terminal. It offers the status, the lists, what changed \
+                      between two stored captures of one, profiles, posts, stories and \
+                      highlights, with a small picture of each for an agent that asks to \
+                      look; \
+                      with --allow-writes, follow and unfollow too; with --downloads-dir, \
+                      saving a post's photos and videos into that directory, under names \
+                      snob gives them. Each write, and walking \
                       another account's lists, runs only after a yes for that one call, \
                       asked in the client when it can show a form, or else put to you by the \
                       agent in the chat (--confirm-in-chat narrows what that may cover). \
                       snob cannot tell who gave the yes, so keep the writes on \"ask\" in the \
-                      client's permissions. Never login, purge, the monitor or a \
-                      download.\n\n\
+                      client's permissions. Never login, purge or the monitor, and never \
+                      a file anywhere but in --downloads-dir. It acts as the active \
+                      account, or the one --account names; --any-account lets the agent see \
+                      the accounts signed in here and say which one a call acts as. It can \
+                      sign an account out of snob, after a yes that names it; signing in \
+                      stays yours.\n\n\
                       A call waits at most --max-wait for the request budget (five minutes \
                       when it is not given) and is refused past it; a list stopped that way \
                       continues next time. Calls that may reach Instagram run one at a time; \
@@ -420,7 +443,7 @@ pub enum Command {
 
     /// Where the account stands: session, budget, answers, cooldown, lists, monitor, agents, jobs
     #[command(
-        after_help = "Read from what is stored here; nothing is sent and nothing stored is \
+        after_help = "Read from what is stored here; nothing is sent to Instagram and nothing stored is \
                       changed, not even a database an older snob left, which is read as the \
                       current one without being migrated. With no section named, all of \
                       them; --budget, --cooldown, --session, --lists, --watch, --agents and \
@@ -500,7 +523,10 @@ pub enum Command {
                       compares the two newest whole captures of each list. A walk that \
                       stopped short is never one of the two: the accounts it missed would \
                       read as departures. \"snob snapshots\" lists the captures and their \
-                      ids.\n\n\
+                      ids. A whole capture is kept thirty days, and longer only while it is \
+                      the newest of its list or the one the monitor last reported against, \
+                      so a list walked by hand once a month has no earlier capture to compare \
+                      with.\n\n\
                       Examples:\n  snob changes\n  snob changes --list followers --since 7d\n  \
                       snob changes --since 2026-11-01\n  snob changes --from 12 --to 31 \
                       --format csv -o changes.csv"
@@ -514,7 +540,9 @@ pub enum Command {
                       list, when the walk ended (or began, for one still open), where it came \
                       from (a walk, or Instagram's own export through \"snob import dyi\"), \
                       how many accounts it holds and how many Instagram said the list had, \
-                      and why it stopped."
+                      and why it stopped. A whole capture is kept thirty days, once a day \
+                      swept by any command; the newest of each list, and the one the monitor \
+                      last reported against, are kept whatever their age."
     )]
     Snapshots(SnapshotsArgs),
 
@@ -564,8 +592,12 @@ pub enum Command {
                       -d, -o and -i as \"highlights\" does. Without the number, -d takes whole \
                       posts: \"-d 3\" saves everything in the third, \"-d all\" every post the \
                       listing read. --pages reads more than the first page; the view reads the \
-                      next one as you scroll to it. Each page is one request, and opening a post \
+                      next one as you scroll to it. --until <link> stops the listing at the \
+                      first page that holds that post, for a reader that already has the posts \
+                      from there on; give the newest few it has, since a pinned post never \
+                      stops it. Each page is one request, and opening a post \
                       in the view is two more: the post and its comments, as the app asks them. \
+                      Videos are saved at their best when ffmpeg is installed, as \"post\" says. \
                       Listing and downloading a post does not tell the account you looked."
     )]
     Posts(PostsArgs),
@@ -577,10 +609,27 @@ pub enum Command {
                       it, or the code in it; only the code is read, and nothing else in the \
                       address is sent. Two requests read the post and its first page of \
                       comments, as the app opens one, from the page it opens on, which is never \
-                      loaded; each further page of comments is one more. Videos are saved as the app plays them, 720 pixels wide at \
-                      most. Listing and downloading a post does not tell the account you looked."
+                      loaded; each further page of comments is one more. A video is saved at \
+                      its best, usually 1080 wide, when ffmpeg is installed, which joins its \
+                      picture and its sound into one MP4 without re-encoding (VP9, which \
+                      QuickTime does not play); without it, or with --quality compat, as the \
+                      app's 720-wide MP4. Listing and downloading a post does not tell the \
+                      account you looked."
     )]
     Post(PostArgs),
+
+    /// List the accounts that liked a post, as many as Instagram shows
+    #[command(
+        after_help = "The link is read as \"post\" reads it: only the code. Two requests, as \
+                      the app makes them when a post opens and its \"others\" under the likes \
+                      is clicked: the post, then its likers. Instagram shows about a hundred \
+                      of them, the accounts you know first, and never the whole list; the \
+                      count says how many there are, unless the owner hid it. They are other \
+                      people's accounts, so snob asks first, as it asks before reading somebody \
+                      else's followers; -y answers in advance. They count toward the accounts \
+                      a day may read."
+    )]
+    Likers(LikersArgs),
 
     /// Download a picture or a video from Instagram's CDN by its address
     #[command(
@@ -619,13 +668,18 @@ pub enum Command {
 
     /// Track an account over time and report what changed
     #[command(
-        after_help = "With no subcommand it stays up and runs on a schedule; the subcommands \
+        after_help = "It reports who followed and unfollowed an account, and who was renamed; \
+                      an [[account]] in watch.toml with an [account.posts] table also reports \
+                      its new posts, and with save_to = '<directory>' under it keeps their \
+                      photos and videos there. \"lists = false\" watches the posts alone, \
+                      which asks no consent.\n\n\
+                      With no subcommand it stays up and runs on a schedule; the subcommands \
                       are the things a person does by hand. \"--json\" here emits one JSON \
                       object per run, one per line -- what the list commands would call \
                       ndjson, spelled --json because each object is the state of one run.\n\n\
                       An account named like a subcommand -- \"status\", \"once\", \"diff\", \
-                      \"check\", \"setup\" -- is read as the subcommand; write it \"@status\" \
-                      to watch the account."
+                      \"check\", \"setup\", \"deliver\", \"unit\" -- is read as the \
+                      subcommand; write it \"@status\" to watch the account."
     )]
     Watch(WatchArgs),
 
@@ -651,7 +705,8 @@ pub enum Command {
                       talking to Instagram on your behalf: request \"Followers and following\" \
                       as HTML or JSON from Accounts Center, \"Download your information\", and \
                       point this at the zip, or the folder it was extracted into. It reads the \
-                      export and prints the answer; nothing is stored and nothing is sent. What \
+                      export and prints the answer; nothing is stored and nothing is sent to \
+                      Instagram. What \
                       it shows describes the moment Instagram built the export."
     )]
     Import(crate::commands::import::ImportCommand),
@@ -674,15 +729,84 @@ pub enum Command {
     )]
     Mcp(McpArgs),
 
+    /// Update snob to its latest release, the way it was installed
+    #[command(
+        after_help = "Without an option, asks GitHub for the latest release and, when it is newer, \
+                      updates this copy of snob after asking: with the package manager that \
+                      installed it (Homebrew, Scoop, WinGet, Cargo), by replacing itself where \
+                      the install script put it, or, for the .deb, with the apt command it \
+                      prints. Every download is checked against the release's SHA256SUMS.\n\n\
+                      snob also checks once a day on its own, downloads a newer release, and \
+                      applies it the next time it starts with no other snob running (or after \
+                      a restart); \"--auto\" says how much of that it does, and \
+                      SNOB_NO_UPDATE_CHECK=1 turns it off. Nothing here talks to Instagram."
+    )]
+    Update(UpdateArgs),
+
     /// The process that runs the browsers for every command (`owner`).
     /// Started by the commands themselves; nobody types it.
     #[command(name = crate::owner::COMMAND, hide = true)]
     BrowserOwner,
 
+    /// The updater's own processes (`update`): started by the commands;
+    /// nobody types them.
+    #[command(name = crate::update::COMMAND, hide = true, subcommand)]
+    Updater(UpdaterCommand),
+
     /// A job's own processes (`jobs`): started by the commands and by
     /// `snob mcp`; nobody types them.
     #[command(name = crate::jobs::start::COMMAND, hide = true, subcommand)]
     Job(JobCommand),
+}
+
+/// `snob update`.
+#[derive(Args, Debug)]
+pub struct UpdateArgs {
+    /// Only say whether a newer release is out; download nothing
+    #[arg(long, conflicts_with_all = ["status", "auto"])]
+    pub check: bool,
+
+    /// Say what the updater knows and has done, asking nobody
+    #[arg(long, conflicts_with = "auto")]
+    pub status: bool,
+
+    /// How much snob does on its own: off, notify (say a release is out),
+    /// download (and fetch it), or apply (and apply it when snob next starts
+    /// alone; the default)
+    #[arg(long, value_enum, value_name = "MODE")]
+    pub auto: Option<AutoUpdate>,
+
+    /// Print the updater's state as JSON once done
+    #[arg(long)]
+    pub json: bool,
+
+    #[command(flatten)]
+    pub consent: ConsentArgs,
+}
+
+/// `snob update --auto`.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoUpdate {
+    Off,
+    Notify,
+    Download,
+    Apply,
+}
+
+/// `snob __update`: the updater's background processes (`update`).
+#[derive(Subcommand, Debug)]
+pub enum UpdaterCommand {
+    /// Ask GitHub for the latest release, and fetch it when it is newer
+    Fetch,
+    /// Run the package manager's upgrade, once no snob runs
+    Apply(UpdaterApplyArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct UpdaterApplyArgs {
+    /// The binary the upgrade is for, which says how snob was installed
+    #[arg(long = "for", value_name = "PATH")]
+    pub exe: std::path::PathBuf,
 }
 
 /// `snob __job`: what starts, runs and reads a job (`jobs`).
@@ -952,8 +1076,15 @@ impl StatusSections {
 
 impl StatusArgs {
     /// The sections named, or every one when none was.
-    pub fn sections(&self) -> StatusSections {
-        let named = StatusSections {
+    /// Whether a section was named, which narrows the report to those
+    /// named; otherwise it is the whole report, the updater's state included.
+    pub fn names_a_section(&self) -> bool {
+        let s = self.sections_named();
+        s.session || s.budget || s.answers || s.cooldown || s.lists || s.watch || s.agents || s.jobs
+    }
+
+    fn sections_named(&self) -> StatusSections {
+        StatusSections {
             session: self.session,
             budget: self.budget,
             answers: self.answers,
@@ -962,17 +1093,12 @@ impl StatusArgs {
             watch: self.watch,
             agents: self.agents,
             jobs: self.jobs,
-        };
-        if named.session
-            || named.budget
-            || named.answers
-            || named.cooldown
-            || named.lists
-            || named.watch
-            || named.agents
-            || named.jobs
-        {
-            named
+        }
+    }
+
+    pub fn sections(&self) -> StatusSections {
+        if self.names_a_section() {
+            self.sections_named()
         } else {
             StatusSections {
                 session: true,
@@ -1022,6 +1148,14 @@ pub struct LogoutArgs {
     /// a script written for it still runs.
     #[arg(long, hide = true)]
     pub purge_profile: bool,
+
+    // Hidden: plumbing for `snob mcp` (`snob_logout`). The run signs out the
+    // account named here and no other: it is refused, with nothing signed
+    // out, unless the account it resolved is this one. `logout` with no
+    // account resolved signs every account out, which a call that named one
+    // must never come to, whatever the registry holds by then.
+    #[arg(long, hide = true, value_name = "USER", conflicts_with = "all")]
+    pub only: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -1623,7 +1757,9 @@ pub enum WatchCommand {
                       to run as often as you like and it never moves the monitor on: ask twice \
                       and you get the same answer.\n\n\
                       With nothing walked yet there is nothing to compare against. Run \
-                      \"snob followers\" or \"snob following\" once first."
+                      \"snob followers\" or \"snob following\" once first.\n\n\
+                      It is about the lists alone: new posts are only found by reading the \
+                      grid, which a diff never does."
     )]
     Diff(WatchDiffArgs),
 
@@ -1633,8 +1769,11 @@ pub enum WatchCommand {
                       Scheduler; \"snob watch\" with no subcommand schedules \
                       itself instead.\n\n\
                       It reads the account's counters and only walks a list if its counter moved, \
-                      so a run with nothing to report costs one request per watched account, \
-                      two the first time an account's name is seen. Unlike \"diff\", \
+                      so a run with nothing to report costs, from the browser, one request for \
+                      your own account and, for somebody else's, the four reads a profile is \
+                      opened with, five the first time its name is seen (one each with \
+                      SNOB_NO_BROWSER). An account whose posts are watched costs its profile \
+                      and one page of its grid on top, at most once an hour. Unlike \"diff\", \
                       this moves the monitor on: whatever it reports is not reported again.\n\n\
                       The first run on an account has nothing to compare against, so it reports \
                       nothing and says so."
@@ -1644,7 +1783,8 @@ pub enum WatchCommand {
     /// Write the configuration file, step by step
     #[command(
         after_help = "Asks how often to run, where to send the reports, and which accounts to \
-                      watch, then writes a file you can edit afterwards.\n\n\
+                      watch: for each, its lists, its new posts or both, and where to save the \
+                      posts' photos and videos. Then it writes a file you can edit afterwards.\n\n\
                       A token or a signing key goes into the system keyring, never into the \
                       file: it sits at a guessable path and would end up in every backup of \
                       your home directory. \"snob purge\" removes both."
@@ -1662,8 +1802,10 @@ pub enum WatchCommand {
                       Poll it hourly rather than by the minute: every invocation is charged to \
                       the same daily budget the walks draw on, and a probe that drains it \
                       causes the condition it is watching for.\n\n\
-                      Cost: one request per configured account, and from the browser one \
-                      more for another account until a list snob walked has named it. The \
+                      Cost: from the browser, the four reads a profile is opened with per \
+                      configured account, and one more for another account until a list snob \
+                      walked has named it; one each with SNOB_NO_BROWSER. An account whose \
+                      posts are watched costs nothing more. The \
                       session is checked from the page the browser already loaded, which \
                       costs none; with \
                       SNOB_NO_BROWSER it costs one request, and one more while the session has \
@@ -1696,8 +1838,9 @@ pub enum WatchCommand {
                       in watch.toml says it is due, so the schedule is kept in one place and \
                       a run that is not due sends nothing.\n\n\
                       With no argument, the unit for this system: systemd on Linux, launchd \
-                      on macOS, schtasks on Windows. The path printed is one that survives an \
-                      upgrade where the installer keeps one."
+                      on macOS, schtasks on Windows, which prints the PowerShell commands that \
+                      register a scheduled task, allowed to run on battery. The path printed is \
+                      one that survives an upgrade where the installer keeps one."
     )]
     Unit(WatchUnitArgs),
 }
@@ -2060,6 +2203,14 @@ pub struct MediaListArgs {
     /// Output format. Defaults to a table on a terminal and JSON in a pipe.
     #[arg(long, value_enum, conflicts_with_all = ["download", "all", "interactive"])]
     pub format: Option<StoryFormat>,
+
+    /// Put a small picture of each thing listed in the JSON listing, in
+    /// base64
+    // Hidden: plumbing for `snob mcp`, which hands them to a model as
+    // images, so that an agent can look at what it lists
+    // (`media::small_pictures`). A video's is its cover.
+    #[arg(long, hide = true, conflicts_with_all = ["download", "all", "interactive"])]
+    pub small_pictures: bool,
 }
 
 #[derive(Args, Debug)]
@@ -2122,11 +2273,38 @@ pub struct PostsArgs {
     )]
     pub pages: Option<u32>,
 
+    /// Stop reading pages once one holds this post, by its link or the code
+    /// in it: for a reader that already has the posts from there on.
+    /// Repeatable; --pages is then the most that is read, three when not
+    /// given
+    // A pinned post never stops the read (`posts::reached`), which is why
+    // it is repeatable: the newest few posts a reader has, of which one
+    // pinned or deleted since does not make the read go to its end.
+    #[arg(
+        long,
+        value_name = "LINK",
+        value_parser = post_link,
+        conflicts_with = "interactive"
+    )]
+    pub until: Vec<snob_ig::shortcode::Shortcode>,
+
     #[command(flatten)]
     pub action: MediaActionArgs,
 
     #[command(flatten)]
     pub list: MediaListArgs,
+
+    #[command(flatten)]
+    pub video: VideoArgs,
+}
+
+/// A post named on the command line by its link or its code, refused by
+/// clap (exit 2) when it is neither, before anything is asked of Instagram.
+/// **The value is not repeated in the refusal**: a link can carry the share
+/// token of whoever sent it.
+fn post_link(value: &str) -> Result<snob_ig::shortcode::Shortcode, String> {
+    snob_ig::shortcode::Shortcode::parse(value)
+        .map_err(|e| format!("{e}: give a post's or a reel's link, or the code in one"))
 }
 
 #[derive(Args, Debug)]
@@ -2135,11 +2313,105 @@ pub struct PostArgs {
     #[arg(value_name = "LINK")]
     pub link: String,
 
+    /// How many pages of comments the listing reads, up to 20, about
+    /// fifteen comments each, the first page included. The view reads the
+    /// next page as you reach it instead
+    // A count of pages, as `posts --pages`: a page is what is asked for, one
+    // request each. Twenty is `posts::MOST_COMMENT_PAGES`, and each page after
+    // the first waits as the app's "load more" is clicked
+    // (`pace::COMMENT_STEP_MS`). A download reads the first page alone, as the
+    // app opens a post with it.
+    #[arg(
+        long,
+        value_name = "PAGES",
+        value_parser = clap::value_parser!(u32).range(1..=20),
+        conflicts_with_all = ["interactive", "download"]
+    )]
+    pub comments: Option<u32>,
+
+    /// With -d, print what was saved as one JSON document on standard
+    /// output: each file's name and size, what failed, and where they are.
+    /// -o is then a directory, made when it is not there
+    // For a caller that reads the answer rather than the directory: a
+    // script, and `snob mcp`, which runs a download for an agent this way
+    // (`posts::save_telling`). The files go in one after another.
+    #[arg(long, requires = "download")]
+    pub json: bool,
+
+    /// Start no further file once this many bytes were fetched
+    // Hidden: plumbing for `snob mcp`, which bounds what one call of an
+    // agent's may fetch (`commands::mcp::tools::SAVE_AT_MOST`). The files
+    // not started are said in the document, under `left`.
+    #[arg(long, hide = true, requires = "json", value_name = "BYTES")]
+    pub save_at_most: Option<u64>,
+
+    /// Start no further file once the downloads have taken this long
+    // Hidden: plumbing for `snob mcp`, as `--save-at-most`
+    // (`commands::mcp::tools::SAVE_WITHIN`).
+    #[arg(
+        long,
+        hide = true,
+        requires = "json",
+        value_name = "DURATION",
+        value_parser = duration
+    )]
+    pub save_within: Option<std::time::Duration>,
+
     #[command(flatten)]
     pub action: MediaActionArgs,
 
     #[command(flatten)]
     pub list: MediaListArgs,
+
+    #[command(flatten)]
+    pub video: VideoArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct LikersArgs {
+    /// A post's or a reel's link, or the code in it
+    #[arg(value_name = "LINK")]
+    pub link: String,
+
+    #[command(flatten)]
+    pub output: OutputArgs,
+
+    #[command(flatten)]
+    pub consent: ConsentArgs,
+
+    #[command(flatten)]
+    pub agent: AgentArgs,
+
+    /// Send nothing and ask nothing: say what would refuse this read now
+    /// if an agent made it, or that nothing would
+    // Hidden: what `snob mcp` runs before it asks the person for a yes to a
+    // post's likers, so nobody says yes to a read that is then refused
+    // (`likers::check_ahead`), as `follow --check-ahead` is for a write.
+    #[arg(long, hide = true, conflicts_with = "confirmed_via")]
+    pub check_ahead: bool,
+}
+
+/// How a post's videos are saved.
+#[derive(Args, Debug, Default)]
+pub struct VideoArgs {
+    /// best: the widest video Instagram has, usually 1080, joined with its
+    /// sound by ffmpeg, which must be installed. compat: the app's 720-wide
+    /// MP4, which plays anywhere. Unset: best when ffmpeg is found, compat
+    /// otherwise
+    #[arg(long, value_enum, value_name = "QUALITY")]
+    pub quality: Option<Quality>,
+
+    /// The ffmpeg to join a video's tracks with, an absolute path, in place
+    /// of SNOB_FFMPEG and the one on PATH
+    #[arg(long, value_name = "PATH")]
+    pub ffmpeg: Option<std::path::PathBuf>,
+}
+
+/// What a video is saved as ([`VideoArgs::quality`]).
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quality {
+    Best,
+    Compat,
 }
 
 #[derive(Args, Debug)]
@@ -2295,6 +2567,39 @@ pub struct McpArgs {
             .range(1..=i64::from(snob_store::store::mcp_acts::MOST_WRITES_A_DAY))
     )]
     pub max_writes_per_day: Option<u32>,
+
+    /// Let the agent save posts' photos and videos into this directory,
+    /// which has to exist. The agent never chooses where a file goes or
+    /// what it is called, and nothing already there is written over
+    #[arg(long, value_name = "DIR", value_parser = downloads_dir)]
+    pub downloads_dir: Option<String>,
+
+    /// Let the agent see which accounts are signed in here and say, call by
+    /// call, which one it acts as. Without it the server acts as the active
+    /// account, or the one --account names, and no other
+    // Not with `--account`, which holds the server to one
+    // (`Cli::refuse_a_named_account`).
+    #[arg(long)]
+    pub any_account: bool,
+}
+
+/// `snob mcp --downloads-dir`: a directory that is there, as its absolute
+/// path, refused by clap (exit 2) otherwise. **It has to exist**: one made
+/// from a mistyped path would be files nobody finds, and making directories
+/// is not something a server started in the background should do. In UTF-8,
+/// since it becomes an argument of every download's command line
+/// (`commands::mcp::tools::download`).
+#[cfg(feature = "mcp")]
+fn downloads_dir(value: &str) -> Result<String, String> {
+    let path = std::path::Path::new(value);
+    if !path.is_dir() {
+        return Err("that is not a directory that exists; make it first".into());
+    }
+    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+    absolute
+        .to_str()
+        .map(str::to_string)
+        .ok_or_else(|| "its path is not valid UTF-8".to_string())
 }
 
 /// What `snob mcp` takes a yes in the chat for (`commands::mcp`, `consent`).
@@ -2419,9 +2724,22 @@ pub struct McpConfigArgs {
         long,
         value_name = "URL",
         value_parser = crate::commands::mcp::config::RemoteUrl,
-        conflicts_with_all = ["allow_writes", "confirm_in_chat", "max_writes_per_day"]
+        conflicts_with_all = [
+            "allow_writes",
+            "confirm_in_chat",
+            "max_writes_per_day",
+            "downloads_dir"
+        ]
     )]
     pub remote: Option<url::Url>,
+
+    /// Start it with --downloads-dir
+    #[arg(long, value_name = "DIR", value_parser = downloads_dir)]
+    pub downloads_dir: Option<String>,
+
+    /// Start it with --any-account
+    #[arg(long, conflicts_with = "remote")]
+    pub any_account: bool,
 
     /// Start it with --max-writes-per-day
     #[arg(

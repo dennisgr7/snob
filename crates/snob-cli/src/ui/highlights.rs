@@ -40,8 +40,12 @@ use crate::exit::ExitCode;
 use crate::media::{Saved, Story, save_story};
 use crate::report;
 use crate::ui::accounts::{self, Browsed, Picked};
+use crate::ui::browser::busy::Busy;
 use crate::ui::browser::input::{self, Action, Raw, page, watching_cancel_keys};
 use crate::ui::browser::scratch::{ABANDONED_AFTER, Scratch};
+use crate::ui::help;
+use crate::ui::preview;
+use crate::ui::stories;
 use crate::ui::tui::{self, Tui};
 
 /// Where the browser is, and what the arrow keys therefore move.
@@ -100,6 +104,9 @@ pub async fn browse(
     let mut list = TableState::default();
     let mut page_rows = 1usize;
     let mut switch_to: Option<Viewer> = None;
+    // The small picture drawn beside the list (`preview::Gallery`).
+    let pictures = preview::Gallery::draws();
+    let mut gallery = preview::Gallery::new();
 
     // `-i` on a numbered entry opens it before the first frame, and a folder
     // that cannot be opened leaves the user at the tray with the reason in
@@ -138,6 +145,7 @@ pub async fn browse(
                         &mut list,
                         &note,
                         colors,
+                        (pictures, &gallery),
                         &mut page_rows,
                     );
                 }
@@ -151,12 +159,33 @@ pub async fn browse(
                         &mut list,
                         &note,
                         colors,
+                        (pictures, &gallery),
                         &mut page_rows,
                     );
                 }
             })?;
 
-            let Some(action) = next_at(level).map_err(input::unreadable)? else {
+            // The small picture of what the cursor is on: a highlight's
+            // cover at the tray, an item's own inside one.
+            let wanted = match level {
+                Level::Tray => tray
+                    .entries
+                    .get(selected)
+                    .and_then(|entry| entry.cover.as_deref())
+                    .filter(|_| stories::room_for_a_picture(&tui, COVER)),
+                Level::Inside(index) => folders[index]
+                    .items
+                    .as_deref()
+                    .and_then(|items| items.get(selected))
+                    .and_then(|item| item.thumb.as_deref())
+                    .filter(|_| stories::room_for_a_picture(&tui, stories::STORY)),
+            };
+            gallery.want(wanted.filter(|_| pictures));
+            let read = gallery
+                .read(|address| Box::pin(async move { client.download(&address).await.ok() }))
+                .await
+                .map_err(input::unreadable)?;
+            let Some(action) = bound_from(level, read) else {
                 continue;
             };
             note.clear();
@@ -173,11 +202,30 @@ pub async fn browse(
                 Action::Last => selected = total.saturating_sub(1),
                 Action::Open => match level {
                     Level::Tray => {
-                        let (result, stopped) = watching_cancel_keys(
-                            client.pacer().cancel_token(),
-                            walk_in(client, tray, selected, &mut folders),
-                        )
-                        .await;
+                        let busy = Busy::begin(
+                            &mut tui,
+                            format!("Opening highlight {}...", selected + 1),
+                            |frame| {
+                                draw_tray(
+                                    frame,
+                                    tray,
+                                    &folders,
+                                    viewer,
+                                    &mut list,
+                                    &note,
+                                    colors,
+                                    (pictures, &gallery),
+                                    &mut page_rows,
+                                );
+                            },
+                        )?;
+                        let (result, stopped) = busy
+                            .run(
+                                &mut tui,
+                                client.pacer().cancel_token(),
+                                walk_in(client, tray, selected, &mut folders),
+                            )
+                            .await;
                         match result {
                             Ok(true) => level = Level::Inside(selected),
                             Ok(false) => note = empty_note(selected),
@@ -188,20 +236,40 @@ pub async fn browse(
                         }
                     }
                     Level::Inside(index) => {
+                        let busy = Busy::begin(
+                            &mut tui,
+                            format!("Opening item {}...", selected + 1),
+                            |frame| {
+                                draw_items(
+                                    frame,
+                                    tray,
+                                    index,
+                                    &folders[index],
+                                    viewer,
+                                    &mut list,
+                                    &note,
+                                    colors,
+                                    (pictures, &gallery),
+                                    &mut page_rows,
+                                );
+                            },
+                        )?;
                         let folder = &mut folders[index];
                         let items = folder.items.as_deref().unwrap_or_default();
-                        let (result, stopped) = watching_cancel_keys(
-                            client.pacer().cancel_token(),
-                            crate::ui::stories::open(
-                                client,
-                                &stem_of(tray, index),
-                                items,
-                                selected,
-                                &scratch,
-                                &mut folder.opened,
-                            ),
-                        )
-                        .await;
+                        let (result, stopped) = busy
+                            .run(
+                                &mut tui,
+                                client.pacer().cancel_token(),
+                                crate::ui::stories::open(
+                                    client,
+                                    &stem_of(tray, index),
+                                    items,
+                                    selected,
+                                    &scratch,
+                                    &mut folder.opened,
+                                ),
+                            )
+                            .await;
                         note = tui::opened_note(result);
                         if let Some(code) = stopped.leave() {
                             break Ok(code);
@@ -229,19 +297,39 @@ pub async fn browse(
                         }
                     }
                     Level::Inside(index) => {
+                        let busy = Busy::begin(
+                            &mut tui,
+                            format!("Saving item {}...", selected + 1),
+                            |frame| {
+                                draw_items(
+                                    frame,
+                                    tray,
+                                    index,
+                                    &folders[index],
+                                    viewer,
+                                    &mut list,
+                                    &note,
+                                    colors,
+                                    (pictures, &gallery),
+                                    &mut page_rows,
+                                );
+                            },
+                        )?;
                         let folder = &mut folders[index];
                         let items = folder.items.as_deref().unwrap_or_default();
-                        let (result, stopped) = watching_cancel_keys(
-                            client.pacer().cancel_token(),
-                            crate::ui::stories::keep(
-                                client,
-                                &stem_of(tray, index),
-                                items,
-                                selected,
-                                &mut folder.opened,
-                            ),
-                        )
-                        .await;
+                        let (result, stopped) = busy
+                            .run(
+                                &mut tui,
+                                client.pacer().cancel_token(),
+                                crate::ui::stories::keep(
+                                    client,
+                                    &stem_of(tray, index),
+                                    items,
+                                    selected,
+                                    &mut folder.opened,
+                                ),
+                            )
+                            .await;
                         note = tui::saved_note(result, &mut receipts);
                         if let Some(code) = stopped.leave() {
                             break Ok(code);
@@ -269,6 +357,7 @@ pub async fn browse(
                                 &mut list,
                                 &note,
                                 colors,
+                                (pictures, &gallery),
                                 &mut page_rows,
                             ),
                             Level::Inside(index) => draw_items(
@@ -280,6 +369,7 @@ pub async fn browse(
                                 &mut list,
                                 &note,
                                 colors,
+                                (pictures, &gallery),
                                 &mut page_rows,
                             ),
                         })
@@ -291,6 +381,109 @@ pub async fn browse(
                             break Ok(ExitCode::Ok);
                         }
                         Picked::Leave(code) => break Ok(code),
+                    }
+                }
+                Action::Web => {
+                    note = tui::web_note(&tui::page_of(&tray.username), &mut receipts);
+                }
+                Action::Help => {
+                    let (title, keys) = match level {
+                        Level::Tray => ("Highlights", TRAY_KEYS.to_vec()),
+                        Level::Inside(_) => (
+                            "A highlight",
+                            preview::with_key(crate::ui::stories::FOLDER_KEYS),
+                        ),
+                    };
+                    help::show(&mut tui, title, &keys, |frame| match level {
+                        Level::Tray => draw_tray(
+                            frame,
+                            tray,
+                            &folders,
+                            viewer,
+                            &mut list,
+                            &note,
+                            colors,
+                            (pictures, &gallery),
+                            &mut page_rows,
+                        ),
+                        Level::Inside(index) => draw_items(
+                            frame,
+                            tray,
+                            index,
+                            &folders[index],
+                            viewer,
+                            &mut list,
+                            &note,
+                            colors,
+                            (pictures, &gallery),
+                            &mut page_rows,
+                        ),
+                    })?;
+                }
+                // An item of a highlight: the tray's rows are folders, and a
+                // folder has no picture to draw.
+                Action::Preview => {
+                    if let Level::Inside(index) = level {
+                        let kind = folders[index]
+                            .items
+                            .as_deref()
+                            .and_then(|items| items.get(selected))
+                            .map(|item| item.kind);
+                        if let Some(why) = preview::refused(kind) {
+                            note = why;
+                        } else if kind.is_some() {
+                            let busy = Busy::begin(
+                                &mut tui,
+                                format!("Fetching item {}...", selected + 1),
+                                |frame| {
+                                    draw_items(
+                                        frame,
+                                        tray,
+                                        index,
+                                        &folders[index],
+                                        viewer,
+                                        &mut list,
+                                        &note,
+                                        colors,
+                                        (pictures, &gallery),
+                                        &mut page_rows,
+                                    );
+                                },
+                            )?;
+                            let folder = &mut folders[index];
+                            let items = folder.items.as_deref().unwrap_or_default();
+                            let (file, stopped) = busy
+                                .run(
+                                    &mut tui,
+                                    client.pacer().cancel_token(),
+                                    crate::ui::stories::fetched(
+                                        client,
+                                        &stem_of(tray, index),
+                                        items,
+                                        selected,
+                                        &scratch,
+                                        &mut folder.opened,
+                                    ),
+                                )
+                                .await;
+                            if let Some(code) = stopped.leave() {
+                                break Ok(code);
+                            }
+                            note = preview::show_file(&mut tui, file, |frame| {
+                                draw_items(
+                                    frame,
+                                    tray,
+                                    index,
+                                    &folders[index],
+                                    viewer,
+                                    &mut list,
+                                    &note,
+                                    colors,
+                                    (pictures, &gallery),
+                                    &mut page_rows,
+                                );
+                            })?;
+                        }
                     }
                 }
                 Action::None => {}
@@ -320,14 +513,17 @@ pub async fn browse(
 /// inside a folder Esc walks back out to the tray, as it does from the same
 /// folder opened from the profile card and from a post to its grid. At the
 /// tray, the top level, it leaves.
-fn next_at(level: Level) -> std::io::Result<Option<Action>> {
-    Ok(match input::read(input::tick())? {
+fn bound_from(level: Level, read: Raw) -> Option<Action> {
+    match read {
         Raw::Tick | Raw::Resized => None,
         // Swallowed whole, as `input::next` does: a paste is no command.
         Raw::Paste(_) => Some(Action::None),
         Raw::Key(key) => Some(bound_at(level, key)),
-    })
+    }
 }
+
+/// A highlight's cover is a square crop.
+const COVER: (u16, u16) = (1, 1);
 
 /// One key at `level`. See [`next_at`].
 fn bound_at(level: Level, key: KeyEvent) -> Action {
@@ -336,6 +532,21 @@ fn bound_at(level: Level, key: KeyEvent) -> Action {
         (_, action) => action,
     }
 }
+
+/// What `?` shows over the tray. Inside a highlight the keys are those of
+/// any list of items, `stories::FOLDER_KEYS`.
+const TRAY_KEYS: &[help::Key] = &[
+    help::MOVE,
+    help::PAGE,
+    help::ENDS,
+    help::key("enter → l", "open the highlight", KeyCode::Enter),
+    help::key("d", "save all of it here", KeyCode::Char('d')),
+    help::ACCOUNT,
+    help::WEB,
+    help::REDRAW,
+    help::QUIT,
+    help::STOP,
+];
 
 /// `someone-2` for the entry at `index`: the command's own stem, so the
 /// browser and `-d` write the very same names. The command counts from one
@@ -488,6 +699,7 @@ fn draw_tray(
     list: &mut TableState,
     note: &str,
     colors: bool,
+    (pictures, gallery): (bool, &preview::Gallery<'_>),
     page_rows: &mut usize,
 ) {
     let total = tray.entries.len();
@@ -499,7 +711,13 @@ fn draw_tray(
         colors,
         tui::list_padding(area),
     );
-    let inner = block.inner(area);
+    let whole = block.inner(area);
+    // The cover of the highlight under the cursor, to the right of the
+    // list where the run draws pictures and there is room.
+    let (inner, cover) = match stories::picture_beside(whole, COVER).filter(|_| pictures) {
+        Some((list, cover)) => (list, Some(cover)),
+        None => (whole, None),
+    };
     // One row of the interior belongs to the header.
     let viewport = (inner.height as usize).saturating_sub(1).max(1);
     *page_rows = viewport;
@@ -511,7 +729,7 @@ fn draw_tray(
     );
     block = block.title_bottom(tui::footer(
         note,
-        "↑↓ move · enter open · d save all · a account · q quit",
+        "↑↓ move · enter open · d save all · a account · ? keys · q quit",
         colors,
     ));
     frame.render_widget(block, area);
@@ -549,6 +767,18 @@ fn draw_tray(
     if !fits {
         tui::scrollbar(frame, area, total, selected, viewport as u16);
     }
+    if let Some(place) = cover {
+        preview::Beside {
+            on: pictures,
+            picture: tray
+                .entries
+                .get(selected)
+                .and_then(|entry| entry.cover.as_deref())
+                .and_then(|address| gallery.get(address)),
+            cover: false,
+        }
+        .draw_in(frame, place, colors);
+    }
 }
 
 /// Draws one folder's items, under the folder's own name, through the one
@@ -564,9 +794,11 @@ fn draw_items(
     list: &mut TableState,
     note: &str,
     colors: bool,
+    (pictures, gallery): (bool, &preview::Gallery<'_>),
     page_rows: &mut usize,
 ) {
     let items = folder.items.as_deref().unwrap_or_default();
+    let selected = list.selected().unwrap_or(0);
     crate::ui::stories::draw_items_view(
         frame,
         folder_title(&tray.username, &tray.entries[index], index, items.len()),
@@ -577,6 +809,7 @@ fn draw_items(
         list,
         note,
         colors,
+        stories::beside(pictures, items, selected, gallery),
         page_rows,
     );
 }
@@ -644,6 +877,7 @@ mod tests {
             declared_items: declared,
             created_at: None,
             updated_at: None,
+            cover: None,
         }
     }
 
@@ -657,6 +891,7 @@ mod tests {
                         expiring_at: None,
                         url: None,
                         mentions: Vec::new(),
+                        thumb: None,
                     })
                     .collect()
             }),
@@ -687,6 +922,7 @@ mod tests {
                     &mut list,
                     "",
                     false,
+                    (false, &preview::Gallery::new()),
                     &mut page_rows,
                 );
             })
@@ -760,6 +996,7 @@ mod tests {
                     &mut list,
                     "",
                     false,
+                    (false, &preview::Gallery::new()),
                     &mut page_rows,
                 );
             })
@@ -774,5 +1011,13 @@ mod tests {
         assert!(first.contains("1."), "{first}");
         assert!(first.contains("photo"), "{first}");
         assert!(tui::row_text(&terminal, 7).contains("← back"));
+    }
+
+    /// Every key the tray's box names is bound to something.
+    #[test]
+    fn every_key_the_help_names_does_something() {
+        for key in TRAY_KEYS {
+            assert_ne!(input::action_of(key.press), Action::None, "{}", key.keys);
+        }
     }
 }

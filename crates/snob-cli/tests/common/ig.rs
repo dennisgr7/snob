@@ -135,6 +135,16 @@ pub struct Person {
     /// Its profile query names its full-size picture.
     pub full_size_picture: bool,
     pub posts: u64,
+    /// How many posts it has published since those: each newer than every
+    /// one before it, and **no post changes its pk as these arrive**, which
+    /// is what lets a test come back another day ([`newer_post`]).
+    pub newer: u64,
+    /// The posts it pinned, each by its place in its grid counted from its
+    /// newest (0): its grid serves them first, in this order, however old.
+    pub pinned: Vec<u64>,
+    /// The posts it deleted or archived, by their number in [`post_pk`]:
+    /// gone from its grid and its count, so the older ones move up.
+    pub deleted: Vec<u64>,
 }
 
 impl Person {
@@ -152,6 +162,9 @@ impl Person {
             anonymous_picture: false,
             full_size_picture: true,
             posts: 3,
+            newer: 0,
+            pinned: Vec::new(),
+            deleted: Vec::new(),
         }
     }
 }
@@ -600,7 +613,7 @@ impl World {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path_regex(r"^/api/v1/media/\d+/(info|comments)/$"))
+            .and(path_regex(r"^/api/v1/media/\d+/(info|comments|likers)/$"))
             .respond_with(Posts(self.clone()))
             .mount(&server)
             .await;
@@ -1225,11 +1238,12 @@ fn relay_answered(
             .push(field(&form, "variables").unwrap_or_default().into());
     }
     let answer = state.relay_answer(operation, &variables, viewer);
-    match operation.family() {
-        Family::RelayQuery => {
-            ResponseTemplate::new(200).set_body_raw(answer.to_string(), "text/javascript")
-        }
-        Family::Relay => json_answer(answer),
+    // Every read answered on either endpoint in the capture of 2026-11-13
+    // came as `text/javascript` (176 of 176 on `/api/graphql`); no write was
+    // in it, so a write keeps the type it had.
+    match operation.write() {
+        None => ResponseTemplate::new(200).set_body_raw(answer.to_string(), "text/javascript"),
+        Some(_) => json_answer(answer),
     }
 }
 
@@ -1518,7 +1532,7 @@ impl State {
                     .and_then(Value::as_str)
                     .and_then(|name| self.named(name).map(|p| p.pk))
                     .filter(|pk| self.may_see(viewer, *pk));
-                let posts: Vec<Value> = shown.map(|pk| self.posts_of(pk)).unwrap_or_default();
+                let posts: Vec<Value> = shown.map(|pk| self.grid_of(pk)).unwrap_or_default();
                 let page: Vec<Value> = posts
                     .iter()
                     .skip(after)
@@ -1614,7 +1628,7 @@ impl State {
             "category": null,
             "follower_count": self.followers(pk).len(),
             "following_count": self.following(pk).len(),
-            "media_count": person.posts,
+            "media_count": person.posts + person.newer - person.deleted.len() as u64,
             "profile_pic_url": self.media(&format!("{pk}-small")),
             "hd_profile_pic_url_info": person
                 .full_size_picture
@@ -1633,8 +1647,14 @@ impl State {
     /// photos. Each is liked by `user2` among others, and mentions `user3`.
     fn posts_of(&self, pk: u64) -> Vec<Value> {
         let person = self.account(pk);
-        (0..person.posts)
-            .map(|n| {
+        // The posts published since come first, the last of them first.
+        (0..person.newer)
+            .rev()
+            .map(|k| NEWER_FROM + k)
+            .chain(0..person.posts)
+            .filter(|n| !person.deleted.contains(n))
+            .enumerate()
+            .map(|(place, n)| {
                 let media = post_pk(pk, n);
                 let code = code_of(media);
                 let picture = |name: &str| {
@@ -1647,7 +1667,11 @@ impl State {
                     "pk": media.to_string(),
                     "id": format!("{media}_{pk}"),
                     "code": code,
-                    "taken_at": 1_790_000_000 - (n as i64) * 86_400,
+                    "taken_at": if n >= NEWER_FROM {
+                        1_790_000_000 + ((n - NEWER_FROM + 1) as i64) * 86_400
+                    } else {
+                        1_790_000_000 - (n as i64) * 86_400
+                    },
                     "media_type": 1,
                     "product_type": "feed",
                     "caption": { "text": format!("post {n} with @user3"), "pk": "1" },
@@ -1655,9 +1679,20 @@ impl State {
                     "comment_count": COMMENTS,
                     "like_and_view_counts_disabled": false,
                     "top_likers": ["user2"],
+                    // The faces under a post, one of them with no name, as
+                    // some were in the capture of 2026-11-13.
+                    "facepile_top_likers": [
+                        { "pk": "1002", "username": "user2" },
+                        { "id": "1003", "profile_pic_url": self.media("face") },
+                    ],
                     "usertags": null,
                     "coauthor_producers": [],
                     "user": { "pk": pk.to_string(), "username": person.username },
+                    // By its place, as `Person::pinned` names it and
+                    // `grid_of` serves it, so a post keeps its pin only
+                    // while the newer ones that push it down say so.
+                    "timeline_pinned_user_ids":
+                        if person.pinned.contains(&(place as u64)) { vec![pk] } else { Vec::new() },
                     "image_versions2": picture(&media.to_string()),
                     "video_versions": null,
                     "carousel_media": null,
@@ -1691,15 +1726,35 @@ impl State {
                         post["media_type"] = json!(2);
                         post["product_type"] = json!("clips");
                         post["play_count"] = json!(1234);
+                        post["facepile_top_likers"] = Value::Null;
                         post["video_versions"] = json!([
                             { "type": 101, "width": 720, "height": 1280, "url": self.video(&media.to_string()) },
                             { "type": 102, "width": 720, "height": 1280, "url": self.video(&media.to_string()) },
                         ]);
                     }
+                    // Hidden counts, whose like count is the placeholder 3.
+                    2 => {
+                        post["like_count"] = json!(3);
+                        post["like_and_view_counts_disabled"] = json!(true);
+                    }
                     _ => {}
                 }
                 post
             })
+            .collect()
+    }
+
+    /// The posts of account `pk` in its grid's order: the ones it pinned
+    /// first, then the rest from the newest.
+    fn grid_of(&self, pk: u64) -> Vec<Value> {
+        let pinned = self.account(pk).pinned;
+        let posts = self.posts_of(pk);
+        let at = |n: &u64| posts.get(*n as usize).cloned();
+        let rest = (0..posts.len() as u64).filter(|n| !pinned.contains(n));
+        pinned
+            .iter()
+            .filter_map(at)
+            .chain(rest.filter_map(|n| at(&n)))
             .collect()
     }
 
@@ -1710,7 +1765,11 @@ impl State {
         if !self.people.contains_key(&owner) || !self.may_see(viewer, owner) {
             return None;
         }
-        self.posts_of(owner).into_iter().nth(n as usize)
+        let _ = n;
+        let pk = media.to_string();
+        self.posts_of(owner)
+            .into_iter()
+            .find(|post| post["pk"] == pk.as_str())
     }
 
     /// A video's address on the fake: an MP4, as the CDN serves one.
@@ -2040,6 +2099,16 @@ pub fn post_pk(owner: u64, n: u64) -> u64 {
     FIRST_POST + owner * POST_STRIDE + n
 }
 
+/// Where the posts an account published later are numbered from
+/// (`Person::newer`), past any number its first posts take.
+const NEWER_FROM: u64 = 500;
+
+/// The pk of the `k`-th post account `owner` published since its first
+/// ones, counted from 0.
+pub fn newer_post(owner: u64, k: u64) -> u64 {
+    post_pk(owner, NEWER_FROM + k)
+}
+
 /// The code a post's address carries: its pk in base64url, eleven
 /// characters, as Instagram writes it.
 pub fn code_of(pk: u64) -> String {
@@ -2085,6 +2154,38 @@ impl Respond for Posts {
                 return wrong("the info read takes no query");
             }
             return json_answer(json!({ "items": [post], "num_results": 1, "status": "ok" }));
+        }
+        // A sample of four, the viewer following the first, and the count
+        // the post has, or a real one behind hidden counts: as the answer of
+        // the capture of 2026-11-13 is shaped, with no cursor.
+        if *kind == "likers" {
+            if !query.is_empty() {
+                return wrong("the likers read takes no query");
+            }
+            let count = if post["like_and_view_counts_disabled"] == json!(true) {
+                json!(40)
+            } else {
+                post["like_count"].clone()
+            };
+            let users: Vec<Value> = (0..4u64)
+                .map(|n| {
+                    json!({
+                        "pk": (FIRST_USER + n).to_string(),
+                        "username": format!("user{n}"),
+                        "full_name": format!("User {n}"),
+                        "is_private": false,
+                        "is_verified": false,
+                        "profile_pic_url": state.media(&format!("face{n}")),
+                        "friendship_status": { "following": n == 0, "followed_by": n == 1 },
+                    })
+                })
+                .collect();
+            return json_answer(json!({
+                "users": users,
+                "user_count": count,
+                "follow_ranking_token": "invented",
+                "status": "ok",
+            }));
         }
         let keys: Vec<&str> = query.iter().map(|(k, _)| k.as_str()).collect();
         let offset = match keys.as_slice() {
@@ -2228,7 +2329,9 @@ impl State {
             "profile_pic_url_hd": self.media(&format!("{pk}-hd")),
             "edge_followed_by": { "count": followers.len() },
             "edge_follow": { "count": self.following(pk).len() },
-            "edge_owner_to_timeline_media": { "count": person.posts },
+            "edge_owner_to_timeline_media": {
+                "count": person.posts + person.newer - person.deleted.len() as u64
+            },
             "edge_mutual_followed_by": {
                 "count": mutual.len(),
                 "edges": mutual.iter().take(3).map(|pk| json!({ "node": { "username": self.account(*pk).username } })).collect::<Vec<_>>(),

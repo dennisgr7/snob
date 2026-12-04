@@ -78,6 +78,9 @@ fn command_of(program: &Path, root: &Path, instagram: Option<&MockServer>) -> Co
     // A run that inherits a terminal would try to draw a progress bar and, in
     // the wizard's case, ask a question. Neither is what is under test here.
     command.env("NO_COLOR", "1");
+    // No ffmpeg unless a test names one: whether the machine running the
+    // tests has one must not change what a download saves.
+    command.env("SNOB_FFMPEG", root.join("no-ffmpeg-here"));
     for inherited in [
         "SNOB_ACCOUNT",
         "SNOB_CSRFTOKEN",
@@ -89,6 +92,7 @@ fn command_of(program: &Path, root: &Path, instagram: Option<&MockServer>) -> Co
         "SSH_CONNECTION",
         "SSH_CLIENT",
         "SSH_TTY",
+        "SNOB_TEST_UPDATE_ORIGIN",
     ] {
         command.env_remove(inherited);
     }
@@ -496,14 +500,34 @@ async fn a_change_reaches_the_receiver_signed_and_only_once() {
         "the first run lays a baseline and has nothing to report"
     );
 
-    // Somebody left, a day later.
+    // Somebody left, a day later, and the run signs what it sends.
     a_day_passes(tmp.path());
     let second = fake_instagram(2, 2).await;
-    let out = snob(tmp.path(), Some(&second), &["watch", "once"]);
+    let key = "a-shared-secret-of-at-least-32-characters";
+    let out = snob(
+        tmp.path(),
+        Some(&second),
+        &["watch", "once", "--sign-with", key],
+    );
     assert!(out.status.success(), "{}", stderr(&out));
 
     let sent = posted(&n8n).await;
     assert_eq!(sent.len(), 1, "a change is reported once");
+    let signature = sent[0]
+        .headers
+        .get("x-snob-signature")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert_eq!(
+        signature,
+        snob_core::watch::sign::sign(
+            std::str::from_utf8(&sent[0].body).expect("the body is text"),
+            &snob_core::secret::Secret::new(key)
+        ),
+        "the signature is the HMAC of the bytes sent"
+    );
+    assert!(signature.starts_with("sha256="), "{signature}");
     let body: serde_json::Value = serde_json::from_slice(&sent[0].body).expect("the body is JSON");
     assert_eq!(body["event"], "watch.changes", "{body}");
     assert_eq!(body["counts"]["followers_lost"], 1, "{body}");
@@ -623,7 +647,7 @@ async fn changes_between_two_captures_name_who_left_and_who_was_renamed() {
 /// deliver, exit, and a second process deliver the same bytes under the same
 /// id.
 #[tokio::test]
-async fn a_report_a_receiver_refused_is_owed_and_then_delivered() {
+async fn a_report_a_receiver_refused_is_owed_to_its_own_address_alone() {
     let tmp = tempfile::tempdir().unwrap();
     let down = receiver(500).await;
     let first = fake_instagram(3, 2).await;
@@ -820,7 +844,9 @@ async fn a_run_asked_for_before_it_is_due_sends_nothing() {
             &["watch", "once", "--when-due"],
         );
         assert!(out.status.success(), "{}", stderr(&out));
-        assert!(stderr(&out).contains("Not due yet"), "{}", stderr(&out));
+        // Said to a terminal only: a timer's journal would get it 96 times a
+        // day.
+        assert!(!stderr(&out).contains("Not due yet"), "{}", stderr(&out));
     }
 
     // The first ask started it: the next run is six hours on.
@@ -848,6 +874,339 @@ async fn a_run_asked_for_before_it_is_due_sends_nothing() {
     assert!(!out.status.success());
     assert!(
         stderr(&out).contains("how often should this run"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+/// A calendar that has never run is due at the timer's next look after its
+/// moment, not only within the minute it names.
+///
+/// A scheduled task looks at a phase of its own (`/MO 15` from whenever it was
+/// created), so its looks can miss the minute `at` names for ever. Since when
+/// the timer has been asking is written in `shared.db`, here half an hour
+/// before a moment that went by a quarter of an hour ago.
+#[tokio::test]
+async fn a_calendar_never_run_is_due_at_the_timers_next_look() {
+    use chrono::{Local, TimeZone, Timelike};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+
+    let now = snob_core::clock::now().get();
+    let moment = Local.timestamp_opt(now - 15 * 60, 0).unwrap();
+    configure(
+        tmp.path(),
+        &format!(
+            "schema = 2\nat = [\"{:02}:{:02}\"]\n",
+            moment.hour(),
+            moment.minute()
+        ),
+    );
+    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    snob_store::store::shared::Shared::open(&paths)
+        .unwrap()
+        .ask_since(snob_core::Epoch::new(now - 45 * 60))
+        .unwrap();
+
+    let said = json(&snob(tmp.path(), None, &["watch", "status", "--json"]));
+    assert_eq!(said["next_run"]["due_now"], true, "{said}");
+
+    let before = instagram.received_requests().await.unwrap().len();
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["watch", "once", "--when-due"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let ran = instagram.received_requests().await.unwrap().len();
+    assert!(ran > before, "the run was due, and asked: {}", stderr(&out));
+
+    // And having run, the moment is served: the next look waits for tomorrow.
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["watch", "once", "--when-due"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        instagram.received_requests().await.unwrap().len(),
+        ran,
+        "not due, so nothing is sent"
+    );
+}
+
+/// A run that failed before any account wrote its row is not run again at
+/// the timer's next look.
+///
+/// The one account watched is a name nobody owns, so the run fails resolving
+/// it and no `watch_runs` row is ever written (there is no row in `accounts`
+/// to hang one on). The start every run writes before its work is what moves
+/// the schedule on; without it, every look a quarter of an hour apart would
+/// spend the same requests on the same refusal.
+#[tokio::test]
+async fn a_run_that_failed_is_not_run_again_at_the_next_look() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    Mock::given(method("GET"))
+        .and(url_path("/api/v1/users/web_profile_info/"))
+        .and(query_param("username", "ghost"))
+        .respond_with(ResponseTemplate::new(404).set_body_string("<html></html>"))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    log_in(tmp.path(), &instagram);
+    configure(
+        tmp.path(),
+        "schema = 2\nevery = \"6h\"\n\n[[account]]\ntarget = \"ghost\"\n\n\
+         [account.consent]\nagreed_at = 1700000000\n",
+    );
+    // The interval's clock started seven hours ago, so the first look is due.
+    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let now = snob_core::clock::now().get();
+    snob_store::store::shared::Shared::open(&paths)
+        .unwrap()
+        .seed_interval(snob_core::Epoch::new(now - 7 * 3_600))
+        .unwrap();
+
+    let before = instagram.received_requests().await.unwrap().len();
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["watch", "once", "--when-due"],
+    );
+    assert!(!out.status.success(), "{}", stderr(&out));
+    let after_the_run = instagram.received_requests().await.unwrap().len();
+    assert!(after_the_run > before, "the run asked about the account");
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["watch", "once", "--when-due"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        instagram.received_requests().await.unwrap().len(),
+        after_the_run,
+        "the next look sends nothing"
+    );
+}
+
+/// `watch status` says, for an account whose posts are watched, since when
+/// they have been seen, when they were last read and when a new one was last
+/// reported, and how many still owe a file; and `watch check` says, with no
+/// browser, that they would not be read.
+#[tokio::test]
+async fn watch_status_says_when_an_accounts_posts_were_last_read() {
+    use snob_store::store::watch_posts;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    configure(
+        tmp.path(),
+        "schema = 2\nevery = \"6h\"\n\n[[account]]\ntarget = \"self\"\nlists = false\n\
+         [account.posts]\n",
+    );
+    {
+        let mut db = snob_store::store::Store::open_at(&database(tmp.path())).unwrap();
+        snob_store::store::users::ensure(db.conn(), PK).unwrap();
+        snob_store::store::accounts::upsert(db.conn(), PK, true).unwrap();
+        let seen = |pk: u64, taken_at: i64| watch_posts::Seen {
+            media_pk: pk,
+            code: format!("C{pk}"),
+            taken_at: snob_core::Epoch::new(taken_at),
+            pinned: false,
+        };
+        let commit = |db: &mut snob_store::store::Store, posts: &watch_posts::Commit, at: i64| {
+            snob_store::store::watch::commit_report(
+                db,
+                PK,
+                &[],
+                snob_core::Epoch::new(at),
+                None,
+                &[],
+                Some(posts),
+                None,
+            )
+            .unwrap();
+        };
+        commit(
+            &mut db,
+            &watch_posts::Commit {
+                seen: vec![seen(1, 100)],
+                floor: snob_core::Epoch::new(100),
+                has_files: true,
+                ..Default::default()
+            },
+            1_700_000_000,
+        );
+        commit(
+            &mut db,
+            &watch_posts::Commit {
+                seen: vec![seen(2, 200)],
+                news: vec![2],
+                floor: snob_core::Epoch::new(200),
+                has_files: true,
+                ..Default::default()
+            },
+            1_700_003_600,
+        );
+    }
+
+    let said = json(&snob(tmp.path(), None, &["watch", "status", "--json"]));
+    let posts = &said["posts"][0];
+    assert_eq!(posts["pk"], 42, "{said}");
+    assert_eq!(posts["baseline_at"], 1_700_000_000, "{said}");
+    assert_eq!(posts["read_at"], 1_700_003_600, "{said}");
+    assert_eq!(posts["last_reported_at"], 1_700_003_600, "{said}");
+    assert_eq!(posts["owed_files"], 1, "{said}");
+
+    let out = snob(tmp.path(), None, &["watch", "status"]);
+    let text = stdout(&out);
+    assert!(text.contains("posts seen since"), "{text}");
+    assert!(text.contains("1 still owes a file"), "{text}");
+
+    let checked = json(&snob(
+        tmp.path(),
+        Some(&instagram),
+        &["watch", "check", "--json", "--no-webhook"],
+    ));
+    let line = checked["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["what"] == "posts")
+        .unwrap_or_else(|| panic!("a line for the posts: {checked}"))
+        .clone();
+    assert_eq!(line["verdict"], "warning", "{checked}");
+    assert!(
+        line["problem"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("SNOB_NO_BROWSER"),
+        "{checked}"
+    );
+    assert!(
+        !checked["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|check| check["what"] == "baseline"),
+        "the lists are not watched, so their baseline is not asked about: {checked}"
+    );
+}
+
+/// A run a timer starts three hours after its moment, as a machine asleep
+/// through it would, records when it was due and when it began, and says it
+/// began late: in its report, in `watch status` and in its `--json`.
+#[tokio::test]
+async fn a_run_that_began_late_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    configure(tmp.path(), "schema = 2\nevery = \"6h\"\n");
+    // The interval's clock started nine hours ago, so the run was due three
+    // hours ago.
+    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let now = snob_core::clock::now().get();
+    snob_store::store::shared::Shared::open(&paths)
+        .unwrap()
+        .seed_interval(snob_core::Epoch::new(now - 9 * 3_600))
+        .unwrap();
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["watch", "once", "--when-due", "--json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let line = json(&out);
+    let due = line["run"]["due_at"].as_i64().expect("a due moment");
+    assert!((due - (now - 3 * 3_600)).abs() < 120, "{line}");
+    assert_eq!(line["run"]["late"], true, "{line}");
+    assert!(
+        line["run"]["late_by"].as_i64().unwrap() >= 3 * 3_600 - 120,
+        "{line}"
+    );
+    assert!(line["run"]["began_at"].as_i64().is_some(), "{line}");
+    assert!(line["run"]["ended_at"].as_i64().is_some(), "{line}");
+
+    let said = json(&snob(tmp.path(), None, &["watch", "status", "--json"]));
+    let last = &said["last_runs"][0];
+    assert_eq!(last["late"], true, "{said}");
+    assert_eq!(last["due_at"], due, "{said}");
+    assert!(
+        said["health"]["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note
+                .as_str()
+                .unwrap_or_default()
+                .contains("after the moment it was due for")),
+        "{said}"
+    );
+    let text = stdout(&snob(tmp.path(), None, &["watch", "status"]));
+    assert!(text.contains("It was due on"), "{text}");
+
+    // A run by hand was due for nothing, and is never late.
+    let out = snob(tmp.path(), Some(&instagram), &["watch", "once", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let line = json(&out);
+    assert_eq!(line["run"]["due_at"], serde_json::Value::Null, "{line}");
+    assert_eq!(line["run"]["late"], false, "{line}");
+}
+
+/// With several accounts signed in and none active, the monitor's
+/// subcommands that act as no account still answer: `watch status`,
+/// `watch unit` and `watch deliver` read every account's database, or none.
+#[tokio::test]
+async fn the_monitors_own_subcommands_need_no_active_account() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    configure(tmp.path(), "schema = 2\nevery = \"6h\"\n");
+    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    snob_store::registry::Registry::update(&paths, |registry| {
+        registry.upsert(Pk::new(7), "other", snob_core::Epoch::new(1_700_000_000));
+        registry.active = None;
+    })
+    .unwrap();
+
+    for args in [&["watch", "status"][..], &["watch", "unit", "cron"][..]] {
+        let out = snob(tmp.path(), None, args);
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+    }
+    let out = snob(tmp.path(), None, &["watch", "deliver"]);
+    assert!(
+        stderr(&out).contains("nowhere to deliver to"),
+        "it got as far as the webhook: {}",
+        stderr(&out)
+    );
+}
+
+/// `watch unit schtasks` prints the PowerShell that registers the task,
+/// with this binary's path, and warns that a file with no webhook leaves the
+/// reports where nobody reads them.
+#[tokio::test]
+async fn watch_unit_prints_the_windows_task_and_warns_without_a_webhook() {
+    let tmp = tempfile::tempdir().unwrap();
+    configure(tmp.path(), "schema = 2\nevery = \"6h\"\n");
+    let out = snob(tmp.path(), None, &["watch", "unit", "schtasks"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let printed = stdout(&out);
+    assert!(
+        printed.contains("Register-ScheduledTask -TaskName 'snob watch'"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("-Argument 'watch once --when-due'"),
+        "{printed}"
+    );
+    assert!(
+        stderr(&out).contains("names no [webhook]"),
         "{}",
         stderr(&out)
     );
@@ -923,6 +1282,19 @@ async fn the_scheduled_stream_is_one_json_line_a_tick() {
                 [],
             )
             .expect("the run log is writable");
+        // And the start every run writes before its work, which counts as
+        // the run's as much as its row does.
+        snob_store::store::shared::Shared::open(&snob_store::paths::AppPaths::rooted_at(
+            tmp.path(),
+        ))
+        .expect("the sandbox has a shared.db by now")
+        .conn()
+        .execute(
+            "UPDATE meta SET value = CAST(CAST(value AS INTEGER) - 3600 AS TEXT) \
+             WHERE key = 'monitor_started_at'",
+            [],
+        )
+        .expect("shared.db is writable");
     }
 
     let mut child = command(tmp.path(), Some(&instagram))
@@ -1852,6 +2224,146 @@ async fn a_reel_is_listed_with_what_it_says_and_its_comments() {
     assert!(text.contains("Liked by close and 11 others"), "{text}");
 }
 
+/// The cursors [`with_comment_pages`] hands out, in the shape Instagram's
+/// have (`comments_cursor_has_its_shape`).
+const SECOND_PAGE: &str = r#"{"cached_comments_cursor":"15","bifilter_token":"QVFB"}"#;
+const THIRD_PAGE: &str = r#"{"cached_comments_cursor":"30","bifilter_token":"QVFC"}"#;
+
+/// The post of [`with_a_post`] with three pages of one comment each: the
+/// first as the post opens, the next two by the cursor the page before
+/// handed out, in the order the app asks for them.
+async fn with_comment_pages(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(url_path(format!("/api/v1/media/{POST_PK}/info/")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            r#"{{"items":[{{"pk":"{POST_PK}","code":"{POST_CODE}","media_type":1,
+                "user":{{"username":"me"}},"comment_count":3}}],"status":"ok"}}"#
+        )))
+        .mount(server)
+        .await;
+    let page = |n: u32, next: Option<&str>| {
+        let mut body = serde_json::json!({
+            "comments": [{"pk": n.to_string(), "text": format!("comment {n}"),
+                          "created_at": 1_790_000_100, "user": {"username": "friend"}}],
+            "comment_count": 3,
+            "has_more_comments": false,
+            "has_more_headload_comments": next.is_some(),
+            "status": "ok",
+        });
+        if let Some(next) = next {
+            body["next_min_id"] = serde_json::json!(next);
+        }
+        ResponseTemplate::new(200).set_body_json(body)
+    };
+    let comments = format!("/api/v1/media/{POST_PK}/comments/");
+    Mock::given(method("GET"))
+        .and(url_path(comments.clone()))
+        .and(query_param("permalink_enabled", "false"))
+        .respond_with(page(1, Some(SECOND_PAGE)))
+        .mount(server)
+        .await;
+    for (n, cursor, next) in [(2, SECOND_PAGE, Some(THIRD_PAGE)), (3, THIRD_PAGE, None)] {
+        Mock::given(method("GET"))
+            .and(url_path(comments.clone()))
+            .and(query_param("can_support_threading", "true"))
+            .and(query_param("min_id", cursor))
+            .and(query_param("sort_order", "popular"))
+            .respond_with(page(n, next))
+            .mount(server)
+            .await;
+    }
+}
+
+/// `--comments` reads that many pages of comments, each after the first by
+/// the cursor the page before handed out, and says whether more are left;
+/// asked for more pages than there are, it stops at the last.
+#[tokio::test]
+async fn comments_are_read_a_page_after_another_as_far_as_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_comment_pages(&instagram).await;
+    log_in(tmp.path(), &instagram);
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["post", POST_CODE, "--comments", "2", "--format", "json"],
+    );
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    let listed = json(&out);
+    let texts: Vec<&str> = listed["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["text"].as_str())
+        .collect();
+    assert_eq!(texts, ["comment 1", "comment 2"]);
+    assert_eq!(listed["more_comments"], true);
+    let asked = asked_about_the_post(&instagram).await;
+    assert_eq!(asked.len(), 3, "the info and two pages: {asked:?}");
+    assert!(asked[2].1.contains("min_id="), "{asked:?}");
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["post", POST_CODE, "--comments", "20", "--format", "json"],
+    );
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    let listed = json(&out);
+    assert_eq!(listed["comments"].as_array().map(Vec::len), Some(3));
+    assert_eq!(listed["more_comments"], false);
+    assert_eq!(
+        asked_about_the_post(&instagram).await.len(),
+        3 + 4,
+        "no fourth page"
+    );
+
+    for refused in [&["--comments", "21"][..], &["--comments", "2", "-d", "1"]] {
+        let mut args = vec!["post", POST_CODE];
+        args.extend_from_slice(refused);
+        let out = snob(tmp.path(), Some(&instagram), &args);
+        assert_eq!(out.status.code(), Some(2), "{refused:?}: {}", stderr(&out));
+    }
+}
+
+/// Pages of comments are pages of the account's sitting: the one that
+/// fills it owes the rest, which the next page pays first, saying so, and
+/// the pages after it begin a new sitting. The sitting is one earlier
+/// commands left thirty-nine pages in.
+#[tokio::test]
+async fn pages_of_comments_count_in_the_sitting_and_pay_its_rest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_comment_pages(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let store = || snob_store::store::Store::open_at(&database(tmp.path())).unwrap();
+    let sitting = || snob_store::store::rate_budget::sitting(store().conn()).unwrap();
+    store()
+        .conn()
+        .execute(
+            "INSERT INTO sitting (id, pages, last_page_at, rest_until) VALUES (1, 39, ?1, NULL)",
+            [snob_core::clock::now_ms().get()],
+        )
+        .expect("the sitting can be written");
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["post", POST_CODE, "--comments", "3", "--format", "json"],
+    );
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    assert!(
+        stderr(&out).contains("between sittings before the next page of the comments"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(
+        sitting().map(|s| (s.pages, s.rest_until)),
+        Some((2, None)),
+        "the first page filled the sitting, and the two after the rest began the next"
+    );
+}
+
 /// An address that names no post is refused before anything is asked.
 #[tokio::test]
 async fn a_link_that_names_no_post_costs_nothing() {
@@ -1876,6 +2388,430 @@ async fn a_link_that_names_no_post_costs_nothing() {
         .unwrap_or_default()
         .len();
     assert_eq!(before, after, "nothing was asked");
+}
+
+/// The likers of the post [`with_a_post`] serves: a sample of three of its
+/// twelve, the first followed by the viewer, as the answer of the capture of
+/// 2026-11-13 is shaped, with no cursor. Matched with no query at all.
+async fn with_its_likers(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(url_path(format!("/api/v1/media/{POST_PK}/likers/")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"users":[
+                {"pk":"5001","username":"close","full_name":"Close","is_private":false,
+                 "friendship_status":{"following":true,"followed_by":true}},
+                {"pk":5002,"username":"other","friendship_status":{"following":false,"followed_by":false}},
+                {"pk":"5003","username":"third\u200b"}],
+               "user_count":12,"follow_ranking_token":"x","status":"ok"}"#,
+        ))
+        .mount(server)
+        .await;
+}
+
+/// Without a terminal and without -y the likers are not read, and nothing
+/// is sent finding that out: the post included.
+#[tokio::test]
+async fn likers_without_a_terminal_or_y_exit_130_and_send_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_post(&instagram).await;
+    with_its_likers(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let before = instagram
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .len();
+    let out = snob(tmp.path(), Some(&instagram), &["likers", POST_CODE]);
+    assert_eq!(out.status.code(), Some(130), "{}", stderr(&out));
+    assert!(stderr(&out).contains("Pass -y"), "{}", stderr(&out));
+    let after = instagram
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .len();
+    assert_eq!(before, after, "nothing was asked");
+}
+
+/// With -y the likers are the post and then its likers, from the post's
+/// page, and nothing after them; each comes with how the viewer stands with
+/// it, the answer is said to be a sample of the count, and its accounts are
+/// charged to the day's.
+#[tokio::test]
+async fn the_likers_are_the_post_then_its_likers_and_charged_to_the_day() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_post(&instagram).await;
+    with_its_likers(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let before = instagram
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .len();
+
+    let link = format!("https://www.instagram.com/p/{POST_CODE}/liked_by/?igsh=x");
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["likers", &link, "-y", "--format", "json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let said = json(&out);
+    assert_eq!(said["code"], POST_CODE);
+    assert_eq!(said["likes"], 12);
+    assert_eq!(said["shown"], 3);
+    assert_eq!(said["complete"], false);
+    let accounts = said["accounts"].as_array().unwrap();
+    assert_eq!(accounts[0]["username"], "close");
+    assert_eq!(accounts[0]["you_follow"], true);
+    assert_eq!(accounts[1]["pk"], 5002);
+    assert_eq!(accounts[1]["follows_you"], false);
+    assert_eq!(accounts[2]["username"], "third", "{said}");
+    assert_eq!(accounts[2]["you_follow"], serde_json::Value::Null);
+    assert!(
+        stderr(&out).contains("3 of the 12 accounts that liked it"),
+        "{}",
+        stderr(&out)
+    );
+
+    let sent: Vec<String> = instagram.received_requests().await.unwrap_or_default()[before..]
+        .iter()
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            format!("/api/v1/media/{POST_PK}/info/"),
+            format!("/api/v1/media/{POST_PK}/likers/"),
+        ]
+    );
+    let asked = asked_about_the_post(&instagram).await;
+    assert!(
+        asked.iter().all(|(_, query, referer)| query.is_empty()
+            && referer.ends_with(&format!("/p/{POST_CODE}/"))),
+        "{asked:?}"
+    );
+
+    let status = snob(tmp.path(), Some(&instagram), &["status", "--json"]);
+    assert_eq!(json(&status)["budget"]["accounts_left"], 2_000 - 3);
+
+    let table = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["likers", POST_CODE, "-y", "--format", "csv"],
+    );
+    assert!(table.status.success(), "{}", stderr(&table));
+    assert!(
+        stdout(&table).starts_with("pk,username,"),
+        "{}",
+        stdout(&table)
+    );
+}
+
+/// A post whose owner hid the counts has its likers listed without a total,
+/// whatever the likers' own answer counts.
+#[tokio::test]
+async fn hidden_counts_withhold_the_likers_total() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    Mock::given(method("GET"))
+        .and(url_path(format!("/api/v1/media/{POST_PK}/info/")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            r#"{{"items":[{{"pk":"{POST_PK}","code":"{POST_CODE}","media_type":1,
+                "user":{{"username":"me"}},"like_count":3,
+                "like_and_view_counts_disabled":true}}],"status":"ok"}}"#
+        )))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    with_a_post(&instagram).await;
+    with_its_likers(&instagram).await;
+    log_in(tmp.path(), &instagram);
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["likers", POST_CODE, "-y", "--format", "json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let said = json(&out);
+    assert_eq!(said["likes"], serde_json::Value::Null, "{said}");
+    assert_eq!(said["complete"], false);
+    let line = stderr(&out);
+    assert!(line.contains("the owner hid how many there are"), "{line}");
+    assert!(!line.contains(" of the "), "{line}");
+}
+
+/// The bytes of the reel's three files: its progressive MP4, and the video
+/// and sound tracks its manifest names.
+const PROGRESSIVE: &[u8] = b"\x00\x00\x00\x18ftypisom a clip";
+const BEST_VIDEO: &[u8] = b"\x00\x00\x00\x18ftypdash the picture";
+const BEST_AUDIO: &[u8] = b"\x00\x00\x00\x18ftypdash the sound";
+
+/// A reel of `me` whose manifest holds a 1080-wide video track and a sound
+/// track, wider than its 720-wide progressive file, all three served by the
+/// fake Instagram itself; the addresses carry `&amp;`, as the app's do.
+async fn with_a_reel_at_its_best(server: &MockServer) {
+    let base = server.uri();
+    let manifest = format!(
+        concat!(
+            r#"<?xml version="1.0"?><MPD><Period><AdaptationSet contentType="video">"#,
+            r#"<Representation bandwidth="900" mimeType="video/mp4" width="720" height="1280" FBContentLength="9">"#,
+            r#"<BaseURL>{base}/low-video?a=1&amp;b=2</BaseURL></Representation>"#,
+            r#"<Representation bandwidth="3000" codecs="vp09.00.40.08" mimeType="video/mp4" width="1080" height="1920" FBContentLength="30">"#,
+            r#"<BaseURL>{base}/best-video?a=1&amp;b=2</BaseURL></Representation></AdaptationSet>"#,
+            r#"<AdaptationSet contentType="audio"><Representation bandwidth="64" mimeType="audio/mp4" FBContentLength="20">"#,
+            r#"<BaseURL>{base}/best-audio?a=1&amp;b=2</BaseURL></Representation></AdaptationSet></Period></MPD>"#
+        ),
+        base = base
+    );
+    let info = serde_json::json!({
+        "items": [{
+            "pk": POST_PK, "code": POST_CODE, "media_type": 2, "product_type": "clips",
+            "taken_at": 1_790_000_000, "user": { "username": "me" },
+            "video_versions": [{ "url": format!("{base}/clip.mp4"), "width": 720, "height": 1280 }],
+            "video_dash_manifest": manifest,
+        }],
+        "status": "ok",
+    });
+    Mock::given(method("GET"))
+        .and(url_path(format!("/api/v1/media/{POST_PK}/info/")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(info.to_string()))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path(format!("/api/v1/media/{POST_PK}/comments/")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"comments":[],"comment_count":0,"has_more_comments":false,
+               "has_more_headload_comments":false,"status":"ok"}"#,
+        ))
+        .mount(server)
+        .await;
+    for (path, body) in [
+        ("/clip.mp4", PROGRESSIVE),
+        ("/best-video", BEST_VIDEO),
+        ("/best-audio", BEST_AUDIO),
+    ] {
+        Mock::given(method("GET"))
+            .and(url_path(path))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body.to_vec()))
+            .mount(server)
+            .await;
+    }
+}
+
+/// An ffmpeg of the test's own in `dir`: one that writes its two inputs,
+/// one after the other, where its last argument says, as a join would put
+/// both into one file; or, `failing`, one that says why and exits 1.
+fn fake_ffmpeg(dir: &Path, failing: bool) -> std::path::PathBuf {
+    if cfg!(windows) {
+        let path = dir.join("ffmpeg.cmd");
+        // The output is the twentieth argument; cmd reaches past the ninth
+        // only by shifting.
+        let script = if failing {
+            "@echo off\r\necho the input is not a video 1>&2\r\nexit /b 1\r\n".to_string()
+        } else {
+            format!(
+                "@echo off\r\nsetlocal\r\nset \"V=%~7\"\r\nset \"A=%~9\"\r\n{}copy /b \"%V%\"+\"%A%\" \"%~9\" >NUL\r\n",
+                "shift\r\n".repeat(11)
+            )
+        };
+        std::fs::write(&path, script).unwrap();
+        path
+    } else {
+        let path = dir.join("ffmpeg");
+        let script = if failing {
+            "#!/bin/sh\necho the input is not a video >&2\nexit 1\n"
+        } else {
+            "#!/bin/sh\ncat \"$7\" \"$9\" > \"${20}\"\n"
+        };
+        std::fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+}
+
+/// What `dir` holds whose name ends in `.part`: nothing, once a run ended.
+fn parts_in(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".part"))
+        .collect()
+}
+
+/// With ffmpeg, a reel is saved from its widest track and its sound, joined
+/// into one MP4 under its usual name, and no part of either is left behind.
+#[tokio::test]
+async fn a_reel_is_saved_from_its_best_tracks_as_one_mp4() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_reel_at_its_best(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let here = here(&tmp);
+    let ffmpeg = fake_ffmpeg(tmp.path(), false);
+
+    let out = command(tmp.path(), Some(&instagram))
+        .args(["reel", POST_CODE, "-d", "1"])
+        .env("SNOB_FFMPEG", &ffmpeg)
+        .current_dir(&here)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    let saved = std::fs::read(here.join(format!("me-{POST_CODE}.mp4"))).expect("the reel, here");
+    assert_eq!(saved, [BEST_VIDEO, BEST_AUDIO].concat());
+    assert!(parts_in(&here).is_empty(), "{:?}", parts_in(&here));
+    let fetched: Vec<String> = instagram
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.url.path().to_string())
+        .filter(|p| p.contains("video") || p.contains("audio") || p.ends_with(".mp4"))
+        .collect();
+    assert_eq!(fetched, ["/best-video", "/best-audio"], "{fetched:?}");
+    // The JSON says what the best tracks are, beside the file it lists.
+    let listed = command(tmp.path(), Some(&instagram))
+        .args(["reel", POST_CODE, "--format", "json"])
+        .output()
+        .unwrap();
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let best = &listed["post"]["items"][0]["best"];
+    assert_eq!(best["width"], 1080, "{listed}");
+    assert_eq!(best["bytes"], 50);
+    assert!(
+        best["video_url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/best-video?a=1&b=2"),
+        "{best}"
+    );
+}
+
+/// Without ffmpeg, the reel is saved as the app's 720-wide file, and the run
+/// says once how to save it at its best.
+#[tokio::test]
+async fn without_ffmpeg_the_progressive_file_is_saved_and_the_hint_said_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_reel_at_its_best(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let here = here(&tmp);
+
+    let out = snob_from(
+        &here,
+        tmp.path(),
+        &instagram,
+        &["reel", POST_CODE, "-d", "1"],
+    );
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    let saved = std::fs::read(here.join(format!("me-{POST_CODE}.mp4"))).unwrap();
+    assert_eq!(saved, PROGRESSIVE);
+    assert_eq!(
+        stderr(&out).matches("ffmpeg installed").count(),
+        1,
+        "{}",
+        stderr(&out)
+    );
+}
+
+/// `--quality best` with no ffmpeg is refused before Instagram is asked
+/// anything; `--quality compat` asks for no ffmpeg and says nothing of it.
+#[tokio::test]
+async fn quality_best_without_ffmpeg_fails_before_any_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_reel_at_its_best(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let here = here(&tmp);
+
+    let out = snob_from(
+        &here,
+        tmp.path(),
+        &instagram,
+        &["reel", POST_CODE, "-d", "1", "--quality", "best"],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).contains("ffmpeg"), "{}", stderr(&out));
+    assert!(asked_about_the_post(&instagram).await.is_empty());
+
+    let out = snob_from(
+        &here,
+        tmp.path(),
+        &instagram,
+        &["reel", POST_CODE, "-d", "1", "--quality", "compat"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("ffmpeg"), "{}", stderr(&out));
+    assert_eq!(
+        std::fs::read(here.join(format!("me-{POST_CODE}.mp4"))).unwrap(),
+        PROGRESSIVE
+    );
+}
+
+/// One file to standard output is the progressive one even with ffmpeg,
+/// since a join cannot be streamed; asked for at its best there, it is
+/// refused before anything is asked.
+#[tokio::test]
+async fn standard_output_gets_the_progressive_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_reel_at_its_best(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let ffmpeg = fake_ffmpeg(tmp.path(), false);
+
+    let out = command(tmp.path(), Some(&instagram))
+        .args(["reel", POST_CODE, "-d", "1", "-o", "-"])
+        .env("SNOB_FFMPEG", &ffmpeg)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(out.stdout, PROGRESSIVE);
+
+    let refused = command(tmp.path(), Some(&instagram))
+        .args(["reel", POST_CODE, "-d", "1", "-o", "-", "--quality", "best"])
+        .env("SNOB_FFMPEG", &ffmpeg)
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1), "{}", stderr(&refused));
+    assert!(refused.stdout.is_empty());
+}
+
+/// A join that fails leaves no part of it, and the reel is saved as the
+/// app's file, which the run says.
+#[tokio::test]
+async fn a_join_that_fails_leaves_no_part_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_reel_at_its_best(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let here = here(&tmp);
+    let ffmpeg = fake_ffmpeg(tmp.path(), true);
+
+    let out = command(tmp.path(), Some(&instagram))
+        .args(["reel", POST_CODE, "-d", "1"])
+        .env("SNOB_FFMPEG", &ffmpeg)
+        .current_dir(&here)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    assert_eq!(
+        std::fs::read(here.join(format!("me-{POST_CODE}.mp4"))).unwrap(),
+        PROGRESSIVE
+    );
+    assert!(stderr(&out).contains("smaller file"), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("the input is not a video"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(parts_in(&here).is_empty(), "{:?}", parts_in(&here));
 }
 
 /// The binary, run from a directory of the test's choosing -- which is where a
@@ -5534,6 +6470,781 @@ async fn confirmed_in_chat(
     client.call(tool, yes).await
 }
 
+/// An agent's read of a post's likers is asked about first, with nothing
+/// sent until the yes, and recorded once it runs; the post and its likers
+/// come back with no media address in them, and a yes for one post's likers
+/// is no yes for another's.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agents_likers_read_is_asked_and_recorded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_post(&instagram).await;
+    with_its_likers(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let about_the_post = |requests: Vec<wiremock::Request>| {
+        requests
+            .iter()
+            .filter(|r| r.url.path().starts_with("/api/v1/media/"))
+            .count()
+    };
+
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let link = format!("https://www.instagram.com/p/{POST_CODE}/?igsh=x");
+    let asking = client
+        .call("snob_post_likers", serde_json::json!({ "link": link }))
+        .await;
+    let told = &asking["structuredContent"];
+    assert_eq!(told["status"], "confirmation_required", "{asking}");
+    assert!(
+        told["question"].as_str().unwrap().contains(POST_CODE),
+        "{asking}"
+    );
+    let sent = instagram.received_requests().await.unwrap_or_default();
+    assert_eq!(about_the_post(sent), 0, "nothing was sent before the yes");
+
+    // A token for this post is no yes for another's.
+    let other = client
+        .call(
+            "snob_post_likers",
+            serde_json::json!({ "link": "AAAAAAAAAAC", "confirmation": told["confirmation"] }),
+        )
+        .await;
+    assert_eq!(
+        other["structuredContent"]["status"], "confirmation_required",
+        "asked again: {other}"
+    );
+
+    let done = confirmed_in_chat(
+        &mut client,
+        "snob_post_likers",
+        serde_json::json!({ "link": link }),
+    )
+    .await;
+    assert_eq!(done["isError"], false, "{done}");
+    let likers = &done["structuredContent"];
+    assert_eq!(likers["likes"], 12, "{done}");
+    assert_eq!(likers["shown"], 3, "{done}");
+    assert_eq!(likers["accounts"][0]["you_follow"], true, "{done}");
+    assert_eq!(acts_recorded(tmp.path()), 1, "the read is recorded");
+
+    let post = client
+        .call("snob_post", serde_json::json!({ "link": POST_CODE }))
+        .await;
+    assert_eq!(post["isError"], false, "{post}");
+    let text = post["structuredContent"].to_string();
+    assert!(text.contains(POST_CODE), "{text}");
+    assert!(
+        !text.contains("/big.jpg") && !text.contains("/clip.mp4"),
+        "{text}"
+    );
+}
+
+/// How many times the fake Instagram was asked for the file at `path`.
+async fn fetched(instagram: &MockServer, path: &str) -> usize {
+    instagram
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.url.path() == path)
+        .count()
+}
+
+/// `post -d --json` says what it saved, where, and what it left when a
+/// bound was reached; the files left are saved by asking again, and the one
+/// already there is not fetched twice.
+#[tokio::test]
+async fn a_download_told_as_json_says_what_it_saved_and_what_it_left() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_post(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let into = tmp.path().join("kept");
+    let run = |extra: &[&str]| {
+        let mut args = vec!["post", POST_CODE, "-d", "all", "--json", "-o"];
+        args.push(into.to_str().unwrap());
+        args.extend(extra);
+        snob(tmp.path(), Some(&instagram), &args)
+    };
+
+    // One byte is all it may fetch: the first file, and the second is left.
+    let bounded = run(&["--save-at-most", "1"]);
+    assert!(
+        bounded.status.success(),
+        "{}{}",
+        stdout(&bounded),
+        stderr(&bounded)
+    );
+    let told = json(&bounded);
+    assert_eq!(told["post"]["code"], POST_CODE, "{told}");
+    assert_eq!(told["post"]["pk"], POST_PK, "{told}");
+    assert_eq!(
+        told["directory"],
+        std::path::absolute(&into).unwrap().to_str().unwrap(),
+        "{told}"
+    );
+    let photo = format!("me-{POST_CODE}-1.jpg");
+    assert_eq!(told["saved"].as_array().map(Vec::len), Some(1), "{told}");
+    assert_eq!(told["saved"][0]["file"], photo.as_str(), "{told}");
+    assert_eq!(told["saved"][0]["item"], 1, "{told}");
+    assert_eq!(told["saved"][0]["kind"], "photo", "{told}");
+    assert_eq!(told["saved"][0]["already"], false, "{told}");
+    assert_eq!(told["saved"][0]["bytes"], 14, "{told}");
+    assert_eq!(
+        told["left"],
+        serde_json::json!([{ "item": 2, "why": "bytes" }]),
+        "{told}"
+    );
+    assert_eq!(told["failed"], serde_json::json!([]), "{told}");
+    assert!(into.join(&photo).is_file());
+    assert_eq!(fetched(&instagram, "/clip.mp4").await, 0);
+
+    // Asked again with no bound: the clip is fetched, the photo is not.
+    let rest = run(&[]);
+    assert!(rest.status.success(), "{}{}", stdout(&rest), stderr(&rest));
+    let told = json(&rest);
+    assert_eq!(told["saved"][0]["already"], true, "{told}");
+    assert_eq!(told["saved"][1]["already"], false, "{told}");
+    assert_eq!(
+        told["saved"][1]["file"],
+        format!("me-{POST_CODE}-2.mp4").as_str(),
+        "{told}"
+    );
+    assert_eq!(told["saved"][1]["kind"], "video", "{told}");
+    assert_eq!(told["left"], serde_json::json!([]), "{told}");
+    assert_eq!(fetched(&instagram, "/big.jpg").await, 1);
+    assert_eq!(fetched(&instagram, "/clip.mp4").await, 1);
+
+    // The document goes to standard output, so the files cannot.
+    let both = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["post", POST_CODE, "-d", "1", "--json", "-o", "-"],
+    );
+    assert_eq!(both.status.code(), Some(1), "{}", stderr(&both));
+    assert!(stdout(&both).is_empty(), "{}", stdout(&both));
+}
+
+/// An agent saves a post's files only on a server that was given a
+/// directory for them, into that directory and under the names snob gives
+/// them, and is told where they are; asking again fetches nothing twice,
+/// and no argument of a call is a path.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agent_saves_a_posts_files_where_the_server_was_told() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_post(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let link = format!("https://www.instagram.com/p/{POST_CODE}/?igsh=x");
+
+    // Without the directory there is no such tool, listed or called.
+    let mut without = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let listed = without.ask("tools/list", serde_json::json!({})).await;
+    assert!(
+        !listed.to_string().contains("snob_post_download"),
+        "{listed}"
+    );
+    let refused = without
+        .ask(
+            "tools/call",
+            serde_json::json!({ "name": "snob_post_download", "arguments": { "link": link } }),
+        )
+        .await;
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    drop(without);
+
+    let into = tmp.path().join("for the agent");
+    std::fs::create_dir(&into).unwrap();
+    let mut client = McpClient::start(
+        tmp.path(),
+        &instagram,
+        &["--downloads-dir", into.to_str().unwrap()],
+    )
+    .await;
+    let listed = client.ask("tools/list", serde_json::json!({})).await;
+    let tool = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "snob_post_download")
+        .expect("offered")
+        .clone();
+    assert_eq!(tool["annotations"]["readOnlyHint"], false, "{tool}");
+
+    // No argument names a place: refused before anything is run.
+    for wrong in [
+        serde_json::json!({ "link": link, "output": tmp.path().to_str().unwrap() }),
+        serde_json::json!({ "link": link, "directory": ".." }),
+        serde_json::json!({ "link": link, "items": ["../x"] }),
+    ] {
+        let told = client.call("snob_post_download", wrong).await;
+        assert_eq!(told["isError"], true, "{told}");
+        assert_eq!(
+            told["structuredContent"]["error"]["code"], "invalid_arguments",
+            "{told}"
+        );
+    }
+    assert_eq!(std::fs::read_dir(&into).unwrap().count(), 0);
+
+    let done = client
+        .call("snob_post_download", serde_json::json!({ "link": link }))
+        .await;
+    assert_eq!(done["isError"], false, "{done}");
+    let told = &done["structuredContent"];
+    assert_eq!(told["post"]["code"], POST_CODE, "{done}");
+    assert_eq!(told["post"]["pk"], POST_PK, "{done}");
+    assert_eq!(
+        told["directory"],
+        std::path::absolute(&into).unwrap().to_str().unwrap(),
+        "{done}"
+    );
+    let names: Vec<&str> = told["saved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|saved| saved["file"].as_str().unwrap())
+        .collect();
+    let (photo, clip) = (
+        format!("me-{POST_CODE}-1.jpg"),
+        format!("me-{POST_CODE}-2.mp4"),
+    );
+    assert_eq!(names, [photo.as_str(), clip.as_str()], "{done}");
+    assert_eq!(
+        std::fs::read(into.join(&photo)).unwrap(),
+        b"\xff\xd8\xff\xe0 a picture"
+    );
+    assert_eq!(
+        std::fs::read(into.join(&clip)).unwrap(),
+        b"\x00\x00\x00\x18ftypisom a clip"
+    );
+    // Nothing of a file's address is handed back, and nothing landed
+    // anywhere else: the two files are all the directory holds.
+    let text = done.to_string();
+    assert!(
+        !text.contains("/big.jpg") && !text.contains("/clip.mp4"),
+        "{text}"
+    );
+    assert_eq!(std::fs::read_dir(&into).unwrap().count(), 2);
+
+    // Asked again, for one item: it is there, and nothing is fetched.
+    let again = client
+        .call(
+            "snob_post_download",
+            serde_json::json!({ "link": POST_CODE, "items": [2] }),
+        )
+        .await;
+    assert_eq!(again["isError"], false, "{again}");
+    let saved = &again["structuredContent"]["saved"];
+    assert_eq!(saved.as_array().map(Vec::len), Some(1), "{again}");
+    assert_eq!(saved[0]["already"], true, "{again}");
+    assert_eq!(saved[0]["file"], clip.as_str(), "{again}");
+    assert_eq!(fetched(&instagram, "/big.jpg").await, 1);
+    assert_eq!(fetched(&instagram, "/clip.mp4").await, 1);
+
+    // A directory that is not there is refused when the server starts.
+    let missing = tmp.path().join("nowhere");
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["mcp", "--downloads-dir", missing.to_str().unwrap()],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(!missing.exists());
+}
+
+/// An agent sees the accounts signed in here, and says which one a call
+/// acts as, only on a server started with --any-account; each account is
+/// then answered about as itself, and a yes given for a call as one account
+/// is no yes for the same call as another.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agent_acts_as_the_account_it_names_where_the_server_lets_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = two_accounts(tmp.path()).await;
+
+    // Not asked for, there is no such tool and no such argument.
+    let mut plain = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let listed = plain
+        .ask("tools/list", serde_json::json!({}))
+        .await
+        .to_string();
+    assert!(
+        !listed.contains("snob_accounts") && !listed.contains("as_account"),
+        "{listed}"
+    );
+    let refused = plain
+        .call("snob_status", serde_json::json!({ "as_account": "me" }))
+        .await;
+    assert_eq!(
+        refused["structuredContent"]["error"]["code"], "invalid_arguments",
+        "{refused}"
+    );
+    assert!(
+        refused.to_string().contains("--any-account"),
+        "it says what would let it: {refused}"
+    );
+    drop(plain);
+
+    let mut client = McpClient::start(tmp.path(), &instagram, &["--any-account"]).await;
+    let accounts = client.call("snob_accounts", serde_json::json!({})).await;
+    assert_eq!(accounts["isError"], false, "{accounts}");
+    let told = &accounts["structuredContent"];
+    assert_eq!(told["active"], OTHER.get(), "{accounts}");
+    let named: Vec<(&str, bool)> = told["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|account| {
+            (
+                account["username"].as_str().unwrap(),
+                !account["session"].is_null(),
+            )
+        })
+        .collect();
+    assert_eq!(named, [("me", true), ("other", true)], "{accounts}");
+
+    // Each account answers as itself, by name or by pk; none named, the
+    // active one.
+    for (named, pk) in [
+        (serde_json::json!({ "as_account": "me" }), PK),
+        (serde_json::json!({ "as_account": "43" }), OTHER),
+        (serde_json::json!({}), OTHER),
+    ] {
+        let status = client.call("snob_status", named.clone()).await;
+        assert_eq!(
+            status["structuredContent"]["viewer"]["pk"],
+            pk.get(),
+            "{named}: {status}"
+        );
+    }
+    let nobody = client
+        .call("snob_status", serde_json::json!({ "as_account": "nobody" }))
+        .await;
+    assert_eq!(nobody["isError"], true, "{nobody}");
+
+    // A walk as a named account is that account's job: asked about under
+    // the same name, and no job of the active account's.
+    let walked = client
+        .call(
+            "snob_list",
+            serde_json::json!({ "list": "followers", "as_account": "me" }),
+        )
+        .await;
+    assert_eq!(walked["isError"], false, "{walked}");
+    assert_eq!(walked["structuredContent"]["count"], 3, "{walked}");
+    let id = walked["structuredContent"]["job_id"]
+        .as_str()
+        .expect("the job it ran as")
+        .to_string();
+    let own = client
+        .call(
+            "snob_job",
+            serde_json::json!({ "job_id": id, "as_account": "me" }),
+        )
+        .await;
+    assert_eq!(own["isError"], false, "{own}");
+    assert_eq!(own["structuredContent"]["count"], 3, "{own}");
+    let anothers = client
+        .call("snob_job", serde_json::json!({ "job_id": id }))
+        .await;
+    assert_eq!(
+        anothers["structuredContent"]["error"]["code"], "no_such_job",
+        "{anothers}"
+    );
+
+    // A yes for a walk as one account is none for the walk as another.
+    let walk = |account: &str| serde_json::json!({ "list": "followers", "account": "someone", "as_account": account });
+    let asking = client.call("snob_list", walk("me")).await;
+    let asked = &asking["structuredContent"];
+    assert_eq!(asked["status"], "confirmation_required", "{asking}");
+    assert!(
+        asked["question"]
+            .as_str()
+            .unwrap()
+            .ends_with("as the account me."),
+        "{asking}"
+    );
+    let mut swapped = walk("other");
+    swapped["confirmation"] = asked["confirmation"].clone();
+    let again = client.call("snob_list", swapped).await;
+    assert_eq!(
+        again["structuredContent"]["status"], "confirmation_required",
+        "{again}"
+    );
+    assert_eq!(
+        again["structuredContent"]["previous"], "not_for_this_call",
+        "{again}"
+    );
+
+    // A server started for one account takes no other, and is refused the
+    // flag that would let a call choose.
+    let both = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["--account", "me", "mcp", "--any-account"],
+    );
+    assert_eq!(both.status.code(), Some(2), "{}", stderr(&both));
+}
+
+/// An agent signs an account out of snob only by naming it, and only after
+/// a yes to a question that names it: the session and the browser profile
+/// of that account go, and the other account's stay.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agent_signs_an_account_out_only_after_a_yes_that_names_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = two_accounts(tmp.path()).await;
+    let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+    let (me, other) = (paths.account(PK), paths.account(OTHER));
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+
+    // Never without a name, and never every account.
+    for wrong in [
+        serde_json::json!({}),
+        serde_json::json!({ "account": "me", "all": true }),
+        serde_json::json!({ "account": "--all" }),
+    ] {
+        let refused = client.call("snob_logout", wrong).await;
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"], "invalid_arguments",
+            "{refused}"
+        );
+    }
+
+    let asking = client
+        .call("snob_logout", serde_json::json!({ "account": "me" }))
+        .await;
+    let asked = &asking["structuredContent"];
+    assert_eq!(asked["status"], "confirmation_required", "{asking}");
+    assert!(
+        asked["question"]
+            .as_str()
+            .unwrap()
+            .starts_with("Sign the account me out of snob"),
+        "{asking}"
+    );
+    assert!(me.session_file().exists() && other.session_file().exists());
+
+    // The yes is for that account: brought to another's sign-out it is
+    // none, and nothing is signed out.
+    let another = client
+        .call(
+            "snob_logout",
+            serde_json::json!({ "account": "other", "confirmation": asked["confirmation"] }),
+        )
+        .await;
+    assert_eq!(
+        another["structuredContent"]["status"], "confirmation_required",
+        "{another}"
+    );
+    assert!(me.session_file().exists() && other.session_file().exists());
+
+    // A server told nothing acts as the active account, `other`, and signs
+    // out no other, a yes or not: which account it may sign out is which it
+    // may act as.
+    let not_its_own = client
+        .call(
+            "snob_logout",
+            serde_json::json!({ "account": "me", "confirmation": asked["confirmation"] }),
+        )
+        .await;
+    assert_eq!(not_its_own["isError"], true, "{not_its_own}");
+    assert_eq!(
+        not_its_own["structuredContent"]["error"]["code"], "not_this_account",
+        "{not_its_own}"
+    );
+    assert!(me.session_file().exists() && other.session_file().exists());
+
+    // Where the person said any account, the one named, after its yes.
+    drop(client);
+    let mut client = McpClient::start(tmp.path(), &instagram, &["--any-account"]).await;
+    let asking = client
+        .call("snob_logout", serde_json::json!({ "account": "me" }))
+        .await;
+    let asked = &asking["structuredContent"];
+    assert_eq!(asked["status"], "confirmation_required", "{asking}");
+    let done = client
+        .call(
+            "snob_logout",
+            serde_json::json!({ "account": "me", "confirmation": asked["confirmation"] }),
+        )
+        .await;
+    assert_eq!(done["isError"], false, "{done}");
+    assert!(
+        done["structuredContent"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Session deleted"),
+        "{done}"
+    );
+    assert!(!me.session_file().exists() && !me.browser_profile().exists());
+    assert!(me.db_file().exists(), "what it stored stays");
+    assert!(other.session_file().exists() && other.browser_profile().exists());
+
+    // The same yes again signs nothing out.
+    let twice = client
+        .call(
+            "snob_logout",
+            serde_json::json!({ "account": "me", "confirmation": asked["confirmation"] }),
+        )
+        .await;
+    assert_eq!(
+        twice["structuredContent"]["error"]["code"], "confirmation_used",
+        "{twice}"
+    );
+
+    // A server started for one account signs out no other.
+    drop(client);
+    let mut pinned = McpClient::start(tmp.path(), &instagram, &["--account", "other"]).await;
+    let refused = pinned
+        .call("snob_logout", serde_json::json!({ "account": "me" }))
+        .await;
+    assert_eq!(
+        refused["structuredContent"]["error"]["code"], "invalid_arguments",
+        "{refused}"
+    );
+    let own = pinned
+        .call("snob_logout", serde_json::json!({ "account": "other" }))
+        .await;
+    assert_eq!(
+        own["structuredContent"]["status"], "confirmation_required",
+        "{own}"
+    );
+    assert!(other.session_file().exists());
+}
+
+/// An agent that has a list walked on two days is told what moved between
+/// the two captures, and which captures there are, for no request at all.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agent_is_told_what_changed_between_two_walks_for_no_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let first = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &first);
+    let out = snob(tmp.path(), Some(&first), &["followers", "--format", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    a_day_passes(tmp.path());
+    // A day later user2 is gone and user0 goes by another name.
+    let second = fake_instagram(2, 2).await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/v1/friendships/\d+/followers/$"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"users":[{"pk":1000,"username":"renamed0"},{"pk":1001,"username":"user1"}]}"#,
+        ))
+        .with_priority(1)
+        .mount(&second)
+        .await;
+    let out = snob(
+        tmp.path(),
+        Some(&second),
+        &["followers", "--format", "json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let sent = second.received_requests().await.unwrap_or_default().len();
+
+    let mut client = McpClient::start(tmp.path(), &second, &[]).await;
+    let captures = client
+        .call("snob_snapshots", serde_json::json!({ "list": "followers" }))
+        .await;
+    assert_eq!(captures["isError"], false, "{captures}");
+    let listed = &captures["structuredContent"]["items"];
+    assert_eq!(listed.as_array().map(Vec::len), Some(2), "{captures}");
+    assert_eq!(listed[0]["accounts"], 2, "newest first: {captures}");
+    let (newer, older) = (listed[0]["id"].clone(), listed[1]["id"].clone());
+
+    for asked in [
+        serde_json::json!({ "list": "followers" }),
+        serde_json::json!({ "from": older, "to": newer }),
+    ] {
+        let changes = client.call("snob_changes", asked.clone()).await;
+        assert_eq!(changes["isError"], false, "{asked}: {changes}");
+        let list = &changes["structuredContent"]["lists"][0];
+        assert_eq!(list["list"], "followers", "{changes}");
+        assert_eq!(list["lost"][0]["username"], "user2", "{changes}");
+        assert_eq!(list["renamed"][0]["from"], "user0", "{changes}");
+        assert_eq!(list["renamed"][0]["to"], "renamed0", "{changes}");
+    }
+
+    // A capture that is none is said so, with the tool that lists them.
+    let none = client
+        .call("snob_changes", serde_json::json!({ "from": 9999 }))
+        .await;
+    assert_eq!(none["isError"], true, "{none}");
+    let error = &none["structuredContent"]["error"];
+    assert_eq!(error["code"], "no_such_snapshot", "{none}");
+    assert!(
+        error["hint"].as_str().unwrap().contains("snob_snapshots"),
+        "{none}"
+    );
+
+    assert_eq!(
+        second.received_requests().await.unwrap_or_default().len(),
+        sent,
+        "none of it sent anything"
+    );
+}
+
+/// The image blocks of a tool result, each as its kind and its bytes.
+#[cfg(feature = "mcp")]
+fn images(result: &serde_json::Value) -> Vec<(String, Vec<u8>)> {
+    use base64::Engine as _;
+    result["content"]
+        .as_array()
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter(|block| block["type"] == "image")
+                .map(|block| {
+                    let data = block["data"].as_str().expect("an image's data");
+                    (
+                        block["mimeType"].as_str().unwrap_or_default().to_string(),
+                        base64::engine::general_purpose::STANDARD
+                            .decode(data)
+                            .expect("base64"),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// An agent that asks to see a post or the stories an account has up is
+/// handed a small picture of each as an image, never as text or as an
+/// address; a video has none but its cover, and the item says so. Nothing
+/// it reads this way marks anything as seen.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agent_is_shown_small_pictures_as_images() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_a_post(&instagram).await;
+    with_downloadable_stories(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let picture = b"\xff\xd8\xff\xe0 a picture".to_vec();
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+
+    let post = client
+        .call(
+            "snob_post",
+            serde_json::json!({ "link": POST_CODE, "pictures": true }),
+        )
+        .await;
+    assert_eq!(post["isError"], false, "{post}");
+    assert_eq!(
+        images(&post),
+        [("image/jpeg".to_string(), picture.clone())],
+        "the photo's, and nothing for the clip"
+    );
+    let told = &post["structuredContent"];
+    assert_eq!(
+        told["pictures"],
+        serde_json::json!([
+            { "of": 1, "mime": "image/jpeg", "bytes": 14 },
+            { "of": 2, "missing": "none is offered" },
+        ]),
+        "{post}"
+    );
+    assert_eq!(told["post"]["code"], POST_CODE, "{post}");
+    // The picture is in the image and nowhere in the text, and no address
+    // of a file is anywhere.
+    let text = told.to_string();
+    assert!(
+        !text.contains("/9j/") && !text.contains("/big.jpg") && !text.contains("/clip.mp4"),
+        "{text}"
+    );
+    let labels: Vec<&str> = post["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .filter(|text| text.starts_with("The small picture"))
+        .collect();
+    assert_eq!(labels, ["The small picture of number 1 in this answer:"]);
+
+    // Not asked for, no picture is fetched or handed back.
+    let before = fetched(&instagram, "/big.jpg").await;
+    let plain = client
+        .call("snob_post", serde_json::json!({ "link": POST_CODE }))
+        .await;
+    assert!(images(&plain).is_empty(), "{plain}");
+    assert!(plain["structuredContent"].get("pictures").is_none());
+    assert_eq!(fetched(&instagram, "/big.jpg").await, before);
+
+    let stories = client
+        .call("snob_stories", serde_json::json!({ "pictures": true }))
+        .await;
+    assert_eq!(stories["isError"], false, "{stories}");
+    assert_eq!(images(&stories), [("image/jpeg".to_string(), picture)]);
+    let told = &stories["structuredContent"];
+    assert_eq!(
+        told["stories"].as_array().map(Vec::len),
+        Some(2),
+        "{stories}"
+    );
+    assert_eq!(told["stories"][1]["kind"], "video", "{stories}");
+    assert_eq!(told["stories"][0]["url"], serde_json::Value::Null);
+    assert_eq!(told["pictures"][1]["missing"], "none is offered");
+    let text = stories.to_string();
+    assert!(
+        !text.contains("/big.jpg") && !text.contains("/clip.mp4"),
+        "{text}"
+    );
+
+    assert_nothing_marks_seen(&instagram, "a post and stories through the MCP server").await;
+}
+
+/// An agent reads the tray of highlights and what one holds, with their
+/// pictures when it asks, and marks nothing as seen.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agent_reads_highlights_and_what_one_holds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    with_downloadable_highlights(&instagram).await;
+    log_in(tmp.path(), &instagram);
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+
+    let tray = client.call("snob_highlights", serde_json::json!({})).await;
+    assert_eq!(tray["isError"], false, "{tray}");
+    let listed = &tray["structuredContent"]["highlights"];
+    assert_eq!(listed.as_array().map(Vec::len), Some(2), "{tray}");
+    assert_eq!(listed[0]["id"], "highlight:100", "{tray}");
+    assert_eq!(listed[0]["title"], "trip", "{tray}");
+
+    // A number alone would be read as a name: refused before anything runs.
+    let alone = client
+        .call("snob_highlights", serde_json::json!({ "highlight": 1 }))
+        .await;
+    assert_eq!(
+        alone["structuredContent"]["error"]["code"], "invalid_arguments",
+        "{alone}"
+    );
+
+    let one = client
+        .call(
+            "snob_highlights",
+            serde_json::json!({ "account": "me", "highlight": 1, "pictures": true }),
+        )
+        .await;
+    assert_eq!(one["isError"], false, "{one}");
+    let told = &one["structuredContent"];
+    assert_eq!(told["highlight"]["id"], "highlight:100", "{one}");
+    assert_eq!(told["items"].as_array().map(Vec::len), Some(2), "{one}");
+    assert_eq!(told["items"][0]["url"], serde_json::Value::Null, "{one}");
+    assert_eq!(
+        images(&one),
+        [(
+            "image/jpeg".to_string(),
+            b"\xff\xd8\xff\xe0 a picture".to_vec()
+        )]
+    );
+    assert_eq!(told["pictures"][1]["missing"], "none is offered", "{one}");
+
+    assert_nothing_marks_seen(&instagram, "highlights through the MCP server").await;
+}
+
 /// The acts recorded in the sandbox account's database, of any age.
 #[cfg(feature = "mcp")]
 fn acts_recorded(root: &Path) -> i64 {
@@ -5673,6 +7384,9 @@ async fn a_cooldown_refuses_a_call_before_anybody_is_asked() {
             "snob_list",
             serde_json::json!({ "list": "followers", "account": "someone", "mode": "refresh" }),
         ),
+        // A post's likers, checked ahead as a write is (`likers
+        // --check-ahead`).
+        ("snob_post_likers", serde_json::json!({ "link": POST_CODE })),
     ] {
         let refused = client.call(tool, arguments).await;
         assert_eq!(refused["isError"], true, "{refused}");
@@ -7830,6 +9544,166 @@ async fn the_http_server_refuses_to_start_without_a_key() {
     assert!(!stderr(&out).contains("serving on"), "{}", stderr(&out));
 }
 
+/// A server the test lost its parent for, killed with `SIGKILL` on drop
+/// whatever happened, so that no failed assertion leaves it listening.
+#[cfg(all(unix, feature = "mcp-http"))]
+struct Orphan {
+    pid: libc::pid_t,
+    said: std::path::PathBuf,
+}
+
+#[cfg(all(unix, feature = "mcp-http"))]
+impl Orphan {
+    /// `snob mcp --listen` started in the background by a shell, which is
+    /// then killed with `SIGKILL`, as a script's timeout or a crashed app
+    /// would end: nothing is sent to the server, its standard input is the
+    /// null device (a background job's in a shell without job control), and
+    /// its standard output a pipe the test still holds. Under `nohup` when
+    /// `nohup` says so. Returns once the shell is gone.
+    fn start(root: &Path, nohup: bool) -> (Self, std::process::ChildStdout) {
+        use std::io::BufRead;
+        let base = command(root, None);
+        let said = root.join("said.log");
+        let script = format!(
+            "{} \"$0\" \"$@\" mcp --listen 127.0.0.1:0 2>\"$SAID\" & echo $!; exec sleep 60",
+            if nohup { "nohup" } else { "" }
+        );
+        let mut shell = Command::new("sh");
+        shell
+            .arg("-c")
+            .arg(script)
+            .arg(base.get_program())
+            .args(base.get_args());
+        for (name, value) in base.get_envs() {
+            match value {
+                Some(value) => shell.env(name, value),
+                None => shell.env_remove(name),
+            };
+        }
+        shell
+            .env("SNOB_MCP_KEY", MCP_KEY)
+            .env("SAID", &said)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        let mut parent = shell.spawn().expect("sh runs");
+        let mut out = std::io::BufReader::new(parent.stdout.take().unwrap());
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        let orphan = Self {
+            pid: line
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| panic!("a pid in {line:?}")),
+            said,
+        };
+        // Its parent is killed only once it listens: before, it might not
+        // have looked at its parent yet, and would find itself adopted
+        // already, which is no parent to watch.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !orphan.said().contains("serving on") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "it did not listen: {}",
+                orphan.said()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        parent.kill().unwrap();
+        parent.wait().unwrap();
+        (orphan, out.into_inner())
+    }
+
+    fn said(&self) -> String {
+        std::fs::read_to_string(&self.said).unwrap_or_default()
+    }
+
+    /// Whether it still runs. An exited process its adopter has not reaped
+    /// yet is a zombie, which `kill(pid, 0)` still finds, so the state is
+    /// read: from `/proc` on Linux, from `ps` elsewhere.
+    fn running(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        let state = std::fs::read_to_string(format!("/proc/{}/stat", self.pid))
+            .ok()
+            .and_then(|stat| {
+                stat.rsplit_once(')')
+                    .map(|(_, rest)| rest.trim_start().to_owned())
+            })
+            .unwrap_or_default();
+        #[cfg(not(target_os = "linux"))]
+        let state = Command::new("ps")
+            .args(["-o", "stat=", "-p", &self.pid.to_string()])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .unwrap_or_default();
+        !state.is_empty() && !state.starts_with('Z')
+    }
+
+    /// Whether it stops within `patience`.
+    fn stops_within(&self, patience: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + patience;
+        while self.running() {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        true
+    }
+}
+
+#[cfg(all(unix, feature = "mcp-http"))]
+impl Drop for Orphan {
+    fn drop(&mut self) {
+        if self.running() {
+            // SAFETY: a pid this test started and saw running just now.
+            unsafe { libc::kill(self.pid, libc::SIGKILL) };
+        }
+    }
+}
+
+/// A server a program started stops when that program dies, as it stops for
+/// `SIGTERM`: nobody is left to want it, and it held a port for ever before.
+#[cfg(all(unix, feature = "mcp-http"))]
+#[test]
+fn a_server_stops_when_the_program_that_started_it_dies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (orphan, _out) = Orphan::start(tmp.path(), false);
+    assert!(
+        orphan.stops_within(std::time::Duration::from_secs(30)),
+        "it went on serving for nobody: {}",
+        orphan.said()
+    );
+}
+
+/// `nohup` asked for it to outlive its terminal and its parent, so it does:
+/// neither its parent dying nor a `SIGHUP` stops it, and `SIGTERM` still does.
+#[cfg(all(unix, feature = "mcp-http"))]
+#[test]
+fn a_server_under_nohup_outlives_its_parent_and_a_hangup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (orphan, _out) = Orphan::start(tmp.path(), true);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert!(
+        orphan.running(),
+        "it stopped with its parent: {}",
+        orphan.said()
+    );
+
+    // SAFETY: a pid this test started and saw running just now.
+    unsafe { libc::kill(orphan.pid, libc::SIGHUP) };
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(orphan.running(), "a hangup stopped it: {}", orphan.said());
+
+    // SAFETY: as above.
+    unsafe { libc::kill(orphan.pid, libc::SIGTERM) };
+    assert!(
+        orphan.stops_within(std::time::Duration::from_secs(30)),
+        "SIGTERM did not stop it: {}",
+        orphan.said()
+    );
+}
+
 /// Loopback only, and a public address only over https and with --listen.
 #[cfg(feature = "mcp-http")]
 #[test]
@@ -8754,4 +10628,213 @@ async fn stopped_during_a_call(in_a_session: bool) {
         "{}",
         server.said()
     );
+}
+
+/// The release target snob updates from on this machine, as
+/// `update::TARGET` names it.
+#[cfg(unix)]
+fn release_target() -> Option<&'static str> {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some("x86_64-unknown-linux-musl")
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Some("aarch64-unknown-linux-musl")
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some("aarch64-apple-darwin")
+    } else {
+        None
+    }
+}
+
+/// A copy of snob where the install script would put it (a directory this
+/// user writes, outside `target`), and a fake GitHub whose latest release,
+/// 9.9.9, is a script that says its version and the arguments it was given.
+#[cfg(unix)]
+struct FakeRelease {
+    github: MockServer,
+    bin: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl FakeRelease {
+    async fn new(tmp: &Path) -> Option<Self> {
+        use sha2::Digest;
+        let target = release_target()?;
+        let bin_dir = tmp.join("bin");
+        std::fs::create_dir(&bin_dir).unwrap();
+        let bin = bin_dir.join("snob");
+        std::fs::copy(env!("CARGO_BIN_EXE_snob"), &bin).unwrap();
+
+        let top = format!("snob-v9.9.9-{target}");
+        let staging = tmp.join("release");
+        std::fs::create_dir_all(staging.join(&top)).unwrap();
+        let fake = staging.join(&top).join("snob");
+        std::fs::write(&fake, "#!/bin/sh\necho \"snob 9.9.9 $*\"\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let name = format!("{top}.tar.gz");
+        let archive = staging.join(&name);
+        let made = Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&staging)
+            .arg(&top)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let bytes = std::fs::read(&archive).unwrap();
+        let sum: String = sha2::Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+
+        let github = MockServer::start().await;
+        let release = "/dennisgr7/snob-cli/releases/download/v9.9.9";
+        Mock::given(method("GET"))
+            .and(url_path("/repos/dennisgr7/snob-cli/releases/latest"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"tag_name":"v9.9.9"}"#))
+            .mount(&github)
+            .await;
+        Mock::given(method("GET"))
+            .and(url_path(format!("{release}/SHA256SUMS")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(format!("{sum}  {name}\n")))
+            .mount(&github)
+            .await;
+        Mock::given(method("GET"))
+            .and(url_path(format!("{release}/{name}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&github)
+            .await;
+        Some(Self { github, bin })
+    }
+
+    /// The copy, on the sandbox at `root`, told where GitHub is.
+    fn command(&self, root: &Path) -> Command {
+        let mut command = command_of(&self.bin, root, None);
+        command
+            .env("SNOB_TEST_UPDATE_ORIGIN", self.github.uri())
+            .env_remove("CI")
+            .env_remove("SNOB_NO_UPDATE_CHECK")
+            .stdin(std::process::Stdio::null());
+        command
+    }
+
+    /// What the copy now says its version is.
+    fn version(&self) -> String {
+        let out = Command::new(&self.bin).arg("--version").output().unwrap();
+        stdout(&out).trim().to_string()
+    }
+}
+
+/// `snob update` asks GitHub, downloads the release, checks it against its
+/// `SHA256SUMS`, and puts it in place of a copy the install script put
+/// there.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn snob_update_replaces_a_script_install_with_the_latest_release() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(release) = FakeRelease::new(tmp.path()).await else {
+        return;
+    };
+    let root = tmp.path().join("root");
+    assert!(
+        release.version().starts_with("snob 0."),
+        "{}",
+        release.version()
+    );
+
+    let out = release
+        .command(&root)
+        .args(["update", "--check"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("snob 9.9.9 is out"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(
+        release.version().starts_with("snob 0."),
+        "--check changed nothing"
+    );
+
+    // No terminal and no -y: refused, with nothing changed.
+    let out = release.command(&root).arg("update").output().unwrap();
+    assert_eq!(out.status.code(), Some(130), "{}", stderr(&out));
+
+    let out = release
+        .command(&root)
+        .args(["update", "-y", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("Downloading snob 9.9.9"),
+        "{}",
+        stderr(&out)
+    );
+    let state = json(&out);
+    assert_eq!(state["applied"]["to"], "9.9.9", "{state}");
+    assert_eq!(state["method"], "script", "{state}");
+    assert_eq!(state["current"], "9.9.9", "{state}");
+    assert!(state["available"].is_null(), "{state}");
+    assert_eq!(release.version(), "snob 9.9.9 --version");
+}
+
+/// A command finds a newer release on its own, detached, and downloads it;
+/// the next command that starts with no other snob running puts it in place
+/// and runs again from it, with the same arguments.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_is_fetched_in_the_background_and_applied_on_a_cold_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Some(release) = FakeRelease::new(tmp.path()).await else {
+        return;
+    };
+    let root = tmp.path().join("root");
+
+    // No session: it says so and exits 3, and has started the day's check.
+    let out = release.command(&root).arg("status").output().unwrap();
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+
+    let state = root.join("data").join("update.json");
+    let log = root.join("data").join("update").join("update.log");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let text = std::fs::read_to_string(&state).unwrap_or_default();
+        let staged: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        if staged["staged"]["version"] == "9.9.9" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "nothing was staged: {text}\n{}",
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert!(
+        release.version().starts_with("snob 0."),
+        "staged, not applied yet"
+    );
+
+    let out = release
+        .command(&root)
+        .args(["status", "--json"])
+        .output()
+        .unwrap();
+    let said = stdout(&out);
+    assert!(
+        said.starts_with("snob 9.9.9 ") && said.contains("status --json"),
+        "the command did not run again from the new release: {said}{}",
+        stderr(&out)
+    );
+    assert_eq!(release.version(), "snob 9.9.9 --version");
+    let text = std::fs::read_to_string(&state).unwrap();
+    let after: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(after["applied"]["to"], "9.9.9", "{text}");
+    assert!(after["staged"].is_null(), "{text}");
 }

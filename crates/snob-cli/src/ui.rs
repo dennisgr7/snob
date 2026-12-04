@@ -336,12 +336,23 @@ pub fn choose_login_method(seat: &crate::seat::Seat) -> Result<Option<LoginMetho
 ///
 /// Focus reporting goes off with them (`?1004l`, a no-op when it is), and a
 /// walk's progress comes off the taskbar where the terminal showed one.
+///
+/// A synchronized update is ended first (`?2026l`, a no-op outside one): a
+/// frame leaves in one write with both ends in it (`tui::Screen`), but a
+/// write cut short would leave the terminal holding everything after it.
 pub fn restore_terminal() {
     use crossterm::cursor::Show;
     use crossterm::event::{DisableBracketedPaste, DisableFocusChange};
-    use crossterm::terminal::LeaveAlternateScreen;
+    use crossterm::terminal::{EndSynchronizedUpdate, LeaveAlternateScreen};
+    // The pictures kitty holds are not on a screen, and leaving one does
+    // not free them.
+    if let Some(forget) = graphics::on_the_way_out() {
+        use std::io::Write;
+        let _ = std::io::stderr().write_all(forget);
+    }
     let _ = crossterm::execute!(
         std::io::stderr(),
+        EndSynchronizedUpdate,
         DisableFocusChange,
         DisableBracketedPaste,
         LeaveAlternateScreen,
@@ -620,12 +631,16 @@ mod tests {
 
 pub mod accounts;
 pub mod browser;
+pub mod graphics;
+pub mod help;
 pub mod highlights;
 pub mod menu;
 pub mod notify;
 pub mod people;
 pub mod pfp;
 pub mod posts;
+pub mod preview;
 pub mod profile;
 pub mod stories;
+pub mod theme;
 pub mod tui;
