@@ -27,6 +27,14 @@ async function frameFromThePortfolio(page: Page, baseURL: string, theme: string)
   return page.frameLocator('iframe').locator('html');
 }
 
+// The hero's video keeps asking for byte ranges after a test has its answer,
+// and a range still being fetched through the route when the page closes
+// failed the run as an error outside any test (seen with Playwright 1.65.1
+// on Windows, every test passed). Dropping the routes ignores those.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 const background = (html: ReturnType<Page['locator']>) =>
   html.evaluate((node) => getComputedStyle(node).backgroundColor);
 
