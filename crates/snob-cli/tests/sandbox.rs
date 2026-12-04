@@ -8164,16 +8164,23 @@ async fn an_agent_scans_an_account_as_a_job() {
 }
 
 /// An agent sees the accounts signed in here, and says which one a call
-/// acts as, only on a server started with --any-account; each account is
-/// then answered about as itself, and a yes given for a call as one account
-/// is no yes for the same call as another.
+/// acts as, only on a server started with --any-account or with two accounts
+/// exposed; each account is then answered about as itself, and a yes given
+/// for a call as one account is no yes for the same call as another.
 #[cfg(feature = "mcp")]
 #[tokio::test]
 async fn an_agent_acts_as_the_account_it_names_where_the_server_lets_it() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = two_accounts(tmp.path()).await;
 
-    // Not asked for, there is no such tool and no such argument.
+    // With one account exposed and no --any-account, there is no such tool and
+    // no such argument.
+    let hidden = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["mcp", "settings", "--hide-account", "other"],
+    );
+    assert!(hidden.status.success(), "{}", stderr(&hidden));
     let mut plain = McpClient::start(tmp.path(), &instagram, &[]).await;
     let listed = plain
         .ask("tools/list", serde_json::json!({}))
@@ -8195,6 +8202,12 @@ async fn an_agent_acts_as_the_account_it_names_where_the_server_lets_it() {
         "it says what would let it: {refused}"
     );
     drop(plain);
+    let exposed = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["mcp", "settings", "--expose-account", "other"],
+    );
+    assert!(exposed.status.success(), "{}", stderr(&exposed));
 
     let mut client = McpClient::start(tmp.path(), &instagram, &["--any-account"]).await;
     let accounts = client.call("snob_accounts", serde_json::json!({})).await;
